@@ -25,7 +25,9 @@ export function changeView(s,t){
   if(preview){
     const blocked=preview.files.some(f=>f.diff&&f.checks.issues.length);
     return `<section class="ad-section"><h3>Review coordinated change</h3>
-      <p>Only changed drafts will be saved. The checkout stays untouched.</p>
+      <p>Compare each diff with the requirement before saving private drafts. Static checks do not test behavior.</p>
+      ${opened.requirement?`<details open><summary>${esc(opened.requirement.name)}</summary><pre class="ad-patch">${esc(opened.requirement.text)}</pre></details>`:''}
+      ${s.change.input.instruction?`<p>${esc(s.change.input.instruction)}</p>`:''}
       ${preview.files.map(f=>`<article class="ad-card"><h4>${esc(f.name)}</h4>
         <pre class="ad-patch" tabindex="0">${esc(f.diff||'Unchanged')}</pre>
         ${f.diff?`<p>${esc(f.checks.summary)}</p>${lineList(f.checks.issues)}`:''}</article>`).join('')}
@@ -57,7 +59,7 @@ export async function changeAction(s,action,form,call,binding){
     }
     case 'change-edit':change.preview=change.route=undefined;return;
     case 'change-model':{
-      if(!change.opened.modelRequest||change.edits.some((e,i)=>updateBytes(e.text,form.get('slot'+i))!==change.opened.files[i].text))
+      if(change.opened.modelRequest?.format!=='coordinated-v1'||change.edits.some((e,i)=>updateBytes(e.text,form.get('slot'+i))!==change.opened.files[i].text))
         throw Error('Review your manual edits first or restore the opened files before requesting a suggestion.');
       const status=await binding.providerCall('provider-status');
       if(!status.code||!status.codeDestination||!status.revision)throw Error('Connect a Code model in Settings first.');
@@ -84,6 +86,10 @@ export async function changeAction(s,action,form,call,binding){
         request.proposal=result.text;
       }else request.edits=edits.map(({fileId,text},i)=>({fileId,text:updateBytes(text,form.get('slot'+i))}));
       const preview=await call('delivery.changePreview',request);
+      if(preview.version!==1||preview.basis!==opened.basis||!preview.previewDigest||preview.files.length!==opened.files.length||
+        preview.files.some((file,i)=>file.fileId!==opened.files[i].fileId||file.name!==opened.files[i].name||
+          file.checks?.version!==1||file.checks.executed!==false||typeof file.text!=='string'||
+          request.edits&&request.edits[i].text!==file.text))throw Error('The preview differs from the opened files. Reopen the selection.');
       change.edits=preview.files.map(({fileId,text})=>({fileId,text}));
       change.preview=preview;return;
     }

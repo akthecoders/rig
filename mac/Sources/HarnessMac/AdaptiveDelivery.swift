@@ -379,6 +379,33 @@ private struct AdaptiveTapImportView: View {
         value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
+    private func matchesPreview(_ preview: Record, selection: Record) -> Bool {
+        let report = preview.obj("report")
+        let checks = report.rows("checks")
+        let summary = preview.obj("summary")
+        guard preview.int("version") == 1, isDigest(preview.str("previewDigest")),
+              let target = targets.first(where: { $0.str("stage") == selection.str("stage") }),
+              report.int("schemaVersion") == 1, report.str("kind") == "delivery-checks",
+              ["deliveryId", "revision", "bundleDigest", "manifestDigest", "contentDigest", "stage"].allSatisfy({
+                  report.str($0) == target.str($0)
+              }),
+              report.str("observer") == selection.str("observer"),
+              checks.count == 1, let result = checks.first,
+              ["checkId", "checkDigest", "receiptId"].allSatisfy({ result.str($0) == selection.str($0) }),
+              result.int("observedAt") == selection.int("observedAt"),
+              let total = summary["total"] as? Int, let passed = summary["passed"] as? Int,
+              let failed = summary["failed"] as? Int, let skipped = summary["skipped"] as? Int,
+              [total, passed, failed, skipped].allSatisfy({ (0...65_536).contains($0) }),
+              total == passed + failed + skipped else { return false }
+        let outcome = failed > 0 ? "failed" : skipped > 0 || total == 0 ? "unavailable" : "passed"
+        guard result.str("outcome") == outcome, summary.str("outcome") == outcome else { return false }
+        guard let expected = selection["diagnostic"] as? Record else { return result["diagnostic"] == nil }
+        let diagnostic = result.obj("diagnostic")
+        return outcome == "failed" && diagnostic.str("fileId") == expected.str("fileId") &&
+            diagnostic.int("line") == expected.int("line") &&
+            diagnostic.str("message").utf8.elementsEqual(expected.str("message").utf8)
+    }
+
     private var selection: Record? {
         guard checks.contains(check), isDigest(checkDigest), !receipt.isEmpty, !observer.isEmpty,
               let timestamp = Int(observedAt), timestamp > 0, timestamp <= Int(Date.now.timeIntervalSince1970 * 1000),
@@ -445,8 +472,7 @@ private struct AdaptiveTapImportView: View {
                 let input = fields.plus(["selection":selection, "raw":raw])
                 c.perform {
                     let result = try await c.call("delivery.tapPreview", input, task:true)
-                    guard result.int("version") == 1, isDigest(result.str("previewDigest")),
-                          result.obj("report").rows("checks").count == 1 else { throw BridgeError.failed }
+                    guard matchesPreview(result, selection: selection) else { throw BridgeError.failed }
                     review = Review(input: input, result: result)
                 }
             }.disabled(selection == nil)
@@ -488,8 +514,10 @@ private struct AdaptiveTapImportView: View {
                     raw = ""
                     review = nil
                     let saved = try await c.call("delivery.tapSave", input, task:true)
-                    guard saved.int("version") == 1, !saved.str("fileId").isEmpty else { throw BridgeError.failed }
-                    try await didImport(saved.str("fileId"))
+                    let fileId = saved.str("fileId")
+                    guard saved.int("version") == 1, saved.str("revision") == "1",
+                          UUID(uuidString: fileId)?.uuidString.lowercased() == fileId else { throw BridgeError.failed }
+                    try await didImport(fileId)
                 } }.buttonStyle(.borderedProminent)
                 Button("Edit import") { review = nil }
             }

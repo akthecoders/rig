@@ -110,7 +110,7 @@ export async function studio(){
     const project=adaptiveProject();
     if(!project)throw Error('Open a project with /projects and /project N first.');
     return ask(operation,input,project);
-  },adaptiveProject,adaptiveEnabled,say,async()=>String((await scoped('work.get')).taskRevision));
+  },adaptiveProject,adaptiveEnabled,say,async()=>String((await scoped('work.get')).taskRevision),modelCall);
   const paper=(operation:string,input:Data={})=>{
     if(!doc)throw Error('Open a document with /docs and /doc N.');
     return scoped(operation,{documentId:doc.documentId,...input});
@@ -1335,6 +1335,7 @@ export async function studio(){
   }
   async function run(line:string){
     if(!line)return;
+    if(line!=='/delivery change-send confirm')adaptive.cancelModel();
     if(!/^\/file-model-(?:send|keep) confirm$/.test(line))files?.cancelModel();
     if(!/^\/focus(?:\s|$)/.test(line))lines.length=0;
     if(!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();

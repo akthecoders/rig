@@ -29,9 +29,13 @@ struct AdaptiveCoordinatedChangeView: View {
 
     private struct ModelRequest: Decodable, Equatable {
         let text, context: String
+        let format: String?
+
+        var isSupported: Bool { format == "coordinated-v1" }
 
         static func == (left: Self, right: Self) -> Bool {
-            left.text.utf8.elementsEqual(right.text.utf8) && left.context.utf8.elementsEqual(right.context.utf8)
+            left.format == right.format && left.text.utf8.elementsEqual(right.text.utf8) &&
+                left.context.utf8.elementsEqual(right.context.utf8)
         }
     }
 
@@ -56,12 +60,18 @@ struct AdaptiveCoordinatedChangeView: View {
     private struct Preview: Decodable {
         struct File: Decodable, Identifiable {
             struct Checks: Decodable {
-                let summary, status: String
+                enum Status: String, Decodable { case issues, clear, unavailable }
+
+                let version: Int
+                let executed: Bool
+                let summary: String
+                let status: Status
                 let issues: [String]
+
+                var valid: Bool { version == 1 && !executed && ((status == .issues) == !issues.isEmpty) }
             }
 
-            let fileId, name, kind, diff: String
-            let text: String?
+            let fileId, name, kind, diff, text: String
             let checks: Checks
             var id: String { fileId }
         }
@@ -216,13 +226,18 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private func previewView(_ review: ReviewedChange, opened: Opened) -> some View {
-        let hasIssues = review.preview.files.contains { !$0.diff.isEmpty && !$0.checks.issues.isEmpty }
+        let hasIssues = review.preview.files.contains { !$0.diff.isEmpty && $0.checks.status == .issues }
         return VStack(alignment: .leading, spacing: 12) {
             Text("Review the combined change").font(.headline)
+            Text("Compare each diff with the requirement. Static checks do not test behavior.").font(.callout)
+            if let requirement = opened.requirement {
+                DisclosureGroup(requirement.name) { readable(requirement.text) }
+            }
+            if !selection.instruction.isEmpty { Text(verbatim: selection.instruction).textSelection(.enabled) }
             ForEach(review.preview.files) { file in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(verbatim: file.name).font(.headline)
-                    Text(verbatim: "Static checks · \(file.checks.status.capitalized) · \(file.checks.summary)").font(.callout)
+                    Text(verbatim: "Static checks · \(file.checks.status.rawValue.capitalized) · \(file.checks.summary)").font(.callout)
                     ForEach(file.checks.issues.indices, id: \.self) { index in
                         Text(verbatim: file.checks.issues[index]).font(.caption).foregroundStyle(.secondary)
                     }
@@ -243,6 +258,7 @@ struct AdaptiveCoordinatedChangeView: View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Review what Code will receive").font(.headline)
             Text(verbatim: review.route.destination).font(.callout)
+            LabeledContent("Response format", value: review.request.format ?? "")
             Text("Code receives the exact request and context below. You’ll review its proposed changes before saving any drafts.")
                 .foregroundStyle(.secondary)
             Text("Exact request").font(.headline)
@@ -306,7 +322,9 @@ struct AdaptiveCoordinatedChangeView: View {
         guard preview.version == 1, preview.basis == opened.basis, validDigest(preview.previewDigest),
               preview.files.map(\.id).sorted() == selected.fileIDs, preview.files.contains(where: { !$0.diff.isEmpty }),
               preview.files.allSatisfy({ file in
-                  opened.files.contains { $0.id == file.id && $0.name == file.name && $0.kind == file.kind }
+                  guard file.checks.valid, let original = opened.files.first(where: { $0.id == file.id }) else { return false }
+                  return original.name == file.name && original.kind == file.kind &&
+                      (file.diff.isEmpty == original.text.utf8.elementsEqual(file.text.utf8))
               }) else { throw BridgeError.failed }
         return preview
     }
@@ -317,18 +335,20 @@ struct AdaptiveCoordinatedChangeView: View {
             reviewed = nil
             let value = try await preview(opened, selected: selected, payload: ["edits": exactEdits.map(\.wire)])
             guard self.opened?.basis == opened.basis, selection == selected, edits(opened) == exactEdits else { throw CancellationError() }
-            guard value.files.allSatisfy({ file in
-                guard let returned = file.text else { return true }
-                return exactEdits.contains(Edit(fileId: file.id, text: returned))
-            }) else { throw BridgeError.failed }
-            reviewed = ReviewedChange(preview: value, edits: exactEdits)
+            let canonicalEdits = value.files.map { Edit(fileId: $0.id, text: $0.text) }.sorted { $0.fileId < $1.fileId }
+            guard canonicalEdits == exactEdits else { throw BridgeError.failed }
+            reviewed = ReviewedChange(preview: value, edits: canonicalEdits)
         }
     }
 
     private func prepareModelReview(_ opened: Opened) {
-        guard canUseSavedFiles, let input = opened.modelRequest, !input.text.isEmpty, input.text.utf16.count <= 1000,
-              !input.context.isEmpty, input.context.utf16.count <= 6000, !opened.files.contains(where: isChanged) else { return }
+        guard canUseSavedFiles, let input = opened.modelRequest, !opened.files.contains(where: isChanged) else { return }
         c.perform {
+            guard input.isSupported else {
+                throw RequestError(code: "COORDINATED_CHANGE", reason: "Rig cannot send this coding request format. You can still edit the selected files.")
+            }
+            guard !input.text.isEmpty, input.text.utf16.count <= 1000, !input.context.isEmpty,
+                  input.context.utf16.count <= 6000 else { throw BridgeError.failed }
             let route = try await CodeRoute.current()
             guard c.current, !Task.isCancelled, self.opened?.basis == opened.basis else { throw CancellationError() }
             modelReview = ModelReview(basis: opened.basis, request: input, route: route)
@@ -336,7 +356,8 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private func sendModel(_ review: ModelReview) {
-        guard canUseSavedFiles, let opened, opened.basis == review.basis, !opened.files.contains(where: isChanged) else { return }
+        guard canUseSavedFiles, let format = review.request.format, review.request.isSupported,
+              let opened, opened.basis == review.basis, !opened.files.contains(where: isChanged) else { return }
         let selected = selection
         c.perform {
             let live = try await open(selected)
@@ -351,15 +372,14 @@ struct AdaptiveCoordinatedChangeView: View {
                 throw RequestError(code: "COORDINATED_CHANGE", reason: "The coding route changed. Review the current destination.")
             }
             modelReview = nil
-            let fields = ["revision": route.revision, "text": review.request.text, "context": review.request.context]
+            let fields = ["revision": route.revision, "text": review.request.text, "context": review.request.context, "format": format]
             let data = try await Bridge.transport(JSONEncoder().encode(fields), voice: "code", revision: route.revision)
             guard c.current, !Task.isCancelled else { throw CancellationError() }
             let proposal = try JSONDecoder().decode(ModelReply.self, from: data).text
             guard !proposal.isEmpty, proposal.utf16.count <= 12000 else { throw BridgeError.failed }
             let value = try await preview(opened, selected: selected, payload: ["proposal": proposal])
             guard self.opened?.basis == review.basis, selection == selected else { throw CancellationError() }
-            let replacements = value.files.compactMap { file in file.text.map { Edit(fileId: file.id, text: $0) } }
-            guard replacements.count == value.files.count else { throw BridgeError.failed }
+            let replacements = value.files.map { Edit(fileId: $0.id, text: $0.text) }
             text = Dictionary(uniqueKeysWithValues: replacements.map { ($0.fileId, $0.text) })
             reviewed = ReviewedChange(preview: value, edits: replacements.sorted { $0.fileId < $1.fileId })
         }
@@ -368,7 +388,7 @@ struct AdaptiveCoordinatedChangeView: View {
     private func save(_ review: ReviewedChange, opened: Opened) {
         let selected = selection
         guard canUseSavedFiles, review.preview.basis == opened.basis, review.edits == edits(opened),
-              !review.preview.files.contains(where: { !$0.diff.isEmpty && !$0.checks.issues.isEmpty }) else { return }
+              !review.preview.files.contains(where: { !$0.diff.isEmpty && $0.checks.status == .issues }) else { return }
         c.perform {
             reviewed = nil
             let fields = selected.fields(revision: c.revision).plus(["basis": opened.basis, "previewDigest": review.preview.previewDigest,
@@ -380,7 +400,11 @@ struct AdaptiveCoordinatedChangeView: View {
                 let changed = review.preview.files.filter { !$0.diff.isEmpty }.map(\.id).sorted()
                 guard result.int("version") == 1, result.str("status") == "saved", !files.isEmpty,
                       files.map({ $0.str("fileId") }).sorted() == changed,
-                      files.allSatisfy({ !$0.str("revision").isEmpty }) else { throw BridgeError.failed }
+                      files.allSatisfy({ saved in
+                          guard let original = opened.files.first(where: { $0.id == saved.str("fileId") }),
+                                let prior = Int64(original.draftRevision), prior >= 0, prior < Int64.max else { return false }
+                          return saved.str("revision") == String(prior + 1)
+                      }) else { throw BridgeError.failed }
                 receipt = "Saved \(files.count) reviewed private drafts."
             } catch let error as RequestError where ["STALE_REVISION", "INVALID_REQUEST", "NOT_AVAILABLE", "ACCESS_DENIED", "LIMIT_EXCEEDED"].contains(error.code) {
                 throw error

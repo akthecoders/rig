@@ -1,7 +1,7 @@
 // Private provider channel. Explicitly enabled routes, no persisted tokens, transcripts or tool execution.
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {naturalReady,naturalSpeech,warmNaturalVoice,closeNaturalVoice} from '../scripts/natural-voice.ts';
-import {audioReady,createVoice,sourceReviewInstruction,candidateReviewInstruction,speak,voiceReady} from '../scripts/voice.ts';
+import {audioReady,createVoice,coordinatedPrompt,coordinatedInstruction,sourceReviewInstruction,candidateReviewInstruction,speak,voiceReady} from '../scripts/voice.ts';
 import {decode,digest,only,textField} from './contracts.ts';
 import {sensitiveModelInput} from './source-checks.ts';
 
@@ -111,8 +111,26 @@ export function voiceService(enabled:boolean,audioOnly=false){
       return routes.result(result.text);
     }
     if(route==='code'){
-      only(q,'revision text context pairVersion references critique');
+      only(q,'revision text context pairVersion references critique format');
       const text=textField(q.text,1000),original=textField(q.context,6000,true);
+      if(q.format!==undefined){
+        if(q.format!=='coordinated-v1'||q.critique!==undefined||q.references!==undefined||q.pairVersion!==undefined)throw Error();
+        const source=decode(original);
+        only(source,'requirement targets');
+        if(source.requirement!==undefined)textField(source.requirement,6000,true);
+        if(!Array.isArray(source.targets)||!source.targets.length||source.targets.length>6)throw Error();
+        for(const [i,target] of source.targets.entries()){
+          only(target,'slot kind text');
+          if(target.slot!==i+1||!['source','test','contract'].includes(target.kind))throw Error();
+          textField(target.text,6000,true);
+        }
+        if([text,original,source.requirement??'',...source.targets.map(t=>t.text)].some(sensitiveModelInput))
+          throw Error('Remove sensitive values from the selected inputs.');
+        const request={system:coordinatedInstruction,text:coordinatedPrompt(text,{requirement:source.requirement,targets:source.targets}),coordinatedSlots:source.targets.length};
+        const result=await prompt('code',request,()=>engine!.ask(text,[],original,false,'','coordinated'),signal);
+        routes.check(q);
+        return result;
+      }
       if(q.critique!==undefined){
         if(q.pairVersion!==undefined||q.references!==undefined||!status().pairDestination||!isRecord(q.critique))throw Error();
         only(q.critique,'version candidate');

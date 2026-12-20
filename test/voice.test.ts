@@ -85,9 +85,15 @@ test('built-in source and verification roles keep exact text separate and reject
   assert.deepEqual(JSON.parse(review.messages[1].content),{original:source,request:instruction});
   assert.notEqual(code.messages[0].content,review.messages[0].content);
   assert.ok(code.max_tokens>review.max_tokens);
+  const selected={requirement:'Keep pins',targets:[{slot:1,kind:'source',text:'const pin=true;'},
+    {slot:2,kind:'test',text:'checkPin();'}]};
+  const coordinated=prompt(instruction,[],JSON.stringify(selected),false,'','coordinated');
+  assert.equal(coordinated.max_tokens,code.max_tokens);
+  assert.match(coordinated.messages[0].content,/edits array/);
+  assert.match(coordinated.messages[1].content,/File 1 .*const pin=true;.*File 2 .*checkPin\(\);.*Keep pins.*Keep formatting/s);
   const choice={finish_reason:'stop',message:{content:source}};
   assert.equal(answer({choices:[choice]},'code'),source);
-  for(const mode of ['code','review'] as const){
+  for(const mode of ['code','review','coordinated'] as const){
     const finished={finish_reason:'stop',message:{content:'  fixture\n'}};
     assert.equal(answer({choices:[finished]},mode),'  fixture\n');
     for(const reason of ['length',undefined,'tool_calls'])assert.throws(()=>answer({choices:[{...finished,finish_reason:reason}]},mode));

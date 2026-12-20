@@ -1,4 +1,5 @@
 import {stripTypeScriptTypes} from 'node:module';
+import {Script} from 'node:vm';
 
 type SyntaxResult={available:boolean;summary:string;issue?:string;syntaxError?:boolean};
 const malformedJson={available:true,syntaxError:true,summary:'JSON syntax checked.',issue:'The candidate contains malformed JSON.'};
@@ -56,6 +57,27 @@ function checkTypeScript(text:string):SyntaxResult{
   }
 }
 
+function checkJavaScript(text:string):SyntaxResult{
+  if(Buffer.byteLength(text)>12*1024)return {available:false,summary:'JavaScript exceeds the 12 KiB syntax check limit.'};
+  let units=0;
+  for(const _ of text.matchAll(/[A-Za-z0-9_$]+|[^\s]/gu)){
+    if(++units>2048)return {available:false,summary:'JavaScript exceeds the syntax check complexity limit.'};
+  }
+  const summary='Checked classic JavaScript syntax with the Node parser.';
+  try{
+    // Constructing a Script compiles script grammar without evaluating it.
+    new Script(text);
+    return {available:true,summary};
+  }catch(error){
+    // A .js name does not say which grammar the host chose. A script parse
+    // error near module or wrapper syntax cannot establish invalid JavaScript.
+    if(!(error instanceof SyntaxError)||/\b(?:import|export|await|using)\b/.test(text)||
+      /illegal return|new\.target/i.test(error.message))
+      return {available:false,summary:'Could not establish classic JavaScript syntax for this input.'};
+    return {available:true,syntaxError:true,summary,issue:'The Node parser rejected the candidate JavaScript syntax.'};
+  }
+}
+
 const credential=/\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_[a-zA-Z0-9_]{30,255}|github_pat_[a-zA-Z0-9_]{30,255}|xox[baprs]-[a-zA-Z0-9-]{16,255}|glpat-[a-zA-Z0-9_-]{20,255})\b/g;
 
 // Retained snapshots may predate the current checks. Inspect each proposed
@@ -84,6 +106,7 @@ export function checkSource(name:string,before:string,candidate:string){
   let syntax:SyntaxResult={available:false,summary:'No syntax parser is available for this file format.'};
   if(/\.json$/i.test(name))syntax=checkJson(candidate);
   if(/\.(?:[cm]?ts)$/i.test(name))syntax=checkTypeScript(candidate);
+  if(/\.js$/i.test(name))syntax=checkJavaScript(candidate);
   if(syntax.issue)issues.push(syntax.issue);
   const status=issues.length?'issues':syntax.available?'clear':'unavailable';
   const syntaxError=syntax.syntaxError===true;

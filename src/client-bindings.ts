@@ -330,7 +330,7 @@ group('Studio',`
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
-/delivery = delivery.changeOpen delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.prepare delivery.update delivery.review delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
+/delivery = @provider delivery.changeOpen delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.prepare delivery.update delivery.review delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
 /research = research.open research.ask research.widen research.stop research.compare
 /proposal-files /files = file.list
 /file /file-text = file.open

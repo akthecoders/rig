@@ -33,6 +33,15 @@ export function adaptiveCapability(name:string){return capabilities[name.split('
 
 type Call=(operation:string,input?:Data,researchProject?:string)=>Promise<Data>;
 type Say=(...args:unknown[])=>void;
+type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
+type ChangeSelection={input:Data;fileIds:Set<string>;requirement?:string};
+type ChangeRequest={format:'coordinated-v1';text:string;context:string};
+function changeRequest(value:unknown):ChangeRequest{
+  if(!isRecord(value)||value.format!=='coordinated-v1'||typeof value.text!=='string'||!value.text||value.text.length>1000||
+    typeof value.context!=='string'||!value.context||value.context.length>6000)throw Error('A model request is unavailable for this selection. Review manual edits with /delivery change-preview.');
+  only(value,'format text context');
+  return {format:value.format,text:value.text,context:value.context};
+}
 function itemAt(rows:Data[],value:string,description:string){
   const item=rows[Number(value)-1];
   if(!/^[1-9]\d*$/.test(value)||!item)throw Error('Choose '+description+' from the displayed list.');
@@ -43,7 +52,7 @@ function word(text:string){
   return space<0?[text,''] as const:[text.slice(0,space),text.slice(space).trimStart()] as const;
 }
 
-export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say,taskRevision?:()=>Promise<string>){
+export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say,taskRevision?:()=>Promise<string>,modelCall?:ModelCall){
   let brief:Data|undefined;
   let goals:Data[]=[],goal:Data|undefined,report:Data|undefined;
   let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
@@ -51,9 +60,12 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let researchTurn:{id:string;projectId?:string}|undefined;
   let deliveries:Data[]=[],delivery:Data|undefined,manifest:Data|undefined;
   let failureBasis:Data|undefined,repair:Data|undefined;
-  let changeSet:{input:Data;fileIds:Set<string>}|undefined,changeReview:Data|undefined,tapReview:Data|undefined;
+  let changeSet:ChangeSelection|undefined,changeReview:Data|undefined,tapReview:Data|undefined;
+  let modelEpoch=0,modelReview:{selection:ChangeSelection;epoch:number;projectId:string;request:ChangeRequest;revision:string;destination:string}|undefined;
+  function cancelModel(){modelReview=undefined;modelEpoch++}
   let runner:Data|undefined,reversal:Data|undefined,reversalReview:Data|undefined,reversalPending=false;
   function clearDeliveryPreparation(){
+    cancelModel();
     failureBasis=repair=manifest=runner=reversal=reversalReview=undefined;
     changeSet=changeReview=tapReview=undefined;
     reversalPending=false;
@@ -331,19 +343,92 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     showResearch(result);
     say(result.canWiden?'Use /research follow QUESTION or /research widen.':'Use /research follow QUESTION or /research stop.');
   }
+  function presentChange(selection:ChangeSelection,preview:Data,manual?:Data[]){
+    if(changeSet!==selection||preview.version!==1||preview.basis!==selection.input.basis||!preview.previewDigest||
+      !Array.isArray(preview.files)||preview.files.length!==selection.fileIds.size||new Set(preview.files.map(f=>f.fileId)).size!==selection.fileIds.size||
+      preview.files.some(f=>!selection.fileIds.has(f.fileId)||typeof f.text!=='string'||manual&&!manual.some(e=>e.fileId===f.fileId&&e.text===f.text)))
+      throw Error('The returned preview differs from the selected files. Open the selection again.');
+    say('Compare each diff with the requirement. Static checks do not test behavior.');
+    if(selection.requirement)for(const line of selection.requirement.split('\n'))say(line);
+    if(selection.input.instruction)say('Request',selection.input.instruction);
+    for(const file of preview.files){
+      say('Draft change',file.kind,file.name,'·',file.fileId);
+      if(file.diff)for(const line of file.diff.split('\n'))say(line);
+      else say('Unchanged');
+      say('Static checks',file.checks.status,'·',file.checks.summary);
+      for(const issue of file.checks.issues)say(issue);
+    }
+    if(preview.files.some((file:Data)=>file.diff&&file.checks.issues.length)){
+      say('Resolve the reported issues and use /delivery change-preview to review the revisions.');
+      return;
+    }
+    const edits=preview.files.map(({fileId,text}:Data)=>({fileId,text}));
+    changeReview={...selection.input,edits,previewDigest:preview.previewDigest};
+    say('Use /delivery change-save confirm to save the reviewed changes as private drafts.');
+  }
+  async function changeModel(action:string,body:string){
+    const reviewed=modelReview;
+    modelReview=undefined;
+    changeReview=tapReview=undefined;
+    const selection=changeSet,projectId=project(),epoch=modelEpoch;
+    if(!selection||!projectId||!modelCall)throw Error('Open a private task and select its files using /delivery change-open.');
+    const sending=action==='change-send';
+    if(sending&&(body!=='confirm'||!reviewed||reviewed.selection!==selection||reviewed.epoch!==epoch||reviewed.projectId!==projectId))
+      throw Error('Review the request with /delivery change-model before using /delivery change-send confirm.');
+    if(!sending&&body)throw Error('Use /delivery change-model to review the selected request.');
+    const current=()=>{
+      if(changeSet!==selection||project()!==projectId||modelEpoch!==epoch)throw Error('The selection changed. Review the model request again.');
+    };
+    const {basis,...openFields}=selection.input;
+    const route=async()=>{
+      const result=await modelCall('status');
+      current();
+      if(result.code!==true||typeof result.codeDestination!=='string'||!result.codeDestination||typeof result.revision!=='string'||!result.revision)
+        throw Error('Connect a coding model in Settings.');
+      if(sending&&(reviewed!.revision!==result.revision||reviewed!.destination!==result.codeDestination))
+        throw Error('The coding destination changed. Review the request again.');
+      return {revision:result.revision as string,destination:result.codeDestination as string};
+    };
+    const {revision,destination}=await route();
+    const opened=await call('delivery.changeOpen',openFields);
+    current();
+    if(opened.basis!==basis)throw Error('The selected files changed. Reopen the selection to review the latest revisions.');
+    const request=changeRequest(opened.modelRequest);
+    if(!sending){
+      const visible=(text:string)=>JSON.stringify(text).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,c=>
+        c.split('').map(unit=>'\\u'+unit.charCodeAt(0).toString(16).padStart(4,'0')).join(''));
+      say('Coding model',visible(destination),'· request format',request.format);
+      say('Instruction',visible(request.text));
+      say('Context',visible(request.context));
+      say('Use /delivery change-send confirm to send these exact fields or /delivery cancel-preview to discard.');
+      modelReview={selection,epoch,projectId,request,revision,destination};
+      return;
+    }
+    if(request.text!==reviewed!.request.text||request.context!==reviewed!.request.context)
+      throw Error('The model request changed. Review the request again.');
+    const result=await modelCall('code',{...request,revision},revision);
+    current();
+    if(typeof result.text!=='string'||!result.text.trim()||result.text.length>24000||!result.text.isWellFormed())
+      throw Error('The coding model returned an unsupported proposal.');
+    const preview=await call('delivery.changePreview',{...selection.input,proposal:result.text});
+    await route();
+    presentChange(selection,preview);
+  }
+
   async function fileChangeCommand(action:string,body:string){
     if(body==='help'){
       say('Choose one to six existing source, test or contract IDs from /proposal-files. A requirement may be a ticket or decision.');
       say('Use /delivery change-open {"fileIds":["FILE_ID"],"requirementFileId":"OPTIONAL_ID"}');
       say('Then /delivery change-preview {"edits":[{"fileId":"FILE_ID","text":"complete replacement text"}]}. Include every selected file once, including unchanged files.');
-      say('Enter newlines inside JSON strings as \\n. Workspace and Mac also support explicit model generation.');
+      say('Enter newlines inside JSON strings as \\n. To request a model proposal, include an instruction or requirementFileId when opening the files, then use /delivery change-model.');
       say('Review each diff and check, then /delivery change-save confirm. Use /delivery cancel-preview to discard this review.');
       return;
     }
+    if(action==='change-model'||action==='change-send')return changeModel(action,body);
     if(action==='change-open'){
       changeSet=changeReview=tapReview=undefined;
       const fields=decode(body);
-      only(fields,'fileIds requirementFileId');
+      only(fields,'fileIds requirementFileId instruction');
       const {fileIds,requirementFileId}=fields;
       if(!Array.isArray(fileIds)||fileIds.length<1||fileIds.length>6||fileIds.some(id=>typeof id!=='string'||!id)||
         new Set(fileIds).size!==fileIds.length||requirementFileId!==undefined&&typeof requirementFileId!=='string')
@@ -359,8 +444,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         say(file.kind,file.name,'·',file.fileId,'· revision',file.revision,'· draft',file.draftRevision);
         for(const line of file.text.split('\n'))say(line);
       }
-      changeSet={input:{...input,basis:opened.basis},fileIds:new Set(fileIds)};
+      changeSet={input:{...input,basis:opened.basis},fileIds:new Set(fileIds),requirement:opened.requirement?.text};
       say('Use /delivery change-preview {"edits":[{"fileId":"FILE_ID","text":"complete replacement text"}]}');
+      if(opened.modelRequest)say('Use /delivery change-model to review a coding model request for these files.');
       return;
     }
     if(action==='change-preview'){
@@ -372,22 +458,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(!Array.isArray(edits)||edits.length!==changeSet.fileIds.size||edits.some(e=>!isRecord(e)||typeof e.text!=='string'||!changeSet!.fileIds.has(e.fileId))||
         new Set(edits.map(e=>e.fileId)).size!==edits.length)throw Error('Supply one complete replacement per selected file, including unchanged files.');
       edits.forEach(e=>only(e,'fileId text'));
-      const input={...changeSet.input,edits};
-      const preview=await call('delivery.changePreview',input);
-      for(const file of preview.files){
-        say('Draft change',file.kind,file.name,'·',file.fileId);
-        if(file.diff)for(const line of file.diff.split('\n'))say(line);
-        else say('Unchanged');
-        say('Static checks',file.checks.status,'·',file.checks.summary);
-        for(const issue of file.checks.issues)say(issue);
-      }
-      if(preview.files.some((file:Data)=>file.diff&&file.checks.issues.length)){
-        say('Resolve the reported issues and use /delivery change-preview to review the revisions.');
-        return;
-      }
-      changeReview={...input,previewDigest:preview.previewDigest};
-      say('Use /delivery change-save confirm to save the reviewed changes as private drafts.');
-      return;
+      const selection=changeSet;
+      return presentChange(selection,await call('delivery.changePreview',{...selection.input,edits}),edits);
     }
     if(body!=='confirm'||!changeReview)throw Error('Review the exact draft set with /delivery change-preview, then use /delivery change-save confirm.');
     const input=changeReview;
@@ -467,7 +539,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     const [action,body]=word(arg);
-    if(['change-open','change-preview','change-save'].includes(action))return fileChangeCommand(action,body);
+    if(['change-open','change-preview','change-model','change-send','change-save'].includes(action))return fileChangeCommand(action,body);
     if(action==='tap-preview'||action==='tap-save')return tapCommand(action,body);
     if(action==='cancel-preview'&&!body){
       changeSet=changeReview=tapReview=undefined;
@@ -670,7 +742,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     for(const line of JSON.stringify(await call(operation,input),null,2).split('\n'))say(line);
   }
   return {
+    cancelModel,
     async command(cmd:string,arg:string){
+      if(cmd!=='/delivery'||arg!=='change-send confirm')cancelModel();
       if(cmd==='/adaptive')return advanced(arg);
       if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');
       if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg);
@@ -690,6 +764,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(full||researchTurn?.projectId)researchTurn=undefined;
     },
     async clear(){
+      cancelModel();
       changeSet=changeReview=tapReview=undefined;
       const prior=researchTurn;
       researchTurn=undefined;

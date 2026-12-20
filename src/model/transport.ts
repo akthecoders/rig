@@ -36,7 +36,8 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
   if(observe)headers['Rig-Request-Id']=observe.requestId;
   let path='',body:string|FormData|undefined;
   if(gateway){
-    body=JSON.stringify({version:1,task:role,model:r?.model,voice:r?.voice,input});
+    const {coordinatedSlots:_,...payload}=input;
+    body=JSON.stringify({version:1,task:role,model:r?.model,voice:r?.voice,input:payload});
   }else if(role==='probe'){
     path=ollama?'/api/tags':'/models';
   }else if(role==='speak'){
@@ -53,7 +54,15 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
     const content=photo&&!ollama?[{type:'text',text:prompt},{type:'image_url',image_url:{url:'data:'+input.mime+';base64,'+input.data}}]:prompt;
     const messages=[{role:'system',content:input.system||'Respond to the user. No tool use or claims of action.'},
       ...(input.history??[]),{role:'user',content,...(photo&&ollama?{images:[input.data]}:{})}];
-    body=JSON.stringify({model:r?.model,messages,stream:false,...(ollama?{think:false,options:{num_predict:role==='code'?2048:512}}:{})});
+    const slots=role==='code'&&ollama?input.coordinatedSlots:undefined;
+    // Constrain only the coordinated Ollama request. The daemon still verifies
+    // exact slot coverage, content and basis before returning a diff.
+    const format=slots?{type:'object',additionalProperties:false,required:['edits'],properties:{
+      edits:{type:'array',minItems:slots,maxItems:slots,items:{type:'object',additionalProperties:false,
+        required:['slot','text'],properties:{slot:{type:'integer',minimum:1,maximum:slots},text:{type:'string'}}}}
+    }}:undefined;
+    body=JSON.stringify({model:r?.model,messages,stream:false,...(ollama?{think:false,format,
+      options:{num_predict:role==='code'?2048:512,...(slots?{temperature:0}:{})}}:{})});
   }
   if(typeof body==='string')headers['content-type']='application/json';
   if(role==='speak')headers.accept='audio/wav, application/json';

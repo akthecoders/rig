@@ -9,12 +9,25 @@ import {createRequire} from 'node:module';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
+import {studioAdaptive} from '../src/studio-adaptive.ts';
 
 const fixture=new URL('../fixtures/todo/',import.meta.url);
 const read=name=>readFileSync(new URL(name,fixture),'utf8');
 const before=[read('cases/baseline-list.js'),read('cases/baseline-summary.js')];
 const first=[read('cases/candidate-list.js'),read('summary.js')];
 const fixed=[read('list.js'),read('summary.js')];
+// Compare only to a reviewed expression, without evaluating the proposal.
+// Equivalent rewrites outside this deliberately small grammar need human review.
+function matchesFilter(text,reference){
+  const parts=value=>value.replace(/[ \t\r\n]/g,'').replace(/;$/,'');
+  const normal=parts(reference),candidate=parts(text);
+  const start=normal.indexOf('item=>')+6,end=normal.lastIndexOf(')');
+  const prefix=normal.slice(0,start),suffix=normal.slice(end);
+  if(!candidate.startsWith(prefix)||!candidate.endsWith(suffix))return false;
+  const operator=normal.includes('||')?'||':'&&';
+  const filters=line=>line.slice(start,-suffix.length).split(operator).sort().join(operator);
+  return filters(normal)===filters(candidate);
+}
 const home=mkdtempSync(join(realpathSync(tmpdir()),'rig-todo-'));
 const env={HOME:home,HARNESS_HOME:join(home,'rig'),TMPDIR:home,LANG:'C',npm_config_offline:'true',
   PATH:dirname(process.execPath)+':'+process.env.PATH};
@@ -69,11 +82,50 @@ async function assignment(){
   return {scope,edit:{...scope,expectedTaskRevision:String(taskRevision)},requirementFileId:goal.brief.fileId,fileIds};
 }
 
+async function studioReview({scope,edit,fileIds,requirementFileId}){
+  let revision='fixture-route',sends=0;
+  const studio=studioAdaptive((op,input)=>call(op,{...scope,...input}),()=>projectId,()=>true,()=>{},
+    async()=>edit.expectedTaskRevision,async(action,request,pin)=>{
+      if(action==='status')return {revision,code:true,codeDestination:'Local fixture'};
+      assert.equal(action,'code');
+      assert.equal(request.format,'coordinated-v1');
+      assert.equal(pin,revision);
+      sends++;
+      return {text:JSON.stringify({edits:first.map((text,i)=>({slot:i+1,text}))})};
+    });
+  const command=arg=>studio.command('/delivery',arg);
+  await command('change-open '+JSON.stringify({fileIds,requirementFileId}));
+  await command('change-model');
+  studio.cancelModel();
+  await assert.rejects(command('change-send confirm'),/Review the request/);
+  await command('change-model');
+  revision='replaced-route';
+  await assert.rejects(command('change-send confirm'),/destination changed/);
+  assert.equal(sends,0);
+  await command('change-model');
+  await command('change-send confirm');
+  await assert.rejects(command('change-send confirm'),/Review the request/);
+  assert.equal(sends,1);
+  studio.reset(true);
+  console.log('Studio · Cancelled, changed and reused consents rejected. One reviewed fixture request reached preview.');
+}
+
 async function review({scope,edit,fileIds,requirementFileId}){
   const input={...edit,fileIds,requirementFileId};
   const {basis,modelRequest,files}=await call('delivery.changeOpen',input);
   assert.deepEqual(files.map(f=>f.text),before);
   assert.deepEqual(JSON.parse(modelRequest.context).targets.map(t=>t.text),before);
+  assert.equal(modelRequest.format,'coordinated-v1');
+  assert.ok(matchesFilter(fixed[0],fixed[0])&&matchesFilter(fixed[1],fixed[1]));
+  assert.ok(!matchesFilter(fixed[0].replace('item.pinned','!item.pinned'),fixed[0]));
+  for(const text of [before.join(''),before[0].repeat(4)]){
+    const combined=JSON.stringify({edits:[{slot:1,text},{slot:2,text:before.join('')}]});
+    await assert.rejects(call('delivery.changePreview',{...input,basis,proposal:combined}),/delivery.changePreview/);
+  }
+  const invalid=fileIds.map((fileId,i)=>({fileId,text:i===0?'const broken = ;':first[i]}));
+  const invalidReview=await call('delivery.changePreview',{...input,basis,edits:invalid});
+  assert.ok(invalidReview.files[0].checks.syntaxError&&!invalidReview.files[0].checks.executed);
+  await assert.rejects(call('delivery.changeSave',{...input,basis,edits:invalid,previewDigest:invalidReview.previewDigest}),/delivery.changeSave/);
   for(const id of fileIds)assert.ok(!modelRequest.context.includes(id));
   // Script the provider's wire format. No inference or network model is used.
   const proposal=JSON.stringify({edits:[{slot:2,text:first[1]},{slot:1,text:first[0]}]});
@@ -137,12 +189,12 @@ async function record(target,fileId,revision,stage,expectedFailures){
   assert.doesNotMatch(receipt.text,/TAP version|Subtest|\.mjs|stack:|file:\/\//);
   target.evidenceFileIds.push(saved.fileId);
   console.log('Node · '+revision+' / '+stage+' · '+preview.summary.passed+'/'+total+' passed, '+expectedFailures+' failed.');
-  return input;
 }
 
 async function exercise(){
   const assignmentData=await assignment();
   const {scope,fileIds}=assignmentData;
+  await studioReview(assignmentData);
   const target=await review(assignmentData);
   await checkBundle(scope,fileIds,target.deliveryId,first);
   await record(target,fileIds[0],'baseline','baseline',2);
@@ -164,29 +216,34 @@ async function exercise(){
   await record(revised,fileIds[0],'repair','withheld',0);
   const pending=await call('delivery.assessChecks',revised);
   assert.equal(pending.status,'blocked');
-  const last=await record(revised,fileIds[0],'repair','retest',0);
+  await record(revised,fileIds[0],'repair','retest',0);
   const result=await call('delivery.assessChecks',revised);
   assert.equal(result.status,'reported_repair_for_review',JSON.stringify(result.gaps));
   assert.equal(result.executionAllowed,false);
   assert.equal(result.applicationAllowed,false);
   console.log('Rig · '+result.status+' · '+result.observations.length+' observations, no checkout execution or application.');
-  return {...assignmentData,revised,last};
+
 }
 
 // Optional browser pass, using a fresh task and actual UI (no mocked RPC).
-async function browserExercise(){
-  const {chromium}=createRequire(process.env.RIG_PLAYWRIGHT?realpathSync(process.env.RIG_PLAYWRIGHT):import.meta.url)('playwright');
-  browser=await chromium.launch({headless:true,channel:'chrome',env,
-    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
-  const context=await browser.newContext({serviceWorkers:'block',permissions:[]});
-  await context.route('**/*',route=>{
-    const url=new URL(route.request().url());
-    const allowed=url.origin===origin||['index.html','list.js','summary.js','app.js'].some(name=>url.href===new URL(name,fixture).href);
-    return allowed?route.continue():route.abort();
-  });
-  const page=await context.newPage(),errors=[];
-  page.on('pageerror',e=>errors.push(e.name));
-  page.setDefaultTimeout(5000);
+async function localCodeRoute(){
+  // Only an explicitly supplied loopback Ollama port. No pulls or remote model names.
+  const port=Number(process.env.RIG_TODO_OLLAMA_PORT);
+  assert.ok(Number.isInteger(port)&&port>0&&port<=65535,'Set RIG_TODO_OLLAMA_PORT to the local Ollama port with llama3.2:3b already installed.');
+  const api=async(name,data={})=>{
+    const response=await fetch(origin+'/api/'+name,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
+      headers:{origin,'x-rig-session':key,'content-type':'application/json'},body:JSON.stringify(data)});
+    assert.ok(response.ok,name);
+    return response.json();
+  };
+  const {config,revision}=await api('settings');
+  const provider={id:'todo',label:'Daylist local',kind:'ollama',url:'http://127.0.0.1:'+port};
+  config.providers=[provider];
+  config.routes.code={provider:provider.id,model:'llama3.2:3b'};
+  config.timeout=50;
+  await api('configure',{revision,config,active:[provider.id],tokens:{}});
+}
+async function todoApp(page){
   await page.goto(new URL('index.html',fixture).href);
   const tasks=page.locator('#tasks .name');
   const titles=()=>tasks.allTextContents();
@@ -213,6 +270,22 @@ async function browserExercise(){
   await page.click('#reset');
   assert.deepEqual(await titles(),initial);
   console.log('Chrome · Todo clear, cross-list retention, undo, add, pin, completion, reload, remove and narrow layout passed.');
+}
+async function browserExercise(useModel){
+  const {chromium}=createRequire(process.env.RIG_PLAYWRIGHT?realpathSync(process.env.RIG_PLAYWRIGHT):import.meta.url)('playwright');
+  browser=await chromium.launch({headless:true,channel:'chrome',env,
+    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  const context=await browser.newContext({serviceWorkers:'block',permissions:[]});
+  await context.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    const allowed=url.origin===origin||['index.html','list.js','summary.js','app.js'].some(name=>url.href===new URL(name,fixture).href);
+    return allowed?route.continue():route.abort();
+  });
+  const page=await context.newPage(),errors=[];
+  page.on('pageerror',e=>errors.push(e.name));
+  page.setDefaultTimeout(5000);
+  if(useModel)await localCodeRoute();
+  else await todoApp(page);
   const {fileIds,scope,requirementFileId}=await assignment();
   const {workItemId,taskId,sessionId}=scope;
   await page.setViewportSize({width:1320,height:850});
@@ -228,7 +301,48 @@ async function browserExercise(){
     await act('change-start');
     for(const id of fileIds)await form('change-open').locator('[value="'+id+'"]').check();
     await field('change-open','requirementFileId').selectOption(requirementFileId);
+    if(useModel)await field('change-open','instruction').fill(process.argv.includes('--feedback')?
+      'Correct the earlier inverted pin check. Each function accepts (items, list). A completed, pinned item must remain. A completed unpinned item on another list must also remain. In clearList keep a row if its list differs OR it is unfinished OR its pinned flag is true. In clearCount count the opposite. Preserve globalThis and use item.list, item.done, item.pinned.':
+      'Implement these JavaScript interfaces with one assignment each.\nFile 1: globalThis.clearList = (items, list) => items.filter(item => ...);\nKeep if the list differs OR not done OR pinned is true.\nFile 2: globalThis.clearCount = (items, list) => items.filter(item => ...).length;\nCount tasks matching the list AND completed AND unpinned. Use item.list, item.done and item.pinned.');
     await submit('change-open');
+    if(useModel){
+      await act('change-model');
+      await page.getByText(/Send these contents to .*llama3.2:3b/).waitFor();
+      const proposed=page.waitForResponse(response=>response.url()===origin+'/api/workspace'&&
+        response.request().postDataJSON()?.op==='delivery.changePreview',{timeout:57000});
+      await act('change-send');
+      const received=await proposed;
+      assert.ok(received.ok(),'Model proposal failed validation.');
+      const preview=await received.json();
+      await page.locator('[data-ad-action="change-save"]').waitFor();
+      assert.equal(preview.files.length,2);
+      assert.ok(preview.files.every(f=>f.diff&&f.checks.status==='clear'&&!f.checks.executed));
+      await page.locator('.ad-body').getByText(/Pinned tasks must survive clearing/).first().waitFor();
+      for(const fileId of fileIds)assert.equal((await call('file.open',{...scope,fileId})).draftRevision,'0');
+      const unmatched=preview.files.filter(f=>!matchesFilter(f.text,fixed[fileIds.indexOf(f.fileId)]));
+      if(unmatched.length){
+        console.log('Local model · Reference comparison failed for '+unmatched.map(f=>f.name).join(', ')+'. No generated code was run or saved.');
+        // Exercise a reviewer replacing the proposal with known-good contents.
+        // Keep the failed model comparison distinct from successful recovery.
+        await act('change-edit');
+        for(const [slot,file] of preview.files.entries()){
+          const editor=field('change-preview','slot'+slot);
+          assert.equal(await editor.inputValue(),file.text.replaceAll('\r\n','\n'));
+          await editor.fill(fixed[fileIds.indexOf(file.fileId)]);
+        }
+        await submit('change-preview');
+        await act('change-save');
+        await form('delivery-save').waitFor();
+        for(const [i,fileId] of fileIds.entries())assert.equal((await call('file.open',{...scope,fileId})).text,fixed[i]);
+        assert.deepEqual(errors,[]);
+        console.log('Chrome · Corrected both files from the reviewed fixture and verified the saved private drafts.');
+        process.exitCode=1;
+        return;
+      }
+      assert.deepEqual(errors,[]);
+      console.log('Chrome · Local llama3.2:3b proposed two filters matching the tested reference. Neither was run or saved.');
+      return;
+    }
     for(let slot=0;slot<2;slot++){
       const editor=field('change-preview','slot'+slot);
       const index=before.indexOf(await editor.inputValue());
@@ -268,7 +382,7 @@ async function browserExercise(){
 }
 try{
   await launch();
-  if(process.argv.includes('--browser'))await browserExercise();
+  if(process.argv.includes('--model')||process.argv.includes('--browser'))await browserExercise(process.argv.includes('--model'));
   else await exercise();
 }catch(error){
   // An exception during navigation can otherwise include the temporary session key.

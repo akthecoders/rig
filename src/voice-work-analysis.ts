@@ -198,13 +198,13 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
     });
 }
 
-function evidenceLine(hit:Data){
+function evidenceLine(hit:Data,number:number,includeExcerpt=true){
   const name=label(hit,'title','Saved result');
   const project=display(hit.projectName);
   const revision=typeof hit.revision==='string'&&/^\d{1,10}$/u.test(hit.revision)?' revision '+hit.revision:'';
   const line=Number.isSafeInteger(hit.line)&&hit.line>0?' line '+hit.line:'';
-  const excerpt=display(hit.excerpt,210);
-  return name+(project?' from '+project:'')+revision+line+'.'+(excerpt?' '+excerpt:'');
+  const excerpt=includeExcerpt?display(hit.excerpt,210):'';
+  return 'Passage '+number+'. '+name+(project?' from '+project:'')+revision+line+'.'+(excerpt?' '+excerpt:'');
 }
 
 async function research(w:VoiceWork,action:string,part?:string):Promise<VoiceResult>{
@@ -223,15 +223,33 @@ async function research(w:VoiceWork,action:string,part?:string):Promise<VoiceRes
     action==='ask'?await w.project('research.ask',{turnId,question}):await w.project('research.widen',{turnId});
   w.state.analysisResearch={projectId:w.projectId,turnId:result.turnId};
   const entries=rows(result.results);
-  const cited=result.answer?.citations?.[0];
-  const first=result.answer?.kind==='abstain'?undefined:entries[Number.isInteger(cited)?cited-1:0];
-  const excerpt=first?display(result.answer?.text??first.excerpt,190):'';
+  const {answer}=result;
+  const citations=answer?.citations;
+  const excerpt=answer?.text;
+  const coverage=result.truncated?'The search reached its coverage limit.':'';
+  if(answer?.kind==='passage'&&!result.truncated&&Array.isArray(citations)&&citations.length&&citations.length<=entries.length&&
+    citations.every(number=>Number.isSafeInteger(number)&&number>=1&&number<=entries.length)&&
+    typeof excerpt==='string'&&excerpt.length<=320&&excerpt.isWellFormed()&&display(excerpt,320)){
+    const [number]=citations;
+    const first=entries[number-1];
+    const cited=new Set<number>(citations);
+    if(cited.size===citations.length&&citations.every(index=>{
+      const source=entries[index-1]?.excerpt;
+      return typeof source==='string'&&source.trim()===excerpt;
+    })){
+      const ordered=new Set([...cited,...entries.map((_,index)=>index+1)]);
+      return {
+        summary:'Passage '+number+' from '+label(first,'title','a saved source')+'. '+excerpt,
+        detail:lines(['Cited evidence '+[...cited].join(', '),excerpt,
+          ...[...ordered].slice(0,4).map(index=>evidenceLine(entries[index-1],index,!cited.has(index)))])
+      };
+    }
+  }
+  const reason=answer?.kind==='abstain'?display(result.reason,600):'';
+  const summary=entries.length?'I cannot confirm an answer from the saved passages.':'I found no matching saved evidence.';
   return {
-    summary:first?'I found '+entries.length+' saved research '+(entries.length===1?'match. ':'matches. ')+
-      'From '+label(first,'title','a saved source')+'.'+(excerpt?' '+excerpt:''):
-      (result.answer?.kind==='abstain'?'I cannot confirm an answer. '+display(result.reason):'I found no matching saved evidence.'),
-    detail:lines([display(result.reason),...entries.slice(0,4).map(evidenceLine),
-      result.truncated?'The search reached its coverage limit.':''])
+    summary:reason?summary+' '+reason:summary,
+    detail:lines([reason,coverage,...entries.slice(0,4).map((hit,index)=>evidenceLine(hit,index+1))])
   };
 }
 

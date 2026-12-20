@@ -44,6 +44,29 @@ async function fixture(t:TestContext){
   return {calls,confirm,create,view,rpc,say};
 }
 
+test('voice research keeps the complete grounded passage and abstains on a mismatched measure',async t=>{
+  const {rpc,say,create,calls}=await fixture(t);
+  await create();
+  const {previewId}=await rpc('context.preview',{kind:'folder',name:'Operations'});
+  const {generation,source}=await rpc('context.apply',{previewId});
+  const passage='Billing latency '+('measured during the exercise '.repeat(8))+'was 840 ms.';
+  assert.ok(passage.length>210&&passage.length<=320);
+  await rpc('context.refresh',{generation,version:source.version,sourceId:source.id,revision:'r1',
+    files:[...['chart','notes','dashboard','observations'].map((kind,index)=>({
+      path:'appendix'+index+'.md',text:'Billing latency '+kind
+    })),{path:'latency.md',text:passage},{path:'volume.md',text:'Queue retries took 3 seconds.'}]});
+  const answer=await say('Research what was the billing latency?');
+  assert.ok(answer.summary.includes(passage),answer.summary);
+  assert.ok(answer.detail.includes(passage),answer.detail);
+  assert.match(answer.summary,/Passage 5/);
+  assert.match(answer.detail,/Passage 5.*line 1/i);
+  assert.ok(answer.detail.indexOf('Passage 5')<answer.detail.indexOf('Passage 1'));
+  const missing=await say('Research how many queue retries?');
+  assert.match(missing.summary,/cannot confirm/i);
+  assert.doesNotMatch(missing.summary,/3 seconds/i);
+  assert.deepEqual(calls,[]);
+});
+
 test('opt-in voice mode switches private work and binds each decision to one current review',async t=>{
   const {calls,rpc,say,view,confirm,create}=await fixture(t);
   const {projectId}=await rpc('lab.seed',{route:'mixed'});

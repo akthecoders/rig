@@ -88,6 +88,43 @@ test('unseen goal, stale review, replan, document and recovery share one authori
   assert.equal((await call('goal.start',{...key,expectedRevision:next.revision,previewId:next.previewId})).status,'disproved');
 });
 
+test('research binds a reported state or count to its subject and preserves the case of units',async t=>{
+  const {bind,call}=await pilot(t);
+  const observations=[
+    'Billing is disabled.',
+    'Cart uses the enabled archive.',
+    'Search is enabled.\nSearch is disabled.',
+    'Mail retries delayed recovery by 30 seconds.',
+    'Queue retries: 3',
+    'Inventory recorded 4 requests.',
+    'Shipping retries affected 12 requests.',
+    'Payment attempts: 3 seconds.',
+    'Buffer size: 32 MB',
+    'Buffer size: 32 Mb',
+    'Ledger size: 8 MB\nLedger size: 8 Mb',
+    'Image size: 64 MB',
+    'Image size: 64 MB'
+  ];
+  await call('context.refresh',{...await bind('Observations'),revision:'one',
+    files:observations.map((text,i)=>({path:'notes/'+i+'.md',text}))});
+  const ask=async(question:string)=>{
+    const result=await call('research.open',{question,mode:'context'});
+    assert.equal(result.externalReads,0);
+    assert.ok(result.results.length,question);
+    return result.answer;
+  };
+  for(const [question,expected] of [
+    ['Is billing enabled?',observations[0]],['Is billing disabled?',observations[0]],
+    ['How many queue retries?',observations[4]],['How many inventory requests?',observations[5]]
+  ])assert.deepEqual(await ask(question),{kind:'passage',text:expected,citations:[1]},question);
+  for(const question of ['Is cart enabled?','Is search enabled?','How many mail retries?',
+    'How many shipping retries?','How many payment attempts?','What is the buffer size?',
+    'What is the ledger size?','Is billing enabled now?']){
+    assert.deepEqual(await ask(question),{kind:'abstain',citations:[]},question);
+  }
+  assert.deepEqual(await ask('What is the image size?'),{kind:'passage',text:observations[11],citations:[1,2]});
+});
+
 test('staged research, lazy graph, three-hop impact, changed evidence, expired cursors and relink fencing',async t=>{
   const {bind,call,dir,edit}=await pilot(t);
   const source=await bind('Atlas');

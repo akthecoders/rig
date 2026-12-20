@@ -1,0 +1,156 @@
+import {updateBytes} from './files.js';
+
+export function changeView(s,t){
+  const {esc,btn,field,select,area,submit,lineList}=t;
+  const {opened,edits,route,preview,uncertain}=s.change;
+  const cancel=btn('change-close','Back to deliveries');
+  if(!opened){
+    const ready=s.files.filter(f=>!f.conflict);
+    const files=ready.filter(f=>['source','test','contract'].includes(f.kind));
+    const requirements=ready.filter(f=>['ticket','decision'].includes(f.kind));
+    return `<form data-ad-form="change-open" class="ad-section ad-fields">
+      <h3>Coordinate file changes</h3>
+      <p>Choose up to six saved snapshots. Review their changes together before saving private drafts.</p>
+      <fieldset class="ad-checklist"><legend>Implementation files</legend>
+      ${files.map(f=>`<label><input type="checkbox" name="fileIds" value="${esc(f.fileId)}">
+        <span>${esc(f.name)} · ${esc(f.kind)}${f.hasDraft?' · draft':''}</span></label>`).join('')||'<p>Import source, test or contract files in Files first.</p>'}</fieldset>
+      ${select('requirementFileId','Requirement',[['','No linked requirement'],...requirements.map(f=>[f.fileId,f.name])])}
+      ${area('instruction','Optional change request','','maxlength="400"')}
+      <div class="ad-actions">${files.length?submit('Open files'):''}${cancel}</div></form>`;
+  }
+  if(route)return `<article class="ad-card ad-fields"><h3>Send these contents to ${esc(route.destination)}?</h3>
+    <p>The Code model receives the following instruction and selected text. Review for private data.</p>
+    <pre class="ad-patch">${esc(opened.modelRequest.text)}</pre><pre class="ad-patch">${esc(opened.modelRequest.context)}</pre>
+    <div class="ad-actions">${btn('change-send','Send to Code model',{primary:true})}${btn('change-edit','Return to files')}</div></article>`;
+  if(preview){
+    const blocked=preview.files.some(f=>f.diff&&f.checks.issues.length);
+    return `<section class="ad-section"><h3>Review coordinated change</h3>
+      <p>Only changed drafts will be saved. The checkout stays untouched.</p>
+      ${preview.files.map(f=>`<article class="ad-card"><h4>${esc(f.name)}</h4>
+        <pre class="ad-patch" tabindex="0">${esc(f.diff||'Unchanged')}</pre>
+        ${f.diff?`<p>${esc(f.checks.summary)}</p>${lineList(f.checks.issues)}`:''}</article>`).join('')}
+      ${uncertain?'<p>Check the saved drafts in Files before starting another change. The save was not retried.</p>':''}
+      <div class="ad-actions">${uncertain?'':(blocked?'':btn('change-save','Save private drafts',{primary:true}))+btn('change-edit','Edit again')}${cancel}</div></section>`;
+  }
+  return `<form data-ad-form="change-preview" class="ad-section ad-fields"><h3>Coordinate file changes</h3>
+    ${opened.requirement?`<details open><summary>${esc(opened.requirement.name)}</summary><pre class="ad-patch">${esc(opened.requirement.text)}</pre></details>`:''}
+    ${s.change.input.instruction?`<p>${esc(s.change.input.instruction)}</p>`:''}
+    ${opened.files.map((file,i)=>`<label>${esc(file.name)}
+      <textarea name="slot${i}" rows="9" maxlength="64000" spellcheck="false">
+${esc(edits[i].text)}</textarea></label>`).join('')}
+    <div class="ad-actions">${submit('Review changes')}
+    ${opened.modelRequest?btn('change-model','Review Code model request'):'<small>Manual editing only. Model drafting requires a short, eligible request and file selection.</small>'}
+    ${cancel}</div></form>`;
+}
+
+export async function changeAction(s,action,form,call,binding){
+  const change=s.change;
+  switch(action){
+    case 'change-start':
+      s.files=(await call('file.list')).files;s.change={};return;
+    case 'change-close':s.change=undefined;return;
+    case 'change-open':{
+      const input={expectedTaskRevision:binding.taskRevision,fileIds:form.getAll('fileIds'),
+        requirementFileId:form.get('requirementFileId')||undefined,instruction:form.get('instruction').trim()||undefined};
+      const opened=await call('delivery.changeOpen',input);
+      s.change={input,opened,edits:opened.files.map(({fileId,text})=>({fileId,text}))};return;
+    }
+    case 'change-edit':change.preview=change.route=undefined;return;
+    case 'change-model':{
+      if(!change.opened.modelRequest||change.edits.some((e,i)=>updateBytes(e.text,form.get('slot'+i))!==change.opened.files[i].text))
+        throw Error('Review your manual edits first or restore the opened files before requesting a suggestion.');
+      const status=await binding.providerCall('provider-status');
+      if(!status.code||!status.codeDestination||!status.revision)throw Error('Connect a Code model in Settings first.');
+      change.route={revision:status.revision,destination:status.codeDestination};return;
+    }
+    case 'change-preview':case 'change-send':{
+      const {input,opened,edits,route}=change;
+      const request={...input,basis:opened.basis};
+      if(action==='change-send'){
+        change.route=undefined;
+        const active=()=>route&&!document.hidden&&document.hasFocus()&&binding.current();
+        const guard=async()=>{
+          if(!active())throw Error('Review a fresh request.');
+          const state=await binding.providerCall('provider-status');
+          const current=await call('delivery.changeOpen',input);
+          if(!active()||!state.code||state.codeDestination!==route.destination||state.revision!==route.revision||
+             current.basis!==opened.basis||JSON.stringify(current.modelRequest)!==JSON.stringify(opened.modelRequest))
+            throw Error('Files or Code route changed. Reopen and review the request.');
+        };
+        await guard();
+        const result=await binding.providerCall('code',{revision:route.revision,...opened.modelRequest},route.revision);
+        await guard();
+        if(!result?.text)throw Error('No proposal returned.');
+        request.proposal=result.text;
+      }else request.edits=edits.map(({fileId,text},i)=>({fileId,text:updateBytes(text,form.get('slot'+i))}));
+      const preview=await call('delivery.changePreview',request);
+      change.edits=preview.files.map(({fileId,text})=>({fileId,text}));
+      change.preview=preview;return;
+    }
+    case 'change-save':{
+      if(change.uncertain||!change.preview)throw Error('Review the current drafts in Files.');
+      change.uncertain=true;
+      const saved=await call('delivery.changeSave',{...change.input,basis:change.opened.basis,edits:change.edits,
+        previewDigest:change.preview.previewDigest});
+      const expected=change.preview.files.filter(f=>f.diff);
+      if(saved.status!=='saved'||expected.length!==saved.files.length||!expected.every(f=>saved.files.some(row=>row.fileId===f.fileId)))
+        throw Error('The draft save could not be confirmed.');
+      s.files=(await call('file.list')).files;
+      s.selectedChanges=saved.files.map(row=>row.fileId);
+      s.change=s.delivery=undefined;s.deliveryEdit=true;return;
+    }
+  }
+}
+
+export function tapView(s,t){
+  const {btn,submit,field,area,select,esc,json}=t;
+  const cancel=btn('tap-close','Back to evidence');
+  const {preview}=s.tap;
+  if(preview){
+    const {report,summary}=preview;
+    return `<article class="ad-card ad-fields"><h3>${esc(report.stage)} · ${esc(summary.outcome)}</h3>
+      <p>${summary.passed} passed · ${summary.failed} failed · ${summary.skipped} skipped or pending</p>
+      <p>Review the supplied receipt. Rig saves only the record below in your private project Files. It is available to your other tasks in this project.</p>
+      <pre class="ad-patch" tabindex="0">${esc(json(report))}</pre>
+      <div class="ad-actions">${btn('tap-save','Save check receipt',{primary:true})}${cancel}</div></article>`;
+  }
+  const checks=s.checkReport.reportTargets.filter(row=>row.deliveryId===s.delivery.deliveryId)
+    .flatMap(row=>row.checks.map(id=>[row.stage+'/'+id,row.stage+' · '+id]));
+  return `<form data-ad-form="tap-preview" class="ad-section ad-fields"><h3>Import Node TAP</h3>
+    <p>Use complete, flat Node TAP v13 output from a run against this exact revision. Rig cannot verify who ran the tests.</p>
+    ${select('target','Stage and check',checks)}
+    ${field('checkDigest','Check definition SHA-256','','required pattern="[a-f0-9]{64}"')}
+    <div class="ad-form-grid">${field('observer','Observer ID','','required') }${field('receiptId','Unique receipt ID','','required')}</div>
+    ${field('observedAt','Observation time in Unix milliseconds','','type="number" required min="1"')}
+    ${area('raw','TAP output','','required maxlength="65536" spellcheck="false"')}
+    <details class="ad-fields"><summary>Optional failure location for repair</summary>
+      ${select('fileId','File',[['','No location'],...s.delivery.bundle.files.map(f=>[f.fileId,f.name])])}
+      ${field('line','Line','','type="number" min="1"') }${field('message','Failure summary')}</details>
+    <div class="ad-actions">${submit('Review receipt') }${cancel}</div></form>`;
+}
+
+export async function tapAction(s,action,form,call,target){
+  const current=()=>({...target(),policy:s.manifest.policy,evidenceFileIds:s.checkIds??[],previousDeliveryId:s.previousCheckDelivery||undefined});
+  switch(action){
+    case 'tap-start':s.tap={};return;
+    case 'tap-close':s.tap=undefined;return;
+    case 'tap-preview':{
+      const {target:pair,checkDigest,observer,receiptId,observedAt,fileId,line,message,raw}=Object.fromEntries(form);
+      const [stage,checkId]=pair.split('/');
+      if(!fileId&&(line||message))throw Error('Select the file for this failure.');
+      const selection={stage,checkId,checkDigest,observer,receiptId,observedAt:Number(observedAt),
+        diagnostic:fileId?{fileId,line:Number(line),message}:undefined};
+      const input={...current(),selection,raw};
+      const preview=await call('delivery.tapPreview',input);
+      s.tap={input,preview};return;
+    }
+    case 'tap-save':{
+      const {input,preview}=s.tap;
+      s.tap=s.checkReport=undefined;
+      const saved=await call('delivery.tapSave',{...input,previewDigest:preview.previewDigest});
+      s.checkIds=[...s.checkIds,saved.fileId];
+      s.checkFiles=(await call('file.list')).files;
+      s.checkReport=await call('delivery.assessChecks',current());return;
+    }
+  }
+}

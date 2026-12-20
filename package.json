@@ -10,6 +10,7 @@
     "daemon": "node src/daemon.ts",
     "harness": "node src/cli.ts",
     "test": "node --test test/*.test.ts",
+    "test:todo": "node scripts/verify-todo.mjs",
     "test:docker": "HARNESS_DOCKER_TEST=1 node --test test/docker-sync.test.ts",
     "gate:isolation": "node src/gate.ts",
     "gate:record": "node src/gate.ts --record",

@@ -110,7 +110,7 @@ export async function studio(){
     const project=adaptiveProject();
     if(!project)throw Error('Open a project with /projects and /project N first.');
     return ask(operation,input,project);
-  },adaptiveProject,adaptiveEnabled,say);
+  },adaptiveProject,adaptiveEnabled,say,async()=>String((await scoped('work.get')).taskRevision));
   const paper=(operation:string,input:Data={})=>{
     if(!doc)throw Error('Open a document with /docs and /doc N.');
     return scoped(operation,{documentId:doc.documentId,...input});

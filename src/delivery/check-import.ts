@@ -1,0 +1,81 @@
+import {fail,only,type Data} from '../contracts.ts';
+import {readCheckReport} from './check-evidence.ts';
+
+type Summary={outcome:'failed'|'passed'|'unavailable';total:number;passed:number;failed:number;skipped:number};
+const footerKeys=['tests','suites','pass','fail','cancelled','skipped','todo','duration_ms'];
+const invalid=():never=>fail(400,'Supply a complete flat Node TAP v13 report with matching test results and totals.');
+
+export function parseTapSummary(text:string):Summary{
+  if(typeof text!=='string'||text.length>256*1024||!text.isWellFormed()||/\0|\r(?!\n)/.test(text))invalid();
+  const lines=text.split(/\r?\n/);
+  if(lines.shift()!=='TAP version 13')invalid();
+  let total=0,passed=0,failed=0,skipped=0,todo=0,plan:number|undefined;
+  let heading:string|undefined,afterPoint=false,diagnostics=false,footerIndex=0;
+  for(const line of lines){
+    if(diagnostics){
+      if(line==='  ...')diagnostics=false;
+      else if((line&&!line.startsWith('  '))||/^  (?:type: ['"]?suite\b|failureType: ['"]?(?:testTimeoutFailure|cancelledByParent|testAborted|subtestsFailed)\b|code: ['"]?ERR_TEST_TIMEOUT\b)/.test(line))invalid();
+      continue;
+    }
+    if(!line)continue;
+    if(plan!==undefined){
+      const field=/^# ([a-z_]+) (\S+)$/.exec(line);
+      if(!field||field[1]!==footerKeys[footerIndex])return invalid();
+      if(field[1]==='duration_ms'){
+        if(!/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(field[2])||!Number.isFinite(Number(field[2])))invalid();
+      }else if(field[2]!==String([total,0,passed,failed,0,skipped,todo][footerIndex]))invalid();
+      footerIndex++;
+      continue;
+    }
+    if(line==='  ---'&&afterPoint){
+      diagnostics=true;
+      afterPoint=false;
+      continue;
+    }
+    afterPoint=false;
+    if(line.startsWith('# Subtest: ')){
+      if(heading!==undefined)invalid();
+      heading=line.slice('# Subtest: '.length);
+      continue;
+    }
+    if(line.startsWith('# ')){
+      if(/^# (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms|Bail out!|Interrupted while running:)(?:\s|$)/i.test(line)||
+        /^# (?:timeout\b|timed out\b|\[?(?:output )?truncated\b)/i.test(line))invalid();
+      continue;
+    }
+    if(line.startsWith('1..')){
+      if(heading!==undefined||line!=='1..'+total)invalid();
+      plan=total;
+      continue;
+    }
+    const directiveAt=line.indexOf(' #');
+    const point=/^(ok|not ok) ([1-9]\d*)(?: - (.*))?$/u.exec(directiveAt<0?line:line.slice(0,directiveAt));
+    if(!point||point[2]!==String(total+1)||heading!==undefined&&heading!==(point[3]??''))return invalid();
+    heading=undefined;
+    afterPoint=true;
+    total++;
+    if(directiveAt>=0){
+      const directive=/^ # (SKIP|TODO)(?: .*)?$/iu.exec(line.slice(directiveAt));
+      if(!directive)return invalid();
+      if(directive[1].toUpperCase()==='SKIP')skipped++;
+      else todo++;
+    }else if(point[1]==='ok')passed++;
+    else failed++;
+  }
+  if(diagnostics||plan===undefined||footerIndex!==footerKeys.length)invalid();
+  return {outcome:failed?'failed':skipped||todo||!total?'unavailable':'passed',total,passed,failed,skipped:skipped+todo};
+}
+
+export function buildTapReport(target:Data,selection:Data,raw:string,now:number){
+  only(target,'schemaVersion kind deliveryId revision bundleDigest manifestDigest contentDigest stage checks');
+  only(selection,'stage checkId checkDigest observer receiptId observedAt diagnostic');
+  const {checks,...header}=target;
+  const {stage,checkId,checkDigest,observer,receiptId,observedAt,diagnostic}=selection;
+  if(stage!==header.stage||!Array.isArray(checks)||!checks.includes(checkId))
+    fail(400,'Choose a check from this delivery stage.');
+  if(!Number.isSafeInteger(now)||!Number.isSafeInteger(observedAt)||observedAt>now)
+    fail(400,'Supply an observation time at or before the current time.');
+  const summary=parseTapSummary(raw);
+  const parsed=readCheckReport(JSON.stringify({...header,observer,checks:[{checkId,checkDigest,outcome:summary.outcome,receiptId,observedAt,diagnostic}]}));
+  return {report:{schemaVersion:1,kind:'delivery-checks',...parsed},summary};
+}

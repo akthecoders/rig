@@ -171,6 +171,15 @@ skill-review = skill.review
 skill-save = skill.teach skill.correct
 skill-use = skill.use
 skill-withdraw = skill.withdraw
+change-start = file.list
+change-open = delivery.changeOpen
+change-model = @provider
+change-preview = delivery.changePreview
+change-send = @provider delivery.changeOpen delivery.changePreview
+change-save = delivery.changeSave file.list
+change-close change-edit tap-start tap-close = @form
+tap-preview = delivery.tapPreview
+tap-save = delivery.tapSave file.list delivery.assessChecks
 delivery-list = delivery.list
 delivery-open delivery-refresh = delivery.get
 delivery-edit-cancel delivery-manifest-close delivery-review-close delivery-review-open delivery-manifest-open = @form
@@ -321,7 +330,7 @@ group('Studio',`
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
-/delivery = delivery.get delivery.prepare delivery.update delivery.review delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
+/delivery = delivery.changeOpen delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.prepare delivery.update delivery.review delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
 /research = research.open research.ask research.widen research.stop research.compare
 /proposal-files /files = file.list
 /file /file-text = file.open
@@ -380,10 +389,10 @@ export function clientBinding(client:string,path:string,name:string){
 // share the enclosing component's scope. Each reviewed source file must be
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
-  ['AdaptiveDelivery.swift','Review a private patch and reconcile supplied delivery observations','private task and selected snapshots','check the delivery revision or reconciliation status'],
+  ['AdaptiveDelivery.swift AdaptiveCoordinatedChange.swift','Review a private patch and reconcile supplied delivery observations','private task and selected snapshots','check the delivery revision or reconciliation status'],
   ['AdaptiveMap.swift','Attach and refresh approved source snapshots or explore impact','project sources and approved folder grants','refresh the graph generation and inspect the source'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor and authorized source revisions','repeat the scoped search or refresh the skill'],
-  ['AdaptiveWorkspace.swift adaptive-work.js adaptive.js studio-adaptive.ts','Choose a goal, context source, skill or delivery and review transitions','selected project and work session','reopen the selected item and reconcile its revision'],
+  ['AdaptiveWorkspace.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Choose a goal, context source, skill or delivery and review transitions','selected project and work session','reopen the selected item and reconcile its revision'],
   ['AssistantHome.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
   ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected local HTML in the current private task','reopen the page and verify the saved procedure revision'],

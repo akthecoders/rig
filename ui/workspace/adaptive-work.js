@@ -1,3 +1,4 @@
+import {changeView,changeAction,tapView,tapAction} from './adaptive-change.js';
 import {updateBytes,unwrapReplacement} from './files.js';
 import {priorityView,priorityAction} from './adaptive-priority.js';
 
@@ -256,7 +257,7 @@ function deliveryForm(s,t){
       ${field('repository','Repository label','','required maxlength="120" placeholder="owner/repository"')}
       <div class="ad-form-grid">${field('base','Base ref','','required maxlength="120"')}${field('head','Proposed head ref','','required maxlength="120"')}</div>
       ${patches.length?`<div class="ad-checklist" aria-label="Changed private drafts">${patches.map(file=>
-        `<label><input type="checkbox" name="fileIds" value="${esc(file.fileId)}"><span>${esc(file.name)}</span></label>`).join('')}</div>`:
+        `<label><input type="checkbox" name="fileIds" value="${esc(file.fileId)}" ${s.selectedChanges?.includes(file.fileId)?'checked':''}><span>${esc(file.name)}</span></label>`).join('')}</div>`:
         '<p>Save changed drafts in Files to prepare a bundle.</p>'}</div>`}
     ${editable}<div class="ad-actions">${current||patches.length?submit(current?'Save review edits':'Create patch bundle'):''}${btn('delivery-edit-cancel','Cancel')}</div>
   </form>`;
@@ -362,6 +363,7 @@ function deliveryChecks(s,t){
           '<p>Import a CI snapshot in Files to add supplied evidence.</p>'}</fieldset>
       <div class="ad-actions">${submit('Assess selected reports')}${btn('delivery-checks-open','Refresh reports')}</div></form>
     ${report?`<div data-check-report><h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
+      ${s.manifest.policy.toolchain==='node'?btn('tap-start','Import Node TAP'):''}
       ${t.lineList(report.gaps)}
       ${report.repair.changedFiles.length?`<h4>Changes since the failed candidate</h4>${t.lineList(report.repair.changedFiles.map(f=>
         f.name+' · Draft revision '+f.fromRevision+' → '+f.toRevision))}`:''}
@@ -435,8 +437,10 @@ export function workView(pane,s,t){
       (s.demonstrations?.length?'<section class="ad-card ad-fields"><h3>From your saved tab demonstrations</h3>'+
         '<p>Review the recorded controls, parameters and expected outcomes before teaching a new private skill.</p>'+
         s.demonstrations.map((d,i)=>t.btn('skill-demonstration',d.lesson.title+' · revision '+d.revision,{id:i})).join('')+'</section>':'');
+  if(s.change)return changeView(s,t);
+  if(s.tap)return tapView(s,t);
   return s.deliveryEdit?deliveryForm(s,t):s.delivery?deliveryDetail(s,t):
-    sectionList('Delivery reviews','delivery-new',s.items,'deliveryId','review',t);
+    sectionList('Delivery reviews','delivery-new',s.items,'deliveryId','review',t)+t.btn('change-start','Coordinate file changes');
 }
 
 function goalDraft(s,form){
@@ -644,7 +648,9 @@ async function skillAction(s,action,id,form,call,t,binding){
 async function deliveryAction(s,action,id,form,call,t,binding){
   const expectedTaskRevision=binding.taskRevision;
   const target=()=>({deliveryId:s.delivery.deliveryId,expectedRevision:s.delivery.revision,expectedTaskRevision});
-  const clearRehearsal=()=>{s.repair=undefined;s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
+  if(action.startsWith('change-'))return changeAction(s,action,form,call,binding);
+  if(action.startsWith('tap-'))return tapAction(s,action,form,call,target);
+  const clearRehearsal=()=>{s.selectedChanges=s.change=s.tap=s.repair=undefined;s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
     s.checkIds=s.previousCheckDelivery=undefined;};
   const open=async deliveryId=>{s.delivery=await call('delivery.get',{deliveryId});s.deliveryReview=s.deliveryEdit=false;clearRehearsal();};
   switch(action){
@@ -653,7 +659,7 @@ async function deliveryAction(s,action,id,form,call,t,binding){
     case 'delivery-refresh':return open(s.delivery.deliveryId);
     case 'delivery-new':case 'delivery-edit':
       s.files=(await call('file.list')).files;s.deliveryEdit=true;return;
-    case 'delivery-edit-cancel':s.deliveryEdit=false;return;
+    case 'delivery-edit-cancel':s.selectedChanges=undefined;s.deliveryEdit=false;return;
     case 'delivery-save':{
       const value=Object.fromEntries(form);
       const details={plan:{summary:value.summary,risks:t.lines(value.risks),checks:t.lines(value.checks)},

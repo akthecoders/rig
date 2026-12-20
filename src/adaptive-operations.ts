@@ -1,6 +1,8 @@
 // RPC v2. One allowlist for the daemon, loopback web transport and Studio.
 const scope='workItemId taskId sessionId ';
 const edit=scope+'expectedTaskRevision ';
+const change=edit+'fileIds requirementFileId instruction';
+const tap=edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId selection raw';
 const repair=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest text';
 const goal=scope+'goalId expectedRevision';
 const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
@@ -21,6 +23,9 @@ export const adaptiveFields:Record<string,string>={
   'skill.correct':edit+'skillId expectedRevision lesson reason','skill.review':edit+'skillId expectedRevision reviewDigest cases',
   'skill.use':edit+'skillId revision input','skill.withdraw':edit+'skillId expectedRevision',
   'delivery.list':scope,'delivery.get':scope+'deliveryId',
+  'delivery.changeOpen':change,'delivery.changePreview':change+' basis edits proposal',
+  'delivery.changeSave':change+' basis edits previewDigest',
+  'delivery.tapPreview':tap,'delivery.tapSave':tap+' previewDigest',
   'delivery.prepare':edit+'fileIds repository base head plan critique pr',
   'delivery.update':edit+'deliveryId expectedRevision plan critique pr ciFileId policyFileId releaseFileId metricFileIds',
   'delivery.manifest':edit+'deliveryId expectedRevision policy',
@@ -42,6 +47,6 @@ export const adaptiveChanges=new Set([
   'goal.open','goal.preview','goal.revise','goal.start','goal.pause','goal.resume','goal.stop','goal.decide',
   'trigger.import','context.apply','context.remove','context.refresh','context.import','context.scanApply','context.trackStop',
   'skill.teach','skill.correct','skill.review','skill.withdraw',
-  'delivery.prepare','delivery.repairSave','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
+  'delivery.prepare','delivery.changeSave','delivery.tapSave','delivery.repairSave','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
 ]);
 export const adaptiveCapabilities=['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'];

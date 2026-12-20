@@ -13,7 +13,7 @@ import {providerFeedFormat} from '../src/provider-intake.ts';
 import {teams,people,tasks} from '../fixtures/org/people.ts';
 
 const staticFiles=new Map(Object.entries({
-  '/adaptive-priority.js':'adaptive-priority.js','/adaptive.js':'adaptive.js','/adaptive-knowledge.js':'adaptive-knowledge.js','/adaptive-work.js':'adaptive-work.js','/adaptive.css':'adaptive.css',
+  '/adaptive-change.js':'adaptive-change.js','/adaptive-priority.js':'adaptive-priority.js','/adaptive.js':'adaptive.js','/adaptive-knowledge.js':'adaptive-knowledge.js','/adaptive-work.js':'adaptive-work.js','/adaptive.css':'adaptive.css',
   '/team.html':'index.html',
   '/journey.js':'journey.js','/journey.css':'journey.css',
   '/settings.intake.js':'settings.intake.js','/settings.html':'settings.html','/settings.js':'settings.js','/settings.css':'settings.css',

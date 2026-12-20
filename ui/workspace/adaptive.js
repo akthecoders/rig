@@ -290,7 +290,7 @@ export class AdaptiveWorkspace {
     }).join('');
     const body=dialog.querySelector('.ad-body');
     body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:workView)(pane,state,tool)+
-      (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'?preparationView(state):'');
+      (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
     if(active){
       const control=[...body.querySelectorAll('[data-ad-action]')].find(e=>e.dataset.adAction===active.action&&e.dataset.id===active.id);
       (control??body).focus({preventScroll:true});
@@ -425,7 +425,7 @@ export class AdaptiveWorkspace {
     }catch(error){
       if(sequence!==this.#sequence)return;
       if(error.accessLost){this.close(false);binding.accessLost(error);return}
-      if(pane==='delivery'&&['delivery-repair-send','delivery-repair-save','delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action))repaint=true;
+      if(pane==='delivery'&&['change-send','change-save','tap-save','delivery-repair-send','delivery-repair-save','delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action))repaint=true;
       if(pane==='research'){
         this.#cancelResearchLease();
         for(const name of ['research','question','turns','comparison','comparisonQuestion'])delete this.#state[name];

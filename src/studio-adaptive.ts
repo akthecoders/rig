@@ -1,5 +1,5 @@
 import {adaptiveFields} from './adaptive-operations.ts';
-import {decode,type Data} from './contracts.ts';
+import {decode,isRecord,only,type Data} from './contracts.ts';
 
 const capabilities:Record<string,string>={
   goal:'adaptiveGoals.v1',trigger:'adaptiveGoals.v1',context:'projectContext.v1',graph:'projectContext.v1',
@@ -22,6 +22,8 @@ export const adaptiveHelp=[
   'Research     /research QUESTION   /research project QUESTION   /research private QUESTION   /research follow QUESTION',
   'Rehearsal    /deliveries   /delivery N   /delivery manifest POLICY_JSON   /delivery reversal   /delivery simulate RECEIPTS_JSON',
   'Checks       /delivery assess {"evidenceFileIds":["ID"],"policy":{...}}   Uses the reviewed manifest policy if omitted',
+  'Draft set    /delivery change-open help   /delivery change-preview JSON   /delivery change-save confirm',
+  'TAP receipt  /delivery tap-preview help   /delivery tap-preview JSON   /delivery tap-save confirm   /delivery cancel-preview',
   'Preparation  /delivery runner POLICY_JSON   /delivery runner-reconcile JSON   /delivery correlate JSON',
   'Local undo   /delivery preview-reversal   /delivery review-reversal confirm   /delivery apply-reversal confirm   /delivery reversal-status',
   'More         /research widen   /research stop   /research compare relay|work|media QUESTION   /adaptive [OPERATION [JSON]]'
@@ -41,7 +43,7 @@ function word(text:string){
   return space<0?[text,''] as const:[text.slice(0,space),text.slice(space).trimStart()] as const;
 }
 
-export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say){
+export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say,taskRevision?:()=>Promise<string>){
   let brief:Data|undefined;
   let goals:Data[]=[],goal:Data|undefined,report:Data|undefined;
   let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
@@ -49,9 +51,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let researchTurn:{id:string;projectId?:string}|undefined;
   let deliveries:Data[]=[],delivery:Data|undefined,manifest:Data|undefined;
   let failureBasis:Data|undefined,repair:Data|undefined;
+  let changeSet:{input:Data;fileIds:Set<string>}|undefined,changeReview:Data|undefined,tapReview:Data|undefined;
   let runner:Data|undefined,reversal:Data|undefined,reversalReview:Data|undefined,reversalPending=false;
   function clearDeliveryPreparation(){
     failureBasis=repair=manifest=runner=reversal=reversalReview=undefined;
+    changeSet=changeReview=tapReview=undefined;
     reversalPending=false;
   }
 
@@ -327,6 +331,118 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     showResearch(result);
     say(result.canWiden?'Use /research follow QUESTION or /research widen.':'Use /research follow QUESTION or /research stop.');
   }
+  async function fileChangeCommand(action:string,body:string){
+    if(body==='help'){
+      say('Choose one to six existing source, test or contract IDs from /proposal-files. A requirement may be a ticket or decision.');
+      say('Use /delivery change-open {"fileIds":["FILE_ID"],"requirementFileId":"OPTIONAL_ID"}');
+      say('Then /delivery change-preview {"edits":[{"fileId":"FILE_ID","text":"complete replacement text"}]}. Include every selected file once, including unchanged files.');
+      say('Enter newlines inside JSON strings as \\n. Workspace and Mac also support explicit model generation.');
+      say('Review each diff and check, then /delivery change-save confirm. Use /delivery cancel-preview to discard this review.');
+      return;
+    }
+    if(action==='change-open'){
+      changeSet=changeReview=tapReview=undefined;
+      const fields=decode(body);
+      only(fields,'fileIds requirementFileId');
+      const {fileIds,requirementFileId}=fields;
+      if(!Array.isArray(fileIds)||fileIds.length<1||fileIds.length>6||fileIds.some(id=>typeof id!=='string'||!id)||
+        new Set(fileIds).size!==fileIds.length||requirementFileId!==undefined&&typeof requirementFileId!=='string')
+        throw Error('Select one to six distinct IDs from /proposal-files and an optional requirementFileId.');
+      if(!taskRevision)throw Error('Open a task in Studio first.');
+      const input={...fields,expectedTaskRevision:await taskRevision()};
+      const opened=await call('delivery.changeOpen',input);
+      if(opened.requirement){
+        say('Requirement',opened.requirement.name,'·',opened.requirement.fileId,'· revision',opened.requirement.revision,'· draft',opened.requirement.draftRevision);
+        for(const line of opened.requirement.text.split('\n'))say(line);
+      }
+      for(const file of opened.files){
+        say(file.kind,file.name,'·',file.fileId,'· revision',file.revision,'· draft',file.draftRevision);
+        for(const line of file.text.split('\n'))say(line);
+      }
+      changeSet={input:{...input,basis:opened.basis},fileIds:new Set(fileIds)};
+      say('Use /delivery change-preview {"edits":[{"fileId":"FILE_ID","text":"complete replacement text"}]}');
+      return;
+    }
+    if(action==='change-preview'){
+      changeReview=tapReview=undefined;
+      if(!changeSet)throw Error('Select the private files with /delivery change-open first.');
+      const fields=decode(body);
+      only(fields,'edits');
+      const {edits}=fields;
+      if(!Array.isArray(edits)||edits.length!==changeSet.fileIds.size||edits.some(e=>!isRecord(e)||typeof e.text!=='string'||!changeSet!.fileIds.has(e.fileId))||
+        new Set(edits.map(e=>e.fileId)).size!==edits.length)throw Error('Supply one complete replacement per selected file, including unchanged files.');
+      edits.forEach(e=>only(e,'fileId text'));
+      const input={...changeSet.input,edits};
+      const preview=await call('delivery.changePreview',input);
+      for(const file of preview.files){
+        say('Draft change',file.kind,file.name,'·',file.fileId);
+        if(file.diff)for(const line of file.diff.split('\n'))say(line);
+        else say('Unchanged');
+        say('Static checks',file.checks.status,'·',file.checks.summary);
+        for(const issue of file.checks.issues)say(issue);
+      }
+      if(preview.files.some((file:Data)=>file.diff&&file.checks.issues.length)){
+        say('Resolve the reported issues and use /delivery change-preview to review the revisions.');
+        return;
+      }
+      changeReview={...input,previewDigest:preview.previewDigest};
+      say('Use /delivery change-save confirm to save the reviewed changes as private drafts.');
+      return;
+    }
+    if(body!=='confirm'||!changeReview)throw Error('Review the exact draft set with /delivery change-preview, then use /delivery change-save confirm.');
+    const input=changeReview;
+    clearDeliveryPreparation();
+    delivery=undefined;
+    deliveries=[];
+    const saved=await call('delivery.changeSave',input);
+    say(saved.recovered?'Recovered the saved private draft set.':'Saved private draft set.');
+    for(const file of saved.files??[])say(file.fileId,'· draft revision',file.revision);
+    say('Use /proposal-files to inspect the current drafts or /deliveries to reopen a bundle.');
+  }
+
+  async function tapCommand(action:string,body:string){
+    if(body==='help'){
+      say('Open the delivery with /deliveries and /delivery N. Review its policy with /delivery manifest POLICY_JSON.');
+      say('Use /delivery tap-preview {"selection":{"stage":"candidate","checkId":"unit","checkDigest":"CHECK_DEFINITION_DIGEST","observer":"engineer","receiptId":"run-1","observedAt":1700000000000},"raw":"COMPLETE NODE TAP OUTPUT"}');
+      say('Supply a complete flat Node TAP v13 report including numbered results, the trailing plan and totals. Encode each newline in JSON as \\n.');
+      say('Use the actual observation time in epoch milliseconds, the check definition digest, and TAP output you already have. Optional diagnostic fields are fileId, line and message.');
+      say('Optional policy, previousDeliveryId and evidenceFileIds select the retest basis. For repairs, include the original and subsequent report IDs together. Defaults use the saved repair and reviewed policy.');
+      say('Review the receipt, then /delivery tap-save confirm to save it privately.');
+      return;
+    }
+    if(!delivery)throw Error('Choose a delivery with /deliveries and /delivery N first.');
+    if(action==='tap-preview'){
+      tapReview=changeSet=changeReview=undefined;
+      const fields=decode(body);
+      only(fields,'selection raw policy evidenceFileIds previousDeliveryId');
+      if(!isRecord(fields.selection)||typeof fields.raw!=='string')throw Error('Provide the TAP text and observer selection. See /delivery tap-preview help.');
+      only(fields.selection,'stage checkId checkDigest observer receiptId observedAt diagnostic');
+      const policy=fields.policy??manifest?.policy??delivery.repair?.policy;
+      if(!policy)throw Error('Supply a policy or review one with /delivery manifest POLICY_JSON.');
+      const evidenceFileIds=fields.evidenceFileIds??delivery.repair?.evidenceFileIds;
+      const previousDeliveryId=fields.previousDeliveryId??delivery.repair?.previousDeliveryId;
+      if(!taskRevision)throw Error('Open a task in Studio first.');
+      const input={deliveryId:delivery.deliveryId,expectedRevision:delivery.revision,expectedTaskRevision:await taskRevision(),
+        policy,selection:fields.selection,raw:fields.raw,...(evidenceFileIds!==undefined&&{evidenceFileIds}),
+        ...(previousDeliveryId!==undefined&&{previousDeliveryId})};
+      const preview=await call('delivery.tapPreview',input);
+      const {total,passed,failed,skipped,outcome}=preview.summary;
+      say('Supplied TAP',outcome,'·',total,'total ·',passed,'passed ·',failed,'failed ·',skipped,'skipped');
+      if(previousDeliveryId)say('Previous delivery',previousDeliveryId);
+      if(evidenceFileIds?.length)say('Included evidence',...evidenceFileIds);
+      for(const line of JSON.stringify(preview.report,null,2).split('\n'))say(line);
+      tapReview={...input,previewDigest:preview.previewDigest};
+      say('Use /delivery tap-save confirm to save this receipt in your private project Files across tasks, or /delivery cancel-preview.');
+      return;
+    }
+    if(body!=='confirm'||!tapReview)throw Error('Review the supplied TAP with /delivery tap-preview, then use /delivery tap-save confirm.');
+    const input=tapReview;
+    tapReview=failureBasis=repair=undefined;
+    const saved=await call('delivery.tapSave',input);
+    say(saved.recovered?'Recovered the saved private check receipt.':'Saved private check receipt.',saved.fileId??'',saved.revision?'· revision '+saved.revision:'');
+    say('Use /delivery assess with the applicable receipt IDs to review coverage.');
+  }
+
   async function deliveryCommand(cmd:string,arg:string){
     if(cmd==='/deliveries'){
       delivery=undefined;
@@ -338,6 +454,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     if(/^\d+$/.test(arg)){
       clearDeliveryPreparation();
+      delivery=undefined;
       delivery=await call('delivery.get',{deliveryId:itemAt(deliveries,arg,'a delivery number').deliveryId});
       const {bundle}=delivery;
       say('Delivery',delivery.deliveryId,'· revision',delivery.revision,'·',delivery.status);
@@ -350,6 +467,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     const [action,body]=word(arg);
+    if(['change-open','change-preview','change-save'].includes(action))return fileChangeCommand(action,body);
+    if(action==='tap-preview'||action==='tap-save')return tapCommand(action,body);
+    if(action==='cancel-preview'&&!body){
+      changeSet=changeReview=tapReview=undefined;
+      say('Cleared the draft and TAP receipt previews.');
+      return;
+    }
+    if(body!=='help')changeSet=changeReview=tapReview=undefined;
     if((action==='manifest'||action==='runner')&&body==='help'){
       say('Example /delivery manifest {"toolchain":"node","checks":["unit"],"withheld":["negative-case"],"maxSteps":3,"maxSeconds":60,"maxOutputBytes":8192}');
       say('Toolchains node, python, swift. Checks unit, contract and typecheck for node or python. Swift uses build in place of typecheck.');
@@ -529,6 +654,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
+    if(operation==='delivery.changeSave')throw Error('Use /delivery change-preview followed by /delivery change-save confirm.');
+    if(operation==='delivery.tapSave')throw Error('Use /delivery tap-preview followed by /delivery tap-save confirm.');
     if(operation==='delivery.repairSave')throw Error('Use /delivery repair followed by /delivery save-repair confirm.');
     if(operation==='delivery.reversalReview'||operation==='delivery.reversalApply')
       throw Error('Use /delivery preview-reversal and the explicit local review or apply confirmation.');
@@ -539,6 +666,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     const input=body?decode(body):{};
     if(Object.keys(input).some(key=>!permitted.includes(key)))throw Error('Unexpected field. Use /adaptive '+operation+' help.');
+    if(operation.startsWith('delivery.'))changeSet=changeReview=tapReview=undefined;
     for(const line of JSON.stringify(await call(operation,input),null,2).split('\n'))say(line);
   }
   return {
@@ -562,6 +690,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(full||researchTurn?.projectId)researchTurn=undefined;
     },
     async clear(){
+      changeSet=changeReview=tapReview=undefined;
       const prior=researchTurn;
       researchTurn=undefined;
       if(prior)await call('research.stop',{turnId:prior.id},prior.projectId).catch(()=>{});

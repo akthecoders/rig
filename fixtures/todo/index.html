@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Daylist · Rig Todo project</title>
+<style>
+:root{color-scheme:dark;--line:#29323e;--accent:#a4e2c9;--soft:#9daab8;--paper:#151c25}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:0 22px 58px;max-width:850px;background:#0c1016;color:#f2f5fa;font:16px/1.5 system-ui,sans-serif}
+header,nav,section,form,li,footer,label,.actions{display:flex;align-items:center;gap:.7rem}
+header{padding:26px 0;border-bottom:1px solid var(--line);margin-bottom:clamp(28px,7vh,94px);font-size:19px;font-weight:650;letter-spacing:-.03em}
+header svg{background:var(--accent);color:#10291e;padding:5px;border-radius:9px}
+header small{margin-left:auto;font-weight:450;letter-spacing:normal}
+nav{gap:6px}small,footer,button,#remaining{color:var(--soft)}
+button,input{background:none;border:0;font:inherit;color:inherit}
+button{cursor:pointer;border-radius:9px;padding:8px 13px;font-size:14px;font-weight:530;color:var(--soft)}
+button:hover:enabled{background:#293643;color:white}
+button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true]{color:var(--accent);background:#19362e}
+button span{padding-left:9px;font-variant-numeric:tabular-nums;opacity:.8}
+section{justify-content:space-between}
+h1{font-size:clamp(36px,6vw,48px);margin:23px 0;letter-spacing:-.05em;line-height:1.22}
+form{border:1px solid #364553;border-radius:14px;padding:10px 11px 10px 18px;background:var(--paper)}
+form:focus-within{border-color:var(--accent)}
+form input{flex:1;min-width:0;outline:none}form input::placeholder{color:var(--soft)}
+form button{background:var(--accent);color:#10291e;padding-inline:18px}
+form button:hover:enabled{background:#c9fbea;color:#10291e}
+ul{padding:8px 18px;margin:18px 0 8px;list-style:none;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
+li{padding:16px 0;gap:4px}
+li+li{border-top:1px solid var(--line)}
+label{gap:15px;flex:1;min-width:0;cursor:pointer}
+label input{width:19px;height:19px;flex:none;margin:0;accent-color:var(--accent)}
+.name{overflow-wrap:anywhere}
+label input:checked+.name{text-decoration:line-through;color:var(--soft)}
+li button{display:grid;place-items:center;padding:9px}
+li button[aria-pressed=true]{color:#f3c887;background:#362e24}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.actions,footer{flex-wrap:wrap;justify-content:space-between}
+#clear:enabled{color:var(--accent)}
+footer{border-top:1px solid var(--line);margin-top:28px;padding-top:12px;font-size:13px}
+:focus-visible{outline:2px solid #c1f6ff;outline-offset:3px}
+@media(max-width:470px){body{padding-inline:14px}ul{padding-inline:12px}label{gap:10px}li button{padding:6px}header{margin-bottom:30px}}
+</style>
+<script defer src="list.js"></script><script defer src="summary.js"></script><script defer src="app.js"></script>
+</head><body>
+<header><svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 2 2 4-5M4 17l2 2 4-5M14 6h6M14 17h6"/></svg>Daylist<small>Rig · Todo project</small></header>
+<main>
+<nav aria-label="Task lists"><button id="work">Work<span id="workCount"></span></button><button id="home">Home<span id="homeCount"></span></button></nav>
+<section><h1 id="title">Work</h1><span id="remaining" role="status"></span></section>
+<form id="new"><input id="input" aria-label="New task" placeholder="What needs doing?" required maxlength="160" autocomplete="off"><button>Add task</button></form>
+<ul id="tasks" aria-label="Tasks"></ul>
+<template id="row"><li>
+<label><input type="checkbox"><span class="name"></span></label>
+<button class="pin"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3l7 7-2 1-4 4-1 4-9-9 4-1 4-4zM10 14l-7 7"/></svg></button>
+<button class="remove"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+</li></template>
+<div class="actions"><button id="undo">Undo last change</button><button id="clear">Clear completed</button></div>
+</main>
+<footer><span id="status">Clearing a list keeps pinned tasks. Changes stay in this browser.</span><button id="reset">Reset example</button></footer>
+</body></html>

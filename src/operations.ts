@@ -65,6 +65,9 @@ export const allowed:Record<string,string>={...adaptiveFields,
   'sync.recover':'eventId cancel','sync.start':'','sync.lifecycle':'',
   'events.read':'after limit','request.status':'originalRequestId','request.fenceLocal':'originalRequestId originalOperation generation deviceId'
 };
-export function receipt(result:Record<string,any>){
+export function receipt(result:Record<string,any>,operation?:string){
+  if(operation==='delivery.changeSave'&&result.version===1&&result.status==='saved'&&
+      Array.isArray(result.files)&&result.files.length>0&&result.files.length<=6)
+    return {version:1,status:'saved',files:result.files.map(({fileId,revision})=>({fileId,revision}))};
   return Object.fromEntries(Object.entries(result).filter(([k,v])=>/^(id|revision|archived|deleted|decision|[a-zA-Z]+(Id|Revision))$/.test(k)&&['boolean','string','number'].includes(typeof v)));
 }

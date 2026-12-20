@@ -961,7 +961,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(Buffer.byteLength(JSON.stringify({version:2,requestId:rid,ok:true,result}))>1048576)
         fail(413,'Result exceeds the maximum size.','RESULT_TOO_LARGE');
       if(mutation){
-        db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(actor,rid,p??null,voiceReceipt?.operation??op,hash,JSON.stringify(receipt(result)),Date.now());
+        db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(actor,rid,p??null,voiceReceipt?.operation??op,hash,JSON.stringify(receipt(result,op)),Date.now());
         db.prepare('INSERT INTO device_events(project_id,kind,subject,revision,created) VALUES(?,?,?,?,?)').run(
           p??result.projectId??result.id??null,op,result.documentId??a.documentId??result.taskId??a.taskId??null,result.revision??null,Date.now());
       }

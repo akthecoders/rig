@@ -12,6 +12,8 @@ import {assessCI, assessRelease, readCI, readMetrics, readPolicy, readRelease, t
 import {forgeIntent, readForgeSnapshot, reconcileForge} from './forge.ts';
 import {deliveryManifest} from './manifest.ts';
 import {assessCheckEvidence,readCheckReport} from './check-evidence.ts';
+import {coordinatedChange} from './change.ts';
+import {buildTapReport} from './check-import.ts';
 import {snapshotReversal} from './reversal.ts';
 
 export const deliverySchema = `
@@ -214,6 +216,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
         ORDER BY e.created_at DESC,e.delivery_id`).all(...scope);
       return {schemaVersion:1,items:rows.map(row=>({deliveryId:row.delivery_id,revision:String(row.revision),lastAction:row.action}))};
     }
+    if(op==='delivery.changeOpen'||op==='delivery.changePreview'||op==='delivery.changeSave')
+      return coordinatedChange(op,a,scope,ctx,workspace);
     if(op==='delivery.prepare'){
       expected(a.expectedTaskRevision,ctx.taskRevision);
       requireCapacity();
@@ -240,7 +244,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     expected(a.expectedRevision,prior.revision);
     if(reversal)return snapshotReversal(db,op,a,exact,ctx,scope,deliveryId,prior.revision,workspace,currentPatch);
     if(String(ctx.taskRevision)!==exact.taskRevision||exact.files.some(file=>!ctx.sourceAllowed(file.source,true)))stale();
-    if(op==='delivery.assessChecks'||op==='delivery.repairPreview'||op==='delivery.repairSave'){
+    const tap=op==='delivery.tapPreview'||op==='delivery.tapSave';
+    if(op==='delivery.assessChecks'||op==='delivery.repairPreview'||op==='delivery.repairSave'||tap){
       currentPatch();
       const trial=(key:string,file:Bundle,revision:string)=>{
         const created=db.prepare('SELECT revision,created_at,rowid FROM adaptive_delivery_events WHERE '+where+
@@ -250,16 +255,17 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
           createdAt:Number(created.at(-1)!.created_at),preparedAt:Number(created[0].created_at),sequence:Number(created[0].rowid)};
       };
       const origin=prior.repair;
-      if(origin&&a.previousDeliveryId!==origin.previousDeliveryId)
+      const previousDeliveryId=tap&&a.previousDeliveryId===undefined?origin?.previousDeliveryId:a.previousDeliveryId;
+      if(origin&&previousDeliveryId!==origin.previousDeliveryId)
         fail(409,'Compare this repair with its original failed delivery.','REPAIR_BASIS');
       let previous;
-      if(a.previousDeliveryId!==undefined){
-        const key=id(a.previousDeliveryId),draft=latest(key),file=patch(key,draft);
+      if(previousDeliveryId!==undefined){
+        const key=id(previousDeliveryId),draft=latest(key),file=patch(key,draft);
         if(file.files.some(row=>!ctx.sourceAllowed(row.source,false)))missing();
         previous=trial(key,file,draft.revision);
       }
       // Up to nine original receipts and twelve for the successor, one per file.
-      const evidenceFileIds=fileIds(a.evidenceFileIds,0,previous?21:12);
+      const evidenceFileIds=fileIds(tap&&a.evidenceFileIds===undefined?[]:a.evidenceFileIds,0,previous?21:12);
       const reports=evidenceFileIds.map(fileId=>attachment(fileId,'ci',readCheckReport));
       const current=trial(deliveryId,exact,prior.revision);
       const now=Date.now();
@@ -282,6 +288,27 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       const report=assessCheckEvidence(current,previous,reports,now);
       const assessmentDigest=digest(['delivery.failure.v1',scope,current.manifest.manifestDigest,report]);
       if(op==='delivery.assessChecks')return {...report,assessmentDigest};
+      if(tap){
+        const selection=a.selection;
+        if(!isRecord(selection))fail(400,'Choose one test result to import.');
+        const target=report.reportTargets.find(r=>r.deliveryId===deliveryId&&r.stage===selection.stage);
+        if(!target)fail(409,'This test stage is unavailable for the selected delivery.');
+        const raw=textField(a.raw,65536);
+        const imported=buildTapReport(target,selection,raw,now);
+        if(imported.report.checks[0].observedAt<current.createdAt)fail(409,'Use a result observed after this delivery revision.');
+        // Check the prospective result against all selected receipts before
+        // giving it a durable identity. Persist only the normalized summary.
+        const record=readCheckReport(JSON.stringify(imported.report));
+        const next=assessCheckEvidence(current,previous,[...reports,{citation:{fileId:'pending'},record}],now);
+        const observation=next.observations.find(row=>row.fileId==='pending');
+        if(!observation||observation.outcome==='stale')fail(409,'Supply a current observation from the last seven days.');
+        const previewDigest=digest(['delivery.tap.v1',scope,assessmentDigest,digest(raw),imported]);
+        if(op==='delivery.tapPreview')return {version:1,...imported,previewDigest};
+        if(previewDigest!==a.previewDigest)stale();
+        const name='Checks/'+digest([deliveryId,record.checks[0].receiptId]).slice(0,32)+'.json';
+        const saved=workspace.handle('file.import',{name,kind:'ci',text:JSON.stringify(imported.report)});
+        return {version:1,...saved};
+      }
       // A repair starts from a fresh, line-specific failed observation. It
       // never imports the test definition or promotes a reported pass.
       if(assessmentDigest!==a.assessmentDigest||previous||prior.repair)stale();

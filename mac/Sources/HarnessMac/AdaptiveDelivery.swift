@@ -23,6 +23,7 @@ struct AdaptiveDeliveryView: View {
     @State private var metrics = Set<String>()
     @State private var editing = false
     @State private var review = false
+    @State private var coordinating = false
 
     private var changes:[Record] { files.filter { ["source","contract","ci","test"].contains($0.str("kind")) && $0["changed"] as? Bool == true && $0["conflict"] as? Bool != true } }
     private func lines(_ s:String) -> [String] { s.components(separatedBy:.newlines).map { $0.trimmingCharacters(in:.whitespaces) }.filter { !$0.isEmpty } }
@@ -49,6 +50,17 @@ struct AdaptiveDeliveryView: View {
         c.perform { choose(try await c.call("delivery."+op,input,task:true)); try await load() }
     }
     var body:some View {
+        if coordinating {
+            AdaptiveCoordinatedChangeView(c: c, availableFiles: files, close: { coordinating = false }, didSave: load)
+        } else {
+            deliveries
+        }
+        Color.clear.frame(height:0).onAppear { c.perform { try await load() } }
+            .confirmationDialog("Record a private review of these exact drafts and observations?",isPresented:$review) {
+                Button("Record private review") { save("review",["reviewDigest":draft.str("reviewDigest")]) }
+            }
+    }
+    @ViewBuilder private var deliveries: some View {
         HStack {
             Menu("Saved deliveries") {
                 AdaptiveRows(rows:list) { r in Button(r.str("lastAction").capitalized+" · "+String(r.str("deliveryId").prefix(8))) {
@@ -56,6 +68,7 @@ struct AdaptiveDeliveryView: View {
                 } }
             }.disabled(list.isEmpty)
             Button("New delivery") { choose([:]) }
+            Button("Coordinate file changes") { coordinating = true }
             Spacer()
             Button("Refresh") { c.perform {
                 try await load()
@@ -63,10 +76,6 @@ struct AdaptiveDeliveryView: View {
             } }
         }
         if draft.isEmpty || editing { editor } else { detail }
-        Color.clear.frame(height:0).onAppear { c.perform { try await load() } }
-            .confirmationDialog("Record a private review of these exact drafts and observations?",isPresented:$review) {
-                Button("Record private review") { save("review",["reviewDigest":draft.str("reviewDigest")]) }
-            }
     }
     private var editor:some View {
         Panel {
@@ -176,7 +185,21 @@ private struct AdaptiveVerificationView: View {
     @State private var evidence = Set<String>()
     @State private var previousDelivery = ""
     @State private var assessment:Record = [:]
+    @State private var importedEvidence = [Record]()
+    @State private var evidenceNotice = ""
     private var target:Record { ["expectedTaskRevision":c.revision,"deliveryId":draft.str("deliveryId"),"expectedRevision":draft.str("revision")] }
+    private var evidenceLimit: Int { previousDelivery.isEmpty ? 12 : 21 }
+    private var evidenceRequest: Record {
+        var fields: Record = ["policy":manifest.obj("policy"), "evidenceFileIds":evidence.sorted()]
+        if !previousDelivery.isEmpty { fields["previousDeliveryId"] = previousDelivery }
+        return target.plus(fields)
+    }
+    private var evidenceFiles: [Record] {
+        let loaded = Set(files.map { $0.str("fileId") })
+        return (files + importedEvidence.filter { !loaded.contains($0.str("fileId")) }).filter {
+            $0.str("kind") == "ci" && $0["hasDraft"] as? Bool == false && $0["conflict"] as? Bool == false
+        }
+    }
     var body:some View {
         DisclosureGroup("Verification rehearsal") {
             VStack(alignment:.leading,spacing:8) {
@@ -257,19 +280,18 @@ private struct AdaptiveVerificationView: View {
                         Text(verbatim: item.obj("pr").str("title", item.str("deliveryId"))).tag(item.str("deliveryId"))
                     }
                 }.disabled(!draft.obj("repair").isEmpty).onChange(of: previousDelivery) { assessment = [:] }
-                AdaptiveRows(rows: files.filter { $0.str("kind") == "ci" && $0["hasDraft"] as? Bool == false && $0["conflict"] as? Bool == false }) { file in
+                AdaptiveRows(rows: evidenceFiles) { file in
                     let id = file.str("fileId")
                     Toggle(file.str("name"), isOn: Binding(get: { evidence.contains(id) }, set: { chosen in
                         if chosen { evidence.insert(id) } else { evidence.remove(id) }
                         assessment = [:]
                     })).disabled((draft.obj("repair")["evidenceFileIds"] as? [String] ?? []).contains(id) ||
-                        (evidence.count >= (previousDelivery.isEmpty ? 12 : 21) && !evidence.contains(id)))
+                        (evidence.count >= evidenceLimit && !evidence.contains(id)))
                 }
+                if !evidenceNotice.isEmpty { Text(verbatim: evidenceNotice).font(.callout) }
                 Button("Assess selected reports") { c.perform {
                     assessment = [:]
-                    var fields:Record = ["policy": manifest.obj("policy"), "evidenceFileIds": evidence.sorted()]
-                    if !previousDelivery.isEmpty { fields["previousDeliveryId"] = previousDelivery }
-                    let result = try await c.call("delivery.assessChecks", target.plus(fields), task:true)
+                    let result = try await c.call("delivery.assessChecks", evidenceRequest, task:true)
                     guard result.int("version") == 1, result.str("mode") == "supplied_check_evidence",
                           result["executionAllowed"] as? Bool == false, result["applicationAllowed"] as? Bool == false else {
                         throw BridgeError.failed
@@ -304,7 +326,172 @@ private struct AdaptiveVerificationView: View {
                             }
                         }
                     }
+                    if manifest.obj("policy").str("toolchain") == "node", evidence.count < evidenceLimit {
+                        let targets = assessment.rows("reportTargets").filter {
+                            $0.str("deliveryId") == draft.str("deliveryId") && !($0["checks"] as? [String] ?? []).isEmpty
+                        }
+                        if !targets.isEmpty {
+                            AdaptiveTapImportView(c: c, fields: evidenceRequest, targets: targets, patchFiles: draft.obj("bundle").rows("files")) { fileId in
+                                evidence.insert(fileId)
+                                assessment = [:]
+                                evidenceNotice = "The imported report is selected. Assess selected reports to update the comparison."
+                                let loaded = Set(files.map { $0.str("fileId") })
+                                let rows = try await c.call("file.list", task: true).rows("files")
+                                importedEvidence = rows.filter { !loaded.contains($0.str("fileId")) }
+                            }.id(assessment.str("assessmentDigest"))
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
+
+private struct AdaptiveTapImportView: View {
+    private struct Review {
+        let input: Record
+        let result: Record
+    }
+
+    let c: AdaptiveClient
+    let fields: Record
+    let targets: [Record]
+    let patchFiles: [Record]
+    let didImport: @MainActor (String) async throws -> Void
+    @State private var stage = ""
+    @State private var check = ""
+    @State private var checkDigest = ""
+    @State private var receipt = ""
+    @State private var observer = ""
+    @State private var observedAt = ""
+    @State private var diagnosticFile = ""
+    @State private var diagnosticLine = ""
+    @State private var diagnosticMessage = ""
+    @State private var raw = ""
+    @State private var review: Review?
+    @State private var submitted = false
+
+    private var checks: [String] {
+        targets.first { $0.str("stage") == stage }?["checks"] as? [String] ?? []
+    }
+
+    private func isDigest(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    private var selection: Record? {
+        guard checks.contains(check), isDigest(checkDigest), !receipt.isEmpty, !observer.isEmpty,
+              let timestamp = Int(observedAt), timestamp > 0, timestamp <= Int(Date.now.timeIntervalSince1970 * 1000),
+              !raw.isEmpty, raw.utf16.count <= 65_536 else { return nil }
+        var result: Record = [
+            "stage":stage, "checkId":check, "checkDigest":checkDigest, "receiptId":receipt,
+            "observer":observer, "observedAt":timestamp
+        ]
+        if !diagnosticFile.isEmpty {
+            guard patchFiles.contains(where: { $0.str("fileId") == diagnosticFile }),
+                  let line = Int(diagnosticLine), line > 0, !diagnosticMessage.isEmpty else { return nil }
+            result["diagnostic"] = ["fileId":diagnosticFile, "line":line, "message":diagnosticMessage] as Record
+        }
+        return result
+    }
+
+    var body: some View {
+        DisclosureGroup("Import Node TAP evidence") {
+            VStack(alignment: .leading, spacing: 8) {
+                if submitted {
+                    Text("Check saved reports for this receipt before importing again.").font(.callout)
+                } else if let review {
+                    reviewedImport(review)
+                } else {
+                    editor
+                }
+            }
+        }
+    }
+
+    private var editor: some View {
+        Group {
+            Text("Paste complete, flat Node TAP v13 output from this delivery. Rig saves the reviewed result and optional diagnostic.").font(.callout)
+            Picker("Stage", selection: $stage) {
+                Text("Choose stage").tag("")
+                ForEach(targets.map { $0.str("stage") }, id: \.self) { Text($0.capitalized).tag($0) }
+            }.onChange(of: stage) { check = "" }
+            Picker("Check", selection: $check) {
+                Text("Choose check").tag("")
+                ForEach(checks, id: \.self) { Text(verbatim: $0).tag($0) }
+            }.disabled(checks.isEmpty)
+            TextField("Check definition digest (64 lowercase hex digits)", text: $checkDigest)
+            TextField("Receipt ID", text: $receipt)
+            TextField("Observer ID", text: $observer)
+            TextField("Observation time in Unix milliseconds", text: $observedAt)
+            Picker("Diagnostic file for a failed check", selection: $diagnosticFile) {
+                Text("No diagnostic").tag("")
+                AdaptiveRows(rows: patchFiles) { file in
+                    Text(verbatim: file.str("name")).tag(file.str("fileId"))
+                }
+            }
+            if !diagnosticFile.isEmpty {
+                TextField("Line number in the reported version", text: $diagnosticLine)
+                TextField("Diagnostic message without secrets", text: $diagnosticMessage)
+            }
+            Text("Node TAP output").font(.callout)
+            TextEditor(text: $raw).font(.body.monospaced()).frame(minHeight: 110)
+                .accessibilityLabel("Node TAP output")
+            if raw.utf16.count > 65_536 {
+                Text("Use a TAP report of at most 65,536 UTF-16 units.").font(.callout).foregroundStyle(.orange)
+            }
+            Button("Preview TAP import") {
+                guard let selection else { return }
+                let input = fields.plus(["selection":selection, "raw":raw])
+                c.perform {
+                    let result = try await c.call("delivery.tapPreview", input, task:true)
+                    guard result.int("version") == 1, isDigest(result.str("previewDigest")),
+                          result.obj("report").rows("checks").count == 1 else { throw BridgeError.failed }
+                    review = Review(input: input, result: result)
+                }
+            }.disabled(selection == nil)
+        }
+    }
+
+    private func reviewedImport(_ reviewed: Review) -> some View {
+        let report = reviewed.result.obj("report")
+        let result = report.rows("checks").first ?? [:]
+        let summary = reviewed.result.obj("summary")
+        let diagnostic = result.obj("diagnostic")
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Review supplied check evidence").font(.headline)
+            Text(verbatim: "\(result.str("checkId")) · \(report.str("stage")) · \(summary.str("outcome"))")
+            Text("\(summary.int("total")) tests · \(summary.int("passed")) passed · \(summary.int("failed")) failed · \(summary.int("skipped")) skipped or todo")
+            LabeledContent("Observer", value: report.str("observer"))
+            LabeledContent("Receipt", value: result.str("receiptId"))
+            LabeledContent("Observed at", value: Date(timeIntervalSince1970: Double(result.int("observedAt")) / 1000)
+                .formatted(date: .abbreviated, time: .standard))
+            if !diagnostic.isEmpty {
+                let name = patchFiles.first { $0.str("fileId") == diagnostic.str("fileId") }?.str("name") ?? diagnostic.str("fileId")
+                Text(verbatim: "\(name) line \(diagnostic.int("line")) · \(diagnostic.str("message"))").textSelection(.enabled)
+            }
+            DisclosureGroup("Exact report binding") {
+                LabeledContent("Delivery revision", value: report.str("deliveryId") + " / " + report.str("revision"))
+                LabeledContent("Bundle digest", value: report.str("bundleDigest"))
+                LabeledContent("Manifest digest", value: report.str("manifestDigest"))
+                LabeledContent("Content digest", value: report.str("contentDigest"))
+                LabeledContent("Check definition digest", value: result.str("checkDigest"))
+                LabeledContent("Observation time in Unix milliseconds", value: String(result.int("observedAt")))
+            }.font(.caption.monospaced()).textSelection(.enabled)
+            Text("Save this normalized receipt in your private project Files, where it is available across tasks. Rig discards the pasted TAP output.")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Button("Save reviewed TAP evidence") { c.perform {
+                    guard !submitted else { return }
+                    submitted = true
+                    let input = reviewed.input.plus(["previewDigest":reviewed.result.str("previewDigest")])
+                    raw = ""
+                    review = nil
+                    let saved = try await c.call("delivery.tapSave", input, task:true)
+                    guard saved.int("version") == 1, !saved.str("fileId").isEmpty else { throw BridgeError.failed }
+                    try await didImport(saved.str("fileId"))
+                } }.buttonStyle(.borderedProminent)
+                Button("Edit import") { review = nil }
             }
         }
     }

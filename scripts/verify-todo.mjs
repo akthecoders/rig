@@ -225,11 +225,50 @@ async function exercise(){
 
 }
 
-// Optional browser pass, using a fresh task and actual UI (no mocked RPC).
-async function localCodeRoute(){
-  // Only an explicitly supplied loopback Ollama port. No pulls or remote model names.
-  const port=Number(process.env.RIG_TODO_OLLAMA_PORT);
-  assert.ok(Number.isInteger(port)&&port>0&&port<=65535,'Set RIG_TODO_OLLAMA_PORT to the local Ollama port with llama3.2:3b already installed.');
+// Feed a coordinated proposal from Codex on stdin. Only the reviewed source
+// fixtures can be executed by runCase. No inference endpoint is needed.
+async function readProposal(){
+  assert.ok(!process.stdin.isTTY,'Pipe one coordinated proposal JSON object to --proposal.');
+  const chunks=[];
+  let size=0;
+  for await(const chunk of process.stdin){
+    size+=chunk.length;
+    assert.ok(size<=96000,'Proposal too large.');
+    chunks.push(chunk);
+  }
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)).trim();
+  assert.ok(text&&text.length<=24000,'Supply one nonempty coordinated proposal.');
+  return text;
+}
+function inspectProposal(preview,fileIds){
+  assert.equal(preview.version,1);
+  assert.equal(preview.files.length,fileIds.length);
+  assert.equal(new Set(preview.files.map(f=>f.fileId)).size,fileIds.length);
+  assert.ok(preview.files.every(f=>fileIds.includes(f.fileId)&&f.diff&&f.checks.status==='clear'&&f.checks.executed===false));
+  return preview.files.filter(f=>!matchesFilter(f.text,fixed[fileIds.indexOf(f.fileId)]));
+}
+async function reviewProposal(proposal){
+  const {scope,edit,fileIds,requirementFileId}=await assignment();
+  const input={...edit,fileIds,requirementFileId};
+  const {basis}=await call('delivery.changeOpen',input);
+  const preview=await call('delivery.changePreview',{...input,basis,proposal});
+  const unmatched=inspectProposal(preview,fileIds);
+  for(const fileId of fileIds)assert.equal((await call('file.open',{...scope,fileId})).draftRevision,'0');
+  assert.equal(unmatched.length,0,'Review the proposed filters for '+unmatched.map(f=>f.name).join(', ')+'.');
+  console.log('Rig · Both supplied filters match the checked reference. No model calls, draft saves or proposal execution.');
+}
+
+// Optional browser trial with an explicitly configured, disposable loopback route.
+// No fallback, stored settings, credentials, model downloads or automatic startup.
+function trialRoute(){
+  const {RIG_TODO_PROVIDER:kind,RIG_TODO_MODEL:model,RIG_TODO_PORT:port}=process.env;
+  assert.ok(['compatible','gateway','ollama'].includes(kind),'Set RIG_TODO_PROVIDER to compatible, gateway or ollama.');
+  assert.ok(model&&/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/.test(model),'Set RIG_TODO_MODEL to the configured model identifier.');
+  assert.ok(/^[1-9][0-9]{0,4}$/.test(port)&&Number(port)<=65535,'Set RIG_TODO_PORT to the configured loopback port.');
+  const url='http://127.0.0.1:'+port+(kind==='compatible'?'/v1':kind==='gateway'?'/':'');
+  return {kind,model,url};
+}
+async function localCodeRoute({kind,model,url}){
   const api=async(name,data={})=>{
     const response=await fetch(origin+'/api/'+name,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
       headers:{origin,'x-rig-session':key,'content-type':'application/json'},body:JSON.stringify(data)});
@@ -237,9 +276,9 @@ async function localCodeRoute(){
     return response.json();
   };
   const {config,revision}=await api('settings');
-  const provider={id:'todo',label:'Daylist local',kind:'ollama',url:'http://127.0.0.1:'+port};
+  const provider={id:'todo',label:'Daylist trial',kind,url};
   config.providers=[provider];
-  config.routes.code={provider:provider.id,model:'llama3.2:3b'};
+  config.routes.code={provider:provider.id,model};
   config.timeout=50;
   await api('configure',{revision,config,active:[provider.id],tokens:{}});
 }
@@ -271,7 +310,7 @@ async function todoApp(page){
   assert.deepEqual(await titles(),initial);
   console.log('Chrome · Todo clear, cross-list retention, undo, add, pin, completion, reload, remove and narrow layout passed.');
 }
-async function browserExercise(useModel){
+async function browserExercise(route){
   const {chromium}=createRequire(process.env.RIG_PLAYWRIGHT?realpathSync(process.env.RIG_PLAYWRIGHT):import.meta.url)('playwright');
   browser=await chromium.launch({headless:true,channel:'chrome',env,
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
@@ -284,7 +323,7 @@ async function browserExercise(useModel){
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.name));
   page.setDefaultTimeout(5000);
-  if(useModel)await localCodeRoute();
+  if(route)await localCodeRoute(route);
   else await todoApp(page);
   const {fileIds,scope,requirementFileId}=await assignment();
   const {workItemId,taskId,sessionId}=scope;
@@ -301,13 +340,13 @@ async function browserExercise(useModel){
     await act('change-start');
     for(const id of fileIds)await form('change-open').locator('[value="'+id+'"]').check();
     await field('change-open','requirementFileId').selectOption(requirementFileId);
-    if(useModel)await field('change-open','instruction').fill(process.argv.includes('--feedback')?
+    if(route)await field('change-open','instruction').fill(process.argv.includes('--feedback')?
       'Correct the earlier inverted pin check. Each function accepts (items, list). A completed, pinned item must remain. A completed unpinned item on another list must also remain. In clearList keep a row if its list differs OR it is unfinished OR its pinned flag is true. In clearCount count the opposite. Preserve globalThis and use item.list, item.done, item.pinned.':
       'Implement these JavaScript interfaces with one assignment each.\nFile 1: globalThis.clearList = (items, list) => items.filter(item => ...);\nKeep if the list differs OR not done OR pinned is true.\nFile 2: globalThis.clearCount = (items, list) => items.filter(item => ...).length;\nCount tasks matching the list AND completed AND unpinned. Use item.list, item.done and item.pinned.');
     await submit('change-open');
-    if(useModel){
+    if(route){
       await act('change-model');
-      await page.getByText(/Send these contents to .*llama3.2:3b/).waitFor();
+      await page.getByText('Send these contents to '+route.url+' · '+route.model+'?',{exact:true}).waitFor();
       const proposed=page.waitForResponse(response=>response.url()===origin+'/api/workspace'&&
         response.request().postDataJSON()?.op==='delivery.changePreview',{timeout:57000});
       await act('change-send');
@@ -315,13 +354,11 @@ async function browserExercise(useModel){
       assert.ok(received.ok(),'Model proposal failed validation.');
       const preview=await received.json();
       await page.locator('[data-ad-action="change-save"]').waitFor();
-      assert.equal(preview.files.length,2);
-      assert.ok(preview.files.every(f=>f.diff&&f.checks.status==='clear'&&!f.checks.executed));
+      const unmatched=inspectProposal(preview,fileIds);
       await page.locator('.ad-body').getByText(/Pinned tasks must survive clearing/).first().waitFor();
       for(const fileId of fileIds)assert.equal((await call('file.open',{...scope,fileId})).draftRevision,'0');
-      const unmatched=preview.files.filter(f=>!matchesFilter(f.text,fixed[fileIds.indexOf(f.fileId)]));
       if(unmatched.length){
-        console.log('Local model · Reference comparison failed for '+unmatched.map(f=>f.name).join(', ')+'. No generated code was run or saved.');
+        console.log('Configured provider · Reference comparison failed for '+unmatched.map(f=>f.name).join(', ')+'. No generated code was run or saved.');
         // Exercise a reviewer replacing the proposal with known-good contents.
         // Keep the failed model comparison distinct from successful recovery.
         await act('change-edit');
@@ -340,7 +377,7 @@ async function browserExercise(useModel){
         return;
       }
       assert.deepEqual(errors,[]);
-      console.log('Chrome · Local llama3.2:3b proposed two filters matching the tested reference. Neither was run or saved.');
+      console.log('Chrome · The configured provider returned two filters matching the tested reference. Neither was run or saved.');
       return;
     }
     for(let slot=0;slot<2;slot++){
@@ -381,8 +418,16 @@ async function browserExercise(useModel){
   }
 }
 try{
+  const args=process.argv.slice(2);
+  const modes=args.filter(a=>['--proposal','--browser','--model'].includes(a));
+  assert.ok(!args.length||modes.length===1&&
+    (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
+    'Choose one mode: --proposal, --browser or --model [--feedback].');
+  const route=modes[0]==='--model'?trialRoute():undefined;
+  const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
-  if(process.argv.includes('--model')||process.argv.includes('--browser'))await browserExercise(process.argv.includes('--model'));
+  if(proposal)await reviewProposal(proposal);
+  else if(modes.length)await browserExercise(route);
   else await exercise();
 }catch(error){
   // An exception during navigation can otherwise include the temporary session key.

@@ -1,0 +1,252 @@
+{
+  "schema": 1,
+  "date": "2026-12-20",
+  "base": "76a7fa367a41b9422b371dfc69123368bba8c05c",
+  "scope": "Synthetic, isolated profiles. Targeted and overlapping checks while changes settled. No combined frozen trial. No human scores.",
+  "environment": {
+    "node": "v26.5.0",
+    "swift": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+    "macOS": "27.2.1",
+    "architecture": "arm64"
+  },
+  "inventory": {
+    "operations": 180,
+    "namedControls": 682,
+    "handlerLines": 1401,
+    "surfaces": 7,
+    "interpretation": "Static review only. Counts are not executed cases."
+  },
+  "checks": [
+    {
+      "check": "Private commands, voice, Studio, goals and team work",
+      "passed": 39,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "check": "Storage, restore, installer. Historical case gated separately",
+      "passed": 9,
+      "failed": 0,
+      "skipped": 1
+    },
+    {
+      "check": "Opt-in historical installer and offline pre-upgrade reopen on original daemon",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "check": "Intermediate goals, team promotion and voice cases before environment correction",
+      "passed": 25,
+      "failed": 1,
+      "skipped": 0
+    },
+    {
+      "check": "Repaired incident environment anchor and previous-schema installer conflict",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "check": "Private scope, active panels and incident sample validation",
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "check": "Private turn freshness, MCP and direct agreement and unseen parameter transfer",
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "check": "Local trusted TLS installer and protected browser with scope changes, leases and loss of access",
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "check": "Studio real process, stale presentation, exact competing drafts, restart and reconciliation",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0
+    }
+  ],
+  "browser": {
+    "--run": {
+      "chromium": "159.0.8154.108",
+      "viewports": [
+        {
+          "width": 1360,
+          "height": 920
+        },
+        {
+          "width": 390,
+          "height": 844
+        }
+      ],
+      "checks": [
+        "private session",
+        "assistant desktop and mobile",
+        "reduced motion and keyboard controls",
+        "project and feature",
+        "checkpoint",
+        "document revision",
+        "keyboard selection and cancellation",
+        "anchored comment",
+        "discussion lifecycle",
+        "saved work after reload",
+        "focus loss between spoken-style private challenge and permit suppresses dispatch",
+        "pointer comparison remains independent of private commands",
+        "search saved private work",
+        "private snapshots, reviewed reads and exact file recovery",
+        "assistant task search",
+        "unsent question on task switch",
+        "opt-in lab and incident",
+        "retry simulation, review and resuming incident",
+        "dark workspace and MCP metadata discovery",
+        "confirmed parallel read plan",
+        "public reports without private work"
+      ],
+      "passed": true
+    },
+    "--adaptive": {
+      "chromium": "159.0.8154.108",
+      "viewports": [
+        {
+          "width": 1360,
+          "height": 920
+        },
+        {
+          "width": 390,
+          "height": 844
+        }
+      ],
+      "checks": [
+        "private session",
+        "assistant desktop and mobile",
+        "reduced motion and keyboard controls",
+        "project and feature",
+        "adaptive snapshot import",
+        "adaptive goal and bounded read",
+        "adaptive project scope and lazy graph",
+        "adaptive staged research and isolated services",
+        "adaptive private skill transfer and drift",
+        "adaptive delivery from a changed draft"
+      ],
+      "passed": true
+    },
+    "--screens": {
+      "chromium": "159.0.8154.108",
+      "viewports": [
+        {
+          "width": 1360,
+          "height": 920
+        },
+        {
+          "width": 390,
+          "height": 844
+        }
+      ],
+      "checks": [
+        "private session",
+        "rendered incident chart and active tab command coverage"
+      ],
+      "passed": true
+    }
+  },
+  "swift": {
+    "passed": 15,
+    "cases": [
+      "privateSourceRecovery",
+      "adaptiveSelectionPreservesPrivateScope",
+      "guideRejectsUnregisteredActions",
+      "attachedFixtureContainment",
+      "privateThreeClientInterrupt",
+      "nativeVoiceProducesCanonicalBoundedPCM",
+      "nativeVoiceWithOptInDaemon",
+      "nativeVoiceRejectsTransientNoiseAndDelayedSpeechEcho",
+      "nativeVoiceQuietContinuationInvalidatesEarlyRecognition",
+      "nativeVoiceStopsOnlyWholeCommands",
+      "voiceHelpPreservesPromptAndSelection",
+      "taskMenuUsesProjectScopeAndGatesLabTools",
+      "bundledEditorInWebKit",
+      "webKitSelectionTracksOnlyRenderedDocument",
+      "studyWorkspaceWithPrivateDaemon"
+    ],
+    "scope": "Generated audio, isolation, native state, WebKit and joined interruption. Separate active panel probes cover later UI edits."
+  },
+  "matrix": [
+    {
+      "work": "Install and startup",
+      "method": "node scripts/verify-package.mjs --clients",
+      "mac": "Staged signed app emitted project.list and inbox.list to staged daemon. Checked local signature, microphone declaration and editor resources.",
+      "web": "Resumed the Studio incident in dark mode, checked rendered p95 of 2400 ms.",
+      "studio": "Packaged plain session used Relay, RFC creation, CI, acknowledgement, Focus, tabs and chart narration."
+    },
+    {
+      "work": "Project, Focus and recovery",
+      "method": "verify-guide --assistant and --active-screen, verify-engineering, verify-continuity, studio.test.ts",
+      "mac": "AppKit event loop entered and left Focus without a session change, opened a reviewed target once and selected another project. Reopened an interrupted draft.",
+      "web": "Focus, project switching, reopening a precise file draft shared with Mac and Studio.",
+      "studio": "Scoped commands and Focus, read the edited draft, disambiguated competing checkpoint and document drafts and preserved other revisions."
+    },
+    {
+      "work": "Visible controls and differences",
+      "method": "verify-guide --active-screen, verify-browser --run and --screens, verify-engineering, studio.test.ts",
+      "mac": "Live source range, unified diff, hidden document while commenting, attached discussion, rendered pending wording and incident chart. Hidden references cleared on switch.",
+      "web": "Current selection and diff, displayed sample and hidden chart denial, discussion lifecycle and one private wording decision. Interrupted permit on blur caused zero confirm requests.",
+      "studio": "File comparison described exactly while present. File list omitted stale comparison. History blocked an earlier wording decision. Fresh inspection allowed rejection."
+    },
+    {
+      "work": "Configuration and consent",
+      "method": "verify-guide --panel and --speech-panel, verify-engineering, private-commands.test.ts",
+      "mac": "Temporary Settings, shortcut without recording, explicit test opt-in and revoked window access.",
+      "web": "No built-in inference required in the configuration exercise. Seven gateway routes, fixture MCP, cancellation and filtering.",
+      "studio": "Typed commands scoped to daemon. A terminal cannot grant microphone or managed-board access."
+    }
+  ],
+  "voice": {
+    "method": "node scripts/verify-guide.mjs --speech-panel",
+    "input": "Generated local WAVs transcribed with the local recognizer. Fixed commands prepared before display. One-use review challenge synthesized and recognized during the run.",
+    "output": "Eight local reply WAVs validated in memory.",
+    "observations": [
+      "Two tab changes, dictation, live review repeat, refusal, replacement wording and exact spoken confirmation",
+      "A different panel became key while a review was pending. Late input did not change the saved next step.",
+      "Reopened without prior consent. Renewed test consent and stopped by voice."
+    ],
+    "typedFallbacks": 0,
+    "physicalAudio": false,
+    "priorInterruptions": "A lost window ended earlier attempts. Isolated run passed without suppressing foreground guards. Separate signal and RPC cases cover transient noise, echo and long reviews."
+  },
+  "teaching": {
+    "method": "node scripts/verify-guide.mjs --teaching",
+    "observations": [
+      "Local log demonstration with Routing, service changed to Media through the replay picker",
+      "New fixture version paused replay, retaining the original kept revision 1",
+      "History then the same Logs result invalidated the approval",
+      "A new reviewed replay saved revision 2 with revision 1 in history"
+    ],
+    "boundary": "Temporary AppKit build and isolated fixture only. Separate loopback and native containment probes checked unintended readers and navigation."
+  },
+  "research": {
+    "observations": [
+      "Regular research.check returns only current=true and keeps the turn reusable. Changed sources, consumed handles, different scopes and comparison handles fail.",
+      "Web input survived renewal. A delayed response could not restore expired hits in the DOM or accessibility snapshot.",
+      "Central board private renewal preserved typed input. Team, organization and fixture scopes required separate actions. No provider received the private query.",
+      "Two unseen parameter values, missing facts, restricted facts, changed controls, withdrawn skill and cross-team withdrawal tested. Six distinct consenting fixture users and three distinct reviewer identities."
+    ],
+    "unverified": "Independent human review, real destinations and retrieval quality are separate."
+  },
+  "release": {
+    "frozen": false,
+    "production": false,
+    "unrun": [
+      "Independent sleep and OS restoration",
+      "Write-capable worker, isolated project tests and reviewed application to a real checkout",
+      "External provider and organization pilots",
+      "Physical hands-free, independent accessibility and usability observations",
+      "Frozen combined release regression, distribution signing and production release"
+    ]
+  }
+}

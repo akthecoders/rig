@@ -1,0 +1,931 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Rig · Assistant study 05</title>
+<style>
+:root{color-scheme:dark;--bg:#070a11;--card:#101520;--line:#ffffff15;--sub:#97a5bc;--ink:#f4f6fc;--mint:#65daca;--sky:#90cbff;--hot:#ffb77b;--purple:#bda2ff;--bl:#86aeff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);font-size:15px}
+*{box-sizing:border-box}
+body,h1,h2,h3,p{margin:0}
+button,a,textarea,input{font:inherit;color:inherit}
+button,a{background:none;cursor:pointer;text-decoration:none;border:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;font-weight:500;padding:0;transition:color .18s,background .18s,border-color .18s,transform .18s}
+button:disabled{opacity:.48;cursor:default}
+button:not(:disabled):active{transform:scale(.98)}
+button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px solid var(--sky);outline-offset:4px}
+svg{display:block;flex-shrink:0}
+[hidden]{display:none!important}
+small{font-size:12px;color:var(--sub)}
+strong{font-weight:590}
+::selection{background:#3166a2;color:white}
+*{scrollbar-width:thin;scrollbar-color:#313849 transparent}
+body{min-height:100svh;isolation:isolate}
+#stars{position:fixed;inset:0;z-index:-2;width:100%;height:100%;pointer-events:none;background:radial-gradient(ellipse 70% 72% at 50% 38%,#101b3099,transparent 74%),var(--bg)}
+header,footer,.row,.inline,.spread,.tabs,.dock,.line{display:flex;align-items:center}
+header,footer{justify-content:space-between;padding:0 clamp(18px,2.5vw,50px);gap:14px}
+header{height:84px;position:relative;z-index:2}
+.row{gap:12px}.inline{gap:8px}.spread{justify-content:space-between;gap:14px}
+.brand{font-size:23px;letter-spacing:-.9px;font-weight:650;gap:9px}
+.brand svg{color:#a2d9ff;filter:drop-shadow(0 0 10px #429cff45)}
+.divider{height:19px;background:var(--line);width:1px;margin-inline:6px}
+.project,.quiet{font-size:13px;color:#c4cfe2;padding:9px;border-radius:10px}
+.project:hover,.quiet:hover,.sq:hover,.chip:hover,.listitem:hover,.tool:hover{background:#ffffff09;color:white}
+.tabs{gap:2px;padding:4px;border-radius:15px;border:1px solid var(--line);background:#0c111cd9}
+header .tabs{position:absolute;left:50%;transform:translateX(-50%)}
+.tabs a,.tabs button{font-size:13px;color:#9ba8bd;gap:7px;padding:9px 16px;border-radius:11px;line-height:16px}
+.tabs a:hover,.tabs button:hover{color:white}
+.tabs [aria-current=page],.tabs [aria-pressed=true]{background:linear-gradient(170deg,#293447,#1b2536);color:#f0f6ff;box-shadow:0 1px 4px #03061155,inset 0 0 0 1px #ffffff0e}
+.tabs [aria-current=page] svg{color:#9ecaff}
+.sq,.avatar{width:36px;height:36px;color:#bac6d8;border-radius:11px;flex-shrink:0}
+.avatar{border-radius:50%;font-size:12px;font-weight:600;color:#d5deff;background:linear-gradient(140deg,#323d59,#181b33);box-shadow:inset 0 0 0 1px #a8bdff30}
+.avatar:hover{box-shadow:inset 0 0 0 1px #bad5ff80}
+.counter{padding:2px 6px;font-size:11px;border-radius:6px;background:#253349;color:#b9d7ff;font-variant-numeric:tabular-nums}
+#work{display:grid;grid-template-columns:minmax(0,1fr);min-height:calc(100svh - 148px);padding:0 clamp(18px,3.6vw,88px);align-items:center}
+main{display:flex;align-items:center;flex-direction:column;justify-content:center;min-width:0;width:100%;padding-bottom:clamp(12px,4svh,52px)}
+#stage{position:relative;isolation:isolate;width:min(100%,1150px);height:clamp(340px,48svh,560px);--diam:clamp(220px,31svh,355px)}
+#stage:before{content:"";position:absolute;top:50%;left:50%;width:min(100%,1020px);height:148%;transform:translate(-50%,-50%);pointer-events:none;z-index:-1;background:radial-gradient(ellipse closest-side,#1c4f914d,#192f652b 57%,#171e3800)}
+#orb{width:calc(var(--diam)*1.58);height:calc(var(--diam)*1.58);position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:none}
+#rings,#nodes{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#orbButton{position:absolute;left:50%;top:50%;width:var(--diam);height:var(--diam);translate:-50% -50%;border-radius:50%;z-index:1}
+.node{pointer-events:auto;position:absolute;top:calc(50% + var(--y));gap:13px;translate:0 -50%;text-align:left;border-radius:15px;z-index:2}
+.node.east{left:calc(50% + var(--x) - 22px)}
+.node.west{right:calc(50% + var(--x) - 22px);flex-direction:row-reverse;text-align:right}
+.medal{width:44px;height:44px;display:grid;place-items:center;border-radius:50%;background:radial-gradient(ellipse at 50% 120%,color-mix(in srgb,var(--hue) 23%,#111724),#0e1421 88%);border:1px solid color-mix(in srgb,var(--hue) 45%,#111a2a);color:var(--hue);box-shadow:0 0 25px color-mix(in srgb,var(--hue) 13%,transparent),0 0 0 5px #090f1c;transition:transform .24s,box-shadow .24s;position:relative;flex-shrink:0}
+.medal:after{content:"";position:absolute;right:1px;bottom:0;background:var(--hue);width:7px;height:7px;border-radius:50%;box-shadow:0 0 0 2px #0a0e19,0 0 8px var(--hue)}
+.node:hover .medal,.node:focus-visible .medal{transform:scale(1.13);box-shadow:0 0 23px color-mix(in srgb,var(--hue) 30%,transparent)}
+.nodecopy{display:grid;gap:5px;text-shadow:0 0 5px #090d19,0 0 18px #090d19}
+.nodecopy strong{font-weight:510;font-size:14px;color:#e5ebf6}
+.mono,.kicker{font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.045em}
+.nodecopy .mono{color:var(--hue);opacity:.95}
+#hello{text-align:center;margin-top:0}
+h1{font-size:clamp(34px,3.1vw,56px);font-weight:500;letter-spacing:-.036em;line-height:1.18}
+h1 em{font-style:normal;background:linear-gradient(105deg,#c2edff,#a1bfff 48%,#cca5ff);background-clip:text;-webkit-text-fill-color:transparent}
+#summary{color:#9eabc2;font-size:15px;line-height:1.55;margin:11px 0 0;max-width:600px}
+#summary button{color:#cdd9ef;white-space:normal;display:inline;font-weight:510}
+#summary button:hover{text-decoration:underline;text-underline-offset:4px}
+#request{width:min(690px,100%);margin-top:clamp(24px,3.8svh,44px);position:relative}
+.dock{gap:10px;padding:11px 12px 11px 16px;border-radius:22px;background:linear-gradient(120deg,#131c2b,#141827 85%) padding-box,linear-gradient(118deg,#739edea6,#47597d 35%,#695793 85%,#6a518f) border-box;border:1px solid transparent;box-shadow:0 10px 50px #0003,0 0 48px #506db713,inset 0 1px 1px #ffffff08}
+.dock:focus-within{box-shadow:0 0 0 1px #789adc,0 6px 45px #586ff425}
+.dock input{flex:1;min-width:0;width:100%;font-size:16px;background:none;border:none;outline:none;padding:7px 0;letter-spacing:-.01em}
+input::placeholder,textarea::placeholder{color:#8f9db5}
+.dock .sq:first-child{border:1px solid #ffffff21;border-radius:50%;width:30px;height:30px;margin-right:5px}
+.dock .talk{color:#c8d7f5}
+.send{height:41px;width:41px;border-radius:14px;background:linear-gradient(130deg,#a4dffd,#9dafef);color:#10192c;box-shadow:0 0 15px #6996ff27}
+.send:hover,.primary:hover{filter:brightness(1.11)}
+#shortcuts{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:17px 0 0}
+.chip{color:#bbc6d8;gap:8px;font-size:13px;border:1px solid var(--line);border-radius:99px;padding:8px 13px;background:#121823a1}
+.chip svg{color:#afbfda}
+#voice{display:flex;align-items:center;justify-content:center;gap:3px;flex:1;color:#aad9ff;overflow:hidden}
+#voice i{width:2px;background:currentColor;border-radius:3px;height:var(--a);animation:pulse .7s ease-in-out infinite alternate;animation-delay:var(--d)}
+@keyframes pulse{from{transform:scaleY(.23)}to{transform:scaleY(1)}}
+footer{min-height:64px;color:var(--sub);font-size:12px;position:relative;z-index:2}
+footer .quiet{color:var(--sub);font-size:12px}
+.status{display:flex;align-items:center;gap:9px;color:#92a3bc;font-size:12px}
+.status:before{content:"";width:6px;height:6px;border-radius:50%;background:#70cebd;box-shadow:0 0 10px #5dd1b673}
+.hint{font-size:12px;line-height:1.55;color:var(--sub)}
+#work:has(.pinned){grid-template-columns:minmax(0,1fr) 245px;gap:22px}
+#work:has(.pinned) main{max-width:1000px;justify-self:center}
+#work:has(.pinned) #stage{--diam:min(26svh,245px)}
+[data-mode=ambient] #stage{height:clamp(360px,55svh,610px);--diam:clamp(220px,29svh,355px)}
+[data-mode=ambient] #hello,[data-mode=ambient] #shortcuts{display:none}
+[data-mode=ambient] #request{max-width:560px}
+[data-mode=ambient] .nodecopy{position:absolute;top:calc(100% + 14px);text-align:center;opacity:0;transition:opacity .2s}
+[data-mode=ambient] .node:hover .nodecopy,[data-mode=ambient] .node:focus-visible .nodecopy{opacity:1}
+[data-mode=ambient] .node .medal{transform:scale(.78)}
+#work[data-mode=command]{grid-template-columns:minmax(226px,1fr) minmax(420px,2.4fr) minmax(226px,1fr);gap:clamp(16px,2vw,38px);padding:0 3vw}
+[data-mode=command] #stage{height:clamp(265px,39svh,450px);--diam:clamp(175px,23svh,255px)}
+[data-mode=command] h1{font-size:clamp(29px,2.5vw,42px)}
+[data-mode=command] .nodecopy{display:none}
+[data-mode=command] .medal{width:37px;height:37px}
+[data-mode=command] #request{max-width:590px}
+[data-mode=command] .chip{font-size:12px;padding:7px 10px}
+.rail{display:grid;align-content:center;gap:16px;min-width:0}
+.widget,.tile,.choice,.evidence{border:1px solid var(--line);background:linear-gradient(133deg,#171f2f99,#101622a6);border-radius:17px;padding:18px;text-align:left;min-width:0}
+.widget{padding:16px;overflow:hidden}
+.widget .kicker,.kicker{color:#a2b1ca;text-transform:uppercase;letter-spacing:.105em;font-weight:520}
+.widget h3{margin:12px 0 0;font-size:26px;letter-spacing:-.8px}
+.widget .listitem{padding:13px 0}
+.widget .listitem strong{font-size:13px}
+.widget .line{font-size:12px}
+.line{color:var(--sub);font-size:13px;gap:8px;margin-top:8px;line-height:1.45}
+.line .sq{height:27px;width:27px}
+.line button{color:#adcaf5}
+.badge{background:#9dc8ff10;color:#b1cef7;border:1px solid #9dc8ff19;border-radius:7px;padding:5px 8px;font-size:11px}
+#ambientLine{font-size:14px;color:var(--sub);padding:10px;white-space:normal}
+#ambientLine:hover{color:white}
+
+
+dialog{color:var(--ink);padding:0;border:1px solid #849db945;background:linear-gradient(145deg,#141d2b,#0e131e 56%);width:min(640px,94vw);max-height:90svh;border-radius:23px;box-shadow:0 25px 95px #02050d99;overflow:auto}
+dialog::backdrop{background:#050811bf;backdrop-filter:blur(12px)}
+dialog[open]{animation:arrive .22s ease-out}
+@keyframes arrive{from{opacity:0;transform:translateY(7px) scale(.985)}}
+dialog.compact{max-width:436px}
+dialog.companion{margin:auto 24px 86px auto;width:min(370px,92vw);border-radius:20px}
+dialog.companion::backdrop{background:#03060e40;backdrop-filter:none}
+.sheetHead{background:#121a28f5;position:sticky;top:0;padding:12px 22px;z-index:2;border-bottom:1px solid var(--line)}
+.sheetBody{padding:24px}
+.sheetBody h2{font-size:25px;letter-spacing:-.7px;font-weight:560;line-height:1.22}
+.sheetBody p{font-size:14px;color:#b6c2d6;line-height:1.6;margin:9px 0 17px;overflow-wrap:anywhere}
+.sheetBody h3{font-size:15px;line-height:1.5;margin:19px 0 8px}
+.bot{margin-top:22px;display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}
+.primary,.secondary{padding:11px 15px;border-radius:11px;font-size:13px;border:1px solid transparent;line-height:1.25}
+.primary{background:#abd6ff;color:#0d1828;font-weight:600}
+.secondary{background:#ffffff06;color:#d2dcec;border-color:var(--line)}
+.secondary:hover,.choice:hover{background:#243349}
+.listitem{width:100%;justify-content:flex-start;gap:13px;padding:14px 8px;text-align:left;white-space:normal;line-height:1.44;overflow-wrap:anywhere}
+.listitem+.listitem{border-top:1px solid var(--line)}
+.listitem>span:nth-child(2){flex:1;min-width:0}
+.listitem small{display:block;margin-top:3px;font-weight:400}
+.listitem .medal{width:34px;height:34px;border-radius:12px;box-shadow:none}
+.listitem .medal:after{display:none}
+.listitem>svg:last-child{color:#77879f}
+.picks{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+.choice{align-items:flex-start;flex-direction:column;white-space:normal;border-radius:13px;padding:15px}
+.choice[aria-pressed=true]{background:#20334b;border-color:#82bef8;color:#c9e7ff}
+.range{width:100%;margin:15px 0;accent-color:var(--sky)}
+.flow{display:flex;gap:10px;align-items:center;margin:16px 0;color:var(--sub)}
+.flow span{padding:12px 10px;min-width:0;flex:1;border-radius:12px;color:var(--ink);background:#ffffff06;border:1px solid var(--line);font-size:13px;text-align:center}
+.flow small{display:block;margin-top:5px}
+.tile{border-radius:14px;padding:16px;font-size:14px}
+details{font-size:13px;line-height:1.6;color:#adbbd3}
+summary{cursor:pointer;color:#dbe7fe}
+textarea{width:100%;background:#090f19a8;border:1px solid #313e54;min-height:88px;padding:13px;font-size:14px;line-height:1.5;border-radius:12px;resize:vertical;display:block}
+label.note{display:block;font-size:13px;color:#abbad2;margin:17px 0 9px}
+.hot{color:var(--hot)}.mint{color:var(--mint)}.sky{color:var(--sky)}
+.plot{width:100%;height:auto;margin:12px 0 4px;overflow:visible}
+#notification{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:4;background:#1a2839;color:#e2f0ff;padding:11px 20px;border-radius:16px;max-width:90vw;font-size:13px;box-shadow:0 7px 27px #0005;pointer-events:none}
+#notification:empty{display:none}
+.tinyorb{height:31px;width:31px;border-radius:50%;background:radial-gradient(circle at 60% 67%,#0b1225,#1f4771 41%,#92deff 64%,#bfafff 77%,#2a2945 100%);box-shadow:0 0 20px #52abff33}
+.stack{display:grid;gap:10px}
+.stack .spread{flex-wrap:wrap}
+.sheetBody .tabs{width:fit-content}
+.sheetBody .tabs button{padding:6px 12px}
+.kbd{font:11px ui-monospace,monospace;padding:3px 5px;border:1px solid var(--line);border-radius:5px}
+.muted{color:var(--sub)}
+.workRail{display:none}
+.sheetBody .line button{white-space:normal}
+.sheetBody>.spread,.sheetBody>.tile>.spread{flex-wrap:wrap}
+.pattern .bot{margin-top:14px}
+.pattern .line{align-items:flex-start}
+.pattern button{white-space:normal}
+.widget .line{overflow-wrap:anywhere}
+dialog.files{width:min(945px,94vw)}
+.fileGrid{margin-top:18px;display:grid;grid-template-columns:216px minmax(0,1fr);border:1px solid var(--line);border-radius:14px;background:#0a101b;overflow:hidden}
+.fileTree{padding:16px 10px;border-right:1px solid var(--line);background:#121d2d}
+.fileTree summary{padding:7px 10px;color:#c4d2ea}
+.fileTree button{font-size:13px;padding:10px 6px 10px 22px;width:100%;justify-content:flex-start;border-radius:8px;color:#aebed7}
+.fileTree button:hover{background:#ffffff09}
+.fileTree [aria-pressed=true]{color:#d8edff;background:#293d59}
+.fileTree .kicker{margin:0 10px 8px}
+.fileGrid section{min-width:0}
+.fileBar{padding:12px 16px;background:#ffffff04;border-bottom:1px solid var(--line);font-size:13px;flex-wrap:wrap}
+.fileBar .mono{font-size:12px;overflow-wrap:anywhere}
+.fileGrid textarea,.patchView{height:325px;font:13px/1.8 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;background:none;border:0;border-radius:0;padding:16px;tab-size:2;overflow:auto;resize:none}
+.fileGrid textarea{color:#cae0f9}
+.fileGrid textarea:focus-visible,.patchView:focus-visible{outline:2px solid var(--sky);outline-offset:-3px}
+.patchView span{display:block;white-space:pre;min-width:100%;width:max-content;color:#a7b5c9}
+.patchView .added{color:#7aebbc;background:#2b936021}
+.patchView .removed{color:#ffaca9;background:#d96d7821}
+.fileGrid .line{font-size:12px;margin:0;border-top:1px solid var(--line);padding:10px 15px}
+@media(max-width:735px){
+  .fileGrid{grid-template-columns:minmax(0,1fr)}
+  .fileTree{display:flex;gap:4px;overflow:auto;border:0;padding:10px;flex-wrap:wrap}
+  .fileTree .kicker{width:100%;margin-bottom:0}
+  .fileTree button{padding:6px 9px}
+  .fileGrid textarea,.patchView{height:245px}
+}
+@media(min-width:940px){
+  dialog.adaptiveDesk[open]{display:grid;grid-template-columns:274px minmax(0,1fr);width:min(932px,94vw)}
+  .workRail{display:block;border-right:1px solid var(--line);background:linear-gradient(160deg,#192b4455,#0a101c);padding:24px 14px}
+  .workRail .row{padding:0 9px}
+  .workRail .kicker{margin:27px 9px 10px;font-size:11px}
+  .workRail .listitem{border:1px solid transparent;border-radius:14px;gap:10px;font-size:14px}
+  .workRail .listitem[aria-current=true]{background:#81baff0d;border-color:#81baff36}
+  .workRail .line{margin:12px 9px;color:#b2c4df}
+  .workRail .tile{margin:24px 6px 0;padding:15px}
+  .workRail .tile .line{margin:9px 0 0}
+}
+body.still *{animation:none!important;transition:none!important}
+@media(max-width:1160px){
+  [data-mode=adaptive] .nodecopy strong{font-size:13px}
+  #work:has(.pinned){grid-template-columns:minmax(0,1fr)}
+  #work:has(.pinned) main{margin:auto}
+  .pinned{grid-template-columns:repeat(auto-fit,minmax(225px,1fr));margin:10px 0 26px}
+  #work[data-mode=command]{padding:0 20px;gap:14px}
+}
+@media(max-width:965px){
+  header{height:auto;min-height:110px;align-items:flex-start;padding-top:15px}
+  header .tabs{top:63px}
+  .project{font-size:12px;padding:8px 2px}
+  .brand{font-size:21px}
+  #stage{--diam:clamp(180px,26vw,242px);height:clamp(300px,43svh,470px)}
+  #work{min-height:calc(100svh - 174px)}
+  #work[data-mode=command]{grid-template-columns:1fr 1fr;align-items:start}
+  #work[data-mode=command] main{grid-column:1/-1;grid-row:1;padding-bottom:14px}
+  [data-mode=command] #stage{height:270px;--diam:175px}
+  #work:has(.pinned) #stage{--diam:min(25vw,238px)}
+  .node{gap:9px}
+  .nodecopy strong{font-size:12px!important}
+}
+@media(max-width:740px){
+  header,footer{padding-inline:16px}
+  .row{gap:7px}.divider{margin-inline:4px}.quiet{padding:8px 5px}
+  .wide{display:none}
+  #stage,[data-mode=ambient] #stage{height:clamp(282px,42svh,420px);--diam:clamp(158px,37vw,214px)}
+  #work:has(.pinned) #stage{--diam:clamp(158px,37vw,214px)}
+  .node.east,.node.west{translate:-50% -50%;flex-direction:column;right:auto;left:calc(50% + var(--x));justify-content:center}
+  .node.west{left:calc(50% - var(--x))}
+  .medal{width:36px;height:36px}
+  .nodecopy{position:absolute;top:calc(100% + 8px);text-align:center;gap:2px}
+  .nodecopy .mono{font-size:10px}
+  .nodecopy strong{display:none}
+  #hello{padding:0 5px}
+  h1{font-size:clamp(27px,6.65vw,35px)}
+  #summary{font-size:13.5px;margin-top:10px;max-width:400px}
+  #request{margin-top:24px}
+  #shortcuts{gap:5px;margin-top:14px}
+  .chip{padding:8px 9px;font-size:12px;gap:5px}
+  .dock{gap:4px;padding:9px 9px 9px 12px;border-radius:19px}
+  .send{height:37px;width:37px}
+  .dock input{font-size:15px}
+  .dock .sq:first-child{width:26px;height:26px}
+  footer{min-height:58px}
+  .status{font-size:11px}
+  footer .quiet{width:32px;height:36px}
+  header .tabs{width:max-content;max-width:97vw}
+  header .tabs a{font-size:12px;padding:8px 12px}
+  .sheetBody{padding:19px}
+  .sheetBody h2{font-size:22px}
+  .sheetHead{padding:10px 16px}
+  .sheetBody .bot{justify-content:flex-start}
+  dialog.companion{margin:auto auto 64px}
+}
+@media(max-width:570px){
+  #work[data-mode=command]{grid-template-columns:minmax(0,1fr);padding-inline:14px}
+  .nodecopy strong{display:none}
+  #shortcuts .chip{font-size:11.5px;padding:8px 10px}
+  #shortcuts svg{display:none}
+  .flow{gap:3px}
+  .flow span{font-size:12px;padding:9px 4px}
+  .flow svg{width:14px}
+  .project svg:first-child{display:none}
+  [data-mode=ambient] .nodecopy{opacity:1}
+  .primary,.secondary{padding:10px 12px}
+}
+@media(max-width:390px){
+  header{padding-inline:11px;gap:4px}
+  header .row{gap:4px}
+  header .divider{display:none}
+  header .quiet{padding-inline:4px}
+  header .brand{gap:5px;font-size:18px}
+  header .tabs a{padding-inline:9px}
+}
+@media(max-width:349px){
+  header .brand svg{display:none}
+}
+@media(max-height:780px) and (min-width:966px){
+  header{height:68px}
+  #stage{height:clamp(290px,46svh,355px);--diam:clamp(186px,30svh,240px)}
+  #work{min-height:calc(100svh - 122px)}
+  footer{min-height:54px}
+  main{padding-bottom:10px}
+  #request{margin-top:22px}
+}
+</style>
+</head>
+<body>
+<canvas id="stars" aria-hidden="true"></canvas>
+<header>
+  <div class="row">
+    <button class="brand" data-act="home" aria-label="Rig home"><svg width="29" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9 15 2 28 9 15 16Z"/><path d="m2 15 13 7 13-7" opacity=".77"/><path d="m2 21 13 7 13-7" opacity=".48"/></svg>Rig</button>
+    <i class="divider"></i>
+    <button class="project" data-act="projects" id="project"></button>
+  </div>
+  <nav class="tabs" aria-label="Compare Assistant concepts" id="modes"></nav>
+  <div class="row">
+    <button class="quiet" data-act="inbox" id="inbox"></button>
+    <button class="quiet" data-act="memory" aria-label="Memory" title="Memory"><span data-icon="memory"></span><span class="wide">Memory</span></button>
+    <i class="divider"></i><button class="avatar" data-act="about" aria-label="Study settings and guide">AK</button>
+  </div>
+</header>
+<div id="work" data-mode="adaptive">
+  <aside id="left" aria-label="Work and decisions" class="rail" hidden></aside>
+  <main>
+    <div id="stage">
+      <canvas id="rings" aria-hidden="true"></canvas>
+      <canvas id="orb" aria-hidden="true"></canvas>
+      <button id="orbButton" aria-label="Open your briefing" data-act="brief" title="Open your briefing"></button>
+      <div id="nodes"></div>
+    </div>
+    <button id="ambientLine" data-act="inbox" hidden></button>
+    <div id="hello"><h1 id="greeting"></h1><div id="summary"></div></div>
+    <form id="request">
+      <div class="dock">
+        <button class="sq" type="button" data-icon="plus" data-act="attach" title="Add task context" aria-label="Add task context"></button>
+        <input id="ask" autocomplete="off" aria-label="Ask Rig" maxlength="320" placeholder="Ask Rig anything, or give it a task…">
+        <span id="voice" hidden></span>
+        <button type="button" class="sq talk" id="talk" aria-label="Try a simulated voice prompt" data-act="voice" data-icon="voice" title="Try a voice sample · microphone stays off"></button>
+        <button type="submit" class="send" aria-label="Send" id="send" data-icon="up"></button>
+      </div>
+      <div id="shortcuts"></div>
+    </form>
+  </main>
+  <aside id="right" class="rail" aria-label="Personal panels" hidden></aside>
+</div>
+<footer>
+  <button class="status" data-act="about">Study 05 <span>·</span> Offline demo</button>
+  <div class="row">
+    <button class="quiet" data-act="panels" aria-label="Personal panels" id="panels"></button>
+    <button class="quiet" data-act="companion" aria-label="Companion" id="companion"></button>
+    <i class="divider"></i><button id="motion" class="sq" data-act="motion"></button>
+  </div>
+</footer>
+<dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
+<div id="notification" role="status"></div>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const paths={
+ plus:'M12 4v16M4 12h16',up:'M12 20V4m-7 7 7-7 7 7',right:'m9 5 7 7-7 7',down:'m5 9 7 7 7-7', close:'m6 6 12 12M18 6 6 18',
+ layers:'m3 7 9-5 9 5-9 5-9-5ZM3 12l9 5 9-5M3 17l9 5 9-5', grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ orbit:'M12 3a9 9 0 1 1-.01 0M12 8a4 4 0 1 1-.01 0',spark:'m9 3 2.3 6.4L18 12l-6.7 2.3L9 21l-2.3-6.7L.8 12l5.9-2.6ZM19 2v6m-3-3h6m-2 10v5m-2.5-2.5h5',
+ inbox:'M3 13 6 4h12l3 9v6H3zM3 13h5l2 3h4l2-3h5',
+ memory:'M12 3a9 9 0 1 0 .01 0M4 12h16M12 3q-8 9 0 18 8-9 0-18M6 6l12 12',
+ voice:'M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4',pause:'M8 5v14M16 5v14',play:'m7 4 13 8-13 8z',stop:'M5 5h14v14H5z',
+ panel:'M3 4h18v16H3zM11 4v16m0-8h10',mini:'M3 4h18v16H3zM12 12h6v5h-6z',
+ git:'M5 4a2 2 0 1 0 .01 0M5 16a2 2 0 1 0 .01 0M5 8v8M18 16a2 2 0 1 0 .01 0M18 16v-6q0-4-4-4h-3m3-3-3 3 3 3',
+ branch:'M6 2v14M6 16a3 3 0 1 0 .01 0M18 3a3 3 0 1 0 .01 0M18 9q0 9-9 9',
+ file:'M6 3h8l5 5v13H5V3h1M13 3v6h6M9 13h6m-6 4h4',
+ wave:'M2 12h5l3-8 4 16 3-8h5', clock:'M12 3a9 9 0 1 1-.01 0M12 7v5l3 2',
+ tick:'m4 12 5 5L20 6', arrow:'M3 12h17m-7-7 7 7-7 7', chat:'M4 4h16v13H9l-5 4zM9 9h6m-6 4h3',
+ bars:'M4 4v16h17M9 15v-5m5 5V6m5 9v-3', back:'m14 5-7 7 7 7',pin:'m14 3 7 7-3 1-5 5-1 4-8-8 4-1 5-5zM8 16l-5 5',
+ lens:'M10 3a7 7 0 1 1-.01 0M15 15l6 6',flag:'M5 21V4q4-3 8 0t7 0v10q-3 3-7 0t-8 0'
+}
+const icon=(key,size=17)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[key]+'"/></svg>'
+document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon,20))
+const btn=(action,text,style='secondary',symbol='')=>'<button type="button" class="'+style+'" data-act="'+action+'">'+(symbol?icon(symbol):'')+text+'</button>'
+const tool=(action,label,symbol)=>'<button type="button" class="sq" data-act="'+action+'" aria-label="'+label+'" title="'+label+'">'+icon(symbol)+'</button>'
+const projects=['All projects','Relay','Atlas']
+const tasks={
+ feature:{key:'DEV-284',name:'Webhook retries',state:'Feature plan',color:'#74bfff',icon:'branch',project:'Relay'},
+ incident:{key:'INC-42',name:'Latency spike',state:'On call',color:'#ffb277',icon:'wave',project:'Relay'},
+ review:{key:'PR-87',name:'Cache invalidation',state:'Review',color:'#61dcc2',icon:'git',project:'Atlas'},
+ design:{key:'RFC-12',name:'Retry design',state:'Decision',color:'#b49aff',icon:'file',project:'Relay'}
+}
+const modes=['ambient','command','adaptive'],titles=['Ambient','Command','Adaptive']
+const state={project:0,mode:'adaptive',motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,voice:false,
+ pins:[],decision:{review:false,design:false},delay:2,method:'Exponential',note:'Check the wait budget against the delivery deadline.',update:'',draft:null,plan:0,preferences:{},prompts:{},pattern:'suggest',last:null,range:30}
+const prefScope=()=>state.project===2?'Atlas':'Relay'
+const preference=()=>state.preferences[prefScope()]||''
+const unsavedNotes={}
+const visible=()=>Object.keys(tasks).filter(k=>!state.project||tasks[k].project===projects[state.project])
+const waiting=()=>visible().filter(k=>state.decision[k]===false)
+const answer=()=>waiting().length===1?'1 decision':waiting().length+' decisions'
+const medal=task=>'<span class="medal" style="--hue:'+task.color+'">'+icon(task.icon,20)+'</span>'
+let noticeTimer
+function notify(text){$('notification').textContent=text;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notification').textContent='',3600)}
+
+
+// All drawing is local. A fixed seed keeps the same night sky between states.
+let seed=11267
+function rand(){seed=(1664525*seed+1013904223)>>>0;return seed/4294967296}
+const pi=Math.PI,tau=pi*2,{sin,cos,sqrt}=Math
+const dust=Array.from({length:1180},()=>[rand(),rand(),rand()**4,rand()])
+const sparks=Array.from({length:2350},()=>[rand()*tau,rand()*2-1,rand(),rand()])
+const sizes={},orbits=[]
+function size(el){
+ const box=el.getBoundingClientRect(),s=Math.min(2,devicePixelRatio||1)
+ el.width=Math.round(box.width*s);el.height=Math.round(box.height*s)
+ const ctx=el.getContext('2d');ctx.setTransform(s,0,0,s,0,0)
+ return sizes[el.id]={ctx,w:box.width,h:box.height}
+}
+function resize(){
+ const {ctx,w,h}=size($('stars'))
+ for(const [x,y,a,b] of dust){
+   ctx.fillStyle='rgba(160,196,251,'+(.045+a*.4)+')'
+   ctx.beginPath();ctx.arc(x*w,y*h,.26+b*.66,0,tau);ctx.fill()
+ }
+ const r=size($('rings'));size($('orb'))
+ const small=innerWidth<=740, slim=state.mode==='command'||small
+ const rx=Math.min(r.w*(slim?.418:.332),r.h*(slim?.98:.995))
+ const ry=Math.min(r.h*(small?.382:.348),rx*(small?.92:.55))
+ orbits.length=0
+ for(let j=0;j<3;j++)orbits.push({a:rx*(1-j*.107),b:ry*(1-j*.09),tilt:[-.06,.073,-.324][j]})
+ const list=[...$('nodes').children]
+ list.forEach((n,i)=>{
+  const d=list.length===2?1:i
+  const side=n.classList.contains('east')?1:-1
+  const ring=orbits[d<2?0:1]
+  const y=(d<2?-1:1)*(small?.68:.704)*ring.b
+  const x=ring.a*sqrt(1-(y/ring.b)**2)*side
+  const xo=x*cos(ring.tilt)-y*sin(ring.tilt),yo=x*sin(ring.tilt)+y*cos(ring.tilt)
+  n.style.setProperty('--x',Math.min(Math.abs(xo),r.w/2-(slim?34:182))+'px')
+  n.style.setProperty('--y',yo+'px')
+ })
+ draw(time)
+}
+function tracks(t){
+ const {ctx:c,w,h}=sizes.rings
+ c.clearRect(0,0,w,h);c.save();c.translate(w/2,h/2)
+ orbits.forEach(({a,b,tilt},i)=>{
+  c.save();c.rotate(tilt)
+  const grad=c.createLinearGradient(-a,0,a,0)
+  grad.addColorStop(0,'#78baf744');grad.addColorStop(.4,'#5486d02e');grad.addColorStop(1,'#9e87f249')
+  c.strokeStyle=grad;c.lineWidth=.8
+  if(i===2)c.setLineDash([1,5])
+  c.beginPath();c.ellipse(0,0,a,b,0,0,tau);c.stroke()
+  c.setLineDash([])
+  for(let k=0;k<4;k++){
+   const q=t*(i%2?-.076:.062)+i*2.43+k*1.67
+   const x=a*cos(q),y=b*sin(q)
+   c.fillStyle=k%2?'#b3cfff99':'#a0dafe';c.shadowBlur=8;c.shadowColor='#70bcff'
+   c.beginPath();c.arc(x,y,k%2?1.1:1.8,0,tau);c.fill()
+  }
+  c.restore()
+ })
+ c.restore()
+}
+function orb(t){
+ const {ctx:c,w,h}=sizes.orb
+ if(!w)return
+ const speak=state.voice
+ const r=w/3.16*(1.01+sin(t*1.1)*.017+(speak?.04*sin(t*7):0))
+ c.clearRect(0,0,w,h);c.save();c.translate(w/2,h/2);c.scale(r,r)
+ const aura=c.createRadialGradient(0,.03,.24,0,0,1.53)
+ ;['#2450b86e','#1b58b460','#3976ef42','#4689ea0a','#4689ea00'].forEach((col,i)=>aura.addColorStop(i/4,col))
+ c.fillStyle=aura;c.fillRect(-1.6,-1.6,3.2,3.2)
+ const body=c.createRadialGradient(-.19,-.28,.025,0,0,1)
+ body.addColorStop(0,'#15306f');body.addColorStop(.5,'#132451');body.addColorStop(.82,'#1a327d');body.addColorStop(1,'#4f7fea44')
+ c.fillStyle=body;c.beginPath();c.arc(0,0,.974,0,tau);c.fill()
+ const grad=c.createLinearGradient(-.85,-.38,.81,.47)
+ const palette=speak?['#84ffeb','#15f4ee','#6fbcff','#6b8dff','#b19cff']:['#5bfff5','#27c3ff','#5079ff','#9673ff','#ffa7fa']
+ palette.forEach((v,i)=>grad.addColorStop(i/4,v))
+ c.globalCompositeOperation='lighter';c.lineWidth=.004;c.strokeStyle=grad;c.fillStyle=grad
+ // Curved filaments on a deformed sphere, with a second family of crossing waves.
+ for(let k=0;k<2;k++){
+  c.save();c.rotate((k?-.35:.22)+.16*sin(.28*t))
+  const n=k?64:98
+  for(let i=0;i<=n;i++){
+   const phi=(i/n-.5)*pi, lat=sin(phi),ring=cos(phi)
+   c.beginPath()
+   for(let j=0;j<=164;j++){
+    const q=tau*j/164,z=cos(q)*ring,x=sin(q)*ring
+    const v=phi*3.5+2.5*x+.62*sin(.4*t)+k*1.88
+    const f=.96+.064*sin(4*x+3.4*lat+.57*t)*cos(z*3.7-.5*t)+.027*cos(6*z+2*x+t*.4)
+    const X=x*f,Y=(lat+.16*z*sin(v)+.14*ring*sin(v+.45*t)*cos(2.4*z)+.095*x*z)*f
+    if(!j)c.moveTo(X,Y);else c.lineTo(X,Y)
+   }
+   c.globalAlpha=(k?.09:.151)+.072*(1+cos(phi*6+.6*t+k*2))
+   c.stroke()
+  }
+  c.restore()
+ }
+ // The brighter current curves around the front, leaving the center transparent.
+ for(let band=0;band<2;band++){
+  for(let j=0;j<34;j++){
+   const v=j/33-.5,phase=t*.48+band*2.5
+   c.beginPath()
+   for(let i=0;i<=132;i++){
+    const u=i/132*pi,x=-cos(u),amp=sin(u)
+    const y=amp*(.34*sin(4.5*x+phase)+.14*cos(2*x-phase)+v*(.36+.32*sin(4*x+phase+band)))+(band?.16:-.16)*x
+    const X=x*.963,Y=y*.94
+    if(!i)c.moveTo(X,Y);else c.lineTo(X,Y)
+   }
+   c.lineWidth=.0054;c.globalAlpha=(.205-.16*Math.abs(v))*(band?.68:1);c.stroke()
+  }
+ }
+ for(const [a,y,br,s] of sparks){
+  const q=a+t*(.044+s*.06),wobble=sin(5*q+4*y+t*.44)
+  const rad=(s>.9?1+(s-.9)*4:.977+.052*wobble)*sqrt(1-y*y)
+  const x=cos(q)*rad,Y=y+.07*sin(q*2+t*.4)*rad
+  const d=.003+br**4*.0065
+  c.globalAlpha=.2+br*.66
+  c.fillRect(x,Y,d,d)
+ }
+ c.restore()
+}
+let time=1.65,last=0,frame=0
+function draw(t){if(sizes.rings){tracks(t);orb(t)}}
+function animate(now){
+ if(!state.motion||document.hidden||$('sheet').open){frame=0;return}
+ if(now-last>41){time+=Math.min(.08,(now-last)/1000);last=now;draw(time)}
+ frame=requestAnimationFrame(animate)
+}
+function resume(){if(!frame&&state.motion&&!document.hidden&&!$('sheet').open)frame=requestAnimationFrame(animate)}
+function motion(){
+ document.body.classList.toggle('still',!state.motion)
+ $('motion').innerHTML=icon(state.motion?'pause':'play')
+ $('motion').title=state.motion?'Pause motion':'Resume motion'
+ $('motion').setAttribute('aria-label',$('motion').title);resume()
+}
+document.addEventListener('visibilitychange',resume)
+const latency=[220,270,205,310,280,250,340,290,355,270,285,365,330,305,260,335,360,295,390,368,355,450,410,545,480,390,370,440,565,530,470,525,675,550,590,460,435,575,630,595,590,550,640,625,765,655,782,870,1480,1560,1840,2200,2100,1980,2220,2150,2130,2310,2250,2400]
+function chart(n,tag='card'){
+ const values=latency.slice(-n),points=values.map((v,i)=>(i*480/(n-1)).toFixed(1)+','+(135-v*.05).toFixed(1)).join(' ')
+ const releaseX=(n-13)*480/(n-1)
+ return '<svg class="plot" viewBox="-3 0 490 144" role="img" aria-label="p95 in the last '+n+' minutes climbed to 2,400 milliseconds. Release 12 minutes ago."><defs><linearGradient id="plot'+tag+n+'" x2="0" y2="1"><stop stop-color="#f9995f" stop-opacity=".34"/><stop offset="1" stop-color="#f9995f" stop-opacity=".01"/></linearGradient></defs><path d="M0 20H480M0 75H480M0 135H480" stroke="#ffffff14" fill="none"/><path d="M'+releaseX+' 9V135" stroke="#d2a77b" stroke-dasharray="4 4"/><path fill="url(#plot'+tag+n+')" d="M0 135L'+points+'L480 135Z"/><polyline points="'+points+'" fill="none" stroke="#ffb077" stroke-linejoin="round" stroke-width="2.4"/><circle cx="480" cy="15" r="4" fill="#ffbd8b"/></svg>'
+}
+function item(k,caption){
+ const t=tasks[k]
+ return btn(k,medal(t)+'<span><strong>'+t.name+'</strong><small>'+t.key+' · '+(caption||t.project)+'</small></span>'+icon('right',15),'listitem')
+}
+function status(k){
+ if(k==='feature')return ['Plan ready','Reading CI…','Reading Git…','Comparing…','Findings ready','Cancelled'][state.plan]
+ if(k==='incident')return state.update?'Update drafted':'Investigate'
+ return state.decision[k]?'Reviewed':k==='design'?'Decision needed':'Review needed'
+}
+const panelNames={service:'Service health',reviews:'My reviews',activity:'Work in progress'}
+function widget(key){
+ const keys=visible()
+ let html='<div class="widget"><div class="spread"><div class="kicker">'+panelNames[key]+'</div>'+icon({service:'wave',reviews:'git',activity:'layers'}[key],16)+'</div>'
+ if(key==='service')html+=keys.includes('incident')?'<h3>2,400 <small>ms p95</small></h3>'+chart(30,'widget')+'<div class="spread line"><span>Relay · 30m</span>'+btn('incident','Investigate →','')+'</div>':'<p class="line">No metrics connected for Atlas.</p>'
+ if(key==='reviews')html+=waiting().map(k=>item(k,status(k))).join('')||'<p class="line">You’re caught up.</p>'
+ if(key==='activity')html+=keys.filter(k=>state.decision[k]===undefined).map(k=>item(k,status(k))).join('')||'<p class="line">No active investigations.</p>'
+ return html+'</div>'
+}
+function render(){
+ const idx=modes.indexOf(location.hash.slice(1))
+ state.mode=modes[idx<0?2:idx]
+ const command=state.mode==='command',ambient=state.mode==='ambient'
+ $('work').dataset.mode=state.mode
+ $('project').innerHTML=icon('layers',16)+projects[state.project]+icon('down',14)
+ if(!$('modes').children.length)$('modes').innerHTML=modes.map((m,i)=>'<a href="#'+m+'">'+icon(['orbit','grid','spark'][i],15)+titles[i]+'</a>').join('')
+ for(const a of $('modes').children)if(a.hash==='#'+state.mode)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')
+ $('inbox').innerHTML=icon('inbox',18)+'<span class="wide">Inbox</span>'+(waiting().length?'<span class="counter">'+waiting().length+'</span>':'')
+ $('inbox').setAttribute('aria-label','Inbox, '+answer())
+ $('nodes').innerHTML=visible().map(k=>{
+  const task=tasks[k],side=(k==='feature'||k==='review')?'west':'east'
+  return '<button data-act="'+k+'" class="node '+side+'" title="'+task.name+' · '+status(k)+'" aria-label="'+task.key+' '+task.name+' · '+status(k)+'" style="--hue:'+task.color+'">'+medal(task)+'<span class="nodecopy"><span class="mono">'+task.key+'</span><strong>'+task.name+'</strong></span></button>'
+ }).join('')
+ const hour=new Date().getHours()
+ $('greeting').innerHTML=command?'Your work <em>at a glance.</em>':'Good <em>'+(hour<12?'morning':hour<18?'afternoon':'evening')+'.</em>'
+ const count=waiting().length
+ const resume=state.last&&visible().includes(state.last)?btn(state.last,'Resume '+tasks[state.last].key,'')+'.':visible().includes('incident')?'One incident needs attention.':'Atlas is in focus.'
+ $('summary').innerHTML=(count?btn('inbox',answer(),'')+' '+(count===1?'is':'are')+' waiting. ':'Your inbox is clear. ')+resume
+ $('ambientLine').hidden=!ambient
+ $('ambientLine').innerHTML=count?icon('inbox')+answer()+' waiting':icon('tick')+'Your inbox is clear'
+ $('shortcuts').innerHTML=btn('brief','Catch me up','chip','spark')+(visible().includes('incident')?btn('incident','Triage incident','chip','wave')+btn('design','Draft a design','chip','file'):btn('review','Review PR','chip','git'))
+ $('left').hidden=!command
+ $('left').innerHTML=command?widget('reviews')+widget('activity'):''
+ const pins=command?['service']:state.pins
+ $('right').classList.toggle('pinned',!command&&pins.length>0)
+ $('right').hidden=!pins.length
+ $('right').innerHTML=pins.map(widget).join('')+(command?'<div class="widget"><div class="kicker">Private · '+prefScope()+'</div><p class="line">'+(esc(preference())||(prefScope()==='Relay'&&state.pattern==='apply'?'Show incident evidence first.':'No saved preferences yet.'))+'</p><div class="line">'+btn('memory','Manage memory →','')+'</div></div>':'')
+ $('panels').innerHTML=icon('panel',16)+'<span class="wide">Panels</span>'
+ $('companion').innerHTML=icon('mini',16)+'<span class="wide">Companion</span>'
+ $('ask').placeholder=innerWidth<570?'Ask Rig anything…':'Ask Rig anything, or give it a task…'
+ motion();resize()
+}
+
+
+const sheet=$('sheet')
+let current='',returnTo=null,jobTimer,voiceTimer
+const approved=()=>state.decision.design
+const budget=()=>state.delay*(state.method==='Fixed'?2:3)
+const safe=()=>budget()<=10
+const scenario=()=>state.method+' · '+state.delay+'s then '+(budget()-state.delay)+'s'
+function requestRead(){
+ if(state.plan>=1&&state.plan<=3)return
+ clearInterval(jobTimer);state.plan=1
+ jobTimer=setInterval(()=>{
+  state.plan++
+  if(state.plan===4)clearInterval(jobTimer)
+  if(!visible().includes('feature'))return
+  const t=tasks.feature,label=status('feature')
+  const node=document.querySelector('.node[data-act="feature"]')
+  node.title=t.name+' · '+label
+  node.setAttribute('aria-label',t.key+' '+node.title)
+  document.querySelectorAll('.listitem[data-act="feature"] small').forEach(el=>{
+   if(el.closest('.workRail, .widget')||current==='brief'||current==='help')el.textContent=t.key+' · '+label
+  })
+  if(current==='feature'){
+   const fragment=document.createElement('template')
+   fragment.innerHTML=feature()
+   for(const part of ['p','.stack'])sheet.querySelector('.sheetBody '+part).replaceWith(fragment.content.querySelector(part))
+   if(state.plan===4){
+    const buttons=sheet.querySelector('.sheetBody .bot')
+    buttons.querySelector('[data-act="close"]').textContent='Close'
+    const cancel=buttons.querySelector('[data-act="cancel-plan"]')
+    if(document.activeElement===cancel)buttons.querySelector('[data-act="close"]').focus({preventScroll:true})
+    cancel.replaceWith(fragment.content.querySelector('[data-act="design"]'))
+   }
+  }
+  if(state.plan===4&&!sheet.open)notify('DEV-284 · Sample findings ready')
+ },1350)
+ openCard('feature');render()
+}
+function design(){
+ const chosen=state.method
+ return '<h2 id="sheetTitle">How should we retry webhooks?</h2><p>Retry a failed delivery twice. The combined wait must fit a 10-second budget. The original delivery ID stays the same.</p>'+
+ '<div class="picks">'+['Exponential','Fixed'].map((label,i)=>'<button class="choice" aria-pressed="'+(chosen===label)+'" data-act="method-'+i+'"><strong>'+label+'</strong><small>'+(i?'Wait the same interval':'Double the second wait')+'</small></button>').join('')+'</div>'+
+ '<div class="tile"><div class="spread"><label for="delay">Initial delay</label><strong class="sky" id="seconds"></strong></div><input type="range" min="1" max="5" step="1" id="delay" class="range" value="'+state.delay+'"><div id="timeline"></div></div>'+
+ '<label for="note" class="note">Design note · kept while this demo is open</label><textarea id="note" data-field="note">'+esc(state.note)+'</textarea>'+
+ '<div class="line">'+icon('file',15)+'RFC-12 §2 · Wait time only. Network time is excluded.</div>'+
+ '<div class="bot">'+btn('incident','Switch to INC-42','secondary','wave')+btn('save-design',approved()?'Reopen decision':'Approve design','primary')+'</div>'
+}
+function drawDelay(){
+ $('seconds').textContent=state.delay+'s'
+ $('timeline').innerHTML='<div class="flow"><span>503 error<small>Start</small></span>'+icon('arrow')+'<span>Retry 1<small>+'+state.delay+'s</small></span>'+icon('arrow')+'<span>Retry 2<small>+'+(budget()-state.delay)+'s</small></span></div><div class="spread"><strong class="'+(safe()?'mint':'hot')+'">'+(safe()?'Within budget':'Over budget')+'</strong><span>'+budget()+'s / 10s</span></div>'
+ sheet.querySelector('[data-act="save-design"]').disabled=!safe()
+ sheet.querySelector('[data-act="save-design"]').textContent=approved()?'Reopen decision':'Approve design'
+}
+function incident(){
+ return '<div class="spread"><h2 id="sheetTitle">Delivery latency spike</h2><span class="badge hot">Investigating</span></div><p>Delivery p95 climbed after the latest release. The timing is consistent with a regression. The cause is still unknown.</p>'+
+ '<div class="tile"><div class="spread"><strong style="font-size:21px">2,400 <small>ms p95</small></strong><div class="tabs" aria-label="Chart time window">'+[15,30,60].map(n=>'<button data-act="range-'+n+'" aria-pressed="'+(state.range===n)+'">'+n+'m</button>').join('')+'</div></div>'+
+ chart(state.range)+'<div class="spread"><small>−'+state.range+' min</small><small class="hot">┆ Release · 12 min ago</small><small>Now</small></div></div>'+
+ '<h3>Evidence from the sample services</h3><details class="tile" '+(state.pattern==='apply'||state.pattern==='once'?'open':'')+'><summary>2 sources agree on timing · 1 missing</summary>Release history shows build 8.4.2 at 10:18. Monitoring shows p95 above 1,000 ms from 10:19. The logs query timed out. Compare traces before recommending a rollback.</details>'+
+ (state.pattern==='apply'||state.pattern==='once'?'<div class="line">'+icon('tick')+(state.pattern==='apply'?'Your Relay preference':'This task only')+btn('memory','Manage →','')+'</div>':'')+
+ '<label class="note" for="update">Incident update · unsent</label><textarea id="update" data-field="update" placeholder="Write an update or draft from the evidence…">'+esc(state.update)+'</textarea>'+
+ '<div class="bot">'+btn('draft-update',state.update?'Keep draft & close':'Draft update','secondary','file')+btn('design','Return to RFC-12','primary','back')+'</div>'
+}
+function review(){
+ return '<h2 id="sheetTitle">Is PR-87 ready for review?</h2><p>The new cache key includes the tenant ID. The unit suite passed, but the integration result belongs to an older commit.</p>'+
+ '<div class="tile stack"><div class="spread"><strong>Unit checks</strong><span class="mint">Passed · rev B</span></div><div class="spread"><strong>Integration</strong><span class="hot">Stale · rev A</span></div><div class="spread"><strong>Current revision</strong><span class="mono">rev B</span></div></div>'+
+ '<h3>Inspect the proposed change</h3><div class="tile mono" style="line-height:2;overflow-wrap:anywhere"><s class="hot">− key = documentId</s><br><span class="mint">+ key = [tenantId, documentId]</span></div>'+
+ '<p>Suggested review comment</p><textarea aria-label="Review draft" data-field="draft" placeholder="Write a comment…">'+esc(state.draft??'Please rerun integration checks on rev B before we merge.')+'</textarea>'+
+ '<div class="bot">'+btn('close','Defer')+btn('save-review',state.decision.review?'Reopen review':'Keep review draft','primary')+'</div>'
+}
+function feature(){
+ const progress=state.plan,done=progress===4,running=progress>0&&progress<4
+ const steps=[['CI','Read delivery checks','Unit checks passed. Integration coverage is missing.'],['Git','Inspect retry handler','The handler currently stops after the first 503.'],['RFC-12','Compare the retry policy','Two retries can use at most ten seconds of wait time.']]
+ return '<h2 id="sheetTitle">Plan webhook retries</h2><p>'+(done?'The current handler stops too early. Add two retries for temporary delivery errors and test that the delivery ID stays stable.':'Check the existing handler, identify test gaps and compare the proposed schedule with the approved budget.')+'</p>'+
+ '<div class="stack">'+steps.map(([s,label,result],i)=>'<div class="tile"><div class="spread"><strong>'+s+'</strong><small class="'+(progress>i+1&&progress<5?'mint':'sky')+'">'+(progress===5?'Stopped':progress>i+1?'Verified':progress===i+1?'Reading…':'Planned')+'</small></div><div class="line">'+(progress>i+1&&progress<5?result:label)+'</div></div>').join('')+'</div>'+
+ '<div class="line">'+icon('layers',14)+' Simulated reads only · no repository access</div><div class="bot">'+btn('files','Open files','secondary','file')+btn('close',running?'Continue in background':'Close')+(done?btn('design','Open retry design','primary','file'):btn(running?'cancel-plan':'run-plan',running?'Stop investigation':progress===5?'Restart demo':'Run sample reads','primary',running?'stop':'play'))+'</div>'
+}
+const sampleFiles=[
+ {folder:'src',name:'deliver.ts',base:'export async function deliver(event: Webhook) {\n  const response = await post(event)\n\n  if (response.status === 503) {\n    return { status: "failed", id: event.id }\n  }\n\n  return { status: "sent", id: event.id }\n}\n'},
+ {folder:'tests',name:'deliver.test.ts',base:'test("preserves the delivery ID", async () => {\n  const event = fixture({ id: "evt-17" })\n  respondWith(200)\n  const result = await deliver(event)\n  expect(result.id).toBe("evt-17")\n})\n\n// Add coverage for 503 then success.\n'},
+ {folder:'docs',name:'webhooks.md',base:'# Delivery policy\n\nAfter a temporary failure, retry twice.\nKeep the original delivery ID.\nWait at most 10 seconds across both retries.\n\nSee RFC-12 for timing options.\n'}
+].map(f=>({...f,draft:f.base}))
+let fileIndex=0,showPatch=false
+const changed=()=>sampleFiles.filter(f=>f.draft!==f.base).length
+const fileStatus=()=>changed()?changed()+' changed · draft only':'No draft changes'
+function patchView(file){
+ if(file.base===file.draft)return '<small>This draft matches its sample file.</small>'
+ const before=file.base.split('\n'),after=file.draft.split('\n')
+ let first=0,end=0
+ while(first<before.length&&before[first]===after[first])first++
+ while(first+end<Math.min(before.length,after.length)&&before.at(-1-end)===after.at(-1-end))end++
+ const rows=(group,mark,cls)=>group.map(t=>'<span class="'+cls+'">'+mark+' '+esc(t)+'</span>').join('')
+ return rows(before.slice(0,first),' ','')+rows(before.slice(first,before.length-end),'−','removed')+rows(after.slice(first,after.length-end),'+','added')+rows(before.slice(before.length-end),' ','')
+}
+function files(){
+ const f=sampleFiles[fileIndex]
+ return '<h2 id="sheetTitle">Webhook retries</h2><p>Explore three sample files and edit a private draft. Nothing runs or touches your checkout. Reload to reset.</p>'+
+ '<div class="fileGrid"><nav class="fileTree" aria-label="Sample files"><div class="kicker">Files · relay</div>'+
+ sampleFiles.map((file,i)=>'<details open><summary>'+file.folder+'</summary><button data-act="file-'+i+'" aria-pressed="'+(fileIndex===i)+'">'+icon('file',15)+file.name+'<small class="sky" id="mark'+i+'">'+(file.base!==file.draft?'●':'')+'</small></button></details>').join('')+
+ '</nav><section aria-label="Private file draft"><div class="spread fileBar"><span class="mono">'+f.folder+'/'+f.name+'</span><div class="tabs">'+
+ ['Edit','Diff'].map((label,i)=>'<button aria-pressed="'+(showPatch===!!i)+'" data-act="view-'+i+'">'+label+'</button>').join('')+'</div></div>'+
+ (showPatch?'<div class="patchView" tabindex="0" aria-label="Comparison with the sample">'+patchView(f)+'</div>':'<textarea wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" maxlength="12000" id="sourceDraft" aria-label="Edit '+f.name+'"></textarea>')+
+ '<div class="line spread"><span id="fileStatus">'+fileStatus()+'</span><span>DEV-284 · Sample</span></div></section></div>'+
+ '<div class="bot">'+btn('incident','Switch to INC-42','secondary','wave')+btn('feature','Back to plan','primary','back')+'</div>'
+}
+function inbox(){
+ const todo=waiting(),finished=visible().filter(k=>state.decision[k])
+ return '<h2 id="sheetTitle">Decision inbox</h2><p>'+(todo.length?'Your changes stay private to this demo. Select a decision to inspect its evidence.':'No pending decisions in this view.')+'</p>'+
+ todo.map(k=>item(k,k==='review'?'Integration result is stale':'Check the 10-second retry budget')).join('')+
+ (finished.length?'<h3>Reviewed in this session</h3>'+finished.map(k=>item(k,k==='review'?'Draft kept · unsent':'Approved · '+scenario())).join(''):'')+
+ '<div class="bot">'+btn('brief','All work','secondary','layers')+'</div>'
+}
+function brief(){
+ return '<h2 id="sheetTitle">Your briefing</h2><p>'+esc(projects[state.project])+' · '+(waiting().length?answer()+' waiting for you.':'No decisions waiting.')+(visible().includes('incident')?' The latency spike is the most urgent item.':'')+'</p>'+
+ visible().sort((a,b)=>(a==='incident'?-1:b==='incident'?1:0)).map(k=>item(k,status(k))).join('')+'<div class="bot">'+btn('panels','Customize panels','secondary','panel')+btn('inbox','Open inbox','primary','inbox')+'</div>'
+}
+function pins(){
+ return '<h2 id="sheetTitle">Personal panels</h2><p>Choose what stays in view on Ambient and Adaptive. Command always shows the full set.</p>'+
+ Object.keys(panelNames).map(k=>'<div class="spread tile" style="margin-bottom:9px"><strong>'+panelNames[k]+'</strong>'+btn('pin-'+k,state.pins.includes(k)?'Remove':'Pin panel',state.pins.includes(k)?'secondary':'primary',state.pins.includes(k)?'close':'pin')+'</div>').join('')+
+ '<p class="hint">Try typing “Show service health” or “Pin my reviews” on the home screen.</p><div class="bot">'+btn('show-pins',state.mode==='command'?'View in Adaptive':'Done','primary')+'</div>'
+}
+function memory(){
+ const project=prefScope(),suggest=state.pattern==='suggest',applied=state.pattern==='apply'
+ const pattern=project==='Relay'&&state.pattern!=='off'?'<div class="tile pattern"><div class="spread"><strong>Expand incident evidence first?</strong><span class="badge">Sample history</span></div>'+
+ '<div class="line">In three fictional Relay sessions you opened the source details before writing an update. This changes the view only.</div>'+
+ (suggest?'<div class="bot">'+btn('pattern-off','Dismiss')+btn('pattern-once','INC-42 only')+btn('pattern-apply','Use for Relay','primary')+'</div>':
+ '<div class="spread line"><span class="mint">'+(applied?'Active for Relay':'Active for INC-42')+'</span>'+btn('pattern-off','Forget rule','secondary')+'</div>')+'</div>':''
+ return '<h2 id="sheetTitle">Private memory · '+project+'</h2><p>Only you see this. Reloading clears this study. Nothing is learned from your device.</p>'+pattern+
+ '<label class="note" for="pref">Personal note · shown on Command for '+project+'</label><textarea id="pref" maxlength="260" placeholder="Prefer targeted tests for a change to one component.">'+esc(unsavedNotes[project]??preference())+'</textarea>'+
+ '<div class="bot">'+btn('forget',preference()?'Forget note':'Discard note')+btn('keep','Keep note','primary')+'</div>'
+}
+function about(){
+ return '<h2 id="sheetTitle">Assistant study 05</h2><p>Compare three layouts with the same fictional Relay and Atlas tasks. Your changes last until you reload this page.</p>'+
+ '<div class="stack"><div class="tile"><strong>Ambient</strong><div class="line">Speak or type with minimal distractions. Hover a node to identify the task.</div></div><div class="tile"><strong>Command</strong><div class="line">Monitor reviews, active work and service health at the same time.</div></div><div class="tile"><strong>Adaptive</strong><div class="line">Open RFC-12, change the delay, switch to INC-42, then return to the same note.</div></div></div>'+
+ '<p>Offline, scripted interactions only. No microphone, AI service, system integration or external action. Press Escape to close a card.</p>'+
+ '<div class="bot">'+btn('reset','Reset demo')+btn('memory','Try memory','secondary','memory')+btn('close','Continue','primary')+'</div>'
+}
+function companion(){
+ const last=visible().includes(state.last)?state.last:visible()[0]
+ return '<h2 id="sheetTitle" class="row" style="font-size:21px"><span class="tinyorb"></span> Rig Companion</h2><p>'+answer()+' waiting · '+projects[state.project]+'</p>'+item(last,'Resume '+tasks[last].key)+
+ '<div class="line">Compact preview inside this window</div><div class="bot">'+btn('inbox','Inbox')+btn('brief','Catch me up','primary','spark')+'</div>'
+}
+const views={brief,design,incident,review,feature,files,inbox,panels:pins,memory,about,companion,
+ projects:()=>'<h2 id="sheetTitle">Project scope</h2><p>Filter work without discarding drafts.</p>'+projects.map((p,i)=>btn('project-'+i,icon('layers')+'<span>'+p+'</span>'+icon(state.project===i?'tick':'right'),'listitem')).join(''),
+ attach:()=>'<h2 id="sheetTitle">Add task context</h2><p>Add a reference to the prompt.</p>'+visible().map(k=>item(k,'Add to prompt').replace('data-act="'+k+'"','data-act="attach-'+k+'"')).join(''),
+ help:()=>'<h2 id="sheetTitle">Try a sample request</h2><p>This offline study recognizes the tasks below. Free-form model answers are unavailable.</p>'+visible().map(k=>item(k,status(k))).join('')+'<div class="bot">'+btn('panels','Create a panel')+btn('memory','Remember a preference')+'</div>'}
+const cards={brief:'Across your work',inbox:'Waiting on you',panels:'Customize',memory:'Memory',about:'Design preview',companion:'Compact mode',projects:'Assistant',attach:'Assistant',help:'Assistant'}
+function workRail(name){
+ const tips={incident:'The release and spike are one minute apart. Missing logs mean we can’t confirm the cause.',feature:'Compare the delivery handler with RFC-12. The test gap is in integration coverage.',design:'The ten seconds cover both waits. Leave time for the network separately.',review:'Only the unit checks cover this revision. The integration run belongs to the previous one.'}
+ return '<aside class="workRail" aria-label="Switch work"><div class="row"><span class="tinyorb"></span><strong>Rig Assistant</strong></div>'+
+ '<div class="kicker">Your work</div>'+visible().map(k=>item(k,status(k)).replace('class="listitem"','class="listitem" aria-current="'+(k===name)+'"')).join('')+
+ '<div class="tile"><strong class="sky">Worth checking</strong><div class="line">'+tips[name]+'</div></div><div class="line">'+icon('layers',15)+' Offline demo · private drafts</div></aside>'
+}
+function openCard(name,refresh=false){
+ if(!Object.hasOwn(views,name))return
+ if(name==='files'&&!visible().includes('feature')){notify('Choose Relay to open the sample files.');return}
+ if(tasks[name]&&!visible().includes(name)){notify('That task is outside this project. Change the project filter first.');return}
+ const active=document.activeElement?.dataset.act
+ if(!sheet.open)returnTo=document.activeElement
+ const t=tasks[name]
+ if(t)state.last=name
+ if(name==='files')state.last='feature'
+ current=name
+ const compact=['companion','projects','attach','panels','help'].includes(name)
+ const desk=t&&state.mode==='adaptive'
+ sheet.className=desk?'adaptiveDesk':name==='files'?'files':name==='companion'?'companion':compact?'compact':''
+ const context=t?t.project+' / '+t.key:name==='files'?'Relay / DEV-284 / Files':cards[name]
+ const switcher=t?tool('brief','Switch task','layers'):''
+ sheet.innerHTML=(desk?workRail(name):'')+'<div style="min-width:0"><div class="sheetHead spread"><div class="inline">'+(t?'<span style="color:'+t.color+'">'+icon(t.icon)+'</span>':'<span class="tinyorb" style="width:18px;height:18px"></span>')+'<span class="kicker">'+context+'</span></div><div class="inline">'+switcher+tool('close','Close','close')+'</div></div><div class="sheetBody">'+views[name]()+'</div></div>'
+ if(name==='design')drawDelay()
+ if(name==='files'&&!showPatch)$('sourceDraft').value=sampleFiles[fileIndex].draft
+ if(name==='review')sheet.querySelector('[data-act="save-review"]').disabled=!sheet.querySelector('textarea').value.trim()
+ if(!sheet.open)sheet.showModal()
+ if(!refresh)sheet.scrollTop=0
+ const target=refresh&&active?[...sheet.querySelectorAll('button')].find(b=>b.dataset.act===active):null
+ if(target)target.focus({preventScroll:true})
+ else{$('sheetTitle').tabIndex=-1;$('sheetTitle').focus({preventScroll:true})}
+}
+function closeCard(){
+ if(sheet.open)sheet.close()
+ sheet.replaceChildren()
+ current=''
+ render()
+ if(returnTo?.isConnected)returnTo.focus({preventScroll:true})
+ else{const same=[...document.querySelectorAll('main button')].find(b=>b.dataset.act===returnTo?.dataset?.act);(same||$('ask')).focus({preventScroll:true})}
+ returnTo=null;resume()
+}
+sheet.oncancel=e=>{e.preventDefault();closeCard()}
+sheet.addEventListener('click',e=>{
+ if(e.target===sheet){
+  const b=sheet.getBoundingClientRect()
+  if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)closeCard()
+ }
+})
+sheet.addEventListener('input',e=>{
+ if(e.target.id==='pref'){unsavedNotes[prefScope()]=e.target.value;return}
+ if(e.target.id==='sourceDraft'){
+   const f=sampleFiles[fileIndex]
+   f.draft=e.target.value
+   $('mark'+fileIndex).textContent=f.draft===f.base?'':'●'
+   $('fileStatus').textContent=fileStatus()
+   return
+ }
+ const field=e.target.dataset.field
+ if(['note','draft','update'].includes(field)){
+  state[field]=e.target.value
+  if(field==='note'){state.decision.design=false;drawDelay()}
+  if(field==='draft'){
+   state.decision.review=false
+   const save=sheet.querySelector('[data-act="save-review"]')
+   save.disabled=!state.draft.trim();save.textContent='Keep review draft'
+  }
+  if(field==='update')sheet.querySelector('[data-act="draft-update"]').textContent=state.update?'Keep draft & close':'Draft update'
+ }
+ if(e.target.id==='delay'){state.decision.design=false;state.delay=Number(e.target.value);drawDelay()}
+ const caption=sheet.querySelector('.workRail [aria-current=true] small')
+ if(caption)caption.textContent=tasks[current].key+' · '+status(current)
+})
+
+
+function stopVoice(){
+ state.voice=false;clearTimeout(voiceTimer);$('voice').hidden=true;$('ask').hidden=false
+ $('talk').innerHTML=icon('voice',20);$('talk').setAttribute('aria-label','Try a simulated voice prompt')
+ $('talk').title='Try a voice sample · microphone stays off'
+ if(!state.motion)draw(time)
+}
+function voice(){
+ if(state.voice){stopVoice();notify('Voice sample cancelled');return}
+ if($('ask').value.trim()){notify('Clear or send your text before trying the voice sample.');return}
+ state.voice=true
+ $('voice').hidden=false;$('ask').hidden=true
+ $('voice').innerHTML='<small>Voice demo</small>'+Array.from({length:30},(_,i)=>'<i style="--a:'+(6+20*Math.abs(sin(i*.58)))+'px;--d:'+(-i*.12)+'s"></i>').join('')
+ $('talk').innerHTML=icon('stop');$('talk').title='Cancel sample';$('talk').setAttribute('aria-label','Cancel sample')
+ notify('Simulated voice · microphone off')
+ if(!state.motion)draw(time)
+ voiceTimer=setTimeout(()=>{
+  stopVoice()
+  $('ask').value=visible().includes('incident')?'Investigate the latency spike in Relay':'Review PR-87'
+  $('ask').focus();notify('Sample transcript · edit it or press Send')
+ },1800)
+}
+$('request').onsubmit=e=>{
+ e.preventDefault()
+ if(state.voice){stopVoice();return}
+ const raw=$('ask').value.trim(),s=raw.toLowerCase()
+ if(!s){openCard('help');return}
+ let next='help'
+ const references=new Set(s.match(/\b[a-z]+-\d+\b/g)||[])
+ const explicit=Object.keys(tasks).find(k=>references.has(tasks[k].key.toLowerCase()))
+ const named=projects.slice(1).filter(p=>s.includes(p.toLowerCase()))
+ if(references.size>1||named.length>1){notify('Choose one project and task for this request.');return}
+ if(references.size&&!explicit){notify('Unknown sample task. Try DEV-284, INC-42, PR-87 or RFC-12.');return}
+ if(named.length&&((state.project&&named[0]!==projects[state.project])||(explicit&&tasks[explicit].project!==named[0]))){notify('Check the task and project filter.');return}
+ if(/\b(files?|editor)\b/.test(s)&&!/remember|preference/.test(s)){
+   if(!visible().includes('feature')||named[0]==='Atlas'||(explicit&&explicit!=='feature')){notify('Sample files are only available for DEV-284 in Relay.');return}
+   next='files'
+ }else if(explicit)next=explicit
+ else if(/panel|pin |show service health/.test(s)){
+   const k=/health|latency|metric/.test(s)?'service':/review|pull request/.test(s)?'reviews':/task|work|activity/.test(s)?'activity':null
+   if(k&&!state.pins.includes(k))state.pins.push(k)
+   next='panels'
+ }else if(/remember|preference|targeted test/.test(s)){
+   if(named[0]&&named[0]!==prefScope()){notify('Select '+named[0]+' in the project filter first.');return}
+   const proposed=raw.replace(/^remember( that)?\s*/i,'').trim()
+   if(proposed&&proposed!==raw){
+    if(proposed.length>260){notify('Keep the note to 260 characters.');return}
+    if(unsavedNotes[prefScope()]!==undefined){notify('Review your unsaved note in Memory first.');return}
+    unsavedNotes[prefScope()]=proposed
+   }
+   next='memory'
+ }else{
+  next=/latency|incident|page|triage|spike/.test(s)?'incident':/design|rfc|doc/.test(s)?'design':/review|cache|pull request/.test(s)?'review':/webhook|retry|retries|feature/.test(s)?'feature':/decision|inbox/.test(s)?'inbox':/brief|catch|morning|summar|status|my work/.test(s)?'brief':'help'
+ }
+ if(named[0]&&tasks[next]&&tasks[next].project!==named[0]){notify('No matching sample task in '+named[0]+'.');return}
+ if(tasks[next]&&!visible().includes(next)){notify('That request needs a different project. Choose All projects to continue.');return}
+ if(next!=='help')$('ask').value=''
+ openCard(next)
+}
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-act]')
+ if(!el||el.disabled)return
+ const a=el.dataset.act
+ if(a!=='voice'&&state.voice)stopVoice()
+ if(Object.hasOwn(views,a)){openCard(a);return}
+ if(a==='home'){location.hash='adaptive';$('ask').focus();return}
+ if(a==='close'){closeCard();return}
+ if(a==='voice'){voice();return}
+ if(a==='motion'){state.motion=!state.motion;motion();return}
+ if(a.startsWith('file-')){fileIndex=Number(a.slice(5));openCard('files',true);return}
+ if(a.startsWith('view-')){showPatch=a==='view-1';openCard('files',true);return}
+ if(a==='reset'){location.reload();return}
+ if(a.startsWith('project-')){
+   state.prompts[state.project]=$('ask').value
+   state.project=Number(a.slice(8));$('ask').value=state.prompts[state.project]||''
+   closeCard();return
+ }
+ if(a.startsWith('attach-')){
+  const t=tasks[a.slice(7)]
+  const full=t.key+' '+$('ask').value
+  closeCard();$('ask').focus()
+  if(full.length>$('ask').maxLength){notify('Shorten your prompt before adding this task.');return}
+  $('ask').value=full;return
+ }
+ if(a.startsWith('method-')){
+  const method=a==='method-1'?'Fixed':'Exponential'
+  if(state.method!==method)state.decision.design=false
+  state.method=method;openCard('design',true);render();return
+ }
+ if(a.startsWith('range-')){state.range=Number(a.slice(6));openCard('incident',true);return}
+ if(a==='run-plan'){requestRead();return}
+ if(a==='cancel-plan'){clearInterval(jobTimer);state.plan=5;openCard('feature');render();return}
+ if(a==='save-design'&&safe()){
+   state.decision.design=!approved()
+   closeCard();notify(approved()?'Design approved in demo · no code changed':'Design reopened');return
+ }
+ if(a==='save-review'){
+   state.draft=sheet.querySelector('textarea').value;state.decision.review=!state.decision.review
+   closeCard();notify(state.decision.review?'Draft kept in this demo · nothing posted':'Review reopened');return
+ }
+ if(a==='draft-update'){
+   if(state.update){closeCard();notify('Draft kept in this demo · nothing sent');return}
+   state.update='Delivery p95 is 2,400 ms. We are checking the latest release against traces. The cause is unconfirmed.'
+   openCard('incident',true);$('update').focus();return
+ }
+ if(a.startsWith('pattern-')){
+   state.pattern=a.slice(8)
+   if(state.pattern!=='off'){openCard('incident');return}
+   openCard('memory');return
+ }
+ if(a==='keep'||a==='forget'){
+   const value=$('pref').value.trim()
+   if(a==='keep'&&!value){$('pref').focus();return}
+   state.preferences[prefScope()]=a==='keep'?value:''
+   delete unsavedNotes[prefScope()]
+   closeCard();notify(preference()?'Note kept until reload':'Note discarded');return
+ }
+ if(a.startsWith('pin-')){
+   const k=a.slice(4)
+   if(state.pins.includes(k))state.pins=state.pins.filter(p=>p!==k)
+   else state.pins.push(k)
+   openCard('panels',true);return
+ }
+ if(a==='show-pins'){if(state.mode==='command')location.hash='adaptive';closeCard()}
+})
+window.addEventListener('hashchange',()=>{if(sheet.open)closeCard();stopVoice();render()})
+window.addEventListener('resize',()=>{resize();$('ask').placeholder=innerWidth<570?'Ask Rig anything…':'Ask Rig anything, or give it a task…'})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.voice)stopVoice()})
+render()
+if(['#files','#memory'].includes(location.hash))openCard(location.hash.slice(1))
+</script>
+</body>
+</html>

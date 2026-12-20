@@ -1,0 +1,175 @@
+{
+  "date": "2026-12-20",
+  "environment": "Local macOS arm64, Node 26.5.0, disposable profiles and controlled endpoints",
+  "scope": "Targeted integration by component. Overlapping cases are not an aggregate score or an attended result.",
+  "tests": {
+    "integrated": [
+      "unseen goal, stale review, replan, document and recovery share one authorized session",
+      "staged research, lazy graph, three-hop impact, changed evidence, expired cursors and relink fencing",
+      "selected local directories exclude siblings, links and changed files, including a large selection",
+      "normalized arbitrary events deduplicate after restart and cannot widen task-only inputs",
+      "fixture MCP and direct readings agree without mixing a personal query into provider traffic",
+      "teaching, transfer, drift, wrong task, correction and withdrawal stay private",
+      "draft to reversal rehearsal, supplied CI and release evidence, no worker or deployment",
+      "central synthetic event intake binds enrollment, comparison, duplicate, identity and revocation",
+      "two independently named sources discover package relationships and lose removed neighbors",
+      "an explicit Git source tracks HEAD and reuses unchanged facts across a revision change",
+      "archive and explicit deletion also remove derived maps and adaptive history",
+      "model prioritization sends reviewed labels only, and rejects invented targets or changed settings",
+      "runner denies dispatch, fences mixed reports and reconciles one reviewed private reversal after restart",
+      "live folder and loose HEAD are bound to reviewed bytes and movement blocks a preview without writes",
+      "controlled review ledger explains a missing response and a conflicting repeat, checks bind to exact branch and attempt",
+      "real disposable Git index and loose objects verify only selected paths, including staged bytes and file mode",
+      "central investigation takes over an expired claim, ignores a late result and withholds revoked evidence",
+      "incremental map matches cold parse after deletion, rename and parser-role change. Expiry hides citations and cancels cursors",
+      "Ollama and compatible APIs pin their assignments, discard credentials, refuse redirects and reject stale control",
+      "one-click conversation requires all three built-in routes and an available voice",
+      "cancel, revision change and timeout disconnect the selected provider without local fallback",
+      "operation discovery fails shut on drift and cannot dispatch unknown verbs or an unbound confirmation",
+      "private command selections are scoped, stale reviews fail, ending a stream invalidates a permit",
+      "typed requests share durable goals with the ordinary task, revise explicit checks and preserve the report through a restart",
+      "reviewed route assignment works without inference, rejects stale proof and leaves providers inactive after restart",
+      "mixed MCP and direct inventory de-duplicates capabilities, ranks authorized routes and refuses a revoked catalog",
+      "independent local feed survives a port replacement and restart without accepting an unregistered event",
+      "failed capability catalogs contribute no routes, with scoped direct fallback only on complete discovery",
+      "a chart narration uses only current scoped synthetic observations and stops on revocation",
+      "an old route review cannot overwrite a manual configuration or borrow a later provider",
+      "document draft, private revision, anchored feedback and visible suggestion review are individually scoped",
+      "an expired review and a stale feed revision cannot cross the dispatch boundary",
+      "one unfamiliar event remains a single goal through spoken pause, stale permission, restart, typed revision and cited report",
+      "five-minute service restore fences the old writer and reconciles a lost reply and an interrupted send",
+      "Harbor teams retain assignments, require independent knowledge review and reject stale restores",
+      "consent is per person, independent across teams and revoked before a stale promotion can return",
+      "share preview checks context, revision, expiry and destination before sending",
+      "lost registration response survives restart and rotation without storing a protected alias",
+      "uncertain registration cancellation fences delayed sends even when its own response is lost",
+      "staged snapshots activate atomically, interrupted pages and expired cursors recover",
+      "incarnation change blocks installation and never replays pending operations",
+      "team status requires a verified destination after token changes",
+      "enrollment, rotation, unknown access, purpose and device isolation",
+      "first-share receipts and fences, per-event failures, protected labels, cursor freshness and archive",
+      "immutable pages followed by new changes, revocation invalidates subsequent pages",
+      "stale finish persists expiry and cannot alter another device",
+      "exact review binds mapping, grant, quota, target hold, broker and one-use receipt",
+      "delayed send cannot apply, stale resolution and wrong resolver denied after archive and 101 jobs",
+      "independent ledger survives restart and recovers a missing intent without authority",
+      "opt-in voice mode switches private work and binds each decision to one current review",
+      "private voice drafts produce inspected diffs, editable documents and scoped comments",
+      "incident, monitoring, planning and testing use attached evidence and report their limits",
+      "spoken reviews spell out code, page over long changes and reject changed drafts and replay"
+    ],
+    "recovery": [
+      "V11 · restore private work while fencing archived reviews, deletions, withdrawn sources and stale clients",
+      "loss of the working profile needs a surviving independent seal and a matching offline copy",
+      "rotation keeps private source bytes but cannot restore learning consent, observations or a briefing schedule",
+      "Legacy feed · lost or missing acknowledgement never causes a second POST across restarts",
+      "Sync · omitted offline grant, malformed first-share outcome and changed destination fail closed",
+      "Authority · pending key rotation, malformed roles and unverified migration cannot restore access",
+      "Review · lose the author grant between materialization and delivery, then require a new proposal",
+      "Legacy feed · unsafe old labels and 161 rejected rows cannot block archives or unrelated shares",
+      "frozen v1 feed replay checks gaps, heads, labels, project aliases, unresolved holds and independent evidence"
+    ],
+    "readBoundaries": [
+      "private guide histories are session-bound, revised explicitly, forgotten and counted once per task",
+      "staged research, lazy graph, three-hop impact, changed evidence, expired cursors and relink fencing",
+      "draft to reversal rehearsal, supplied CI and release evidence, no worker or deployment",
+      "Explicit loopback MCP endpoint paginates live names, scopes feedback and withholds incomplete results"
+    ],
+    "studio": [
+      "Rig entry points · terminal, stdin Mac transport, abrupt restart and receipt reconciliation"
+    ],
+    "macBoundaries": [
+      "nativeVoiceRejectsTransientNoiseAndDelayedSpeechEcho",
+      "nativeVoiceQuietContinuationInvalidatesEarlyRecognition",
+      "lateRepliesAndGrantChanges",
+      "pageAndPollingCannotExtendAccess",
+      "receiptIsBoundAndCanOnlyBeUsedOnce",
+      "onlyCurrentDirectoryCanRender",
+      "sameProjectSwitchAndPrivateDraft",
+      "editAndSwitchDuringAutosave",
+      "failedCurrentAccessCheckClearsWorkspace",
+      "debouncedEditWaitsForReadAndLaterFlowEditsSurvive",
+      "revokedAccessClearsAndRefreshReacquiresContext"
+    ],
+    "macContinuity": [
+      "privateThreeClientInterrupt"
+    ],
+    "priorGeneratedVoice": [
+      "nativeVoiceStopsOnlyWholeCommands",
+      "nativeVoiceWithOptInDaemon"
+    ],
+    "followup": [
+      "webKitSelectionTracksOnlyRenderedDocument",
+      "bundledEditorInWebKit",
+      "editorInputInWebKit",
+      "editorFocusInWebKit",
+      "sharedBoardRetiresPendingAudio",
+      "onlyCurrentDirectoryCanRender",
+      "nativeVoiceStopsOnlyWholeCommands",
+      "heldManagedDirectoryAndRevokedReopen",
+      "a queued board change expires before dispatch and a lost response cannot reuse the review",
+      "losing access while an assignment waits in the device queue prevents dispatch",
+      "central investigation takes over an expired claim, ignores a late result and withholds revoked evidence",
+      "five-minute service restore fences the old writer and reconciles a lost reply and an interrupted send"
+    ]
+  },
+  "verify-engineering": [
+    "Verified no-local-model Settings, fixture MCP, seven gateway routes, draft-only Assistant controls and two automatic reviews, scoped enrollment, cancellation, replay denial and filtering, plus typed navigation, cancelled project creation and a reviewed private draft, exact selection and unified diff without model egress."
+  ],
+  "verify-package": [
+    "Copied and checked 69 runtime packages, lock and notices.",
+    "Built and verified staged Rig.app, microphone declaration and three editor assets. No GUI launch.",
+    "Packaged installer opened and closed a private local profile.",
+    "Packaged daemon and Studio passed Relay, RFC creation, CI lookup and acknowledgement."
+  ],
+  "verify-guide --assistant": [
+    "Shortcut opened Work by voice without recording. Escape closed it.",
+    "Shortcut mounted the companion.",
+    "Confirmed target opened the Documents tab.",
+    "Confirmed destination changed the selected project.",
+    "Passed native guide"
+  ],
+  "verify-guide --loopback": [
+    "Verified the attached loopback origin, rejection of an unrelated reader, new log parameters, changed outcome and revoked navigation.",
+    "Passed native guide"
+  ],
+  "verify-guide": [
+    "Saved and replayed a template on the isolated site. A changed observation left the template unchanged. Stale and deleted revisions did not navigate.",
+    "Passed native guide",
+    "Verified two isolated panels, Guide, one-shot Act, attachment, changed log outcome, cancellation, replacement, focus loss and ephemeral native Settings."
+  ],
+  "managedAccess": {
+    "kind": "Controlled local HTTPS installer, Swift bridge, Chrome, Studio PTY and local service",
+    "source": "test/central-setup.test.ts",
+    "joined": true,
+    "observations": [
+      "Source-only withdrawal during a read hid the contribution while the assignment stayed available.",
+      "Real HTML audio element playing a silent WAV was paused and detached before the private team view. No protected text reached speech.",
+      "Studio opened its private link in a PTY. The link returned the assignment before access loss and refused it afterward.",
+      "The Mac bridge read the task before a delayed directory request. The directory result and a fresh board read were denied after revocation.",
+      "A reviewed change submitted while the directory read was delayed reached no server write. The unchanged service still had both assignments.",
+      "Reload did not reveal the task in the DOM or accessibility snapshot. The fixture token and restricted source marker were absent from profile files. Studio exited cleanly."
+    ],
+    "limits": "Synthetic identities and source, silent audio, local native bridge. OS restoration, OS-level assistive technology and physical audio are separate observations."
+  },
+  "investigation": {
+    "command": "node scripts/verify-service.ts --investigation",
+    "scope": "One ephemeral PostgreSQL instance, two application processes per event and an independently opened local journal.",
+    "result": "Verified two real investigator exits, two DB-clock takeovers, exactly one cited brief per event, handoff, stale writer denial, duplicate suppression and renewed enrollment after restore.",
+    "events": [
+      "duration_ms",
+      "queue_depth"
+    ],
+    "attempts": [
+      2,
+      2
+    ],
+    "publishedBriefs": [
+      1,
+      1
+    ],
+    "citationsPerBrief": 2,
+    "replica": "Only the synthetic organization was restored. The witness observed the latest board at quiescence. No cluster outage, replica consensus or real upstream was tested.",
+    "teardownChecked": true
+  }
+}

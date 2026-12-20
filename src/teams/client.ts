@@ -1,0 +1,122 @@
+import {randomUUID} from 'node:crypto';
+import {teamProfile,teamSettings,type TeamSettings} from './endpoint.ts';
+type Data=Record<string,unknown>;
+type Binding={orgId:string;deviceId:string;principalId:string;incarnation:string;policyVersion:string;visibilityVersion:string};
+type Project={projectId:string;shareLabel:string;revision:string;state:'active'};
+const uuid=(id:unknown):id is string=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
+function project(row:unknown):Project{
+  const p=row as Data;
+  if(!uuid(p?.projectId)||typeof p.shareLabel!=='string'||!p.shareLabel||p.shareLabel!==p.shareLabel.trim()||
+      p.shareLabel!==p.shareLabel.normalize('NFC')||[...p.shareLabel].length>120||/[\p{Cc}\p{Cs}\p{Bidi_Control}\\/]/u.test(p.shareLabel)||
+      typeof p.revision!=='string'||!/^[1-9]\d{0,18}$/.test(p.revision)||p.state!=='active')
+    throw new Error('INVALID_PROJECT');
+  return {projectId:p.projectId,shareLabel:p.shareLabel,revision:p.revision,state:p.state};
+}
+// One origin and authenticated identity per instance. Never retry a write.
+export function teamClient(settings:TeamSettings){
+  const {origin,token,expectedProfile}=teamSettings(settings);
+  let current:Binding|undefined,profile=expectedProfile,active=new Map<string,Project>();
+  let refreshing:Promise<Project[]>|undefined;
+  let generation=0;
+  function clear(){
+    generation++;
+    current=undefined;
+    active.clear();
+  }
+  async function call(path:string,input:Data={},requestId:string=randomUUID()):Promise<Data>{
+    if(!/^(sync\/[a-zA-Z]+|projects\/[a-f0-9-]+\/(archive|(runs|reviews|actions|work)\/[a-z]+|intake\/(status|enroll|deliver|withdraw)))$/.test(path)||!uuid(requestId))
+      throw new Error('INVALID_OPERATION');
+    const binding=current,started=generation;
+    if(!binding&&path!=='sync/open')throw new Error('OPEN_REQUIRED');
+    const tuple=binding&&path!=='sync/open'?{incarnation:binding.incarnation,policyVersion:binding.policyVersion,
+      visibilityVersion:binding.visibilityVersion}:{};
+    const body=JSON.stringify({version:2,requestId,input,...tuple});
+    if(Buffer.byteLength(body)>262144)throw new Error('TOO_LARGE');
+    // Refuse the process-wide TLS bypass even when the server uses a private CA.
+    if(origin.startsWith('https:')&&process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')throw Error('TLS_VERIFICATION_REQUIRED');
+    const r=await fetch(origin+'/v2/'+path,{method:'POST',body,redirect:'error',signal:AbortSignal.timeout(5000),
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token}});
+    if(r.status===401){
+      await r.body?.cancel();
+      if(started===generation&&binding===current)clear();
+      throw Error('UNAUTHENTICATED');
+    }
+    const reader=r.body?.getReader();
+    if(!reader)throw new Error('OUTCOME_UNKNOWN');
+    const chunks:Uint8Array[]=[];
+    let size=0;
+    for(;;){
+      const {done,value}=await reader.read();
+      if(done)break;
+      size+=value.length;
+      if(size>1048576){await reader.cancel();throw new Error('TOO_LARGE');}
+      chunks.push(value);
+    }
+    let msg;
+    try{msg=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(chunks)))}
+    catch{throw Error('OUTCOME_UNKNOWN')}
+    if(started!==generation||binding!==current)throw new Error('RESYNC_REQUIRED');
+    if(msg?.error?.code==='RESYNC_REQUIRED')clear();
+    if(msg?.requestId!==requestId||msg.version!==2)throw new Error('OUTCOME_UNKNOWN');
+    if(!r.ok||msg.ok!==true||!msg.result){
+      const code=msg.error?.code;
+      throw Error(typeof code==='string'&&/^[A-Z_]{3,45}$/.test(code)&&!code.includes(token)?code:'OUTCOME_UNKNOWN');
+    }
+    const result=msg.result;
+    if(!uuid(result.incarnation)||![result.policyVersion,result.visibilityVersion].every(x=>typeof x==='string'&&/^\d+$/.test(x)))
+      throw new Error('INVALID_BINDING');
+    if(binding!==current)throw new Error('RESYNC_REQUIRED');
+    if(path==='sync/open'){
+      if(![result.orgId,result.deviceId,result.principalId].every(uuid))throw new Error('INVALID_BINDING');
+      // Check even the first open before publishing a binding or initializing the journal.
+      const id=teamProfile(origin,result);
+      if(profile!==undefined&&profile!==id){clear();throw new Error('PROFILE_MISMATCH');}
+      profile=id;
+    }else if(Object.entries(tuple).some(([k,v])=>result[k]!==v)){
+      current=undefined;
+      if(!path.endsWith('/archive'))throw new Error('RESYNC_REQUIRED');
+    }
+    return result;
+  }
+  async function open(){
+    const r=await call('sync/open') as Binding;
+    const {orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion}=r;
+    current={orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion};
+    return {...current};
+  }
+  async function reload(){
+    const session=await open();
+    const next=new Map<string,Project>();
+    let cursor:string|undefined;
+    const seen=new Set<string>();
+    for(const mode of ['snapshot','pull']){
+      for(;;){
+        const page:Data=await call('sync/'+mode,cursor?{cursor}:{});
+        if(typeof page.cursor!=='string'||seen.has(page.cursor)||typeof page.hasMore!=='boolean')throw new Error('INVALID_CURSOR');
+        cursor=page.cursor;seen.add(cursor);
+        const rows=mode==='snapshot'?page.projects:page.events;
+        if(!Array.isArray(rows)||rows.length>50||seen.size>1000)throw new Error('INVALID_PAGE');
+        for(const row of rows){
+          if(!row||row.offline!==true||!uuid(row.projectId))throw new Error('INVALID_PROJECT');
+          const previous=next.get(row.projectId);
+          if(mode==='pull'){
+            if(row.eventVersion!==1||!uuid(row.eventId)||row.expectedRevision!==(previous?.revision??'0')||
+              row.revision!==String(BigInt(row.expectedRevision)+1n))throw new Error('RESYNC_REQUIRED');
+            if(previous&&row.state==='archived'&&row.type==='project.archived'){next.delete(row.projectId);continue;}
+            if(row.type!==(previous?'project.labelUpdated':'project.registered'))throw new Error('INVALID_PROJECT');
+          }
+          const p=project(row);
+          if(mode==='snapshot'&&next.has(p.projectId))throw new Error('DUPLICATE_PROJECT');
+          next.set(p.projectId,p);
+        }
+        if(!page.hasMore)break;
+      }
+    }
+    if(!current||current.incarnation!==session.incarnation||current.policyVersion!==session.policyVersion||
+      current.visibilityVersion!==session.visibilityVersion)throw new Error('RESYNC_REQUIRED');
+    active=next;
+    return [...active.values()].map(p=>({...p}));
+  }
+  return {open,call,refresh:()=>refreshing??=reload().finally(()=>{refreshing=undefined;}),
+    historical:()=>[...active.values()].map(p=>({...p})),clear};
+}

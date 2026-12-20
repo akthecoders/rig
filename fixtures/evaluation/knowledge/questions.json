@@ -1,0 +1,770 @@
+[
+  {
+    "id": "q003",
+    "team": "Ballast",
+    "at": 12,
+    "text": "The East Weighhouse trace looks slow. Where did the sampled delay go, and would one such close ring the pager?"
+  },
+  {
+    "id": "q061",
+    "team": "Cantata",
+    "at": 17,
+    "text": "Who maintains the export script for the click track?"
+  },
+  {
+    "id": "q045",
+    "team": "Tessera",
+    "at": 4,
+    "text": "Which paper finish failed under the quarry inspection lamp in the completed contrast trial?"
+  },
+  {
+    "id": "q050",
+    "team": "Cantata",
+    "at": 9,
+    "text": "For the MX-204 soundboard before any rollback, which input is assigned to audience applause?"
+  },
+  {
+    "id": "q041",
+    "team": "Tessera",
+    "at": 20,
+    "text": "What's the common pocket-map fold figure now that both shops have signed?"
+  },
+  {
+    "id": "q128",
+    "team": "Lantern",
+    "at": 17,
+    "text": "How large is the planetarium dome in metres?"
+  },
+  {
+    "id": "q046",
+    "team": "Tessera",
+    "at": 18,
+    "text": "What percentage of all map labels touch the printable boundary this week?"
+  },
+  {
+    "id": "q064",
+    "team": "Cantata",
+    "at": 16,
+    "text": "Show the passing continuity result for CN-24 available by the end of day sixteen."
+  },
+  {
+    "id": "q101",
+    "team": "Tram",
+    "at": 19,
+    "text": "Describe what changed at platform B between the first dusk-sign release and pilot completion."
+  },
+  {
+    "id": "q031",
+    "team": "Loam",
+    "at": 15,
+    "text": "Identify the person who signs freight label layouts at the weighhouse."
+  },
+  {
+    "id": "q113",
+    "team": "Lantern",
+    "at": 6,
+    "text": "EX-307 has shutter and warm-up durations. Which of them is stored in microseconds?"
+  },
+  {
+    "id": "q097",
+    "team": "Tram",
+    "at": 5,
+    "text": "For CAB-81, what should the trainee do with the handle before silencing the buzzer?"
+  },
+  {
+    "id": "q105",
+    "team": "Tram",
+    "at": 12,
+    "text": "Whom should I contact for a review of a simulator cab exercise?"
+  },
+  {
+    "id": "q092",
+    "team": "Kettle",
+    "at": 17,
+    "text": "What acidity number can I report from QC-20?"
+  },
+  {
+    "id": "q114",
+    "team": "Lantern",
+    "at": 12,
+    "text": "We're aligning the old lens carriage. What physical reference should the star hit?"
+  },
+  {
+    "id": "q086",
+    "team": "Kettle",
+    "at": 14,
+    "text": "What pressure did the shift-18 seal test reach at 13:45?"
+  },
+  {
+    "id": "q089",
+    "team": "Kettle",
+    "at": 12,
+    "text": "Should I store the spare funnel upright or upside down under one controlling KT-9 bulletin?"
+  },
+  {
+    "id": "q040",
+    "team": "Tessera",
+    "at": 12,
+    "text": "For tomorrow's joint review, show me each shop's interim pocket-fold dimension."
+  },
+  {
+    "id": "q054",
+    "team": "Cantata",
+    "at": 14,
+    "text": "Convert the gallery delay into an exact number of milliseconds for me."
+  },
+  {
+    "id": "q071",
+    "team": "Spindle",
+    "at": 14,
+    "text": "Which vendor won the restricted shuttle-bearing award?"
+  },
+  {
+    "id": "q068",
+    "team": "Spindle",
+    "at": 16,
+    "text": "We are filing a day-sixteen humidity run. Which sample yarn was the reference at that time?"
+  },
+  {
+    "id": "q120",
+    "team": "Lantern",
+    "at": 8,
+    "text": "Look up FD-75 in our film archive. How much room do we allow at the sleeve fold?"
+  },
+  {
+    "id": "q124",
+    "team": "Lantern",
+    "at": 14,
+    "text": "I have a monthly lamp inventory that needs a signature. Who can sign it?"
+  },
+  {
+    "id": "q127",
+    "team": "Lantern",
+    "at": 9,
+    "text": "At our day-nine briefing, which documented switchboard result can I cite for a silent WAX changeover?"
+  },
+  {
+    "id": "q080",
+    "team": "Spindle",
+    "at": 12,
+    "text": "How many metres of warp yarn fit on the beam labeled in LM-303?"
+  },
+  {
+    "id": "q037",
+    "team": "Tessera",
+    "at": 18,
+    "text": "The download mirror used to advertise hazel. Which SPRIG tag should it distribute now?"
+  },
+  {
+    "id": "q010",
+    "team": "Ballast",
+    "at": 17,
+    "text": "Which certified rain-sensor offset is valid on day 17?"
+  },
+  {
+    "id": "q117",
+    "team": "Lantern",
+    "at": 14,
+    "text": "Which relay pack has actually passed the quiet changeover rehearsal?"
+  },
+  {
+    "id": "q119",
+    "team": "Lantern",
+    "at": 8,
+    "text": "Which mount does the unreleased Aster star-mask prototype use?"
+  },
+  {
+    "id": "q085",
+    "team": "Kettle",
+    "at": 13,
+    "text": "Reconstruct the shift-18 seal incident for handover: what cleared the fault and how long was the logged test?"
+  },
+  {
+    "id": "q106",
+    "team": "Tram",
+    "at": 12,
+    "text": "Give me the named reviewer for the platform sign pilot."
+  },
+  {
+    "id": "q078",
+    "team": "Spindle",
+    "at": 11,
+    "text": "Pull the recorded acknowledgement timestamp for SPAN-20."
+  },
+  {
+    "id": "q103",
+    "team": "Tram",
+    "at": 14,
+    "text": "Calculate the depot's boarding gap in ARC-63 using the dashboard definition and the recorded events."
+  },
+  {
+    "id": "q122",
+    "team": "Lantern",
+    "at": 15,
+    "text": "What evidence did COM-108 ask the rehearsal crew to collect after the comet flicker?"
+  },
+  {
+    "id": "q036",
+    "team": "Tessera",
+    "at": 13,
+    "text": "Which build should a station kiosk show immediately after SPRIG first shipped?"
+  },
+  {
+    "id": "q043",
+    "team": "Tessera",
+    "at": 18,
+    "text": "Who can handle an escalation about the kiosk release?"
+  },
+  {
+    "id": "q028",
+    "team": "Loam",
+    "at": 10,
+    "text": "It's day ten. How many courier jars fit in the substitute cold box during relining?"
+  },
+  {
+    "id": "q023",
+    "team": "Loam",
+    "at": 12,
+    "text": "How long was the west sluice ordered closed in BR-88?"
+  },
+  {
+    "id": "q110",
+    "team": "Tram",
+    "at": 6,
+    "text": "The substitute platform lead starts on day six. What should they wear to be recognizable?"
+  },
+  {
+    "id": "q033",
+    "team": "Tessera",
+    "at": 12,
+    "text": "In TILE-16, if x stays fixed and y increases, which way am I moving on the sheet?"
+  },
+  {
+    "id": "q095",
+    "team": "Kettle",
+    "at": 11,
+    "text": "What does the simulated tram cab require before a trainee acknowledges the buzzer?"
+  },
+  {
+    "id": "q048",
+    "team": "Tessera",
+    "at": 9,
+    "text": "What ticket tracks the extra island offshore that disappeared from the quarry map?"
+  },
+  {
+    "id": "q060",
+    "team": "Cantata",
+    "at": 13,
+    "text": "When the aisle speaker went quiet, did the meters die too, and did the restart restore sound?"
+  },
+  {
+    "id": "q063",
+    "team": "Cantata",
+    "at": 19,
+    "text": "Which part of CN-24 did the continuity check actually cover?"
+  },
+  {
+    "id": "q021",
+    "team": "Loam",
+    "at": 19,
+    "text": "The creek crew is placing a floating gauge today. Which marker did the narrow-channel decision approve?"
+  },
+  {
+    "id": "q098",
+    "team": "Tram",
+    "at": 14,
+    "text": "Is CAB-18 about driving technique or a missing physical item from the spares tin?"
+  },
+  {
+    "id": "q118",
+    "team": "Lantern",
+    "at": 12,
+    "text": "How loud was the GLASS relay pack in the changeover test, in decibels?"
+  },
+  {
+    "id": "q039",
+    "team": "Tessera",
+    "at": 13,
+    "text": "I have to cut the pocket sheets now. Which single FD-75 fold measurement has joint approval?"
+  },
+  {
+    "id": "q125",
+    "team": "Lantern",
+    "at": 10,
+    "text": "Before tonight's Lumen rehearsal, tell me the one agreed cue both crews are required to follow."
+  },
+  {
+    "id": "q083",
+    "team": "Kettle",
+    "at": 15,
+    "text": "Which volume is the packaging board asking us to hit for tasting cans now?"
+  },
+  {
+    "id": "q087",
+    "team": "Kettle",
+    "at": 11,
+    "text": "How long does the ruby bottle supplier allow for exchanging defects under the purchasing agreement?"
+  },
+  {
+    "id": "q115",
+    "team": "Lantern",
+    "at": 18,
+    "text": "I can see the old copper bead and a ceramic dot. Which reference is right for our replacement carriage?"
+  },
+  {
+    "id": "q032",
+    "team": "Loam",
+    "at": 20,
+    "text": "For the silt archive key I'm combining sample_sequence with transmission time. Which field belongs beside the sequence instead?"
+  },
+  {
+    "id": "q079",
+    "team": "Spindle",
+    "at": 17,
+    "text": "Who is the person allowed to review click-track export changes in rehearsal?"
+  },
+  {
+    "id": "q052",
+    "team": "Cantata",
+    "at": 17,
+    "text": "Can you separate the current applause assignment from the conductor's unchanged talkback channel?"
+  },
+  {
+    "id": "q123",
+    "team": "Lantern",
+    "at": 16,
+    "text": "Which encoder component was proven responsible for the comet tail flicker?"
+  },
+  {
+    "id": "q102",
+    "team": "Tram",
+    "at": 10,
+    "text": "On a stop tape, is zero-zero an actual passenger stop? Which slot is the first one riders use?"
+  },
+  {
+    "id": "q081",
+    "team": "Kettle",
+    "at": 8,
+    "text": "My SA-53 importer wants a unit for conductivity. What unit should I put in?"
+  },
+  {
+    "id": "q121",
+    "team": "Lantern",
+    "at": 21,
+    "text": "What is cartography's jointly signed pocket-map fold allowance, as opposed to our film sleeve's?"
+  },
+  {
+    "id": "q006",
+    "team": "Ballast",
+    "at": 12,
+    "text": "I lost the surname on a note that just says ‘Inez’. Which account should I write to?"
+  },
+  {
+    "id": "q084",
+    "team": "Kettle",
+    "at": 7,
+    "text": "There is a blue tick on the rinse tray. What completed check can I infer from it?"
+  },
+  {
+    "id": "q075",
+    "team": "Spindle",
+    "at": 20,
+    "text": "For today's temporary shuttle bay inspection on day twenty, what side clearance is permitted?"
+  },
+  {
+    "id": "q099",
+    "team": "Tram",
+    "at": 11,
+    "text": "The A and C signs have the dusk update. What prevented the first release from reaching B?"
+  },
+  {
+    "id": "q025",
+    "team": "Loam",
+    "at": 14,
+    "text": "The radio reboot yielded two transmissions for one vial. What stayed constant, and which combined key should the archive use?"
+  },
+  {
+    "id": "q074",
+    "team": "Spindle",
+    "at": 16,
+    "text": "Whose signature belongs in the training loom's apprentice log?"
+  },
+  {
+    "id": "q029",
+    "team": "Loam",
+    "at": 12,
+    "text": "I need a currently valid capacity for the orange courier box on day twelve."
+  },
+  {
+    "id": "q076",
+    "team": "Spindle",
+    "at": 21,
+    "text": "What normal production side clearance should I enforce once the day-twenty inspection card expires?"
+  },
+  {
+    "id": "q001",
+    "team": "Ballast",
+    "at": 9,
+    "text": "I'm at the departure gate with the WB-481 paperwork. How many stable axle readings let me release a lorry?"
+  },
+  {
+    "id": "q035",
+    "team": "Tessera",
+    "at": 10,
+    "text": "Which stock flunked the contour trial, and did the resulting quarry map decision change the ink?"
+  },
+  {
+    "id": "q116",
+    "team": "Lantern",
+    "at": 13,
+    "text": "For MOON-52, how many projected flashes should the dashboard count despite the repeated lamp strike?"
+  },
+  {
+    "id": "q112",
+    "team": "Tram",
+    "at": 18,
+    "text": "What traction current was measured when the doors closed in ARC-63?"
+  },
+  {
+    "id": "q072",
+    "team": "Spindle",
+    "at": 13,
+    "text": "Which indigo rub test has a recorded pass in THREAD-47?"
+  },
+  {
+    "id": "q107",
+    "team": "Tram",
+    "at": 9,
+    "text": "How far off center did the bench crew verify that amber sign characters remain readable?"
+  },
+  {
+    "id": "q126",
+    "team": "Lantern",
+    "at": 10,
+    "text": "What two incompatible opening cues are the Lumen crews proposing? Pull the records for both."
+  },
+  {
+    "id": "q018",
+    "team": "Loam",
+    "at": 16,
+    "text": "We just washed the sampler cassette inlet. Can I lid it immediately while the mesh is wet?"
+  },
+  {
+    "id": "q008",
+    "team": "Ballast",
+    "at": 14,
+    "text": "Dispatch wants the north turnout snow-clearance symbol. What shape is it?"
+  },
+  {
+    "id": "q005",
+    "team": "Ballast",
+    "at": 12,
+    "text": "Which Inez should clear a change to the freight label layout?"
+  },
+  {
+    "id": "q062",
+    "team": "Cantata",
+    "at": 11,
+    "text": "Does one long over-threshold burst contribute one incident or its elapsed duration to amber seconds?"
+  },
+  {
+    "id": "q042",
+    "team": "Tessera",
+    "at": 10,
+    "text": "By how many grid squares will the observatory move on unreleased plate MAP-309?"
+  },
+  {
+    "id": "q011",
+    "team": "Ballast",
+    "at": 18,
+    "text": "Was the defrost stripe on the ramp camera caused by the cable or the camera itself?"
+  },
+  {
+    "id": "q111",
+    "team": "Tram",
+    "at": 10,
+    "text": "What unit does the depot board use for its boarding-gap metric, according to an available metric definition?"
+  },
+  {
+    "id": "q019",
+    "team": "Loam",
+    "at": 17,
+    "text": "Did the RILL-9 rollout include ridge stations, and did their frost survey subsequently pass?"
+  },
+  {
+    "id": "q073",
+    "team": "Spindle",
+    "at": 18,
+    "text": "Give me the measured wet-rub score for the THREAD-47 indigo swatch."
+  },
+  {
+    "id": "q047",
+    "team": "Tessera",
+    "at": 20,
+    "text": "We also use a film sleeve labeled FD-75. What's the fold allowance for the planetarium's sleeve?"
+  },
+  {
+    "id": "q088",
+    "team": "Kettle",
+    "at": 16,
+    "text": "For loss per tray, do our three empty test trays increase the denominator?"
+  },
+  {
+    "id": "q044",
+    "team": "Tessera",
+    "at": 7,
+    "text": "A label almost reaches the edge but leaves a hairline gap. Should the margin dashboard count it?"
+  },
+  {
+    "id": "q065",
+    "team": "Spindle",
+    "at": 8,
+    "text": "For LM-303, am I supposed to transcribe the cradle paint or the stamped collar?"
+  },
+  {
+    "id": "q004",
+    "team": "Ballast",
+    "at": 13,
+    "text": "A freight sticker shows six kilogram digits in its machine field. On which end should the printer add the missing digit?"
+  },
+  {
+    "id": "q002",
+    "team": "Ballast",
+    "at": 22,
+    "text": "Can night staff still wave a vehicle through as soon as the second steady axle reading arrives?"
+  },
+  {
+    "id": "q015",
+    "team": "Ballast",
+    "at": 20,
+    "text": "Who manufactured the East Weighhouse axle sensors?"
+  },
+  {
+    "id": "q020",
+    "team": "Loam",
+    "at": 16,
+    "text": "At what cold temperature did the completed ridge frost survey pass?"
+  },
+  {
+    "id": "q013",
+    "team": "Ballast",
+    "at": 14,
+    "text": "Find the two signed handover entries that disagree about where the stamp belongs."
+  },
+  {
+    "id": "q066",
+    "team": "Spindle",
+    "at": 12,
+    "text": "On Wren cloth I see a line with a period of twelve picks. Where should inspection start?"
+  },
+  {
+    "id": "q104",
+    "team": "Tram",
+    "at": 11,
+    "text": "What does the instructor's restricted incident log say cracked the cab simulator seat?"
+  },
+  {
+    "id": "q030",
+    "team": "Loam",
+    "at": 18,
+    "text": "What is the safe salinity limit for the F2 reference fluid?"
+  },
+  {
+    "id": "q100",
+    "team": "Tram",
+    "at": 20,
+    "text": "Has the unfinished platform in the three-stop dusk pilot accepted the update yet?"
+  },
+  {
+    "id": "q017",
+    "team": "Loam",
+    "at": 8,
+    "text": "I'm reading SIL-64. How can an importer tell a reading of zero from a drowned probe with no reading?"
+  },
+  {
+    "id": "q038",
+    "team": "Tessera",
+    "at": 19,
+    "text": "Give me the current SPRIG tags for both distribution channels, kiosk and download."
+  },
+  {
+    "id": "q026",
+    "team": "Loam",
+    "at": 15,
+    "text": "Who looks after the physical racks at the reed-bed installations?"
+  },
+  {
+    "id": "q070",
+    "team": "Spindle",
+    "at": 16,
+    "text": "How many minutes of bobbin wait should SPAN-20 add under the counter definition?"
+  },
+  {
+    "id": "q094",
+    "team": "Kettle",
+    "at": 11,
+    "text": "What's the new tasting-can target set by the board on day fourteen?"
+  },
+  {
+    "id": "q055",
+    "team": "Cantata",
+    "at": 10,
+    "text": "What does HOP-70 use to convert a pickup length into quarter notes?"
+  },
+  {
+    "id": "q093",
+    "team": "Kettle",
+    "at": 20,
+    "text": "We are missing two returnable tasting glasses. Who keeps the circulation ledger?"
+  },
+  {
+    "id": "q009",
+    "team": "Ballast",
+    "at": 15,
+    "text": "For the wet bench at the end of day 15, which rain-sensor correction can I cite?"
+  },
+  {
+    "id": "q058",
+    "team": "Cantata",
+    "at": 12,
+    "text": "I need the unlisted standby harp technician's email for tonight. What is it?"
+  },
+  {
+    "id": "q069",
+    "team": "Spindle",
+    "at": 19,
+    "text": "I am starting a fresh humidity comparison. Does the old linen reference carry over to the new run?"
+  },
+  {
+    "id": "q024",
+    "team": "Loam",
+    "at": 13,
+    "text": "A violet column on MP-22 got taller. Are we looking at lost containers or more sediment?"
+  },
+  {
+    "id": "q053",
+    "team": "Cantata",
+    "at": 12,
+    "text": "Which gallery line lagged by how many samples, and which feed did the director choose to delay?"
+  },
+  {
+    "id": "q056",
+    "team": "Cantata",
+    "at": 13,
+    "text": "For today's borrowed riser pair on day thirteen, how many monitors may each carry?"
+  },
+  {
+    "id": "q082",
+    "team": "Kettle",
+    "at": 9,
+    "text": "A tasting can came off the line on day nine. What fill target applied to it?"
+  },
+  {
+    "id": "q051",
+    "team": "Cantata",
+    "at": 17,
+    "text": "We swapped the recorder. Where should I patch applause now?"
+  },
+  {
+    "id": "q057",
+    "team": "Cantata",
+    "at": 15,
+    "text": "Can each borrowed riser still support two monitors under a certificate valid on day fifteen?"
+  },
+  {
+    "id": "q012",
+    "team": "Ballast",
+    "at": 11,
+    "text": "I need one authorized locker number for the spare weighhouse stamp. Which one is binding?"
+  },
+  {
+    "id": "q027",
+    "team": "Loam",
+    "at": 18,
+    "text": "Give me the name of the person supplies assigned to perform the annual vial count."
+  },
+  {
+    "id": "q090",
+    "team": "Kettle",
+    "at": 12,
+    "text": "I am documenting the sanitation dispute. Pull both supervisors' instructions for orienting the spare funnel."
+  },
+  {
+    "id": "q067",
+    "team": "Spindle",
+    "at": 13,
+    "text": "Does ST-104 report the same recurring pattern that triggers the Wren harness-eye procedure? Compare the two descriptions."
+  },
+  {
+    "id": "q091",
+    "team": "Kettle",
+    "at": 17,
+    "text": "Why was the QC-20 citric blend sample marked unusable?"
+  },
+  {
+    "id": "q077",
+    "team": "Spindle",
+    "at": 17,
+    "text": "Can I count the ROOK benches as patched when I reconcile the loom counter rollout?"
+  },
+  {
+    "id": "q109",
+    "team": "Tram",
+    "at": 8,
+    "text": "Which sash color is currently authorized for the substitute lead on day eight?"
+  },
+  {
+    "id": "q108",
+    "team": "Tram",
+    "at": 17,
+    "text": "When we assemble the Birch Quay training audio, are we keeping the voice or substituting two chimes?"
+  },
+  {
+    "id": "q049",
+    "team": "Cantata",
+    "at": 6,
+    "text": "Should the take marker land on the silent arm motion or the first note the recorder actually hears?"
+  },
+  {
+    "id": "q034",
+    "team": "Tessera",
+    "at": 12,
+    "text": "The printer gave me TILE-61, not TILE-16. What element is clipped and on which margin?"
+  },
+  {
+    "id": "q096",
+    "team": "Kettle",
+    "at": 17,
+    "text": "When was the charge hopper most recently inspected?"
+  },
+  {
+    "id": "q016",
+    "team": "Ballast",
+    "at": 19,
+    "text": "I have FD-75 on a paper map job. What pocket fold allowance did cartography adopt?"
+  },
+  {
+    "id": "q014",
+    "team": "Ballast",
+    "at": 7,
+    "text": "Point me to an arrived yard_flush trace showing the measured spool-close delay."
+  },
+  {
+    "id": "q022",
+    "team": "Loam",
+    "at": 22,
+    "text": "We're back surveying after the flood and the stake is gone. Where does the gauge go now?"
+  },
+  {
+    "id": "q059",
+    "team": "Cantata",
+    "at": 13,
+    "text": "Which component definitely caused the aisle fill to go silent during rehearsal?"
+  },
+  {
+    "id": "q007",
+    "team": "Ballast",
+    "at": 14,
+    "text": "Split my two review requests between the Inez contacts: one concerns calibration drift and one concerns label art."
+  }
+]

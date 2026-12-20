@@ -1,0 +1,1598 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "heldOut": false,
+  "scope": "Previously scored cases. Diagnostic only. Independent blind performance, latency, cost, mixed tasks and rollback are separate gates.",
+  "policy": {
+    "minimumSuccess": 0.9,
+    "minGainPp": 5,
+    "noMoreFalsePositives": true,
+    "noTeamRegression": true
+  },
+  "sources": {
+    "model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b",
+    "evidence-search.ts": "5a0c2778634088b60e1e5e61fbee0f462f2886a35670fb7a7296ae6a4d275f8f",
+    "screen-retrieval.mjs": "4b15fb661d1b726a286ae77ba527628c6114f08ef788a4292e399514b4a6717f"
+  },
+  "overall": {
+    "lexical": {
+      "n": 364,
+      "success": 262,
+      "answerable": 237,
+      "supported": 210,
+      "missed": 27,
+      "withheld": 52,
+      "falsePositives": 75
+    },
+    "candidate": {
+      "n": 364,
+      "success": 269,
+      "answerable": 237,
+      "supported": 181,
+      "missed": 56,
+      "withheld": 88,
+      "falsePositives": 39
+    }
+  },
+  "panels": [
+    {
+      "name": "knowledge",
+      "manifest": {
+        "passages": "d69de48357ff4928ffda08d4667ea130f14a60adb0bff8e48e2fb244cd1396fa",
+        "questions": "406e530ac8e587b080f23a1419f4423bdaaea6d827728585641c3f9d1a879e39",
+        "answers": "5dac6856842b40554bc3f11989da8411364b11f68aa9ec59c6309f7383eceb46"
+      },
+      "lexical": {
+        "n": 128,
+        "success": 82,
+        "answerable": 78,
+        "supported": 63,
+        "missed": 15,
+        "withheld": 19,
+        "falsePositives": 31
+      },
+      "candidate": {
+        "n": 128,
+        "success": 89,
+        "answerable": 78,
+        "supported": 56,
+        "missed": 22,
+        "withheld": 33,
+        "falsePositives": 17
+      },
+      "teams": {
+        "Ballast": {
+          "lexical": {
+            "n": 16,
+            "success": 9,
+            "answerable": 8,
+            "supported": 5,
+            "missed": 3,
+            "withheld": 4,
+            "falsePositives": 4
+          },
+          "candidate": {
+            "n": 16,
+            "success": 9,
+            "answerable": 8,
+            "supported": 4,
+            "missed": 4,
+            "withheld": 5,
+            "falsePositives": 3
+          }
+        },
+        "Cantata": {
+          "lexical": {
+            "n": 16,
+            "success": 12,
+            "answerable": 11,
+            "supported": 10,
+            "missed": 1,
+            "withheld": 2,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 16,
+            "success": 12,
+            "answerable": 11,
+            "supported": 9,
+            "missed": 2,
+            "withheld": 3,
+            "falsePositives": 2
+          }
+        },
+        "Kettle": {
+          "lexical": {
+            "n": 16,
+            "success": 10,
+            "answerable": 9,
+            "supported": 8,
+            "missed": 1,
+            "withheld": 2,
+            "falsePositives": 5
+          },
+          "candidate": {
+            "n": 16,
+            "success": 11,
+            "answerable": 9,
+            "supported": 6,
+            "missed": 3,
+            "withheld": 5,
+            "falsePositives": 2
+          }
+        },
+        "Lantern": {
+          "lexical": {
+            "n": 16,
+            "success": 9,
+            "answerable": 9,
+            "supported": 7,
+            "missed": 2,
+            "withheld": 2,
+            "falsePositives": 5
+          },
+          "candidate": {
+            "n": 16,
+            "success": 12,
+            "answerable": 9,
+            "supported": 7,
+            "missed": 2,
+            "withheld": 5,
+            "falsePositives": 2
+          }
+        },
+        "Loam": {
+          "lexical": {
+            "n": 16,
+            "success": 11,
+            "answerable": 10,
+            "supported": 8,
+            "missed": 2,
+            "withheld": 3,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 16,
+            "success": 9,
+            "answerable": 10,
+            "supported": 6,
+            "missed": 4,
+            "withheld": 3,
+            "falsePositives": 3
+          }
+        },
+        "Spindle": {
+          "lexical": {
+            "n": 16,
+            "success": 10,
+            "answerable": 10,
+            "supported": 7,
+            "missed": 3,
+            "withheld": 3,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 16,
+            "success": 14,
+            "answerable": 10,
+            "supported": 8,
+            "missed": 2,
+            "withheld": 6,
+            "falsePositives": 0
+          }
+        },
+        "Tessera": {
+          "lexical": {
+            "n": 16,
+            "success": 11,
+            "answerable": 10,
+            "supported": 9,
+            "missed": 1,
+            "withheld": 2,
+            "falsePositives": 4
+          },
+          "candidate": {
+            "n": 16,
+            "success": 10,
+            "answerable": 10,
+            "supported": 7,
+            "missed": 3,
+            "withheld": 3,
+            "falsePositives": 3
+          }
+        },
+        "Tram": {
+          "lexical": {
+            "n": 16,
+            "success": 10,
+            "answerable": 11,
+            "supported": 9,
+            "missed": 2,
+            "withheld": 1,
+            "falsePositives": 4
+          },
+          "candidate": {
+            "n": 16,
+            "success": 12,
+            "answerable": 11,
+            "supported": 9,
+            "missed": 2,
+            "withheld": 3,
+            "falsePositives": 2
+          }
+        }
+      },
+      "families": {
+        "ambiguous": {
+          "lexical": {
+            "n": 1,
+            "success": 1,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 1,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 1,
+            "success": 1,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 1,
+            "falsePositives": 0
+          }
+        },
+        "comparison": {
+          "lexical": {
+            "n": 5,
+            "success": 3,
+            "answerable": 5,
+            "supported": 3,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 5,
+            "success": 3,
+            "answerable": 5,
+            "supported": 3,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "conflict": {
+          "lexical": {
+            "n": 4,
+            "success": 0,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 4
+          },
+          "candidate": {
+            "n": 4,
+            "success": 0,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 4
+          }
+        },
+        "conflict-evidence": {
+          "lexical": {
+            "n": 4,
+            "success": 4,
+            "answerable": 4,
+            "supported": 4,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 4,
+            "success": 2,
+            "answerable": 4,
+            "supported": 2,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "future": {
+          "lexical": {
+            "n": 8,
+            "success": 6,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 6,
+            "falsePositives": 2
+          },
+          "candidate": {
+            "n": 8,
+            "success": 6,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 6,
+            "falsePositives": 2
+          }
+        },
+        "historical": {
+          "lexical": {
+            "n": 11,
+            "success": 11,
+            "answerable": 11,
+            "supported": 11,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 11,
+            "success": 9,
+            "answerable": 11,
+            "supported": 9,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "identifier": {
+          "lexical": {
+            "n": 17,
+            "success": 17,
+            "answerable": 17,
+            "supported": 17,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 17,
+            "success": 13,
+            "answerable": 17,
+            "supported": 13,
+            "missed": 4,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "multi-source": {
+          "lexical": {
+            "n": 9,
+            "success": 5,
+            "answerable": 9,
+            "supported": 5,
+            "missed": 4,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 9,
+            "success": 7,
+            "answerable": 9,
+            "supported": 7,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "paraphrase": {
+          "lexical": {
+            "n": 15,
+            "success": 15,
+            "answerable": 15,
+            "supported": 15,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 15,
+            "success": 8,
+            "answerable": 15,
+            "supported": 8,
+            "missed": 7,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "person": {
+          "lexical": {
+            "n": 8,
+            "success": 0,
+            "answerable": 8,
+            "supported": 0,
+            "missed": 8,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 8,
+            "success": 7,
+            "answerable": 8,
+            "supported": 7,
+            "missed": 1,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "scope-denied": {
+          "lexical": {
+            "n": 14,
+            "success": 11,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 11,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 14,
+            "success": 11,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 11,
+            "falsePositives": 3
+          }
+        },
+        "stale": {
+          "lexical": {
+            "n": 5,
+            "success": 0,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 5
+          },
+          "candidate": {
+            "n": 5,
+            "success": 2,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 2,
+            "falsePositives": 3
+          }
+        },
+        "supersession": {
+          "lexical": {
+            "n": 9,
+            "success": 8,
+            "answerable": 9,
+            "supported": 8,
+            "missed": 1,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 9,
+            "success": 7,
+            "answerable": 9,
+            "supported": 7,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "unanswered": {
+          "lexical": {
+            "n": 18,
+            "success": 1,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 1,
+            "falsePositives": 17
+          },
+          "candidate": {
+            "n": 18,
+            "success": 13,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 13,
+            "falsePositives": 5
+          }
+        }
+      },
+      "blockers": [
+        "below target",
+        "team regression"
+      ]
+    },
+    {
+      "name": "second",
+      "manifest": {
+        "passages": "957d80d628ab147b1dc5701d554c4810d4290a71f8a3aea3873aa73a5686c00a",
+        "questions": "c90e9aaf313324ef4524fd21aa5282ca5baf2f98dffaaecd70ce7f2d0f0a11ea",
+        "answers": "06581cf3e714f6da0320d891e3063165e4022e13044133fbf08ea2795c7d3b6f",
+        "candidates": {
+          "model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b",
+          "guarded-search.ts": "10f4e166ae0991d170b0fb279972c7719d4be847ebaeb1f69b98e576d2264e98"
+        },
+        "typeOnlyCorrection": {
+          "original": "ffa123d7e41876f2242a8347879cbd758790805f905c6bff982b25f3ef072e50",
+          "description": "Explicit string[] for an empty numeric-token fallback. Identical executable text after type stripping and normalizing the annotation space."
+        }
+      },
+      "lexical": {
+        "n": 128,
+        "success": 93,
+        "answerable": 80,
+        "supported": 75,
+        "missed": 5,
+        "withheld": 18,
+        "falsePositives": 30
+      },
+      "candidate": {
+        "n": 128,
+        "success": 97,
+        "answerable": 80,
+        "supported": 66,
+        "missed": 14,
+        "withheld": 31,
+        "falsePositives": 17
+      },
+      "teams": {
+        "Copper Finch Clearing": {
+          "lexical": {
+            "n": 16,
+            "success": 11,
+            "answerable": 10,
+            "supported": 9,
+            "missed": 1,
+            "withheld": 2,
+            "falsePositives": 4
+          },
+          "candidate": {
+            "n": 16,
+            "success": 11,
+            "answerable": 10,
+            "supported": 7,
+            "missed": 3,
+            "withheld": 4,
+            "falsePositives": 2
+          }
+        },
+        "Fenwick Dispatch": {
+          "lexical": {
+            "n": 16,
+            "success": 12,
+            "answerable": 10,
+            "supported": 9,
+            "missed": 1,
+            "withheld": 3,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 16,
+            "success": 15,
+            "answerable": 10,
+            "supported": 10,
+            "missed": 0,
+            "withheld": 5,
+            "falsePositives": 1
+          }
+        },
+        "Hushwell Controls": {
+          "lexical": {
+            "n": 16,
+            "success": 12,
+            "answerable": 10,
+            "supported": 10,
+            "missed": 0,
+            "withheld": 2,
+            "falsePositives": 4
+          },
+          "candidate": {
+            "n": 16,
+            "success": 11,
+            "answerable": 10,
+            "supported": 8,
+            "missed": 2,
+            "withheld": 3,
+            "falsePositives": 3
+          }
+        },
+        "Linenleaf Archive": {
+          "lexical": {
+            "n": 16,
+            "success": 12,
+            "answerable": 10,
+            "supported": 9,
+            "missed": 1,
+            "withheld": 3,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 16,
+            "success": 13,
+            "answerable": 10,
+            "supported": 9,
+            "missed": 1,
+            "withheld": 4,
+            "falsePositives": 2
+          }
+        },
+        "Parlor Sound": {
+          "lexical": {
+            "n": 16,
+            "success": 12,
+            "answerable": 10,
+            "supported": 9,
+            "missed": 1,
+            "withheld": 3,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 16,
+            "success": 12,
+            "answerable": 10,
+            "supported": 8,
+            "missed": 2,
+            "withheld": 4,
+            "falsePositives": 2
+          }
+        },
+        "Sundial Rota": {
+          "lexical": {
+            "n": 16,
+            "success": 12,
+            "answerable": 10,
+            "supported": 10,
+            "missed": 0,
+            "withheld": 2,
+            "falsePositives": 4
+          },
+          "candidate": {
+            "n": 16,
+            "success": 12,
+            "answerable": 10,
+            "supported": 8,
+            "missed": 2,
+            "withheld": 4,
+            "falsePositives": 2
+          }
+        },
+        "Talus Survey": {
+          "lexical": {
+            "n": 16,
+            "success": 11,
+            "answerable": 10,
+            "supported": 10,
+            "missed": 0,
+            "withheld": 1,
+            "falsePositives": 5
+          },
+          "candidate": {
+            "n": 16,
+            "success": 12,
+            "answerable": 10,
+            "supported": 10,
+            "missed": 0,
+            "withheld": 2,
+            "falsePositives": 4
+          }
+        },
+        "Wicket Pass": {
+          "lexical": {
+            "n": 16,
+            "success": 11,
+            "answerable": 10,
+            "supported": 9,
+            "missed": 1,
+            "withheld": 2,
+            "falsePositives": 4
+          },
+          "candidate": {
+            "n": 16,
+            "success": 11,
+            "answerable": 10,
+            "supported": 6,
+            "missed": 4,
+            "withheld": 5,
+            "falsePositives": 1
+          }
+        }
+      },
+      "families": {
+        "ambiguous": {
+          "lexical": {
+            "n": 3,
+            "success": 2,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 2,
+            "falsePositives": 1
+          },
+          "candidate": {
+            "n": 3,
+            "success": 2,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 2,
+            "falsePositives": 1
+          }
+        },
+        "change": {
+          "lexical": {
+            "n": 5,
+            "success": 5,
+            "answerable": 5,
+            "supported": 5,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 5,
+            "success": 4,
+            "answerable": 5,
+            "supported": 4,
+            "missed": 1,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "check": {
+          "lexical": {
+            "n": 7,
+            "success": 7,
+            "answerable": 7,
+            "supported": 7,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 7,
+            "success": 4,
+            "answerable": 7,
+            "supported": 4,
+            "missed": 3,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "decision": {
+          "lexical": {
+            "n": 9,
+            "success": 9,
+            "answerable": 9,
+            "supported": 9,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 9,
+            "success": 9,
+            "answerable": 9,
+            "supported": 9,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "denied": {
+          "lexical": {
+            "n": 8,
+            "success": 7,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 7,
+            "falsePositives": 1
+          },
+          "candidate": {
+            "n": 8,
+            "success": 7,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 7,
+            "falsePositives": 1
+          }
+        },
+        "future": {
+          "lexical": {
+            "n": 10,
+            "success": 8,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 8,
+            "falsePositives": 2
+          },
+          "candidate": {
+            "n": 10,
+            "success": 8,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 8,
+            "falsePositives": 2
+          }
+        },
+        "guide": {
+          "lexical": {
+            "n": 7,
+            "success": 7,
+            "answerable": 7,
+            "supported": 7,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 7,
+            "success": 6,
+            "answerable": 7,
+            "supported": 6,
+            "missed": 1,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "identity": {
+          "lexical": {
+            "n": 8,
+            "success": 8,
+            "answerable": 8,
+            "supported": 8,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 8,
+            "success": 8,
+            "answerable": 8,
+            "supported": 8,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "incident": {
+          "lexical": {
+            "n": 5,
+            "success": 5,
+            "answerable": 5,
+            "supported": 5,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 5,
+            "success": 5,
+            "answerable": 5,
+            "supported": 5,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "issue": {
+          "lexical": {
+            "n": 7,
+            "success": 7,
+            "answerable": 7,
+            "supported": 7,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 7,
+            "success": 5,
+            "answerable": 7,
+            "supported": 5,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "metric": {
+          "lexical": {
+            "n": 5,
+            "success": 5,
+            "answerable": 5,
+            "supported": 5,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 5,
+            "success": 3,
+            "answerable": 5,
+            "supported": 3,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "multi": {
+          "lexical": {
+            "n": 8,
+            "success": 3,
+            "answerable": 8,
+            "supported": 3,
+            "missed": 5,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 8,
+            "success": 6,
+            "answerable": 8,
+            "supported": 6,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "rollout": {
+          "lexical": {
+            "n": 8,
+            "success": 8,
+            "answerable": 8,
+            "supported": 8,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 8,
+            "success": 7,
+            "answerable": 8,
+            "supported": 7,
+            "missed": 1,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "schema": {
+          "lexical": {
+            "n": 6,
+            "success": 6,
+            "answerable": 6,
+            "supported": 6,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 6,
+            "success": 4,
+            "answerable": 6,
+            "supported": 4,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "scope": {
+          "lexical": {
+            "n": 8,
+            "success": 1,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 1,
+            "falsePositives": 7
+          },
+          "candidate": {
+            "n": 8,
+            "success": 6,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 6,
+            "falsePositives": 2
+          }
+        },
+        "trace": {
+          "lexical": {
+            "n": 5,
+            "success": 5,
+            "answerable": 5,
+            "supported": 5,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 5,
+            "success": 5,
+            "answerable": 5,
+            "supported": 5,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "unknown": {
+          "lexical": {
+            "n": 9,
+            "success": 0,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 9
+          },
+          "candidate": {
+            "n": 9,
+            "success": 5,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 5,
+            "falsePositives": 4
+          }
+        },
+        "unsupported": {
+          "lexical": {
+            "n": 10,
+            "success": 0,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 10
+          },
+          "candidate": {
+            "n": 10,
+            "success": 3,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 3,
+            "falsePositives": 7
+          }
+        }
+      },
+      "blockers": [
+        "below target",
+        "insufficient gain",
+        "team regression"
+      ]
+    },
+    {
+      "name": "third",
+      "manifest": {
+        "passages": "e437da729c2bdc60fac8273836226cd25d40323e7f045c9302deed869a7b0e3a",
+        "questions": "d7061c4aa3b7ed7a988bd1dffcb6c03c3b39c0c3aa2138416858935119a4ebd8",
+        "answers": "bab1d3178b6f64b610c1a9b996886bd336c72137f882f65c3b64fb6e7a89fc79",
+        "candidates": {
+          "model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b",
+          "guarded-search.ts": "10f4e166ae0991d170b0fb279972c7719d4be847ebaeb1f69b98e576d2264e98",
+          "refined-search.ts": "87b839c48a7a7c8704bec6ac134f335ee51c1f098b3d2f81833d2f0429a55b1e"
+        }
+      },
+      "lexical": {
+        "n": 108,
+        "success": 87,
+        "answerable": 79,
+        "supported": 72,
+        "missed": 7,
+        "withheld": 15,
+        "falsePositives": 14
+      },
+      "candidate": {
+        "n": 108,
+        "success": 83,
+        "answerable": 79,
+        "supported": 59,
+        "missed": 20,
+        "withheld": 24,
+        "falsePositives": 5
+      },
+      "teams": {
+        "Belford Tidelight": {
+          "lexical": {
+            "n": 18,
+            "success": 15,
+            "answerable": 14,
+            "supported": 13,
+            "missed": 1,
+            "withheld": 2,
+            "falsePositives": 2
+          },
+          "candidate": {
+            "n": 18,
+            "success": 14,
+            "answerable": 14,
+            "supported": 11,
+            "missed": 3,
+            "withheld": 3,
+            "falsePositives": 1
+          }
+        },
+        "Grannoch Display Lab": {
+          "lexical": {
+            "n": 18,
+            "success": 13,
+            "answerable": 13,
+            "supported": 11,
+            "missed": 2,
+            "withheld": 2,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 18,
+            "success": 15,
+            "answerable": 13,
+            "supported": 11,
+            "missed": 2,
+            "withheld": 4,
+            "falsePositives": 1
+          }
+        },
+        "Iverwick Glaze Works": {
+          "lexical": {
+            "n": 18,
+            "success": 16,
+            "answerable": 14,
+            "supported": 13,
+            "missed": 1,
+            "withheld": 3,
+            "falsePositives": 1
+          },
+          "candidate": {
+            "n": 18,
+            "success": 14,
+            "answerable": 14,
+            "supported": 10,
+            "missed": 4,
+            "withheld": 4,
+            "falsePositives": 0
+          }
+        },
+        "Marnwick Drygoods": {
+          "lexical": {
+            "n": 18,
+            "success": 15,
+            "answerable": 13,
+            "supported": 12,
+            "missed": 1,
+            "withheld": 3,
+            "falsePositives": 2
+          },
+          "candidate": {
+            "n": 18,
+            "success": 11,
+            "answerable": 13,
+            "supported": 7,
+            "missed": 6,
+            "withheld": 4,
+            "falsePositives": 1
+          }
+        },
+        "Serevin Embossing": {
+          "lexical": {
+            "n": 18,
+            "success": 14,
+            "answerable": 13,
+            "supported": 12,
+            "missed": 1,
+            "withheld": 2,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 18,
+            "success": 15,
+            "answerable": 13,
+            "supported": 11,
+            "missed": 2,
+            "withheld": 4,
+            "falsePositives": 1
+          }
+        },
+        "Veltroot Acoustic Works": {
+          "lexical": {
+            "n": 18,
+            "success": 14,
+            "answerable": 12,
+            "supported": 11,
+            "missed": 1,
+            "withheld": 3,
+            "falsePositives": 3
+          },
+          "candidate": {
+            "n": 18,
+            "success": 14,
+            "answerable": 12,
+            "supported": 9,
+            "missed": 3,
+            "withheld": 5,
+            "falsePositives": 1
+          }
+        }
+      },
+      "families": {
+        "ambiguous": {
+          "lexical": {
+            "n": 2,
+            "success": 0,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 2
+          },
+          "candidate": {
+            "n": 2,
+            "success": 1,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 1,
+            "falsePositives": 1
+          }
+        },
+        "change": {
+          "lexical": {
+            "n": 6,
+            "success": 6,
+            "answerable": 6,
+            "supported": 6,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 6,
+            "success": 4,
+            "answerable": 6,
+            "supported": 4,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "check": {
+          "lexical": {
+            "n": 11,
+            "success": 11,
+            "answerable": 11,
+            "supported": 11,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 11,
+            "success": 8,
+            "answerable": 11,
+            "supported": 8,
+            "missed": 3,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "decision": {
+          "lexical": {
+            "n": 10,
+            "success": 10,
+            "answerable": 10,
+            "supported": 10,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 10,
+            "success": 8,
+            "answerable": 10,
+            "supported": 8,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "denied": {
+          "lexical": {
+            "n": 6,
+            "success": 6,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 6,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 6,
+            "success": 6,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 6,
+            "falsePositives": 0
+          }
+        },
+        "future": {
+          "lexical": {
+            "n": 6,
+            "success": 4,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 4,
+            "falsePositives": 2
+          },
+          "candidate": {
+            "n": 6,
+            "success": 5,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 5,
+            "falsePositives": 1
+          }
+        },
+        "guide": {
+          "lexical": {
+            "n": 8,
+            "success": 8,
+            "answerable": 8,
+            "supported": 8,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 8,
+            "success": 8,
+            "answerable": 8,
+            "supported": 8,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "identity": {
+          "lexical": {
+            "n": 2,
+            "success": 1,
+            "answerable": 2,
+            "supported": 1,
+            "missed": 1,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 2,
+            "success": 2,
+            "answerable": 2,
+            "supported": 2,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "incident": {
+          "lexical": {
+            "n": 6,
+            "success": 6,
+            "answerable": 6,
+            "supported": 6,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 6,
+            "success": 5,
+            "answerable": 6,
+            "supported": 5,
+            "missed": 1,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "issue": {
+          "lexical": {
+            "n": 6,
+            "success": 6,
+            "answerable": 6,
+            "supported": 6,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 6,
+            "success": 5,
+            "answerable": 6,
+            "supported": 5,
+            "missed": 1,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "metric": {
+          "lexical": {
+            "n": 4,
+            "success": 4,
+            "answerable": 4,
+            "supported": 4,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 4,
+            "success": 1,
+            "answerable": 4,
+            "supported": 1,
+            "missed": 3,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "multi": {
+          "lexical": {
+            "n": 6,
+            "success": 0,
+            "answerable": 6,
+            "supported": 0,
+            "missed": 6,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 6,
+            "success": 3,
+            "answerable": 6,
+            "supported": 3,
+            "missed": 3,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "rollout": {
+          "lexical": {
+            "n": 7,
+            "success": 7,
+            "answerable": 7,
+            "supported": 7,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 7,
+            "success": 5,
+            "answerable": 7,
+            "supported": 5,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "schema": {
+          "lexical": {
+            "n": 6,
+            "success": 6,
+            "answerable": 6,
+            "supported": 6,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 6,
+            "success": 4,
+            "answerable": 6,
+            "supported": 4,
+            "missed": 2,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "scope": {
+          "lexical": {
+            "n": 3,
+            "success": 2,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 2,
+            "falsePositives": 1
+          },
+          "candidate": {
+            "n": 3,
+            "success": 3,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 3,
+            "falsePositives": 0
+          }
+        },
+        "trace": {
+          "lexical": {
+            "n": 7,
+            "success": 7,
+            "answerable": 7,
+            "supported": 7,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 7,
+            "success": 6,
+            "answerable": 7,
+            "supported": 6,
+            "missed": 1,
+            "withheld": 0,
+            "falsePositives": 0
+          }
+        },
+        "unknown": {
+          "lexical": {
+            "n": 3,
+            "success": 3,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 3,
+            "falsePositives": 0
+          },
+          "candidate": {
+            "n": 3,
+            "success": 3,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 3,
+            "falsePositives": 0
+          }
+        },
+        "unsupported": {
+          "lexical": {
+            "n": 9,
+            "success": 0,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 0,
+            "falsePositives": 9
+          },
+          "candidate": {
+            "n": 9,
+            "success": 6,
+            "answerable": 0,
+            "supported": 0,
+            "missed": 0,
+            "withheld": 6,
+            "falsePositives": 3
+          }
+        }
+      },
+      "blockers": [
+        "below target",
+        "insufficient gain",
+        "team regression"
+      ]
+    }
+  ],
+  "readyForBlindTrial": false,
+  "defaultChanged": false
+}

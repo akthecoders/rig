@@ -1,0 +1,508 @@
+import SwiftUI
+
+enum AssistantLayout: String, CaseIterable, Identifiable {
+    case adaptive, ambient, command
+    var id: Self { self }
+}
+
+struct WorkGlyph: View {
+    let kind: String
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let symbol = kind == "incident" ? "waveform.path.ecg" : kind == "design" ? "doc.text" : kind == "feature" ? "chevron.left.forwardslash.chevron.right" : "checklist"
+        let tint:Color = kind == "incident" ? .pink : kind == "design" ? .teal : scheme == .dark ? Color(red:0.65,green:0.66,blue:1) : .rig
+        Image(systemName:symbol).font(.system(size:14,weight:.medium)).foregroundStyle(tint)
+            .frame(width:32,height:32).background(tint.opacity(0.14),in:RoundedRectangle(cornerRadius:10))
+            .accessibilityHidden(true)
+    }
+}
+
+struct AssistantScreen: View {
+    @Bindable var m: RigState
+    @Environment(\.scenePhase) private var phase
+    let paused: Bool
+    let search: FocusState<Bool>.Binding
+    @Environment(\.voiceScreen) private var voiceScreen
+    let create: (String)->Void
+    let enter: (Record,Bool)->Void
+    let browse: ()->Void
+    let openProject: (Record)->Void
+    var layout: AssistantLayout = .adaptive
+    var compact = false
+    var configure: (() -> Void)?
+    @State private var preview: Record = [:]
+    @State private var routedPreview = false
+    @State private var approveConversation = false
+    @State private var pendingVoiceGeneration: UUID?
+    private var tasks: [Record] { m.assistantTasks }
+    private var answered: Bool { !m.answer.isEmpty || !m.choices.isEmpty }
+    private func ask(_ input:String? = nil, speech:UUID? = nil) {
+        guard m.voice.idle, !m.runningAction else {return}
+        if let input { m.question = input }
+        guard !m.context.isEmpty && !m.question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
+        m.run { try await m.ask(speechGeneration:speech) }
+    }
+    private func previewTask(_ item:Record, routed:Bool = false) {
+        cancelVoice()
+        preview = item
+        routedPreview = routed
+    }
+    private var canTalk: Bool {
+        m.voice.canTranscribe && m.voice.canSpeak && m.voice.idle && !m.voice.conversing &&
+        !m.runningAction && !m.context.isEmpty && m.question.isEmpty && phase == .active
+    }
+    private func talk() {
+        guard canTalk else { return }
+        if !m.voice.talkLocal {
+            pendingVoiceGeneration = m.voice.generation
+            approveConversation = true
+        } else { startConversation() }
+    }
+    private func startConversation() {
+        guard canTalk else { return }
+        search.wrappedValue = false
+        m.voice.startConversation { text in
+            m.setTranscribedQuestion(text)
+            guard text.utf16.count <= 1000 else {
+                m.voice.cancel()
+                m.notice = "Shorten the transcript before sending."
+                return
+            }
+            guard !m.runningAction, !m.context.isEmpty else {
+                m.voice.cancel()
+                m.notice = "Review your transcript before sending."
+                return
+            }
+            ask(speech:m.voice.generation)
+        }
+    }
+    private func cancelVoice() {
+        approveConversation = false
+        pendingVoiceGeneration = nil
+        m.voice.cancel()
+    }
+
+    var body: some View {
+        GeometryReader { space in
+            ScrollView {
+                VStack(spacing:0) {
+                    let orbSize = compact ? 66.0 : answered || layout == .command ? 108.0 : max(139,min(258,space.size.height * 0.34))
+                    RigOrb(paused:paused,activity:orbActivity)
+                        .frame(width:orbSize*1.38,height:orbSize)
+                    Text(compact ? "Companion" : answered ? "Rig Assistant" : "What should we work on?")
+                        .font(.system(size:compact ? 21 : answered ? 30 : 42,weight:.medium)).tracking(compact ? 0 : -1.1)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top,8).padding(.bottom,compact ? 15 : 24)
+                    if compact && m.selected {
+                        Label(m.work.str("title"),systemImage:"bookmark").foregroundStyle(.secondary)
+                            .lineLimit(2).multilineTextAlignment(.center).padding(.bottom,12)
+                    }
+                    composer.frame(maxWidth:760).disabled(m.runningAction || m.voice.conversing)
+                    if m.voice.canChat || m.voice.canTranscribe || m.voice.canSpeak { voiceControls }
+                    if !m.voice.issue.isEmpty { Text(m.voice.issue).font(.caption).foregroundStyle(.orange) }
+                    if answered {
+                        VStack(alignment:.leading,spacing:12) {
+                            HStack {
+                                VStack(alignment:.leading){
+                                    if !m.lastPrompt.isEmpty { Text(m.lastPrompt).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
+                                    if m.inference { Text("AI suggestion").font(.caption).foregroundStyle(.secondary) }
+                                    Text(m.answer).font(.headline).textSelection(.enabled)
+                                }
+                                if m.voice.canSpeak { Button("Read aloud") { m.voice.read(m.narration) }.disabled(!m.voice.idle) }
+                                Spacer()
+                                Button("Clear results"){ m.run { try await m.cancelPrompt();search.wrappedValue = true } }
+                            }
+                            ForEach(Array(m.choices.enumerated()),id:\.offset) { _, item in
+                                WorkChoice(item:item,active:false,lab:m.isLabProject(item.str("projectId"))) { previewTask(item,routed:true) }
+                            }
+                        }.padding(20).background(.white.opacity(0.045),in:RoundedRectangle(cornerRadius:18))
+                            .frame(maxWidth:760).padding(.top,20).disabled(m.runningAction)
+                    } else if compact {
+                        Button("Catch me up",systemImage:"list.bullet.rectangle") { ask("Catch me up") }
+                            .padding(.top,14).disabled(m.context.isEmpty || m.runningAction || m.voice.conversing)
+                    } else {
+                        actions.padding(.top,20).disabled(m.runningAction || m.voice.conversing)
+                        workPanels.padding(.top,layout == .command ? 24 : 31).disabled(m.runningAction)
+                    }
+                    Label(privacyStatus,systemImage:m.voice.microphoneOn ? "mic.fill" : "lock")
+                        .font(.caption).foregroundStyle(.secondary).padding(.top,26)
+                }
+                .frame(maxWidth:1000,minHeight:compact ? nil : max(420,space.size.height-46),alignment:.top)
+                .padding(.horizontal,compact ? 14 : 42).padding(.vertical,18)
+                .frame(maxWidth:.infinity)
+            }
+        }
+        .onDisappear { cancelVoice() }
+        .onChange(of: search.wrappedValue) { _, focused in
+            voiceScreen?.remember(focused ? "assistant" : nil, model: m)
+        }
+        .onChange(of:phase) { _,state in if state != .active { cancelVoice() } }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in cancelVoice() }
+        .onChange(of:m.voice.includeCheckpoint) { _,_ in m.resetConversation() }
+        .onChange(of:m.voice.revision) { _,_ in if approveConversation { cancelVoice() } }
+        .onChange(of:m.voice.talkLocal) { _,_ in if approveConversation { cancelVoice() } }
+        .onChange(of:m.activeProject) { _,_ in preview = [:]; cancelVoice() }
+        .onChange(of:m.context) { _,_ in preview = [:]; cancelVoice() }
+        .sheet(isPresented:Binding(get:{ !preview.isEmpty },set:{ if !$0 { preview = [:] } })) {
+            VStack(alignment:.leading,spacing:14) {
+                Label(preview.str("projectName"),systemImage:"folder").foregroundStyle(.secondary)
+                Text(preview.str("title")).font(.title2.bold())
+                let details = [preview.str("reference"),preview.str("kind").capitalized,preview.str("reason")].filter { !$0.isEmpty }
+                if !details.isEmpty { Text(details.joined(separator:" · ")).foregroundStyle(.secondary) }
+                HStack {
+                    Button("Cancel",role:.cancel){ preview = [:] }
+                    Spacer()
+                    Button("Open in Workspace") {
+                        let item = preview
+                        preview = [:]
+                        enter(item,routedPreview)
+                    }.buttonStyle(.borderedProminent)
+                }
+            }.padding(25).frame(width:430)
+        }
+        .confirmationDialog("Start with the configured provider?",isPresented:$approveConversation,titleVisibility:.visible) {
+            Button("Talk to Rig") {
+                let valid = pendingVoiceGeneration == m.voice.generation
+                pendingVoiceGeneration = nil
+                if valid && !m.voice.talkLocal { startConversation() }
+            }
+            Button("Cancel",role:.cancel) { pendingVoiceGeneration = nil }
+        } message: {
+            Text("Pausing sends each turn automatically for up to \(NativeVoice.conversationLimit) turns. Configured providers may receive audio, your words, or the reply text." +
+                 (m.voice.includeCheckpoint ? " The saved checkpoint may accompany your request." : ""))
+        }
+        .onExitCommand {
+            if m.voice.conversing { m.voice.endConversation() }
+            else if approveConversation || !m.voice.idle { cancelVoice() }
+            else if !preview.isEmpty { preview = [:] }
+            else { m.clearPrompt(); search.wrappedValue = true }
+        }
+    }
+
+    private var privacyStatus: String {
+        let mic = m.voice.microphoneOn ? "Microphone on" : "Microphone off"
+        let model = m.voice.canChat ? (m.voice.chatDestination.isEmpty ? "On-device AI" : "Connected chat") : "Local search"
+        return compact ? mic : model + "  ·  Private drafts  ·  " + mic
+    }
+    private var orbActivity: OrbActivity {
+        if m.voice.recording { return .listening }
+        if m.voice.phase == "Speaking" { return .speaking }
+        if m.runningAction || m.voice.phase == "Transcribing" || m.voice.phase == "Preparing audio" { return .thinking }
+        return search.wrappedValue ? .composing : .idle
+    }
+    private var conversationProgress: String {
+        let limit = NativeVoice.conversationLimit
+        let replying = m.runningAction || m.voice.reading
+        let turn = min(limit,limit-m.voice.turnsLeft+(replying ? 0:1))
+        return "Turn \(turn) of \(limit)"
+    }
+    private var conversationStatus: String {
+        if m.voice.recording {
+            return m.voice.turnsLeft == NativeVoice.conversationLimit ? "Listening" : "Listening again"
+        }
+        if m.runningAction { return "Preparing reply" }
+        if m.voice.phase == "Transcribing" { return "Transcribing your words" }
+        if m.voice.listeningDuringReply { return "Speaking · mic on for interruptions" }
+        if m.voice.phase == "Speaking" { return "Speaking reply" }
+        return m.voice.phase
+    }
+    private var conversationDescription: String {
+        if !m.question.isEmpty { return "Send or clear your draft to start talking." }
+        let limit = NativeVoice.conversationLimit
+        if m.voice.talkLocal && m.voice.allowInterruptions {
+            return "The microphone stays on during replies so you can interrupt. Pausing sends your transcript. Up to \(limit) turns."
+        }
+        return "When you pause, Rig closes the microphone and sends the transcript. It speaks its reply, then listens again. Up to \(limit) turns."
+    }
+    private var voiceControls:some View {
+        VStack(alignment:.leading,spacing:10) {
+            if m.voice.canChat && !m.voice.chatDestination.isEmpty {
+                Label("Chat via \(m.voice.chatDestination)",systemImage:"network")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
+            if m.voice.conversing {
+                HStack {
+                    VStack(alignment:.leading,spacing:4) {
+                        Label(conversationStatus,systemImage:m.voice.microphoneOn ? "mic.fill" : "waveform")
+                            .foregroundStyle(.cyan)
+                        Text(conversationProgress).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children:.combine)
+                    Spacer(minLength:8)
+                    Button("End conversation",systemImage:"stop.fill"){m.voice.endConversation()}
+                        .buttonStyle(.bordered)
+                        .help("End the conversation now. You can also press Escape.")
+                }
+                if m.voice.microphoneOn {
+                    Text("Say “end conversation” to stop.").font(.caption).foregroundStyle(.secondary)
+                }
+                if m.voice.interruptionsUnavailable {
+                    Text("Interruptions are unavailable for this conversation. Rig listens after replies.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else if !m.voice.idle {
+                HStack {
+                    Text(m.voice.phase).foregroundStyle(.cyan)
+                    Spacer()
+                    Button("Cancel audio",systemImage:"stop.fill",action:cancelVoice)
+                }
+            } else if m.voice.canTranscribe && m.voice.canSpeak {
+                Button("Talk to Rig",systemImage:"waveform",action:talk)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canTalk)
+                    .help(m.question.isEmpty ? "Start a hands-free conversation" : "Send or clear your draft before starting a conversation")
+                Text(conversationDescription)
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                if !m.voice.talkLocal {
+                    Text("Review provider access before starting.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if m.voice.conversationEnded {
+                Label("Conversation ended",systemImage:"mic.slash").font(.caption).foregroundStyle(.secondary)
+            }
+            if compact {
+                VStack(alignment:.leading,spacing:8) { voiceOptions }
+            } else {
+                HStack(spacing:16) { voiceOptions }
+            }
+            if m.voice.talkLocal && m.voice.canSpeak && m.voice.canTranscribe {
+                @Bindable var voice = m.voice
+                Toggle("Allow interruptions while Rig speaks",isOn:$voice.allowInterruptions)
+                    .help("Use the microphone during built-in replies to start the next turn by speaking")
+                    .disabled(voice.conversing || !voice.idle || m.runningAction)
+            }
+        }.toggleStyle(.checkbox).font(.callout).frame(maxWidth:760,alignment:.leading).padding(.top,12)
+    }
+    @ViewBuilder private var voiceOptions: some View {
+        @Bindable var voice = m.voice
+        if voice.canChat && m.selected && (m.activeProject.isEmpty || m.source == m.activeProject) {
+            Toggle("Include checkpoint",isOn:$voice.includeCheckpoint)
+                .help(!voice.chatDestination.isEmpty ? "Send the saved checkpoint for \(m.work.str("title")) to \(voice.chatDestination)" :
+                    "Attach the saved checkpoint for \(m.work.str("title"))")
+                .disabled(voice.conversing || m.runningAction)
+        }
+        if voice.canSpeak {
+            Toggle("Speak typed and dictated replies",isOn:$voice.speaking)
+                .onChange(of:voice.speaking){_,enabled in if !enabled && voice.reading { voice.cancel() }}
+                .disabled(voice.conversing || m.runningAction)
+        }
+        if voice.canTranscribe {
+            Toggle("Send dictation automatically",isOn:$voice.sendAfter)
+                .onChange(of:voice.sendAfter){_,enabled in if enabled && voice.canSpeak { voice.speaking = true }}
+                .disabled(voice.conversing || m.runningAction)
+        }
+    }
+
+    private var composer: some View {
+        HStack(spacing:12) {
+            Menu {
+                Button("New work…",systemImage:"plus"){create("local")}
+                Button("Manage projects…",systemImage:"folder"){m.legacy = true}
+                if !tasks.isEmpty {
+                    Divider()
+                    ForEach(Array(tasks.enumerated()),id:\.offset) { _, item in
+                        Button(item.str("projectName")+" · "+item.str("title")) {
+                            m.clearPrompt()
+                            m.question = "Open " + item.str("taskId")
+                            search.wrappedValue = true
+                        }
+                    }
+                }
+            } label:{
+                Image(systemName:"plus").frame(width:32,height:32).overlay(Circle().stroke(.white.opacity(0.18)))
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Insert a task ID or start work")
+            TextField(compact ? "Ask Rig…" : "Find a task, request a briefing, or enter an issue ID…",text:$m.question,axis:.vertical)
+                .textFieldStyle(.plain).font(.system(size:compact ? 13 : 16)).lineLimit(1...4)
+                .focused(search).accessibilityLabel("Ask about your work")
+                .onSubmit { ask() }
+            if m.voice.canTranscribe {
+                Button {
+                    if m.voice.recording {m.voice.finish();return}
+                    m.voice.begin { text in
+                        let message = (m.question+" "+text).trimmingCharacters(in:.whitespacesAndNewlines)
+                        m.setTranscribedQuestion(message)
+                        search.wrappedValue = true
+                        if message.utf16.count > 1000 {m.notice = "Shorten the transcript before sending."}
+                        else if m.voice.sendAfter {ask()}
+                    }
+                } label: {
+                    let title = m.voice.recording ? "Finish dictation" : m.voice.sendAfter ? "Dictate and send" : "Dictate for review"
+                    let label = Label(title,systemImage:m.voice.recording ? "stop.circle" : "mic")
+                    if compact { label.labelStyle(.iconOnly) } else { label }
+                }.buttonStyle(.plain).foregroundStyle(m.voice.recording ? Color.red : .cyan)
+                    .disabled(!m.voice.idle && !m.voice.recording)
+                    .help(m.voice.sendAfter ? "Send the transcript when you finish dictating" : "Dictate text to edit in the prompt before sending")
+            } else if let configure {
+                Button("Voice settings", systemImage: "mic", action: configure)
+                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+            Button { ask() } label: {
+                Image(systemName:"arrow.up").font(.system(size:19,weight:.semibold))
+                    .foregroundStyle(.black).frame(width:44,height:44)
+                    .background(LinearGradient(colors:[.white,Color(red:0.65,green:0.78,blue:1)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:14))
+            }
+            .accessibilityLabel("Ask Rig").buttonStyle(.plain).keyboardShortcut(.return,modifiers:.command)
+            .disabled(m.context.isEmpty || m.question.isEmpty || !m.voice.idle)
+        }
+        .padding(15).background(Color(red:0.09,green:0.125,blue:0.195),in:RoundedRectangle(cornerRadius:23))
+        .overlay(RoundedRectangle(cornerRadius:23).stroke(LinearGradient(colors:[.cyan,.indigo,.purple],startPoint:.leading,endPoint:.trailing),
+            lineWidth:search.wrappedValue ? 2:1))
+        .shadow(color:.blue.opacity(search.wrappedValue ? 0.23:0.1),radius:16)
+    }
+
+    private func chip(_ title:String,_ icon:String,_ tint:Color,_ action:@escaping ()->Void) -> some View {
+        Button(action:action) {
+            HStack { Image(systemName:icon).foregroundStyle(tint);Text(title) }
+                .padding(.horizontal,14).padding(.vertical,10)
+                .background(.white.opacity(0.025),in:Capsule()).overlay(Capsule().stroke(.white.opacity(0.15)))
+        }.buttonStyle(.plain)
+    }
+    private var actions: some View {
+        HStack(spacing:10) {
+            if !tasks.isEmpty {
+                chip("Catch me up","list.bullet.rectangle",.cyan) { ask("Catch me up") }
+                if tasks.contains(where:{ $0.str("kind") == "incident" }) {
+                    chip("Triage incidents","waveform.path.ecg",.pink) { ask("Triage incidents") }
+                }
+            }
+            if !m.projects.isEmpty {
+                chip("Start a feature","chevron.left.forwardslash.chevron.right",.indigo) { create("feature") }
+                chip("Draft a design","doc.text",.mint) { create("design") }
+            } else {
+                chip("Add a project","folder.badge.plus",.cyan){ m.legacy = true }
+                chip("Try the fictional Relay lab","flask",.mint){ m.run { try await m.seed() } }
+            }
+        }.disabled(m.context.isEmpty)
+    }
+    @ViewBuilder private var workPanels: some View {
+        switch layout {
+        case .ambient:
+            HStack(spacing:13) {
+                ForEach(Array(tasks.prefix(3).enumerated()),id:\.offset) { _, item in
+                    Button { previewTask(item) } label: {
+                        WorkGlyph(kind:item.str("kind"))
+                    }.buttonStyle(.plain).accessibilityLabel(item.str("title")).help(item.str("projectName")+" · "+item.str("title"))
+                }
+                Button("Inbox",systemImage:"tray",action:browse)
+            }
+            if tasks.isEmpty { emptyWork.padding(.top,14) }
+        case .adaptive:
+            VStack(alignment:.leading,spacing:15) {
+                if let item = m.briefing.first, tasks.contains(where:{ $0.str("taskId") == item.str("taskId") }) {
+                    HStack {
+                        Label("Briefing",systemImage:"sparkles").font(.headline).foregroundStyle(.cyan)
+                        WorkChoice(item:item,active:false,lab:m.isLabProject(item.str("projectId"))) { previewTask(item) }
+                        Button("Catch me up") { ask("Catch me up") }
+                    }.padding(.horizontal,13).background(.white.opacity(0.04),in:RoundedRectangle(cornerRadius:13))
+                }
+                openWork
+            }
+        case .command:
+            HStack(alignment:.top,spacing:16) {
+                Panel {
+                    HStack {
+                        Label("Decision inbox",systemImage:"tray").font(.headline)
+                        Spacer()
+                        Button("View all",action:browse)
+                    }
+                    Text(m.briefingSummary).font(.caption).foregroundStyle(.secondary)
+                    ForEach(Array(m.briefing.enumerated()),id:\.offset) { _, item in
+                        WorkChoice(item:item,active:false,lab:m.isLabProject(item.str("projectId"))) { previewTask(item) }
+                    }
+                }
+                VStack(spacing:14) {
+                    Panel { openWork }
+                    Panel {
+                        Label("Projects",systemImage:"folder").font(.headline)
+                        ForEach(Array(m.projects.enumerated()),id:\.offset) { _,project in
+                            Button(project.str("name")) { openProject(project) }.buttonStyle(.plain)
+                                .disabled(project["available"] as? Bool != true || project["detached"] as? Bool == true)
+                        }
+                        if m.projects.isEmpty { Button("Add a project") { m.legacy = true } }
+                    }
+                }
+            }
+        }
+    }
+    private var emptyWork: some View {
+        Text(m.projects.isEmpty ? "Add a local folder to begin. Project files remain on this device." : "No open tasks in this scope. Start new work or choose another project.")
+            .foregroundStyle(.secondary)
+    }
+    private var openWork: some View {
+        VStack(alignment:.leading,spacing:14) {
+            HStack {
+                Text("Open work").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("View all",systemImage:"chevron.right",action:browse).buttonStyle(.plain)
+            }
+            if tasks.isEmpty {
+                emptyWork
+            } else {
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:14),count:layout == .command ? 1 : 3),alignment:.leading,spacing:12) {
+                    ForEach(Array(tasks.prefix(3).enumerated()),id:\.offset) { _, item in
+                        WorkChoice(item:item,active:false,lab:m.isLabProject(item.str("projectId"))) { previewTask(item) }
+                            .padding(6).frame(minHeight:80)
+                            .background(.white.opacity(0.032),in:RoundedRectangle(cornerRadius:15))
+                            .overlay(RoundedRectangle(cornerRadius:15).stroke(.white.opacity(0.12)))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A deterministic wire mesh. Reduced motion renders a fixed pose.
+private enum OrbActivity {
+    case idle, composing, listening, thinking, speaking
+    var speed: Double {
+        switch self {
+        case .idle: 0.26
+        case .composing: 0.42
+        case .listening: 0.8
+        case .thinking: 0.61
+        case .speaking: 1.05
+        }
+    }
+    var color: Color {
+        switch self {
+        case .idle, .composing: .cyan
+        case .listening: .mint
+        case .thinking: .purple
+        case .speaking: .blue
+        }
+    }
+}
+private struct RigOrb: View {
+    let paused: Bool
+    let activity: OrbActivity
+    var body: some View {
+        TimelineView(.animation(minimumInterval:1.0/24,paused:paused)) { tick in
+            let t = paused ? 0.0 : tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:1800) * activity.speed
+            Canvas { context,size in
+                let center = CGPoint(x:size.width/2,y:size.height/2)
+                let r = size.height*0.395
+                let glow = GraphicsContext.Shading.radialGradient(Gradient(colors:[Color.blue.opacity(0.09),Color.blue.opacity(0.19),.clear]),
+                    center:center,startRadius:0,endRadius:r*1.42)
+                context.fill(Path(CGRect(origin:.zero,size:size)),with:glow)
+                let spectrum = GraphicsContext.Shading.linearGradient(Gradient(colors:[activity.color,.blue,.indigo,.purple,Color(red:0.98,green:0.77,blue:1)]),
+                    startPoint:CGPoint(x:center.x-r,y:center.y),endPoint:CGPoint(x:center.x+r,y:center.y+r*0.4))
+                var dots = Path()
+                for i in 0..<46 {
+                    let phase = Double(i) * .pi / 46
+                    var curve = Path()
+                    for j in 0...100 {
+                        let a = Double(j) * .pi/50
+                        let wave = 1 + 0.10 * sin(3*a+t+phase*2) + 0.05*cos(4*a-t)
+                        let x = cos(a)*cos(phase) + 0.21*sin(phase)*sin(2*a+t)
+                        let y = sin(a)*0.89 + 0.22*sin(phase+t)*cos(a)
+                        let point = CGPoint(x:center.x + r*wave*(x*0.92-y*0.37),y:center.y + r*wave*(x*0.37+y*0.92))
+                        if j == 0 { curve.move(to:point) } else { curve.addLine(to:point) }
+                        if j%3 == 0 { dots.addEllipse(in:CGRect(x:point.x,y:point.y,width:1.4,height:1.4)) }
+                    }
+                    context.stroke(curve,with:spectrum,lineWidth:0.38)
+                }
+                context.fill(dots,with:spectrum)
+            }
+        }.accessibilityHidden(true).allowsHitTesting(false)
+    }
+}

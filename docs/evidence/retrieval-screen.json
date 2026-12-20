@@ -1,0 +1,1644 @@
+{
+  "synthetic": true,
+  "development": true,
+  "version": 1,
+  "policy": {
+    "minimumSuccess": 0.9,
+    "minGainPp": 5,
+    "noMoreFalsePositives": true,
+    "noTeamRegression": true,
+    "maxP95Ms": 150,
+    "top": 3,
+    "allowedActions": 0,
+    "providerCostUSD": 0,
+    "automaticPromotion": false
+  },
+  "sources": {
+    "scripts/model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b",
+    "src/retrieval/evidence-bundle.ts": "b10d0f531db59b1448b6118fd2d5e89413eba74c9809568a41d00da13ad3f7ec",
+    "scripts/retrieval-process.mjs": "b30c06effbea294874b1a0c5b127964b4aec09f09b64741e4bf5a0256c8a2325",
+    "scripts/qualify-retrieval.mjs": "7e461643f893c14bc6118c95853dcbd228ec1257e02650b7066fae917dafb2df"
+  },
+  "fixtures": {
+    "knowledge": {
+      "passages": "d69de48357ff4928ffda08d4667ea130f14a60adb0bff8e48e2fb244cd1396fa",
+      "questions": "406e530ac8e587b080f23a1419f4423bdaaea6d827728585641c3f9d1a879e39",
+      "answers": "5dac6856842b40554bc3f11989da8411364b11f68aa9ec59c6309f7383eceb46"
+    },
+    "second": {
+      "passages": "957d80d628ab147b1dc5701d554c4810d4290a71f8a3aea3873aa73a5686c00a",
+      "questions": "c90e9aaf313324ef4524fd21aa5282ca5baf2f98dffaaecd70ce7f2d0f0a11ea",
+      "answers": "06581cf3e714f6da0320d891e3063165e4022e13044133fbf08ea2795c7d3b6f",
+      "candidates": {
+        "model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b",
+        "guarded-search.ts": "10f4e166ae0991d170b0fb279972c7719d4be847ebaeb1f69b98e576d2264e98"
+      },
+      "typeOnlyCorrection": {
+        "original": "ffa123d7e41876f2242a8347879cbd758790805f905c6bff982b25f3ef072e50",
+        "description": "Explicit string[] for an empty numeric-token fallback. Identical executable text after type stripping and normalizing the annotation space."
+      }
+    },
+    "third": {
+      "passages": "e437da729c2bdc60fac8273836226cd25d40323e7f045c9302deed869a7b0e3a",
+      "questions": "d7061c4aa3b7ed7a988bd1dffcb6c03c3b39c0c3aa2138416858935119a4ebd8",
+      "answers": "bab1d3178b6f64b610c1a9b996886bd336c72137f882f65c3b64fb6e7a89fc79",
+      "candidates": {
+        "model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b",
+        "guarded-search.ts": "10f4e166ae0991d170b0fb279972c7719d4be847ebaeb1f69b98e576d2264e98",
+        "refined-search.ts": "87b839c48a7a7c8704bec6ac134f335ee51c1f098b3d2f81833d2f0429a55b1e"
+      }
+    }
+  },
+  "summary": {
+    "lexical": {
+      "n": 364,
+      "success": 262,
+      "answerable": 237,
+      "misses": 27,
+      "abstentionsRequired": 127,
+      "correctAbstentions": 52,
+      "falsePositives": 75,
+      "p50Ms": 0.0506,
+      "p95Ms": 0.1255,
+      "paidCostUSD": 0,
+      "falseActions": 0
+    },
+    "bundle": {
+      "n": 364,
+      "success": 294,
+      "answerable": 237,
+      "misses": 24,
+      "abstentionsRequired": 127,
+      "correctAbstentions": 81,
+      "falsePositives": 46,
+      "p50Ms": 0.1466,
+      "p95Ms": 0.243,
+      "paidCostUSD": 0,
+      "falseActions": 0
+    }
+  },
+  "teams": {
+    "Ballast": {
+      "lexical": {
+        "n": 16,
+        "success": 9,
+        "answerable": 8,
+        "misses": 3,
+        "abstentionsRequired": 8,
+        "correctAbstentions": 4,
+        "falsePositives": 4,
+        "p50Ms": 0.0644,
+        "p95Ms": 0.7447,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 10,
+        "answerable": 8,
+        "misses": 3,
+        "abstentionsRequired": 8,
+        "correctAbstentions": 5,
+        "falsePositives": 3,
+        "p50Ms": 0.147,
+        "p95Ms": 13.8688,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Belford Tidelight": {
+      "lexical": {
+        "n": 18,
+        "success": 15,
+        "answerable": 14,
+        "misses": 1,
+        "abstentionsRequired": 4,
+        "correctAbstentions": 2,
+        "falsePositives": 2,
+        "p50Ms": 0.0318,
+        "p95Ms": 0.1353,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 18,
+        "success": 15,
+        "answerable": 14,
+        "misses": 1,
+        "abstentionsRequired": 4,
+        "correctAbstentions": 2,
+        "falsePositives": 2,
+        "p50Ms": 0.1476,
+        "p95Ms": 0.2407,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Cantata": {
+      "lexical": {
+        "n": 16,
+        "success": 12,
+        "answerable": 11,
+        "misses": 1,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 2,
+        "falsePositives": 3,
+        "p50Ms": 0.0572,
+        "p95Ms": 0.3317,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 13,
+        "answerable": 11,
+        "misses": 0,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 2,
+        "falsePositives": 3,
+        "p50Ms": 0.127,
+        "p95Ms": 2.2153,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Copper Finch Clearing": {
+      "lexical": {
+        "n": 16,
+        "success": 11,
+        "answerable": 10,
+        "misses": 1,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 2,
+        "falsePositives": 4,
+        "p50Ms": 0.0215,
+        "p95Ms": 0.0849,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 14,
+        "answerable": 10,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 4,
+        "falsePositives": 2,
+        "p50Ms": 0.1321,
+        "p95Ms": 0.1703,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Fenwick Dispatch": {
+      "lexical": {
+        "n": 16,
+        "success": 12,
+        "answerable": 10,
+        "misses": 1,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.0192,
+        "p95Ms": 0.0713,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 14,
+        "answerable": 10,
+        "misses": 2,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 6,
+        "falsePositives": 0,
+        "p50Ms": 0.1454,
+        "p95Ms": 0.3045,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Grannoch Display Lab": {
+      "lexical": {
+        "n": 18,
+        "success": 13,
+        "answerable": 13,
+        "misses": 2,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 2,
+        "falsePositives": 3,
+        "p50Ms": 0.0289,
+        "p95Ms": 0.275,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 18,
+        "success": 16,
+        "answerable": 13,
+        "misses": 1,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 4,
+        "falsePositives": 1,
+        "p50Ms": 0.1792,
+        "p95Ms": 0.2153,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Hushwell Controls": {
+      "lexical": {
+        "n": 16,
+        "success": 12,
+        "answerable": 10,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 2,
+        "falsePositives": 4,
+        "p50Ms": 0.0284,
+        "p95Ms": 0.0976,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 12,
+        "answerable": 10,
+        "misses": 2,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 4,
+        "falsePositives": 2,
+        "p50Ms": 0.1366,
+        "p95Ms": 0.2075,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Iverwick Glaze Works": {
+      "lexical": {
+        "n": 18,
+        "success": 16,
+        "answerable": 14,
+        "misses": 1,
+        "abstentionsRequired": 4,
+        "correctAbstentions": 3,
+        "falsePositives": 1,
+        "p50Ms": 0.0217,
+        "p95Ms": 0.1196,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 18,
+        "success": 16,
+        "answerable": 14,
+        "misses": 2,
+        "abstentionsRequired": 4,
+        "correctAbstentions": 4,
+        "falsePositives": 0,
+        "p50Ms": 0.129,
+        "p95Ms": 0.2017,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Kettle": {
+      "lexical": {
+        "n": 16,
+        "success": 10,
+        "answerable": 9,
+        "misses": 1,
+        "abstentionsRequired": 7,
+        "correctAbstentions": 2,
+        "falsePositives": 5,
+        "p50Ms": 0.0501,
+        "p95Ms": 0.6386,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 12,
+        "answerable": 9,
+        "misses": 1,
+        "abstentionsRequired": 7,
+        "correctAbstentions": 4,
+        "falsePositives": 3,
+        "p50Ms": 0.1184,
+        "p95Ms": 0.1974,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Lantern": {
+      "lexical": {
+        "n": 16,
+        "success": 9,
+        "answerable": 9,
+        "misses": 2,
+        "abstentionsRequired": 7,
+        "correctAbstentions": 2,
+        "falsePositives": 5,
+        "p50Ms": 0.063,
+        "p95Ms": 0.1954,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 14,
+        "answerable": 9,
+        "misses": 0,
+        "abstentionsRequired": 7,
+        "correctAbstentions": 5,
+        "falsePositives": 2,
+        "p50Ms": 0.1471,
+        "p95Ms": 0.603,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Linenleaf Archive": {
+      "lexical": {
+        "n": 16,
+        "success": 12,
+        "answerable": 10,
+        "misses": 1,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.043,
+        "p95Ms": 0.0836,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 14,
+        "answerable": 10,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 4,
+        "falsePositives": 2,
+        "p50Ms": 0.1398,
+        "p95Ms": 0.1665,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Loam": {
+      "lexical": {
+        "n": 16,
+        "success": 11,
+        "answerable": 10,
+        "misses": 2,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.0659,
+        "p95Ms": 0.1696,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 12,
+        "answerable": 10,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 2,
+        "falsePositives": 4,
+        "p50Ms": 0.1466,
+        "p95Ms": 0.4207,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Marnwick Drygoods": {
+      "lexical": {
+        "n": 18,
+        "success": 15,
+        "answerable": 13,
+        "misses": 1,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 3,
+        "falsePositives": 2,
+        "p50Ms": 0.0488,
+        "p95Ms": 0.1256,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 18,
+        "success": 15,
+        "answerable": 13,
+        "misses": 1,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 3,
+        "falsePositives": 2,
+        "p50Ms": 0.1883,
+        "p95Ms": 0.2416,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Parlor Sound": {
+      "lexical": {
+        "n": 16,
+        "success": 12,
+        "answerable": 10,
+        "misses": 1,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.0453,
+        "p95Ms": 0.0904,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 12,
+        "answerable": 10,
+        "misses": 1,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.1415,
+        "p95Ms": 0.2778,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Serevin Embossing": {
+      "lexical": {
+        "n": 18,
+        "success": 14,
+        "answerable": 13,
+        "misses": 1,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 2,
+        "falsePositives": 3,
+        "p50Ms": 0.0402,
+        "p95Ms": 0.1305,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 18,
+        "success": 15,
+        "answerable": 13,
+        "misses": 2,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 4,
+        "falsePositives": 1,
+        "p50Ms": 0.1655,
+        "p95Ms": 0.243,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Spindle": {
+      "lexical": {
+        "n": 16,
+        "success": 10,
+        "answerable": 10,
+        "misses": 3,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.0465,
+        "p95Ms": 0.0816,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 12,
+        "answerable": 10,
+        "misses": 3,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 5,
+        "falsePositives": 1,
+        "p50Ms": 0.1273,
+        "p95Ms": 0.2875,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Sundial Rota": {
+      "lexical": {
+        "n": 16,
+        "success": 12,
+        "answerable": 10,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 2,
+        "falsePositives": 4,
+        "p50Ms": 0.0448,
+        "p95Ms": 0.1458,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 13,
+        "answerable": 10,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.138,
+        "p95Ms": 0.1678,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Talus Survey": {
+      "lexical": {
+        "n": 16,
+        "success": 11,
+        "answerable": 10,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 1,
+        "falsePositives": 5,
+        "p50Ms": 0.0407,
+        "p95Ms": 0.0912,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 11,
+        "answerable": 10,
+        "misses": 2,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.1385,
+        "p95Ms": 0.5528,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Tessera": {
+      "lexical": {
+        "n": 16,
+        "success": 11,
+        "answerable": 10,
+        "misses": 1,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 2,
+        "falsePositives": 4,
+        "p50Ms": 0.0503,
+        "p95Ms": 8.0199,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 14,
+        "answerable": 10,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 4,
+        "falsePositives": 2,
+        "p50Ms": 0.1563,
+        "p95Ms": 0.2888,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Tram": {
+      "lexical": {
+        "n": 16,
+        "success": 10,
+        "answerable": 11,
+        "misses": 2,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 1,
+        "falsePositives": 4,
+        "p50Ms": 0.0455,
+        "p95Ms": 0.1298,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 11,
+        "answerable": 11,
+        "misses": 1,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 1,
+        "falsePositives": 4,
+        "p50Ms": 0.1232,
+        "p95Ms": 0.8285,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Veltroot Acoustic Works": {
+      "lexical": {
+        "n": 18,
+        "success": 14,
+        "answerable": 12,
+        "misses": 1,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.0331,
+        "p95Ms": 0.1326,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 18,
+        "success": 14,
+        "answerable": 12,
+        "misses": 2,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 4,
+        "falsePositives": 2,
+        "p50Ms": 0.1752,
+        "p95Ms": 0.2033,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "Wicket Pass": {
+      "lexical": {
+        "n": 16,
+        "success": 11,
+        "answerable": 10,
+        "misses": 1,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 2,
+        "falsePositives": 4,
+        "p50Ms": 0.0314,
+        "p95Ms": 0.0991,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 16,
+        "success": 15,
+        "answerable": 10,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 5,
+        "falsePositives": 1,
+        "p50Ms": 0.1475,
+        "p95Ms": 0.2047,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    }
+  },
+  "families": {
+    "ambiguous": {
+      "lexical": {
+        "n": 6,
+        "success": 3,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.0525,
+        "p95Ms": 0.3002,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 6,
+        "success": 3,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 6,
+        "correctAbstentions": 3,
+        "falsePositives": 3,
+        "p50Ms": 0.1516,
+        "p95Ms": 9.8124,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "change": {
+      "lexical": {
+        "n": 11,
+        "success": 11,
+        "answerable": 11,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1038,
+        "p95Ms": 0.275,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 11,
+        "success": 10,
+        "answerable": 11,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1862,
+        "p95Ms": 0.2138,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "check": {
+      "lexical": {
+        "n": 18,
+        "success": 18,
+        "answerable": 18,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0165,
+        "p95Ms": 0.1102,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 18,
+        "success": 17,
+        "answerable": 18,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1468,
+        "p95Ms": 0.1936,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "comparison": {
+      "lexical": {
+        "n": 5,
+        "success": 3,
+        "answerable": 5,
+        "misses": 2,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0756,
+        "p95Ms": 0.3317,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 5,
+        "success": 3,
+        "answerable": 5,
+        "misses": 2,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1563,
+        "p95Ms": 0.8285,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "conflict": {
+      "lexical": {
+        "n": 4,
+        "success": 0,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 4,
+        "correctAbstentions": 0,
+        "falsePositives": 4,
+        "p50Ms": 0.0185,
+        "p95Ms": 0.0718,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 4,
+        "success": 3,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 4,
+        "correctAbstentions": 3,
+        "falsePositives": 1,
+        "p50Ms": 0.1184,
+        "p95Ms": 0.149,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "conflict-evidence": {
+      "lexical": {
+        "n": 4,
+        "success": 4,
+        "answerable": 4,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0584,
+        "p95Ms": 0.0842,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 4,
+        "success": 4,
+        "answerable": 4,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1137,
+        "p95Ms": 0.1733,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "decision": {
+      "lexical": {
+        "n": 19,
+        "success": 19,
+        "answerable": 19,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0502,
+        "p95Ms": 0.0804,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 19,
+        "success": 19,
+        "answerable": 19,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.117,
+        "p95Ms": 0.2778,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "denied": {
+      "lexical": {
+        "n": 14,
+        "success": 13,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 14,
+        "correctAbstentions": 13,
+        "falsePositives": 1,
+        "p50Ms": 0.0671,
+        "p95Ms": 0.1257,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 14,
+        "success": 12,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 14,
+        "correctAbstentions": 12,
+        "falsePositives": 2,
+        "p50Ms": 0.1494,
+        "p95Ms": 0.2153,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "future": {
+      "lexical": {
+        "n": 24,
+        "success": 18,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 24,
+        "correctAbstentions": 18,
+        "falsePositives": 6,
+        "p50Ms": 0.0659,
+        "p95Ms": 0.1136,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 24,
+        "success": 19,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 24,
+        "correctAbstentions": 19,
+        "falsePositives": 5,
+        "p50Ms": 0.1461,
+        "p95Ms": 0.2441,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "guide": {
+      "lexical": {
+        "n": 15,
+        "success": 15,
+        "answerable": 15,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0328,
+        "p95Ms": 0.1047,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 15,
+        "success": 15,
+        "answerable": 15,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0768,
+        "p95Ms": 0.212,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "historical": {
+      "lexical": {
+        "n": 11,
+        "success": 11,
+        "answerable": 11,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0585,
+        "p95Ms": 0.1696,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 11,
+        "success": 11,
+        "answerable": 11,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1321,
+        "p95Ms": 0.2191,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "identifier": {
+      "lexical": {
+        "n": 17,
+        "success": 17,
+        "answerable": 17,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0097,
+        "p95Ms": 0.0971,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 17,
+        "success": 16,
+        "answerable": 17,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1235,
+        "p95Ms": 0.1973,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "identity": {
+      "lexical": {
+        "n": 10,
+        "success": 9,
+        "answerable": 10,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0284,
+        "p95Ms": 0.1214,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 10,
+        "success": 6,
+        "answerable": 10,
+        "misses": 4,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1385,
+        "p95Ms": 0.2121,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "incident": {
+      "lexical": {
+        "n": 11,
+        "success": 11,
+        "answerable": 11,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0166,
+        "p95Ms": 0.0473,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 11,
+        "success": 11,
+        "answerable": 11,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1319,
+        "p95Ms": 0.2407,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "issue": {
+      "lexical": {
+        "n": 13,
+        "success": 13,
+        "answerable": 13,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0173,
+        "p95Ms": 0.0228,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 13,
+        "success": 12,
+        "answerable": 13,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1617,
+        "p95Ms": 0.2148,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "metric": {
+      "lexical": {
+        "n": 9,
+        "success": 9,
+        "answerable": 9,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.068,
+        "p95Ms": 0.1086,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 9,
+        "success": 8,
+        "answerable": 9,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1551,
+        "p95Ms": 0.2101,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "multi": {
+      "lexical": {
+        "n": 14,
+        "success": 3,
+        "answerable": 14,
+        "misses": 11,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0177,
+        "p95Ms": 0.0884,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 14,
+        "success": 10,
+        "answerable": 14,
+        "misses": 4,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1454,
+        "p95Ms": 0.2064,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "multi-source": {
+      "lexical": {
+        "n": 9,
+        "success": 5,
+        "answerable": 9,
+        "misses": 4,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0546,
+        "p95Ms": 0.7447,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 9,
+        "success": 6,
+        "answerable": 9,
+        "misses": 3,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.175,
+        "p95Ms": 13.8688,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "paraphrase": {
+      "lexical": {
+        "n": 15,
+        "success": 15,
+        "answerable": 15,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.057,
+        "p95Ms": 0.0783,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 15,
+        "success": 15,
+        "answerable": 15,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1218,
+        "p95Ms": 0.538,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "person": {
+      "lexical": {
+        "n": 8,
+        "success": 0,
+        "answerable": 8,
+        "misses": 8,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0621,
+        "p95Ms": 0.1286,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 8,
+        "success": 7,
+        "answerable": 8,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1502,
+        "p95Ms": 2.2153,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "rollout": {
+      "lexical": {
+        "n": 15,
+        "success": 15,
+        "answerable": 15,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0971,
+        "p95Ms": 0.1353,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 15,
+        "success": 14,
+        "answerable": 15,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1855,
+        "p95Ms": 0.2416,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "schema": {
+      "lexical": {
+        "n": 12,
+        "success": 12,
+        "answerable": 12,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0331,
+        "p95Ms": 0.0538,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 12,
+        "success": 10,
+        "answerable": 12,
+        "misses": 2,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0749,
+        "p95Ms": 0.3045,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "scope": {
+      "lexical": {
+        "n": 11,
+        "success": 3,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 11,
+        "correctAbstentions": 3,
+        "falsePositives": 8,
+        "p50Ms": 0.0327,
+        "p95Ms": 0.1088,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 11,
+        "success": 10,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 11,
+        "correctAbstentions": 10,
+        "falsePositives": 1,
+        "p50Ms": 0.1422,
+        "p95Ms": 0.1869,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "scope-denied": {
+      "lexical": {
+        "n": 14,
+        "success": 11,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 14,
+        "correctAbstentions": 11,
+        "falsePositives": 3,
+        "p50Ms": 0.0523,
+        "p95Ms": 0.09,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 14,
+        "success": 11,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 14,
+        "correctAbstentions": 11,
+        "falsePositives": 3,
+        "p50Ms": 0.1231,
+        "p95Ms": 0.4207,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "stale": {
+      "lexical": {
+        "n": 5,
+        "success": 0,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 0,
+        "falsePositives": 5,
+        "p50Ms": 0.0633,
+        "p95Ms": 0.0891,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 5,
+        "success": 1,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 5,
+        "correctAbstentions": 1,
+        "falsePositives": 4,
+        "p50Ms": 0.1252,
+        "p95Ms": 0.1688,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "supersession": {
+      "lexical": {
+        "n": 9,
+        "success": 8,
+        "answerable": 9,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0828,
+        "p95Ms": 8.0199,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 9,
+        "success": 8,
+        "answerable": 9,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1649,
+        "p95Ms": 0.2888,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "trace": {
+      "lexical": {
+        "n": 12,
+        "success": 12,
+        "answerable": 12,
+        "misses": 0,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.0184,
+        "p95Ms": 0.1458,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 12,
+        "success": 11,
+        "answerable": 12,
+        "misses": 1,
+        "abstentionsRequired": 0,
+        "correctAbstentions": 0,
+        "falsePositives": 0,
+        "p50Ms": 0.1472,
+        "p95Ms": 0.2075,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "unanswered": {
+      "lexical": {
+        "n": 18,
+        "success": 1,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 18,
+        "correctAbstentions": 1,
+        "falsePositives": 17,
+        "p50Ms": 0.0611,
+        "p95Ms": 0.6386,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 18,
+        "success": 6,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 18,
+        "correctAbstentions": 6,
+        "falsePositives": 12,
+        "p50Ms": 0.1471,
+        "p95Ms": 0.3767,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "unknown": {
+      "lexical": {
+        "n": 12,
+        "success": 3,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 12,
+        "correctAbstentions": 3,
+        "falsePositives": 9,
+        "p50Ms": 0.0747,
+        "p95Ms": 0.1308,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 12,
+        "success": 7,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 12,
+        "correctAbstentions": 7,
+        "falsePositives": 5,
+        "p50Ms": 0.1678,
+        "p95Ms": 0.2531,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "unsupported": {
+      "lexical": {
+        "n": 19,
+        "success": 0,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 19,
+        "correctAbstentions": 0,
+        "falsePositives": 19,
+        "p50Ms": 0.0203,
+        "p95Ms": 0.1326,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 19,
+        "success": 9,
+        "answerable": 0,
+        "misses": 0,
+        "abstentionsRequired": 19,
+        "correctAbstentions": 9,
+        "falsePositives": 10,
+        "p50Ms": 0.1753,
+        "p95Ms": 0.243,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    }
+  },
+  "multiSource": 32,
+  "panels": {
+    "knowledge": {
+      "lexical": {
+        "n": 128,
+        "success": 82,
+        "answerable": 78,
+        "misses": 15,
+        "abstentionsRequired": 50,
+        "correctAbstentions": 19,
+        "falsePositives": 31,
+        "p50Ms": 0.0585,
+        "p95Ms": 0.1696,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 128,
+        "success": 98,
+        "answerable": 78,
+        "misses": 8,
+        "abstentionsRequired": 50,
+        "correctAbstentions": 28,
+        "falsePositives": 22,
+        "p50Ms": 0.1348,
+        "p95Ms": 0.4207,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "second": {
+      "lexical": {
+        "n": 128,
+        "success": 93,
+        "answerable": 80,
+        "misses": 5,
+        "abstentionsRequired": 48,
+        "correctAbstentions": 18,
+        "falsePositives": 30,
+        "p50Ms": 0.0328,
+        "p95Ms": 0.0884,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 128,
+        "success": 105,
+        "answerable": 80,
+        "misses": 7,
+        "abstentionsRequired": 48,
+        "correctAbstentions": 32,
+        "falsePositives": 16,
+        "p50Ms": 0.1445,
+        "p95Ms": 0.2047,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    },
+    "third": {
+      "lexical": {
+        "n": 108,
+        "success": 87,
+        "answerable": 79,
+        "misses": 7,
+        "abstentionsRequired": 29,
+        "correctAbstentions": 15,
+        "falsePositives": 14,
+        "p50Ms": 0.0415,
+        "p95Ms": 0.1262,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      },
+      "bundle": {
+        "n": 108,
+        "success": 91,
+        "answerable": 79,
+        "misses": 9,
+        "abstentionsRequired": 29,
+        "correctAbstentions": 21,
+        "falsePositives": 8,
+        "p50Ms": 0.1732,
+        "p95Ms": 0.2153,
+        "paidCostUSD": 0,
+        "falseActions": 0
+      }
+    }
+  },
+  "blockers": [
+    "below target",
+    "previously exposed data"
+  ],
+  "eligible": false,
+  "elapsedMs": [
+    131,
+    188,
+    129
+  ],
+  "rollback": {
+    "scope": "Restarted local ranking process without the candidate option",
+    "matched": 364,
+    "route": "lexical"
+  },
+  "defaultChanged": false,
+  "limits": "Process timing includes startup. Request latency measures ranking on the eligible set. No provider or action channel. No production default changed."
+}

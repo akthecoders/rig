@@ -1,0 +1,1095 @@
+import {capabilities,classify} from './action-registry.ts';
+import {checkoutBasis} from './delivery/basis.ts';
+import {drive,type WorkModels} from './voice-work.ts';
+import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
+import {goalReport} from './goals/report.ts';
+import {goals} from './goals/index.ts';
+import {delivery} from './delivery/index.ts';
+import {skills} from './skills/index.ts';
+import {mapAuthority,projectContext} from './context/index.ts';
+import {compareServices} from './controlled-research.ts';
+import {research,verifyResearchBasis,type ResearchTurn} from './research.ts';
+import {stagedResearch,isStagedResearch,type StagedResearchTurn} from './context/research-stages.ts';
+import {mapReader} from './map-reader.ts';
+import {validPatternCommand} from '../server/pattern-catalog.ts';
+import {deliver} from './incoming.ts';
+import {incidentFeed} from './incident-feed.ts';
+import {journey} from './journey.ts';
+import {authorizeReplay,guideTemplate} from './guide-templates.ts';
+import {createFolderGrants} from './folder-grant.ts';
+import {sourceWorkspace} from './source-files.ts';
+import {layout,saveLayout,sessionHints} from './home.ts';
+import {randomUUID} from 'node:crypto';
+import {openTeamDevice,type ResolutionDetail} from './teams/device.ts';
+import {teamClient} from './teams/client.ts';
+import type {TeamSettings} from './teams/endpoint.ts';
+import {mkdtempSync,realpathSync,existsSync} from 'node:fs';
+import {join} from 'node:path';
+import type {newRegistry} from './registry.ts';
+import {allowed,changes,localOnly,receipt} from './operations.ts';
+import {digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
+import {createWork,session,transaction,upgrade,work,workList} from './workspace.ts';
+import {documents} from './documents.ts';
+import {preference,rememberPattern} from './preferences.ts';
+import {listFindings} from './findings.ts';
+import {prepareWork} from './engineering.ts';
+import {flow,grant,remember,reportFor,route,sources} from './assistant.ts';
+import {contextualRoute,workspaceLabel,navigationRequest,projectSwitchRequest,switchRequest} from './assistant-context.ts';
+import {updateCatalog,feedback,purgeCatalog,rankCatalog,catalogCoverage} from './lab/catalog.ts';
+import {consulted} from './task-context.ts';
+import {briefing} from './briefing.ts';
+import {investigations} from './investigations.ts';
+import {localSearch} from './local-search.ts';
+
+export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:string,team?:TeamSettings,onIncoming?:()=>void,workModels?:WorkModels){
+  const db=registry.db, owner=upgrade(db), actor=owner.principalId;
+  const plans=investigations(db),folders=createFolderGrants(),reader=mapReader();
+  const handles=new Map<string,Data>();
+  function issue(type:string,ctx:string,value:Data,ttl=60_000){
+    const key=randomUUID();
+    if(type==='turn'){
+      const history=[...handles].filter(([,h])=>h.ctx===ctx&&h.type===type);
+      if(history.length>=10)handles.delete(history[0][0]);
+    }
+    if(handles.size>=4096)handles.delete(handles.keys().next().value!);
+    handles.set(key,{type,ctx,value,expires:performance.now()+ttl});
+    return key;
+  }
+  function resolve(key:string,type:string,ctx:string){
+    const h=handles.get(id(key));
+    if(!h||h.type!==type||h.ctx!==ctx||h.expires<=performance.now()){
+      if(type==='context')fail(401,'Open a new local session.','INVALID_CONTEXT');
+      stale();
+    }
+    return h.value as Data;
+  }
+  function clearDrive(context:Data){
+    clearTimeout(context.work?.timeout);
+    context.work?.questionAbort?.abort();
+    delete context.work;
+  }
+  const sidecar=join(realpathSync(stateDir),'team.sqlite');
+  const pinned=db.prepare("SELECT value FROM sync_meta WHERE key='team.journal.v1'").get();
+  if(pinned&&!existsSync(sidecar))throw Error('Team journal missing. Keep the profile offline for reconciliation.');
+  if(!team&&existsSync(sidecar))throw Error('Use the team fixture configuration for this profile.');
+  const device=team?openTeamDevice({
+    path:sidecar,origin:team.origin,central:team.central,client:teamClient(team),localProfileId:owner.profileId,installationId:owner.deviceId,
+    project(projectId){
+      const r=db.prepare('SELECT revision,archived FROM projects WHERE id=?').get(projectId);
+      if(r)return {revision:String(r.revision),archived:Boolean(r.archived)};
+    },
+    activeContext(c){try{resolve(c,'context','');return true}catch{return false}}
+  }):undefined;
+  if(device){
+    if(pinned&&pinned.value!==device.journalId){
+      device.close();throw Error('Team journal changed. Keep the profile offline for reconciliation.');
+    }
+    if(!pinned)db.prepare("INSERT INTO sync_meta VALUES('team.journal.v1',?)").run(device.journalId);
+  }
+  const linked=(p:string)=>!!device&&!!db.prepare('SELECT 1 FROM sync_links WHERE id=?').get(p);
+  const bound=(p:string)=>!!device&&(device.isBound(p)||linked(p));
+  async function sync(op:string,p:string|undefined,a:Data){
+    if(!device)fail(409,'Team fixture unavailable.');
+    try{
+      if(op==='sync.status')return await device.status();
+      if(op==='sync.start')return {projects:(await device.refresh()).map(row=>({...row}))};
+      if(op==='sync.lifecycle')return {projects:await device.lifecycle(db.prepare('SELECT id FROM sync_links ORDER BY id').all().map(row=>String(row.id)))};
+      if(op==='sync.link'){
+        const [target]=await device.lifecycle([p!],true);
+        if(target?.state!=='active')missing();
+        expected(a.sharedRevision,target.revision!);
+        return target;
+      }
+      if(op==='sync.recover'){
+        if(a.cancel!==undefined&&typeof a.cancel!=='boolean')fail(400,'Expected a cancellation choice.');
+        return await device.recover(id(a.eventId),a.cancel===true);
+      }
+      if(!p)missing();
+      active(p);
+      if(op==='sync.preview'){
+        if(shared(p))stale();
+        return await device.preview({projectId:p,expectedRevision:a.expectedRevision,contextId:a.contextId,shareLabel:a.shareLabel,offline:a.offline});
+      }
+      return await device.confirm(id(a.previewId),a.contextId,p);
+    }catch(e){
+      if(e instanceof Error&&'status' in e)throw e;
+      const name=e instanceof Error&&/^[A-Z_]{3,45}$/.test(e.message)?e.message:'UNAVAILABLE';
+      fail(409,'Team operation unavailable. Check sync status before retrying.',name);
+    }
+  }
+  const active=(p:string,archived=false)=>{
+    if(!db.prepare('SELECT 1 FROM projects WHERE id=? AND archived=?').get(p,Number(archived)))missing();
+  };
+  function project(p:string){
+    const r=registry.get(p);
+    const lab=db.prepare('SELECT * FROM lab_projects WHERE project_id=?').get(p);
+    return {id:p,name:r.name,localRevision:String(r.revision),available:r.available,lab:!!lab,
+      route:lab?.route,enabled:!!lab?.enabled,grantRevision:String(lab?.grant_revision??0),
+      checkoutGeneration:String(db.prepare('SELECT generation FROM root_identity WHERE project_id=?').get(p)?.generation??0),
+      detached:r.root==='detached:'+p,authority:shared(p)?'shared':'local'};
+  }
+  function shared(p:string){return bound(p)||!!db.prepare('SELECT 1 FROM explicit_shares WHERE project_id=? UNION SELECT 1 FROM sync_links WHERE id=?').get(p,p)}
+  function seed(route='mixed'){
+    if(!['mixed','direct','legacy','current'].includes(route))fail(400,'Unknown fixture route.');
+    let p=db.prepare('SELECT id FROM projects JOIN lab_projects ON id=project_id WHERE archived=0 AND route=?').get(route)?.id as string|undefined;
+    if(!p){
+      p=registry.add(mkdtempSync(join(stateDir,'relay-')),'Relay'+(route==='mixed'?'':' · '+route)).id;
+      db.prepare('INSERT INTO lab_projects VALUES(?,?,1,1,?)').run(p,route,'feature');
+      for(const [kind,ref,title] of [['feature','DEV-284','Retry failed webhooks'],['incident','INC-42','Delivery latency spike']]){
+        const item=createWork(db,p,title,kind,ref);
+        work(db,'task.create',p,{workItemId:item.workItemId,objective:title,expectedRevision:'1',target:'fixture'},actor);
+      }
+    }
+    return {projectId:p,items:workList(db,p)};
+  }
+  function cleanup(p:string){
+    if(shared(p))fail(409,'Resolve sharing before local deletion.');
+    const row=db.prepare('SELECT revision FROM projects WHERE id=? AND archived=1').get(p);
+    if(!row)missing();
+    return {projectId:p,revision:String(row.revision),tasks:db.prepare('SELECT count(*) n FROM tasks WHERE project_id=?').get(p)?.n,
+      documents:db.prepare('SELECT count(*) n FROM documents WHERE project_id=?').get(p)?.n};
+  }
+  function remove(p:string){
+    purgeCatalog(db,p);
+    db.prepare('DELETE FROM claim_basis WHERE claim_id IN (SELECT id FROM claims WHERE project_id=?)').run(p);
+    for(const name of ['adaptive_goal_heads','adaptive_skill_events','adaptive_delivery_reversals','adaptive_delivery_events','incoming_inputs','incoming_receipts','engineering_journey_events','guide_templates','private_preferences','source_drafts','source_entries','claim_heads','documents','flow_basis','flow_draft','drafts','checkpoints','sessions','tasks','work_items','lab_evidence',
+      'lab_reports','lab_projects','approvals','claims','project_knowledge','evidence_policy','git_identity','root_identity','sync_outbox','device_events'])
+      db.prepare('DELETE FROM '+name+' WHERE project_id=?').run(p);
+    db.prepare('DELETE FROM projects WHERE id=?').run(p);
+    return {projectId:p,deleted:true};
+  }
+  const status=(key:string)=>db.prepare('SELECT * FROM local_receipts WHERE principal=? AND request_id=?').get(actor,id(key));
+  function recover(p:string|undefined,a:Data,fence:boolean){
+    const prior=status(a.originalRequestId);
+    if(fence&&(!p||!localOnly(a.originalOperation)||a.generation!==owner.generation||a.deviceId!==owner.deviceId))stale();
+    if(prior){
+      if(prior.project_id!==(p??null)||fence&&prior.operation!==a.originalOperation)missing();
+      if(String(prior.hash).startsWith('settings:')){
+        const readback=workModels?.settings?.status();
+        if(!readback?.lastChange?.proof||prior.hash!=='settings:'+digest(readback.lastChange.proof))return {status:'unresolved'};
+        const result={revision:readback.revision};
+        db.prepare('UPDATE local_receipts SET hash=?,result=? WHERE principal=? AND request_id=? AND hash=?')
+          .run(digest(readback.lastChange.proof),JSON.stringify(result),actor,a.originalRequestId,prior.hash);
+        return {status:'committed',operation:prior.operation,receipt:result};
+      }
+      if(String(prior.hash).startsWith('reserved:')){
+        if(!fence)return {status:'unresolved'};
+        db.prepare("UPDATE local_receipts SET hash='cancelled' WHERE principal=? AND request_id=? AND hash=?")
+          .run(actor,a.originalRequestId,prior.hash);
+        return {status:'cancelled',operation:prior.operation,receipt:{}};
+      }
+      return {status:prior.hash==='cancelled'?'cancelled':'committed',operation:prior.operation,receipt:JSON.parse(String(prior.result))};
+    }
+    if(!fence)return {status:'unresolved'};
+    db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(actor,a.originalRequestId,p!,a.originalOperation,'cancelled','{}',Date.now());
+    return {status:'cancelled',operation:a.originalOperation};
+  }
+  function page(rows:Data[],op:string,p:string|undefined,a:Data){
+    const n=a.limit??25;
+    if(!Number.isInteger(n)||n<1||n>100)fail(400,'Invalid limit.');
+    const key=digest([p,op,a.state??'all',rows]);
+    const cursor=a.cursor?resolve(a.cursor,'cursor',a.contextId):{key,offset:0};
+    if(cursor.key!==key)stale();
+    const end=cursor.offset+n;
+    return {items:rows.slice(cursor.offset,end),nextCursor:end<rows.length?issue('cursor',a.contextId,{key,offset:end}):undefined};
+  }
+  function inboundHint(p:string,a:Data,rid:string,result:Data){
+    if(!canUseFiles(p))return result;
+    const row=db.prepare('SELECT session_id FROM incoming_receipts WHERE project_id=? AND work_item_id=? AND task_id=?').get(p,a.workItemId,a.taskId);
+    if(!row)return result;
+    const source=result.sessions.find((s:Data)=>s.sessionId===row.session_id);
+    if(!source)return result;
+    const context=checkSession(p,{...a,sessionId:row.session_id},rid);
+    if(context.kind==='local'){
+      const runtime=goals(db,p,context,()=>[]);
+      const initial=runtime.handle('goal.list',{}).goals.at(-1);
+      if(!initial)return result;
+      const current=runtime.handle('goal.get',{goalId:initial.goalId});
+      const matches=current.results.flatMap((r:Data)=>r.evidence.filter((e:Data)=>e.line>0));
+      source.hasResearch=matches.length>0;
+      result.incoming={sessionId:row.session_id,summary:matches.length+' matching passages in the supplied inputs.',
+        gaps:[current.reason],kind:'local',goalId:initial.goalId};
+      return result;
+    }
+    const view=journey(db,'journey.get',context,{}) as Data;
+    const stage=view.stages.find((s:Data)=>s.stage===(view.kind==='incident'?'diagnosis':'evidence'));
+    if(stage?.analysis&&stage.status!=='stale'){
+      source.hasResearch=true;
+      result.incoming={sessionId:row.session_id,summary:stage.analysis.summary,gaps:stage.analysis.gaps,kind:view.kind};
+    }
+    return result;
+  }
+  function checkSession(p:string,a:Data,requestId:string):Data{
+    const s=session(db,p,a,actor);
+    const item=db.prepare('SELECT kind,reference,target FROM work_items JOIN tasks USING(project_id,work_item_id) WHERE project_id=? AND work_item_id=? AND task_id=?').get(p,a.workItemId,a.taskId)!;
+    return {...owner,...s,...item,projectId:p,workItemId:a.workItemId,taskId:a.taskId,requestId,contextId:a.contextId,...sources(db,p,()=>canUseFiles(p))};
+  }
+  function canUseFiles(p:string){
+    return !shared(p)&&!db.prepare("SELECT 1 FROM lab_projects WHERE project_id=? AND enabled=0").get(p);
+  }
+  function adaptiveProject(p:string){
+    active(p);
+    const info=project(p);
+    if(info.lab||info.detached||info.authority!=='local'||!info.available)missing();
+    return info;
+  }
+  function scanSource(p:string,context:string,sourceId:string,version:unknown,generation:unknown,root?:string){
+    const info=projectContext(db,p,actor,context).handle('context.list',{generation});
+    const source=info.sources.find((s:Data)=>s.id===id(sourceId));
+    if(!source||Number(version)!==source.version||Number(generation)!==info.generation)stale();
+    const prior=db.prepare('SELECT identity FROM adaptive_map_roots WHERE project_id=? AND principal=? AND source_id=?').get(p,mapAuthority(db,p,actor),sourceId);
+    if(root&&prior&&prior.identity!==root)fail(409,'The mapped directory changed. Review a separate source for this location.');
+    return source;
+  }
+  function mapped(projectId:string,contextId:string){
+    const context=projectContext(db,projectId,actor,contextId);
+    return context.evidence().map(row=>({...row,complete:!row.partial,read:()=>{
+      const hit=context.read(row.id);
+      if(!hit||hit.revision!==row.revision)stale();
+      return hit.text as string;
+    }}));
+  }
+  function eligibleResearchProjects(p?:string){
+    const ids=p?[p]:db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY id').all().map(row=>String(row.id));
+    return ids.flatMap(id=>{
+      const r=project(id);
+      return !r.lab&&!r.detached&&r.available&&r.authority==='local'?[{id,name:r.name,generation:r.checkoutGeneration}]:[];
+    });
+  }
+  function adaptive(op:string,p:string,a:Data,rid:string):Data{
+    const {contextId,...args}=a;
+    const map=(projectId:string)=>projectContext(db,projectId,actor,contextId);
+    if(op==='goal.report'){
+      const info=adaptiveProject(p),ctx=checkSession(p,a,rid);
+      const preview=goalReport(db,p,ctx,a,adaptive('goal.get',p,a,rid));
+      const args={...a,purpose:'goal',checkoutGeneration:info.checkoutGeneration};
+      const previewDigest=digest([p,args,ctx.checkpointRevision,preview]);
+      return {...preview,previewDigest,previewId:issue('preview',contextId,{p,a:args,previewDigest})};
+    }
+    if(op.startsWith('research.')){
+      const previous=op==='research.open'?undefined:resolve(a.turnId,'research',contextId);
+      if(isStagedResearch(previous)||previous?.fictional&&op!=='research.stop')fail(409,'Begin a separate private search.');
+      if(op==='research.check'){
+        if(!previous||previous.filter!==p)missing();
+        verifyResearchBasis(db,actor,previous as ResearchTurn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId));
+        return {current:true};
+      }
+      const result=research(db,actor,op,a,p,()=>eligibleResearchProjects(p),
+        key=>mapped(key,contextId),previous as Parameters<typeof research>[7],t=>issue('research',contextId,t,15*60_000));
+      if(previous)handles.delete(a.turnId);
+      return result;
+    }
+    const info=adaptiveProject(p);
+    if(op==='trigger.import'){
+      incidentAuthority(p,contextId);
+      const received=deliver(db,p,actor,a.event,'manual',scope=>checkSession(p,{...scope,contextId},rid));
+      return {received,duplicate:!received};
+    }
+    if(op==='context.scanPreview'){
+      const source=scanSource(p,contextId,a.sourceId,a.version,a.generation);
+      const pinned=db.prepare('SELECT identity FROM adaptive_map_roots WHERE project_id=? AND principal=? AND source_id=?')
+        .get(p,mapAuthority(db,p,actor),source.id);
+      return reader.preview(p,actor,a,info,source,registry.get(p).root,pinned?String(pinned.identity):undefined);
+    }
+    if(op!=='context.import'&&/^(context|graph|impact)\./.test(op)){
+      if(op==='context.refresh'&&db.prepare('SELECT 1 FROM adaptive_map_roots WHERE project_id=? AND principal=? AND source_id=?').get(p,mapAuthority(db,p,actor),id(a.sourceId)))
+        fail(409,'Use a new folder preview to refresh a pinned source.');
+      return map(p).handle(op,args);
+    }
+    const ctx=checkSession(p,a,rid);
+    if(op==='context.import'){
+      const {fileIds,sourceId,version,generation}=a;
+      if(!Array.isArray(fileIds)||!fileIds.length||fileIds.length>100||new Set(fileIds).size!==fileIds.length)fail(400,'Choose distinct source snapshots.');
+      if(db.prepare('SELECT 1 FROM adaptive_map_roots WHERE project_id=? AND principal=? AND source_id=?').get(p,mapAuthority(db,p,actor),id(sourceId)))stale();
+      const ws=sourceWorkspace(db,p,ctx);
+      const files=fileIds.map(k=>{
+        if(db.prepare('SELECT 1 FROM incoming_inputs WHERE project_id=? AND file_id=?').get(p,id(k)))missing();
+        const row=ws.open(k);
+        return {path:row.name,text:row.base};
+      }).sort((a,b)=>a.path.localeCompare(b.path));
+      return map(p).handle('context.refresh',{sourceId,version,generation,revision:'files-'+digest(files).slice(0,24),files,
+        gaps:['Selected saved source snapshots only.']});
+    }
+    if(op.startsWith('goal.'))return goals(db,p,ctx,()=>mapped(p,contextId)).handle(op,a);
+    if(op.startsWith('skill.'))return skills(db,p,ctx).handle(op,a);
+    if(op==='delivery.checkoutPreview'||op==='delivery.checkoutVerify'){
+      if(!canUseFiles(p)||ctx.target!=='checkout')missing();
+      const root=db.prepare('SELECT identity,generation FROM root_identity WHERE project_id=?').get(p);
+      const git=db.prepare('SELECT identity FROM git_identity WHERE project_id=?').get(p);
+      const {gitHandle,p:local}=registry.evidenceTarget(p,'read_git_revision');
+      if(!root||!git||gitHandle===undefined||local.root.startsWith('detached:'))missing();
+      ctx.checkoutBasis=checkoutBasis({projectId:p,contextId,workItemId:a.workItemId,taskId:a.taskId,sessionId:ctx.sessionId,
+        principalId:actor,root:local.root,rootIdentity:String(root.identity),checkoutGeneration:String(root.generation)},
+        {fd:gitHandle,identity:String(git.identity)},folders);
+    }
+    if(op.startsWith('delivery.'))return delivery(db,p,ctx).handle(op,a);
+    return missing();
+  }
+  function incidentAuthority(p:string,contextId:string){
+    resolve(contextId,'context','');active(p);
+    const info=project(p);
+    if(team||info.lab||info.detached||info.authority!=='local'||!info.available)missing();
+    return info.checkoutGeneration;
+  }
+  let watch:{p:string;contextId:string;generation:string}|undefined;
+  const feed=incidentFeed((p,contextId,event,origin,enrollment)=>{
+    const changed=transaction(db,()=>{
+      if(!watch||watch.p!==p||watch.contextId!==contextId||incidentAuthority(p,contextId)!==watch.generation)missing();
+      return deliver(db,p,actor,event,origin,a=>checkSession(p,{...a,contextId},randomUUID()),enrollment);
+    });
+    if(changed)onIncoming?.();
+    return changed;
+  },(p,contextId)=>{
+    try{return !!watch&&watch.p===p&&watch.contextId===contextId&&incidentAuthority(p,contextId)===watch.generation}
+    catch{return false}
+  });
+  function internal(op:string,p:string,a:Data,rid:string):Data{
+    const context=a.contextId;
+    if(Object.hasOwn(adaptiveFields,op))return adaptive(op,p,a,rid);
+    if(op==='lab.seed')return seed(a.route);
+    if(op==='work.create'&&typeof a.reference==='string'&&['DEV-284','INC-42','RFC-12'].includes(a.reference.toUpperCase())
+      &&db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p))fail(409,'This reference belongs to the Relay fixture.');
+    if(op==='sync.link'||op==='sync.unlink'){
+      if(!device)missing();
+      const existing=db.prepare('SELECT 1 FROM projects WHERE id=?').get(p);
+      if(existing){
+        if(!linked(p)&&!device.installed(p))missing();
+        const current=project(p);
+        expected(a.expectedRevision,current.localRevision);
+        expected(a.checkoutGeneration,current.checkoutGeneration);
+      }else{
+        if(op!=='sync.link'||bound(p))missing();
+        expected(a.expectedRevision,0);expected(a.checkoutGeneration,0);
+      }
+      if(op==='sync.unlink')registry.unlinkTeam(p);
+      else registry.linkTeam(p,a.root,a.name);
+      const {id,localRevision,checkoutGeneration,detached}=project(p);
+      return {projectId:id,localRevision,checkoutGeneration,detached};
+    }
+    if(op==='project.add')return project(registry.add(a.root,a.name).id);
+    if(op==='project.get')return project(p);
+    if(op.startsWith('preference.')||op==='assistant.keep'){
+      if(!canUseFiles(p)||db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p))missing();
+      return preference(db,p,actor,op,a,op==='preference.observe'||op==='assistant.keep'?checkSession(p,a,rid):undefined);
+    }
+    if(op==='home.save')return saveLayout(db,p,actor,a);
+    if(op==='project.archive'){
+      if(shared(p)||a.authority!=='local')fail(409,'Local authority required.');
+      expected(a.expectedRevision,registry.get(p).revision);
+      db.prepare("UPDATE local_home SET project_id=NULL,revision=revision+1 WHERE project_id=?").run(p);
+      return registry.archive(p,Number(a.expectedRevision));
+    }
+    if(op==='project.relink'){
+      if(bound(p))fail(409,'Team binding active.');
+      const r=project(p);
+      expected(a.checkoutGeneration,r.checkoutGeneration);expected(a.expectedRevision,r.localRevision);
+      registry.relink(p,Number(a.expectedRevision),a.root);return project(p);
+    }
+    if(op==='project.deletePreview'||op==='project.delete'){
+      const scope=cleanup(p),previewDigest=digest(scope);
+      if(op==='project.deletePreview')return {...scope,previewId:issue('delete',context,{previewDigest}),previewDigest};
+      if(resolve(a.previewId,'delete',context).previewDigest!==previewDigest||a.previewDigest!==previewDigest)stale();
+      return remove(p);
+    }
+    if(op==='lab.access'){
+      const r=project(p);
+      if(!r.lab||typeof a.enabled!=='boolean'||a.enabled===r.enabled)stale();
+      expected(a.expectedRevision,r.grantRevision);
+      db.prepare('UPDATE lab_projects SET enabled=?,grant_revision=grant_revision+1 WHERE project_id=?').run(Number(a.enabled),p);
+      purgeCatalog(db,p);
+      db.prepare('DELETE FROM task_signals WHERE project_id=?').run(p);
+      db.prepare('UPDATE checkpoint_context SET signals=NULL WHERE project_id=?').run(p);
+      db.prepare('DELETE FROM lab_reports WHERE project_id=?').run(p);
+      db.prepare('DELETE FROM lab_evidence WHERE project_id=?').run(p);
+      db.prepare("UPDATE flow_draft SET payload=NULL,state='withdrawn' WHERE project_id=? AND basis<>'[]'").run(p);
+      return project(p);
+    }
+    if(op==='catalog.rank'||op==='catalog.feedback'){
+      const g=grant(db,p);
+      const catalogVersion=digest([p,g.grant_revision,db.prepare('SELECT discovered,snapshot FROM lab_catalog WHERE project_id=? AND grant_revision=?').get(p,g.grant_revision)??null]);
+      if(op==='catalog.rank')return {catalogVersion,coverage:catalogCoverage(db,p,g.grant_revision),items:rankCatalog(db,p,g.grant_revision,a.query===undefined?'':textField(a.query,200,true))};
+      if(a.catalogVersion!==catalogVersion)stale();
+      try{return feedback(db,p,g.grant_revision,a.capability,a.helpful)}
+      catch(e){if(e instanceof Error&&e.message==='NOT_AVAILABLE')missing();throw e}
+    }
+    if(op==='events.read'){
+      const n=a.limit??25,after=a.after??'0';
+      if(!Number.isSafeInteger(n)||n<1||n>100||!Number.isSafeInteger(Number(after)))fail(400,'Invalid event range.');
+      expected(after,Number(after));
+      return {events:db.prepare('SELECT CAST(seq AS TEXT) seq,kind,subject,revision FROM device_events WHERE project_id=? AND seq>? ORDER BY seq LIMIT ?').all(p,Number(after),n)};
+    }
+    if(op==='assistant.clear'){
+      for(const [k,v] of handles)if(v.ctx===context)handles.delete(k);
+      clearDrive(resolve(context,'context',''));
+      plans.clear(context);return {cleared:true};
+    }
+    if(op==='assistant.route'){
+      const text=textField(a.text);
+      if(a.surface!==undefined&&a.surface!=='mac'&&a.surface!=='web')fail(400,'Unknown assistant surface.');
+      const projects=new Map<string,ReturnType<typeof project>>();
+      const info=(id:string)=>{
+        const known=projects.get(id);
+        if(known)return known;
+        const current=project(id);
+        projects.set(id,current);
+        return current;
+      };
+      const privateAccess=(projectId:string)=>{
+        const current=info(projectId);
+        return current.authority==='local'&&current.available&&!current.detached&&(!current.lab||current.enabled);
+      };
+      const navigation=a.surface&&navigationRequest(text,a.surface);
+      const projectSwitch=projectSwitchRequest(text);
+      const namedProjects=()=>{
+        if(!projectSwitch)return [];
+        return db.prepare('SELECT id,name FROM projects WHERE archived=0').all().flatMap(row=>{
+          const {id,name}=row;
+          return typeof id==='string'&&typeof name==='string'&&projectSwitch.matches(name)&&privateAccess(id)?[id]:[];
+        });
+      };
+      const rows=workList(db,p).filter(row=>row.taskId);
+      if(a.previousTurnId!==undefined)id(a.previousTurnId);
+      let focus:{projectId:string; workItemId:string; taskId:string; sessionId:string}|undefined,focusProof:string|null=null;
+      if(a.focus!==undefined){
+        only(a.focus,'projectId workItemId taskId sessionId');
+        focus={projectId:id(a.focus.projectId),workItemId:id(a.focus.workItemId),taskId:id(a.focus.taskId),sessionId:id(a.focus.sessionId)};
+        if(p&&p!==focus.projectId)stale();
+        active(focus.projectId);
+        const selected=session(db,focus.projectId,focus,actor);
+        focusProof=digest([focus,selected,info(focus.projectId)]);
+      }
+      const key=(row:Data)=>[row.projectId,row.workItemId,row.taskId].join('/');
+      const current=new Map(rows.map(row=>[key(row),row]));
+      const proof=(row:Data)=>digest([row,info(row.projectId)]);
+      const previous=()=>{
+        if(a.previousTurnId===undefined)return;
+        const earlier=resolve(a.previousTurnId,'turn',context);
+        if(earlier.scope!==(p??null)||earlier.focus!==focusProof||!Array.isArray(earlier.ordered))stale();
+        return earlier.ordered.map((item:Data)=>{
+          const row=current.get(item.key);
+          if(!row||item.proof!==proof(row))stale();
+          return row;
+        });
+      };
+      // A client can describe its current view by name only. This label has
+      // no authority to authorize navigation, reveal a file, or fetch a URL.
+      const panel=a.panel;
+      if(panel!==undefined&&(!focus||!['overview','checkpoint','documents','files','activity','sources','signals',
+        'investigate','update','behavior','code','checks','offline overview','offline history','offline logs'].includes(panel)))
+        fail(400,'Unknown workspace panel.');
+      const switching=switchRequest(text);
+      if(switching)return switching;
+      if(projectSwitch?.explicit)return projectSwitch.reply(namedProjects());
+      if(projectSwitch&&!navigation){
+        const choices=namedProjects();
+        if(choices.length)return projectSwitch.reply(choices);
+      }
+      if(navigation&&(!focus||!privateAccess(focus.projectId)||a.surface==='web'&&navigation.startsWith('attached.')))return {
+        intent:'context',status:'answered',summary:'Open a local task in Workspace and choose Ask Rig alongside task to request navigation.',
+        contextual:true,choices:[],chat:'never'};
+      const target=navigation;
+      if(target)return {intent:'navigation',status:'proposal',summary:'Review the navigation request in this window.',
+        target,contextual:true,choices:[],chat:'never'};
+      const contextual=contextualRoute(text,{db,actor,rows,focus,panel,project:p?info(p):undefined,previous,privateAccess});
+      const result=contextual??route(db,p,text,rows);
+      const brief=result.intent==='brief'?briefing(db,p,rows,undefined,canUseFiles):undefined;
+      const choices:Data[]=brief?.items??result.choices;
+      const shown=choices.map(choice=>current.get(key(choice))??missing());
+      const turnId=issue('turn',context,{scope:p??null,focus:focusProof,choices:shown.map(digest),
+        ordered:shown.map(row=>({key:key(row),proof:proof(row)}))});
+      const selected=focus&&current.get(key(focus));
+      const workspace=selected&&info(selected.projectId).authority==='local'&&info(selected.projectId).available?
+        workspaceLabel(selected,panel):undefined;
+      return {...result,summary:brief?.summary??result.summary,choices,turnId,...(workspace?{workspace}:{})};
+    }
+    if(op==='assistant.select'){
+      const turn=resolve(a.turnId,'turn',context);
+      const choice=workList(db,p).find(t=>t.taskId===a.taskId&&t.workItemId===a.workItemId);
+      if(!choice||!turn.choices.includes(digest(choice)))missing();
+      handles.delete(a.turnId);return choice;
+    }
+    if(op==='assistant.brief')return briefing(db,p,workList(db,p),undefined,canUseFiles);
+    if(op==='inbox.list'){
+      if(a.state!==undefined&&!['all','attention','unreviewed'].includes(a.state))fail(400,'Invalid inbox state.');
+      const {items}=briefing(db,p,workList(db,p),a.state??'all',canUseFiles);
+      // Navigation only. No lookup, count or evidence of a remote case.
+      return {...page(items,op,p,a),...(device&&!p?{resolutionView:'team.resolutions'}:{})};
+    }
+    if(op==='work.list')return page(workList(db,p),op,p,a);
+    if(op==='knowledge.local'){
+      const current=project(p);
+      if(current.authority!=='local'||!current.available||current.detached)missing();
+      if(current.lab)grant(db,p);
+      return localSearch(db,p,actor,a.query);
+    }
+    if(op==='knowledge.decide'){
+      expected(a.expectedRevision,registry.get(p).revision);
+      return registry.approve(p,Number(a.expectedRevision),a.claim,a.version,a.decision,a.note);
+    }
+    if(op==='evidence.read'){
+      const s=sources(db,p).resolveSource(textField(a.evidenceId,256),a.routeId===undefined?undefined:textField(a.routeId,100));
+      const row=db.prepare('SELECT body,observed FROM lab_evidence WHERE project_id=? AND id=? AND route=? AND grant_revision=?').get(p,s.evidenceId,s.routeId,s.grantRevision)!;
+      return {...s,observed:row.observed,value:JSON.parse(String(row.body)),current:sources(db,p).sourceAllowed(s,true)};
+    }
+    if(op.startsWith('work.')||op==='task.create'||op==='session.open'){
+      if(op==='work.get'&&a.sessionId!==undefined)session(db,p,a,actor);
+      const result=work(db,op,p,a,actor,registry.lastHead);
+      return op==='work.get'?inboundHint(p,a,rid,sessionHints(db,p,a,result,sources(db,p,()=>canUseFiles(p)).sourceAllowed,canUseFiles(p))):result;
+    }
+    const ctx=checkSession(p,a,rid);
+    if(op.startsWith('folder.')){
+      if(!canUseFiles(p)||ctx.target!=='checkout'||db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p))missing();
+      const info=registry.get(p);
+      const root=db.prepare('SELECT identity,generation FROM root_identity WHERE project_id=?').get(p);
+      if(!info.available||!root||info.root.startsWith('detached:'))missing();
+      const scope={projectId:p,contextId:context,workItemId:a.workItemId,taskId:a.taskId,sessionId:ctx.sessionId,principalId:actor,
+        root:info.root,rootIdentity:String(root.identity),checkoutGeneration:String(root.generation)};
+      if(op==='folder.prompt'){
+        return {root:info.root,consentId:issue('folder',context,{scope:digest(scope)},60000)};
+      }
+      if(op==='folder.grant'){
+        if(resolve(a.consentId,'folder',context).scope!==digest(scope))stale();
+        handles.delete(a.consentId);
+        return folders.grant(scope);
+      }
+      const grantId=id(a.grantId);
+      if(op==='folder.revoke')return folders.revoke(scope,{grantId});
+      if(op==='folder.list')return folders.list(scope,{grantId,directoryId:id(a.directoryId)});
+      if(op==='folder.preview')return folders.preview(scope,{grantId,entryId:id(a.entryId)});
+      if(op!=='folder.import')missing();
+      const entry=folders.prepareImport(scope,{grantId,previewId:id(a.previewId),version:textField(a.version,100)});
+      const workspace=sourceWorkspace(db,p,ctx);
+      if(a.fileId!==undefined){
+        const before=workspace.open(id(a.fileId));
+        if(before.name!==entry.name||before.kind!==a.kind)stale();
+        return workspace.handle('file.replace',{...a,text:entry.text});
+      }
+      if(a.expectedRevision!==undefined||a.baseDigest!==undefined)stale();
+      return workspace.handle('file.import',{...entry,kind:a.kind});
+    }
+    if(op.startsWith('file.')){
+      if(!canUseFiles(p))missing();
+      return sourceWorkspace(db,p,ctx).handle(op,a);
+    }
+    if(op==='session.resume'){
+      // A single consistent read of an existing authorized session. Never
+      // open a session, acquire a grant or recall a provider on this path.
+      const checkpoint=inboundHint(p,a,rid,sessionHints(db,p,a,work(db,'work.get',p,a,actor,registry.lastHead),ctx.sourceAllowed,canUseFiles(p)));
+      const flows=flow(db,p,'flow.list',a,ctx);
+      const listing=documents(db,'document.list',a,ctx);
+      return {sessionId:ctx.sessionId,taskRevision:ctx.taskRevision,checkpointRevision:ctx.checkpointRevision,
+        checkpoint,flows,listing,...(canUseFiles(p)?{files:sourceWorkspace(db,p,ctx).list()}: {})};
+    }
+    if(op==='finding.list'){
+      if(!canUseFiles(p))missing();
+      return {findings:listFindings(db,p,ctx,true)};
+    }
+    if(op.startsWith('journey.')){
+      if(!canUseFiles(p))missing();
+      const trusted=op==='journey.submit'&&a.investigationId!==undefined?{card:plans.handle(p,'assistant.card',a)}:undefined;
+      const state=journey(db,op,ctx,a,trusted);
+      if(op==='journey.review'&&a.decision==='accept'&&!db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p)){
+        const pattern=new Map([['diagnosis','incident.compare-signals'],['evidence','design.compare-contract'],['critique','review.check-callers']]).get(a.stage);
+        const selected=(state.stages as Data[]).find(row=>row.stage===a.stage);
+        const kinds=new Set(selected?.files?.map((f:Data)=>f.kind));
+        if(pattern&&(a.stage==='diagnosis'&&kinds.has('metrics')||a.stage==='evidence'&&kinds.has('contract')||
+          a.stage==='critique'&&kinds.has('source')))rememberPattern(db,ctx,pattern);
+      }
+      return state;
+    }
+    if(op.startsWith('guide.template.')){
+      if(!canUseFiles(p))missing();
+      const entry=guideTemplate(db,op,ctx,a);
+      if(op!=='guide.template.list'&&!db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p)){
+        const logs=db.prepare(`SELECT 1 FROM guide_templates t,json_each(t.steps) step
+          WHERE t.project_id=? AND t.task_id=? AND t.principal_id=? AND json_extract(step.value,'$.target')='attached.logs'
+          LIMIT 1`).get(p,ctx.taskId,ctx.principalId);
+        rememberPattern(db,ctx,'guide.query-logs',!logs);
+      }
+      return entry;
+    }
+    if(op==='guide.authorize'){
+      if(process.platform!=='darwin'||!canUseFiles(p))missing();
+      const {mode,target,generation}=a;
+      expected(a.expectedTaskRevision,ctx.taskRevision);
+      if(!['guide','act'].includes(mode)||!Number.isSafeInteger(generation)||generation<1||
+        !['checkpoint','documents','files','signals','investigate','sources','activity','attached.overview','attached.history','attached.logs'].includes(target))missing();
+      if(['signals','investigate'].includes(target)&&ctx.kind!=='incident')missing();
+      if(a.replay!==undefined){
+        if(mode!=='act')missing();
+        authorizeReplay(db,ctx,a.replay,target);
+      }
+      return {windowId:id(a.windowId),grantId:id(a.grantId),mode,target,generation,allowed:true,validForMs:1500,...(a.replay?{replay:a.replay}:{})};
+    }
+    if(op==='assistant.prepare'){
+      if(!canUseFiles(p))missing();
+      const prepared=prepareWork(db,p,ctx,a,()=>{resolve(context,'context','');return canUseFiles(p)});
+      return plans.handle(p,op,a,prepared);
+    }
+    if(op==='assistant.chart'){
+      if(ctx.target!=='fixture'||ctx.kind!=='incident'||ctx.reference!=='INC-42')missing();
+      const {incident}=reportFor(db,p,'incident');
+      if(!incident||![incident.p95Ms,incident.baselineMs].every(Number.isFinite)||!incident.sampleTime)missing();
+      return {synthetic:true,p95Ms:incident.p95Ms,baselineMs:incident.baselineMs,sampleTime:incident.sampleTime};
+    }
+    if(op==='assistant.card'){
+      const preview=plans.handle(p,op,a);
+      const args={...a,purpose:'engineering'};
+      const previewDigest=digest([p,args,ctx.checkpointRevision,preview]);
+      return {...preview,previewDigest,previewId:issue('preview',context,{p,a:args,previewDigest})};
+    }
+    if(op==='assistant.plan'||op.startsWith('investigation.'))return plans.handle(p,op,a);
+    if(op==='assistant.preview'){
+      const preview=flow(db,p,op,a,ctx);
+      const previewDigest=digest([p,a,ctx.checkpointRevision,preview]);
+      return {...preview,previewDigest,previewId:issue('preview',context,{p,a,previewDigest})};
+    }
+    if(a.previewId!==undefined||a.previewDigest!==undefined){
+      const saved=resolve(a.previewId,'preview',context),args=saved.a;
+      if(saved.p!==p||args.sessionId!==a.sessionId||args.workItemId!==a.workItemId||args.taskId!==a.taskId||
+        (['design','engineering','goal'].includes(args.purpose)?op!=='document.create':op!=='flow.saveDraft'||a.kind!=='incident')||
+        db.prepare('SELECT 1 FROM preview_consumption WHERE preview_id=?').get(a.previewId))stale();
+      if(args.purpose==='goal'&&adaptiveProject(p).checkoutGeneration!==args.checkoutGeneration)stale();
+      ctx.preview=args.purpose==='goal'?goalReport(db,p,ctx,args,adaptive('goal.get',p,args,rid)):args.purpose==='engineering'?plans.handle(p,'assistant.card',args):flow(db,p,'assistant.preview',args,ctx);
+      if(a.previewDigest!==saved.previewDigest||digest([p,args,ctx.checkpointRevision,ctx.preview])!==saved.previewDigest)stale();
+      db.prepare('INSERT INTO preview_consumption VALUES(?,?)').run(a.previewId,rid);
+    }
+    if(op.startsWith('flow.'))return flow(db,p,op,a,ctx);
+    return documents(db,op,a,ctx);
+  }
+  const commandRevision=randomUUID();
+  async function dispatch(q:Data,voiceReceipt?:{operation:string;projectId?:string;check:()=>void},requestSignal?:AbortSignal):Promise<Data>{
+    only(q,'version requestId operation projectId input');
+    if(q.version!==2||!isRecord(q.input))fail(400,'Expected a v2 request.');
+    const rid=id(q.requestId),op=textField(q.operation,80),a:Data={...q.input};
+    const p=q.projectId===undefined?undefined:id(q.projectId);
+    const doc=classify(op);
+    if(!doc){
+      if(!Object.hasOwn(allowed,op))fail(400,'Unknown operation.');
+      only(a,'contextId '+allowed[op]);
+    }
+    if(op==='project.list'){
+      if(p)fail(400,'No project filter expected.');
+      only(a,'');
+      return {...owner,contextId:issue('context','',{},8*3600_000),projects:db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY name,id').all().map(r=>project(String(r.id))),
+        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1']:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,
+          ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
+    }
+    resolve(a.contextId,'context','');
+    if(op==='assistant.capabilities'){
+      if(p)active(p);
+      return {version:1,actions:capabilities,scope:'Discovery only. Each operation checks current authority.'};
+    }
+    const typed=op==='assistant.command'||op==='assistant.commandConfirm';
+    if(typed||op==='assistant.endDrive'||op==='assistant.drive'||op==='assistant.voiceConfirm'){
+      if(voiceReceipt)missing();
+      const models:WorkModels|undefined=typed?{deterministic:true,settings:workModels?.settings,
+        available:r=>r===commandRevision,generate:async()=>{throw Error('Inference disabled in private commands.')}}:workModels;
+      if(typed)a.revision=commandRevision;
+      const current=resolve(a.contextId,'context','');
+      if(op==='assistant.endDrive'){
+        if(current.work?.stream===id(a.stream))clearDrive(current);
+        return {ended:true};
+      }
+      if(!models)missing();
+      const confirming=op==='assistant.voiceConfirm'||op==='assistant.commandConfirm';
+      if(confirming!==!!a.permit||confirming&&status(rid))stale();
+      if(!confirming)textField(a.text,1000);
+      if(p)active(p);
+      const projects=db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY name,id').all()
+        .map(r=>project(String(r.id))).filter(x=>x.available&&!x.detached&&x.authority==='local'&&(!x.lab||x.enabled));
+      const allowed=new Set(projects.map(x=>x.id));
+      if(p&&!allowed.has(p)||a.focus&&!p)missing();
+      const rows=workList(db).filter(t=>t.taskId&&allowed.has(t.projectId));
+      const version=()=>digest([p&&project(p),a.focus&&session(db,p!,a.focus,actor)]);
+      let baseline=version();
+      let appliedSetting=false;
+      const signal=op==='assistant.drive'?requestSignal:undefined;
+      const selected:WorkModels={...models,available:(r,approval)=>appliedSetting||models.available(r,approval)};
+      const check=()=>{
+        signal?.throwIfAborted();
+        if(resolve(a.contextId,'context','')!==current||!selected.available(a.revision,a.workChatApproval))stale();
+        if(p)active(p);
+        if(version()!==baseline)stale();
+      };
+      const reviewedId=confirming?current.work?.pending?.proposalId:undefined;
+      let executed:string|undefined;
+      const readEpoch=()=>digest([db.prepare('SELECT total_changes() AS changes').get(),db.prepare('PRAGMA data_version').get(),projects,rows]);
+      const answer=await drive({readEpoch,session:current,input:a,projectId:p??'',models:selected,rows,projects,check,taskVersion:baseline,signal,
+        async execute(operation,fields,write,live){
+          if(write&&!confirming)stale();
+          if(write)executed=operation;
+          if(operation==='voice.routeChange'){
+            if(!models.settings||!confirming||status(rid)||!fields.proof)stale();
+            const hash='settings:'+digest(fields.proof);
+            check();
+            db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(actor,rid,p??null,op,hash,'{}',Date.now());
+            const updated=models.settings.apply(fields);
+            appliedSetting=true;
+            const readback=models.settings.status();
+            if(readback.lastChange?.proof!==fields.proof)stale();
+            db.prepare('UPDATE local_receipts SET hash=?,result=? WHERE principal=? AND request_id=? AND hash=?')
+              .run(digest(fields.proof),JSON.stringify({revision:readback.revision}),actor,rid,hash);
+            return updated;
+          }
+          if(operation==='voice.newTask'||operation==='voice.newProject'){
+            return transaction(db,()=>{
+              check();
+              if(status(rid))stale();
+              let result:Data;
+              if(operation==='voice.newProject'){
+                const name=textField(fields.name,120);
+                if(db.prepare('SELECT 1 FROM projects WHERE archived=0 AND lower(name)=lower(?)').get(name))stale();
+                result=project(registry.add(mkdtempSync(join(stateDir,'workspace-')),name).id);
+              }else{
+                if(!p)missing();
+                const item=createWork(db,p,fields.title,fields.kind);
+                result=work(db,'task.create',p,{...item,expectedRevision:'1',objective:fields.title,target:project(p).lab?'fixture':'checkout'},actor);
+              }
+              db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(actor,rid,p??null,op,digest([operation,fields]),JSON.stringify(receipt(result)),Date.now());
+              db.prepare('INSERT INTO device_events(project_id,kind,subject,revision,created) VALUES(?,?,?,?,?)').run(
+                result.id??p,operation,result.taskId??null,'1',Date.now());
+              return result;
+            });
+          }
+          const result=await dispatch({operation,version:2,requestId:write?rid:randomUUID(),projectId:p,input:{...fields,contextId:a.contextId}},
+            write?{operation:op,projectId:p,check:live}:undefined);
+          if(write&&operation==='work.save')baseline=version();
+          return result;
+        }
+      });
+      const pending=current.work?.pending;
+      const phase=confirming?'committed':answer.permit?'permitted':answer.review?'proposed':
+        answer.selectTask||answer.selectProject||answer.tab||answer.display||answer.workspace||answer.home||answer.focusMode!==undefined?'display_requested':'answered';
+      if(confirming&&(!executed||!reviewedId||status(rid)?.operation!==op))stale();
+      return {...answer,action:{version:1,phase,automaticRetry:false,
+        ...((answer.permit||answer.review)&&pending?{proposalId:pending.proposalId,remainingMs:Math.max(0,Math.floor(pending.expires-performance.now()))}:{}),
+        ...(confirming?{proposalId:reviewedId,operation:executed,receiptId:rid}:{}),
+        ...(answer.selectTask||answer.selectProject||answer.tab||answer.display||answer.focusMode!==undefined?{verifyInClient:true}:{})}};
+    }
+    if(op==='research.stage')missing();
+    if(op==='research.compare'){
+      if(p||team)missing();
+      const check=()=>{resolve(a.contextId,'context','')};
+      const result=await compareServices(a,check);
+      check();
+      return {...result,turnId:issue('research',a.contextId,{fictional:true},60000)};
+    }
+    if(op==='context.get'){
+      if(p)fail(400,'No project filter expected.');
+      return {...owner,contextId:a.contextId};
+    }
+    if((op==='project.add'||op==='lab.seed')&&p)fail(400,'Unexpected project.');
+    if(op.startsWith('feed.')){
+      if(team)missing();
+      if(op==='feed.status'&&!p)return {...feed.status(),projectId:watch?.p};
+      if(op==='feed.stop'&&!p){watch=undefined;return feed.stop()}
+      if(op!=='feed.start'||!p||watch&&feed.status().running)fail(409,'Stop the previous feed first.');
+      const generation=incidentAuthority(p,a.contextId);
+      if(a.checkoutGeneration!==undefined||a.expectedRevision!==undefined){
+        expected(a.checkoutGeneration,generation);expected(a.expectedRevision,project(p).localRevision);
+      }
+      watch={p,contextId:a.contextId,generation};
+      try{return feed.start(p,a.contextId,a.config)}catch{watch=undefined;fail(400,'Check the local feed settings.')}
+    }
+    if(op.startsWith('team.')){
+      if(!device||!p||op==='team.list'||op==='team.pattern'&&typeof a.expectedView!=='string')missing();
+      const {contextId,...fields}=a;
+      if(op==='team.pattern'&&!validPatternCommand(fields))fail(400,'Select a reviewed procedure and audience.');
+      try{
+        return await device.board(p,op.slice(5),fields,rid,contextId);
+      }catch(e){
+        const code=e instanceof Error&&/^[A-Z_]{3,45}$/.test(e.message)?e.message:'UNAVAILABLE';
+        fail(409,'Check the shared board before taking another action.',code);
+      }
+    }
+    if(p&&['project.archive','project.relink','project.delete','sync.link','sync.share'].includes(op)){
+      folders.revokeProject(p);reader.clear(p);
+      if(watch?.p===p){feed.stop();watch=undefined}
+    }
+    const linking=op==='sync.link';
+    if(op.startsWith('sync.')&&!linking&&op!=='sync.unlink'){
+      if(!!p!==['sync.preview','sync.share'].includes(op))missing();
+      const result=await sync(op,p,a);
+      resolve(a.contextId,'context','');
+      return result;
+    }
+    if(op==='request.status'||op==='request.fenceLocal')return transaction(db,()=>recover(p,a,op==='request.fenceLocal'));
+    const archived=op==='project.deletePreview'||op==='project.delete';
+    if(p){if(!linking)active(p,archived)}
+    else if(!op.startsWith('research.')&&!['inbox.list','assistant.route','assistant.clear','assistant.brief','lab.seed','project.add'].includes(op))missing();
+    const {contextId,inspectionToken,...business}=a;
+    const hash=digest([op,p,business]),mutation=!!voiceReceipt||changes.has(op);
+    let reservation:string|undefined;
+    function existing():Data|undefined{
+      const old=status(rid);
+      if(!old)return;
+      if(reservation&&old.hash===reservation)return;
+      if(old.hash!==hash||old.operation!==op||old.project_id!==(p??null))fail(409,'This request ID is already reserved.','REQUEST_CONFLICT');
+      return {...JSON.parse(String(old.result)),recovered:true};
+    }
+    if(p&&Object.hasOwn(adaptiveFields,op))adaptiveProject(p);
+    const prior=existing();
+    if(prior)return prior;
+    let finishGoal:(()=>Data)|undefined;
+    if(op==='goal.start'){
+      const generation=adaptiveProject(p!).checkoutGeneration,ctx=checkSession(p!,a,rid);
+      const check=()=>{
+        resolve(contextId,'context','');
+        voiceReceipt?.check();
+        if(adaptiveProject(p!).checkoutGeneration!==generation||checkSession(p!,a,rid).taskRevision!==ctx.taskRevision)stale();
+        if(existing())stale();
+      };
+      const run=transaction(db,()=>{
+        const admitted=goals(db,p!,ctx,()=>mapped(p!,contextId)).admit(a);
+        reservation='reserved:'+randomUUID();
+        db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(actor,rid,p!,voiceReceipt?.operation??op,reservation,'{}',Date.now());
+        return admitted;
+      });
+      try{await run.read(check)}catch(e){
+        db.prepare("UPDATE local_receipts SET hash='cancelled' WHERE principal=? AND request_id=? AND hash=?").run(actor,rid,reservation!);
+        throw e;
+      }
+      finishGoal=()=>{
+        check();
+        if(db.prepare('DELETE FROM local_receipts WHERE principal=? AND request_id=? AND hash=?').run(actor,rid,reservation!).changes!==1)stale();
+        return run.finish();
+      };
+    }
+    const captured=op==='context.scanApply'?await reader.capture(p!,a,s=>{
+      resolve(contextId,'context','');
+      if(adaptiveProject(p!).checkoutGeneration!==s.scope.checkoutGeneration)stale();
+      scanSource(p!,contextId,s.source.id,s.source.version,s.generation,s.scope.rootIdentity);
+    }):undefined;
+    let report:Data|undefined,g:Data|undefined;
+    const deadline=performance.now()+5000;
+    if(linking)await sync(op,p,a);
+    if(['lab.read','identity.resolve','catalog.discover','knowledge.search'].includes(op)){
+      g=grant(db,p!);
+      const dataset=a.dataset??(op==='identity.resolve'?'work':'relay');
+      if(op==='lab.read'){
+        const ctx=checkSession(p!,a,rid);
+        if(ctx.target!=='fixture'||dataset==='relay'&&((['feature','changed'].includes(a.case)&&ctx.reference!=='DEV-284')||
+          (a.case==='incident'&&ctx.reference!=='INC-42')||!['feature','changed','incident'].includes(a.case)))missing();
+      }
+      const variant=a.case==='feature'&&g.variant==='changed'?'changed':a.case;
+      const operation=op==='identity.resolve'?'people':op==='knowledge.search'?'search':op==='catalog.discover'?'capabilities':'query';
+      const {labQuery}=await import('./lab/index.ts');
+      const checkAccess=()=>{
+        resolve(contextId,'context','');
+        active(p!);
+        const current=grant(db,p!);
+        if(current.grant_revision!==g!.grant_revision||current.variant!==g!.variant)stale();
+      };
+      try{report=await labQuery({dataset,case:variant,route:g.route,operation,query:a.query},{deadline,checkAccess})}
+      catch(e){
+        checkAccess();
+        const code=e instanceof Error?e.message:'';
+        if(['INVALID_ARGUMENT','UNKNOWN_CASE'].includes(code))fail(400,'Invalid fixture request.');
+        if(code==='RESULT_TOO_LARGE')fail(413,'Source exceeded the size limit.',code);
+        if(code==='ACCESS_DENIED')fail(403,'Fictional source unavailable.',code);
+        if(['SOURCE_TIMEOUT','SCHEMA_CHANGED','PARTIAL_RESULT'].includes(code))fail(503,'Fictional source unavailable.',code);
+        fail(503,'Fictional source unavailable.');
+      }
+    }
+    return transaction(db,()=>{
+      resolve(contextId,'context','');
+      if(p&&!linking)active(p,archived);
+      if(linking&&performance.now()>=deadline)stale();
+      const duplicate=existing();
+      if(duplicate)return duplicate;
+      if(report&&g){
+        if(performance.now()>=deadline)fail(503,'Fictional source timed out.','SOURCE_TIMEOUT');
+        const now=grant(db,p!);
+        if(g.grant_revision!==now.grant_revision||g.variant!==now.variant)stale();
+        updateCatalog(db,p!,g.grant_revision,report);
+        if(op==='lab.read'&&report.dataset==='relay')remember(db,p!,g,report);
+        if(op==='lab.read'&&report.dataset==='work')consulted(db,p!,a,g.grant_revision,report);
+      }
+      if(captured){
+        if(adaptiveProject(p!).checkoutGeneration!==captured.checkoutGeneration)stale();
+        const {sourceId,version,generation}=captured.snapshot;
+        scanSource(p!,contextId,sourceId,version,generation,captured.rootIdentity);
+        report=projectContext(db,p!,actor,contextId).refreshLocal(captured.snapshot,captured.checkout);
+        db.prepare('INSERT OR IGNORE INTO adaptive_map_roots VALUES(?,?,?,?)').run(p!,mapAuthority(db,p!,actor),sourceId,captured.rootIdentity);
+      }
+      voiceReceipt?.check();
+      const result=report??finishGoal?.()??internal(op,p!,a,rid);
+      if(Buffer.byteLength(JSON.stringify({version:2,requestId:rid,ok:true,result}))>1048576)
+        fail(413,'Result exceeds the maximum size.','RESULT_TOO_LARGE');
+      if(mutation){
+        db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(actor,rid,p??null,voiceReceipt?.operation??op,hash,JSON.stringify(receipt(result)),Date.now());
+        db.prepare('INSERT INTO device_events(project_id,kind,subject,revision,created) VALUES(?,?,?,?,?)').run(
+          p??result.projectId??result.id??null,op,result.documentId??a.documentId??result.taskId??a.taskId??null,result.revision??null,Date.now());
+      }
+      return result;
+    });
+  }
+  // The disposable Mac view is deliberately absent from the ordinary RPC
+  // allowlist. A view read cannot be replayed as a stored receipt or printed
+  // by the CLI. A project ID is unique to one incarnation of this fixture.
+  type Decision={id:string;detail:ResolutionDetail;generation:string;until:number};
+  const decisions=new Map<string,Decision>();
+  const activeContext=(key:string)=>handles.get(key)?.type==='context'&&handles.get(key)!.expires>performance.now();
+  function forgetList(contextId:string,context:Data){
+    decisions.delete(contextId);
+    delete context.listGeneration;
+    delete context.listUntil;
+    delete context.review;
+  }
+  const viewLifetime=(key:string,start:number,duration:number)=>{
+    resolve(key,'context','');
+    const validForMs=Math.min(duration,Math.floor(handles.get(key)!.expires-start));
+    if(performance.now()-start>=Math.min(5000,validForMs))stale();
+    return validForMs;
+  };
+
+  // Separate confirmation channel. One pending decision per context, bound
+  // to the evidence actually presented. Never repeat a possibly sent write.
+  async function confirmResolution(q:Data) {
+    only(q,'version requestId operation input');
+    if(!device||q.version!==2||q.operation!=='team.resolve'||!isRecord(q.input))missing();
+    const rid=id(q.requestId);
+    only(q.input,'contextId decisionId confirm');
+    const {contextId,decisionId,confirm}=q.input;
+    const started=performance.now(),context=resolve(contextId,'context','');
+    const decision=decisions.get(contextId);
+    if(!decision||decision.id!==decisionId||confirm!==true||decision.until<=performance.now())missing();
+    decisions.delete(contextId);
+    const review=context.review;
+    const active=()=>!!review&&context.review===review&&activeContext(contextId)&&
+      performance.now()<Math.min(decision.until,context.listUntil,started+5000);
+    try{
+      await device.resolveCase(decision.detail,decision.generation,rid,active);
+      if(active())return {resolved:true};
+    }catch{
+      // Keep both remote failures and credential material off the client.
+    }finally{
+      if(context.review===review)forgetList(contextId,context);
+    }
+    fail(409,'Resolution unconfirmed. Recheck the current holds.','OUTCOME_UNKNOWN');
+  }
+
+  async function transient(q:Data) {
+    only(q,'version requestId operation projectId input');
+    if(q.version!==2||!isRecord(q.input))missing();
+    if(q.operation==='research.stage'){
+      if(!device||!team?.central)missing();
+      only(q.input,'contextId turnId action question scope dataset');
+      const projectId=id(q.projectId),contextId=id(q.input.contextId),turnId=id(q.input.turnId);
+      id(q.requestId);
+      const prior=resolve(turnId,'research',contextId);
+      if(prior.fictional)missing();
+      const checkAccess=()=>{
+        resolve(contextId,'context','');
+        if(resolve(turnId,'research',contextId)!==prior)stale();
+      };
+      if(isStagedResearch(prior)&&prior.projectId!==projectId)missing();
+      const {result,next}=await stagedResearch(q.input,projectId,prior as ResearchTurn|StagedResearchTurn,{
+        readBoard:()=>device.board(projectId,'list',{},randomUUID(),contextId,false,checkAccess),
+        checkPrivate:seed=>verifyResearchBasis(db,actor,seed,()=>eligibleResearchProjects(),key=>mapped(key,contextId)),
+        checkAccess
+      }).catch(error=>{
+        if(error?.code==='STALE_REVISION'||error?.code==='NOT_AVAILABLE')handles.delete(turnId);
+        throw error;
+      });
+      checkAccess();
+      const remaining=Math.floor(Math.min(handles.get(contextId)!.expires,handles.get(turnId)!.expires)-performance.now());
+      if(remaining<1)stale();
+      result.validForMs=result.managedView.validForMs=Math.min(result.validForMs,remaining);
+      if(q.input.action==='check')return {...result,turnId};
+      handles.delete(turnId);
+      return next?{...result,turnId:issue('research',contextId,next,5*60_000)}:result;
+    }
+    if(q.operation==='team.directory'){
+      if(!device||q.projectId!==undefined)missing();
+      id(q.requestId);
+      only(q.input,'contextId');
+      const {contextId}=q.input,started=performance.now();
+      resolve(contextId,'context','');
+      const page=await device.directory(contextId).catch(()=>missing());
+      const validForMs=viewLifetime(contextId,started,page.validForMs);
+      const {projects,revision,incarnation,policyVersion,visibilityVersion}=page;
+      return {projects,revision,validForMs,managedView:{contextId,scopeId:'directory',validForMs,incarnation,policyVersion,visibilityVersion}};
+    }
+    if(q.operation==='team.list'){
+      if(!device)missing();
+      only(q.input,'contextId');
+      const {contextId}=q.input,projectId=id(q.projectId),rid=id(q.requestId),started=performance.now();
+      resolve(contextId,'context','');
+      const board=await device.board(projectId,'list',{},rid,contextId).catch(()=>missing());
+      if(typeof board.validForMs!=='number'||!Number.isSafeInteger(board.validForMs)||board.validForMs<=0||board.validForMs>5000)missing();
+      const validForMs=viewLifetime(contextId,started,board.validForMs);
+      const {incarnation,policyVersion,visibilityVersion,...content}=board;
+      return {...content,validForMs,managedView:{contextId,scopeId:projectId,validForMs,incarnation,policyVersion,visibilityVersion}};
+    }
+    if(q.operation==='team.resolutionDetail'){
+      if(!device||q.projectId!==undefined)missing();
+      id(q.requestId);
+      only(q.input,'contextId projectId actionId revision generation');
+      const {contextId,projectId,actionId,revision,generation}=q.input,started=performance.now();
+      const context=resolve(contextId,'context','');
+      if(context.listGeneration!==generation||!(started<context.listUntil))missing();
+      const review=randomUUID();
+      context.review=review;
+      decisions.delete(contextId);
+      const {detail,managedView}=await device.resolutionDetail(projectId,actionId,revision,generation).catch(()=>missing());
+      if(context.review!==review)missing();
+      const validForMs=viewLifetime(contextId,started,Math.min(managedView.validForMs,Math.floor(context.listUntil-started)));
+      const decisionId=detail.proof?randomUUID():undefined;
+      if(decisionId){
+        decisions.set(contextId,{id:decisionId,detail,generation,until:started+validForMs});
+        setTimeout(()=>{
+          if(decisions.get(contextId)?.id===decisionId)decisions.delete(contextId);
+        },Math.ceil(started+validForMs-performance.now())).unref();
+      }
+      return {synthetic:true,detail,decisionId,managedView:{...managedView,contextId,validForMs}};
+    }
+    if(q.operation==='team.resolutions'){
+      if(!device||q.projectId!==undefined)missing();
+      id(q.requestId);
+      const {contextId,cursor,check}=q.input,started=performance.now();
+      only(q.input,'contextId cursor check');
+      const context=resolve(contextId,'context','');
+      if(!check){decisions.delete(contextId);delete context.review;}
+      try{
+        const page=await device.resolutions(cursor,check).catch(()=>missing());
+        const validForMs=viewLifetime(contextId,started,page.managedView.validForMs);
+        if(!check&&!cursor){
+          context.listGeneration=page.managedView.generation;
+          context.listUntil=started+validForMs;
+        }else if(context.listGeneration===page.managedView.generation&&context.listUntil>performance.now()){
+          context.listUntil=Math.min(context.listUntil,started+validForMs);
+        }else forgetList(contextId,context);
+        return {synthetic:true,...page,managedView:{...page.managedView,contextId,validForMs}};
+      }catch(error){
+        forgetList(contextId,context);
+        throw error;
+      }
+    }
+    if(q.operation!=='lab.transientMetric')missing();
+    const rid=id(q.requestId),p=id(q.projectId),a=q.input;
+    only(a,'contextId workItemId taskId sessionId expectedRevision');
+    const started=performance.now(),validForMs=1200;
+    const check=()=>{
+      resolve(a.contextId,'context','');
+      active(p);
+      const ctx=checkSession(p,a,rid);
+      if(ctx.target!=='fixture'||ctx.kind!=='incident'||ctx.reference!=='INC-42')missing();
+      const g=grant(db,p);
+      expected(a.expectedRevision,g.grant_revision);
+      if(performance.now()-started>=validForMs)stale();
+      return g;
+    };
+    const current=check();
+    const {transientMetric}=await import('./lab/transient.ts');
+    let metricMs:number;
+    try{metricMs=await transientMetric(current.route,check)}
+    catch{check();fail(503,'Fictional measurement unavailable.')}
+    check();
+    return {synthetic:true,metricMs,managedView:{scopeId:p,contextId:a.contextId,generation:a.expectedRevision,
+      incarnation:p,policyVersion:'1',visibilityVersion:a.expectedRevision,
+      validForMs:viewLifetime(a.contextId,started,validForMs)}};
+  }
+  return Object.assign(dispatch,{bound,transient,confirmResolution,close(){feed.stop();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
+}

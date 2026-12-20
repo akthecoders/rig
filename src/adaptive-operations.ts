@@ -1,0 +1,43 @@
+// RPC v2. One allowlist for the daemon, loopback web transport and Studio.
+const scope='workItemId taskId sessionId ';
+const edit=scope+'expectedTaskRevision ';
+const goal=scope+'goalId expectedRevision';
+const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
+export const adaptiveFields:Record<string,string>={
+  'goal.list':scope,'goal.get':scope+'goalId','goal.open':edit+'outcome criteria budget',
+  'goal.report':goal,'goal.revise':goal+' outcome criteria','goal.preview':goal+' proposal','goal.start':goal+' previewId',
+  'goal.decide':goal+' criterionId verdict reason reviewToken','goal.pause':goal,'goal.resume':goal,'goal.stop':goal,
+  'trigger.import':'event','context.list':'generation','context.preview':'kind name reference scope generation','context.apply':'previewId generation',
+  'context.refresh':'sourceId version generation revision files entities relations gaps expiresAt remote deployment',
+  'context.remove':'sourceId version generation',
+  'context.scanPreview':'sourceId version generation root','context.scanApply':'previewId files',
+  'context.import':scope+'sourceId version generation fileIds',
+  'graph.neighbors':'nodeId generation direction kind environment limit cursor','graph.detail':'nodeId edgeId generation',
+  'impact.preview':impact,'impact.start':impact,'impact.get':'runId generation cursor','impact.cancel':'runId generation',
+  'research.compare':'question dataset','research.open':'question mode','research.ask':'turnId question mode','research.widen':'turnId','research.check':'turnId','research.stop':'turnId',
+  'skill.list':scope,'skill.get':scope+'skillId','skill.teach':edit+'lesson',
+  'skill.correct':edit+'skillId expectedRevision lesson reason','skill.review':edit+'skillId expectedRevision reviewDigest cases',
+  'skill.use':edit+'skillId revision input','skill.withdraw':edit+'skillId expectedRevision',
+  'delivery.list':scope,'delivery.get':scope+'deliveryId',
+  'delivery.prepare':edit+'fileIds repository base head plan critique pr',
+  'delivery.update':edit+'deliveryId expectedRevision plan critique pr ciFileId policyFileId releaseFileId metricFileIds',
+  'delivery.manifest':edit+'deliveryId expectedRevision policy',
+  'delivery.simulate':edit+'deliveryId expectedRevision policy manifestDigest receipts repairAttempts',
+  'delivery.review':edit+'deliveryId expectedRevision reviewDigest',
+  'delivery.checkoutPreview':edit+'deliveryId expectedRevision grantId files',
+  'delivery.checkoutVerify':edit+'deliveryId expectedRevision grantId files previewDigest',
+  'delivery.reversalPreview':edit+'deliveryId expectedRevision',
+  'delivery.reversalReview':edit+'deliveryId expectedRevision previewDigest',
+  'delivery.reversalApply':edit+'deliveryId expectedRevision reviewId',
+  'delivery.reversalStatus':scope+'deliveryId reviewId',
+  'delivery.runnerPacket':edit+'deliveryId expectedRevision policy',
+  'delivery.runnerReconcile':edit+'deliveryId expectedRevision policy packetDigest attempt observations',
+  'delivery.correlate':edit+'deliveryId expectedRevision branchPolicyFileId pipelineFileId releaseFileId metricFileIds forgeFileId forgeLedgerFileId'
+};
+export const adaptiveChanges=new Set([
+  'goal.open','goal.preview','goal.revise','goal.start','goal.pause','goal.resume','goal.stop','goal.decide',
+  'trigger.import','context.apply','context.remove','context.refresh','context.import','context.scanApply',
+  'skill.teach','skill.correct','skill.review','skill.withdraw',
+  'delivery.prepare','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
+]);
+export const adaptiveCapabilities=['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'];

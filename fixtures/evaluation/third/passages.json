@@ -1,0 +1,812 @@
+[
+  {
+    "id": "e10",
+    "team": "Serevin Embossing",
+    "at": 32,
+    "allowed": true,
+    "text": "The day 32 approved revision sets Trembar lavender foil in rack B to 63 degrees. It supersedes the day 12 setting for that stock and rack. The black stock sheet was unchanged.",
+    "tool": "change.read",
+    "tier": "team"
+  },
+  {
+    "id": "f10",
+    "team": "Belford Tidelight",
+    "at": 28,
+    "allowed": true,
+    "text": "The Lintmere test mooring received Ternlight release rind during the overnight cut. The field group put the Volebar demonstration on build dune and left every other group alone.",
+    "tool": "rollout.read",
+    "tier": "connected"
+  },
+  {
+    "id": "g10",
+    "team": "Iverwick Glaze Works",
+    "at": 29,
+    "allowed": true,
+    "text": "Two people signed the VANE-66 count sheet. The review established that they signed for the same sample group. Only one group was added to inventory.",
+    "tool": "incident.read",
+    "tier": "team"
+  },
+  {
+    "id": "h10",
+    "team": "Veltroot Acoustic Works",
+    "at": 38,
+    "allowed": true,
+    "text": "The North practice alcove was moved to Mullenn capture build moth on day 38. The fully paneled rehearsal alcove was deliberately left on build wren.",
+    "tool": "rollout.read",
+    "tier": "connected"
+  },
+  {
+    "id": "j10",
+    "team": "Grannoch Display Lab",
+    "at": 35,
+    "allowed": true,
+    "text": "Ilexbell wall panel lambda received render build berth at the last preview. The lamp-loft study display was running build verge and was excluded from the cutover.",
+    "tool": "rollout.read",
+    "tier": "connected"
+  },
+  {
+    "id": "k10",
+    "team": "Marnwick Drygoods",
+    "at": 31,
+    "allowed": true,
+    "text": "MARN-681 asks to show packaging material separately from the wrapping color on the floor slip. It says nothing about who reviewed the change or whether it shipped.",
+    "tool": "issue.read",
+    "tier": "private"
+  },
+  {
+    "id": "k04",
+    "team": "Marnwick Drygoods",
+    "at": 18,
+    "allowed": true,
+    "text": "For slate cart bench BURL-209, the clerk reused an intake sticker from an empty sleeve. The example failed the closing check at the bin even though the desk accepted it.",
+    "tool": "check.read",
+    "tier": "private"
+  },
+  {
+    "id": "e04",
+    "team": "Serevin Embossing",
+    "at": 17,
+    "allowed": true,
+    "text": "Bench replay FOLD-196 used a crimped tail on a paper sash. Trembar skipped one indexing step. The plate latch remained closed throughout the replay.",
+    "tool": "check.read",
+    "tier": "private"
+  },
+  {
+    "id": "f04",
+    "team": "Belford Tidelight",
+    "at": 18,
+    "allowed": true,
+    "text": "With water sprayed over the Lintmere receiver in replay TIL-507, Belford emitted a gray pending band. The source log contained code QL2 and no validation receipt.",
+    "tool": "check.read",
+    "tier": "private"
+  },
+  {
+    "id": "g04",
+    "team": "Iverwick Glaze Works",
+    "at": 19,
+    "allowed": true,
+    "text": "Trial VITR-302 interrupted airflow with the extraction lever halfway up. The spiral tile turned chalk white around the rim. The center kept its original blue shade.",
+    "tool": "check.read",
+    "tier": "private"
+  },
+  {
+    "id": "h04",
+    "team": "Veltroot Acoustic Works",
+    "at": 18,
+    "allowed": true,
+    "text": "Mullenn report RUM-190 gives the median panel response as 18 dB at 2 kHz and 24 dB at 1 kHz for the short fleece screen. The speaker-only reference is filed elsewhere.",
+    "tool": "metric.read",
+    "tier": "connected"
+  },
+  {
+    "id": "j04",
+    "team": "Grannoch Display Lab",
+    "at": 14,
+    "allowed": true,
+    "text": "The Ilexbell TESS-44 artifact shows curtain_lifted at 09:30, cycle_started at 09:36, and guest_seen at 09:37. A second cycle_started receipt appeared with the same series ID.",
+    "tool": "trace.read",
+    "tier": "connected"
+  },
+  {
+    "id": "j13",
+    "team": "Grannoch Display Lab",
+    "at": 24,
+    "allowed": true,
+    "text": "Nivin Pell prepared the large-print aisle tray labels. The electrical schedules are owned by a different planning group.",
+    "tool": "member.read",
+    "tier": "team"
+  },
+  {
+    "id": "k13",
+    "team": "Marnwick Drygoods",
+    "at": 24,
+    "allowed": true,
+    "text": "Check HAND-104 was a spot count of samples on the practice rack. It confirmed a chalk triangle at slot 4, with no stock-tray records attached.",
+    "tool": "check.read",
+    "tier": "team"
+  },
+  {
+    "id": "e13",
+    "team": "Serevin Embossing",
+    "at": 23,
+    "allowed": true,
+    "text": "The Trembar label scanner's EMB-481 trace contains a replaced job jacket and a single sequence 80. This is the tray of scrap labels, separate from press trace EMB-480.",
+    "tool": "trace.read",
+    "tier": "connected"
+  },
+  {
+    "id": "f13",
+    "team": "Belford Tidelight",
+    "at": 22,
+    "allowed": true,
+    "text": "In morning dry-run WHIR-108 the watch acknowledged an out-of-line beacon only after a boat arrived. Position confirmation failed and the exercise timer never closed.",
+    "tool": "check.read",
+    "tier": "private"
+  },
+  {
+    "id": "g13",
+    "team": "Iverwick Glaze Works",
+    "at": 28,
+    "allowed": true,
+    "text": "An intake reader recorded passing the sample drawer fit check, but this reading covers the metal mock shelf only and says nothing about the glass guard.",
+    "tool": "check.read",
+    "tier": "connected"
+  },
+  {
+    "id": "h13",
+    "team": "Veltroot Acoustic Works",
+    "at": 25,
+    "allowed": true,
+    "text": "The long velvet baffle had a median of 11 dB at 2 kHz in report RUM-191. That instrument used an adjacent room reserved for long baffles.",
+    "tool": "metric.read",
+    "tier": "connected"
+  },
+  {
+    "id": "h01",
+    "team": "Veltroot Acoustic Works",
+    "at": 5,
+    "allowed": true,
+    "text": "On the Mullenn panel plot, hollow_notch marks a frequency the room could not play cleanly. A closed notch means a weak response after a valid test tone. Hollow notches are omitted from the grade.",
+    "tool": "schema.read",
+    "tier": "organization"
+  },
+  {
+    "id": "j01",
+    "team": "Grannoch Display Lab",
+    "at": 6,
+    "allowed": true,
+    "text": "For Ilexbell trade displays, curtain_lifted means staff uncovered the exhibit. The display's first public loop is recorded by cycle_started. A public opening can have a curtain lift long before the first loop.",
+    "tool": "schema.read",
+    "tier": "organization"
+  },
+  {
+    "id": "k01",
+    "team": "Marnwick Drygoods",
+    "at": 5,
+    "allowed": true,
+    "text": "In Spindlegrain, received_sleeve means the wrapping arrived at the intake desk. Dry_bin_closed is recorded after the stock clerk put the material away. A sleeve may be received with no stock in a bin.",
+    "tool": "schema.read",
+    "tier": "organization"
+  },
+  {
+    "id": "e01",
+    "team": "Serevin Embossing",
+    "at": 5,
+    "allowed": true,
+    "text": "On a Trembar label job, plate_seated records that the plate latch closed. Stamp_indexed is written only after the platen steps to the next character. A job can be seated with no stamp indexed.",
+    "tool": "schema.read",
+    "tier": "organization"
+  },
+  {
+    "id": "f01",
+    "team": "Belford Tidelight",
+    "at": 8,
+    "allowed": true,
+    "text": "The Belford chart in Lintmere publishes a gap when a receiver reports no beacon code. A thin gray band means the receiver did hear a code but the reading is pending validation.",
+    "tool": "schema.read",
+    "tier": "organization"
+  },
+  {
+    "id": "g01",
+    "team": "Iverwick Glaze Works",
+    "at": 4,
+    "allowed": true,
+    "text": "For Cindervat firing records, settled_tick means both sample arms finished their turn. Shelf_ready records a later manual inspection and cannot be inferred from a settled_tick alone.",
+    "tool": "schema.read",
+    "tier": "organization"
+  },
+  {
+    "id": "g06",
+    "team": "Iverwick Glaze Works",
+    "at": 24,
+    "allowed": true,
+    "text": "The glaze hold interval begins at settled_tick and ends at shelf_ready on the same firing. A tea break is a separate annotation and does not stop or pause the hold.",
+    "tool": "metric.read",
+    "tier": "organization"
+  },
+  {
+    "id": "h06",
+    "team": "Veltroot Acoustic Works",
+    "at": 23,
+    "allowed": true,
+    "text": "The FUG-304 note confirms two identical warning lines came from a replay of one console packet. The operator did not run a separate test after the replay.",
+    "tool": "incident.read",
+    "tier": "team"
+  },
+  {
+    "id": "j06",
+    "team": "Grannoch Display Lab",
+    "at": 16,
+    "allowed": true,
+    "text": "Grannoch's uncover delay is measured from curtain_lifted until the first cycle_started in each display series. The time of first visitor sighting and duplicate cycle receipts are excluded.",
+    "tool": "metric.read",
+    "tier": "organization"
+  },
+  {
+    "id": "k06",
+    "team": "Marnwick Drygoods",
+    "at": 21,
+    "allowed": true,
+    "text": "The WHET-90 investigation linked references two and three to the same physical sleeve. The team verified one production sleeve for reference one, no additional production sleeve for three, and one separate example used for demonstration.",
+    "tool": "incident.read",
+    "tier": "team"
+  },
+  {
+    "id": "e06",
+    "team": "Serevin Embossing",
+    "at": 22,
+    "allowed": true,
+    "text": "The EMB-480 review confirmed that the second acknowledgement was a broker replay of sequence 77. The shift did not inspect the foil roll, so physical double stamping is still undetermined.",
+    "tool": "incident.read",
+    "tier": "team"
+  },
+  {
+    "id": "f06",
+    "team": "Belford Tidelight",
+    "at": 25,
+    "allowed": true,
+    "text": "On the Lintmere drill tagged SWEL-62, the boat arrived at 13:14, the watch acknowledged the beacon at 13:10 and the signed position came at 13:29. The three times share the same clock.",
+    "tool": "trace.read",
+    "tier": "connected"
+  },
+  {
+    "id": "f15",
+    "team": "Belford Tidelight",
+    "at": 29,
+    "allowed": true,
+    "text": "The shore reference log uses local clock labels, whereas the publication team converts shift close times to the chart clock.",
+    "tool": "guide.read",
+    "tier": "organization"
+  },
+  {
+    "id": "g15",
+    "team": "Iverwick Glaze Works",
+    "at": 35,
+    "allowed": true,
+    "text": "The VANE-67 balance check used one smooth tile and put the lens cover back in the box. No inventory count was attempted.",
+    "tool": "check.read",
+    "tier": "private"
+  },
+  {
+    "id": "h15",
+    "team": "Veltroot Acoustic Works",
+    "at": 30,
+    "allowed": true,
+    "text": "The Veltroot gallery contract records result sign-off separately from panel layout; none of the charts indicate whether the installation review was approved.",
+    "tool": "decision.read",
+    "tier": "organization"
+  },
+  {
+    "id": "j15",
+    "team": "Grannoch Display Lab",
+    "at": 29,
+    "allowed": true,
+    "text": "There are two presentation-loop formats at Grannoch. The maintenance loop is for classroom demonstrations. The public exhibit loop requires the visitor captions to be loaded.",
+    "tool": "guide.read",
+    "tier": "team"
+  },
+  {
+    "id": "k15",
+    "team": "Marnwick Drygoods",
+    "at": 35,
+    "allowed": true,
+    "text": "The floor slip rejection chart for Marnwick counts missing product classes by week. It records neither purchase price nor shipping weight.",
+    "tool": "metric.read",
+    "tier": "connected"
+  },
+  {
+    "id": "e15",
+    "team": "Serevin Embossing",
+    "at": 30,
+    "allowed": true,
+    "text": "Inventories for blank foil list reels separately from cut strips. The press-release cupboard uses another ledger.",
+    "tool": "guide.read",
+    "tier": "organization"
+  },
+  {
+    "id": "e08",
+    "team": "Serevin Embossing",
+    "at": 26,
+    "allowed": true,
+    "text": "Mottle ticket FEN-624 requests a dry-stripe picture in the handoff form. It proposes two possible crop sizes and does not choose one.",
+    "tool": "issue.read",
+    "tier": "private"
+  },
+  {
+    "id": "f08",
+    "team": "Belford Tidelight",
+    "at": 34,
+    "allowed": true,
+    "text": "The inland-bend sweep now covers five moorings per outing. Day 34 replaces the previous off-season count and leaves outer berth instructions alone.",
+    "tool": "change.read",
+    "tier": "team"
+  },
+  {
+    "id": "g08",
+    "team": "Iverwick Glaze Works",
+    "at": 33,
+    "allowed": true,
+    "text": "As of day 33, cloudy-rim uncracked pieces from Iverwick's short series wait for reinspection on cart plum. This replaces the wash bay 2 instruction for that series.",
+    "tool": "change.read",
+    "tier": "team"
+  },
+  {
+    "id": "h08",
+    "team": "Veltroot Acoustic Works",
+    "at": 11,
+    "allowed": true,
+    "text": "The launch sheet for the charcoal Veltroot traveling frame puts white spacers at each corner. It calls for twelve total on the traveling frame.",
+    "tool": "guide.read",
+    "tier": "team"
+  },
+  {
+    "id": "j08",
+    "team": "Grannoch Display Lab",
+    "at": 28,
+    "allowed": true,
+    "text": "On day 28 the lily cover moved to the straight-pull service-film recipe. The diagonal-pull note for that cover was superseded, while the plain round cover remained untouched.",
+    "tool": "change.read",
+    "tier": "team"
+  },
+  {
+    "id": "k08",
+    "team": "Marnwick Drygoods",
+    "at": 10,
+    "allowed": true,
+    "text": "The original Marnwick pale liner packing card put brass thread lots in slots 2 through 5. The western packing door's practice rack was never part of this card.",
+    "tool": "decision.read",
+    "tier": "team"
+  },
+  {
+    "id": "k12",
+    "team": "Marnwick Drygoods",
+    "at": 25,
+    "allowed": false,
+    "text": "Closed inventory audit assignment: Pico Freen will view the spring sampler dispute. This assignment is not in the production roll.",
+    "tool": "member.read",
+    "tier": "team"
+  },
+  {
+    "id": "e12",
+    "team": "Serevin Embossing",
+    "at": 18,
+    "allowed": false,
+    "text": "Marrow reception coffee service is assigned to Zel Tirren. This is an invitation-only calendar row, omitted from production handoffs.",
+    "tool": "member.read",
+    "tier": "team"
+  },
+  {
+    "id": "f12",
+    "team": "Belford Tidelight",
+    "at": 42,
+    "allowed": true,
+    "text": "The outer berth received the foam collar at the end of work on day 42. The inland bend kept its existing arched collar.",
+    "tool": "rollout.read",
+    "tier": "connected"
+  },
+  {
+    "id": "g12",
+    "team": "Iverwick Glaze Works",
+    "at": 21,
+    "allowed": false,
+    "text": "Mera Doss is the member listed as witness to the closed blue-screen appeal. That appointment is omitted from the staff notice.",
+    "tool": "member.read",
+    "tier": "private"
+  },
+  {
+    "id": "h12",
+    "team": "Veltroot Acoustic Works",
+    "at": 16,
+    "allowed": false,
+    "text": "Closed reception planning entry: Odo Kreel is hosting the reed-weavers' welcome. This notice is visible only to hosts.",
+    "tool": "member.read",
+    "tier": "team"
+  },
+  {
+    "id": "j12",
+    "team": "Grannoch Display Lab",
+    "at": 24,
+    "allowed": true,
+    "text": "The paper-table TESS-45 replay used one restored loom icon. The icon initially looked gray and returned to yellow on refresh. This was an art board replay, separate from the trade display run.",
+    "tool": "check.read",
+    "tier": "private"
+  },
+  {
+    "id": "j03",
+    "team": "Grannoch Display Lab",
+    "at": 11,
+    "allowed": true,
+    "text": "The Grannoch visitor exhibit series moved paper printouts with raised type to the aisle trays. The blue wall slots remain for smooth paper and for screen-cleaning cards.",
+    "tool": "decision.read",
+    "tier": "organization"
+  },
+  {
+    "id": "k03",
+    "team": "Marnwick Drygoods",
+    "at": 12,
+    "allowed": true,
+    "text": "Sifted seed beads can travel in shallow trays if the tray has a blue liner and an intact loop. Rough beads use deep trays, including on the annotated sample routes.",
+    "tool": "decision.read",
+    "tier": "organization"
+  },
+  {
+    "id": "e03",
+    "team": "Serevin Embossing",
+    "at": 11,
+    "allowed": true,
+    "text": "Serving cards may use the narrow emboss face only if the reverse is blank. Two-sided rack markers keep the ordinary wide face regardless of stock thickness.",
+    "tool": "decision.read",
+    "tier": "organization"
+  },
+  {
+    "id": "f03",
+    "team": "Belford Tidelight",
+    "at": 13,
+    "allowed": true,
+    "text": "Include evenings in the seasonal chart only for moorings with a working shore reference or a signed visual log. A partial buoy transmission on its own does not qualify.",
+    "tool": "decision.read",
+    "tier": "organization"
+  },
+  {
+    "id": "g03",
+    "team": "Iverwick Glaze Works",
+    "at": 14,
+    "allowed": true,
+    "text": "The green glaze goes to shelf D for the short firing series. The earlier long firing series uses shelf F, even when the pieces are cut from the same slab.",
+    "tool": "decision.read",
+    "tier": "team"
+  },
+  {
+    "id": "h03",
+    "team": "Veltroot Acoustic Works",
+    "at": 15,
+    "allowed": true,
+    "text": "ECHO-715 compared a short fleece screen rotated halfway through a test against an unmoved panel. The rotated one produced the wider grade spread, even after its edge clips were tightened.",
+    "tool": "check.read",
+    "tier": "private"
+  },
+  {
+    "id": "h09",
+    "team": "Veltroot Acoustic Works",
+    "at": 29,
+    "allowed": true,
+    "text": "Charcoal traveling frames assembled on day 29 or later use amber spacers at the top rail and no corner spacers. The model that stays in the gallery continues using the existing spacers.",
+    "tool": "change.read",
+    "tier": "team"
+  },
+  {
+    "id": "j09",
+    "team": "Grannoch Display Lab",
+    "at": 22,
+    "allowed": true,
+    "text": "GRAN-542 requests that the dimmer return to its previous setting when the demonstration is restarted. The visible backlog contains no release date or assigned developer.",
+    "tool": "issue.read",
+    "tier": "team"
+  },
+  {
+    "id": "k09",
+    "team": "Marnwick Drygoods",
+    "at": 33,
+    "allowed": true,
+    "text": "On day 33 the Marnwick pale liner card moved brass thread lots to slots 8 through 11, replacing the original packing card. The practice rack does not follow these instructions.",
+    "tool": "change.read",
+    "tier": "team"
+  },
+  {
+    "id": "e09",
+    "team": "Serevin Embossing",
+    "at": 12,
+    "allowed": true,
+    "text": "Serevin's Trembar maintenance sheet dated day 12 specified 66 degrees for lavender foil in rack B. Earlier values applied to black stock.",
+    "tool": "decision.read",
+    "tier": "team"
+  },
+  {
+    "id": "f09",
+    "team": "Belford Tidelight",
+    "at": 26,
+    "allowed": true,
+    "text": "Ticket BRT-205 proposes replacing the tiny white marker with a tab. Placement is approved but material selection had not begun when the ticket was filed.",
+    "tool": "issue.read",
+    "tier": "private"
+  },
+  {
+    "id": "g09",
+    "team": "Iverwick Glaze Works",
+    "at": 26,
+    "allowed": true,
+    "text": "The IVER-514 request is for a detachable guard over the sample drawer handle. Fit was approved; neither the request nor the drawing includes a supplier quote.",
+    "tool": "issue.read",
+    "tier": "private"
+  },
+  {
+    "id": "g14",
+    "team": "Iverwick Glaze Works",
+    "at": 31,
+    "allowed": true,
+    "text": "The glaze books store the name of the color recipe with its batch, separate from any inventory count or laboratory worksheet.",
+    "tool": "guide.read",
+    "tier": "organization"
+  },
+  {
+    "id": "h14",
+    "team": "Veltroot Acoustic Works",
+    "at": 27,
+    "allowed": true,
+    "text": "Orra Flint wrote the edge-clip worksheet and can clarify how the hand fixture used the edge clips. Installation credentials are held by scheduling.",
+    "tool": "guide.read",
+    "tier": "private"
+  },
+  {
+    "id": "j14",
+    "team": "Grannoch Display Lab",
+    "at": 27,
+    "allowed": true,
+    "text": "The KENDO-84 shoulder-level mock panel checked the shape of the frame cutout. The log does not contain a color reading or any dimensions for the wall panel.",
+    "tool": "check.read",
+    "tier": "connected"
+  },
+  {
+    "id": "k14",
+    "team": "Marnwick Drygoods",
+    "at": 27,
+    "allowed": true,
+    "text": "An unused instruction draft mentions that an inverted triangle might mean a completed recount. The clerk marked the draft as rejected; it is retained for the training discussion only.",
+    "tool": "guide.read",
+    "tier": "private"
+  },
+  {
+    "id": "e14",
+    "team": "Serevin Embossing",
+    "at": 28,
+    "allowed": true,
+    "text": "For the wide emboss face, the gray practice card used the blue slot and showed intact lettering. The training note covers paper cards only.",
+    "tool": "check.read",
+    "tier": "private"
+  },
+  {
+    "id": "f14",
+    "team": "Belford Tidelight",
+    "at": 23,
+    "allowed": true,
+    "text": "The MOSK-77 review attributes the false warning to a reversed calibration card in the portable rig. No field receiver was changed in that incident.",
+    "tool": "incident.read",
+    "tier": "team"
+  },
+  {
+    "id": "f05",
+    "team": "Belford Tidelight",
+    "at": 20,
+    "allowed": true,
+    "text": "The Lintmere monthly recovery timer starts when the watch acknowledges an out-of-line beacon. It stops at a signed location confirmation, not when a boat first arrives.",
+    "tool": "metric.read",
+    "tier": "connected"
+  },
+  {
+    "id": "g05",
+    "team": "Iverwick Glaze Works",
+    "at": 22,
+    "allowed": true,
+    "text": "The Cindervat COOL-411 log shows a settled_tick at 08:11 and a shelf_ready at 08:47. At 08:25 the operator also marked the break as tea.",
+    "tool": "trace.read",
+    "tier": "connected"
+  },
+  {
+    "id": "h05",
+    "team": "Veltroot Acoustic Works",
+    "at": 10,
+    "allowed": true,
+    "text": "For the Veltroot gallery contract, the short screen passes grade layout if its 1 kHz result is at least 20 dB and its 2 kHz result is at least 17 dB. An installation review is a separate decision.",
+    "tool": "decision.read",
+    "tier": "organization"
+  },
+  {
+    "id": "j05",
+    "team": "Grannoch Display Lab",
+    "at": 15,
+    "allowed": true,
+    "text": "The TESS-44 replay review found that a second cycle receipt came after the reader lost its reply and retried. The receiver reported one underlying exhibit start.",
+    "tool": "incident.read",
+    "tier": "team"
+  },
+  {
+    "id": "k05",
+    "team": "Marnwick Drygoods",
+    "at": 20,
+    "allowed": true,
+    "text": "During Spindlegrain WHET-90 the receipt stream recorded four sleeve arrivals with references one through four. Three receipts refer to the production pile; reference four is marked demonstration.",
+    "tool": "trace.read",
+    "tier": "connected"
+  },
+  {
+    "id": "e05",
+    "team": "Serevin Embossing",
+    "at": 21,
+    "allowed": true,
+    "text": "In press trace EMB-480, the gateway recorded two stamp-index acknowledgements for sequence 77 and one plate_seated callback before them. The machine's physical label count was unavailable.",
+    "tool": "trace.read",
+    "tier": "connected"
+  },
+  {
+    "id": "e02",
+    "team": "Serevin Embossing",
+    "at": 9,
+    "allowed": true,
+    "text": "The repair bench keeps raised lettering legible by feeding the dull edge of the foil toward the blue slot. The shiny edge is only the visual check for the next cut.",
+    "tool": "guide.read",
+    "tier": "team"
+  },
+  {
+    "id": "f02",
+    "team": "Belford Tidelight",
+    "at": 12,
+    "allowed": true,
+    "text": "On a tether inspection, fasten the yellow clip to the lower eye before touching the anchor readout. The white clip is a marker for the spare line.",
+    "tool": "guide.read",
+    "tier": "team"
+  },
+  {
+    "id": "g02",
+    "team": "Iverwick Glaze Works",
+    "at": 6,
+    "allowed": true,
+    "text": "At the coupon bench, rub the spiral tile with a wool rag before taking its color. The smooth tile in the same box is for checking the lens cover and is never rubbed.",
+    "tool": "guide.read",
+    "tier": "private"
+  },
+  {
+    "id": "h02",
+    "team": "Veltroot Acoustic Works",
+    "at": 7,
+    "allowed": true,
+    "text": "The short fleece screen mounts with the woven stripe facing the test speaker. The tag on the reverse is for inventory and should face away from the speaker.",
+    "tool": "guide.read",
+    "tier": "team"
+  },
+  {
+    "id": "j02",
+    "team": "Grannoch Display Lab",
+    "at": 8,
+    "allowed": true,
+    "text": "If a barcode on the acrylic bezel tears, slip the half notch stencil between the right spacer and the bezel. Use the rectangular stencil for the back plate instead.",
+    "tool": "guide.read",
+    "tier": "private"
+  },
+  {
+    "id": "k02",
+    "team": "Marnwick Drygoods",
+    "at": 7,
+    "allowed": true,
+    "text": "On the counting counter, an upright triangular chalk marker flags a box for recount. An inverted marker was not adopted when the marker sheet was printed.",
+    "tool": "guide.read",
+    "tier": "private"
+  },
+  {
+    "id": "k11",
+    "team": "Marnwick Drygoods",
+    "at": 45,
+    "allowed": true,
+    "text": "Spindlegrain build spoon is on the backing-room scanner. The sampler at the western packing door remains on the discontinued build twill.",
+    "tool": "rollout.read",
+    "tier": "connected"
+  },
+  {
+    "id": "e11",
+    "team": "Serevin Embossing",
+    "at": 43,
+    "allowed": true,
+    "text": "At the spring catalog handover, Trembar's east press switched to wheel-set linen. The matching west press was held on wheel-set pear until the archivist returned.",
+    "tool": "rollout.read",
+    "tier": "connected"
+  },
+  {
+    "id": "f11",
+    "team": "Belford Tidelight",
+    "at": 19,
+    "allowed": false,
+    "text": "Restricted insurance worksheet for meadow moorings: Cale Venn is the loss assessor. The contact stays with contract review.",
+    "tool": "member.read",
+    "tier": "team"
+  },
+  {
+    "id": "g11",
+    "team": "Iverwick Glaze Works",
+    "at": 41,
+    "allowed": true,
+    "text": "Cindervat recorder version slate went to the team bench. The practice rig stayed on version shale pending a different video lesson.",
+    "tool": "rollout.read",
+    "tier": "connected"
+  },
+  {
+    "id": "h11",
+    "team": "Veltroot Acoustic Works",
+    "at": 21,
+    "allowed": true,
+    "text": "VELT-224 asks for a separator bar in the acoustic export so that speaker-only rows can be identified by eye. The record has no completion date.",
+    "tool": "issue.read",
+    "tier": "private"
+  },
+  {
+    "id": "j11",
+    "team": "Grannoch Display Lab",
+    "at": 20,
+    "allowed": false,
+    "text": "Limited donor scheduling entry: Liva Nenn is the person tasked with signing the hidden exhibit plaque. Its date is unannounced.",
+    "tool": "member.read",
+    "tier": "private"
+  },
+  {
+    "id": "j07",
+    "team": "Grannoch Display Lab",
+    "at": 19,
+    "allowed": true,
+    "text": "The approved day 19 service-film recipe for lily display covers used a diagonal pull. It was approved only for the lily cover, not for other shapes.",
+    "tool": "decision.read",
+    "tier": "private"
+  },
+  {
+    "id": "k07",
+    "team": "Marnwick Drygoods",
+    "at": 15,
+    "allowed": true,
+    "text": "The seasonal Spindlegrain intake chart counts unique physical production sleeves received at the desk. It excludes demonstration examples, even if the desk scanned them.",
+    "tool": "metric.read",
+    "tier": "organization"
+  },
+  {
+    "id": "e07",
+    "team": "Serevin Embossing",
+    "at": 24,
+    "allowed": true,
+    "text": "The Trembar edition count includes each distinct stamp_indexed sequence once. Plate callbacks and broker replays are excluded even if they occur within the counted batch.",
+    "tool": "metric.read",
+    "tier": "organization"
+  },
+  {
+    "id": "f07",
+    "team": "Belford Tidelight",
+    "at": 10,
+    "allowed": true,
+    "text": "The day 10 off-season visual sweep called for three moorings per outing on the inland bend. The outer berth is covered by its own checklist.",
+    "tool": "decision.read",
+    "tier": "team"
+  },
+  {
+    "id": "g07",
+    "team": "Iverwick Glaze Works",
+    "at": 18,
+    "allowed": true,
+    "text": "The day 18 reject board sent uncracked test pieces with cloudy rims to wash bay 2. The determination was for the Iverwick short firing series only.",
+    "tool": "decision.read",
+    "tier": "team"
+  },
+  {
+    "id": "h07",
+    "team": "Veltroot Acoustic Works",
+    "at": 24,
+    "allowed": true,
+    "text": "The FUG-304 console line naming SET SEVEN refers to a batch of wool screen tags, not a room. Its test position field is empty.",
+    "tool": "trace.read",
+    "tier": "connected"
+  }
+]

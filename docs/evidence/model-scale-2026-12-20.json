@@ -1,0 +1,961 @@
+{
+  "schema": 1,
+  "observedAt": "2026-12-19T20:52:48.424Z",
+  "synthetic": true,
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v26.5.0",
+  "scriptSha256": "bc177c2717e28c38ebcd855b22efdea675e073cbe491dfd96141c4d2823e39ed",
+  "dimensions": 384,
+  "k": 5,
+  "seeds": [
+    1741,
+    2741,
+    3741
+  ],
+  "plannedBytes": 387000000,
+  "rssLimit": 536870912,
+  "deadlineMs": 110000,
+  "persistentIndexBytes": 0,
+  "workload": "Seeded dense signed int8 vectors. Exhaustive squared L2, stable row-ID ties. Each query checks five planted neighbors and exact distances. Restricted tiers include a closer denied row.",
+  "concurrency": "One CPU thread. After 12 warm probes per seed, queue a read, single-row refresh and read. Reject a fourth submission. Recheck after delete and permission-mask rebuild.",
+  "timing": "Milliseconds, nearest rank across seeds. First search after preparing a tier is not a cold process or disk read. Small samples make extreme percentiles descriptive only.",
+  "limits": "No embeddings, semantic quality, approximate index, model latency, disconnection, network, disk recovery or monetary cost measured. Mask rebuild retains vectors and grants. CPU cost is for this harness including generation and checks.",
+  "results": [
+    {
+      "size": 10000,
+      "teamSizes": [
+        7000,
+        1000,
+        1000,
+        1000
+      ],
+      "buildMs": [
+        7.97004,
+        6.04617,
+        11.63204
+      ],
+      "activePayloadBytes": 3870000,
+      "processPeakRssKiB": 89728,
+      "tiers": [
+        {
+          "eligiblePercent": 0.1,
+          "permitted": 10,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 0.01346,
+            "p95": 0.31417,
+            "p99": 0.31417,
+            "max": 0.31417
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 0.02775,
+            "p95": 0.27808,
+            "p99": 0.27808,
+            "max": 0.27808
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 0.02617,
+            "p95": 0.06029,
+            "p99": 0.22479,
+            "max": 0.22479
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 0.11912,
+            "p95": 0.34192,
+            "p99": 0.34192,
+            "max": 0.34192
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 0.0965,
+            "p95": 0.26329,
+            "p99": 0.26329,
+            "max": 0.26329
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00113,
+            "p95": 0.00142,
+            "p99": 0.00142,
+            "max": 0.00142
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.00225,
+            "p95": 0.00229,
+            "p99": 0.00229,
+            "max": 0.00229
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 0.02621,
+            "p95": 0.04825,
+            "p99": 0.04825,
+            "max": 0.04825
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 0.01217,
+            "p95": 0.01229,
+            "p99": 0.01229,
+            "max": 0.01229
+          },
+          "searches": 51,
+          "scored": 504,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 3
+        },
+        {
+          "eligiblePercent": 1,
+          "permitted": 100,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 0.01313,
+            "p95": 0.01333,
+            "p99": 0.01333,
+            "max": 0.01333
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 0.09183,
+            "p95": 0.17396,
+            "p99": 0.17396,
+            "max": 0.17396
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 0.08388,
+            "p95": 0.16046,
+            "p99": 0.17683,
+            "max": 0.17683
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 0.19821,
+            "p95": 0.45254,
+            "p99": 0.45254,
+            "max": 0.45254
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 0.11867,
+            "p95": 0.26025,
+            "p99": 0.26025,
+            "max": 0.26025
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00146,
+            "p95": 0.00163,
+            "p99": 0.00163,
+            "max": 0.00163
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.00033,
+            "p95": 0.0035,
+            "p99": 0.0035,
+            "max": 0.0035
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 0.08408,
+            "p95": 0.16092,
+            "p99": 0.16092,
+            "max": 0.16092
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 0.01383,
+            "p95": 0.01387,
+            "p99": 0.01387,
+            "max": 0.01387
+          },
+          "searches": 51,
+          "scored": 5094,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 3
+        },
+        {
+          "eligiblePercent": 10,
+          "permitted": 1000,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 0.01433,
+            "p95": 0.01454,
+            "p99": 0.01454,
+            "max": 0.01454
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 0.72967,
+            "p95": 1.59471,
+            "p99": 1.59471,
+            "max": 1.59471
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 0.65642,
+            "p95": 0.66983,
+            "p99": 0.6915,
+            "max": 0.6915
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 0.74892,
+            "p95": 1.43608,
+            "p99": 1.43608,
+            "max": 1.43608
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 0.70446,
+            "p95": 0.75621,
+            "p99": 0.75621,
+            "max": 0.75621
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00067,
+            "p95": 0.00075,
+            "p99": 0.00075,
+            "max": 0.00075
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.0005,
+            "p95": 0.0005,
+            "p99": 0.0005,
+            "max": 0.0005
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 0.65542,
+            "p95": 0.65687,
+            "p99": 0.65687,
+            "max": 0.65687
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 0.01429,
+            "p95": 0.08521,
+            "p99": 0.08521,
+            "max": 0.08521
+          },
+          "searches": 51,
+          "scored": 50994,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 3
+        },
+        {
+          "eligiblePercent": 100,
+          "permitted": 10000,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 0.01579,
+            "p95": 0.08071,
+            "p99": 0.08071,
+            "max": 0.08071
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 6.31725,
+            "p95": 6.34287,
+            "p99": 6.34287,
+            "max": 6.34287
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 6.31542,
+            "p95": 6.39996,
+            "p99": 6.40329,
+            "max": 6.40329
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 6.68433,
+            "p95": 16.21612,
+            "p99": 16.21612,
+            "max": 16.21612
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 6.47304,
+            "p95": 6.70117,
+            "p99": 6.70117,
+            "max": 6.70117
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00246,
+            "p95": 0.00283,
+            "p99": 0.00283,
+            "max": 0.00283
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.00117,
+            "p95": 0.00125,
+            "p99": 0.00125,
+            "max": 0.00125
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 6.29892,
+            "p95": 9.48858,
+            "p99": 9.48858,
+            "max": 9.48858
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 0.01687,
+            "p95": 0.0815,
+            "p99": 0.0815,
+            "max": 0.0815
+          },
+          "searches": 51,
+          "scored": 509994,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 0
+        }
+      ]
+    },
+    {
+      "size": 100000,
+      "teamSizes": [
+        70000,
+        10000,
+        10000,
+        10000
+      ],
+      "buildMs": [
+        55.80579,
+        53.57292,
+        92.7625
+      ],
+      "activePayloadBytes": 38700000,
+      "processPeakRssKiB": 125184,
+      "tiers": [
+        {
+          "eligiblePercent": 0.1,
+          "permitted": 100,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 0.11896,
+            "p95": 0.70717,
+            "p99": 0.70717,
+            "max": 0.70717
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 0.30071,
+            "p95": 0.30263,
+            "p99": 0.30263,
+            "max": 0.30263
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 0.26688,
+            "p95": 0.28404,
+            "p99": 0.28467,
+            "max": 0.28467
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 0.40408,
+            "p95": 0.71425,
+            "p99": 0.71425,
+            "max": 0.71425
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 0.35425,
+            "p95": 0.40854,
+            "p99": 0.40854,
+            "max": 0.40854
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00083,
+            "p95": 0.00096,
+            "p99": 0.00096,
+            "max": 0.00096
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.0015,
+            "p95": 0.00217,
+            "p99": 0.00217,
+            "max": 0.00217
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 0.26154,
+            "p95": 0.27858,
+            "p99": 0.27858,
+            "max": 0.27858
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 0.11688,
+            "p95": 0.69737,
+            "p99": 0.69737,
+            "max": 0.69737
+          },
+          "searches": 51,
+          "scored": 5094,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 3
+        },
+        {
+          "eligiblePercent": 1,
+          "permitted": 1000,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 0.12338,
+            "p95": 0.71529,
+            "p99": 0.71529,
+            "max": 0.71529
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 1.06987,
+            "p95": 1.08567,
+            "p99": 1.08567,
+            "max": 1.08567
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 0.85279,
+            "p95": 0.95596,
+            "p99": 1.18717,
+            "max": 1.18717
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 0.93542,
+            "p95": 1.85483,
+            "p99": 1.85483,
+            "max": 1.85483
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 0.89121,
+            "p95": 0.93846,
+            "p99": 0.93846,
+            "max": 0.93846
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00071,
+            "p95": 0.001,
+            "p99": 0.001,
+            "max": 0.001
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.00117,
+            "p95": 0.00125,
+            "p99": 0.00125,
+            "max": 0.00125
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 0.83696,
+            "p95": 0.85679,
+            "p99": 0.85679,
+            "max": 0.85679
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 0.12371,
+            "p95": 0.12479,
+            "p99": 0.12479,
+            "max": 0.12479
+          },
+          "searches": 51,
+          "scored": 50994,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 3
+        },
+        {
+          "eligiblePercent": 10,
+          "permitted": 10000,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 0.13367,
+            "p95": 0.13608,
+            "p99": 0.13608,
+            "max": 0.13608
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 8.84496,
+            "p95": 8.89604,
+            "p99": 8.89604,
+            "max": 8.89604
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 6.79804,
+            "p95": 7.84621,
+            "p99": 8.46787,
+            "max": 8.46787
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 6.84346,
+            "p95": 14.37958,
+            "p99": 14.37958,
+            "max": 14.37958
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 6.75783,
+            "p95": 6.85229,
+            "p99": 6.85229,
+            "max": 6.85229
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00104,
+            "p95": 0.00108,
+            "p99": 0.00108,
+            "max": 0.00108
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.00187,
+            "p95": 0.00317,
+            "p99": 0.00317,
+            "max": 0.00317
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 7.41262,
+            "p95": 7.58996,
+            "p99": 7.58996,
+            "max": 7.58996
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 0.13283,
+            "p95": 0.13567,
+            "p99": 0.13567,
+            "max": 0.13567
+          },
+          "searches": 51,
+          "scored": 509994,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 3
+        },
+        {
+          "eligiblePercent": 100,
+          "permitted": 100000,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 0.15342,
+            "p95": 0.1535,
+            "p99": 0.1535,
+            "max": 0.1535
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 63.37567,
+            "p95": 63.385,
+            "p99": 63.385,
+            "max": 63.385
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 63.37675,
+            "p95": 95.18646,
+            "p99": 95.436,
+            "max": 95.436
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 63.68021,
+            "p95": 127.05908,
+            "p99": 127.05908,
+            "max": 127.05908
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 63.59483,
+            "p95": 63.70742,
+            "p99": 63.70742,
+            "max": 63.70742
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00146,
+            "p95": 0.00196,
+            "p99": 0.00196,
+            "max": 0.00196
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.00542,
+            "p95": 0.00575,
+            "p99": 0.00575,
+            "max": 0.00575
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 63.37292,
+            "p95": 63.41842,
+            "p99": 63.41842,
+            "max": 63.41842
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 0.15492,
+            "p95": 0.16267,
+            "p99": 0.16267,
+            "max": 0.16267
+          },
+          "searches": 51,
+          "scored": 5099994,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 0
+        }
+      ]
+    },
+    {
+      "size": 1000000,
+      "teamSizes": [
+        700000,
+        100000,
+        100000,
+        100000
+      ],
+      "buildMs": [
+        951.22208,
+        927.28071,
+        927.30213
+      ],
+      "activePayloadBytes": 387000000,
+      "processPeakRssKiB": 463728,
+      "tiers": [
+        {
+          "eligiblePercent": 0.1,
+          "permitted": 1000,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 1.18246,
+            "p95": 1.19758,
+            "p99": 1.19758,
+            "max": 1.19758
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 3.20029,
+            "p95": 3.29338,
+            "p99": 3.29338,
+            "max": 3.29338
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 2.59596,
+            "p95": 2.87204,
+            "p99": 2.92304,
+            "max": 2.92304
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 2.74571,
+            "p95": 5.34621,
+            "p99": 5.34621,
+            "max": 5.34621
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 2.71658,
+            "p95": 2.75008,
+            "p99": 2.75008,
+            "max": 2.75008
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.001,
+            "p95": 0.00121,
+            "p99": 0.00121,
+            "max": 0.00121
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.0015,
+            "p95": 0.00204,
+            "p99": 0.00204,
+            "max": 0.00204
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 2.58488,
+            "p95": 2.60354,
+            "p99": 2.60354,
+            "max": 2.60354
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 1.16279,
+            "p95": 1.16279,
+            "p99": 1.16279,
+            "max": 1.16279
+          },
+          "searches": 51,
+          "scored": 50994,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 3
+        },
+        {
+          "eligiblePercent": 1,
+          "permitted": 10000,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 1.22867,
+            "p95": 1.22917,
+            "p99": 1.22917,
+            "max": 1.22917
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 11.40142,
+            "p95": 11.83438,
+            "p99": 11.83438,
+            "max": 11.83438
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 8.85358,
+            "p95": 9.93975,
+            "p99": 10.40221,
+            "max": 10.40221
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 10.02063,
+            "p95": 19.10208,
+            "p99": 19.10208,
+            "max": 19.10208
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 9.47108,
+            "p95": 10.02792,
+            "p99": 10.02792,
+            "max": 10.02792
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00075,
+            "p95": 0.00212,
+            "p99": 0.00212,
+            "max": 0.00212
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.00296,
+            "p95": 0.00321,
+            "p99": 0.00321,
+            "max": 0.00321
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 8.72658,
+            "p95": 9.60608,
+            "p99": 9.60608,
+            "max": 9.60608
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 1.22562,
+            "p95": 1.22571,
+            "p99": 1.22571,
+            "max": 1.22571
+          },
+          "searches": 51,
+          "scored": 509994,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 3
+        },
+        {
+          "eligiblePercent": 10,
+          "permitted": 100000,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 1.33304,
+            "p95": 1.33646,
+            "p99": 1.33646,
+            "max": 1.33646
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 89.75729,
+            "p95": 91.50238,
+            "p99": 91.50238,
+            "max": 91.50238
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 90.67,
+            "p95": 91.5755,
+            "p99": 92.19554,
+            "max": 92.19554
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 91.11187,
+            "p95": 182.01525,
+            "p99": 182.01525,
+            "max": 182.01525
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 90.67042,
+            "p95": 91.12946,
+            "p99": 91.12946,
+            "max": 91.12946
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00167,
+            "p95": 0.00254,
+            "p99": 0.00254,
+            "max": 0.00254
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.00354,
+            "p95": 0.00483,
+            "p99": 0.00483,
+            "max": 0.00483
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 90.85633,
+            "p95": 90.91338,
+            "p99": 90.91338,
+            "max": 90.91338
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 1.32042,
+            "p95": 1.34175,
+            "p99": 1.34175,
+            "max": 1.34175
+          },
+          "searches": 51,
+          "scored": 5099994,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 3
+        },
+        {
+          "eligiblePercent": 100,
+          "permitted": 1000000,
+          "maskBuildMs": {
+            "samples": 3,
+            "p50": 1.53525,
+            "p95": 1.54275,
+            "p99": 1.54275,
+            "max": 1.54275
+          },
+          "firstMs": {
+            "samples": 3,
+            "p50": 633.55629,
+            "p95": 635.71142,
+            "p99": 635.71142,
+            "max": 635.71142
+          },
+          "warmMs": {
+            "samples": 36,
+            "p50": 633.9045,
+            "p95": 634.59371,
+            "p99": 635.07183,
+            "max": 635.07183
+          },
+          "burstCompletionMs": {
+            "samples": 6,
+            "p50": 635.1295,
+            "p95": 1268.95038,
+            "p99": 1268.95038,
+            "max": 1268.95038
+          },
+          "writeQueuedMs": {
+            "samples": 3,
+            "p50": 633.94117,
+            "p95": 635.16213,
+            "p99": 635.16213,
+            "max": 635.16213
+          },
+          "refreshMs": {
+            "samples": 3,
+            "p50": 0.00246,
+            "p95": 0.00421,
+            "p99": 0.00421,
+            "max": 0.00421
+          },
+          "deleteMs": {
+            "samples": 3,
+            "p50": 0.00592,
+            "p95": 0.00721,
+            "p99": 0.00721,
+            "max": 0.00721
+          },
+          "readAfterRefreshMs": {
+            "samples": 3,
+            "p50": 633.73654,
+            "p95": 633.76192,
+            "p99": 633.76192,
+            "max": 633.76192
+          },
+          "maskRebuildMs": {
+            "samples": 3,
+            "p50": 1.53554,
+            "p95": 1.53567,
+            "p99": 1.53567,
+            "max": 1.53567
+          },
+          "searches": 51,
+          "scored": 50999994,
+          "hiddenScored": 0,
+          "verifiedHits": 255,
+          "overloadRejected": 3,
+          "hiddenCanaries": 0
+        }
+      ]
+    }
+  ],
+  "totalVerifiedSearches": 612,
+  "cpuMs": 44817.008,
+  "cpuMsPerVerifiedSearch": 73.23041,
+  "wallMs": 44670.81321,
+  "peakRssKiB": 464704
+}

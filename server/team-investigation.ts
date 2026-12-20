@@ -1,0 +1,102 @@
+import {randomUUID} from 'node:crypto';
+import {fields,requireThat,validId,type Identity} from './team-access.ts';
+import {checkInvestigation,claimInvestigation,finishInvestigation,investigationRevision,sweepIntake,
+  type IntakeReading,type InvestigationRef} from './team-intake.ts';
+import type {FixtureLedger} from './ledger.ts';
+import type {State,Store} from './team-state.ts';
+
+type FixtureRecord=InvestigationRef&{
+  release:{id:string;artifactId:string;observedAt:number};
+  metric:{id:string;artifactId:string;observedAt:number;kind:IntakeReading['metric'];value:number;limit:number};
+};
+
+const integer=(value:unknown,min:number,max:number):value is number=>
+  typeof value==='number'&&Number.isSafeInteger(value)&&value>=min&&value<=max;
+const key=(ref:InvestigationRef)=>[ref.orgId,ref.projectId,ref.sourceId,ref.eventId,ref.evidenceRevision].join('/');
+
+// Frozen independent fixture input. A delivery provides only an event identity
+// and revision, never either of the observations or a destination to query.
+export class InvestigationFixture {
+  readonly #records=new Map<string,FixtureRecord>();
+  constructor(input:unknown){
+    requireThat(Array.isArray(input)&&input.length<=512);
+    for(const item of input){
+      fields(item,['orgId','projectId','sourceId','eventId','evidenceRevision','release','metric']);
+      const {orgId,projectId,sourceId,eventId,evidenceRevision,release,metric}=item;
+      requireThat(validId(orgId)&&validId(projectId)&&validId(sourceId)&&validId(eventId)&&investigationRevision(evidenceRevision));
+      fields(release,['id','artifactId','observedAt']);
+      fields(metric,['id','artifactId','observedAt','kind','value','limit']);
+      requireThat(validId(release.id)&&validId(release.artifactId)&&validId(metric.id)&&validId(metric.artifactId)&&
+        release.id!==metric.id&&integer(release.observedAt,1,Number.MAX_SAFE_INTEGER)&&
+        integer(metric.observedAt,release.observedAt,Number.MAX_SAFE_INTEGER)&&
+        (metric.kind==='duration_ms'||metric.kind==='error_count'||metric.kind==='queue_depth')&&
+        integer(metric.value,0,1_000_000_000)&&integer(metric.limit,0,1_000_000_000));
+      const row:FixtureRecord={orgId,projectId,sourceId,eventId,evidenceRevision,
+        release:{id:release.id,artifactId:release.artifactId,observedAt:release.observedAt},
+        metric:{id:metric.id,artifactId:metric.artifactId,observedAt:metric.observedAt,kind:metric.kind,value:metric.value,limit:metric.limit}};
+      const entry=key(row);
+      requireThat(!this.#records.has(entry));
+      this.#records.set(entry,row);
+    }
+  }
+  read(ref:InvestigationRef,signal:AbortSignal){
+    signal.throwIfAborted();
+    const record=this.#records.get(key(ref));
+    if(!record)return;
+    const {metric,release,evidenceRevision}=record;
+    const reading:IntakeReading={artifactId:metric.artifactId,releaseArtifactId:release.artifactId,
+      metric:metric.kind,observedAt:metric.observedAt,value:metric.value,limit:metric.limit};
+    return {reading,citations:[
+      {kind:'release' as const,id:release.id,revision:evidenceRevision},
+      {kind:'metric' as const,id:metric.id,revision:evidenceRevision}
+    ]};
+  }
+}
+
+type Hook=(signal:AbortSignal)=>Promise<void>;
+async function waitFor(hook:Hook|undefined,signal:AbortSignal){
+  signal.throwIfAborted();
+  if(!hook)return;
+  let interrupt=()=>{};
+  const expired=new Promise<never>((_,reject)=>{
+    interrupt=()=>reject(signal.reason);
+    signal.addEventListener('abort',interrupt,{once:true});
+  });
+  try{await Promise.race([hook(signal),expired]);signal.throwIfAborted();}
+  finally{signal.removeEventListener('abort',interrupt);}
+}
+
+export function createIntakeInvestigator(config:{
+  store:Store;ledger:FixtureLedger;actors:Identity[];evidence:InvestigationFixture;
+  beforeRead?:Hook;afterRead?:Hook;
+}){
+  const {store,ledger,actors,evidence}=config;
+  const worker=randomUUID(),lifetime=new AbortController();
+  const serviceEpoch=ledger.bindOrganizations(actors);
+  requireThat(store.mutateTimed,'NOT_AVAILABLE',404);
+  async function runOne(org:string){
+    if(lifetime.signal.aborted)return 'stopped';
+    requireThat(validId(org));
+    const epoch=serviceEpoch(org);
+    const timed=<T>(operation:(state:State,now:number)=>T)=>store.mutateTimed!(org,epoch,(state,now)=>{
+      requireThat(state.orgId===org&&state.incarnation===epoch&&ledger.epoch(org)===epoch,'RECOVERY_REQUIRED',409);
+      sweepIntake(state,now,actors);
+      return operation(state,now);
+    });
+    const claim=await timed((state,now)=>lifetime.signal.aborted?undefined:claimInvestigation(state,worker,actors,now));
+    if(!claim)return 'idle';
+    const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(4000)]);
+    try{
+      await waitFor(config.beforeRead,signal);
+      const allowed=await timed((state,now)=>!signal.aborted&&checkInvestigation(state,claim,worker,actors,now));
+      if(!allowed)return 'stale';
+      const observed=evidence.read(claim,signal);
+      await waitFor(config.afterRead,signal);
+      return await timed((state,now)=>signal.aborted?'interrupted':finishInvestigation(state,claim,worker,actors,now,observed));
+    }catch(error){
+      if(signal.aborted)return 'interrupted';
+      throw error;
+    }
+  }
+  return {runOne,close:()=>lifetime.abort()};
+}

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="review.css">
+  <script src="review.js" defer></script>
+  <title>Rig document</title>
+</head>
+<body>
+  <main hidden>
+    <header aria-label="Document controls">
+      <select id="format" aria-label="Selected block">
+        <option value="paragraph">Paragraph</option><option value="heading">Heading</option>
+        <option value="list">List item</option><option value="code">Code</option>
+      </select>
+      <button id="insert">+ Retry</button>
+      <button id="comment" aria-keyshortcuts="Meta+Alt+m" aria-controls="composer">Comment</button>
+      <button id="save" class="primary" aria-keyshortcuts="Meta+s">Save revision</button>
+      <span id="status" role="status" aria-live="polite" aria-atomic="true"></span>
+    </header>
+    <aside id="composer" aria-label="Comment" hidden>
+      <blockquote></blockquote>
+      <textarea id="message" rows="3" aria-label="Comment text" spellcheck="false" autocomplete="off" placeholder="Ask a question or suggest a change…"></textarea>
+      <button id="cancel">Cancel</button>
+      <button id="post" class="primary">Review comment</button>
+    </aside>
+    <article>
+      <small id="badge"></small>
+      <textarea id="title" rows="1" wrap="soft" aria-label="Document title" autocomplete="off" spellcheck="false"></textarea>
+      <div id="editor"></div>
+    </article>
+  </main>
+  <noscript>Use Rig’s text reader to view this document.</noscript>
+</body>
+</html>

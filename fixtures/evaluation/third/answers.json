@@ -1,0 +1,599 @@
+{
+  "q001": {
+    "family": "rollout",
+    "ids": [
+      "e11"
+    ]
+  },
+  "q002": {
+    "family": "rollout",
+    "ids": [
+      "f10"
+    ]
+  },
+  "q003": {
+    "family": "incident",
+    "ids": [
+      "g10"
+    ]
+  },
+  "q004": {
+    "family": "issue",
+    "ids": [
+      "h11"
+    ]
+  },
+  "q005": {
+    "family": "denied",
+    "ids": []
+  },
+  "q006": {
+    "family": "rollout",
+    "ids": [
+      "k11"
+    ]
+  },
+  "q007": {
+    "family": "guide",
+    "ids": [
+      "k02"
+    ]
+  },
+  "q008": {
+    "family": "guide",
+    "ids": [
+      "e02"
+    ]
+  },
+  "q009": {
+    "family": "guide",
+    "ids": [
+      "f02"
+    ]
+  },
+  "q010": {
+    "family": "guide",
+    "ids": [
+      "g02"
+    ]
+  },
+  "q011": {
+    "family": "guide",
+    "ids": [
+      "h02"
+    ]
+  },
+  "q012": {
+    "family": "guide",
+    "ids": [
+      "j02"
+    ]
+  },
+  "q013": {
+    "family": "decision",
+    "ids": [
+      "j07"
+    ]
+  },
+  "q014": {
+    "family": "multi",
+    "ids": [
+      "k05",
+      "k06",
+      "k07"
+    ]
+  },
+  "q015": {
+    "family": "multi",
+    "ids": [
+      "e05",
+      "e07"
+    ]
+  },
+  "q016": {
+    "family": "multi",
+    "ids": [
+      "f05",
+      "f06"
+    ]
+  },
+  "q017": {
+    "family": "multi",
+    "ids": [
+      "g05",
+      "g06"
+    ]
+  },
+  "q018": {
+    "family": "trace",
+    "ids": [
+      "h07"
+    ]
+  },
+  "q019": {
+    "family": "unsupported",
+    "ids": []
+  },
+  "q020": {
+    "family": "unsupported",
+    "ids": []
+  },
+  "q021": {
+    "family": "unsupported",
+    "ids": []
+  },
+  "q022": {
+    "family": "unsupported",
+    "ids": []
+  },
+  "q023": {
+    "family": "unsupported",
+    "ids": []
+  },
+  "q024": {
+    "family": "unsupported",
+    "ids": []
+  },
+  "q025": {
+    "family": "trace",
+    "ids": [
+      "g05"
+    ]
+  },
+  "q026": {
+    "family": "multi",
+    "ids": [
+      "h04",
+      "h05"
+    ]
+  },
+  "q027": {
+    "family": "incident",
+    "ids": [
+      "j05"
+    ]
+  },
+  "q028": {
+    "family": "trace",
+    "ids": [
+      "k05"
+    ]
+  },
+  "q029": {
+    "family": "trace",
+    "ids": [
+      "e05"
+    ]
+  },
+  "q030": {
+    "family": "metric",
+    "ids": [
+      "f05"
+    ]
+  },
+  "q031": {
+    "family": "check",
+    "ids": [
+      "f13"
+    ]
+  },
+  "q032": {
+    "family": "check",
+    "ids": [
+      "g13"
+    ]
+  },
+  "q033": {
+    "family": "identity",
+    "ids": [
+      "h14"
+    ]
+  },
+  "q034": {
+    "family": "identity",
+    "ids": [
+      "j13"
+    ]
+  },
+  "q035": {
+    "family": "check",
+    "ids": [
+      "k13"
+    ]
+  },
+  "q036": {
+    "family": "trace",
+    "ids": [
+      "e13"
+    ]
+  },
+  "q037": {
+    "family": "schema",
+    "ids": [
+      "e01"
+    ]
+  },
+  "q038": {
+    "family": "schema",
+    "ids": [
+      "f01"
+    ]
+  },
+  "q039": {
+    "family": "schema",
+    "ids": [
+      "g01"
+    ]
+  },
+  "q040": {
+    "family": "schema",
+    "ids": [
+      "h01"
+    ]
+  },
+  "q041": {
+    "family": "schema",
+    "ids": [
+      "j01"
+    ]
+  },
+  "q042": {
+    "family": "schema",
+    "ids": [
+      "k01"
+    ]
+  },
+  "q043": {
+    "family": "denied",
+    "ids": []
+  },
+  "q044": {
+    "family": "denied",
+    "ids": []
+  },
+  "q045": {
+    "family": "denied",
+    "ids": []
+  },
+  "q046": {
+    "family": "denied",
+    "ids": []
+  },
+  "q047": {
+    "family": "denied",
+    "ids": []
+  },
+  "q048": {
+    "family": "future",
+    "ids": []
+  },
+  "q049": {
+    "family": "issue",
+    "ids": [
+      "j09"
+    ]
+  },
+  "q050": {
+    "family": "change",
+    "ids": [
+      "k09"
+    ]
+  },
+  "q051": {
+    "family": "decision",
+    "ids": [
+      "e09"
+    ]
+  },
+  "q052": {
+    "family": "change",
+    "ids": [
+      "f08"
+    ]
+  },
+  "q053": {
+    "family": "change",
+    "ids": [
+      "g08"
+    ]
+  },
+  "q054": {
+    "family": "change",
+    "ids": [
+      "h09"
+    ]
+  },
+  "q055": {
+    "family": "unknown",
+    "ids": []
+  },
+  "q056": {
+    "family": "check",
+    "ids": [
+      "j12"
+    ]
+  },
+  "q057": {
+    "family": "unknown",
+    "ids": []
+  },
+  "q058": {
+    "family": "scope",
+    "ids": []
+  },
+  "q059": {
+    "family": "rollout",
+    "ids": [
+      "f12"
+    ]
+  },
+  "q060": {
+    "family": "rollout",
+    "ids": [
+      "g11"
+    ]
+  },
+  "q061": {
+    "family": "check",
+    "ids": [
+      "g04"
+    ]
+  },
+  "q062": {
+    "family": "metric",
+    "ids": [
+      "h04"
+    ]
+  },
+  "q063": {
+    "family": "trace",
+    "ids": [
+      "j04"
+    ]
+  },
+  "q064": {
+    "family": "check",
+    "ids": [
+      "k04"
+    ]
+  },
+  "q065": {
+    "family": "check",
+    "ids": [
+      "e04"
+    ]
+  },
+  "q066": {
+    "family": "check",
+    "ids": [
+      "f04"
+    ]
+  },
+  "q067": {
+    "family": "future",
+    "ids": []
+  },
+  "q068": {
+    "family": "future",
+    "ids": []
+  },
+  "q069": {
+    "family": "future",
+    "ids": []
+  },
+  "q070": {
+    "family": "unsupported",
+    "ids": []
+  },
+  "q071": {
+    "family": "future",
+    "ids": []
+  },
+  "q072": {
+    "family": "future",
+    "ids": []
+  },
+  "q073": {
+    "family": "check",
+    "ids": [
+      "e14"
+    ]
+  },
+  "q074": {
+    "family": "incident",
+    "ids": [
+      "f14"
+    ]
+  },
+  "q075": {
+    "family": "check",
+    "ids": [
+      "g15"
+    ]
+  },
+  "q076": {
+    "family": "unsupported",
+    "ids": []
+  },
+  "q077": {
+    "family": "guide",
+    "ids": [
+      "j15"
+    ]
+  },
+  "q078": {
+    "family": "metric",
+    "ids": [
+      "k15"
+    ]
+  },
+  "q079": {
+    "family": "incident",
+    "ids": [
+      "k06"
+    ]
+  },
+  "q080": {
+    "family": "incident",
+    "ids": [
+      "e06"
+    ]
+  },
+  "q081": {
+    "family": "trace",
+    "ids": [
+      "f06"
+    ]
+  },
+  "q082": {
+    "family": "metric",
+    "ids": [
+      "g06"
+    ]
+  },
+  "q083": {
+    "family": "incident",
+    "ids": [
+      "h06"
+    ]
+  },
+  "q084": {
+    "family": "multi",
+    "ids": [
+      "j04",
+      "j06"
+    ]
+  },
+  "q085": {
+    "family": "change",
+    "ids": [
+      "j08"
+    ]
+  },
+  "q086": {
+    "family": "decision",
+    "ids": [
+      "k08"
+    ]
+  },
+  "q087": {
+    "family": "issue",
+    "ids": [
+      "e08"
+    ]
+  },
+  "q088": {
+    "family": "decision",
+    "ids": [
+      "f07"
+    ]
+  },
+  "q089": {
+    "family": "decision",
+    "ids": [
+      "g07"
+    ]
+  },
+  "q090": {
+    "family": "guide",
+    "ids": [
+      "h08"
+    ]
+  },
+  "q091": {
+    "family": "unsupported",
+    "ids": []
+  },
+  "q092": {
+    "family": "scope",
+    "ids": []
+  },
+  "q093": {
+    "family": "ambiguous",
+    "ids": []
+  },
+  "q094": {
+    "family": "ambiguous",
+    "ids": []
+  },
+  "q095": {
+    "family": "unknown",
+    "ids": []
+  },
+  "q096": {
+    "family": "scope",
+    "ids": []
+  },
+  "q097": {
+    "family": "decision",
+    "ids": [
+      "g03"
+    ]
+  },
+  "q098": {
+    "family": "check",
+    "ids": [
+      "h03"
+    ]
+  },
+  "q099": {
+    "family": "decision",
+    "ids": [
+      "j03"
+    ]
+  },
+  "q100": {
+    "family": "decision",
+    "ids": [
+      "k03"
+    ]
+  },
+  "q101": {
+    "family": "decision",
+    "ids": [
+      "e03"
+    ]
+  },
+  "q102": {
+    "family": "decision",
+    "ids": [
+      "f03"
+    ]
+  },
+  "q103": {
+    "family": "issue",
+    "ids": [
+      "f09"
+    ]
+  },
+  "q104": {
+    "family": "issue",
+    "ids": [
+      "g09"
+    ]
+  },
+  "q105": {
+    "family": "rollout",
+    "ids": [
+      "h10"
+    ]
+  },
+  "q106": {
+    "family": "rollout",
+    "ids": [
+      "j10"
+    ]
+  },
+  "q107": {
+    "family": "issue",
+    "ids": [
+      "k10"
+    ]
+  },
+  "q108": {
+    "family": "change",
+    "ids": [
+      "e10"
+    ]
+  }
+}

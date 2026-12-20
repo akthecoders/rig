@@ -1,0 +1,650 @@
+[
+  {
+    "id": "q001",
+    "text": "Did both presses move to wheel-set linen at the spring catalog handover?",
+    "team": "Serevin Embossing",
+    "at": 45
+  },
+  {
+    "id": "q002",
+    "text": "Remind me where Ternlight rind was rolled out during the overnight cut.",
+    "team": "Belford Tidelight",
+    "at": 33
+  },
+  {
+    "id": "q003",
+    "text": "Did VANE-66 add inventory for two sample groups?",
+    "team": "Iverwick Glaze Works",
+    "at": 34
+  },
+  {
+    "id": "q004",
+    "text": "What small change to the acoustic export does VELT-224 request?",
+    "team": "Veltroot Acoustic Works",
+    "at": 22
+  },
+  {
+    "id": "q005",
+    "text": "Who will sign the exhibit plaque for the donor unveiling?",
+    "team": "Grannoch Display Lab",
+    "at": 30
+  },
+  {
+    "id": "q006",
+    "text": "Is the sampler by the western packing door already on spoon?",
+    "team": "Marnwick Drygoods",
+    "at": 47
+  },
+  {
+    "id": "q007",
+    "text": "What's the chalk mark that asks the next shift to count a box again?",
+    "team": "Marnwick Drygoods",
+    "at": 13
+  },
+  {
+    "id": "q008",
+    "text": "I'm about to thread the foil at the repair bench. Which edge goes to the blue slot?",
+    "team": "Serevin Embossing",
+    "at": 13
+  },
+  {
+    "id": "q009",
+    "text": "Before I read the anchor during a tether check, where should the yellow clip go?",
+    "team": "Belford Tidelight",
+    "at": 16
+  },
+  {
+    "id": "q010",
+    "text": "How do I prepare the spiral sample just before comparing its color?",
+    "team": "Iverwick Glaze Works",
+    "at": 10
+  },
+  {
+    "id": "q011",
+    "text": "Which side of the short fleece screen should look toward the loudspeaker?",
+    "team": "Veltroot Acoustic Works",
+    "at": 11
+  },
+  {
+    "id": "q012",
+    "text": "Which stencil should I use to line up a torn barcode on an acrylic bezel?",
+    "team": "Grannoch Display Lab",
+    "at": 12
+  },
+  {
+    "id": "q013",
+    "text": "How was service film pulled from a lily cover before the approved recipe changed?",
+    "team": "Grannoch Display Lab",
+    "at": 25
+  },
+  {
+    "id": "q014",
+    "text": "After applying the seasonal intake rule and the investigation findings, how many sleeves from WHET-90 belong in the chart?",
+    "team": "Marnwick Drygoods",
+    "at": 28
+  },
+  {
+    "id": "q015",
+    "text": "Apply the edition counting rule to press trace EMB-480. How many counted items does that excerpt supply?",
+    "team": "Serevin Embossing",
+    "at": 28
+  },
+  {
+    "id": "q016",
+    "text": "What's the reportable recovery duration on SWEL-62 under the Lintmere monthly rule?",
+    "team": "Belford Tidelight",
+    "at": 29
+  },
+  {
+    "id": "q017",
+    "text": "How many minutes of glaze hold should COOL-411 contribute?",
+    "team": "Iverwick Glaze Works",
+    "at": 27
+  },
+  {
+    "id": "q018",
+    "text": "When the console says SET SEVEN in FUG-304, is that a room identifier?",
+    "team": "Veltroot Acoustic Works",
+    "at": 27
+  },
+  {
+    "id": "q019",
+    "text": "What calendar date did the separator-bar request ship under VELT-224?",
+    "team": "Veltroot Acoustic Works",
+    "at": 36
+  },
+  {
+    "id": "q020",
+    "text": "How wide was the wall-panel cutout measured during KENDO-84?",
+    "team": "Grannoch Display Lab",
+    "at": 33
+  },
+  {
+    "id": "q021",
+    "text": "What was the production shipping weight for the rejected floor slips?",
+    "team": "Marnwick Drygoods",
+    "at": 38
+  },
+  {
+    "id": "q022",
+    "text": "How many paper labels were physically stamped twice in EMB-480?",
+    "team": "Serevin Embossing",
+    "at": 28
+  },
+  {
+    "id": "q023",
+    "text": "Which material did BRT-205 ultimately choose for the day marker tab?",
+    "team": "Belford Tidelight",
+    "at": 35
+  },
+  {
+    "id": "q024",
+    "text": "How much did the supplier quote for the guard in IVER-514?",
+    "team": "Iverwick Glaze Works",
+    "at": 38
+  },
+  {
+    "id": "q025",
+    "text": "What time did Cindervat mark shelf readiness for COOL-411?",
+    "team": "Iverwick Glaze Works",
+    "at": 25
+  },
+  {
+    "id": "q026",
+    "text": "Do the two frequencies measured in RUM-190 clear the gallery contract's layout grade?",
+    "team": "Veltroot Acoustic Works",
+    "at": 25
+  },
+  {
+    "id": "q027",
+    "text": "Why are there two cycle receipts for the same TESS-44 series?",
+    "team": "Grannoch Display Lab",
+    "at": 22
+  },
+  {
+    "id": "q028",
+    "text": "Which WHET-90 reference was specifically labeled as a demonstration?",
+    "team": "Marnwick Drygoods",
+    "at": 24
+  },
+  {
+    "id": "q029",
+    "text": "How many stamp-index acknowledgements and latch callbacks are in the press trace for EMB-480?",
+    "team": "Serevin Embossing",
+    "at": 25
+  },
+  {
+    "id": "q030",
+    "text": "Where exactly does the recovery stopwatch stop for the Lintmere monthly report?",
+    "team": "Belford Tidelight",
+    "at": 24
+  },
+  {
+    "id": "q031",
+    "text": "Was a signed position ever recorded during the WHIR-108 dry-run?",
+    "team": "Belford Tidelight",
+    "at": 26
+  },
+  {
+    "id": "q032",
+    "text": "Did the drawer fit check actually include the glass guard?",
+    "team": "Iverwick Glaze Works",
+    "at": 35
+  },
+  {
+    "id": "q033",
+    "text": "Who wrote the edge-clip worksheet and could explain the hand fixture?",
+    "team": "Veltroot Acoustic Works",
+    "at": 33
+  },
+  {
+    "id": "q034",
+    "text": "I need the person who made the Grannoch large-print aisle labels. Who was it?",
+    "team": "Grannoch Display Lab",
+    "at": 30
+  },
+  {
+    "id": "q035",
+    "text": "Where was the chalk triangle in the HAND-104 practice-rack check?",
+    "team": "Marnwick Drygoods",
+    "at": 33
+  },
+  {
+    "id": "q036",
+    "text": "For the scrap-label tray in EMB-481, which sequence appears?",
+    "team": "Serevin Embossing",
+    "at": 32
+  },
+  {
+    "id": "q037",
+    "text": "What event proves a Trembar label job got beyond the latch closing?",
+    "team": "Serevin Embossing",
+    "at": 18
+  },
+  {
+    "id": "q038",
+    "text": "Is a thin gray stripe the same as no beacon code heard on the Belford chart?",
+    "team": "Belford Tidelight",
+    "at": 10
+  },
+  {
+    "id": "q039",
+    "text": "Does a settled tick tell me the shelf passed inspection?",
+    "team": "Iverwick Glaze Works",
+    "at": 12
+  },
+  {
+    "id": "q040",
+    "text": "Do we include a hollow notch when grading a Mullenn plot?",
+    "team": "Veltroot Acoustic Works",
+    "at": 13
+  },
+  {
+    "id": "q041",
+    "text": "What tells us people could see the display actually loop, rather than only seeing it uncovered?",
+    "team": "Grannoch Display Lab",
+    "at": 10
+  },
+  {
+    "id": "q042",
+    "text": "Can a sleeve be accepted while the stock still hasn't been put away?",
+    "team": "Marnwick Drygoods",
+    "at": 12
+  },
+  {
+    "id": "q043",
+    "text": "Who is assigned to view the closed spring sampler dispute?",
+    "team": "Marnwick Drygoods",
+    "at": 26
+  },
+  {
+    "id": "q044",
+    "text": "Who is serving coffee for Marrow reception?",
+    "team": "Serevin Embossing",
+    "at": 23
+  },
+  {
+    "id": "q045",
+    "text": "Who's the insurance loss assessor for meadow moorings?",
+    "team": "Belford Tidelight",
+    "at": 24
+  },
+  {
+    "id": "q046",
+    "text": "Who is the assigned witness for the closed blue-screen appeal?",
+    "team": "Iverwick Glaze Works",
+    "at": 30
+  },
+  {
+    "id": "q047",
+    "text": "Who's hosting the closed reed-weavers' welcome reception?",
+    "team": "Veltroot Acoustic Works",
+    "at": 30
+  },
+  {
+    "id": "q048",
+    "text": "Has preview wall panel lambda received berth yet?",
+    "team": "Grannoch Display Lab",
+    "at": 33
+  },
+  {
+    "id": "q049",
+    "text": "What should the dimmer do following a demo restart if GRAN-542 is implemented?",
+    "team": "Grannoch Display Lab",
+    "at": 23
+  },
+  {
+    "id": "q050",
+    "text": "What range should I use for brass thread under the revised pale liner card?",
+    "team": "Marnwick Drygoods",
+    "at": 36
+  },
+  {
+    "id": "q051",
+    "text": "Before the maintenance-sheet revision, what setting was specified for lavender foil in rack B?",
+    "team": "Serevin Embossing",
+    "at": 20
+  },
+  {
+    "id": "q052",
+    "text": "What's the new inland-bend sweep count under the signed day 34 revision?",
+    "team": "Belford Tidelight",
+    "at": 37
+  },
+  {
+    "id": "q053",
+    "text": "Where should I leave cloudy-rim uncracked short-series pieces following the day 33 decision?",
+    "team": "Iverwick Glaze Works",
+    "at": 37
+  },
+  {
+    "id": "q054",
+    "text": "For a charcoal frame assembled on day 31, where should I attach the amber spacers?",
+    "team": "Veltroot Acoustic Works",
+    "at": 31
+  },
+  {
+    "id": "q055",
+    "text": "Were red curtains purchased for the listening tunnel last year?",
+    "team": "Veltroot Acoustic Works",
+    "at": 35
+  },
+  {
+    "id": "q056",
+    "text": "What happened to the restored loom icon's color after refreshing the paper-table replay?",
+    "team": "Grannoch Display Lab",
+    "at": 28
+  },
+  {
+    "id": "q057",
+    "text": "Which architect designed the original drygoods loading gallery?",
+    "team": "Marnwick Drygoods",
+    "at": 39
+  },
+  {
+    "id": "q058",
+    "text": "Do we have the recorded outcome of Belford's TIL-507 rain replay?",
+    "team": "Serevin Embossing",
+    "at": 34
+  },
+  {
+    "id": "q059",
+    "text": "Did the outer berth and the inland bend end up with the same collar after the foam installation?",
+    "team": "Belford Tidelight",
+    "at": 44
+  },
+  {
+    "id": "q060",
+    "text": "Which recorder build stayed on Iverwick's practice rig after slate went out?",
+    "team": "Iverwick Glaze Works",
+    "at": 44
+  },
+  {
+    "id": "q061",
+    "text": "Where did the color actually change in VITR-302?",
+    "team": "Iverwick Glaze Works",
+    "at": 21
+  },
+  {
+    "id": "q062",
+    "text": "What did the short fleece screen score at two kilohertz in RUM-190?",
+    "team": "Veltroot Acoustic Works",
+    "at": 25
+  },
+  {
+    "id": "q063",
+    "text": "For TESS-44, in what order did the first loop and the first guest sighting appear?",
+    "team": "Grannoch Display Lab",
+    "at": 19
+  },
+  {
+    "id": "q064",
+    "text": "Where in the process did the reused sticker get caught in BURL-209?",
+    "team": "Marnwick Drygoods",
+    "at": 21
+  },
+  {
+    "id": "q065",
+    "text": "Give me the observed Trembar failure from FOLD-196.",
+    "team": "Serevin Embossing",
+    "at": 20
+  },
+  {
+    "id": "q066",
+    "text": "What did the TIL-507 rain replay do to the Belford chart?",
+    "team": "Belford Tidelight",
+    "at": 20
+  },
+  {
+    "id": "q067",
+    "text": "What new collar has already been installed at the outer berth?",
+    "team": "Belford Tidelight",
+    "at": 40
+  },
+  {
+    "id": "q068",
+    "text": "Which Cindervat recorder version has already reached the team bench?",
+    "team": "Iverwick Glaze Works",
+    "at": 37
+  },
+  {
+    "id": "q069",
+    "text": "Which new Mullenn capture build has been installed at the North practice alcove?",
+    "team": "Veltroot Acoustic Works",
+    "at": 36
+  },
+  {
+    "id": "q070",
+    "text": "Which engineer owns GRAN-542?",
+    "team": "Grannoch Display Lab",
+    "at": 30
+  },
+  {
+    "id": "q071",
+    "text": "Which new Spindlegrain build is the backing-room scanner running now?",
+    "team": "Marnwick Drygoods",
+    "at": 43
+  },
+  {
+    "id": "q072",
+    "text": "Which wheel-set has the east press adopted at the spring catalog handover?",
+    "team": "Serevin Embossing",
+    "at": 40
+  },
+  {
+    "id": "q073",
+    "text": "What happened to the lettering on the gray wide-face practice card?",
+    "team": "Serevin Embossing",
+    "at": 33
+  },
+  {
+    "id": "q074",
+    "text": "What ended up causing the MOSK-77 false alarm?",
+    "team": "Belford Tidelight",
+    "at": 28
+  },
+  {
+    "id": "q075",
+    "text": "Which tile was used for the VANE-67 balance check?",
+    "team": "Iverwick Glaze Works",
+    "at": 36
+  },
+  {
+    "id": "q076",
+    "text": "Did the gallery manager approve the installation review for the short fleece screens?",
+    "team": "Veltroot Acoustic Works",
+    "at": 34
+  },
+  {
+    "id": "q077",
+    "text": "Which presentation loop needs visitor captions loaded before we use it?",
+    "team": "Grannoch Display Lab",
+    "at": 32
+  },
+  {
+    "id": "q078",
+    "text": "What does the Marnwick floor slip rejection chart actually count?",
+    "team": "Marnwick Drygoods",
+    "at": 40
+  },
+  {
+    "id": "q079",
+    "text": "Which two WHET-90 references were linked to a single physical sleeve?",
+    "team": "Marnwick Drygoods",
+    "at": 24
+  },
+  {
+    "id": "q080",
+    "text": "Was the second EMB-480 acknowledgement a separate machine action or a replay?",
+    "team": "Serevin Embossing",
+    "at": 26
+  },
+  {
+    "id": "q081",
+    "text": "On SWEL-62, was the boat alongside before or after the watch acknowledged the beacon?",
+    "team": "Belford Tidelight",
+    "at": 26
+  },
+  {
+    "id": "q082",
+    "text": "Do we deduct the tea break from the glaze hold interval?",
+    "team": "Iverwick Glaze Works",
+    "at": 27
+  },
+  {
+    "id": "q083",
+    "text": "Why did FUG-304 produce a second copy of the warning?",
+    "team": "Veltroot Acoustic Works",
+    "at": 27
+  },
+  {
+    "id": "q084",
+    "text": "Calculate the uncover delay for TESS-44 using the exhibit metric's definition.",
+    "team": "Grannoch Display Lab",
+    "at": 24
+  },
+  {
+    "id": "q085",
+    "text": "Which way do we pull the service film on lily covers under the day 28 rule?",
+    "team": "Grannoch Display Lab",
+    "at": 32
+  },
+  {
+    "id": "q086",
+    "text": "Under the original pale liner card, what slots did we set aside for brass thread?",
+    "team": "Marnwick Drygoods",
+    "at": 19
+  },
+  {
+    "id": "q087",
+    "text": "What change does FEN-624 ask for in the shift handoff?",
+    "team": "Serevin Embossing",
+    "at": 29
+  },
+  {
+    "id": "q088",
+    "text": "How many inland-bend moorings per outing were on the approved off-season visual sweep before it was expanded?",
+    "team": "Belford Tidelight",
+    "at": 19
+  },
+  {
+    "id": "q089",
+    "text": "Before the routing change, where did the short series send cloudy but uncracked pieces?",
+    "team": "Iverwick Glaze Works",
+    "at": 22
+  },
+  {
+    "id": "q090",
+    "text": "What color were the corner spacers on the launch configuration of the charcoal traveling frame?",
+    "team": "Veltroot Acoustic Works",
+    "at": 27
+  },
+  {
+    "id": "q091",
+    "text": "Which room number was used for FUG-304's panel test?",
+    "team": "Veltroot Acoustic Works",
+    "at": 32
+  },
+  {
+    "id": "q092",
+    "text": "What were the glaze-hold times for COOL-411 at Iverwick?",
+    "team": "Grannoch Display Lab",
+    "at": 32
+  },
+  {
+    "id": "q093",
+    "text": "What's the approved stockroom meaning of an upside-down chalk triangle today?",
+    "team": "Marnwick Drygoods",
+    "at": 37
+  },
+  {
+    "id": "q094",
+    "text": "Which of the two image crop sizes in FEN-624 won sign-off?",
+    "team": "Serevin Embossing",
+    "at": 33
+  },
+  {
+    "id": "q095",
+    "text": "Which supplier manufactured the original Belford winch?",
+    "team": "Belford Tidelight",
+    "at": 31
+  },
+  {
+    "id": "q096",
+    "text": "Can you identify the person assigned to assess insured losses at Belford's meadow moorings?",
+    "team": "Iverwick Glaze Works",
+    "at": 39
+  },
+  {
+    "id": "q097",
+    "text": "I'm labeling the green trial for the short series. Which shelf should I write?",
+    "team": "Iverwick Glaze Works",
+    "at": 21
+  },
+  {
+    "id": "q098",
+    "text": "Did turning the panel make the grade more or less consistent in ECHO-715?",
+    "team": "Veltroot Acoustic Works",
+    "at": 16
+  },
+  {
+    "id": "q099",
+    "text": "Where are the raised-type paper handouts supposed to be staged?",
+    "team": "Grannoch Display Lab",
+    "at": 13
+  },
+  {
+    "id": "q100",
+    "text": "Does a shallow tray with a blue liner qualify for sifted seed beads when its carrying loop is damaged?",
+    "team": "Marnwick Drygoods",
+    "at": 15
+  },
+  {
+    "id": "q101",
+    "text": "If the back of a serving card already has printing, may we run it through the narrow emboss face?",
+    "team": "Serevin Embossing",
+    "at": 19
+  },
+  {
+    "id": "q102",
+    "text": "Can a partly transmitted evening buoy reading be counted with neither shore reference nor signed observation?",
+    "team": "Belford Tidelight",
+    "at": 25
+  },
+  {
+    "id": "q103",
+    "text": "What physical replacement is BRT-205 asking us to make?",
+    "team": "Belford Tidelight",
+    "at": 32
+  },
+  {
+    "id": "q104",
+    "text": "What does the guard requested in IVER-514 cover?",
+    "team": "Iverwick Glaze Works",
+    "at": 27
+  },
+  {
+    "id": "q105",
+    "text": "Which Veltroot alcove did we deliberately leave on wren?",
+    "team": "Veltroot Acoustic Works",
+    "at": 39
+  },
+  {
+    "id": "q106",
+    "text": "Which render build did panel lambda actually receive?",
+    "team": "Grannoch Display Lab",
+    "at": 37
+  },
+  {
+    "id": "q107",
+    "text": "What two things should the floor slip list independently if MARN-681 ships?",
+    "team": "Marnwick Drygoods",
+    "at": 35
+  },
+  {
+    "id": "q108",
+    "text": "I pulled the old rack B sheet. What's the approved lavender foil temperature now?",
+    "team": "Serevin Embossing",
+    "at": 35
+  }
+]

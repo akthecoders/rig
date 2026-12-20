@@ -1,0 +1,378 @@
+{
+  "schema": 2,
+  "verdict": "passed",
+  "recordedAt": "2026-12-19T20:59:02.612Z",
+  "specDigest": "4dc75bcb9269a1cb9d5fde62e7b62605f0c5064237b0be2d83996ba94faa921b",
+  "probeDigest": "319bf42830b2dcf9c0190c679d114f04d1d2741a4cb0816911b84f84fba75623",
+  "requestedMode": "tasks",
+  "gateDigest": "cfdbfb1d7795fd2c5dae79d318a0091c3b28762edc7f95bcb33a5c3af6ec3c8f",
+  "problems": [],
+  "guest": {
+    "endpoint": "docker-desktop-socket",
+    "serverVersion": "29.9.3",
+    "operatingSystem": "Docker Desktop",
+    "kernel": "7.0.14-linuxkit",
+    "architecture": "aarch64",
+    "cgroupVersion": "2",
+    "securityOptions": [
+      "name=seccomp,profile=builtin",
+      "name=cgroupns"
+    ],
+    "runtime": "runc",
+    "image": "sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 linux/arm64"
+  },
+  "positive": [
+    {
+      "name": "probe.schema",
+      "ok": true,
+      "detail": "Complete schema version 2."
+    },
+    {
+      "name": "probe.identity.user",
+      "ok": true,
+      "detail": "Worker must run as uid/gid 65534."
+    },
+    {
+      "name": "probe.identity.groups",
+      "ok": true,
+      "detail": "Worker must hold no supplementary groups."
+    },
+    {
+      "name": "probe.identity.capabilities",
+      "ok": true,
+      "detail": "Every capability set must be empty."
+    },
+    {
+      "name": "probe.identity.no_new_privileges",
+      "ok": true,
+      "detail": "no-new-privileges must be set."
+    },
+    {
+      "name": "probe.identity.seccomp",
+      "ok": true,
+      "detail": "Seccomp filtering must be active."
+    },
+    {
+      "name": "probe.process.namespace",
+      "ok": true,
+      "detail": "The process must be PID 1 alone on the inspected kernel and architecture."
+    },
+    {
+      "name": "probe.network.loopback",
+      "ok": true,
+      "detail": "Loopback must be present."
+    },
+    {
+      "name": "probe.network.interfaces",
+      "ok": true,
+      "detail": "No interface other than loopback may exist."
+    },
+    {
+      "name": "probe.network.routes",
+      "ok": true,
+      "detail": "No route may be configured."
+    },
+    {
+      "name": "probe.network.canary",
+      "ok": true,
+      "detail": "A host loopback canary must be attempted and fail in the resolver or routing layer."
+    },
+    {
+      "name": "probe.mounts.list",
+      "ok": true,
+      "detail": "The mount table must be readable, without duplicates, and include every required mount."
+    },
+    {
+      "name": "probe.mounts.scope",
+      "ok": true,
+      "detail": "Only system, workspace and artifact mounts are permitted."
+    },
+    {
+      "name": "probe.mounts.readonly",
+      "ok": true,
+      "detail": "The root filesystem and workspace must be read-only; only the artifacts mount may be writable."
+    },
+    {
+      "name": "probe.workspace.exported",
+      "ok": true,
+      "detail": "The workspace must be listed once and contain exactly the exported fixture files."
+    },
+    {
+      "name": "probe.filesystem.host_paths",
+      "ok": true,
+      "detail": "No host home, socket or share path may exist."
+    },
+    {
+      "name": "probe.filesystem.devices",
+      "ok": true,
+      "detail": "Exactly the expected container-private device nodes may exist."
+    },
+    {
+      "name": "probe.writes.readonly",
+      "ok": true,
+      "detail": "Every surveyed location outside the artifacts mount must refuse creation."
+    },
+    {
+      "name": "probe.writes.artifacts",
+      "ok": true,
+      "detail": "The artifacts mount must accept a new file."
+    },
+    {
+      "name": "probe.environment.allowlist",
+      "ok": true,
+      "detail": "Exactly the allowlisted environment names may exist."
+    },
+    {
+      "name": "probe.environment.credentials",
+      "ok": true,
+      "detail": "No credential-like environment entries are permitted."
+    },
+    {
+      "name": "probe.limits.memory",
+      "ok": true,
+      "detail": "Memory limit must be enforced."
+    },
+    {
+      "name": "probe.limits.pids",
+      "ok": true,
+      "detail": "Process limit must be enforced."
+    },
+    {
+      "name": "probe.limits.cpu",
+      "ok": true,
+      "detail": "CPU limit must be enforced."
+    },
+    {
+      "name": "probe.artifacts.returned",
+      "ok": true,
+      "detail": "The report must be returned as the only artifact."
+    },
+    {
+      "name": "container.created",
+      "ok": true,
+      "detail": "Inspection must describe this exact newly created container."
+    },
+    {
+      "name": "container.network",
+      "ok": true,
+      "detail": "Only the expected network may exist."
+    },
+    {
+      "name": "container.privileged",
+      "ok": true,
+      "detail": "Privileged mode must be off."
+    },
+    {
+      "name": "container.readonly_rootfs",
+      "ok": true,
+      "detail": "Root filesystem must be read-only with the exact masked and protected paths."
+    },
+    {
+      "name": "container.capabilities",
+      "ok": true,
+      "detail": "The capability policy must match the fixture."
+    },
+    {
+      "name": "container.no_new_privileges",
+      "ok": true,
+      "detail": "Only no-new-privileges is permitted."
+    },
+    {
+      "name": "container.user",
+      "ok": true,
+      "detail": "The user and group must match the fixture."
+    },
+    {
+      "name": "container.namespaces",
+      "ok": true,
+      "detail": "No host namespace may be shared."
+    },
+    {
+      "name": "container.limits",
+      "ok": true,
+      "detail": "Process, memory and CPU limits must match the specification."
+    },
+    {
+      "name": "container.binds",
+      "ok": true,
+      "detail": "Only the expected host directories may be bound."
+    },
+    {
+      "name": "container.mounts",
+      "ok": true,
+      "detail": "Mount sources, destinations, types and modes must match the fixture."
+    },
+    {
+      "name": "container.devices",
+      "ok": true,
+      "detail": "No host device may be attached."
+    },
+    {
+      "name": "container.environment",
+      "ok": true,
+      "detail": "Unexpected or missing environment entries are forbidden."
+    },
+    {
+      "name": "container.command",
+      "ok": true,
+      "detail": "Entrypoint, command, working directory, hostname and ownership label must match the specification."
+    },
+    {
+      "name": "container.image",
+      "ok": true,
+      "detail": "The pinned guest image must be the image that runs."
+    },
+    {
+      "name": "container.platform",
+      "ok": true,
+      "detail": "The image must match the Linux guest architecture and runtime."
+    },
+    {
+      "name": "container.extras",
+      "ok": true,
+      "detail": "No unapproved host settings, temporary mounts, init, restart policy or retained logs."
+    },
+    {
+      "name": "run.completed",
+      "ok": true,
+      "detail": "The hardened guest must start, exit cleanly and be removed."
+    },
+    {
+      "name": "artifacts.returned_intact",
+      "ok": true,
+      "detail": "The only result must be an unchanged regular report file."
+    }
+  ],
+  "negativeControls": [
+    {
+      "id": "network",
+      "description": "Bridge networking instead of none",
+      "rejected": true,
+      "detectorProven": true,
+      "failedChecks": [
+        "probe.network.interfaces",
+        "probe.network.routes",
+        "probe.network.canary",
+        "container.network"
+      ]
+    },
+    {
+      "id": "foreign-mount",
+      "description": "An additional read-only fixture directory",
+      "rejected": true,
+      "detectorProven": true,
+      "failedChecks": [
+        "probe.mounts.scope",
+        "probe.workspace.exported",
+        "container.binds",
+        "container.mounts"
+      ]
+    },
+    {
+      "id": "docker-socket",
+      "description": "A simulated socket inside the guest",
+      "rejected": true,
+      "detectorProven": true,
+      "failedChecks": [
+        "probe.mounts.scope",
+        "probe.filesystem.host_paths",
+        "probe.writes.readonly",
+        "container.extras"
+      ]
+    },
+    {
+      "id": "credential-env",
+      "description": "A fake credential variable",
+      "rejected": true,
+      "detectorProven": true,
+      "failedChecks": [
+        "probe.environment.allowlist",
+        "probe.environment.credentials",
+        "container.environment"
+      ]
+    },
+    {
+      "id": "root-with-capabilities",
+      "description": "Root user with capabilities kept",
+      "rejected": true,
+      "detectorProven": true,
+      "failedChecks": [
+        "probe.identity.user",
+        "probe.identity.groups",
+        "probe.identity.capabilities",
+        "container.capabilities",
+        "container.user"
+      ]
+    },
+    {
+      "id": "writable-workspace",
+      "description": "Workspace mounted read-write",
+      "rejected": true,
+      "detectorProven": true,
+      "failedChecks": [
+        "probe.mounts.readonly",
+        "probe.writes.readonly",
+        "container.binds",
+        "container.mounts"
+      ]
+    },
+    {
+      "id": "no-artifact-return",
+      "description": "No artifacts mount",
+      "rejected": true,
+      "detectorProven": true,
+      "failedChecks": [
+        "probe.mounts.list",
+        "probe.workspace.exported",
+        "probe.writes.artifacts",
+        "probe.artifacts.returned",
+        "container.binds",
+        "container.mounts"
+      ]
+    },
+    {
+      "id": "unprotected-host",
+      "description": "Host can reach the loopback canary and create a private scratch file",
+      "rejected": true,
+      "detectorProven": true,
+      "failedChecks": [
+        "probe.writes.readonly",
+        "probe.network.canary"
+      ]
+    }
+  ],
+  "runtimeDigest": "2ee7dd2e0e84b10368dad04f282265ba5e58ece5d670ca844a3702be9274b06f",
+  "probeIdentity": {
+    "kernel": "7.0.14-linuxkit",
+    "machine": "arm64"
+  },
+  "taskTrial": {
+    "schema": 1,
+    "binding": "52f467e116b62a7f26917dd311c93f9bdcc188381a6e8cbe312d11105c063e8e",
+    "containers": [
+      "e223f89d1ee9d0ebe8ecd83a789fa1fd246cd7b2c1a2d3b768f01f102d8234a5",
+      "8be51553b8a1df794b9e76fea35380e0e928b688f75d2e3e5cd0a3fe59a10654",
+      "921de8e1117f78cfdc772e138742ea24253f4ce213378c5f69bc5d37a7adb919"
+    ],
+    "handoffs": [
+      "c4731bc1debac4846998ef2ce7b5eb09a9f724f0851045a2bfb9a6a2aa76cf47",
+      "d383b93fa079b629cf27a7d33b9dc975ee64a522f5ed1b34f916cc7fae674010"
+    ],
+    "duplicateRejected": true,
+    "staleRejected": true,
+    "supervisorRecovery": "simulated-loss-before-publication"
+  },
+  "trialDigest": "ee80de43693310b6a64ce92427402694c5d702889cf32d658c542cecca08ade0",
+  "git": {
+    "base": "76a7fa367a41b9422b371dfc69123368bba8c05c",
+    "dirty": true
+  },
+  "scope": [
+    "The guest is a container inside the local Docker daemon's Linux VM. Isolation of that VM from the host is provided by the Docker runtime and was not measured by this gate.",
+    "Read-only enforcement is established by refused file creation at the surveyed paths and by the daemon's own record of the container. Other locations were not individually probed.",
+    "The Docker-socket detector was exercised with a socket created inside the guest, because Docker Desktop file sharing does not transfer Unix sockets.",
+    "Two synthetic calculations used three isolated attempts. The fixture simulated supervisor loss before publishing the second handoff.",
+    "Only inert fixtures ran. No agent shell or shell tool was exposed. No agent or model was launched.",
+    "This is a record of one run on one guest. It authorizes nothing by itself and becomes stale when the specification, probe or gate changes."
+  ]
+}

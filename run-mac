@@ -1,0 +1,100 @@
+#!/bin/sh
+set -eu
+root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export HARNESS_CLI="$root/src/cli.ts"
+export HARNESS_NODE="$(command -v node)"
+unset RIG_MAC_VOICE RIG_MAC_PRACTICE
+case "$#:${1:-}" in
+  0:) ;;
+  1:--voice) export RIG_MAC_VOICE=1 ;;
+  1:--build-only|2:--build-only) ;;
+  1:--voice-practice)
+    case "${HARNESS_HOME:-}" in
+      /private/tmp/rig-waymark-??????/profile) ;;
+      *) echo 'Use make voice-mac for a disposable profile.' >&2; exit 2 ;;
+    esac
+    export RIG_MAC_VOICE=1 RIG_MAC_PRACTICE=1
+    ;;
+  *) echo 'Usage: ./rig mac [--voice | --build-only [PRIVATE_DIRECTORY]]' >&2; exit 2 ;;
+esac
+launch_rig_bundle(){
+  if [ "$1" = --build-only ]; then exit 0; fi
+  exec "$app/Contents/MacOS/HarnessMac"
+}
+# A stable native application identity supports microphone consent and AX.
+# Ad-hoc signing is local only. No signing account or download is involved.
+umask 077
+package_bundle(){
+  product=$1
+  bundle=$2
+  mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+  cp "$product/HarnessMac" "$bundle/Contents/MacOS/HarnessMac"
+  cp "$root/mac/VoiceUsage.plist" "$bundle/Contents/Info.plist"
+  cp -R "$product/HarnessMac_HarnessMac.bundle" "$bundle/Contents/Resources/"
+  /usr/bin/codesign --force --sign - --timestamp=none "$bundle"
+  /usr/bin/codesign --verify --strict "$bundle"
+}
+
+if [ "$#" -eq 2 ]; then
+  CDPATH= cd -P -- "$2"
+  "$HARNESS_NODE" --input-type=module - "$2" <<'JS'
+import {readdirSync, statSync} from 'node:fs';
+const stat = statSync('.');
+if (process.cwd() !== process.argv[2] || stat.uid !== process.getuid() ||
+    (stat.mode & 0o7777) !== 0o700 || readdirSync('.').length !== 0) {
+  console.error('Choose an empty, user-owned, mode-0700 directory using its physical absolute path.');
+  process.exit(2);
+}
+JS
+  # An exclusive reservation also prevents concurrent builds in this destination.
+  mkdir .rig-build
+  trap 'rm -rf ./.rig-build' EXIT
+  scratch="$(pwd -P)/.rig-build"
+  swift build --package-path "$root/mac" --scratch-path "$scratch/swift" --product HarnessMac
+  package_bundle "$scratch/swift/debug" "$scratch/Rig.app"
+  "$HARNESS_NODE" --input-type=module - <<'JS'
+import {readdirSync, renameSync} from 'node:fs';
+const entries = readdirSync('.');
+if (entries.length !== 1 || entries[0] !== '.rig-build') {
+  console.error('The private staging directory changed during the build.');
+  process.exit(1);
+}
+renameSync('.rig-build/Rig.app', 'Rig.app');
+JS
+  exit 0
+fi
+swift build --package-path "$root/mac" --product HarnessMac
+build="$root/mac/.build"
+product="$build/debug"
+app="$build/Rig.app"
+stage=$(mktemp -d "$build/rig-app.XXXXXXXX")
+trap 'rm -rf "$stage/Rig.app"' EXIT
+package_bundle "$product" "$stage/Rig.app"
+# The rehearsal must not replace an installed or running bundle.
+if [ "${1:-}" = --voice-practice ]; then
+  practice="$HARNESS_HOME/Rig.app"
+  [ ! -e "$practice" ] && [ ! -L "$practice" ] || exit 1
+  mv "$stage/Rig.app" "$practice"
+  rmdir "$stage"
+  exec "$practice/Contents/MacOS/HarnessMac"
+fi
+if [ -e "$app" ] || [ -L "$app" ]; then
+  if [ -L "$app" ] || [ ! -f "$app/Contents/MacOS/HarnessMac" ] ||
+     [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist" 2>/dev/null)" != org.rig.HarnessMac ]; then
+    echo 'Unexpected local app bundle. Check mac/.build/Rig.app.' >&2
+    exit 1
+  fi
+  if diff -qr "$stage/Rig.app" "$app" >/dev/null; then
+    rm -rf "$stage/Rig.app"
+    rmdir "$stage"
+    launch_rig_bundle "${1:-}"
+  fi
+  mv "$app" "$stage/previous.app"
+fi
+if ! mv "$stage/Rig.app" "$app"; then
+  if [ -d "$stage/previous.app" ]; then mv "$stage/previous.app" "$app"; fi
+  exit 1
+fi
+if [ -d "$stage/previous.app" ]; then rm -rf "$stage/previous.app"; fi
+rmdir "$stage"
+launch_rig_bundle "${1:-}"

@@ -1,0 +1,743 @@
+import {bindIntake} from './settings.intake.js';
+
+const $=selector=>document.querySelector(selector);
+const els={
+  config:$('#configuration'), content:$('#settings-content'), startup:$('#startup'), routes:$('#route-fields'),
+  providers:$('#provider-fields'), connectors:$('#connector-fields'), timeout:$('#timeout'), save:$('#save'), refresh:$('#refresh'),
+  savebar:$('#savebar'), saveState:$('#save-state'), consent:$('#consent'), consentSummary:$('#consent-summary'),
+  notice:$('#notice'), addProvider:$('#add-provider'), addConnector:$('#add-connector'), discovered:$('#discovered'),
+  diagnostics:$('#diagnostic-form'), diagnosticRole:$('#diagnostic-role'), diagnosticText:$('#diagnostic-text'),
+  diagnosticTarget:$('#diagnostic-target'), diagnosticContext:$('#diagnostic-context'), diagnosticFile:$('#diagnostic-file'),
+  diagnosticResult:$('#diagnostic-result'), audio:$('#diagnostic-audio'), runDiagnostic:$('#run-diagnostic'),
+  assistant:$('#assist-form'), assistText:$('#assist-text'), assistTarget:$('#assist-target'), ask:$('#ask-assistant'),
+  suggestion:$('#suggestion'), suggestionText:$('#suggestion-text'), apply:$('#apply-suggestion')
+};
+const roles={
+  chat:['Chat','Questions, attached context and selected document passages with their discussion'],
+  code:['Code','Request and explicitly supplied code or context'],
+  transcribe:['Transcription','Recorded microphone audio or a selected WAV'],
+  speak:['Speech output','Text selected for playback'],
+  image:['Image understanding','Selected image and prompt'],
+  video:['Video understanding','Selected video and prompt'],
+  control:['Assistant control','Typed settings requests and available settings choices']
+};
+const providerTypes={ollama:'Ollama',compatible:'OpenAI-compatible',gateway:'Rig gateway'};
+const capabilities={
+  builtin:['chat','code','transcribe','speak','control'],
+  ollama:['chat','code','image','control'],
+  compatible:['chat','code','transcribe','speak','image','control'],
+  gateway:Object.keys(roles)
+};
+const fixtures={relay:'Relay fixture',media:'Media fixture',work:'Work fixture'};
+const protocols={current:'Current',legacy:'Legacy'};
+const builtinModels={chat:'Qwen',code:'Qwen',control:'Qwen',transcribe:'Whisper',speak:'macOS'};
+const chatControl='$chat';
+const modelModes={'model-free':'No model routes enabled','local-only':'On-device routes only',
+  'provider-only':'Configured provider routes only','mixed':'On-device and configured provider routes'};
+const routeStates={ready:'Enabled',inactive:'Provider disabled for this session',unavailable:'Runtime unavailable',disabled:'Disabled'};
+const idPattern=/^[a-z][a-z0-9-]{0,31}$/;
+const maxProviders=8,maxConnectors=8;
+const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const options=(values,selected)=>Object.entries(values).map(([value,label])=>
+  `<option value="${escape(value)}"${selected===value?' selected':''}>${escape(label)}</option>`).join('');
+
+const incoming=/^#key=([a-f0-9]{64})$/.exec(location.hash);
+if(incoming){
+  sessionStorage.setItem('rig',incoming[1]);
+  history.replaceState(null,'',location.pathname+location.search);
+}
+const key=sessionStorage.getItem('rig');
+const nativeSettings=!!window.webkit?.messageHandlers?.rigNavigate;
+const sampleFileRoles=['image','video','transcribe'];
+if(!window.opener){
+  $('.exit').hidden=true;
+  $('.brand').removeAttribute('href');
+}
+let saved,draft,original,pending=false,saveUnknown=false,suggestion,noticeTimer,audioURL;
+let modelChoices=new Map();
+let diagnosticRequest;
+const cancelDiagnostic=document.createElement('button');
+cancelDiagnostic.type='button';
+cancelDiagnostic.className='button secondary';
+cancelDiagnostic.textContent='Cancel sample';
+cancelDiagnostic.hidden=true;
+cancelDiagnostic.onclick=()=>diagnosticRequest?.abort();
+els.runDiagnostic.after(cancelDiagnostic);
+
+async function api(action,body={},format='json',revision,signal){
+  const headers={'content-type':format==='wav'?'audio/wav':'application/json','x-rig-session':key};
+  if(revision)headers['x-rig-revision']=revision;
+  const response=await fetch('/api/'+action,{method:'POST',headers,signal,body:format==='wav'?body:JSON.stringify(body)});
+  if(response.ok&&action==='speak')return response.blob();
+  const data=await response.json();
+  if(!response.ok)throw Object.assign(Error(data.error||'The request failed.'),{status:response.status});
+  return data;
+}
+
+function notice(message){
+  clearTimeout(noticeTimer);
+  els.notice.textContent=message;
+  els.notice.hidden=false;
+  noticeTimer=setTimeout(()=>els.notice.hidden=true,9000);
+}
+
+function error(reason){
+  notice(reason instanceof Error?reason.message:'The request failed.');
+}
+
+function editorState(settings){
+  const {config}=settings;
+  return {
+    providers:config.providers.map(p=>({...p,enabled:settings.active.includes(p.id),token:'',forget:false})),
+    routes:Object.fromEntries(Object.keys(roles).map(role=>[role,config.routes[role]?{...config.routes[role]}:null])),
+    controlFallback:config.controlFallback!==false,
+    connectors:config.connectors.map(c=>({...c})),
+    timeout:String(config.timeout)
+  };
+}
+
+function isDirty(){return !!draft&&JSON.stringify(draft)!==original;}
+
+function setSaveState(){
+  const dirty=isDirty();
+  els.saveState.textContent=saveUnknown?'Refresh to inspect the save outcome':pending?'Saving…':dirty?'Unsaved changes':'Saved';
+  els.saveState.classList.toggle('dirty',dirty||saveUnknown);
+  els.save.disabled=pending||saveUnknown||!dirty;
+  els.refresh.disabled=pending;
+  els.config.inert=pending;
+}
+
+function accept(settings){
+  diagnosticRequest?.abort();
+  saved=settings;
+  draft=editorState(settings);
+  original=JSON.stringify(draft);
+  saveUnknown=false;
+  modelChoices=new Map();
+  els.startup.hidden=true;
+  els.content.hidden=false;
+  els.savebar.hidden=false;
+  els.discovered.hidden=true;
+  clearAudio();
+  els.diagnosticResult.hidden=true;
+  clearSuggestion();
+  render();
+}
+
+async function refresh(){
+  if(pending||isDirty()&&!saveUnknown&&!confirm('Discard unsaved settings and load the saved configuration?'))return;
+  els.refresh.disabled=true;
+  try{accept(await api('settings'));}
+  catch(reason){error(reason);}
+  finally{setSaveState();}
+}
+
+function availableProvider(role,id){
+  if(id==='builtin')return saved.localRoles?.includes(role)??(saved.builtin&&capabilities.builtin.includes(role));
+  return draft.providers.some(p=>p.id===id&&capabilities[p.kind]?.includes(role));
+}
+
+function providersFor(role){
+  const names={'':'Disabled'};
+  if(role==='control')names[chatControl]='Use chat route';
+  if(availableProvider(role,'builtin'))names.builtin='On-device model';
+  else if(draft.routes[role]?.provider==='builtin')names.builtin='On-device · unavailable';
+  for(const p of draft.providers){
+    if(idPattern.test(p.id)&&p.id!=='builtin'&&capabilities[p.kind]?.includes(role))names[p.id]=p.label||p.id;
+  }
+  return names;
+}
+
+function renderRoutes(){
+  const activeMode=modelModes[saved.routing?.activeMode];
+  const configuredMode=modelModes[saved.routing?.configuredMode];
+  const overview=activeMode?'<p class="subtle" role="status">Saved session · '+escape(activeMode)+
+    (configuredMode&&configuredMode!==activeMode?' · Configured · '+escape(configuredMode):'')+
+    (saved.audioOnly?' · Local audio only. Choose a connected Chat model for answers.':'')+'</p>':'';
+  els.routes.innerHTML=overview+Object.entries(roles).map(([role,[label,details]])=>{
+    const route=draft.routes[role],fallback=role==='control'&&draft.controlFallback&&!route;
+    const selected=route?.provider??(fallback?chatControl:'');
+    const choices=modelChoices.get(route?.provider)??[];
+    const state=routeStates[saved.routing?.roles.find(item=>item.role===role)?.state];
+    return `<div class="route">
+      <div><h3>${label}</h3><small>${details}</small>${state?'<small>Saved · '+escape(state)+'</small>':''}${fallback?'<small>Uses the saved chat route when enabled.</small>':''}</div>
+      <label>Provider<select data-role="${role}" data-field="provider">${options(providersFor(role),selected)}</select></label>
+      ${role==='speak'&&selected==='builtin'?`<label>Voice<select data-role="speak" data-field="localVoice">
+        ${options({...((saved.natural||route.model==='Kokoro')?{af_heart:'Kokoro · Heart',am_michael:'Kokoro · Michael'}:{}),macOS:'macOS · Samantha'},route.model==='Kokoro'?route.voice??'af_heart':'macOS')}</select>
+        <small>${saved.natural?'Local playback · Test after saving':route.model==='Kokoro'?'Kokoro unavailable · choose another voice':'Optional neural voices · make voice-natural on a supported Mac'}</small></label>`:`<label>Model<input maxlength="160" data-role="${role}" data-field="model" ${choices.length?`list="models-${role}"`:''}
+        value="${escape(route?.model)}" ${selected==='builtin'?'readonly':''} placeholder="${fallback?'Saved chat model':selected?'Model ID':'Select a provider'}" ${route?'required':'disabled'}>
+        ${choices.length?`<datalist id="models-${role}">${choices.map(model=>`<option value="${escape(model)}"></option>`).join('')}</datalist>`:''}
+      </label>`}
+      ${route&&role==='speak'&&selected!=='builtin'?'<label class="wide">Voice <small>Optional</small><input maxlength="160" data-role="speak" data-field="voice" value="'+escape(route.voice)+'"></label>':''}
+    </div>`;
+  }).join('');
+}
+
+function providerSaved(provider){return saved.config.providers.find(p=>p.id===provider.id&&p.kind===provider.kind&&p.url===provider.url);}
+function probeAvailable(provider){return !!providerSaved(provider)&&saved.active.includes(provider.id);}
+
+function renderProviders(){
+  els.addProvider.disabled=draft.providers.length>=maxProviders;
+  els.providers.innerHTML=draft.providers.length?draft.providers.map((p,i)=>{
+    const persisted=providerSaved(p);
+    const authenticated=persisted&&saved.authenticated.includes(p.id);
+    const active=persisted&&saved.active.includes(p.id);
+    const data=field=>`data-provider="${i}" data-field="${field}"`;
+    return `<div class="row" data-provider-row="${i}">
+      <div class="row-head"><h3>${escape(p.label||p.id||'New provider')}</h3>
+        <div class="actions"><small class="status${active?' active':''}">${active?'Enabled for this session':'Disabled in saved settings'}</small>
+          <button type="button" class="button ghost danger" data-remove-provider="${i}" aria-label="Remove provider ${escape(p.label||p.id)}">Remove</button>
+        </div>
+      </div>
+      <div class="grid">
+        <label>Provider ID<input ${data('id')} value="${escape(p.id)}" pattern="[a-z][a-z0-9\\-]{0,31}" maxlength="32" required></label>
+        <label>Display name<input ${data('label')} value="${escape(p.label)}" maxlength="80" required></label>
+        <label>Protocol<select ${data('kind')}>${options(providerTypes,p.kind)}</select></label>
+        <label class="full">Endpoint URL<input type="url" ${data('url')} value="${escape(p.url)}" maxlength="300" required
+          placeholder="${p.kind==='ollama'?'http://127.0.0.1:11434':p.kind==='compatible'?'http://127.0.0.1:8080/v1':'https://127.0.0.1:8443/rig'}"></label>
+      </div>
+      <div class="auth-row">
+        <label>Access token <small>${authenticated?'Saved token available':'Optional'}</small>
+          <input type="password" autocomplete="new-password" ${data('token')} maxlength="4096" placeholder="${authenticated?'Enter to replace':'Enter token'}" ${p.forget?'disabled':''}>
+        </label>
+        <label class="checkbox"><input type="checkbox" ${data('forget')} ${p.forget?'checked':''} ${authenticated||p.forget?'':'disabled'}>Forget token</label>
+      </div>
+      <div class="row-head">
+        <label class="checkbox"><input type="checkbox" ${data('enabled')} ${p.enabled?'checked':''}>Enable for this session</label>
+        <button type="button" class="button secondary" data-probe="${i}" ${probeAvailable(p)?'':'disabled'}>List models</button>
+      </div>
+      <p class="subtle" data-probe-result="${i}" role="status" hidden></p>
+    </div>`;
+  }).join(''):'<p class="empty">No additional providers configured.</p>';
+  draft.providers.forEach((provider,i)=>{
+    const input=els.providers.querySelector(`[data-provider="${i}"][data-field="token"]`);
+    if(input)input.value=provider.token;
+  });
+}
+
+function renderConnectors(){
+  els.addConnector.disabled=draft.connectors.length>=maxConnectors;
+  els.connectors.innerHTML=draft.connectors.length?draft.connectors.map((c,i)=>{
+    const data=field=>`data-connector="${i}" data-field="${field}"`;
+    return `<div class="row">
+      <div class="row-head"><h3>${escape(c.id||'New MCP source')}</h3>
+        <button type="button" class="button ghost danger" data-remove-connector="${i}" aria-label="Remove source ${escape(c.id)}">Remove</button>
+      </div>
+      <div class="grid">
+        <label>Source ID<input ${data('id')} value="${escape(c.id)}" pattern="[a-z][a-z0-9\\-]{0,31}" maxlength="32" required></label>
+        <label>Protocol<select ${data('protocol')}>${options(protocols,c.protocol)}</select></label>
+        <label>Source<select ${data('fixture')}>${options({...fixtures,endpoint:'Loopback MCP endpoint'},c.fixture??'endpoint')}</select></label>
+        ${c.fixture?'':`<label class="full">Endpoint URL<input type="url" ${data('url')} maxlength="100" value="${escape(c.url)}"
+          placeholder="http://127.0.0.1:8765/mcp" required></label>`}
+      </div>
+    </div>`;
+  }).join(''):'<p class="empty">No MCP sources configured.</p>';
+}
+
+function savedRoute(role){
+  return saved.config.routes[role]??(role==='control'&&saved.config.controlFallback!==false?saved.config.routes.chat:null);
+}
+
+function describeTarget(role){
+  const route=savedRoute(role);
+  if(!route)return 'No saved '+roles[role][0].toLowerCase()+' route is available.';
+  if(route.provider==='builtin')return 'On-device model · '+route.model+(route.model==='Kokoro'?' · '+(route.voice==='am_michael'?'Michael':'Heart'):'');
+  const provider=saved.config.providers.find(p=>p.id===route.provider);
+  return provider&&saved.active.includes(provider.id)?provider.label+' · '+route.model+' · '+provider.url:
+    'The saved '+roles[role][0].toLowerCase()+' provider is disabled for this session.';
+}
+
+function routeActive(role){
+  const route=savedRoute(role);
+  return !!route&&(route.provider==='builtin'?availableProvider(role,'builtin')&&(route.model!=='Kokoro'||saved.natural):saved.active.includes(route.provider));
+}
+
+function renderDiagnostics(){
+  const role=els.diagnosticRole.value;
+  const usesFile=sampleFileRoles.includes(role);
+  const sampleUnavailable=nativeSettings&&usesFile;
+  const supported={image:['image/png,image/jpeg','Choose a PNG or JPEG up to 8 MiB.'],video:['video/mp4','Choose an MP4 up to 8 MiB.'],
+    transcribe:['audio/wav,.wav','Choose a standard PCM WAV under 960,044 bytes.']};
+  els.diagnosticTarget.textContent=describeTarget(role)+(sampleUnavailable?' Open Settings in the browser to choose a local sample file.':'');
+  els.diagnosticText.required=role!=='transcribe';
+  els.diagnosticText.maxLength=role==='speak'?1600:1000;
+  $('#diagnostic-prompt').hidden=role==='transcribe';
+  $('#diagnostic-context-field').hidden=role!=='code';
+  els.diagnosticFile.required=usesFile&&!sampleUnavailable;
+  $('#diagnostic-file-field').hidden=!usesFile||sampleUnavailable;
+  if(usesFile){
+    els.diagnosticFile.accept=supported[role][0];
+    $('#diagnostic-file-help').textContent=supported[role][1];
+  }
+  els.runDiagnostic.disabled=!!diagnosticRequest||!routeActive(role)||sampleUnavailable;
+  els.ask.disabled=!routeActive('control');
+  els.assistTarget.textContent=describeTarget('control');
+}
+
+function render(){
+  renderRoutes();
+  renderProviders();
+  renderConnectors();
+  renderDiagnostics();
+  els.timeout.value=draft.timeout;
+  setSaveState();
+}
+
+function forgetChangedEndpoint(provider,index){
+  provider.enabled=false;
+  provider.token='';
+  provider.forget=false;
+  const row=els.providers.querySelector(`[data-provider-row="${index}"]`);
+  row.querySelector('[data-field="enabled"]').checked=false;
+  row.querySelector('[data-probe]').disabled=true;
+  const token=row.querySelector('[data-field="token"]');
+  token.value='';
+  token.disabled=false;
+  const forget=row.querySelector('[data-field="forget"]');
+  forget.checked=false;
+  forget.disabled=!providerSaved(provider)||!saved.authenticated.includes(provider.id);
+  const status=row.querySelector('.status');
+  status.classList.remove('active');
+  status.textContent='Edited destination · enable again';
+}
+
+els.config.addEventListener('input',event=>{
+  const target=event.target;
+  if(target===els.timeout)draft.timeout=target.value;
+  else if(target.dataset.role){
+    const {role,field}=target.dataset;
+    if(field==='localVoice'){
+      draft.routes.speak=target.value==='macOS'?{provider:'builtin',model:'macOS'}:{provider:'builtin',model:'Kokoro',voice:target.value};
+    }else if(field==='provider'){
+      const selected=target.value;
+      if(role==='control')draft.controlFallback=selected===chatControl;
+      draft.routes[role]=selected&&selected!==chatControl?
+        {provider:selected,model:selected==='builtin'?(role==='speak'&&saved.natural?'Kokoro':builtinModels[role]):''}:null;
+      renderRoutes();
+      const next=els.routes.querySelector(`[data-role="${role}"][data-field="${selected==='builtin'&&role==='speak'?'localVoice':draft.routes[role]?'model':'provider'}"]`);
+      next?.focus({preventScroll:true});
+      if(selected==='builtin')next?.select?.();
+    }else draft.routes[role][field]=target.value;
+  }else if(target.dataset.provider!==undefined){
+    const index=Number(target.dataset.provider),p=draft.providers[index],field=target.dataset.field;
+    const previous=p[field];
+    p[field]=target.type==='checkbox'?target.checked:target.value;
+    if(['id','url','kind'].includes(field)&&p[field]!==previous){
+      forgetChangedEndpoint(p,index);
+      if(field==='id'&&p.id!==previous){
+        for(const route of Object.values(draft.routes))if(route?.provider===previous)route.provider=p.id;
+      }
+      if(field==='kind'){
+        for(const role of Object.keys(roles))if(draft.routes[role]?.provider===p.id&&!availableProvider(role,p.id))draft.routes[role]=null;
+        renderProviders();
+        els.providers.querySelector(`[data-provider="${index}"][data-field="kind"]`)?.focus();
+      }
+      renderRoutes();
+    }
+    if(field==='forget'){
+      p.token='';
+      const input=els.providers.querySelector(`[data-provider="${index}"][data-field="token"]`);
+      input.disabled=p.forget;
+      input.value='';
+    }
+    if(field==='label')renderRoutes();
+  }else if(target.dataset.connector!==undefined){
+    const index=Number(target.dataset.connector),c=draft.connectors[index],field=target.dataset.field;
+    if(field==='fixture'){
+      if(target.value==='endpoint'){delete c.fixture;c.url='';}
+      else {c.fixture=target.value;delete c.url;}
+      renderConnectors();
+      els.connectors.querySelector(`[data-connector="${index}"][data-field="fixture"]`)?.focus();
+    }else c[field]=target.value;
+  }
+  setSaveState();
+});
+
+function nextId(prefix,rows){
+  let n=1;
+  while(rows.some(row=>row.id===prefix+'-'+n))n++;
+  return prefix+'-'+n;
+}
+
+els.addProvider.onclick=()=>{
+  if(draft.providers.length>=maxProviders)return;
+  const i=draft.providers.length;
+  draft.providers.push({id:nextId('provider',draft.providers),label:'',kind:'ollama',url:'',enabled:false,token:'',forget:false});
+  renderProviders();
+  els.providers.querySelector(`[data-provider="${i}"][data-field="id"]`)?.focus();
+  setSaveState();
+};
+
+els.addConnector.onclick=()=>{
+  if(draft.connectors.length>=maxConnectors)return;
+  const i=draft.connectors.length;
+  draft.connectors.push({id:nextId('source',draft.connectors),protocol:'current',fixture:'relay'});
+  renderConnectors();
+  els.connectors.querySelector(`[data-connector="${i}"][data-field="id"]`)?.focus();
+  setSaveState();
+};
+
+els.providers.onclick=async event=>{
+  const button=event.target.closest('button');
+  if(button?.dataset.removeProvider!==undefined){
+    const [removed]=draft.providers.splice(Number(button.dataset.removeProvider),1);
+    for(const role of Object.keys(roles))if(draft.routes[role]?.provider===removed.id)draft.routes[role]=null;
+    renderProviders();
+    renderRoutes();
+    els.addProvider.focus();
+    setSaveState();
+  }else if(button?.dataset.probe!==undefined){
+    const i=Number(button.dataset.probe),provider=draft.providers[i];
+    if(!probeAvailable(provider))return;
+    const revision=saved.revision;
+    const result=els.providers.querySelector(`[data-probe-result="${i}"]`);
+    result.hidden=false;
+    result.textContent='Fetching available models…';
+    button.disabled=true;
+    try{
+      const data=await api('probe',{revision,provider:provider.id});
+      if(saved.revision!==revision||!result.isConnected)return;
+      const models=Array.isArray(data.models)?data.models.filter(model=>typeof model==='string').slice(0,150):[];
+      modelChoices.set(provider.id,models);
+      renderRoutes();
+      result.textContent=data.message||`${models.length} models available. You can also enter a model ID manually.`;
+    }catch(reason){result.textContent=reason.message;error(reason);}
+    finally{button.disabled=!probeAvailable(provider);}
+  }
+};
+
+els.connectors.onclick=event=>{
+  const button=event.target.closest('[data-remove-connector]');
+  if(!button)return;
+  draft.connectors.splice(Number(button.dataset.removeConnector),1);
+  renderConnectors();
+  els.addConnector.focus();
+  setSaveState();
+};
+
+function providerURL(provider){
+  const value=provider.url.trim();
+  if(!/^https?:\/\/[^\\?#@\s]+$/.test(value))throw Error('Use HTTPS or loopback HTTP for '+provider.id+'.');
+  const url=new URL(value);
+  if(url.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(url.hostname))
+    throw Error('HTTP provider endpoints must use localhost, 127.0.0.1, or [::1].');
+  if(provider.kind==='compatible'&&!url.pathname.replace(/\/+$/,'').endsWith('/v1'))
+    throw Error('The OpenAI-compatible base URL must end in /v1.');
+  return value;
+}
+
+function checkedId(id,label){
+  if(!idPattern.test(id)||['builtin','constructor','prototype'].includes(id))throw Error('Choose a valid '+label+' ID.');
+  return id;
+}
+
+function configuration(){
+  const providers=draft.providers.map(p=>({
+    id:checkedId(p.id,'provider'),label:p.label.trim(),kind:p.kind,url:providerURL(p)
+  }));
+  if(new Set(providers.map(p=>p.id)).size!==providers.length)throw Error('Provider IDs must be unique.');
+  const active=draft.providers.filter(p=>p.enabled).map(p=>p.id);
+  const tokens=Object.fromEntries(draft.providers.flatMap(p=>{
+    if(p.forget)return [[p.id,'']];
+    if(!p.token)return [];
+    if(!p.enabled)throw Error('Enable '+p.id+' for this session to use its new token.');
+    if(!/^[!-~]+$/.test(p.token))throw Error('Provider tokens cannot contain spaces or control characters.');
+    return [[p.id,p.token]];
+  }));
+  const routes=Object.fromEntries(Object.entries(draft.routes).map(([role,route])=>{
+    if(!route)return [role,null];
+    if(route.provider==='builtin'&&!availableProvider(role,'builtin')&&
+       JSON.stringify(route)===JSON.stringify(saved.config.routes[role]))return [role,route];
+    if(!availableProvider(role,route.provider))throw Error('Choose a provider that supports '+roles[role][0].toLowerCase()+'.');
+    const model=route.model.trim(),voice=route.voice?.trim();
+    if(!model)throw Error('Enter a model for '+roles[role][0].toLowerCase()+'.');
+    return [role,{provider:route.provider,model,...(role==='speak'&&voice?{voice}:{})}];
+  }));
+  const connectors=draft.connectors.map(c=>{
+    const id=checkedId(c.id,'MCP source');
+    if(c.fixture)return {id,protocol:c.protocol,fixture:c.fixture};
+    const url=c.url.trim(),match=/^http:\/\/127\.0\.0\.1:(\d{4,5})\/mcp$/.exec(url);
+    if(!match||Number(match[1])<1024||Number(match[1])>65535)
+      throw Error('Use http://127.0.0.1:PORT/mcp with a port from 1024 to 65535.');
+    return {id,protocol:c.protocol,url};
+  });
+  if(new Set(connectors.map(c=>c.id)).size!==connectors.length)throw Error('MCP source IDs must be unique.');
+  const timeout=Number(draft.timeout);
+  if(!Number.isInteger(timeout)||timeout<5||timeout>55)throw Error('Choose an integer request timeout from 5 to 55 seconds.');
+  return {revision:saved.revision,config:{providers,routes,connectors,timeout,controlFallback:draft.controlFallback},active,tokens};
+}
+
+function consentText(next){
+  const {providers,routes}=next.config;
+  els.consentSummary.replaceChildren();
+  const paragraph=document.createElement('p');
+  paragraph.textContent=next.active.length?
+    'Enabled providers can receive the following input when you use their assigned capabilities. Connections and tokens expire when this Rig session ends.':
+    'Save the changed settings with all additional providers disabled for this session.';
+  els.consentSummary.append(paragraph);
+  if(next.active.length){
+    const list=document.createElement('ul');
+    for(const id of next.active){
+      const provider=providers.find(p=>p.id===id);
+      const entries=Object.entries(routes).filter(([,route])=>route?.provider===id);
+      if(!routes.control&&next.config.controlFallback&&routes.chat?.provider===id)entries.push(['control',routes.chat]);
+      const descriptions=entries.map(([role])=>roles[role][0]+' · '+roles[role][1]);
+      const item=document.createElement('li');
+      item.textContent=provider.label+' ('+provider.url+') · '+(descriptions.length?descriptions.join('; '):'No model route assigned')+
+        (Object.hasOwn(next.tokens,id)&&(next.tokens[id]?' · Replace session token':' · Forget session token')||'');
+      list.append(item);
+    }
+    els.consentSummary.append(list);
+  }
+  const revoked=saved.active.filter(id=>!next.active.includes(id));
+  if(revoked.length){
+    const paragraph=document.createElement('p');
+    paragraph.textContent='Revoke session access for '+revoked.join(', ')+'.';
+    els.consentSummary.append(paragraph);
+  }
+}
+
+els.config.onsubmit=event=>{
+  event.preventDefault();
+  if(!isDirty()||pending||saveUnknown||els.consent.open)return;
+  try{
+    const next=configuration();
+    consentText(next);
+    els.consent.returnValue='';
+    els.consent.showModal();
+    els.consent.onclose=async()=>{
+      if(els.consent.returnValue!=='save')return;
+      pending=true;
+      setSaveState();
+      try{
+        accept(await api('configure',next));
+        window.opener?.postMessage({type:'rig-settings'},location.origin);
+      }catch(reason){
+        saveUnknown=!reason.status||reason.status===409||reason.status>=500||/refresh settings/i.test(reason.message);
+        error(reason);
+      }finally{
+        pending=false;
+        setSaveState();
+      }
+    };
+  }catch(reason){error(reason);}
+};
+
+els.refresh.onclick=refresh;
+
+$('#discover').onclick=async event=>{
+  const button=event.currentTarget;
+  const revision=saved.revision;
+  const destination=els.discovered;
+  destination.hidden=false;
+  destination.textContent='Discovering capabilities…';
+  button.disabled=true;
+  try{
+    const data=await api('discover',{revision});
+    if(revision!==saved.revision)return;
+    destination.replaceChildren();
+    const caption=document.createElement('p');
+    const entries=Array.isArray(data.entries)?data.entries:[];
+    caption.textContent=`${entries.length} capabilities across ${data.sources??0} saved sources.`;
+    destination.append(caption);
+    if(entries.length){
+      const list=document.createElement('ul');
+      for(const item of entries.slice(0,80)){
+        const row=document.createElement('li'),name=document.createElement('strong');
+        name.textContent=item.name;
+        row.append(name,document.createTextNode([item.kind,item.source,item.protocol].filter(Boolean).join(' · ')));
+        list.append(row);
+      }
+      destination.append(list);
+    }
+  }catch(reason){if(revision===saved.revision)destination.textContent=reason.message;error(reason);}
+  finally{button.disabled=false;}
+};
+
+function clearAudio(){
+  els.audio.pause();
+  els.audio.hidden=true;
+  els.audio.removeAttribute('src');
+  if(audioURL)URL.revokeObjectURL(audioURL);
+  audioURL=undefined;
+}
+
+els.diagnosticRole.onchange=()=>{
+  clearAudio();
+  els.diagnosticFile.value='';
+  els.diagnosticResult.hidden=true;
+  renderDiagnostics();
+};
+
+function fileData(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.addEventListener('load',()=>resolve(String(reader.result).split(',')[1]??''),{once:true});
+    reader.addEventListener('error',()=>reject(Error('The selected file could not be read.')),{once:true});
+    reader.readAsDataURL(file);
+  });
+}
+
+async function diagnostic(role,revision,signal){
+  const text=els.diagnosticText.value.trim();
+  if(role!=='transcribe'&&(!text||text.length>els.diagnosticText.maxLength))throw Error('Enter a sample within the input length limit.');
+  if(role==='chat')return api('ask',{text,history:[],context:''},'json',revision,signal);
+  if(role==='code')return api('code',{revision,text,context:els.diagnosticContext.value},'json',revision,signal);
+  if(role==='speak')return api('speak',{text},'json',revision,signal);
+  const file=els.diagnosticFile.files[0];
+  if(!file||file.size===0)throw Error('Choose a nonempty sample file.');
+  if(role==='transcribe'){
+    if(file.size>960044||!(/\.wav$/i.test(file.name)||['audio/wav','audio/x-wav'].includes(file.type)))
+      throw Error('Choose a standard PCM WAV under 960,044 bytes.');
+    return api('transcribe',await file.arrayBuffer(),'wav',revision,signal);
+  }
+  const types=role==='image'?['image/png','image/jpeg']:['video/mp4'];
+  if(!types.includes(file.type)||file.size>8*1024*1024)
+    throw Error('Choose a supported '+role+' file up to 8 MiB.');
+  const data=await fileData(file);
+  return api('media',{revision,role,mime:file.type,data,text},'json',revision,signal);
+}
+
+els.diagnostics.onsubmit=async event=>{
+  event.preventDefault();
+  const role=els.diagnosticRole.value;
+  if(diagnosticRequest||!routeActive(role)||nativeSettings&&sampleFileRoles.includes(role))return;
+  if(!sampleFileRoles.includes(role)&&!els.diagnosticText.value.trim()){
+    els.diagnosticText.focus();
+    return;
+  }
+  const revision=saved.revision;
+  const controller=new AbortController();
+  diagnosticRequest=controller;
+  clearAudio();
+  els.diagnosticResult.hidden=false;
+  els.diagnosticResult.textContent='Running sample…';
+  els.runDiagnostic.disabled=true;
+  els.diagnosticRole.disabled=true;
+  cancelDiagnostic.hidden=false;
+  try{
+    const data=await diagnostic(role,revision,controller.signal);
+    if(revision!==saved.revision)return;
+    if(data instanceof Blob){
+      audioURL=URL.createObjectURL(data);
+      els.audio.src=audioURL;
+      els.audio.hidden=false;
+      els.diagnosticResult.textContent='Speech sample ready to play.';
+    }else els.diagnosticResult.textContent=data.text||'The provider returned no text.';
+  }catch(reason){
+    if(revision===saved.revision)els.diagnosticResult.textContent=controller.signal.aborted?'Sample cancelled.':reason.message;
+    if(!controller.signal.aborted)error(reason);
+  }finally{
+    diagnosticRequest=undefined;
+    cancelDiagnostic.hidden=true;
+    els.diagnosticRole.disabled=false;
+    renderDiagnostics();
+  }
+};
+
+const navigationLabels={
+  checkpoint:'Checkpoint',documents:'Documents',files:'Files',signals:'Incident signals',
+  investigate:'Investigation',sources:'Sources',activity:'Activity','attached.overview':'Attached tab overview','attached.history':'Attached tab history','attached.logs':'Attached fixture logs'
+};
+
+function clearSuggestion(){
+  suggestion=undefined;
+  els.suggestion.hidden=true;
+  els.suggestionText.textContent='';
+}
+
+function showSuggestion(action){
+  let summary,label='Apply to draft';
+  if(action.action==='navigate'&&Object.hasOwn(navigationLabels,action.target)){
+    summary='Open '+navigationLabels[action.target]+' in the current workspace.';
+    label='Review navigation';
+  }else if(action.action==='route'&&Object.hasOwn(roles,action.role)){
+    summary='Set '+roles[action.role][0].toLowerCase()+' to '+action.provider+' · '+action.model+'.';
+  }else if(action.action==='disable'&&Object.hasOwn(roles,action.role)){
+    summary='Disable the '+roles[action.role][0].toLowerCase()+' route.';
+  }else if(action.action==='connect'&&Object.hasOwn(fixtures,action.fixture)&&Object.hasOwn(protocols,action.protocol)){
+    summary='Add '+fixtures[action.fixture]+' as '+action.id+' using the '+protocols[action.protocol].toLowerCase()+' protocol.';
+  }else if(action.action==='disconnect'){
+    summary='Remove MCP source '+action.id+'.';
+  }
+  suggestion=summary?action:undefined;
+  els.suggestionText.textContent=summary??(action.action==='answer'&&typeof action.text==='string'&&action.text.trim()?
+    action.text:'No supported settings suggestion.');
+  els.apply.hidden=!suggestion;
+  els.apply.textContent=label;
+  els.suggestion.hidden=false;
+}
+
+els.assistant.onsubmit=async event=>{
+  event.preventDefault();
+  const text=els.assistText.value.trim(),revision=saved.revision;
+  if(!text||!routeActive('control'))return;
+  clearSuggestion();
+  els.ask.disabled=true;
+  try{
+    const action=await api('assist',{revision,text});
+    if(revision===saved.revision)showSuggestion(action);
+  }catch(reason){error(reason);}
+  finally{els.ask.disabled=!routeActive('control');}
+};
+
+$('#dismiss-suggestion').onclick=clearSuggestion;
+els.apply.onclick=()=>{
+  if(!suggestion||pending||saveUnknown)return;
+  const action=suggestion;
+  try{
+    if(action.action==='navigate'){
+      const target=action.target;
+      const handler=window.webkit?.messageHandlers?.rigNavigate;
+      if(handler)handler.postMessage(target);
+      else if(window.opener)window.opener.postMessage({type:'rig-navigate',target},location.origin);
+      else{
+        els.suggestionText.textContent='In Studio, enter /go '+target+' to review this navigation.';
+        els.apply.hidden=true;
+        suggestion=undefined;
+        return;
+      }
+    }else if(action.action==='route'){
+      if(!availableProvider(action.role,action.provider)||typeof action.model!=='string'||!action.model.trim())
+        throw Error('The suggested provider and model cannot be applied to this draft.');
+      draft.routes[action.role]={provider:action.provider,model:action.model};
+      if(action.role==='control')draft.controlFallback=false;
+    }else if(action.action==='disable'){
+      draft.routes[action.role]=null;
+      if(action.role==='control')draft.controlFallback=false;
+    }else if(action.action==='connect'){
+      if(!idPattern.test(action.id)||draft.connectors.some(c=>c.id===action.id)||draft.connectors.length>=maxConnectors)
+        throw Error('The suggested source ID is unavailable or the source limit was reached.');
+      draft.connectors.push({id:action.id,protocol:action.protocol,fixture:action.fixture});
+    }else if(action.action==='disconnect'){
+      if(!draft.connectors.some(c=>c.id===action.id))throw Error('The suggested source is absent from this draft.');
+      draft.connectors=draft.connectors.filter(c=>c.id!==action.id);
+    }
+    clearSuggestion();
+    render();
+    if(action.action!=='navigate')els.saveState.textContent='Suggestion applied to draft';
+  }catch(reason){error(reason);}
+};
+
+window.addEventListener('beforeunload',event=>{
+  if(!isDirty()&&!pending)return;
+  event.preventDefault();
+  event.returnValue='';
+});
+window.addEventListener('pagehide',clearAudio);
+document.addEventListener('keydown',event=>{
+  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'&&draft&&!pending&&!els.consent.open){
+    event.preventDefault();
+    els.config.requestSubmit();
+  }
+});
+for(const link of document.querySelectorAll('.rail nav a'))link.addEventListener('click',()=>{
+  document.querySelector('.rail nav [aria-current]')?.removeAttribute('aria-current');
+  link.setAttribute('aria-current','location');
+});
+
+if(key){
+  bindIntake(api);
+  try{accept(await api('settings'));}
+  catch(reason){els.startup.textContent=reason.message;}
+}else els.startup.textContent='Open Settings from the current Rig workspace or terminal.';

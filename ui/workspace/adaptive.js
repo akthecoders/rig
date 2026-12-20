@@ -1,0 +1,406 @@
+import {esc} from './views.js';
+import {ic} from './art.js';
+import {knowledgeView,knowledgeAction} from './adaptive-knowledge.js';
+import {workView,workAction} from './adaptive-work.js';
+
+const navigation={
+  context:['Project knowledge','stack'],research:['Research','search'],goals:['Goals','list'],
+  skills:['Private skills','spark'],delivery:['Delivery review','review']
+};
+const tool={
+  esc,
+  btn:(action,text,{id='',primary=false,selected,disabled=false}={})=>
+    `<button type="button" class="ad-button${primary?' ad-primary':''}" data-ad-action="${action}" data-id="${esc(id)}"
+      ${selected===undefined?'':`aria-pressed="${!!selected}"`} ${disabled?'disabled':''}>${esc(text)}</button>`,
+  field:(name,label,value='',properties='')=>
+    `<label>${esc(label)}<input name="${name}" value="${esc(value)}" ${properties}></label>`,
+  area:(name,label,value='',properties='')=>
+    `<label>${esc(label)}<textarea name="${name}" rows="3" ${properties}>${esc(value)}</textarea></label>`,
+  select:(name,label,choices,current='')=>
+    `<label>${esc(label)}<select name="${name}">${choices.map(([value,text])=>
+      `<option value="${esc(value)}" ${value===current?'selected':''}>${esc(text)}</option>`).join('')}</select></label>`,
+  submit:label=>`<button type="submit" class="ad-button ad-primary">${esc(label)}</button>`,
+  lineList:items=>items?.length?`<ul>${items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul>`:'',
+  json:value=>JSON.stringify(value,null,2),
+  parse:(value,label)=>{
+    try{return JSON.parse(value)}catch{throw Error('Enter valid JSON for '+label+'.')}
+  },
+  lines:value=>String(value??'').split(/\r?\n/).map(value=>value.trim()).filter(Boolean)
+};
+
+const phrase=value=>String(value??'').replaceAll('_',' ');
+const defaultRunnerPolicy={toolchain:'node',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:8192};
+const privateLeaseMs=5000;
+
+function revisionView(s){
+  const sources=s.list?.sources??[],comparisons=s.list?.revisionComparisons??[];
+  const repositories=sources.filter(source=>source.checkout);
+  if(!repositories.length&&!comparisons.length)return '';
+  const names=new Map(sources.map(source=>[source.id,source.name]));
+  return `<details class="ad-section ad-card" open><summary>Source revisions</summary>
+    ${repositories.map(({name,checkout})=>`<p class="ad-wrap"><strong>${esc(name)}</strong>
+      · local HEAD · ${esc(checkout.branch??'Detached')} · <code>${esc(checkout.commit)}</code></p>`).join('')}
+    ${comparisons.map(row=>`<div class="ad-card">
+      <div class="ad-row"><strong>${esc(names.get(row.repositorySourceId))} · ${row.kind==='deployment'?'Reported deployment':'Reported remote ref'}</strong>
+        <span class="ad-status">${esc(phrase(row.status))}</span></div>
+      <p class="ad-wrap">${esc(row.reported.service??row.reported.ref)}${row.reported.environment?' · '+esc(row.reported.environment):''} ·
+        <code>${esc(row.reported.commit)}</code></p>
+      ${row.reported.artifact?`<small class="ad-wrap">${esc(row.reported.deploymentId)} · ${esc(row.reported.artifact)}</small>`:''}
+    </div>`).join('')}</details>`;
+}
+
+function evidenceForm(s){
+  const {select,submit}=tool,form=s.prepEvidenceInput??{};
+  const choices=(kind,optional)=>[...(optional?[['','Choose if available']]:[['','Choose a snapshot']]),
+    ...s.prepFiles.filter(row=>row.kind===kind).map(row=>[row.fileId,row.name])];
+  const metrics=s.prepFiles.filter(row=>row.kind==='metrics');
+  const output=s.prepCorrelation;
+  return `<form class="ad-card ad-fields" data-ad-form="prep-correlate">
+    <h3>Correlate saved evidence</h3><p>Choose the policy and job inventory for this exact branch and patch.</p>
+    ${select('branchPolicyFileId','Branch policy',choices('decision'),form.branchPolicyFileId)}
+    ${select('pipelineFileId','CI inventory',choices('ci'),form.pipelineFileId)}
+    ${select('releaseFileId','Release record',choices('release',true),form.releaseFileId)}
+    ${select('forgeFileId','Forge readback',choices('decision',true),form.forgeFileId)}
+    ${select('forgeLedgerFileId','Independent forge ledger',choices('decision',true),form.forgeLedgerFileId)}
+    ${metrics.length?`<fieldset class="ad-checklist"><legend>Metrics snapshots · up to 3</legend>
+      ${metrics.map(row=>`<label><input type="checkbox" name="metricFileIds" value="${esc(row.fileId)}"
+        ${form.metricFileIds?.includes(row.fileId)?'checked':''}><span>${esc(row.name)}</span></label>`).join('')}</fieldset>`:''}
+    <div class="ad-actions">${submit('Compare evidence')}</div>
+  </form>${output?`<div class="ad-cards">
+    ${[['CI',output.ci],['Release',output.release],['Forge',output.forge]].map(([name,row])=>`<article class="ad-card">
+      <div class="ad-row"><strong>${name}</strong><span class="ad-status">${esc(phrase(row.status))}</span></div>
+      ${row.reason?`<p>${esc(row.reason)}</p>`:''}
+      ${row.checks?.length?tool.lineList(row.checks.map(check=>check.name+' · '+phrase(check.status)+' · '+check.attempts.length+' attempts')):''}
+      ${row.lineage?`<details><summary>Exact lineage</summary><pre tabindex="0">${esc(tool.json(row.lineage))}</pre></details>`:''}
+      ${row.intent?`<details><summary>Forge witness identifiers</summary><pre tabindex="0">${esc(tool.json(row.intent))}</pre></details>`:''}
+    </article>`).join('')}</div>`:''}`;
+}
+
+function preparationView(s){
+  const {area,btn,submit,json}=tool,record=s.delivery;
+  if(!record?.bundle||s.deliveryEdit||record.status==='stale'&&!s.prepReview?.receipt)return '';
+  const preview=s.prepReversal,review=s.prepReview,packet=s.prepPacket,reconciled=s.prepReconciled;
+  return `<section class="ad-section">
+    <h3>Prepare delivery</h3><div class="ad-actions">
+      ${record.status!=='stale'?btn('prep-mode','Runner packet',{id:'runner',selected:s.prepMode==='runner'})+
+        btn('prep-mode','Correlate evidence',{id:'evidence',selected:s.prepMode==='evidence'})+
+        btn('prep-reversal-open','Review private reversal',{selected:s.prepMode==='reversal'}):''}
+    </div>
+    ${s.prepMode==='runner'?`<form class="ad-card ad-fields" data-ad-form="prep-runner">
+      <h3>Disabled runner</h3><p>Review exact inputs, resource limits and the recorded isolation gate.</p>
+      ${area('policy','Verification policy JSON',json(s.prepRunnerPolicy??defaultRunnerPolicy),'required maxlength="8000"')}
+      <div class="ad-actions">${submit('Prepare packet')}</div></form>
+      ${packet?`<article class="ad-card"><strong>${esc(packet.admission.reason)}</strong>
+        <p>${esc(packet.runtime.gate.reason)}</p><small class="ad-wrap">Packet ${esc(packet.packetDigest)}</small>
+        <details><summary>Recorded isolation and resource policy</summary><pre tabindex="0">${esc(json({runtime:packet.runtime,recipe:packet.recipe}))}</pre></details>
+        <form class="ad-fields" data-ad-form="prep-runner-reconcile">
+          ${area('observations','Rehearsal attempt and observations JSON',s.prepRunnerObservation??'','required maxlength="24000"')}
+          <div class="ad-actions">${submit('Reconcile supplied observations')}</div>
+        </form>${reconciled?`<p>Supplied rehearsal · ${esc(phrase(reconciled.reportedStatus))}</p>`:''}</article>`:''}`:
+      s.prepMode==='evidence'?evidenceForm(s):
+      s.prepMode==='reversal'&&preview?`<article class="ad-card ad-accent">
+        <h3>Private draft reversal</h3><p>Discard the exact selected drafts and restore their imported snapshot contents.</p>
+        ${preview.files.map(file=>`<details open><summary>${esc(file.path)}</summary><pre tabindex="0">${esc(file.diff)}</pre></details>`).join('')}
+        ${review?`<p>Review ${esc(review.reviewId)} · ${esc(phrase(review.status))}</p>`:''}
+        ${review?.receipt?`<p>Checked ${esc(review.receipt.files.length)} restored draft result(s).</p>`:''}
+        <div class="ad-actions">
+          ${!review?btn('prep-reversal-review','Record review of this diff',{primary:true}):''}
+          ${review?.status==='reviewed'?btn('prep-reversal-apply','Discard reviewed drafts',{primary:true,disabled:s.prepApplying}):''}
+          ${review?btn('prep-reversal-status','Check reversal receipt'):''}
+        </div></article>`:''}
+  </section>`;
+}
+
+function clearPreparation(s){
+  for(const key of ['prepMode','prepFiles','prepEvidenceInput','prepCorrelation','prepPacket','prepRunnerPolicy','prepRunnerObservation',
+    'prepReconciled','prepReversal','prepReview','prepApplying'])delete s[key];
+}
+
+async function preparationAction(s,action,id,form,call,binding){
+  const record=s.delivery;
+  if(!record?.bundle||record.status==='stale'&&action!=='prep-reversal-status')throw Error('Refresh the current delivery before opening preparation.');
+  const {deliveryId,revision}=record,base={deliveryId,expectedRevision:revision,expectedTaskRevision:binding.taskRevision};
+  const showReversal=result=>{
+    s.prepReview=result;s.prepApplying=false;
+    if(result.receipt){s.delivery={...record,status:'stale',reviewDigest:undefined};s.deliveryReview=false;}
+  };
+  const readStatus=reviewId=>call('delivery.reversalStatus',{deliveryId,reviewId});
+  if(action==='prep-mode'&&['runner','evidence'].includes(id)){
+    if(id==='evidence')s.prepFiles=(await call('file.list')).files.filter(row=>!row.hasDraft&&!row.conflict);
+    s.prepMode=id;return;
+  }
+  if(action==='prep-runner'){
+    const policy=tool.parse(form.get('policy'),'the verification policy');
+    s.prepPacket=await call('delivery.runnerPacket',{...base,policy});
+    s.prepRunnerPolicy=policy;s.prepReconciled=undefined;return;
+  }
+  if(action==='prep-runner-reconcile'){
+    const raw=form.get('observations'),input=tool.parse(raw,'the rehearsal');
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['attempt','observations'].includes(key)))
+      throw Error('Supply only an attempt and observations.');
+    s.prepReconciled=await call('delivery.runnerReconcile',{...base,policy:s.prepRunnerPolicy,packetDigest:s.prepPacket.packetDigest,...input});
+    s.prepRunnerObservation=raw;return;
+  }
+  if(action==='prep-correlate'){
+    const {branchPolicyFileId,pipelineFileId,releaseFileId,forgeFileId,forgeLedgerFileId}=Object.fromEntries(form);
+    if(!branchPolicyFileId||!pipelineFileId)throw Error('Choose the branch policy and CI inventory snapshots.');
+    const metricFileIds=form.getAll('metricFileIds');
+    if(metricFileIds.length>3)throw Error('Choose up to three metrics snapshots.');
+    const options={branchPolicyFileId,pipelineFileId,releaseFileId:releaseFileId||undefined,
+      forgeFileId:forgeFileId||undefined,forgeLedgerFileId:forgeLedgerFileId||undefined,metricFileIds};
+    s.prepCorrelation=await call('delivery.correlate',{...base,...options});s.prepEvidenceInput=options;return;
+  }
+  if(action==='prep-reversal-open'){
+    if(s.prepApplying)throw Error('Check the receipt for the previous confirmation first.');
+    s.prepReversal=await call('delivery.reversalPreview',base);
+    s.prepReview=undefined;s.prepMode='reversal';return;
+  }
+  if(action==='prep-reversal-review'&&s.prepReversal&&!s.prepReview){
+    const result=await call('delivery.reversalReview',{...base,previewDigest:s.prepReversal.previewDigest});
+    showReversal(result.recovered?await readStatus(result.reviewId):result);return;
+  }
+  if(action==='prep-reversal-apply'&&s.prepReview?.status==='reviewed'){
+    if(s.prepApplying)throw Error('Check the receipt for the previous confirmation before trying again.');
+    const {reviewId}=s.prepReview;
+    s.prepApplying=true;
+    const result=await call('delivery.reversalApply',{...base,reviewId});
+    showReversal(result.recovered?await readStatus(reviewId):result);return;
+  }
+  if(action==='prep-reversal-status'&&s.prepReview?.reviewId){
+    showReversal(await readStatus(s.prepReview.reviewId));
+  }
+}
+
+export class AdaptiveWorkspace {
+  #dialog;
+  #binding;
+  #pane;
+  #state;
+  #busy=false;
+  #sequence=0;
+  #message;
+  #origin;
+  #researchLease;
+  #researchExpiry;
+  #researchRenewal;
+
+  get active(){return this.#dialog?.open===true}
+
+  open(pane,binding){
+    this.close(false);
+    this.#binding=binding;
+    this.#pane=pane;
+    this.#state={};
+    this.#origin=document.activeElement;
+    const dialog=document.createElement('dialog');
+    dialog.className='adaptiveDialog night';
+    dialog.setAttribute('aria-labelledby','ad-heading');
+    dialog.innerHTML=`<header class="ad-top"><span class="ad-mark">${ic('stack',21)}</span>
+      <div><h2 id="ad-heading"></h2><span class="ad-scope"></span></div>
+      <button type="button" data-ad-action="close" class="ad-close" aria-label="Close adaptive workspace">${ic('close',19)}</button>
+    </header><nav class="ad-nav" aria-label="Adaptive workspace"></nav><div class="ad-banner" role="status" hidden></div>
+      <div class="ad-body" tabindex="-1"></div>`;
+    this.#dialog=dialog;
+    document.body.append(dialog);
+    dialog.addEventListener('cancel',event=>{event.preventDefault();this.close()});
+    dialog.addEventListener('click',event=>{
+      const button=event.target.closest('[data-ad-action]');
+      if(!button)return;
+      const action=button.dataset.adAction,id=button.dataset.id;
+      if(action==='close')return this.close();
+      if(action==='pane')return this.#switch(id);
+      const form=button.closest('form');
+      void this.#run(action,id,form?new FormData(form):null);
+    });
+    dialog.addEventListener('submit',event=>{
+      event.preventDefault();
+      const form=event.target;
+      const operation=form.getAttribute('data-ad-form');
+      if(operation)void this.#run(operation,'',new FormData(form));
+    });
+    dialog.showModal();
+    this.#switch(pane);
+  }
+
+  close(restore=true){
+    if(!this.#dialog)return;
+    this.#cancelResearchLease();
+    this.#sequence++;
+    this.#dialog.close();
+    this.#dialog.remove();
+    if(restore&&this.#origin?.isConnected)this.#origin.focus({preventScroll:true});
+    this.#dialog=this.#binding=this.#pane=this.#state=this.#message=this.#origin=undefined;
+    this.#busy=false;
+  }
+
+  #switch(pane){
+    if(this.#busy||!this.#binding?.panes.includes(pane))return;
+    this.#cancelResearchLease();
+    this.#pane=pane;
+    this.#state={};
+    this.#message=undefined;
+    this.#paint();
+    void this.#run('load','',null);
+  }
+
+  #paint(researchDraft){
+    const pane=this.#pane,state=this.#state,dialog=this.#dialog,binding=this.#binding;
+    const active=dialog.querySelector('.ad-body').contains(document.activeElement)?{
+      action:document.activeElement.dataset.adAction,id:document.activeElement.dataset.id
+    }:null;
+    const title=navigation[pane][0];
+    dialog.querySelector('#ad-heading').textContent=title;
+    dialog.querySelector('.ad-scope').textContent=pane==='research'?'Private workspace':binding.taskLabel||binding.projectLabel;
+    dialog.querySelector('.ad-nav').innerHTML=binding.panes.length<2?'':binding.panes.map(id=>{
+      const [text,glyph]=navigation[id];
+      return `<button type="button" data-ad-action="pane" data-id="${id}" aria-current="${pane===id?'page':'false'}">${ic(glyph,15)}${esc(text)}</button>`;
+    }).join('');
+    const body=dialog.querySelector('.ad-body');
+    body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:workView)(pane,state,tool)+
+      (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'?preparationView(state):'');
+    if(active){
+      const control=[...body.querySelectorAll('[data-ad-action]')].find(e=>e.dataset.adAction===active.action&&e.dataset.id===active.id);
+      (control??body).focus({preventScroll:true});
+    }
+    if(researchDraft){
+      const input=body.querySelector('[data-ad-form="research-ask"] [name="question"]');
+      if(input){
+        input.value=researchDraft.value;
+        if(researchDraft.focused){
+          input.focus({preventScroll:true});
+          input.setSelectionRange(researchDraft.start,researchDraft.end);
+        }
+      }
+    }
+    this.#banner();
+  }
+
+  #banner(){
+    const banner=this.#dialog.querySelector('.ad-banner');
+    banner.hidden=!this.#busy&&!this.#message;
+    banner.textContent=this.#busy?'Working…':this.#message||'';
+    banner.classList.toggle('ad-fault',!!this.#message&&!this.#busy);
+    this.#dialog.querySelector('.ad-body').setAttribute('aria-busy',String(this.#busy));
+  }
+
+  #cancelResearchLease(){
+    clearTimeout(this.#researchExpiry);
+    clearTimeout(this.#researchRenewal);
+    this.#researchLease=undefined;
+  }
+
+  #removeResearchHits(){
+    this.#dialog?.querySelector('.ad-research-result')?.remove();
+    this.#dialog?.querySelector('.ad-conversation')?.remove();
+    for(const control of this.#dialog?.querySelectorAll('[data-ad-action="research-widen"],[data-ad-action="research-stop"]')??[])control.remove();
+    const label=this.#dialog?.querySelector('[data-ad-form="research-ask"] h3');
+    if(label)label.textContent='Research across projects';
+  }
+
+  #purgeResearch(message){
+    this.#cancelResearchLease();
+    if(!this.#dialog||this.#pane!=='research')return;
+    for(const name of ['research','question','turns'])delete this.#state[name];
+    this.#removeResearchHits();
+    this.#message=message;
+    this.#banner();
+  }
+
+  #researchRemaining(lease){
+    return Math.min(lease.until-performance.now(),lease.wallUntil-Date.now());
+  }
+
+  #leaseResearch(turnId,start,wall){
+    this.#cancelResearchLease();
+    const lease={turnId,until:start+privateLeaseMs,wallUntil:wall+privateLeaseMs};
+    const remaining=this.#researchRemaining(lease);
+    if(remaining<=0){
+      this.#purgeResearch('Private evidence expired. Search again.');
+      return;
+    }
+    this.#researchLease=lease;
+    this.#researchExpiry=setTimeout(()=>{
+      if(this.#researchLease===lease)this.#purgeResearch('Private evidence expired. Search again.');
+    },remaining);
+    this.#researchRenewal=setTimeout(()=>void this.#checkResearch(lease),Math.max(1,Math.floor(remaining*.6)));
+  }
+
+  async #checkResearch(lease){
+    if(this.#researchLease!==lease)return;
+    const binding=this.#binding,start=performance.now(),wall=Date.now();
+    const current=()=>this.#researchLease===lease&&binding?.current()&&!document.hidden&&document.hasFocus()&&
+      this.#state.research?.turnId===lease.turnId&&this.#researchRemaining(lease)>0;
+    try{
+      if(!current())throw Error();
+      const checked=await binding.call('research.check',{turnId:lease.turnId});
+      if(this.#researchLease!==lease)return;
+      if(!current()||checked.current!==true)throw Error();
+      this.#leaseResearch(lease.turnId,start,wall);
+    }catch(error){
+      if(this.#researchLease!==lease)return;
+      if(error.accessLost){this.close(false);binding.accessLost(error);return}
+      this.#purgeResearch('Private evidence changed or expired. Search again.');
+    }
+  }
+
+  async #run(action,id,data){
+    if(this.#busy||!this.#dialog)return;
+    if(!this.#binding.current()){this.close();return}
+    const sequence=this.#sequence,binding=this.#binding,pane=this.#pane;
+    this.#busy=true;this.#message=undefined;this.#banner();
+    const start=performance.now(),wall=Date.now();
+    const privateSearch=pane==='research'&&(action==='research-ask'||action==='research-widen');
+    if(pane==='research'&&['research-ask','research-widen','research-stop','research-compare'].includes(action)){
+      this.#cancelResearchLease();
+      this.#removeResearchHits();
+      if(this.#state.research)this.#state.research={...this.#state.research,results:[]};
+    }
+    const call=async(op,input={})=>{
+      if(sequence!==this.#sequence||!binding.current())throw Error('The workspace changed. Reopen the current view.');
+      const result=await binding.call(op,input);
+      if(sequence!==this.#sequence||!binding.current())throw Error('The workspace changed. Reopen the current view.');
+      return result;
+    };
+    let repaint=false;
+    try{
+      const state=this.#state;
+      if(pane==='delivery'&&action.startsWith('prep-'))await preparationAction(state,action,id,data,call,binding);
+      else if(pane==='research'&&action==='research-open-hit'){
+        const lease=this.#researchLease,hit=state.research?.results[Number(id)];
+        if(!lease||this.#researchRemaining(lease)<=0||lease.turnId!==state.research?.turnId||!hit?.taskId)
+          throw Error('Search again for current evidence.');
+        const {projectId,workItemId,taskId,kind,documentId,revision}=hit;
+        await binding.openHit({projectId,workItemId,taskId,kind,documentId,revision});
+      }
+      else{
+        const previous=state.delivery;
+        await (pane==='context'||pane==='research'?knowledgeAction:workAction)(pane,state,action,id,data,call,tool,binding);
+        if(pane==='delivery'&&state.delivery!==previous)clearPreparation(state);
+      }
+      if(privateSearch&&state.research?.turnId&&state.research.results?.length)this.#leaseResearch(state.research.turnId,start,wall);
+      repaint=true;
+    }catch(error){
+      if(sequence!==this.#sequence)return;
+      if(error.accessLost){this.close(false);binding.accessLost(error);return}
+      if(pane==='research'){
+        this.#cancelResearchLease();
+        for(const name of ['research','question','turns','comparison','comparisonQuestion'])delete this.#state[name];
+        repaint=true;
+      }
+      this.#message=error.message||'The operation could not be completed.';
+    }finally{
+      if(sequence===this.#sequence&&this.#dialog){
+        this.#busy=false;
+        if(!binding.current())this.close();
+        else if(repaint){
+          const input=pane==='research'?this.#dialog.querySelector('[data-ad-form="research-ask"] [name="question"]'):null;
+          const submitted=action==='research-ask'?data?.get('question'):undefined;
+          const draft=input&&action!=='research-stop'&&(this.#message||input.value!==submitted)?
+            {value:input.value,focused:document.activeElement===input,start:input.selectionStart,end:input.selectionEnd}:undefined;
+          this.#paint(draft);
+        }
+        else this.#banner();
+      }
+    }
+  }
+}

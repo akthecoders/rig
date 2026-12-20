@@ -1,0 +1,27 @@
+:root{color-scheme:light dark;--paper:light-dark(white,#202229);--base:light-dark(#f4f6fa,#181a20);--ink:light-dark(#20263a,#e4e7f3);--dim:light-dark(#59627a,#b1b8cf);--line:light-dark(#dde2ed,#383d4d);--accent:light-dark(#5143cc,#b9adff);--ok:light-dark(#116856,#89d5be);--warn:light-dark(#a33026,#ffafa4)}
+*{box-sizing:border-box}body{margin:0;background:var(--base);color:var(--ink);font:1rem/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+button,select,input,textarea{font:inherit;color:inherit}button,select{border:1px solid var(--line);background:var(--paper);padding:5px 10px;font-size:.84rem;border-radius:7px;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:var(--base);color:var(--accent)}button.primary{background:#5344d8;color:white;border-color:#5344d8;font-weight:600}button:disabled{opacity:.6;cursor:default}
+:focus-visible,.ProseMirror-focused,#title:focus,figure [data-control-focus]{outline:2px solid var(--accent);outline-offset:3px}
+figure label:has([data-control-focus]){color:var(--accent);background:var(--paper)}
+header,aside{position:sticky;top:0;z-index:3;background:var(--paper);padding:.7rem 1rem;border-bottom:1px solid var(--line)}
+header{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}#status{font-size:.76rem;color:var(--dim);margin-left:auto}
+aside{z-index:4}textarea{display:block;border:1px solid var(--line);border-radius:8px;width:100%;margin:0 0 .5rem;padding:.6rem;background:var(--base)}
+blockquote{border-left:3px solid #efbf57;padding-left:1rem;margin:0 0 1rem;max-height:6rem;overflow:auto;overflow-wrap:anywhere;color:var(--dim)}
+article{max-width:48rem;margin:1.25rem auto;background:var(--paper);border:1px solid var(--line);border-radius:15px;padding:clamp(1rem,4vw,3rem)}
+#title{resize:none;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;border:0;border-radius:0;border-bottom:1px solid var(--line);padding:0 0 1rem;margin:.4rem 0 1.3rem;background:transparent;font:bold 1.85rem/1.3 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-.04em}
+h1,h2,h3{margin:1.25rem 0 .45rem;line-height:1.35;letter-spacing:-.025em}h1{font-size:1.5rem}h2{font-size:1.25rem}h3{font-size:1.07rem}
+.ProseMirror{white-space:pre-wrap;overflow-wrap:anywhere;min-height:40vh;position:relative}
+.ProseMirror p,.ProseMirror pre{margin:.55rem 0 1rem}.ProseMirror pre{padding:1rem;border-radius:9px;background:var(--base);white-space:pre-wrap}
+.ProseMirror-selectednode{outline:2px solid var(--accent)}.list{display:list-item;margin-left:1.4rem}.comment{background:#ffe59b85;border-bottom:2px solid #e4ae32;cursor:pointer}
+small{font-size:.82rem;color:var(--accent);font-weight:600}figure{background:var(--base);border:1px solid var(--line);border-radius:12px;padding:1rem;font-size:.9rem;margin:1rem 0;white-space:normal;overflow:auto}
+figure strong{letter-spacing:-.01em}figure label,figure .row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.55rem}
+figure .row{margin:.3rem 0 .8rem}figure input{accent-color:var(--accent);max-width:9rem}
+figure output{color:var(--ok);font-family:ui-monospace,monospace}figure .over{color:var(--warn)}
+figure .steps{display:flex;align-items:center;justify-content:space-between;color:var(--dim);gap:.3rem;margin:1.4rem 0;font-weight:500;font-size:.82rem}
+.steps b{border:1px solid var(--line);border-radius:8px;padding:.35rem .6rem;background:var(--paper);color:var(--ink)}figure footer{font-size:.78rem;color:var(--dim);margin-top:.6rem}
+table{border-collapse:collapse}td,th{padding:.4rem;border:1px solid var(--line)}
+@media(max-width:510px){article{margin:.5rem 0}header{position:static}figure{padding:.65rem}.steps b{padding:.15rem}}
+@media(max-width:410px){header{padding:.6rem}.row>*{min-width:0}figure .steps{flex-wrap:wrap}figure input{max-width:100%}#status{margin-left:0;overflow-wrap:anywhere}article{padding:.75rem}aside{position:static}}
+@media(prefers-contrast:more){:focus-visible,.ProseMirror-focused,#title:focus,figure [data-control-focus]{outline:3px solid currentColor}button,textarea,select{border-color:currentColor}.comment{border-bottom:3px double currentColor}}
+

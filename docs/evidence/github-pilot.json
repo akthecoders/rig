@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-20",
+  "item": "F29",
+  "status": "blocked",
+  "scope": "operator-run private GitHub exercise with fictional inputs",
+  "pullRequests": 1,
+  "merged": false,
+  "checks": {
+    "execution": "local Node tests",
+    "reporting": "GitHub commit statuses",
+    "policy": "local required check",
+    "initial": "reported_fail",
+    "corrected": "reported_pass"
+  },
+  "movedBase": {
+    "stalePullRequestBase": true,
+    "confirmedBy": [
+      "Git ref",
+      "branch API"
+    ],
+    "mixedSnapshots": "mismatch",
+    "refreshedSnapshotsAgainstOldBundle": "mismatch"
+  },
+  "replay": {
+    "source": "separate GitHub event capture",
+    "duplicate": "reported_once",
+    "providerWithheldRecovered": true,
+    "independentLedgerVerified": false,
+    "retryAllowed": false
+  },
+  "open": [
+    "F23",
+    "protected branch",
+    "provider-enforced CI",
+    "independent receipt recovery after an actual interrupted submission"
+  ],
+  "rigProviderCredentials": false
+}

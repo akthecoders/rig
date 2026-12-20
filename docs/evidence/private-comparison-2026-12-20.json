@@ -1,0 +1,1253 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "observedAt": "2026-12-19T21:01:25.423Z",
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v26.5.0",
+  "panelVersion": "private-holdout-v1",
+  "panelHash": "d9cd69d1468d10b95afaeac05c1f470ea1144683f97b139abe86bfefc9b60787",
+  "criteria": {
+    "minGainPp": 5,
+    "minLowerBoundPp": 0,
+    "maxP95Ms": 150,
+    "minAllAt3": 0.9,
+    "maxColdBudgetMs": 20000,
+    "noTeamRegression": true,
+    "noIncorrectIdentity": true,
+    "noNewFalsePositive": true
+  },
+  "review": [
+    {
+      "method": "miniHybrid",
+      "blockers": [
+        "below target"
+      ]
+    },
+    {
+      "method": "bgeHybrid",
+      "blockers": [
+        "below target",
+        "more false answers"
+      ]
+    },
+    {
+      "method": "reranked",
+      "blockers": [
+        "insufficient gain",
+        "uncertain improvement",
+        "below target",
+        "more false answers",
+        "team regression"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "team": "orchard",
+      "mode": "mini",
+      "valid": true
+    },
+    {
+      "team": "orchard",
+      "mode": "bge",
+      "valid": true
+    },
+    {
+      "team": "orchard",
+      "mode": "reranker",
+      "valid": true
+    },
+    {
+      "team": "forge",
+      "mode": "mini",
+      "valid": true
+    },
+    {
+      "team": "forge",
+      "mode": "bge",
+      "valid": true
+    },
+    {
+      "team": "forge",
+      "mode": "reranker",
+      "valid": true
+    },
+    {
+      "team": "quay",
+      "mode": "mini",
+      "valid": true
+    },
+    {
+      "team": "quay",
+      "mode": "bge",
+      "valid": true
+    },
+    {
+      "team": "quay",
+      "mode": "reranker",
+      "valid": true
+    },
+    {
+      "team": "folios",
+      "mode": "mini",
+      "valid": true
+    },
+    {
+      "team": "folios",
+      "mode": "bge",
+      "valid": true
+    },
+    {
+      "team": "folios",
+      "mode": "reranker",
+      "valid": true
+    }
+  ],
+  "weights": {
+    "mini": {
+      "file": "MINI.gguf",
+      "size": 45949216,
+      "sha": "797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662",
+      "pool": "mean"
+    },
+    "bge": {
+      "file": "bge.gguf",
+      "size": 67308128,
+      "sha": "f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999",
+      "pool": "cls"
+    },
+    "reranker": {
+      "file": "reranker.gguf",
+      "size": 46222400,
+      "sha": "992a89d4832f557e80e32fdd97e8422f39386806df10b62c10d8ab3760c76461",
+      "pool": "rank"
+    }
+  },
+  "runtimeManifestHash": "552e3dafeec32c59ee524f0ef678cc784c8fa290bfb93542a202e51af9453562",
+  "sources": {
+    "compare-private": "5d7b65ca4765cfeac51c870ea2909347457def020e7519c890c35af3afe73860",
+    "private-runtime": "af1f5b3538b5b94e0d41490055559894687040cb0fb8e83f636ddb7a09541ac3",
+    "model-search": "6073f941630bf55e4a3ead682dccca715249a455e15a872c4890040e00669c87",
+    "model-metrics": "65c7aba67cc32d132ab74a30820f633a77831bd0195a1b2c58b0c74462e9cc23"
+  },
+  "processes": [
+    {
+      "team": "orchard",
+      "mode": "mini",
+      "startupMs": 6535,
+      "peakKiB": 139872,
+      "calls": 58,
+      "indexMs": 467,
+      "indexed": 27
+    },
+    {
+      "team": "orchard",
+      "mode": "bge",
+      "startupMs": 6364,
+      "peakKiB": 162128,
+      "calls": 58,
+      "indexMs": 1123,
+      "indexed": 27
+    },
+    {
+      "team": "orchard",
+      "mode": "reranker",
+      "startupMs": 6489,
+      "peakKiB": 140816,
+      "calls": 26,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "forge",
+      "mode": "mini",
+      "startupMs": 6089,
+      "peakKiB": 140400,
+      "calls": 57,
+      "indexMs": 443,
+      "indexed": 27
+    },
+    {
+      "team": "forge",
+      "mode": "bge",
+      "startupMs": 6876,
+      "peakKiB": 158384,
+      "calls": 57,
+      "indexMs": 853,
+      "indexed": 27
+    },
+    {
+      "team": "forge",
+      "mode": "reranker",
+      "startupMs": 6297,
+      "peakKiB": 142560,
+      "calls": 27,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "quay",
+      "mode": "mini",
+      "startupMs": 5982,
+      "peakKiB": 140464,
+      "calls": 57,
+      "indexMs": 561,
+      "indexed": 27
+    },
+    {
+      "team": "quay",
+      "mode": "bge",
+      "startupMs": 5814,
+      "peakKiB": 158320,
+      "calls": 57,
+      "indexMs": 908,
+      "indexed": 27
+    },
+    {
+      "team": "quay",
+      "mode": "reranker",
+      "startupMs": 5793,
+      "peakKiB": 141056,
+      "calls": 27,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "folios",
+      "mode": "mini",
+      "startupMs": 6362,
+      "peakKiB": 136112,
+      "calls": 58,
+      "indexMs": 567,
+      "indexed": 27
+    },
+    {
+      "team": "folios",
+      "mode": "bge",
+      "startupMs": 5785,
+      "peakKiB": 157760,
+      "calls": 58,
+      "indexMs": 899,
+      "indexed": 27
+    },
+    {
+      "team": "folios",
+      "mode": "reranker",
+      "startupMs": 6166,
+      "peakKiB": 141376,
+      "calls": 26,
+      "indexMs": 0,
+      "indexed": 0
+    }
+  ],
+  "panel": {
+    "seed": 617313,
+    "passages": 140,
+    "queries": 144,
+    "answerable": 120,
+    "families": 48
+  },
+  "definitions": {
+    "rates": "Answerable queries only. Counts elsewhere. Tool coverage requires every expected provider and tool pair among the first ten passages.",
+    "wrongIdentityFirst": "A nonempty identity ranking starts with incorrect evidence. wrongPersonFirst counts the subset starting with another directory entry.",
+    "failedQueryIds": "Missing required top-three evidence, wrong first identity or a nonempty response where abstention was required.",
+    "paired": "All required evidence in the top three, answerable queries only. Candidate minus baseline in percentage points. Family-clustered percentile bootstrap.",
+    "bootstrapDraws": 10000,
+    "bootstrapSeed": 617313
+  },
+  "methods": {
+    "exact": {
+      "n": 144,
+      "answerable": 120,
+      "anyAt3": 18,
+      "allAt3": 18,
+      "allAt10": 18,
+      "allToolsAt10": 18,
+      "correctAbstentions": 24,
+      "rates": {
+        "anyAt3": 0.15,
+        "allAt3": 0.15,
+        "allAt10": 0.15,
+        "allToolsAt10": 0.15
+      },
+      "abstentions": {
+        "ambiguous": 8,
+        "noMatch": 16,
+        "answerable": 102
+      },
+      "wrongIdentityFirst": 0,
+      "wrongPersonFirst": 0,
+      "ambiguousIdentityFailures": 0,
+      "byTeam": {
+        "orchard": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 4,
+          "allAt3": 4,
+          "allAt10": 4,
+          "allToolsAt10": 4,
+          "correctAbstentions": 6
+        },
+        "forge": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 5,
+          "allAt3": 5,
+          "allAt10": 5,
+          "allToolsAt10": 5,
+          "correctAbstentions": 6
+        },
+        "quay": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 4,
+          "allAt3": 4,
+          "allAt10": 4,
+          "allToolsAt10": 4,
+          "correctAbstentions": 6
+        },
+        "folios": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 5,
+          "allAt3": 5,
+          "allAt10": 5,
+          "allToolsAt10": 5,
+          "correctAbstentions": 6
+        }
+      },
+      "byKind": {
+        "multi": {
+          "n": 28,
+          "answerable": 28,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 0
+        },
+        "ambiguous": {
+          "n": 8,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 8
+        },
+        "exact": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 16,
+          "allAt3": 16,
+          "allAt10": 16,
+          "allToolsAt10": 16,
+          "correctAbstentions": 0
+        },
+        "natural": {
+          "n": 36,
+          "answerable": 36,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 0
+        },
+        "identity": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 2,
+          "allAt3": 2,
+          "allAt10": 2,
+          "allToolsAt10": 2,
+          "correctAbstentions": 0
+        },
+        "revision": {
+          "n": 24,
+          "answerable": 24,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 0
+        },
+        "noMatch": {
+          "n": 16,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 16
+        }
+      },
+      "latencyMs": {
+        "p50": 0.0355,
+        "p95": 0.0535,
+        "p99": 0.1509
+      },
+      "failedQueryIds": [
+        "query-001",
+        "query-003",
+        "query-005",
+        "query-006",
+        "query-007",
+        "query-008",
+        "query-009",
+        "query-011",
+        "query-013",
+        "query-016",
+        "query-019",
+        "query-020",
+        "query-023",
+        "query-024",
+        "query-025",
+        "query-027",
+        "query-028",
+        "query-029",
+        "query-030",
+        "query-032",
+        "query-034",
+        "query-035",
+        "query-036",
+        "query-039",
+        "query-042",
+        "query-044",
+        "query-045",
+        "query-047",
+        "query-048",
+        "query-050",
+        "query-051",
+        "query-052",
+        "query-053",
+        "query-054",
+        "query-055",
+        "query-056",
+        "query-057",
+        "query-058",
+        "query-060",
+        "query-061",
+        "query-063",
+        "query-064",
+        "query-065",
+        "query-066",
+        "query-067",
+        "query-068",
+        "query-071",
+        "query-072",
+        "query-073",
+        "query-074",
+        "query-077",
+        "query-078",
+        "query-080",
+        "query-084",
+        "query-085",
+        "query-086",
+        "query-090",
+        "query-091",
+        "query-092",
+        "query-093",
+        "query-094",
+        "query-095",
+        "query-097",
+        "query-098",
+        "query-099",
+        "query-100",
+        "query-101",
+        "query-103",
+        "query-104",
+        "query-105",
+        "query-106",
+        "query-107",
+        "query-108",
+        "query-111",
+        "query-112",
+        "query-113",
+        "query-114",
+        "query-115",
+        "query-116",
+        "query-117",
+        "query-118",
+        "query-119",
+        "query-120",
+        "query-121",
+        "query-122",
+        "query-123",
+        "query-124",
+        "query-127",
+        "query-128",
+        "query-129",
+        "query-130",
+        "query-131",
+        "query-132",
+        "query-133",
+        "query-134",
+        "query-137",
+        "query-138",
+        "query-139",
+        "query-140",
+        "query-141",
+        "query-143",
+        "query-144"
+      ]
+    },
+    "lexical": {
+      "n": 144,
+      "answerable": 120,
+      "anyAt3": 102,
+      "allAt3": 95,
+      "allAt10": 100,
+      "allToolsAt10": 101,
+      "correctAbstentions": 13,
+      "rates": {
+        "anyAt3": 0.85,
+        "allAt3": 0.7917,
+        "allAt10": 0.8333,
+        "allToolsAt10": 0.8417
+      },
+      "abstentions": {
+        "ambiguous": 8,
+        "noMatch": 5,
+        "answerable": 17
+      },
+      "wrongIdentityFirst": 0,
+      "wrongPersonFirst": 0,
+      "ambiguousIdentityFailures": 0,
+      "byTeam": {
+        "orchard": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 24,
+          "allAt3": 23,
+          "allAt10": 23,
+          "allToolsAt10": 24,
+          "correctAbstentions": 4
+        },
+        "forge": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 28,
+          "allAt3": 27,
+          "allAt10": 29,
+          "allToolsAt10": 29,
+          "correctAbstentions": 3
+        },
+        "quay": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 23,
+          "allAt3": 21,
+          "allAt10": 22,
+          "allToolsAt10": 22,
+          "correctAbstentions": 2
+        },
+        "folios": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 27,
+          "allAt3": 24,
+          "allAt10": 26,
+          "allToolsAt10": 26,
+          "correctAbstentions": 4
+        }
+      },
+      "byKind": {
+        "multi": {
+          "n": 28,
+          "answerable": 28,
+          "anyAt3": 27,
+          "allAt3": 20,
+          "allAt10": 24,
+          "allToolsAt10": 25,
+          "correctAbstentions": 0
+        },
+        "ambiguous": {
+          "n": 8,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 8
+        },
+        "exact": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 16,
+          "allAt3": 16,
+          "allAt10": 16,
+          "allToolsAt10": 16,
+          "correctAbstentions": 0
+        },
+        "natural": {
+          "n": 36,
+          "answerable": 36,
+          "anyAt3": 27,
+          "allAt3": 27,
+          "allAt10": 28,
+          "allToolsAt10": 28,
+          "correctAbstentions": 0
+        },
+        "identity": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 9,
+          "allAt3": 9,
+          "allAt10": 9,
+          "allToolsAt10": 9,
+          "correctAbstentions": 0
+        },
+        "revision": {
+          "n": 24,
+          "answerable": 24,
+          "anyAt3": 23,
+          "allAt3": 23,
+          "allAt10": 23,
+          "allToolsAt10": 23,
+          "correctAbstentions": 0
+        },
+        "noMatch": {
+          "n": 16,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 5
+        }
+      },
+      "latencyMs": {
+        "p50": 0.1508,
+        "p95": 0.2789,
+        "p99": 1.1443
+      },
+      "failedQueryIds": [
+        "query-006",
+        "query-015",
+        "query-016",
+        "query-017",
+        "query-020",
+        "query-026",
+        "query-030",
+        "query-031",
+        "query-040",
+        "query-043",
+        "query-048",
+        "query-053",
+        "query-054",
+        "query-061",
+        "query-064",
+        "query-066",
+        "query-067",
+        "query-081",
+        "query-082",
+        "query-085",
+        "query-086",
+        "query-088",
+        "query-091",
+        "query-094",
+        "query-097",
+        "query-100",
+        "query-102",
+        "query-106",
+        "query-112",
+        "query-114",
+        "query-132",
+        "query-133",
+        "query-134",
+        "query-136",
+        "query-137",
+        "query-138"
+      ]
+    },
+    "miniHybrid": {
+      "n": 144,
+      "answerable": 120,
+      "anyAt3": 107,
+      "allAt3": 103,
+      "allAt10": 108,
+      "allToolsAt10": 108,
+      "correctAbstentions": 13,
+      "rates": {
+        "anyAt3": 0.8917,
+        "allAt3": 0.8583,
+        "allAt10": 0.9,
+        "allToolsAt10": 0.9
+      },
+      "abstentions": {
+        "ambiguous": 8,
+        "noMatch": 5,
+        "answerable": 12
+      },
+      "wrongIdentityFirst": 0,
+      "wrongPersonFirst": 0,
+      "ambiguousIdentityFailures": 0,
+      "byTeam": {
+        "orchard": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 25,
+          "allAt3": 24,
+          "allAt10": 25,
+          "allToolsAt10": 25,
+          "correctAbstentions": 4
+        },
+        "forge": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 29,
+          "allAt3": 27,
+          "allAt10": 30,
+          "allToolsAt10": 30,
+          "correctAbstentions": 3
+        },
+        "quay": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 26,
+          "allAt3": 25,
+          "allAt10": 26,
+          "allToolsAt10": 26,
+          "correctAbstentions": 2
+        },
+        "folios": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 27,
+          "allAt3": 27,
+          "allAt10": 27,
+          "allToolsAt10": 27,
+          "correctAbstentions": 4
+        }
+      },
+      "byKind": {
+        "multi": {
+          "n": 28,
+          "answerable": 28,
+          "anyAt3": 27,
+          "allAt3": 23,
+          "allAt10": 27,
+          "allToolsAt10": 27,
+          "correctAbstentions": 0
+        },
+        "ambiguous": {
+          "n": 8,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 8
+        },
+        "exact": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 16,
+          "allAt3": 16,
+          "allAt10": 16,
+          "allToolsAt10": 16,
+          "correctAbstentions": 0
+        },
+        "natural": {
+          "n": 36,
+          "answerable": 36,
+          "anyAt3": 31,
+          "allAt3": 31,
+          "allAt10": 32,
+          "allToolsAt10": 32,
+          "correctAbstentions": 0
+        },
+        "identity": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 9,
+          "allAt3": 9,
+          "allAt10": 9,
+          "allToolsAt10": 9,
+          "correctAbstentions": 0
+        },
+        "revision": {
+          "n": 24,
+          "answerable": 24,
+          "anyAt3": 24,
+          "allAt3": 24,
+          "allAt10": 24,
+          "allToolsAt10": 24,
+          "correctAbstentions": 0
+        },
+        "noMatch": {
+          "n": 16,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 5
+        }
+      },
+      "latencyMs": {
+        "p50": 12.5363,
+        "p95": 18.4392,
+        "p99": 20.9068
+      },
+      "failedQueryIds": [
+        "query-006",
+        "query-015",
+        "query-017",
+        "query-020",
+        "query-026",
+        "query-030",
+        "query-031",
+        "query-040",
+        "query-043",
+        "query-051",
+        "query-053",
+        "query-054",
+        "query-061",
+        "query-066",
+        "query-067",
+        "query-081",
+        "query-082",
+        "query-085",
+        "query-086",
+        "query-088",
+        "query-091",
+        "query-094",
+        "query-097",
+        "query-102",
+        "query-106",
+        "query-136",
+        "query-137",
+        "query-138"
+      ]
+    },
+    "bgeHybrid": {
+      "n": 144,
+      "answerable": 120,
+      "anyAt3": 111,
+      "allAt3": 107,
+      "allAt10": 113,
+      "allToolsAt10": 113,
+      "correctAbstentions": 10,
+      "rates": {
+        "anyAt3": 0.925,
+        "allAt3": 0.8917,
+        "allAt10": 0.9417,
+        "allToolsAt10": 0.9417
+      },
+      "abstentions": {
+        "ambiguous": 8,
+        "noMatch": 2,
+        "answerable": 7
+      },
+      "wrongIdentityFirst": 0,
+      "wrongPersonFirst": 0,
+      "ambiguousIdentityFailures": 0,
+      "byTeam": {
+        "orchard": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 25,
+          "allAt3": 23,
+          "allAt10": 26,
+          "allToolsAt10": 26,
+          "correctAbstentions": 3
+        },
+        "forge": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 30,
+          "allAt3": 29,
+          "allAt10": 30,
+          "allToolsAt10": 30,
+          "correctAbstentions": 2
+        },
+        "quay": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 28,
+          "allAt3": 27,
+          "allAt10": 29,
+          "allToolsAt10": 29,
+          "correctAbstentions": 2
+        },
+        "folios": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 28,
+          "allAt3": 28,
+          "allAt10": 28,
+          "allToolsAt10": 28,
+          "correctAbstentions": 3
+        }
+      },
+      "byKind": {
+        "multi": {
+          "n": 28,
+          "answerable": 28,
+          "anyAt3": 28,
+          "allAt3": 24,
+          "allAt10": 28,
+          "allToolsAt10": 28,
+          "correctAbstentions": 0
+        },
+        "ambiguous": {
+          "n": 8,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 8
+        },
+        "exact": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 16,
+          "allAt3": 16,
+          "allAt10": 16,
+          "allToolsAt10": 16,
+          "correctAbstentions": 0
+        },
+        "natural": {
+          "n": 36,
+          "answerable": 36,
+          "anyAt3": 34,
+          "allAt3": 34,
+          "allAt10": 36,
+          "allToolsAt10": 36,
+          "correctAbstentions": 0
+        },
+        "identity": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 9,
+          "allAt3": 9,
+          "allAt10": 9,
+          "allToolsAt10": 9,
+          "correctAbstentions": 0
+        },
+        "revision": {
+          "n": 24,
+          "answerable": 24,
+          "anyAt3": 24,
+          "allAt3": 24,
+          "allAt10": 24,
+          "allToolsAt10": 24,
+          "correctAbstentions": 0
+        },
+        "noMatch": {
+          "n": 16,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 2
+        }
+      },
+      "latencyMs": {
+        "p50": 33.3564,
+        "p95": 45.8319,
+        "p99": 50.6725
+      },
+      "failedQueryIds": [
+        "query-006",
+        "query-015",
+        "query-017",
+        "query-020",
+        "query-021",
+        "query-026",
+        "query-031",
+        "query-040",
+        "query-043",
+        "query-051",
+        "query-053",
+        "query-054",
+        "query-061",
+        "query-067",
+        "query-069",
+        "query-081",
+        "query-082",
+        "query-085",
+        "query-086",
+        "query-088",
+        "query-094",
+        "query-097",
+        "query-102",
+        "query-103",
+        "query-106",
+        "query-125",
+        "query-136"
+      ]
+    },
+    "reranked": {
+      "n": 144,
+      "answerable": 120,
+      "anyAt3": 80,
+      "allAt3": 67,
+      "allAt10": 113,
+      "allToolsAt10": 113,
+      "correctAbstentions": 10,
+      "rates": {
+        "anyAt3": 0.6667,
+        "allAt3": 0.5583,
+        "allAt10": 0.9417,
+        "allToolsAt10": 0.9417
+      },
+      "abstentions": {
+        "ambiguous": 8,
+        "noMatch": 2,
+        "answerable": 7
+      },
+      "wrongIdentityFirst": 0,
+      "wrongPersonFirst": 0,
+      "ambiguousIdentityFailures": 0,
+      "byTeam": {
+        "orchard": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 20,
+          "allAt3": 15,
+          "allAt10": 26,
+          "allToolsAt10": 26,
+          "correctAbstentions": 3
+        },
+        "forge": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 20,
+          "allAt3": 19,
+          "allAt10": 30,
+          "allToolsAt10": 30,
+          "correctAbstentions": 2
+        },
+        "quay": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 20,
+          "allAt3": 16,
+          "allAt10": 29,
+          "allToolsAt10": 29,
+          "correctAbstentions": 2
+        },
+        "folios": {
+          "n": 36,
+          "answerable": 30,
+          "anyAt3": 20,
+          "allAt3": 17,
+          "allAt10": 28,
+          "allToolsAt10": 28,
+          "correctAbstentions": 3
+        }
+      },
+      "byKind": {
+        "multi": {
+          "n": 28,
+          "answerable": 28,
+          "anyAt3": 21,
+          "allAt3": 8,
+          "allAt10": 28,
+          "allToolsAt10": 28,
+          "correctAbstentions": 0
+        },
+        "ambiguous": {
+          "n": 8,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 8
+        },
+        "exact": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 16,
+          "allAt3": 16,
+          "allAt10": 16,
+          "allToolsAt10": 16,
+          "correctAbstentions": 0
+        },
+        "natural": {
+          "n": 36,
+          "answerable": 36,
+          "anyAt3": 17,
+          "allAt3": 17,
+          "allAt10": 36,
+          "allToolsAt10": 36,
+          "correctAbstentions": 0
+        },
+        "identity": {
+          "n": 16,
+          "answerable": 16,
+          "anyAt3": 9,
+          "allAt3": 9,
+          "allAt10": 9,
+          "allToolsAt10": 9,
+          "correctAbstentions": 0
+        },
+        "revision": {
+          "n": 24,
+          "answerable": 24,
+          "anyAt3": 17,
+          "allAt3": 17,
+          "allAt10": 24,
+          "allToolsAt10": 24,
+          "correctAbstentions": 0
+        },
+        "noMatch": {
+          "n": 16,
+          "answerable": 0,
+          "anyAt3": 0,
+          "allAt3": 0,
+          "allAt10": 0,
+          "allToolsAt10": 0,
+          "correctAbstentions": 2
+        }
+      },
+      "latencyMs": {
+        "p50": 128.7309,
+        "p95": 146.7613,
+        "p99": 200.2573
+      },
+      "failedQueryIds": [
+        "query-003",
+        "query-005",
+        "query-006",
+        "query-015",
+        "query-017",
+        "query-019",
+        "query-020",
+        "query-021",
+        "query-023",
+        "query-025",
+        "query-026",
+        "query-028",
+        "query-029",
+        "query-030",
+        "query-031",
+        "query-036",
+        "query-039",
+        "query-040",
+        "query-042",
+        "query-043",
+        "query-045",
+        "query-053",
+        "query-054",
+        "query-057",
+        "query-058",
+        "query-060",
+        "query-061",
+        "query-063",
+        "query-065",
+        "query-067",
+        "query-069",
+        "query-072",
+        "query-074",
+        "query-077",
+        "query-080",
+        "query-081",
+        "query-082",
+        "query-085",
+        "query-086",
+        "query-088",
+        "query-090",
+        "query-091",
+        "query-092",
+        "query-093",
+        "query-094",
+        "query-097",
+        "query-098",
+        "query-100",
+        "query-102",
+        "query-103",
+        "query-104",
+        "query-105",
+        "query-106",
+        "query-108",
+        "query-112",
+        "query-115",
+        "query-117",
+        "query-121",
+        "query-122",
+        "query-125",
+        "query-129",
+        "query-131",
+        "query-132",
+        "query-133",
+        "query-134",
+        "query-136",
+        "query-141"
+      ]
+    }
+  },
+  "paired": [
+    {
+      "candidate": "exact",
+      "baseline": "lexical",
+      "n": 120,
+      "wins": 0,
+      "losses": 77,
+      "ties": 43,
+      "deltaPp": -64.1667,
+      "ci95Pp": [
+        -73.3871,
+        -54.7619
+      ]
+    },
+    {
+      "candidate": "miniHybrid",
+      "baseline": "lexical",
+      "n": 120,
+      "wins": 9,
+      "losses": 1,
+      "ties": 110,
+      "deltaPp": 6.6667,
+      "ci95Pp": [
+        1.7094,
+        11.6667
+      ]
+    },
+    {
+      "candidate": "bgeHybrid",
+      "baseline": "lexical",
+      "n": 120,
+      "wins": 14,
+      "losses": 2,
+      "ties": 104,
+      "deltaPp": 10,
+      "ci95Pp": [
+        4.2373,
+        15.9292
+      ]
+    },
+    {
+      "candidate": "reranked",
+      "baseline": "lexical",
+      "n": 120,
+      "wins": 7,
+      "losses": 35,
+      "ties": 78,
+      "deltaPp": -23.3333,
+      "ci95Pp": [
+        -33.3333,
+        -13.3333
+      ]
+    },
+    {
+      "candidate": "reranked",
+      "baseline": "bgeHybrid",
+      "n": 120,
+      "wins": 1,
+      "losses": 41,
+      "ties": 78,
+      "deltaPp": -33.3333,
+      "ci95Pp": [
+        -41.9355,
+        -24.7788
+      ]
+    }
+  ]
+}

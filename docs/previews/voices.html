@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file:; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Talk to Rig · Compare local voices</title>
+<style>
+*{box-sizing:border-box}body{background:radial-gradient(ellipse at 75% 0,#1a2741,transparent 42rem),#0a0f18;color:#eff3ff;max-width:990px;margin:auto;padding:1.6rem clamp(1rem,5vw,3.5rem) 4rem;font:16px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+nav,header,main,footer{padding:1rem 0}nav,footer,article header{display:flex;gap:.6rem;flex-wrap:wrap;justify-content:space-between;align-items:center}
+nav{border-bottom:1px solid #29354c}a{color:#bcb7ff;text-underline-offset:4px}nav a{text-decoration:none;font-weight:650}
+h1{font-size:clamp(2rem,6vw,3rem);letter-spacing:-.04em;line-height:1.12;margin:1.3rem 0 .75rem}h2{font-size:1.25rem;margin:0}
+p,nav span,footer{color:#b4c2d9}p{margin:.4rem 0}nav span,footer,small{font-size:.88rem}small{color:#9edbcb}
+.grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+article{background:#141d2c;border-radius:19px;border:1px solid #334360;padding:0 1.25rem 1.3rem;min-width:0}
+audio{display:block;width:100%;border-radius:40px}blockquote{margin:1.7rem 0 1rem;color:#ced9ee;padding:0 1.2rem;border-left:2px solid #928bf2;font-size:1.09rem}
+details{margin-top:1.6rem}summary{cursor:pointer;color:#bbb4ff}img{max-width:100%;border-radius:20px;margin-top:1rem}
+section{margin-top:1.75rem}strong{color:#f0f4ff}footer{margin-top:2rem;border-top:1px solid #29354c}
+</style>
+<nav><a href="../../Rig.html#overview">Rig / Assistant</a><span>Offline samples · English · 24 kHz</span></nav>
+<header><h1>Which voice suits you?</h1>
+<p>Both voices read the same fictional update. Use the players to compare them. This page never uses your microphone.</p></header>
+<main>
+<div class="grid">
+<article><header><h2>Heart</h2><small>Kokoro · Default</small></header><audio aria-label="Listen to Heart" controls preload="metadata" src="voice-heart.wav"></audio></article>
+<article><header><h2>Michael</h2><small>Kokoro</small></header><audio aria-label="Listen to Michael" controls preload="metadata" src="voice-michael.wav"></audio></article>
+</div>
+<blockquote>Hi, I’m Rig. The build passed. The retry took nine seconds, one second over our limit. Would you like me to check the logs?</blockquote>
+<section><h2>Choose a voice in Rig</h2>
+<p>Open <strong>Rig menu → Settings → Speech output</strong>. Select an on-device voice and confirm the change. Your choice applies to this profile. You can also try macOS Samantha there.</p></section>
+<section><h2>Start talking</h2>
+<p>Choose <strong>Talk to Rig</strong> once and allow microphone access if prompted. Pause to send. Rig speaks, then listens again. The microphone closes during replies by default. With all three built-in models, choose <strong>Allow interruptions</strong> before starting to let Rig listen during replies on supported devices. End with <strong>Escape</strong> or <strong>End conversation</strong>. The session stops after five turns. Use <strong>Dictate</strong> to edit before sending.</p></section>
+<details><summary>Show the control in Assistant</summary><img src="talk-to-rig.png" alt="Talk to Rig and the optional microphone control for interruptions appear below the composer."></details>
+</main>
+<footer><span>Generated locally · No audio leaves the page</span><a href="../../Rig.html#docs/docs/ENGINEERING_LOOP.md!check-physical-voice">Setup and voice checks ↗</a></footer>
+<script>
+for(const player of document.querySelectorAll('audio'))player.addEventListener('play',()=>{
+  for(const other of document.querySelectorAll('audio'))if(other!==player)other.pause()
+})
+</script>
+</html>

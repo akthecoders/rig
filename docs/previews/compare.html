@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Rig · Interface comparison</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#2a3345;--text:#f4f6fd;--muted:#b3bfd4;--accent:#a8dfff}
+body{margin:0;color:var(--text);background:radial-gradient(ellipse at top left,#142442,transparent 58vw),#0a0e17;font:15px/1.5 system-ui,sans-serif;min-height:100vh}
+main{width:min(95%,1840px);margin:auto;padding:28px 0 48px}
+header,nav,.row,.mode,figcaption{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.row,figcaption{justify-content:space-between}
+header{padding-bottom:22px;border-bottom:1px solid var(--line)}
+strong{display:flex;gap:10px;align-items:center;font-size:21px;letter-spacing:-.6px}
+a{color:var(--accent);text-underline-offset:4px}
+a:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+h1{font-size:clamp(25px,3.1vw,44px);font-weight:570;letter-spacing:-.045em;margin:25px 0 18px}
+button{font:500 14px system-ui;cursor:pointer;color:var(--muted);background:transparent;padding:9px 13px;border:1px solid transparent;border-radius:9px}
+button[aria-pressed=true]{color:#fff;background:#233650;border-color:#445b76}
+button:hover{background:#243044;color:#fff}
+nav{gap:3px}.mode{background:#111929;border-radius:11px;border:1px solid var(--line);gap:0;padding:3px}
+.mode button{font-size:13px;padding:7px 11px}
+p{max-width:88ch;color:var(--muted);margin:14px 0 21px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.5vw}
+.grid.single{grid-template-columns:minmax(0,1400px);justify-content:center}
+figure{margin:0;min-width:0}
+figure>a{display:block;text-align:center;border:1px solid var(--line);border-radius:13px;overflow:hidden;background:#101622}
+figcaption{font-size:13px;margin:0 0 10px;font-weight:600}
+figcaption span{color:var(--muted);font-weight:400}
+img{display:block;max-height:78vh;width:100%;object-fit:contain}
+aside{margin-top:22px;font-size:13px;color:var(--muted)}
+@media(max-width:960px){.grid{grid-template-columns:minmax(0,1fr);gap:20px}main{width:93%}.row{gap:16px}button{font-size:13px;padding:6px 9px}strong{font-size:17px}header{padding-bottom:14px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<strong><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#9edfff" stroke-width="2" aria-hidden="true"><path fill="#9edfff" d="M2 7 12 2 22 7 12 12Z"/><path d="m2 12 10 5 10-5m-20 5 10 5 10-5"/></svg> Rig</strong>
+<a href="../../Rig.html#overview">Product tracker ↗</a>
+</header>
+<h1>From the approved design to the app</h1>
+<div class="row">
+<nav aria-label="Screen"></nav>
+<div class="mode" role="group" aria-label="Show images">
+<button data-mode="both" aria-pressed="true">Compare</button>
+<button data-mode="study" aria-pressed="false">Study 04</button>
+<button data-mode="actual" aria-pressed="false">Current build</button>
+</div>
+</div>
+<p id="note" aria-live="polite"></p>
+<div class="grid">
+<figure id="study"><figcaption>Approved study 04 <span>Offline prototype</span></figcaption><a><img alt=""></a></figure>
+<figure id="actual"><figcaption>Current build <span></span></figcaption><a><img alt=""></a></figure>
+</div>
+<aside>Open either image at full size. Captures use fictional work in disposable profiles. The study includes the prototype switcher above the app. <a id="demo" href="../../Rig.html#lab/home">Try the prototype ↗</a></aside>
+</main>
+<script>
+const screens = [
+ ['assistant','Assistant','assistant','live-assistant','home','Chromium','The installed Adaptive view shows tasks in scope. Choose Ambient or Command in its top bar. Record, spoken replies and up to five hands-free turns are available with local voice.'],
+ ['first','First launch','assistant','live-start','home','Chromium','A fresh profile offers a private project and an optional Relay exercise. Example tasks appear only after you open the lab.'],
+ ['incident','On call','web','live-incident','web','Chromium','The timeline shows Relay measurements. Scrub a minute, inspect the source and prepare an unsent update. A private incident starts with no measurements.'],
+ ['review','Document','document-review','live-review','review','Chromium','The live document shows one saved discussion. A four-second base delay exceeds the ten-second budget. Adjust the figure privately or save a revision in the editor.'],
+ ['mac','Mac home','assistant','native-assistant','home','SwiftUI · offscreen','The native Assistant uses local task routing, keyboard search and saved tasks. This capture uses a private profile with voice off. Start the native client with --voice for recording and spoken replies.'],
+ ['desktop','Desktop','desktop','native-desktop','desk','SwiftUI · offscreen','The Mac workspace shows a saved task, source records, a private next step and three simulated retry checks. The proposed change stays local.'],
+ ['terminal','Terminal','terminal','live-terminal','term','Studio · 94 × 24','Earlier Studio capture from a pseudo-terminal. The current build also supports file and proposal commands. Type / for commands. Compact and plain modes adapt to narrower terminals.'],
+ ['mobile','Phone','assistant-mobile','live-assistant-mobile','web-home','Chromium · 390 px','The narrow browser view keeps search, the microphone and task choices accessible. This capture uses a phone-sized viewport on the Mac.'],
+ ['page','Mobile on call','mobile','live-incident-mobile','web','Chromium · 390 px','The chart, selected minute and baseline stay together. Task tabs wrap onto another row.'],
+ ['reading','Mobile reading','document-mobile','live-review-mobile','review','Chromium · 390 px','The reader reflows into one column. Use Threads to jump to the discussion below the document.']
+];
+const get=id=>document.getElementById(id);
+let mode='both';
+for(const [key,label] of screens){
+  const button=document.createElement('button');
+  button.dataset.view=key;
+  button.textContent=label;
+  button.onclick=()=>location.hash=key;
+  document.querySelector('nav').append(button);
+}
+function render(){
+  const [key,label,original,current,route,source,note]=screens.find(row=>row[0]===location.hash.slice(1))||screens[0];
+  document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===key)));
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
+  document.querySelector('.grid').classList.toggle('single',mode!=='both');
+  get('note').textContent=note;
+  get('demo').href='../../Rig.html#lab/'+route;
+  get('actual').querySelector('span').textContent=source;
+  for(const [id,file] of [['study',original],['actual',current]]){
+    const panel=get(id),img=panel.querySelector('img');
+    panel.hidden=mode!=='both'&&mode!==id;
+    img.alt=label+' · '+(id==='study'?'approved design':source+' in the current build');
+    if(img.getAttribute('src')!==file+'.png')img.src=file+'.png';
+    panel.querySelector('a').href=file+'.png';
+  }
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;render()});
+window.addEventListener('hashchange',render);
+render();
+</script>
+</body>
+</html>

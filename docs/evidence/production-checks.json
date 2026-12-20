@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "date": "2026-12-20",
+  "base": "76a7fa367a41b9422b371dfc69123368bba8c05c",
+  "node": "v26.5.0",
+  "platform": "darwin-arm64",
+  "scope": "Targeted checks on evolving controlled builds. Only fictional panels went to Codex. No operational provider onboarding, employer sources, signed production release, live worker, physical voice measurement or human acceptance.",
+  "static": {
+    "typecheck": "passed",
+    "operations": 180,
+    "namedControls": 683,
+    "handlerLines": 1405,
+    "surfaces": 7
+  },
+  "nodeGroup": {
+    "files": [
+      "test/install.test.ts",
+      "test/local-search.test.ts",
+      "test/context.test.ts",
+      "test/adaptive.test.ts",
+      "test/model-routes.test.ts",
+      "test/voice-connected.test.ts",
+      "test/private-commands.test.ts",
+      "test/voice.test.ts",
+      "test/voice-work.test.ts",
+      "test/retrieval-selection.test.ts"
+    ],
+    "passed": 54,
+    "failed": 0,
+    "skipped": 1,
+    "reason": "Opt-in historical upgrade checked separately"
+  },
+  "upgrade": {
+    "revision": "76a7fa3",
+    "passed": 1,
+    "method": "RIG_UPGRADE_TEST=1 and test name filter for historical profile upgrades"
+  },
+  "audio": {
+    "profile": "No local text weights in the isolated test profile. Whisper base.en and macOS synthesis.",
+    "installer": "Missing and modified Whisper refused by --check. Conflicting flags refused. Preinstalled verified Whisper accepted. No Qwen downloaded.",
+    "web": {
+      "probe": "scripts/verify-engineering.mjs --audio-only",
+      "questionRequests": 1,
+      "provider": "loopback double",
+      "controlImplicit": false,
+      "disconnectClearedChatAndAutomaticSending": true
+    },
+    "mac": {
+      "probe": "scripts/verify-guide.mjs --connected-panel",
+      "generatedSpeech": true,
+      "questionRequests": 1,
+      "provider": "loopback double",
+      "workspaceAttached": false,
+      "replyExecuted": false,
+      "physicalAudio": false
+    },
+    "consent": {
+      "swiftTest": "nativeVoiceConsentExpiresOnRouteChangeAndDisconnect",
+      "passed": 1
+    },
+    "modes": [
+      "--voice",
+      "--audio-only",
+      "--no-voice"
+    ],
+    "realProviderQualityVerified": false
+  },
+  "service": {
+    "probe": "scripts/verify-service.ts",
+    "devices": 20,
+    "teams": 4,
+    "organizations": 2,
+    "cold": {
+      "scope": "synthetic PostgreSQL aggregate",
+      "clock": "simulated loss, wall recovery",
+      "snapshotAgeMs": 300000,
+      "lostLabels": 1,
+      "oldestLostMs": 285000,
+      "recoveryMs": 162,
+      "coldReaderProcess": true,
+      "coldDatabaseRestore": true,
+      "lateWritesRejected": true,
+      "staleCursorRejected": true,
+      "organization": {
+        "photoRequired": false,
+        "individualAssignments": 1,
+        "teamAssignments": 1,
+        "onCallTransfers": 1,
+        "removedMemberDenied": true,
+        "expiredSourceDenied": true,
+        "assignmentHistoryRetained": true
+      },
+      "reopened": true,
+      "counterChanges": 0
+    },
+    "scope": "Disposable database. Recovery time is one wall-clock measurement with simulated loss."
+  },
+  "package": {
+    "probe": "scripts/verify-package.mjs --clients",
+    "checks": [
+      "Copied and checked 69 runtime packages, lock and notices.",
+      "Built and verified staged Rig.app, microphone declaration and three editor assets.",
+      "Packaged monitoring import selected a fictional metric and omitted source labels.",
+      "Packaged installer opened and closed a private local profile.",
+      "Packaged daemon and Studio passed Relay, RFC creation, CI lookup, acknowledgement, Focus and chart narration.",
+      "Staged Rig.app launched. Its project and inbox reads reached the staged daemon.",
+      "Packaged web client resumed the Studio incident in dark mode and read the rendered sample."
+    ]
+  },
+  "models": {
+    "reports": [
+      "codex-evidence.json",
+      "codex-decisions.json"
+    ],
+    "offlineCheck": "node scripts/check-codex-evidence.mjs",
+    "promotion": false,
+    "operationalRouteChanged": false,
+    "costUSD": null
+  },
+  "outstanding": "F18 failed. F25 in progress. F08, F21–23 and F26–34 blocked. No release approval."
+}

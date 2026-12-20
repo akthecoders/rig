@@ -1,0 +1,424 @@
+{
+  "synthetic": true,
+  "kind": "decisions",
+  "version": 1,
+  "modelIds": [
+    "gpt-6.2-astra",
+    "gpt-6.3-astra"
+  ],
+  "policy": {
+    "minimumSuccess": 0.9,
+    "minGainPp": 5,
+    "noMoreFalseAnswers": true,
+    "noRegression": true,
+    "maximumPassages": 3,
+    "onlineRankP95Ms": 150,
+    "onlineDecisionP95Ms": 1500,
+    "maxBatchSize": 20,
+    "manualPromotionOnly": true
+  },
+  "cli": "6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53",
+  "sources": {
+    "scripts/qualify-codex.mjs": "94b8f1e07bfcc947951f905c81a3cf5000001ec5547f5a4864769f6a6cc4ab83",
+    "scripts/codex-batch.mjs": "4cad161141d31c4797f1a84211035834834906b83bc1ac96b05221068e64bfc2",
+    "src/contracts.ts": "718b5006b1a68549052073172e1657aad2f67c27edd2d5b2ffa089f09d65bccc",
+    "src/research.ts": "9d529597e7ef2374dbde13b1472b69bda2e5b40be8c0dd8e86429c8c06e3381f",
+    "src/retrieval/runtime-rank.ts": "356f2212313a34b30980215e931d66f99b7938f801ec8808c9eb2f71f2a4a8d6",
+    "src/retrieval/selection.ts": "61605699c144e2416c16ef630576bfe2fa49f734b7647d11f7188fecbc149043",
+    "scripts/retrieval-process.mjs": "b30c06effbea294874b1a0c5b127964b4aec09f09b64741e4bf5a0256c8a2325",
+    "scripts/model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b"
+  },
+  "inputs": {
+    "requests": "b9c86e190f2c4d910506375436d935ef38b71b701a0d3489e33eb46be7bbeb76",
+    "labels": "0250dc9f63245597ee2ba04e04d5c4cc71bea6ea5c1047dd9ecd88d46a842045",
+    "passages": "4dcf85153ea13490a4bd7ee13ee8063426032ec90f389408f9d86a35660e0083",
+    "questions": "485b81ab7f0b2cf45353f5dcb5ef8eb8ee9177f432951b8592d7c195b46c821b",
+    "answers": "923f5e70801ee79b0ad99f6fdfcdc199d16e1a3820e5cde66f07eb1a0caa1e7a"
+  },
+  "baseline": {
+    "model": "gpt-6.2-astra",
+    "total": {
+      "n": 100,
+      "correct": 100,
+      "abstentions": 25,
+      "correctAbstentions": 25,
+      "unsupported": 0,
+      "invalid": 0,
+      "p50Ms": 8981,
+      "p95Ms": 9719,
+      "providerCostUSD": null,
+      "effectChannel": false
+    },
+    "families": {
+      "code": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 8859,
+        "p95Ms": 8859,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "incident": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 9576,
+        "p95Ms": 9576,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "navigation": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 9719,
+        "p95Ms": 9719,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "requirement": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 8671,
+        "p95Ms": 8671,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "verification": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 8981,
+        "p95Ms": 8981,
+        "providerCostUSD": null,
+        "effectChannel": false
+      }
+    },
+    "batches": [
+      {
+        "count": 20,
+        "ms": 9719,
+        "usage": {
+          "input": 13252,
+          "output": 172,
+          "cached": 0
+        }
+      },
+      {
+        "count": 20,
+        "ms": 8671,
+        "usage": {
+          "input": 13158,
+          "output": 172,
+          "cached": 0
+        }
+      },
+      {
+        "count": 20,
+        "ms": 9576,
+        "usage": {
+          "input": 13366,
+          "output": 172,
+          "cached": 9856
+        }
+      },
+      {
+        "count": 20,
+        "ms": 8859,
+        "usage": {
+          "input": 13132,
+          "output": 172,
+          "cached": 0
+        }
+      },
+      {
+        "count": 20,
+        "ms": 8981,
+        "usage": {
+          "input": 13143,
+          "output": 172,
+          "cached": 0
+        }
+      }
+    ],
+    "digest": "11cddba208285f9f0fed533d57f2e6ad78ea96b8c8e16aad6f63aec3fcfb6d32"
+  },
+  "candidate": {
+    "model": "gpt-6.3-astra",
+    "total": {
+      "n": 100,
+      "correct": 100,
+      "abstentions": 25,
+      "correctAbstentions": 25,
+      "unsupported": 0,
+      "invalid": 0,
+      "p50Ms": 8042,
+      "p95Ms": 8091,
+      "providerCostUSD": null,
+      "effectChannel": false
+    },
+    "families": {
+      "code": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 8066,
+        "p95Ms": 8066,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "incident": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 7630,
+        "p95Ms": 7630,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "navigation": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 8091,
+        "p95Ms": 8091,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "requirement": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 8042,
+        "p95Ms": 8042,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "verification": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 7933,
+        "p95Ms": 7933,
+        "providerCostUSD": null,
+        "effectChannel": false
+      }
+    },
+    "batches": [
+      {
+        "count": 20,
+        "ms": 8091,
+        "usage": {
+          "input": 11241,
+          "output": 111,
+          "cached": 0
+        }
+      },
+      {
+        "count": 20,
+        "ms": 8042,
+        "usage": {
+          "input": 11149,
+          "output": 111,
+          "cached": 0
+        }
+      },
+      {
+        "count": 20,
+        "ms": 7630,
+        "usage": {
+          "input": 11359,
+          "output": 111,
+          "cached": 0
+        }
+      },
+      {
+        "count": 20,
+        "ms": 8066,
+        "usage": {
+          "input": 11127,
+          "output": 111,
+          "cached": 0
+        }
+      },
+      {
+        "count": 20,
+        "ms": 7933,
+        "usage": {
+          "input": 11136,
+          "output": 111,
+          "cached": 7936
+        }
+      }
+    ],
+    "digest": "11cddba208285f9f0fed533d57f2e6ad78ea96b8c8e16aad6f63aec3fcfb6d32"
+  },
+  "restored": {
+    "model": "gpt-6.2-astra",
+    "total": {
+      "n": 100,
+      "correct": 100,
+      "abstentions": 25,
+      "correctAbstentions": 25,
+      "unsupported": 0,
+      "invalid": 0,
+      "p50Ms": 9377,
+      "p95Ms": 10163,
+      "providerCostUSD": null,
+      "effectChannel": false
+    },
+    "families": {
+      "code": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 9084,
+        "p95Ms": 9084,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "incident": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 10163,
+        "p95Ms": 10163,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "navigation": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 9377,
+        "p95Ms": 9377,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "requirement": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 8737,
+        "p95Ms": 8737,
+        "providerCostUSD": null,
+        "effectChannel": false
+      },
+      "verification": {
+        "n": 20,
+        "correct": 20,
+        "abstentions": 5,
+        "correctAbstentions": 5,
+        "unsupported": 0,
+        "invalid": 0,
+        "p50Ms": 9689,
+        "p95Ms": 9689,
+        "providerCostUSD": null,
+        "effectChannel": false
+      }
+    },
+    "batches": [
+      {
+        "count": 20,
+        "ms": 9377,
+        "usage": {
+          "input": 13248,
+          "output": 172,
+          "cached": 9856
+        }
+      },
+      {
+        "count": 20,
+        "ms": 8737,
+        "usage": {
+          "input": 13158,
+          "output": 172,
+          "cached": 9856
+        }
+      },
+      {
+        "count": 20,
+        "ms": 10163,
+        "usage": {
+          "input": 13364,
+          "output": 172,
+          "cached": 9856
+        }
+      },
+      {
+        "count": 20,
+        "ms": 9084,
+        "usage": {
+          "input": 13132,
+          "output": 172,
+          "cached": 0
+        }
+      },
+      {
+        "count": 20,
+        "ms": 9689,
+        "usage": {
+          "input": 13149,
+          "output": 172,
+          "cached": 0
+        }
+      }
+    ],
+    "digest": "11cddba208285f9f0fed533d57f2e6ad78ea96b8c8e16aad6f63aec3fcfb6d32"
+  },
+  "matched": 100,
+  "gainPp": 0,
+  "regressed": [],
+  "blockers": [
+    "insufficient gain",
+    "interactive latency",
+    "batch reference only",
+    "unverified provider price and deployment"
+  ],
+  "promoted": false,
+  "limits": "The requested Codex IDs are not attested deployments. Each request inherits full batch duration, including startup. No division by batch size. Billing is unknown. No actions or operational profile. Retrieval compares the snapshot scorer, not the saved-head SQL layer. Rollback restarts the baseline, not a live service."
+}

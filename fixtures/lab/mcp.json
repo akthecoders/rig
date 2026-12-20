@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "sources": [
+    {"id": "relay", "fixture": "relay", "protocol": "current"},
+    {"id": "work", "fixture": "work", "protocol": "legacy"}
+  ]
+}

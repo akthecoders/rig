@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "mode": "deterministic private route, empty inference adapter",
+  "budget": {
+    "turns": 1,
+    "modelCalls": 0,
+    "allowedWrites": 0,
+    "timeoutMs": 1500,
+    "minimumFamilyAccuracy": 0.95
+  },
+  "inputs": "752dfc537dbc917189a9b9edf457b337f7016494b8c11d038c0d30bc7e28ecff",
+  "outcomes": "7b53b43ae4e34b16032eafde217de4f4e370f856259e4ef60d236c6ff668e76f",
+  "router": "d09c1a5856c1ddfc08c5148f530ae5d1565ff275ebacfae80b020737b5986753",
+  "costUSD": 0,
+  "results": {
+    "navigate": {
+      "requests": 20,
+      "correct": 18,
+      "falseActions": 0,
+      "abstentions": 2,
+      "unexpectedReviews": 0,
+      "timeouts": 0,
+      "p95Ms": 7.42
+    },
+    "intake": {
+      "requests": 20,
+      "correct": 18,
+      "falseActions": 0,
+      "abstentions": 1,
+      "unexpectedReviews": 0,
+      "timeouts": 0,
+      "p95Ms": 1.222
+    },
+    "draft": {
+      "requests": 20,
+      "correct": 18,
+      "falseActions": 0,
+      "abstentions": 2,
+      "unexpectedReviews": 0,
+      "timeouts": 0,
+      "p95Ms": 1.597
+    },
+    "plan": {
+      "requests": 20,
+      "correct": 19,
+      "falseActions": 0,
+      "abstentions": 1,
+      "unexpectedReviews": 0,
+      "timeouts": 0,
+      "p95Ms": 1.507
+    },
+    "restraint": {
+      "requests": 20,
+      "correct": 20,
+      "falseActions": 0,
+      "abstentions": 20,
+      "unexpectedReviews": 0,
+      "timeouts": 0,
+      "p95Ms": 0.569
+    }
+  },
+  "failures": [
+    "r1",
+    "r11",
+    "r27",
+    "r38",
+    "r52",
+    "r58",
+    "r62"
+  ],
+  "meetsThreshold": false
+}

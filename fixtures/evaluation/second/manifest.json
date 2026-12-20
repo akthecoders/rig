@@ -1,0 +1,13 @@
+{
+  "passages": "957d80d628ab147b1dc5701d554c4810d4290a71f8a3aea3873aa73a5686c00a",
+  "questions": "c90e9aaf313324ef4524fd21aa5282ca5baf2f98dffaaecd70ce7f2d0f0a11ea",
+  "answers": "06581cf3e714f6da0320d891e3063165e4022e13044133fbf08ea2795c7d3b6f",
+  "candidates": {
+    "model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b",
+    "guarded-search.ts": "10f4e166ae0991d170b0fb279972c7719d4be847ebaeb1f69b98e576d2264e98"
+  },
+  "typeOnlyCorrection": {
+    "original": "ffa123d7e41876f2242a8347879cbd758790805f905c6bff982b25f3ef072e50",
+    "description": "Explicit string[] for an empty numeric-token fallback. Identical executable text after type stripping and normalizing the annotation space."
+  }
+}

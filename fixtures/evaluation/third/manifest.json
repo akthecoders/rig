@@ -1,0 +1,10 @@
+{
+  "passages": "e437da729c2bdc60fac8273836226cd25d40323e7f045c9302deed869a7b0e3a",
+  "questions": "d7061c4aa3b7ed7a988bd1dffcb6c03c3b39c0c3aa2138416858935119a4ebd8",
+  "answers": "bab1d3178b6f64b610c1a9b996886bd336c72137f882f65c3b64fb6e7a89fc79",
+  "candidates": {
+    "model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b",
+    "guarded-search.ts": "10f4e166ae0991d170b0fb279972c7719d4be847ebaeb1f69b98e576d2264e98",
+    "refined-search.ts": "87b839c48a7a7c8704bec6ac134f335ee51c1f098b3d2f81833d2f0429a55b1e"
+  }
+}

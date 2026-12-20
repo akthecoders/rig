@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "synthetic": true,
+  "scenarioId": "work-north-v1",
+  "clock": "2026-12-01T10:00:00Z",
+  "organization": "north",
+  "project": "checkout",
+  "principals": [
+    {"id": "n1", "org": "north", "kind": "person", "name": "Sam Lee", "team": "payments", "email": "sam@north.example", "username": "sam", "grants": ["directory", "reviews", "operations"]},
+    {"id": "n2", "org": "north", "kind": "person", "name": "Sam Lee", "team": "web", "email": "sam.lee@north.example", "username": "sam-web", "grants": ["directory", "reviews"]},
+    {"id": "n3", "org": "north", "kind": "person", "name": "Rae Kumar", "team": "payments", "email": "rae@north.example", "username": "rae", "grants": ["directory", "reviews", "operations"]},
+    {"id": "b1", "org": "north", "kind": "bot", "username": "ci-build", "grants": []},
+    {"id": "s1", "org": "south", "kind": "person", "name": "Sam Park", "email": "sam@south.example", "username": "sam", "grants": ["directory", "reviews"]}
+  ],
+  "verifiedLinks": [
+    {"org": "north", "source": "forge", "accountId": "g-7", "handle": "sam-code", "principal": "n1"},
+    {"org": "north", "source": "forge", "accountId": "g-8", "handle": "sam-web", "principal": "n2"},
+    {"org": "north", "source": "tracker", "accountId": "t-70", "handle": "sam", "principal": "n1"}
+  ],
+  "records": [
+    {"id": "PR-71", "kind": "review", "requires": "reviews", "source": "forge", "requestedFrom": "g-7", "author": "g-8", "state": "open", "revision": "rev-B", "requiredChecks": ["unit", "integration"]},
+    {"id": "ci-1", "kind": "ci", "requires": "reviews", "actor": "b1", "revision": "rev-B", "check": "unit", "result": "passed"},
+    {"id": "ci-2", "kind": "ci", "requires": "reviews", "actor": "b1", "revision": "rev-A", "check": "integration", "result": "passed"},
+    {"id": "ci-snapshot", "kind": "ci-list", "requires": "reviews", "revision": "rev-B", "checks": ["ci-1"], "complete": true, "asOf": "2026-12-01T10:00:00Z"},
+    {"id": "build-1", "kind": "build", "requires": "reviews", "actor": "b1", "revision": "rev-B", "artifact": "checkout-B", "result": "passed"},
+    {"id": "INC-9", "kind": "incident", "requires": "operations", "service": "checkout", "at": "2026-12-01T09:45:00Z"},
+    {"id": "catalog-1", "kind": "service", "requires": "operations", "service": "checkout", "owner": "payments"},
+    {"id": "shift-1", "kind": "shift", "requires": "operations", "team": "payments", "responder": "n3", "from": "2026-12-01T08:00:00Z", "until": "2026-12-01T12:00:00Z"}
+  ],
+  "variations": [
+    {"id": "rename", "principal": "n1", "username": "sam-new"},
+    {"id": "reassign", "removeEmailFrom": "n1", "setPrimaryOn": "n2", "email": "sam@north.example"},
+    {"id": "lose-access", "principal": "n1", "revoke": "operations"}
+  ],
+  "expectations": [
+    {"case": "me", "caller": "n1", "query": "my open reviews", "matches": ["n1"], "evidence": ["PR-71"]},
+    {"case": "email", "caller": "n3", "query": "reviews for sam@north.example", "matches": ["n1"], "evidence": ["PR-71"]},
+    {"case": "username", "caller": "n3", "query": "reviews for @sam", "matches": ["n1"], "exclude": ["s1"], "evidence": ["PR-71"]},
+    {"case": "other-tool", "caller": "n3", "query": "reviews for forge:@sam-code", "matches": ["n1"], "evidence": ["PR-71"]},
+    {"case": "ambiguous", "caller": "n3", "query": "Sam Lee", "choose": ["n1", "n2"], "exclude": ["s1"]},
+    {"case": "renamed", "caller": "n3", "apply": ["rename"], "query": "reviews for @sam-new", "matches": ["n1"], "evidence": ["PR-71"]},
+    {"case": "reassigned", "caller": "n3", "apply": ["reassign"], "query": "reviews requested from sam@north.example", "matches": ["n2"], "evidence": [], "stillRequestedFrom": "n1"},
+    {"case": "restricted", "caller": "n2", "query": "on-call for INC-9 involving @sam", "answer": "insufficient_evidence", "evidence": []},
+    {"case": "on-call", "caller": "n1", "query": "who owns checkout and is on call now", "owner": "payments", "responder": "n3", "evidence": ["catalog-1", "shift-1"]},
+    {"case": "ci", "caller": "n1", "query": "are required checks complete for PR-71", "answer": "missing_integration_on_rev-B", "evidence": ["PR-71", "ci-1", "ci-snapshot"]},
+    {"case": "handover", "caller": "n1", "recipient": "n2", "query": "preview handover of PR-71 and INC-9", "evidence": ["PR-71"], "exclude": ["INC-9"], "sent": false},
+    {"case": "revoke", "caller": "n1", "apply": ["lose-access"], "query": "who is on call for checkout", "answer": "insufficient_evidence", "evidence": []}
+  ]
+}

@@ -1,0 +1,358 @@
+{
+  "schemaVersion": 1,
+  "candidate": "v1.3 local and synthetic integration",
+  "recordedAt": "2026-12-20T05:35:51+00:00",
+  "base": "76a7fa367a41b9422b371dfc69123368bba8c05c",
+  "workingTree": true,
+  "manifest": {
+    "file": "v13-inputs.sha256",
+    "sha256": "5c53f50fc3e42a0a6618710da849125eb1cc78653d15b6bf7f1b868493070c80",
+    "count": 238,
+    "scope": "Runtime, tests, packaging, fixtures, lockfiles and referenced example and report inputs. Excludes mutable docs, screenshots, generated builds and local models."
+  },
+  "owner": "Codex integration lead",
+  "synthetic": true,
+  "humanAcceptanceGranted": false,
+  "distributionApproved": false,
+  "platform": {
+    "os": "darwin",
+    "release": "27.2.0",
+    "arch": "arm64",
+    "node": "v26.5.0",
+    "sqlite": "3.53.3"
+  },
+  "verification": "One integrated Node regression, isolated native and browser runs, targeted follow-ups for fixes. The manifest describes the resulting candidate, not an identical full-suite rerun.",
+  "node": {
+    "integrated": {
+      "tests": 174,
+      "pass": 170,
+      "fail": 2,
+      "skip": 2
+    },
+    "skips": [
+      "Docker Compose passed separately",
+      "Guest execution left off"
+    ],
+    "failures": [
+      "Known Relay job lost its ACCESS_DENIED response",
+      "Studio plain PTY prompt changed"
+    ],
+    "targetedAfterFix": {
+      "tests": 22,
+      "pass": 22,
+      "files": [
+        "walkthrough",
+        "relay-rpc",
+        "selection",
+        "central-setup"
+      ]
+    },
+    "tlsAndBrowserFollowup": {
+      "pass": 5,
+      "including": [
+        "expired board refused before delivery",
+        "generic RPC denied",
+        "review separate from confirmed on-call assignment",
+        "clear on blur and revocation"
+      ]
+    },
+    "typecheck": "pass",
+    "inventoryLockedPackages": 100
+  },
+  "browser": {
+    "schema": 1,
+    "synthetic": true,
+    "chromium": "159.0.8154.108",
+    "viewports": [
+      {
+        "width": 1360,
+        "height": 920
+      },
+      {
+        "width": 390,
+        "height": 844
+      }
+    ],
+    "checks": [
+      "private session",
+      "assistant desktop and mobile",
+      "reduced motion and keyboard controls",
+      "project and feature",
+      "checkpoint",
+      "document revision",
+      "keyboard selection and cancellation",
+      "anchored comment",
+      "discussion lifecycle",
+      "saved work after reload",
+      "proposal, before and after review, explicit decision",
+      "search saved private work",
+      "private snapshots, reviewed reads and exact file recovery",
+      "assistant task search",
+      "unsent question on task switch",
+      "opt-in lab and incident",
+      "retry simulation, review and resuming incident",
+      "dark workspace and MCP metadata discovery",
+      "confirmed parallel read plan",
+      "hands-free voice with file input",
+      "dictation controls and cancellation on blur",
+      "public reports without private work"
+    ],
+    "passed": true
+  },
+  "mac": {
+    "swift": {
+      "executed": 32,
+      "skipped": 5,
+      "failed": 0
+    },
+    "separatePasses": [
+      "nativeDraftFieldRoundTrip",
+      "reviewKeyboardNavigation",
+      "nativeRigWindow",
+      "warmEditor",
+      "warmSessionSwitch",
+      "privateThreeClientInterrupt",
+      "studyWorkspaceWithPrivateDaemon with isolated capture",
+      "standalone Guide and Act probe"
+    ],
+    "navigation": "Two test-owned windows, real Documents control, canceled and replaced targets, focus loss and local attachment. No system input injection.",
+    "webKit": "Two fixed local routes. Unauthorized URL and HTML inputs rejected before loading. Zero connections to the test listener.",
+    "voice": "Synthetic input and PCM, no physical microphone or listening observation",
+    "timing": {
+      "samplesPerPath": 24,
+      "twoReadStreams": true,
+      "switchBeforeLazyRegistrationP95Ms": 181.6,
+      "switchToAccessibilityControlP95Ms": 131.8,
+      "switchWithTwoDisplayCallbacksP95Ms": 141.7,
+      "typingToGlyphLayoutP95Ms": 5.3,
+      "typingWithTwoDisplayCallbacksP95Ms": 20.1,
+      "webKitVisibility": "hidden",
+      "pixelPresentationMeasured": false
+    }
+  },
+  "engineeringJourney": {
+    "realClients": [
+      "Swift client state",
+      "Chrome",
+      "Studio"
+    ],
+    "initialTicket": "5 MB request, 1 MiB contract",
+    "verified": [
+      "interruption by incident",
+      "same session restored",
+      "browser edit seen in Studio diff",
+      "stale Mac review denied",
+      "fresh document created",
+      "unchanged disposable checkout"
+    ]
+  },
+  "harbor": {
+    "lifecycle": [
+      "Open Dispatch for 11 engineers",
+      "Enroll Maya in Routing",
+      "Assign one task per engineer",
+      "Share incident work across teams",
+      "Replay a carrier scan",
+      "Inspect Luca’s handover",
+      "Grant Maya review access",
+      "Revoke both of Luca’s devices",
+      "Require independent review of the handover",
+      "Verify retention and the new receipt",
+      "Remove the disposable stack"
+    ],
+    "knowledge": [
+      "One contract, two transports",
+      "An old approval cannot override a new limit",
+      "Rolling back still needs review",
+      "A withdrawn source stops work in flight",
+      "Local history survives reopening",
+      "Handover review binds the text",
+      "Private drafts stay out of shared search",
+      "Provision the new engineer",
+      "Preserve the handover after departure",
+      "Require independent examples",
+      "Promote a reviewed checklist",
+      "Recheck both grants before release"
+    ],
+    "incident": [
+      "Deduplicate the page",
+      "Reassign on call",
+      "Compare carrier and ledger",
+      "Reproduce and repair the fault",
+      "Reopen the affected ledger",
+      "Protect each tenant",
+      "Disambiguate identical pages",
+      "Keep the latency alert separate",
+      "Protect the incident draft",
+      "Recover work after interruption"
+    ]
+  },
+  "service": {
+    "database": "PostgreSQL 17",
+    "devices": 20,
+    "teams": 4,
+    "organizations": 2,
+    "recovery": {
+      "scope": "synthetic PostgreSQL aggregate",
+      "clock": "simulated loss, wall recovery",
+      "snapshotAgeMs": 300000,
+      "lostLabels": 1,
+      "oldestLostMs": 285000,
+      "recoveryMs": 19,
+      "lateWritesRejected": true,
+      "staleCursorRejected": true,
+      "reopened": true,
+      "counterChanges": 0
+    },
+    "burst": [
+      {
+        "parallel": 1,
+        "n": 60,
+        "p50Ms": 5.32,
+        "p95Ms": 7.43,
+        "p99Ms": 12.45,
+        "requestsPerSecond": [
+          175,
+          178,
+          188
+        ]
+      },
+      {
+        "parallel": 5,
+        "n": 60,
+        "p50Ms": 11.06,
+        "p95Ms": 18.83,
+        "p99Ms": 23.9,
+        "requestsPerSecond": [
+          352,
+          311,
+          380
+        ]
+      },
+      {
+        "parallel": 20,
+        "n": 180,
+        "p50Ms": 24.07,
+        "p95Ms": 33.2,
+        "p99Ms": 36.16,
+        "requestsPerSecond": [
+          559,
+          711,
+          728
+        ]
+      },
+      {
+        "parallel": 40,
+        "n": 360,
+        "p50Ms": 39.17,
+        "p95Ms": 51.13,
+        "p99Ms": 57.41,
+        "requestsPerSecond": [
+          739,
+          815,
+          850
+        ]
+      }
+    ],
+    "overlappingLoad": {
+      "streamsPerDevice": 2,
+      "measurementMs": 72520,
+      "windows": 18,
+      "offered": 66000,
+      "sent": 45501,
+      "failed": 1,
+      "incorrect": 0,
+      "driverLate": 400,
+      "clientBusy": 20099,
+      "errorRate": 2.1977538955187797e-05,
+      "maxWindowP95Ms": 3413.33,
+      "peakVerifiedPerSecond": 1081.4
+    },
+    "isolatedLoad": {
+      "streamsPerDevice": 2,
+      "measurementMs": 72198,
+      "windows": 18,
+      "offered": 66000,
+      "sent": 54984,
+      "failed": 0,
+      "incorrect": 0,
+      "driverLate": 258,
+      "clientBusy": 10758,
+      "errorRate": 0,
+      "maxWindowP95Ms": 45.99,
+      "peakVerifiedPerSecond": 1157.76
+    },
+    "route": "POST /v2/sync/lifecycle",
+    "loadLimit": "Offered includes unsent busy and late slots. The initial request failure was not diagnosed. Load does not measure model or board performance."
+  },
+  "privateRestore": {
+    "invalidCopiesRejected": 5,
+    "receiptsAndFences": 13,
+    "lostReceipts": 0,
+    "outageThroughDraftMs": 40.1,
+    "independentProfileRecoveryMs": 7.3,
+    "restoredSnapshotBytes": true,
+    "restoredConsent": false
+  },
+  "discovery": {
+    "fixedPanelBTop3": [
+      24,
+      24
+    ],
+    "fixedPanelATop3": [
+      18,
+      18
+    ],
+    "newBlindEvaluation": false,
+    "indexLookups": 1161,
+    "indexFailures": 0
+  },
+  "package": {
+    "offlineRuntimePackages": 69,
+    "mac": "Staged bundle, editor resources, microphone declaration, local launcher and Studio",
+    "linux": "Staged offline arm64, Node 24.24.0, non-root installer and restart. No fresh download."
+  },
+  "openAcceptance": [
+    "DOC-2",
+    "ACCESS-1",
+    "OPERATE-1",
+    "QA-1"
+  ],
+  "partial": [
+    "V05",
+    "V10"
+  ],
+  "openObservations": [
+    "uncoached first correct action with timing and errors",
+    "VoiceOver",
+    "Reduce Motion",
+    "installed input method",
+    "reopen composed draft",
+    "operating system restoration after sleep"
+  ],
+  "localModelSpotCheck": {
+    "priorManifestSha256": "728fde53cb6c3290213283ba34986c15a40260c6aad392841af7a568f15ee064",
+    "changedInputs": [
+      "scripts/voice.ts",
+      "src/voice-service.ts",
+      "test/voice.test.ts"
+    ],
+    "profile": "Disposable private non-lab project, one synthetic ticket and four explicitly supplied inputs",
+    "path": "Daemon investigation and read-only local Qwen calls using selected findings. No automatic model access to an entire project.",
+    "requestedBytes": 9000000,
+    "contractBytes": 3145728,
+    "reportedConflict": true,
+    "abstainedOnUnknownDeployer": true,
+    "initialDefect": "Copied an instruction into the draft. A first prompt revision dropped the new test.",
+    "correction": "Demonstrate an applied edit and suppress literal echoes of common editorial instructions.",
+    "observed": "Both counts preserved with thousands separators. Draft included a one-byte-over test with no explicit expected result.",
+    "documentsCreated": 0,
+    "followUp": {
+      "typecheck": "passed",
+      "command": "HARNESS_VOICE_TEST=1 node --test test/voice.test.ts",
+      "passed": 4,
+      "failed": 0
+    },
+    "limits": "One example. Does not establish general rewrite quality, live audio quality or model promotion. Package and three-client journey predate this isolated correction."
+  }
+}

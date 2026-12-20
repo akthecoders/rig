@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Waymark · Rig field notes</title>
+<style>
+*{box-sizing:border-box}html{background:#0b0f17;color:#eff2fc;font:16px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+body{margin:0 auto;max-width:1160px;padding:0 clamp(17px,4vw,60px) 4rem}nav,footer,.row,.toggles{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+nav,footer{justify-content:space-between;padding:1.2rem 0;color:#a8b0c6;font-size:.9rem}nav{border-bottom:1px solid #273245}
+a{color:#b9b3ff;text-underline-offset:4px}nav a{font-weight:650;text-decoration:none}svg{vertical-align:middle;margin-right:.3rem}
+main>section,header{padding:clamp(1.6rem,4vw,3.25rem) 0;border-bottom:1px solid #273245}
+header{display:grid;grid-template-columns:1fr 1fr;gap:clamp(22px,5vw,76px);align-items:center}
+h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(2rem,4.2vw,3.45rem);line-height:1.04;letter-spacing:-.05em;margin:.75rem 0 1rem;text-wrap:balance}
+h2{font-size:clamp(1.35rem,3vw,2rem);letter-spacing:-.03em;line-height:1.17}h3{font-size:1rem;margin-bottom:.6rem}
+p,figcaption{color:#b1bbd0;max-width:70ch}figcaption{margin-top:.7rem;font-size:.93rem}.over{font:600 .75rem/1.45 ui-monospace,monospace;letter-spacing:.12em;color:#aba4fe;text-transform:uppercase}
+.chart{background:#131b28;padding:1.35rem;border:1px solid #28374d;border-radius:18px}.bar{display:grid;grid-template-columns:5.2rem 1fr 3.1rem;gap:10px;align-items:center;margin:.8rem 0;font-size:.92rem}
+.track{height:10px;border-radius:4px;background:#283345;position:relative}.track:after{content:"";position:absolute;top:-5px;bottom:-5px;left:66.6667%;border-left:2px dotted #fff}
+.fill{height:100%;background:#9389ec;border-radius:inherit}.bad{background:#ef8291}.hold{background:#edb469}.bar b{text-align:right;font-variant-numeric:tabular-nums}
+small{color:#b1bbd0}.row{justify-content:space-between;margin-bottom:1.25rem}button{font:inherit;font-size:.94rem;border:1px solid #33425a;color:#bec8dd;background:transparent;border-radius:9px;padding:.48rem .84rem;cursor:pointer}
+button[aria-pressed=true]{background:#bbb3ff;color:#0b0f17;border-color:#bbb3ff}button:hover{border-color:#b9b3ff}
+:focus-visible{outline:3px solid #66e0ca;outline-offset:4px}img{width:100%;display:block;border:1px solid #304059;border-radius:13px;aspect-ratio:1410/945}
+details{border-top:1px solid #243147}summary{cursor:pointer;padding:.85rem 0;display:flex;gap:1rem;align-items:baseline}summary::-webkit-details-marker{display:none}
+summary:after{content:"+";margin-left:auto;color:#b9b3ff}details[open] summary:after{content:"–"}details p{margin:0 0 1.2rem 2.25rem}summary span{font:.84rem ui-monospace,monospace;color:#80dcc1}.pair{display:grid;grid-template-columns:1fr 1fr;gap:2.25rem}.pair h2{margin-bottom:.9rem}
+code{display:inline-block;color:#9ce0ce;background:#14252a;padding:.16rem .48rem;border-radius:6px;margin-bottom:.5rem}
+@media(max-width:790px){header,.pair{grid-template-columns:1fr}.toggles{gap:.38rem}button{font-size:.88rem;padding:.48rem .62rem}.chart{padding:1rem}}
+</style>
+<nav><a href="../../Rig.html#overview"><svg width="26" height="24" viewBox="0 0 26 24" fill="currentColor" aria-hidden="true"><path d="M1 6 13 0l12 6-12 6zM1 12l4-2 8 4 8-4 4 2-12 6zm0 6 4-2 8 4 8-4 4 2-12 6z"/></svg>Rig / Waymark</a><span>Recorded exercise · 20 Dec 2026</span></nav>
+<main>
+<header>
+<div><div class="over">WM-31 &nbsp; / &nbsp; Fictional organization</div>
+<h1>All five checks passed. The canary still missed its target.</h1>
+<p>Eight engineers across three teams tested a change to webhook retries. The proposed delay broke the ten-second budget. A repair brought the wait down to nine seconds. Rig flagged the one-second overrun. A simulated page then triggered an incident investigation.</p></div>
+<figure class="chart"><h3>Retry wait per build</h3><div id="bars"></div><small>The dotted mark is the 8 s canary limit. Each build ran 40 deterministic calculations. These are simulated waits. No customer traffic or release was involved.</small></figure>
+</header>
+<section>
+<div class="row"><h2>Inside the private workspace</h2><div class="toggles" role="group" aria-label="Choose a captured view">
+<button aria-pressed="true" data-view="home">Assistant</button><button aria-pressed="false" data-view="impact">Impact</button><button aria-pressed="false" data-view="release">Release</button></div></div>
+<figure><a id="zoom" href="waymark-home.png"><img id="capture" src="waymark-home.png" alt="Waymark tasks and incident in Rig Assistant"></a><figcaption id="caption" aria-live="polite">Three tasks in the installed web client. Select the image to see the full capture.</figcaption></figure>
+</section>
+<section><div class="row"><h2>What the exercise verified</h2><a href="../evidence/waymark.json">Build IDs and raw results ↗</a></div>
+<div id="checks"></div></section>
+<section class="pair">
+<div><h2>Explore the organization</h2><code>make waymark-open</code><p>One tab holds private project work. In the other, open Shared projects and choose Waymark. The organization server and PostgreSQL run in Docker. Rig menu → Stop Rig ends both views. The exercise also expires after an hour.</p></div>
+<div><h2>Try your microphone</h2><code>make voice-check</code><p>Select <strong>Talk to Rig</strong> once. Ask a question, pause, listen and ask a follow-up. Escape ends the conversation. <a href="voices.html">Compare voices</a>. The <a href="../evidence/waymark-voice.json">automated audio run</a> used generated input and muted playback.</p></div>
+</section>
+</main>
+<footer><span>Fixed test programs · No autonomous code changes or deployment</span><a href="../../Rig.html#docs/docs/ENGINEERING_LOOP.md!waymark-organization-drill">Setup and limits ↗</a></footer>
+<script type="application/json" id="run">{"schema":1,"synthetic":true,"observedAt":"2026-12-20T08:16:40.879Z","durationMs":175583,"name":"Waymark","checks":[{"label":"Four private repositories","detail":"Created an offline Git chain from Console through Coordinator and Documents to Retry engine. The engine uses three hash-checked Rig source files. Only retry.json changes."},{"label":"Impact traced in both directions","detail":"Three service hops connected four repositories. Unchanged inputs required zero reparsing. A widened private lookup found the cited README line without external reads."},{"label":"Organization enrolled","detail":"Eight engineers across three teams received one assignment each. A new hire was denied before enrollment. A foreign tenant and a monitor could not open the board."},{"label":"Shared guidance reviewed","detail":"One team could not widen the audience. Two team approvals and six distinct supporters qualified the neutral procedure for project-wide review."},{"label":"Assignment investigated","detail":"A real polling round created WM-31 and an initial analysis. A separate reviewed goal verified the two-second baseline and saved a cited document."},{"label":"First build rejected","detail":"The proposed four-second delay produced twelve seconds of waiting. CI failed both the requirement and the ten-second budget. An obsolete graph generation was rejected."},{"label":"Repaired build verified","detail":"Three plus six seconds passed five fixed checks. Rig marked the earlier bundle stale and refused to credit CI for another digest. Three unchanged map files were reused."},{"label":"Lost response reconciled","detail":"The dummy review server rejected a different Git head. It dropped the connection immediately after saving the correct request. A separate lookup and a read-only SQLite audit found exactly one request without a second submission."},{"label":"Canary held despite green CI","detail":"Missing control returned unknown. A different artifact returned mismatch. Nine seconds met the test threshold exactly but exceeded the separate eight-second canary objective. The review issued no external effect."},{"label":"Page delivered once","detail":"A duplicate was ignored and a conflicting replay rejected. A skipped sequence and an unrelated release were flagged. Only the authorized on-call reader received the signal."},{"label":"Work survived an interruption","detail":"WM-92 had an initial diagnosis before review and could not read the feature draft. After daemon restart, replay created no extra task. The exact draft and release warning survived. The earlier report correctly showed stale evidence. A new type of event created WM-93."},{"label":"Handoff survived restart","detail":"After the control service restarted, seven members retained all eight assignments and the reviewed runbook. The departed engineer lost access and the procedure lost quorum. Event replay stayed idempotent. Withdrawing the lease hid the brief."},{"label":"Infrastructure removed","detail":"The isolated builds and disposable organization were removed. Compose reported no remaining containers, networks or volumes for this project."},{"label":"Temporary data removed","detail":"The local daemon stopped. Its profile, fixture Git histories and test snapshots were discarded."}],"builds":[{"cohort":"baseline","oid":"6a69efbe3ba0686703e4938370d7f039b5f09f06","artifact":"5e2df19cb400404b08bd8cc10cc806f8e3da7d308e15fc87554af6e6fa80a723","artifactId":"916c0751-be6b-4c02-82b3-7a21fd59e4c5","run":"52f68076-d4ed-4813-8fef-5348571ffd8e","checks":{"contract":false,"budget":true,"boundary":true,"legacy":true,"rendering":true},"waitMs":6000,"samples":40},{"cohort":"control","oid":"6a69efbe3ba0686703e4938370d7f039b5f09f06","artifact":"5e2df19cb400404b08bd8cc10cc806f8e3da7d308e15fc87554af6e6fa80a723","artifactId":"9943b50c-5998-464b-bbfa-d9cd83706eb3","run":"5ba322ac-ecaa-4d59-86ed-a14c949cec40","checks":{"contract":false,"budget":true,"boundary":true,"legacy":true,"rendering":true},"waitMs":6000,"samples":40},{"cohort":"initial","oid":"3b06d8dd46742d4f3cd1f074c6e26600a2ba5a08","artifact":"2d7c10d2e201c49de03f57047076b8c8130e4de00cee98d98ebce20e2c342a80","artifactId":"1e0393af-d2fb-4ba0-9ffa-545ec94341e7","run":"e8e9fa0a-84f8-488d-802e-77d514a06a03","checks":{"contract":false,"budget":false,"boundary":true,"legacy":true,"rendering":true},"waitMs":12000,"samples":40},{"cohort":"repair","oid":"112a4e8477860ab258aaea98c3d888c8587e70b1","artifact":"a302810106d2315b2dfc39da4d25bdf6ada68bbb4c1fcf424bab21568d3a434c","artifactId":"b50ea63c-c642-47ac-ad3c-89f81db64d27","run":"70dcd1c0-b8a2-4292-bf06-d44eabce1c9e","checks":{"contract":true,"budget":true,"boundary":true,"legacy":true,"rendering":true},"waitMs":9000,"samples":40}],"scope":"Private daemon, fixed CI container, loopback team service and PostgreSQL.","limits":["The fixture relays a fictional assignment and page. No production identity provider or company data.","The builds use hash-checked Rig source with fixed policy inputs. No agent execution.","PR state uses a local HTTP and SQLite fixture. Cohorts replay virtual retry waits. No live deployment or rollback.","No participant, microphone or speaker observation."]}</script>
+<script>
+const run=JSON.parse(document.getElementById('run').textContent)
+const create=(name,text='',cls='')=>{const el=document.createElement(name);el.textContent=text;el.className=cls;return el}
+run.builds.forEach(({cohort,waitMs},i)=>{
+  const line=create('div','','bar'),track=create('div','','track')
+  const fill=create('div','','fill '+(cohort==='initial'?'bad':cohort==='repair'?'hold':''))
+  fill.style.width=waitMs/120+'%'
+  track.append(fill)
+  line.append(create('span',['Baseline','Control','Proposal','Repair'][i]),track,create('b',waitMs/1000+' s'))
+  document.getElementById('bars').append(line)
+})
+run.checks.forEach(({label,detail},i)=>{
+  const item=create('details'),summary=create('summary')
+  summary.append(create('span',String(i+1).padStart(2,'0')),document.createTextNode(label))
+  item.append(summary,create('p',detail))
+  document.getElementById('checks').append(item)
+})
+const captions={home:'Three tasks in the installed web client. Select the image to see the full capture.',impact:'Changing the retry engine can affect Documents, Coordinator and Console, up to three service hops away.',release:'The repair passed CI. The release review flags 9,000 ms against an 8,000 ms limit.'}
+const buttons=document.querySelectorAll('[data-view]')
+for(const button of buttons)button.onclick=()=>{
+  for(const other of buttons)other.setAttribute('aria-pressed',String(button===other))
+  const key=button.dataset.view,image=document.getElementById('capture')
+  image.src=document.getElementById('zoom').href='waymark-'+key+'.png'
+  image.alt=document.getElementById('caption').textContent=captions[key]
+}
+</script>
+</html>

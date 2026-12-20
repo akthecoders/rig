@@ -1,0 +1,438 @@
+import type {Data} from './contracts.ts';
+import {readMetrics} from './delivery/evidence.ts';
+import {researchCriteria} from './goals/planner.ts';
+import {sensitive} from './local-search.ts';
+import {Fault} from './registry.ts';
+import type {VoiceWork,VoiceResult} from './voice-work.ts';
+
+const rows=(value:unknown):Data[]=>Array.isArray(value)?value:[];
+const words=(value:unknown)=>typeof value==='string'?value.replaceAll('_',' '):'unknown';
+const needsTask={summary:'Open a task to use its private plan and saved evidence.'};
+const ordinals=['one','two','three','four','five','six','seven','eight','nine','ten'];
+
+function display(value:unknown,limit=170):string{
+  if(typeof value!=='string'||sensitive(value))return '';
+  return value.replace(/\s+/gu,' ').trim().slice(0,limit).toWellFormed();
+}
+
+function label(row:Data,key:string,fallback:string,limit=170){
+  return display(row[key],limit)||fallback;
+}
+
+function lines(items:string[]){
+  return items.filter(Boolean).join('\n').slice(0,1600).toWellFormed();
+}
+
+function utterance(w:VoiceWork,part:string){
+  const original=w.text.trim().replace(/[.!?]+$/u,'').trim();
+  const index=original.toLowerCase().lastIndexOf(part);
+  return index<0?part:original.slice(index,index+part.length);
+}
+
+function choose(items:Data[],value:string|undefined,key:string,selected?:string){
+  if(!value)return items.find(item=>item[key]===selected)??(items.length===1?items[0]:undefined);
+  const number=/^[1-9]\d?$/u.test(value)?Number(value):ordinals.indexOf(value)+1;
+  return number>0?items[number-1]:undefined;
+}
+
+async function availableList(w:VoiceWork,op:string,key:string):Promise<Data[]|undefined>{
+  try{return rows((await w.call(op))[key]);}
+  catch(error){
+    if(error instanceof Fault&&error.code==='NOT_AVAILABLE')return undefined;
+    throw error;
+  }
+}
+
+function goalStatus(result:Data):VoiceResult{
+  const outcome=label(result,'outcome','Goal');
+  const reason=display(result.reason);
+  const results=rows(result.results);
+  const next=rows(result.nodes);
+  return {
+    summary:outcome+'. Goal status is '+words(result.status)+'. '+
+      (next.length?next.length+' local snapshot '+(next.length===1?'read is':'reads are')+' proposed.':reason),
+    detail:lines([
+      next.length?reason:'',
+      ...results.slice(0,6).map((result,i)=>{
+        const evidence=rows(result.evidence).slice(0,3).map(hit=>
+          label(hit,'name','Saved source')+(Number.isInteger(hit.line)?', line '+hit.line:''));
+        return 'Check '+(i+1)+' is '+words(result.status)+
+          (evidence.length?'. Evidence from '+evidence.join(', '):'')+'. '+display(result.reason);
+      }),
+      ...next.slice(0,6).map(node=>'Proposed read of '+label(node,'name','a saved source')+'. '+display(node.reason))
+    ])
+  };
+}
+
+async function createGoal(w:VoiceWork,part:string):Promise<VoiceResult>{
+  if(!w.focus.taskId)return needsTask;
+  const outcome=utterance(w,part);
+  if(!outcome||outcome.length>400||sensitive(outcome))
+    return {summary:'State a short goal without credentials, URLs, or private paths.'};
+  const task=await w.call('work.get');
+  const criteria=researchCriteria(outcome);
+  const input={expectedTaskRevision:task.taskRevision,outcome,criteria};
+  return w.review('Create a private goal',criteria.map((c,i)=>'Check '+(i+1)+'. '+c.query).join('\n')+
+    '. Rig will propose reads of saved evidence. You can review those reads before starting them.',
+    [w.projectId,w.focus,'goal.open',input,task.checkpointRevision],async()=>{
+      const result=await w.call('goal.open',input);
+      w.state.analysisGoalId=result.goalId;
+      return {...goalStatus(result),refresh:true};
+    });
+}
+
+async function journeyStatus(w:VoiceWork):Promise<VoiceResult>{
+  const journey=await w.call('journey.get');
+  if(journey.revision==='0'){
+    const checkpoint=(await w.call('work.get')).checkpoint;
+    const objective=display(checkpoint?.objective);
+    const next=display(checkpoint?.nextStep);
+    const blocker=display(checkpoint?.blocker);
+    return {
+      summary:objective?'The saved task objective is '+objective+'. '+(next?'Your next step is '+next+'.':''):
+        'This task has no saved plan. Say “plan how to” followed by what you want to investigate.',
+      detail:blocker?'Blocker. '+blocker:undefined
+    };
+  }
+  const current=rows(journey.stages).find(stage=>stage.stage===journey.currentStage);
+  return {
+    summary:current?'The '+words(journey.kind)+' plan is at '+words(current.stage)+'. This stage is '+words(current.status)+'.':
+      'All stages in the saved '+words(journey.kind)+' plan are accepted.',
+    detail:current?lines([display(current.nextAction),...rows(current.blockers).map(blocker=>display(blocker))]):undefined
+  };
+}
+
+async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult>{
+  if(!w.focus.taskId)return needsTask;
+  const items=await availableList(w,'goal.list','goals');
+  if(!items)return action==='plan'?journeyStatus(w):{summary:'Private goals are unavailable for this task.'};
+  if(!items.length)return action==='plan'?journeyStatus(w):
+    {summary:'This task has no goals. Say “create a goal to” followed by what you want to investigate.'};
+  const selected=action==='list'?undefined:choose(items,index,'goalId',w.state.analysisGoalId);
+  if(!selected)return {
+    summary:index?'There is no goal at that number.':items.length+' goals in this task. Say “show goal one” to choose by number.',
+    detail:lines(items.slice(0,10).map((item,i)=>(i+1)+'. '+label(item,'outcome','Goal')+' is '+words(item.status)+'.'))
+  };
+  const goalId=selected.goalId;
+  const current=await w.call('goal.get',{goalId});
+  w.state.analysisGoalId=goalId;
+  if(action==='show'||action==='plan')return goalStatus(current);
+  const input={goalId,expectedRevision:current.revision};
+  if(action==='revise'){
+    const outcome=utterance(w,w.command.replace(/^(?:revise|change|update) (?:the )?(?:goal|plan) to /,''));
+    if(!outcome||outcome.length>400||sensitive(outcome))return {summary:'Describe a revised goal without credentials or paths.'};
+    // Each new clause must inherit the same source restrictions. Different
+    // per-clause policies cannot safely be reassigned by an utterance.
+    const policies=current.criteria.map(({query,...policy}:Data)=>policy);
+    if(!policies.length||policies.some((policy:Data)=>policy.type!=='research'||JSON.stringify(policy)!==JSON.stringify(policies[0])))
+      return {summary:'This goal has distinct evidence checks. Revise them individually in Work plan.'};
+    const next={...input,outcome,criteria:researchCriteria(outcome).map(c=>({...c,...policies[0]}))};
+    const policy=policies[0];
+    return w.review('Revise the private goal',label(current,'outcome','Current goal')+' → '+outcome+
+      '. This invalidates the prior read preview. Only unchanged evidence checks are retained.'+
+      (policy.sourceIds?' Keep the same '+policy.sourceIds.length+' selected sources.':'')+
+      (policy.sourceKind?' Keep the source type '+policy.sourceKind+'.':'')+
+      (policy.maxAgeSeconds?' Keep the freshness limit of '+policy.maxAgeSeconds+' seconds.':''),[current.reviewToken,next],
+      async()=>({...goalStatus(await w.call('goal.revise',next)),refresh:true}));
+  }
+  if(action==='report'||action==='saveReport'){
+    const report=await w.call('goal.report',input);
+    const contents=report.blocks.map((b:Data)=>b.text).join('\n');
+    if(action==='report')return {summary:report.title+'. '+words(current.status)+'. Review the proposed report before saving.',detail:contents};
+    return w.review('Save private investigation report',report.title+'\n'+contents,
+      [current.reviewToken,report.previewDigest,report.sources],async()=>{
+        const saved=await w.call('document.create',{expectedRevision:'0',previewId:report.previewId,previewDigest:report.previewDigest});
+        return {summary:'Saved the report with its checked sources.',refresh:true,tab:'documents',
+          display:{kind:'document',documentId:saved.documentId,revision:saved.revision}};
+      });
+  }
+  if(action==='preview'){
+    if(current.previewId)return goalStatus(current);
+    const next=rows(current.nodes);
+    if(!next.length)return goalStatus(current);
+    return w.review('Save a preview of local goal reads',
+      next.map(node=>'Propose reading '+label(node,'name','a saved source',220)+'. '+display(node.reason)).join('\n'),
+      [w.projectId,w.focus,'goal.preview',input,current.reviewToken,next],async()=>{
+        const preview=await w.call('goal.preview',input);
+        const status=goalStatus(preview);
+        return {...status,detail:lines([status.detail??'',preview.previewId?'Say “run goal investigation” to review these exact reads.':'']),refresh:true};
+      });
+  }
+  if(action==='run'){
+    if(!current.previewId)return {summary:'Say “preview goal reads” first to choose the exact saved snapshots.'};
+    const next=rows(current.nodes);
+    const payload={...input,previewId:current.previewId};
+    return w.review('Run the private goal investigation',
+      next.map(node=>'Read '+label(node,'name','a saved source',220)+'. '+display(node.reason)).join('\n'),
+      [w.projectId,w.focus,'goal.start',payload,current.reviewToken,next],async()=>{
+        const result=await w.call('goal.start',payload);
+        return {...goalStatus(result),refresh:true};
+      });
+  }
+  if(current.status==='cancelled')return goalStatus(current);
+  if((action==='pause'&&current.status==='paused')||(action==='resume'&&current.status!=='paused'))return goalStatus(current);
+  const operation=action==='stop'?'goal.stop':action==='pause'?'goal.pause':'goal.resume';
+  return w.review(action==='stop'?'Permanently stop the private goal':action==='pause'?'Pause the private goal':'Resume the private goal',
+    label(current,'outcome','Goal')+'. This clears any pending preview of proposed reads.',
+    [w.projectId,w.focus,operation,input,current.reviewToken],async()=>{
+      const result=await w.call(operation,input);
+      return {...goalStatus(result),refresh:true};
+    });
+}
+
+function evidenceLine(hit:Data){
+  const name=label(hit,'title','Saved result');
+  const project=display(hit.projectName);
+  const revision=typeof hit.revision==='string'&&/^\d{1,10}$/u.test(hit.revision)?' revision '+hit.revision:'';
+  const line=Number.isSafeInteger(hit.line)&&hit.line>0?' line '+hit.line:'';
+  const excerpt=display(hit.excerpt,210);
+  return name+(project?' from '+project:'')+revision+line+'.'+(excerpt?' '+excerpt:'');
+}
+
+async function research(w:VoiceWork,action:string,part?:string):Promise<VoiceResult>{
+  const active=w.state.analysisResearch;
+  const turnId=active?.projectId===w.projectId?active.turnId:undefined;
+  if(action!=='open'&&!turnId)return {summary:'Begin a local search by saying “research” followed by your question.'};
+  if(action==='stop'){
+    await w.project('research.stop',{turnId});
+    delete w.state.analysisResearch;
+    return {summary:'Stopped this private research thread.'};
+  }
+  const question=part===undefined?'':utterance(w,part);
+  if(action!=='widen'&&(!question||question.length>300||sensitive(question)))
+    return {summary:'State a short research question without credentials, URLs, or private paths.'};
+  const result=action==='open'?await w.project('research.open',{question,mode:'auto'}):
+    action==='ask'?await w.project('research.ask',{turnId,question}):await w.project('research.widen',{turnId});
+  w.state.analysisResearch={projectId:w.projectId,turnId:result.turnId};
+  const entries=rows(result.results);
+  const first=entries[0];
+  const excerpt=first?display(first.excerpt,190):'';
+  return {
+    summary:first?'I found '+entries.length+' saved research '+(entries.length===1?'match. ':'matches. ')+
+      'From '+label(first,'title','a saved source')+'.'+(excerpt?' '+excerpt:''):
+      'I found no matching saved evidence.',
+    detail:lines([display(result.reason),...entries.slice(0,4).map(evidenceLine),
+      result.truncated?'The search reached its coverage limit.':''])
+  };
+}
+
+const incidentKinds=new Set(['ticket','pager','metrics','logs','release','ci','decision']);
+
+async function investigation(w:VoiceWork,action:string,incident:boolean):Promise<VoiceResult>{
+  if(!w.focus.taskId)return needsTask;
+  if(action==='status'){
+    const investigationId=w.state.analysisInvestigationId;
+    if(investigationId){
+      const result=await w.call('investigation.get',{investigationId});
+      if(result.status==='complete'||result.status==='partial'){
+        const card=await w.call('assistant.card',{investigationId});
+        return {summary:display(card.summary,260)||'The local investigation is '+words(result.status)+'.',
+          detail:lines([...(card.gaps??[]).slice(0,4).map((gap:unknown)=>display(gap)),
+            ...rows(card.citations).slice(0,4).map(cite=>'Evidence from '+label(cite,'name','a saved source')+'.')])};
+      }
+      return {summary:'The local investigation is '+words(result.status)+'.'};
+    }
+    if(w.state.analysisPlan?.expires>Date.now())return {summary:'A local read plan is ready for review. Say “run prepared investigation”.'};
+    return {summary:'There is no active voice investigation in this task. Say “prepare local investigation” to preview saved evidence.'};
+  }
+  const task=await w.call('work.get');
+  const evidence=await w.call('file.list');
+  const files=rows(evidence.files);
+  const basis=[task.taskRevision,task.checkpointRevision,evidence.manifestDigest];
+  const describe=(step:Data)=>{
+    const file=files.find(item=>item.fileId===step.fileId);
+    return 'Read '+label(step,'name','a saved snapshot',180)+(file?.hasDraft?' from its private draft':' from its saved snapshot')+
+      '. '+display(step.reason);
+  };
+  if(action==='prepare'){
+    const candidates=files.filter(file=>!file.conflict&&(!incident||incidentKinds.has(file.kind)));
+    if(!candidates.length)return {summary:'This task has no available '+(incident?'incident ':'')+'snapshots for a local investigation.'};
+    const plan=await w.call('assistant.prepare',{
+      expectedTaskRevision:task.taskRevision,purpose:incident?'incident':'review',transport:'local',
+      ...(incident?{fileIds:candidates.slice(0,10).map(file=>file.fileId)}:{})
+    });
+    const steps=rows(plan.steps);
+    if(!steps.length)return {summary:'Rig found no applicable saved evidence for this investigation.'};
+    w.state.analysisPlan={plan,basis,expires:Date.now()+plan.expiresInMs};
+    return {
+      summary:'The local investigation proposes '+steps.length+' saved snapshot '+(steps.length===1?'read.':'reads.')+
+        ' Say “run prepared investigation” to review them.',
+      detail:lines(steps.map(describe))
+    };
+  }
+  const saved=w.state.analysisPlan;
+  if(!saved||saved.expires<=Date.now()||saved.basis.some((value:unknown,i:number)=>value!==basis[i]))
+    return {summary:'Say “prepare local investigation” to get a current snapshot read plan.'};
+  const input={planId:saved.plan.planId,planDigest:saved.plan.planDigest};
+  return w.review('Run the prepared local investigation',
+    rows(saved.plan.steps).map(describe).join('\n'),
+    [w.projectId,w.focus,'investigation.start',basis,input],async()=>{
+      const result=await w.call('investigation.start',input);
+      delete w.state.analysisPlan;
+      w.state.analysisInvestigationId=result.investigationId;
+      return {summary:'The local investigation is '+words(result.status)+'. Say “show investigation status” to check the findings.'};
+    });
+}
+
+const deliveryKinds:Record<string,string[]>={
+  test:['test','ci'],ci:['ci'],release:['release','metrics'],delivery:['test','ci','release','metrics']
+};
+
+function assessment(name:string,value:Data|undefined){
+  return value?name+' is '+words(value.status)+'. '+display(value.reason):'';
+}
+
+async function reviewEvidence(w:VoiceWork,kind:string,index?:string):Promise<VoiceResult>{
+  if(!w.focus.taskId)return needsTask;
+  const files=rows((await w.call('file.list')).files).filter(file=>(deliveryKinds[kind]??[]).includes(file.kind));
+  const items=await availableList(w,'delivery.list','items')??[];
+  const chosen=choose(items,index,'deliveryId',w.state.analysisDeliveryId);
+  if(index&&!chosen)return {summary:'There is no delivery draft at that number.'};
+  if(chosen)w.state.analysisDeliveryId=chosen.deliveryId;
+  const result=chosen?await w.call('delivery.get',{deliveryId:chosen.deliveryId}):undefined;
+  const count=files.length+' saved '+(kind==='delivery'?'delivery evidence':kind==='release'?'release or metrics':kind)+' '+(files.length===1?'snapshot.':'snapshots.');
+  const multiple=!result&&items.length>1;
+  const current=result&&['draft','reviewed'].includes(result.status)?result:undefined;
+  const ci=files.filter(file=>file.kind==='ci'&&!file.conflict);
+  let observation='';
+  if((kind==='test'||kind==='ci')&&ci.length===1){
+    const data=await w.call('file.open',{fileId:ci[0].fileId});
+    if(!data.conflict&&data.revision===ci[0].revision&&data.baseDigest===ci[0].baseDigest){
+      const excerpt=String(data.base).split(/\r?\n/).find(line=>/\b(?:failed|failures?|error|passed|skipped|success)\b/i.test(line));
+      if(excerpt&&display(excerpt))observation=' Saved CI record, '+display(ci[0].name)+'. '+display(excerpt,220);
+    }
+  }
+  const evidenceStatus=current?(kind==='release'?assessment('Saved release evidence',current.release):
+    kind==='delivery'?'The private delivery bundle is '+words(current.status)+'.':assessment('Saved CI evidence',current.ci)):'';
+  return {
+    summary:evidenceStatus||(result?'The private delivery bundle is '+words(result.status)+'. ':multiple?
+      items.length+' private delivery bundles. Say “review delivery one” to choose by number. ':'')+
+      (kind==='release'?'Live monitoring is unavailable. ':'')+count+observation,
+    detail:lines([
+      evidenceStatus?count:'',observation,
+      current&&kind==='delivery'?assessment('Saved CI evidence',current.ci):'',
+      current&&kind==='delivery'?assessment('Saved release evidence',current.release):'',
+      current&&kind==='release'?'The assessment is based on saved observations. Live monitoring is unavailable.':'',
+      ...(current&&kind==='release'?rows(current.release?.objectives).slice(0,5).map(row=>
+        (display(row.objective?.name)||'Objective')+(Number.isSafeInteger(row.values?.candidate?.value)?
+          ' recorded '+row.values.candidate.value:' has no candidate measurement')+'. '+words(row.status)+'.'):[]),
+      ...files.slice(0,8).map((file,i)=>(i+1)+'. '+label(file,'name','Saved snapshot')+'.'),
+      ...((kind==='ci'||kind==='test')&&current?rows(current.ci?.checks).slice(0,6).map(check=>
+        label(check,'name','Check')+' reports '+words(check.status??check.result)+'.'):[])
+    ])
+  };
+}
+
+async function metrics(w:VoiceWork,index?:string):Promise<VoiceResult>{
+  if(!w.focus.taskId)return needsTask;
+  const files=rows((await w.call('file.list')).files).filter(file=>file.kind==='metrics'&&!file.conflict);
+  if(!files.length)return {summary:'There are no saved metrics snapshots in this task. Live monitoring is unavailable.'};
+  const chosen=choose(files,index,'fileId');
+  if(!chosen)return {
+    summary:index?'There is no saved metrics snapshot at that number.':
+      files.length+' saved metrics snapshots. Say “show metrics snapshot one” to choose by number.',
+    detail:lines(files.slice(0,10).map((file,i)=>(i+1)+'. '+label(file,'name','Saved metrics snapshot')+'.'))
+  };
+  const opened=await w.call('file.open',{fileId:chosen.fileId});
+  if(opened.conflict||opened.revision!==chosen.revision||opened.baseDigest!==chosen.baseDigest)
+    return {summary:'The metrics snapshot changed. Ask for it again to review the saved revision.'};
+  try{
+    const observed=readMetrics(opened.base);
+    const readings=observed.measurements.slice(0,8).map(row=>(display(row.name)||'Measurement')+
+      ' recorded '+row.value+' across '+row.samples+' samples.');
+    return {
+      summary:'Saved '+observed.cohort+' measurements for '+(display(observed.service)||'the selected service')+
+        '. '+readings.slice(0,2).join(' ')+' Live monitoring is unavailable.',
+      detail:lines([
+        'Observed '+new Date(observed.start).toISOString()+' to '+new Date(observed.end).toISOString()+'.',
+        ...readings
+      ])
+    };
+  }catch{
+    return {summary:'The selected snapshot has no readable structured metrics. You can review the saved file in this task.'};
+  }
+}
+
+async function impact(w:VoiceWork,part:string):Promise<VoiceResult>{
+  if(!w.projectId)return {summary:'Open a project to review its saved service map.'};
+  const subject=utterance(w,part);
+  if(!subject||subject.length>120||sensitive(subject))return {summary:'Name a service from the project map.'};
+  const matches:Data[]=[];
+  let generation:unknown,cursor:unknown;
+  for(let page=0;page<5;page++){
+    const result=await w.project('graph.neighbors',{kind:'service',...(generation===undefined?{}:{generation}),...(cursor?{cursor}:{})});
+    generation=result.generation;
+    cursor=result.cursor;
+    for(const node of rows(result.nodes)){
+      if(typeof node.name==='string'&&node.name.normalize('NFKC').toLowerCase()===part)matches.push(node);
+    }
+    if(!cursor||matches.length>1)break;
+  }
+  if(matches.length>1)return {summary:'The project map has multiple services with that name. Select the specific service in the map.'};
+  if(cursor)return {summary:'The service lookup reached its limit. Open the project map to select the service.'};
+  if(!matches.length)return {summary:'There is no service named '+subject+' in the saved project map.'};
+  const result=await w.project('impact.preview',{nodeId:matches[0].id,generation,depth:3,direction:'both',limit:6});
+  const paths=rows(result.paths);
+  const services=[...new Set(paths.slice(0,4).map(path=>display(path.service?.name)).filter(Boolean))];
+  return {
+    summary:paths.length?'The saved map shows '+(result.cursor?'at least ':'')+paths.length+' potential impact '+
+      (paths.length===1?'path':'paths')+' for '+subject+'.'+(services.length?' Services include '+services.join(', ')+'.':''):
+      'I found no supporting impact path for '+subject+' in the saved map.',
+    detail:lines([
+      display(result.coverage?.reason),
+      ...paths.map(path=>(display(path.service?.name)||'Mapped service')+' is '+words(path.classification)+
+        ' at '+path.hops+(path.hops===1?' hop.':' hops.')),
+      ...(result.coverage?.sourceGaps??[]).slice(0,3).map((item:Data)=>display(item.gap))
+    ])
+  };
+}
+
+export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
+  const cmd=w.command;
+  const create=/^(?:plan (?:how to|to)|(?:make|draft|prepare|create) (?:a )?plan (?:to|for)|(?:create|set|add) (?:a )?goal to) (.+)$/u.exec(cmd);
+  if(create)return createGoal(w,create[1]);
+  if(/^(?:show (?:me )?(?:my |the )?plan|what(?:'s| is) (?:my |the )plan)$/u.test(cmd))return goal(w,'plan');
+  if(/^(?:show|list) (?:my |the )?goals$/u.test(cmd))return goal(w,'list');
+  const readGoal=/^(?:show|review) (?:my |the )?goal(?: status| (?:number )?(\w+))?$/u.exec(cmd);
+  if(readGoal)return goal(w,'show',readGoal[1]);
+  if(/^preview (?:the )?goal (?:reads|investigation)$/u.test(cmd))return goal(w,'preview');
+  if(/^(?:revise|change|update) (?:the )?(?:goal|plan) to .+$/u.test(cmd))return goal(w,'revise');
+  if(/^(?:show|preview|read) (?:the )?(?:goal|investigation) report$/u.test(cmd))return goal(w,'report');
+  if(/^save (?:the )?(?:goal|investigation) report$/u.test(cmd))return goal(w,'saveReport');
+  const changeGoal=/^(run|pause|resume|stop) (?:the )?goal(?: investigation| reads)?$/u.exec(cmd);
+  if(changeGoal)return goal(w,changeGoal[1]);
+  const ask=/^(?:research follow[- ]up|follow[- ]up research) (.+)$/u.exec(cmd);
+  if(ask)return research(w,'ask',ask[1]);
+  if(/^(?:widen|expand) (?:the )?research(?: scope)?$/u.test(cmd))return research(w,'widen');
+  if(/^(?:stop|end) (?:the )?research$/u.test(cmd))return research(w,'stop');
+  const open=/^(?:research|look up in (?:my |the )?saved work) (.+)$/u.exec(cmd);
+  if(open)return research(w,'open',open[1]);
+  if(/^(?:show|review) (?:(?:the |my |this )?incident investigation|investigation status)$/u.test(cmd))
+    return investigation(w,'status',false);
+  if(/^(?:investigate (?:this|the) incident|prepare (?:an? |the )?incident investigation)$/u.test(cmd))
+    return investigation(w,'prepare',true);
+  if(/^prepare (?:a |the )?local investigation$/u.test(cmd))return investigation(w,'prepare',false);
+  if(/^run (?:the )?(?:prepared|local|incident) investigation$/u.test(cmd))return investigation(w,'run',false);
+  if(/^run (?:the )?tests$/u.test(cmd)){
+    const result=await reviewEvidence(w,'test');
+    return {...result,summary:'Test execution is unavailable in Work by voice. '+result.summary};
+  }
+  if(/^(?:show|review|check) (?:the )?(?:test (?:evidence|results|status)|ci and test (?:evidence|results))$/u.test(cmd))
+    return reviewEvidence(w,'test');
+  if(/^(?:show|review|check) (?:the )?ci(?: status| evidence)?$/u.test(cmd))return reviewEvidence(w,'ci');
+  if(/^(?:show|review|check) (?:the )?(?:monitoring status|monitoring|current metrics|latency)$/u.test(cmd)){
+    if(w.focus.taskId){
+      const available=rows((await w.call('file.list')).files).filter(f=>f.kind==='metrics'&&!f.conflict);
+      if(available.length===1)return metrics(w);
+    }
+    return reviewEvidence(w,'release');
+  }
+  if(/^(?:show|review|check) (?:the )?(?:release status|release evidence|deployment status)$/u.test(cmd))
+    return reviewEvidence(w,'release');
+  const metric=/^(?:show|review) (?:the )?(?:saved )?metrics(?: snapshot(?: (\w+))?)?$/u.exec(cmd);
+  if(metric)return metrics(w,metric[1]);
+  const delivery=/^(?:show|review|check) (?:the )?delivery(?: (?:draft|status))?(?: (\w+))?$/u.exec(cmd);
+  if(delivery)return reviewEvidence(w,'delivery',delivery[1]);
+  const effect=/^(?:analy[sz]e (?:the )?impact of|show (?:the )?impact (?:of|for)) (.+)$/u.exec(cmd);
+  if(effect)return impact(w,effect[1]);
+}

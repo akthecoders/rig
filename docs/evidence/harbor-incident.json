@@ -1,0 +1,162 @@
+{
+  "id": "INC-42",
+  "severity": "P2",
+  "status": "Mitigated",
+  "responder": "Ren Ito",
+  "release": "v10",
+  "events": 100,
+  "summary": "In the fictional receiver, v9 treated a retry as a new event. The repaired key prevented new duplicate notifications.",
+  "update": "Dispatch INC-42 · P2 · Ren Ito verified 100 notifications for 100 scans after v10. Nora Bell to reconcile 8 historical duplicate notifications. Ada Cole to review the closure criteria.",
+  "handover": "Nora Bell to reconcile 8 historical duplicate notifications. Ada Cole to review the closure criteria.",
+  "duplicateIds": [
+    "scan-001",
+    "scan-014",
+    "scan-027",
+    "scan-040",
+    "scan-053",
+    "scan-066",
+    "scan-079",
+    "scan-092"
+  ],
+  "metrics": [
+    {
+      "label": "Distinct carrier scans",
+      "unit": "scans",
+      "before": 100,
+      "during": 100,
+      "after": 100
+    },
+    {
+      "label": "Incoming attempts",
+      "unit": "requests",
+      "before": 108,
+      "during": 108,
+      "after": 108
+    },
+    {
+      "label": "Notification rows",
+      "unit": "rows",
+      "before": 100,
+      "during": 108,
+      "after": 100
+    },
+    {
+      "label": "Duplicate scans",
+      "unit": "events",
+      "before": 0,
+      "during": 8,
+      "after": 0
+    },
+    {
+      "label": "Retries suppressed",
+      "unit": "retries",
+      "before": 8,
+      "during": 0,
+      "after": 8
+    }
+  ],
+  "relay": {
+    "responder": "Kai Liu",
+    "p95Ms": 2400,
+    "baselineMs": 320
+  },
+  "checks": [
+    {
+      "id": "incident-page",
+      "title": "Deduplicate the page",
+      "detail": "A clean trace stayed quiet. Two copies of the same threshold breach opened one P2.",
+      "passed": true
+    },
+    {
+      "id": "incident-escalate",
+      "title": "Reassign on call",
+      "detail": "Early escalation, stale and former-owner acknowledgements, and a duplicate acknowledgement were rejected.",
+      "passed": true
+    },
+    {
+      "id": "incident-crosscheck",
+      "title": "Compare carrier and ledger",
+      "detail": "Independent SQLite counts matched the receiver receipts. All 8 extra rows matched the carrier retry IDs.",
+      "passed": true
+    },
+    {
+      "id": "incident-replay",
+      "title": "Reproduce and repair the fault",
+      "detail": "The identical trace produced 100 → 108 → 100 notification rows across v8, v9 and v10.",
+      "passed": true
+    },
+    {
+      "id": "incident-restart",
+      "title": "Reopen the affected ledger",
+      "detail": "After restart, 8 late deliveries added zero rows. All 8 historical duplicates remain available for reconciliation.",
+      "passed": true
+    },
+    {
+      "id": "incident-conflict",
+      "title": "Protect each tenant",
+      "detail": "A changed payload returned 409. Invalid credentials returned 401. The same event in a second tenant succeeded, and concurrent deliveries there committed once.",
+      "passed": true
+    },
+    {
+      "id": "incident-selection",
+      "title": "Disambiguate identical pages",
+      "detail": "Rig asked which INC-42 to open. Reusing Dispatch task IDs against Relay was denied.",
+      "passed": true
+    },
+    {
+      "id": "incident-separation",
+      "title": "Keep the latency alert separate",
+      "detail": "Relay measured 2,400 ms against 320 ms for Kai Liu. Its cause and impact stayed unknown. It supplied no evidence for Dispatch.",
+      "passed": true
+    },
+    {
+      "id": "incident-unsent",
+      "title": "Protect the incident draft",
+      "detail": "A stale all-clear edit was rejected. Rig blocked the send request and kept the latest handover unseen.",
+      "passed": true
+    },
+    {
+      "id": "incident-continuity",
+      "title": "Recover work after interruption",
+      "detail": "Reopening the private Rig store recovered DEV-284, the unsent update and the open follow-up. The separate Relay session had no draft.",
+      "passed": true
+    }
+  ],
+  "timeline": [
+    {
+      "time": "10:40",
+      "title": "Retry key changed",
+      "detail": "The v9 receiver recorded retry attempts separately. The carrier trace stayed the same."
+    },
+    {
+      "time": "10:41",
+      "title": "P2 opened · INC-42",
+      "detail": "Kai Morgan paged after 8 scans generated two notifications apiece."
+    },
+    {
+      "time": "10:46",
+      "title": "Escalation acknowledged",
+      "detail": "Ren Ito took the page after five simulated minutes without a primary acknowledgement."
+    },
+    {
+      "time": "10:50",
+      "title": "Traffic spike ruled out",
+      "detail": "Sam Ortega found 100 distinct scans and 8 retries in both traces. Only the receiver count rose."
+    },
+    {
+      "time": "10:57",
+      "title": "Stable event key restored",
+      "detail": "Cleo Park tested v10 using tenant and event ID, excluding the attempt number."
+    },
+    {
+      "time": "11:03",
+      "title": "Replay verified",
+      "detail": "108 inbound attempts produced 100 ledger rows. All 8 retries were suppressed."
+    },
+    {
+      "time": "11:12",
+      "title": "Mitigated · follow-up open",
+      "detail": "Nora Bell to reconcile 8 historical duplicate notifications. Ada Cole to review the closure criteria."
+    }
+  ]
+}

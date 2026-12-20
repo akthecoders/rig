@@ -1,0 +1,131 @@
+{
+  "synthetic": true,
+  "scope": "Rig broker, SQLite registry, evidence index, CI review and playbook APIs. Harbor supplies fixture grants, publication decisions and reader-specific projections. No production directory or model training.",
+  "checks": [
+    {
+      "id": "KNOW-01",
+      "title": "One contract, two transports",
+      "detail": "The broker merged identical MCP and direct reads. Recording the result twice still produced one observation and six provisional claims.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-02",
+      "title": "An old approval cannot override a new limit",
+      "detail": "A reviewer approved 4 MiB. When v2 reduced the limit to 2 MiB, Rig marked the first decision stale and blocked its reuse.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-03",
+      "title": "Rolling back still needs review",
+      "detail": "The v3 contract restored 4 MiB. Rig required a new decision even though the numerical value matched v1.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-04",
+      "title": "A withdrawn source stops work in flight",
+      "detail": "The broker rejected a read during revocation. Re-enabling the registry source required a fresh observation before the v3 review could succeed.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-05",
+      "title": "Local history survives reopening",
+      "detail": "The SQLite registry retained all three contract versions and the reviewed limit after closing and reopening the project database.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-06",
+      "title": "Handover review binds the text",
+      "detail": "Harbor’s simulated review policy rejected self-approval and an edited replay window. Nora accepted the original note, which leaves retention open for Data.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-07",
+      "title": "Private drafts stay out of shared search",
+      "detail": "With simulated membership grants, only Luca’s personal index found a private test phrase. Rig denied a Data reader, another project and a pending joiner.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-08",
+      "title": "Provision the new engineer",
+      "detail": "After the simulated Routing grant, Maya could find RTE-82 for her repeat-scan test. Luca’s private material remained inaccessible.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-09",
+      "title": "Preserve the handover after departure",
+      "detail": "Removing Luca from the simulated directory blocked his old index. Nora and Maya still found the reviewed copy, including in a fresh index, with original authorship and Nora as owner.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-10",
+      "title": "Require independent examples",
+      "detail": "Two distinct Gateway and Data changes passed CI at their current revisions. A duplicate change, an older green check, incomplete CI and a reverted change each failed promotion.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-11",
+      "title": "Promote a reviewed checklist",
+      "detail": "Rig withheld unreviewed, expired or changed advice. A simulated owner decision released read-only guidance to Reliability without including either team’s source examples.",
+      "passed": true
+    },
+    {
+      "id": "KNOW-12",
+      "title": "Recheck both grants before release",
+      "detail": "A missing settings grant suppressed the checklist. Withdrawing the playbook grant during generation also blocked the result.",
+      "passed": true
+    }
+  ],
+  "timeline": [
+    {
+      "time": "09:35",
+      "title": "Contract reviewed",
+      "detail": "Two source routes agree on the Dispatch proof upload contract. The fixture reviewer accepts the size limit."
+    },
+    {
+      "time": "09:40",
+      "title": "Review RTE-82",
+      "detail": "Nora reviews Luca’s deduplication note. Data still needs to establish the replay window."
+    },
+    {
+      "time": "09:45",
+      "title": "Provision Routing knowledge",
+      "detail": "Maya finds the reviewed handover for RTE-83 without gaining access to private drafts."
+    },
+    {
+      "time": "10:30",
+      "title": "Retain team knowledge",
+      "detail": "Luca loses access. The Routing copy remains discoverable for Nora and Maya."
+    },
+    {
+      "time": "10:45",
+      "title": "Recheck access",
+      "detail": "The notification checklist passed review. Removing its grant stopped further advice."
+    }
+  ],
+  "articles": [
+    {
+      "id": "RTE-82",
+      "title": "Record the deduplication key and replay window",
+      "source": "Routing tracker · Luca Silva",
+      "state": "Reviewed by Nora Bell",
+      "scope": "Routing",
+      "body": "Use (tenant, eventId) for INC-42. Preserve the event ID across retries. Never include the attempt number in the deduplication key. The replay window is unknown. Ask Data to verify retention in DAT-66 before replaying older events."
+    },
+    {
+      "id": "POD-API",
+      "title": "Proof upload limit",
+      "source": "Dispatch catalog · v3",
+      "state": "Verified",
+      "scope": "Local project",
+      "body": "The upload limit returned to 4 MiB after a temporary 2 MiB limit. The reviewer confirmed the restored value against fresh v3 evidence."
+    },
+    {
+      "id": "PB-02",
+      "title": "Notification preferences",
+      "source": "Gateway and Data · CI review",
+      "state": "Access withdrawn",
+      "scope": "Reliability",
+      "body": "Before withdrawal, the reviewed checklist covered older clients, inherited settings and read-only access. Revision 1 is the recorded rollback target."
+    }
+  ]
+}

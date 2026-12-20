@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "asOf": "2026-12-20T10:42:01Z",
+  "maxAgeSeconds": 300,
+  "alertmanager": {
+    "sourceId": "relay-pager",
+    "capturedAt": "2026-12-20T10:41:00Z",
+    "fingerprint": "0123456789abcdef",
+    "webhook": {
+      "version": "4",
+      "status": "firing",
+      "truncatedAlerts": 0,
+      "alerts": [{
+        "fingerprint": "0123456789abcdef",
+        "status": "firing",
+        "startsAt": "2026-12-20T10:36:00.123456789Z",
+        "annotations": {"summary": "Fictional private annotation"}
+      }]
+    }
+  },
+  "prometheus": {
+    "sourceId": "relay-metrics",
+    "labels": {"__name__": "delivery_p95", "job": "webhook-worker"},
+    "unit": "milliseconds",
+    "response": {
+      "status": "success",
+      "data": {"resultType": "vector", "result": [{
+        "metric": {"__name__": "delivery_p95", "job": "webhook-worker", "instance": "relay-01"},
+        "value": [1797763320, "2400"]
+      }]}
+    }
+  }
+}

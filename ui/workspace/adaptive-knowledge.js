@@ -1,0 +1,323 @@
+const sourceKinds=[['repo','Git repository'],['folder','Source folder'],['link','Reference link'],['service','Service']];
+const directions=[['both','Both directions'],['incoming','Incoming'],['outgoing','Outgoing']];
+const researchModes=[['auto','Automatic'],['private','Saved work only'],['context','Saved work and snapshots']];
+const formatted=value=>String(value??'').replaceAll('-',' ');
+
+function sourcesView(s,t){
+  const {esc,btn,field,select,submit}=t;
+  const listing=s.list.sources;
+  const cards=listing.map(source=>`<article class="ad-card">
+    <div class="ad-row"><div><strong>${esc(source.name)}</strong><small>${esc(sourceKinds.find(([kind])=>kind===source.kind)?.[1]??source.kind)}</small></div>
+      <span class="ad-status">${source.mode==='snapshot'?'Snapshot':'Reference only'}</span></div>
+    ${source.reference?`<p class="ad-wrap">${esc(source.reference)}</p>`:''}
+    ${source.revision?`<small class="ad-wrap">Revision ${esc(source.revision)}</small>`:''}
+    ${t.lineList(source.gaps)}
+    <div class="ad-actions">
+      ${['folder','repo'].includes(source.kind)?btn('scan-open','Scan local files',{id:source.id}):''}
+      ${s.hasTask?btn('import-open','Use saved snapshots',{id:source.id}):''}${btn('remove-open','Remove',{id:source.id})}
+    </div></article>`).join('');
+  const add=`<form class="ad-fields" data-ad-form="source-preview">
+      ${select('kind','Source kind',sourceKinds,'repo')}${field('name','Name','','required maxlength="160"')}
+      ${field('reference','Reference','','maxlength="360" placeholder="Repository label or HTTPS URL"')}
+      ${field('scope','Subdirectory','','maxlength="180" placeholder="Optional relative path"')}
+      <div class="ad-actions">${submit('Review source')}${btn('sources','Cancel')}</div>
+    </form>`;
+  const pending=s.sourcePreview?.source;
+  const scan=s.scan;
+  const preview=pending?`<section class="ad-card ad-accent"><h3>Review source</h3>
+      <strong>${esc(pending.name)}</strong><p>${esc(pending.reference??'Local reference')} · ${esc(pending.kind)}</p>
+      ${pending.scope?`<p class="ad-wrap">Subdirectory ${esc(pending.scope)}</p>`:''}
+      <p>Save a reference now. Choose what to read after adding it.</p>
+      <div class="ad-actions">${btn('source-apply','Add reviewed source',{primary:true})}${btn('sources','Cancel')}</div>
+    </section>`:'';
+  const scanView=scan?`<form class="ad-card ad-accent" data-ad-form="scan-apply">
+      <h3>Select files to acquire</h3><p class="ad-wrap">${esc(scan.root)}</p><small>${esc(scan.limits)}</small>
+      ${scan.truncated?'<p class="ad-caution">The listing reached its limit. Select files from the available list.</p>':''}
+      <div class="ad-checklist" aria-label="Available local files">${scan.files.map(name=>
+        `<label><input name="files" type="checkbox" value="${esc(name)}"><span>${esc(name)}</span></label>`).join('')}</div>
+      <div class="ad-actions">${submit('Acquire selected files')}${btn('sources','Cancel')}</div>
+    </form>`:'';
+  const edit=s.source&&s.mode==='scan'&&!scan?`<form class="ad-card ad-accent" data-ad-form="scan-preview">
+      <h3>List files in ${esc(s.source.name)}</h3>
+      ${field('root','Absolute directory','','maxlength="1024" placeholder="Leave blank for the project’s linked directory"')}
+      <p>Review the candidate names before importing their contents.</p>
+      <div class="ad-actions">${submit('List candidate files')}${btn('sources','Cancel')}</div>
+    </form>`:'';
+  const importView=s.source&&s.mode==='import'?`<form class="ad-card ad-accent" data-ad-form="import-apply">
+      <h3>Use saved snapshots for ${esc(s.source.name)}</h3>
+      ${s.files.length?`<div class="ad-checklist">${s.files.map(file=>
+        `<label><input type="checkbox" name="files" value="${esc(file.fileId)}"><span>${esc(file.name)}</span></label>`).join('')}</div>`:
+        '<p>No private snapshots are available in this task. Import them through Files.</p>'}
+      <div class="ad-actions">${s.files.length?submit('Map selected snapshots'):''}${btn('sources','Cancel')}</div>
+    </form>`:'';
+  const remove=s.mode==='remove'&&s.source?`<section class="ad-card ad-accent"><h3>Remove ${esc(s.source.name)}?</h3>
+      <p>Remove its snapshots and relationships from this project map.</p>
+      <div class="ad-actions">${btn('source-remove','Remove source',{primary:true})}${btn('sources','Cancel')}</div>
+    </section>`:'';
+  const intake=s.mode==='intake'?`<form class="ad-card ad-accent ad-fields" data-ad-form="intake-import">
+      <h3>Import a local event</h3>
+      ${t.area('event','Event JSON','','maxlength="240000"')}
+      <label>Or choose a JSON file<input name="file" type="file" accept=".json,application/json"></label>
+      <details><summary>Event fields</summary><p>Provide a CloudEvent with specversion 1.0, id, source and type. The data object holds a reference, title and one to ten inputs with kind and text.</p></details>
+      <div class="ad-actions">${submit('Import event')}${btn('sources','Cancel')}</div>
+    </form>`:'';
+  return `<div class="ad-section"><div class="ad-row"><div><h3>Project sources</h3><p>Choose what Rig can map from this project.</p></div>
+      <div class="ad-actions">${s.intakeAvailable?btn('intake-open','Import event'):''}${btn('source-add','Add source',{primary:s.mode!=='add'})}</div></div>
+    ${s.mode==='add'&&!pending?add:''}${preview}${scanView}${edit}${importView}${remove}${intake}
+    ${s.summary?`<p class="ad-note">${esc(s.summary)}</p>`:''}
+    ${s.intakeReceived?btn('intake-inbox','Open inbox'):''}
+    <div class="ad-cards">${cards||'<p class="ad-empty">No sources have been added to this project.</p>'}</div>
+  </div>`;
+}
+
+function citations(rows,t){
+  const {esc}=t;
+  return rows?.length?`<div class="ad-evidence">${rows.map(cite=>`<article class="ad-card">
+    <strong>${esc(cite.path??'Source record')}${cite.line?' · line '+esc(cite.line):''}</strong>
+    <small>${esc([cite.revision,cite.freshness].filter(Boolean).join(' · '))}</small>
+    ${cite.note?`<p>${esc(cite.note)}</p>`:''}${cite.excerpt?`<pre tabindex="0">${esc(cite.excerpt)}</pre>`:''}
+  </article>`).join('')}</div>`:'<p>No cited records.</p>';
+}
+
+function graphView(s,t){
+  const {esc,btn,field,select,submit}=t;
+  const details=s.detail;
+  const results=s.relationships;
+  const graph=s.nodes;
+  const nodeLabel=(node,selected=false)=>btn('graph-node',node.name+' · '+formatted(node.kind),{id:node.id,selected});
+  const graphRows=details?.node&&results?results.edges.map(edge=>{
+    const outgoing=edge.from===details.node.id;
+    const neighbor=results.nodes.find(node=>node.id===(outgoing?edge.to:edge.from));
+    return neighbor?`<div class="ad-relation"><span>${outgoing?'→':'←'} ${esc(formatted(edge.kind))}</span>
+      ${nodeLabel(neighbor)} ${btn('graph-edge',edge.certainty,{id:edge.id,selected:s.edge?.edge?.id===edge.id})}</div>`:'';
+  }).join(''):'';
+  const map=details?.node?`<div class="ad-map ${s.graphMode==='list'?'ad-map-list':''}">
+      <div class="ad-map-origin">${nodeLabel(details.node,true)}</div><div class="ad-map-links">
+      ${graphRows||'<p>No relationships in the selected direction.</p>'}</div></div>`:
+    '<p class="ad-empty">Select a mapped entity to see its relationships and evidence.</p>';
+  const impact=s.impact;
+  const selected=impact?.paths?.[s.selectedPath??0];
+  const gapCounts=new Map();
+  for(const {gap,sourceId} of impact?.coverage?.sourceGaps??[]){
+    if(!gapCounts.has(gap))gapCounts.set(gap,new Set());
+    gapCounts.get(gap).add(sourceId);
+  }
+  const impactContent=impact?`<section class="ad-card ad-impact">
+    <div class="ad-row"><div><h3>${impact.runId?'Impact analysis':'Impact preview'}</h3>
+      <p>${esc(impact.node.name)} · ${esc(impact.depth)} ${impact.depth===1?'hop':'hops'} · ${esc(formatted(impact.direction))}</p></div>
+      ${impact.runId?btn('impact-cancel','Close analysis'):btn('impact-run','Keep this analysis',{primary:true})}</div>
+    ${impact.change?`<p>${esc(impact.change)}</p>`:''}
+    <p>${esc(impact.coverage.reason)}</p>
+    <small>${esc(impact.coverage.serviceCount)} services · ${esc(impact.coverage.relationshipsChecked)} relationships checked${impact.coverage.unresolved?' · '+esc(impact.coverage.unresolved)+' unresolved':''}</small>
+    ${impact.coverage.truncated?'<p class="ad-caution">The analysis reached its traversal limit.</p>':''}
+    ${t.lineList([...gapCounts].map(([gap,sources])=>sources.size>1?sources.size+' sources · '+gap:gap))}
+    ${impact.paths.length?`<div class="ad-impact-grid"><div class="ad-stack" aria-label="Impact paths">
+        ${impact.paths.map((entry,index)=>btn('impact-path',entry.service.name+' · '+entry.hops+' '+(entry.hops===1?'hop':'hops'),{id:index,selected:selected===entry})).join('')}
+        ${impact.cursor?btn('impact-more','More paths'):''}</div>
+      <div class="ad-stack"><strong>${esc(selected.classification)}</strong>
+        ${selected.transitions.map(step=>{
+          const source=step.edge.from===step.from.id?step.from:step.to;
+          const target=step.edge.to===step.to.id?step.to:step.from;
+          return `<div class="ad-transition">${nodeLabel(source)}<span aria-hidden="true">→</span>${nodeLabel(target)}
+            <small>${esc(step.edge.kind)} · ${esc(step.freshness)} · ${esc(step.flow)}</small></div>`;
+        }).join('')}
+        ${citations(selected.transitions.flatMap(step=>step.evidence),t)}</div></div>`:'<p>No service paths found in this scope.</p>'}
+    </section>`:'';
+  const impactForm=s.impactForm&&details?.node?`<form data-ad-form="impact-preview" class="ad-card ad-accent ad-fields">
+      <h3>Analyze change impact for ${esc(details.node.name)}</h3>
+      ${select('direction','Direction',directions,s.direction)}${select('depth','Service hops',[['1','1'],['2','2'],['3','3']],'1')}
+      ${field('change','Proposed change','','maxlength="1800" placeholder="What is changing?"')}
+      ${field('environment','Environment','','maxlength="60" placeholder="Optional"')}
+      <div class="ad-actions">${submit('Preview impact')}${btn('impact-close','Cancel')}</div></form>`:'';
+  return `<div class="ad-section">
+    <div class="ad-row"><div><h3>Knowledge map</h3><p>Map generation ${esc(s.list.generation)}</p></div>
+      <div class="ad-actions">${btn('map-mode','Map',{id:'map',selected:s.graphMode!=='list'})}${btn('map-mode','List',{id:'list',selected:s.graphMode==='list'})}</div></div>
+    <div class="ad-graph-shell"><aside aria-label="Mapped entities" class="ad-entities">
+      ${graph.nodes.map(node=>nodeLabel(node,details?.node?.id===node.id)).join('')||'<p>No mapped entities.</p>'}
+      ${graph.cursor?btn('graph-more','Load more entities'):''}</aside>
+      <div class="ad-stack ad-graph-main">${details?.node?`<div class="ad-row"><div><h3>${esc(details.node.name)}</h3>
+          <small>${esc([formatted(details.node.kind),details.node.environment,details.node.version].filter(Boolean).join(' · '))}</small></div>
+        ${btn('impact-open','Analyze impact',{primary:true})}</div>
+        <div class="ad-actions" aria-label="Relationship direction">${directions.map(([value,name])=>btn('graph-direction',name,{id:value,selected:value===s.direction})).join('')}</div>`:''}
+        ${map}${results?.cursor?btn('graph-neighbor-more','Load more relationships'):''}
+        ${details?`<details class="ad-card" ${s.edge?'open':''}><summary>${s.edge?'Selected relationship evidence':'Selected entity evidence'}</summary>
+          ${s.edge?`<p>${esc(s.edge.edge.kind)} · ${esc(s.edge.edge.certainty)} · ${esc(s.edge.edge.propagation)}</p>`:''}
+          ${citations((s.edge??details).evidence,t)}</details>`:''}
+        ${impactForm}${impactContent}</div></div>
+  </div>`;
+}
+
+function researchView(s,t){
+  const {esc,btn,area,select,submit}=t;
+  const result=s.research,comparison=s.comparison;
+  return `<section class="ad-section">
+    ${s.turns?.length?`<div class="ad-conversation">${s.turns.map(turn=>`<details class="ad-card"><summary>${esc(turn.question)}</summary>
+      <p>${esc(turn.reason)}</p><small>${esc(turn.checked.join(' · '))}</small></details>`).join('')}</div>`:''}
+    ${result?`<div class="ad-research-result ad-stack">
+      <div class="ad-card ad-accent"><h3>${esc(s.question)}</h3><p>${esc(result.reason)}</p>
+      <small>${esc(result.checked.join(' · '))}${result.truncated?' · Bounded results':''}</small></div>
+      <div class="ad-cards">${result.results.map((hit,index)=>`<article class="ad-card">
+        <div class="ad-row"><strong>${esc(hit.title)}</strong><span class="ad-status">${hit.tier==='private'?'Saved work':'Project snapshot'}</span></div>
+        <small>${esc(hit.projectName)} · Revision ${esc(hit.revision)}${hit.line?' · line '+esc(hit.line):''}</small>
+        ${hit.excerpt?`<blockquote>${esc(hit.excerpt)}</blockquote>`:''}
+        ${hit.taskId?btn('research-open-hit','Open cited work',{id:index}):''}
+      </article>`).join('')}</div>
+    </div>`:''}
+    <form class="ad-card ad-fields" data-ad-form="research-ask">
+      <h3>${result?'Ask a follow-up':'Research across projects'}</h3>
+      ${area('question','Question','','required maxlength="300" placeholder="What do you want to find?"')}
+      ${select('mode','Sources',researchModes,s.researchMode??'auto')}
+      <div class="ad-actions">${submit(result?'Ask follow-up':'Search knowledge')}
+      ${result?.canWiden?btn('research-widen','Include project snapshots'):''}
+      ${result?btn('research-stop','End research'):''}</div>
+    </form>
+    ${s.comparisonAvailable?`<details class="ad-card" ${comparison?'open':''}><summary>Fictional service comparison</summary>
+      <form data-ad-form="research-compare" class="ad-fields">
+        ${area('question','Comparison question',s.comparisonQuestion??'','required maxlength="300"')}
+        ${select('dataset','Fictional dataset',[['relay','Relay'],['media','Media'],['work','Work']],s.dataset??'relay')}
+        <div class="ad-actions">${submit('Compare fictional records')}${comparison?btn('research-compare-stop','Clear comparison'):''}</div>
+      </form>
+      ${comparison?`<article class="ad-card"><p>${esc(comparison.reason)}</p><small>${esc(comparison.checked.join(' · '))}</small></article>
+        <div class="ad-cards">${comparison.results.map(hit=>`<article class="ad-card">
+          <div class="ad-row"><strong>${esc(hit.title)}</strong><span class="ad-status">Fictional</span></div>
+          <small>${esc([hit.projectName,hit.revision].filter(Boolean).join(' · '))}</small>
+          ${hit.excerpt?`<blockquote>${esc(hit.excerpt)}</blockquote>`:''}</article>`).join('')}</div>`:''}
+    </details>`:''}
+  </section>`;
+}
+
+export function knowledgeView(pane,state,t) {
+  if(pane==='research')return researchView(state,t);
+  if(!state.list)return `<p class="ad-empty">Load project sources and the latest map.</p>${t.btn('load','Load project knowledge')}`;
+  return `<div class="ad-actions ad-section-tabs">${t.btn('sources','Sources',{selected:state.mode!=='graph'})}
+    ${t.btn('graph','Map and impact',{selected:state.mode==='graph'})}${t.btn('load','Refresh project context')}</div>
+    ${state.mode==='graph'?graphView(state,t):sourcesView(state,t)}`;
+}
+
+export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
+  if(pane==='research'){
+    if(action==='load'){s.comparisonAvailable=binding.comparisonAvailable;return}
+    if(action==='research-ask'){
+      const question=form.get('question'),mode=form.get('mode');
+      const result=await call(s.research?'research.ask':'research.open',{question,mode,...(s.research&&{turnId:s.research.turnId})});
+      if(s.research)s.turns=[...(s.turns??[]).slice(-8),{question:s.question,reason:s.research.reason,checked:s.research.checked}];
+      s.research=result;s.question=question;s.researchMode=mode;s.comparison=undefined;
+    }
+    if(action==='research-widen'){
+      s.research=await call('research.widen',{turnId:s.research.turnId});
+      s.researchMode='context';
+    }
+    if(action==='research-stop'){
+      await call('research.stop',{turnId:s.research.turnId});
+      s.research=s.question=s.turns=undefined;
+    }
+    if(action==='research-compare'){
+      const question=form.get('question'),dataset=form.get('dataset');
+      const result=await call('research.compare',{question,dataset});
+      s.research=s.turns=s.question=s.comparison=undefined;
+      s.comparison=result;s.comparisonStarted=Date.now();s.comparisonQuestion=question;s.dataset=dataset;
+    }
+    if(action==='research-compare-stop'){
+      if(Date.now()-s.comparisonStarted<55_000)await call('research.stop',{turnId:s.comparison.turnId});
+      s.comparison=s.comparisonQuestion=undefined;
+    }
+    if(action==='research-open-hit')await binding.openHit(s.research.results[Number(id)]);
+    return;
+  }
+  const clearMode=()=>{s.source=s.sourcePreview=s.scan=s.summary=s.intakeReceived=undefined;s.mode='sources'};
+  const load=async()=>{
+    const list=await call('context.list');
+    if(s.list?.generation!==list.generation)s.detail=s.edge=s.relationships=s.impact=s.impactForm=undefined;
+    s.list=list;s.hasTask=!!binding.taskRevision;s.intakeAvailable=binding.intakeAvailable;s.direction??='both';
+    if(s.mode==='graph')s.nodes=await neighbors(undefined,'both');
+  };
+  const neighbors=async(nodeId,direction=s.direction,cursor)=>call('graph.neighbors',{generation:s.list.generation,nodeId,direction,cursor});
+  const impactArgs=cursor=>({...s.impactInput,cursor});
+  const choose=()=>s.list.sources.find(source=>source.id===id);
+  switch(action){
+    case 'load':await load();return;
+    case 'sources':clearMode();return;
+    case 'intake-open':clearMode();s.mode='intake';return;
+    case 'intake-import':{
+      const file=form.get('file');
+      if(file.size>240000)throw Error('Choose an event file under 240 KB.');
+      const input=form.get('event').trim()||(file.size?await file.text():'');
+      const result=await call('trigger.import',{event:t.parse(input,'the local event')});
+      clearMode();s.intakeReceived=true;
+      s.summary=result.duplicate?'This event was already received.':'Event imported into the private inbox.';return;
+    }
+    case 'intake-inbox':return binding.openInbox();
+    case 'source-add':clearMode();s.mode='add';return;
+    case 'source-preview':{
+      const {name,kind,reference,scope}=Object.fromEntries(form);
+      s.sourcePreview=await call('context.preview',{name,kind,reference:reference||undefined,scope:scope||undefined,generation:s.list.generation});
+      return;
+    }
+    case 'source-apply':
+      await call('context.apply',{previewId:s.sourcePreview.previewId,generation:s.sourcePreview.generation});clearMode();await load();return;
+    case 'scan-open':clearMode();s.source=choose();s.mode='scan';return;
+    case 'scan-preview':
+      s.scan=await call('context.scanPreview',{sourceId:s.source.id,version:s.source.version,generation:s.list.generation,
+        root:form.get('root')||undefined});return;
+    case 'scan-apply':{
+      const files=form.getAll('files');
+      if(!files.length)throw Error('Select one or more files.');
+      const result=await call('context.scanApply',{previewId:s.scan.previewId,files});
+      clearMode();await load();s.summary=result.stats?`${result.stats.parsed} files parsed · ${result.stats.reused} reused`:'Selected files acquired.';
+      return;
+    }
+    case 'import-open':{
+      const response=await call('file.list');
+      clearMode();s.source=choose();s.mode='import';s.files=response.files.filter(file=>!file.conflict);
+      return;
+    }
+    case 'import-apply':{
+      const fileIds=form.getAll('files');
+      if(!fileIds.length)throw Error('Select saved snapshots.');
+      await call('context.import',{sourceId:s.source.id,version:s.source.version,generation:s.list.generation,fileIds});
+      clearMode();await load();return;
+    }
+    case 'remove-open':clearMode();s.source=choose();s.mode='remove';return;
+    case 'source-remove':
+      await call('context.remove',{sourceId:s.source.id,version:s.source.version,generation:s.list.generation});
+      clearMode();await load();return;
+    case 'graph':
+      s.nodes=await neighbors(undefined,'both');s.mode='graph';return;
+    case 'map-mode':s.graphMode=id;return;
+    case 'graph-more':{
+      const next=await neighbors(undefined,'both',s.nodes.cursor);
+      s.nodes={...next,nodes:[...s.nodes.nodes,...next.nodes]};return;
+    }
+    case 'graph-node':{
+      const detail=await call('graph.detail',{nodeId:id,generation:s.list.generation});
+      const relationships=await neighbors(id);
+      s.detail=detail;s.relationships=relationships;s.edge=undefined;s.impactForm=false;return;
+    }
+    case 'graph-edge':
+      s.edge=await call('graph.detail',{edgeId:id,generation:s.list.generation});return;
+    case 'graph-direction':
+      s.relationships=await neighbors(s.detail.node.id,id);s.direction=id;s.edge=undefined;return;
+    case 'graph-neighbor-more':{
+      const next=await neighbors(s.detail.node.id,s.direction,s.relationships.cursor);
+      s.relationships={...next,edges:[...s.relationships.edges,...next.edges],
+        nodes:[...new Map([...s.relationships.nodes,...next.nodes].map(node=>[node.id,node])).values()]};return;
+    }
+    case 'impact-open':s.impactForm=true;return;
+    case 'impact-close':s.impactForm=false;return;
+    case 'impact-preview':{
+      const {direction,depth,environment,change}=Object.fromEntries(form);
+      const input={nodeId:s.detail.node.id,generation:s.list.generation,direction,depth:Number(depth),
+        environment:environment||undefined,change:change||undefined};
+      s.impact=await call('impact.preview',input);s.impactInput=input;s.impactForm=false;s.selectedPath=0;return;
+    }
+    case 'impact-run':s.impact=await call('impact.start',impactArgs());s.selectedPath=0;return;
+    case 'impact-path':s.selectedPath=Number(id);return;
+    case 'impact-more':{
+      const {runId,cursor}=s.impact;
+      const next=runId?await call('impact.get',{runId,cursor,generation:s.list.generation}):await call('impact.preview',impactArgs(cursor));
+      s.impact={...next,paths:[...s.impact.paths,...next.paths]};return;
+    }
+    case 'impact-cancel':
+      await call('impact.cancel',{runId:s.impact.runId,generation:s.list.generation});s.impact=undefined;return;
+  }
+}

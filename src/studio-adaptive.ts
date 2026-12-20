@@ -1,0 +1,475 @@
+import {adaptiveFields} from './adaptive-operations.ts';
+import {decode,type Data} from './contracts.ts';
+
+const capabilities:Record<string,string>={
+  goal:'adaptiveGoals.v1',trigger:'adaptiveGoals.v1',context:'projectContext.v1',graph:'projectContext.v1',
+  impact:'projectContext.v1',research:'research.v1',skill:'skills.v1',delivery:'delivery.v1'
+};
+const commands:Record<string,string>={
+  '/goals':'goal','/goal':'goal','/context-map':'context','/graph':'graph','/impact':'impact','/research':'research',
+  '/deliveries':'delivery','/delivery':'delivery'
+};
+export const adaptiveHelp=[
+  'Goals        /goals   /goal N   /goal new OUTCOME   /goal preview   /goal run confirm',
+  'Goal edits   /goal revise OUTCOME   /goal pause   /goal resume   /goal stop confirm',
+  'Goal report  /goal report   /goal save-report confirm',
+  'Sources      /context-map   /context-map add repo|folder|link|service NAME   /context-map bind confirm',
+  'Snapshots    /context-map scan N [ABSOLUTE_ROOT]   /context-map scan-confirm FILE_NUMBER...   /context-map remove N confirm',
+  'Task files   /context-map import N ["FILE_ID", ...]   /proposal-files lists file IDs',
+  'Map          /graph   /graph N   /graph next   /impact [1–3] [incoming|outgoing|both]',
+  'Research     /research QUESTION   /research project QUESTION   /research private QUESTION   /research follow QUESTION',
+  'Rehearsal    /deliveries   /delivery N   /delivery manifest POLICY_JSON   /delivery reversal   /delivery simulate RECEIPTS_JSON',
+  'Preparation  /delivery runner POLICY_JSON   /delivery runner-reconcile JSON   /delivery correlate JSON',
+  'Local undo   /delivery preview-reversal   /delivery review-reversal confirm   /delivery apply-reversal confirm   /delivery reversal-status',
+  'More         /research widen   /research stop   /research compare relay|work|media QUESTION   /adaptive [OPERATION [JSON]]'
+];
+export function isAdaptiveCommand(command:string){return command==='/adaptive'||Object.hasOwn(commands,command)}
+export function adaptiveCapability(name:string){return capabilities[name.split('.')[0]]}
+
+type Call=(operation:string,input?:Data,researchProject?:string)=>Promise<Data>;
+type Say=(...args:unknown[])=>void;
+function itemAt(rows:Data[],value:string,description:string){
+  const item=rows[Number(value)-1];
+  if(!/^[1-9]\d*$/.test(value)||!item)throw Error('Choose '+description+' from the displayed list.');
+  return item;
+}
+function word(text:string){
+  const space=text.search(/\s/);
+  return space<0?[text,''] as const:[text.slice(0,space),text.slice(space).trimStart()] as const;
+}
+
+export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say){
+  let goals:Data[]=[],goal:Data|undefined,report:Data|undefined;
+  let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
+  let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
+  let researchTurn:{id:string;projectId?:string}|undefined;
+  let deliveries:Data[]=[],delivery:Data|undefined,manifest:Data|undefined;
+  let runner:Data|undefined,reversal:Data|undefined,reversalReview:Data|undefined,reversalPending=false;
+  function clearDeliveryPreparation(){
+    manifest=runner=reversal=reversalReview=undefined;
+    reversalPending=false;
+  }
+
+  function presentGoal(result:Data){
+    report=undefined;
+    goal=result;
+    say(result.outcome,'·',result.status,'· revision',result.revision,'·',result.goalId);
+    if(result.reason)say(result.reason);
+    for(const resultRow of result.results??[]){
+      say(resultRow.status,resultRow.reason);
+      for(const cite of resultRow.evidence??[])say('Evidence',cite.name??cite.sourceId,'· revision',cite.revision,
+        cite.line?'· line '+cite.line:'',cite.excerpt??'');
+    }
+    if(result.budget)say('Read budget',result.budget.spentCalls,'of',result.budget.calls,'reads ·',result.budget.spentBytes,'of',result.budget.bytes,'bytes');
+    for(const node of result.nodes??[])say('Read',node.name??node.sourceId,'·',node.bytes,'bytes');
+    if(result.previewId)say('Use /goal run confirm to approve the displayed reads.');
+    else if(result.nodes?.length)say('Use /goal preview to review proposed reads.');
+  }
+  async function goalResult(operation:string,input:Data){
+    const result=await call(operation,input);
+    if(!result.recovered)return presentGoal(result);
+    const goalId=result.goalId??input.goalId;
+    if(!goalId)throw Error('The local change was recovered. Use /goals to reopen the latest result.');
+    return presentGoal(await call('goal.get',{goalId}));
+  }
+  async function goalCommand(cmd:string,arg:string){
+    if(cmd==='/goals'){
+      goals=(await call('goal.list')).goals;
+      for(const [i,row] of goals.entries())say(i+1,row.outcome,'·',row.status,'·',row.goalId);
+      say(goals.length?'Use /goal N to inspect, or /goal new OUTCOME.':'Create a goal with /goal new OUTCOME.');
+      return;
+    }
+    if(/^\d+$/.test(arg))return presentGoal(await call('goal.get',{goalId:itemAt(goals,arg,'a goal number').goalId}));
+    const [action,rest]=word(arg);
+    if(action==='new'&&rest)return goalResult('goal.open',{outcome:rest});
+    if(!goal)throw Error('Use /goals and /goal N, or /goal new OUTCOME.');
+    const base={goalId:goal.goalId,expectedRevision:goal.revision};
+    if(!action)return presentGoal(await call('goal.get',{goalId:goal.goalId}));
+    if(action==='report'&&!rest){
+      report=await call('goal.report',base);
+      say(report.title);
+      for(const block of report.blocks??[])if(block.text)say(block.text);
+      say('Use /goal save-report confirm to save this preview as a private document.');
+      return;
+    }
+    if(action==='save-report'&&rest==='confirm'){
+      if(!report)throw Error('Review the draft with /goal report first.');
+      const {previewId,previewDigest}=report;
+      report=undefined;
+      const saved=await call('document.create',{expectedRevision:'0',previewId,previewDigest});
+      say('Saved private document',saved.title??saved.documentId,'· /docs');
+      return;
+    }
+    if(action==='preview'&&!rest)return goalResult('goal.preview',base);
+    if(action==='revise'&&rest)return goalResult('goal.revise',{...base,outcome:rest});
+    if(action==='run'&&rest==='confirm'&&goal.previewId){
+      const {previewId}=goal;
+      goal=undefined;
+      return goalResult('goal.start',{...base,previewId});
+    }
+    if((['pause','resume'].includes(action)&&!rest)||(action==='stop'&&rest==='confirm'))
+      return goalResult('goal.'+action,base);
+    throw Error('Use /goal preview, /goal run confirm, /goal revise OUTCOME, /goal report, /goal pause, /goal resume or /goal stop confirm.');
+  }
+
+  async function showSources(){
+    const result=await call('context.list');
+    mapGeneration=result.generation;
+    sources=result.sources;
+    say('Project context · generation',mapGeneration);
+    for(const [i,source] of sources.entries()){
+      say(i+1,source.kind,source.name,'·',source.mode,source.revision??'',source.checkedAt?'· checked '+new Date(source.checkedAt).toLocaleString():'',
+        '·',source.id);
+      if(source.checkout)say('Local HEAD',source.checkout.branch??'detached','·',source.checkout.commit);
+      for(const gap of source.gaps??[])say('Coverage',gap);
+    }
+    const names=new Map(sources.map(source=>[source.id,source.name]));
+    for(const row of result.revisionComparisons??[]){
+      say(names.get(row.repositorySourceId),row.kind==='deployment'?'· reported deployment':'· reported remote ref',
+        '·',row.reported.environment??row.reported.ref,'·',row.reported.commit,'·',row.status);
+      if(row.reported.artifact)say('Artifact',row.reported.artifact,'· deployment',row.reported.deploymentId);
+    }
+    if(!sources.length)say('Use /context-map add KIND NAME to review a binding.');
+    else say('Use /context-map scan N to review a local folder or /graph to open the map.');
+  }
+  async function contextCommand(arg:string){
+    const [action,rest]=word(arg);
+    if(!action)return showSources();
+    if(action==='add'){
+      const [kind,name]=word(rest);
+      if(!['repo','folder','link','service'].includes(kind)||!name)throw Error('Use /context-map add repo|folder|link|service NAME.');
+      mapPreview=await call('context.preview',{kind,name});
+      say('Review source',mapPreview.source.kind,mapPreview.source.name,'·',mapPreview.source.mode);
+      say('Use /context-map bind confirm to add this source.');
+      return;
+    }
+    if(action==='bind'&&rest==='confirm'){
+      if(!mapPreview)throw Error('Preview a source with /context-map add KIND NAME first.');
+      const {previewId,generation}=mapPreview;
+      mapPreview=undefined;
+      await call('context.apply',{previewId,generation});
+      return showSources();
+    }
+    if(action==='scan-confirm'){
+      if(!scan)throw Error('Use /context-map scan N to review eligible files first.');
+      const files=rest.split(/\s+/).map(n=>itemAt(scan!.files.map((path:string)=>({path})),n,'a file number').path);
+      if(new Set(files).size!==files.length)throw Error('Choose each file once.');
+      const {previewId}=scan;
+      scan=undefined;
+      const result=await call('context.scanApply',{previewId,files});
+      if(result.recovered)say('Recovered the committed snapshot import.');
+      else say('Snapshot',result.source.revision,'·',result.stats.parsed,'parsed ·',result.stats.reused,'reused');
+      return showSources();
+    }
+    if(['scan','import','remove'].includes(action)){
+      const [n,tail]=word(rest),source=itemAt(sources,n,'a source number');
+      const inputs={generation:mapGeneration,sourceId:source.id,version:source.version};
+      if(action==='scan'){
+        scan=await call('context.scanPreview',{...inputs,...(tail&&{root:tail})});
+        say('Review directory',scan.root);
+        say(scan.limits);
+        if(scan.truncated)say('Coverage Directory listing reached its limit.');
+        for(const [i,path] of (scan.files as string[]).entries())say(i+1,path);
+        say('Use /context-map scan-confirm FILE_NUMBER... to import the selected paths.');
+        return;
+      }
+      if(action==='import'){
+        const {fileIds}=decode('{"fileIds":'+tail+'}');
+        if(!Array.isArray(fileIds)||!fileIds.length)throw Error('Choose explicit snapshot IDs from /proposal-files.');
+        const result=await call('context.import',{...inputs,fileIds});
+        if(result.recovered)say('Recovered the committed snapshot import.');
+        else say('Snapshot',result.source.revision,'·',result.stats.parsed,'parsed ·',result.stats.reused,'reused');
+        return showSources();
+      }
+      if(tail!=='confirm')throw Error('Confirm removal with /context-map remove N confirm.');
+      await call('context.remove',inputs);
+      nodes=[];
+      selected=graphCursor=undefined;
+      return showSources();
+    }
+    throw Error('Use /context-map, /context-map add KIND NAME, /context-map scan N, /context-map import N ["FILE_ID"], or /context-map remove N confirm.');
+  }
+
+  async function showGraph(request:Data){
+    const result=await call('graph.neighbors',request);
+    mapGeneration=result.generation;
+    graphRequest={...request,generation:result.generation};
+    delete graphRequest.cursor;
+    nodes=result.nodes;
+    graphCursor=result.cursor??undefined;
+    say(selected?'Neighbors of '+selected.name:'Project map','· generation',mapGeneration);
+    for(const [i,node] of nodes.entries())say(i+1,node.kind,node.name,'·',node.id);
+    const names=new Map(nodes.map(node=>[node.id,node.name]));
+    if(selected)names.set(selected.id,selected.name);
+    for(const edge of result.edges??[])say(names.get(edge.from)??edge.from,'→',names.get(edge.to)??edge.to,'·',edge.kind,edge.certainty);
+    if(!nodes.length)say('No mapped neighbors in this view.');
+    if(nodes.length)say('Use /graph N to inspect a node.');
+    if(graphCursor)say('Use /graph next for more nodes.');
+  }
+  async function graphCommand(arg:string){
+    if(!arg){
+      selected=undefined;
+      return showGraph({});
+    }
+    if(arg==='next'){
+      if(!graphCursor)throw Error('There is no next map page.');
+      return showGraph({...graphRequest,cursor:graphCursor});
+    }
+    const node=itemAt(nodes,arg,'a node number');
+    const detail=await call('graph.detail',{nodeId:node.id,generation:mapGeneration});
+    selected=detail.node;
+    say(detail.node.kind,detail.node.name,detail.node.environment??'',detail.node.version??'');
+    for(const cite of detail.evidence??[])say('Source',cite.path??cite.sourceId,cite.line?'· line '+cite.line:'',
+      cite.revision?'· revision '+cite.revision:'',cite.excerpt??'');
+    await showGraph({nodeId:node.id,generation:detail.generation});
+    say('Use /impact to trace service relationships for this selection.');
+  }
+  async function impactCommand(arg:string){
+    if(!selected)throw Error('Choose a node with /graph and /graph N.');
+    const [depth,direction]=word(arg);
+    if(depth&&!/^[1-3]$/.test(depth)||direction&&!['incoming','outgoing','both'].includes(direction))
+      throw Error('Use /impact [1–3] [incoming|outgoing|both].');
+    const result=await call('impact.preview',{nodeId:selected.id,generation:mapGeneration,
+      depth:depth?Number(depth):1,direction:direction||'both'});
+    say('Impact for',result.node.name,'·',result.coverage.reason);
+    for(const path of result.paths){
+      say(path.service.name,'·',path.classification,'·',path.direction,'·',path.hops,'hop(s)');
+      for(const step of path.transitions){
+        const [from,to]=step.edge.from===step.from.id?[step.from,step.to]:[step.to,step.from];
+        say(from.name,'→',to.name,'·',step.edge.kind,step.edge.certainty,'·',step.flow);
+        for(const cite of step.evidence??[])say('Source',cite.path??cite.sourceId,cite.line?'· line '+cite.line:'',
+          cite.revision?'· revision '+cite.revision:'');
+      }
+    }
+    if(!result.paths.length)say('No supporting service path in this view.');
+    for(const item of result.coverage.sourceGaps??[])say('Coverage',item.gap);
+    if(result.coverage.truncated)say('The impact traversal reached its limit.');
+    if(result.cursor)say('Additional paths are available via /adaptive impact.preview with the returned cursor.');
+    if(result.cursor)say(result.cursor);
+  }
+
+  function showResearch(result:Data){
+    say(result.status,'·',result.reason);
+    if(result.checked?.length)say('Checked',result.checked.join(', '));
+    for(const match of result.results??[])say(match.projectName,'·',match.title,'·',match.tier,
+      match.revision?'· revision '+match.revision:'',match.line?'· line '+match.line:'',match.excerpt??'');
+    if(result.truncated)say('Additional results may exist beyond the search limit.');
+  }
+  async function researchCommand(arg:string){
+    if(!arg)throw Error('Use /research QUESTION, /research follow QUESTION, /research widen or /research stop.');
+    const [action,rest]=word(arg);
+    if(action==='compare'){
+      const [dataset,question]=word(rest);
+      if(!['relay','work','media'].includes(dataset)||!question)throw Error('Use /research compare relay|work|media QUESTION.');
+      return showResearch(await call('research.compare',{dataset,question}));
+    }
+    const continuing=['follow','widen','stop'].includes(action);
+    if(continuing&&!researchTurn)throw Error('Start with /research QUESTION.');
+    if((action==='follow'&&!rest)||(['widen','stop'].includes(action)&&rest))
+      throw Error('Use /research follow QUESTION, /research widen or /research stop.');
+    const scope=continuing?researchTurn?.projectId:action==='project'?project():undefined;
+    if(action==='project'&&!scope)throw Error('Open a project first, or use /research QUESTION to search permitted projects.');
+    if(action==='stop'){
+      const turnId=researchTurn!.id;
+      researchTurn=undefined;
+      await call('research.stop',{turnId},scope);
+      say('Research session ended.');
+      return;
+    }
+    const input=continuing?{turnId:researchTurn!.id,...(action==='follow'&&{question:rest})}
+      :{question:['private','project'].includes(action)?rest:arg,...(action==='private'&&{mode:'private'})};
+    if('question' in input&&!input.question)throw Error('Enter a research question.');
+    const operation=continuing?action==='widen'?'research.widen':'research.ask':'research.open';
+    researchTurn=undefined;
+    const result=await call(operation,input,scope);
+    researchTurn={id:result.turnId,projectId:scope};
+    showResearch(result);
+    say(result.canWiden?'Use /research follow QUESTION or /research widen.':'Use /research follow QUESTION or /research stop.');
+  }
+  async function deliveryCommand(cmd:string,arg:string){
+    if(cmd==='/deliveries'){
+      delivery=undefined;
+      clearDeliveryPreparation();
+      deliveries=(await call('delivery.list')).items;
+      for(const [i,row] of deliveries.entries())say(i+1,row.deliveryId,'· revision',row.revision,'·',row.lastAction);
+      say(deliveries.length?'Use /delivery N to inspect a bundle.':'Prepare a private bundle with /adaptive delivery.prepare help.');
+      return;
+    }
+    if(/^\d+$/.test(arg)){
+      clearDeliveryPreparation();
+      delivery=await call('delivery.get',{deliveryId:itemAt(deliveries,arg,'a delivery number').deliveryId});
+      const {bundle}=delivery;
+      say('Delivery',delivery.deliveryId,'· revision',delivery.revision,'·',delivery.status);
+      if(!bundle)return;
+      say(bundle.repository,'·',bundle.base,'→',bundle.head);
+      for(const file of bundle.files??[])say(file.kind,file.name);
+      say('Use /delivery manifest help, /delivery runner help, /delivery correlate help or /delivery preview-reversal.');
+      return;
+    }
+    const [action,body]=word(arg);
+    if((action==='manifest'||action==='runner')&&body==='help'){
+      say('Example /delivery manifest {"toolchain":"node","checks":["unit"],"withheld":["negative-case"],"maxSteps":3,"maxSeconds":60,"maxOutputBytes":8192}');
+      say('Toolchains node, python, swift. Checks unit, contract and typecheck for node or python. Swift uses build in place of typecheck.');
+      return;
+    }
+    if(action==='correlate'&&body==='help'){
+      say('Use /delivery correlate {"branchPolicyFileId":"UUID","pipelineFileId":"UUID"}.');
+      say('Optional releaseFileId, metricFileIds, forgeFileId and forgeLedgerFileId select separate saved evidence. /proposal-files lists IDs.');
+      return;
+    }
+    if(action==='runner-reconcile'&&body==='help'){
+      say('After /delivery runner POLICY_JSON, supply an attempt object and observations array from the inert rehearsal.');
+      say('See /adaptive delivery.runnerReconcile help for the supported arguments.');
+      return;
+    }
+    if(!delivery)throw Error('Use /deliveries and /delivery N first.');
+    const base={deliveryId:delivery.deliveryId,expectedRevision:delivery.revision};
+    if(action==='runner'&&body){
+      const policy=decode(body);
+      runner={...await call('delivery.runnerPacket',{...base,policy}),policy};
+      say('Runner packet',runner.packetDigest,'·',runner.admission.reason);
+      say('Recorded gate',runner.runtime.gate.state,'·',runner.runtime.gate.reason);
+      say('Toolchain',runner.recipe.toolchain,'·',runner.recipe.runtimeQualification);
+      for(const [key,value] of Object.entries(runner.recipe.ceilings))say(key,value);
+      say('Review supplied observations with /delivery runner-reconcile JSON.');
+      return;
+    }
+    if(action==='runner-reconcile'&&body){
+      if(!runner)throw Error('Prepare the exact packet with /delivery runner POLICY_JSON.');
+      const input=decode(body);
+      if(Object.keys(input).some(key=>!['attempt','observations'].includes(key)))throw Error('Supply only the attempt and observations.');
+      const result=await call('delivery.runnerReconcile',{...base,policy:runner.policy,packetDigest:runner.packetDigest,...input});
+      say('Supplied rehearsal',result.reportedStatus.replaceAll('_',' '),'·',result.admission.reason);
+      for(const observation of result.observations)say(observation.kind,observation.observerId,observation.receiptId);
+      return;
+    }
+    if(action==='correlate'&&body){
+      const input=decode(body);
+      if(Object.keys(input).some(key=>!['branchPolicyFileId','pipelineFileId','releaseFileId','metricFileIds','forgeFileId','forgeLedgerFileId'].includes(key)))
+        throw Error('Supply only saved evidence IDs. See /delivery correlate help.');
+      const result=await call('delivery.correlate',{...base,...input});
+      say('Supplied evidence · CI',result.ci.status,'· release',result.release.status,'· forge',result.forge.status);
+      for(const check of result.ci.checks??[])say(check.name,check.status,'·',check.attempts.length,'attempt(s)');
+      if(result.release.lineage)say('Release lineage',result.release.lineage.commit,result.release.lineage.build,result.release.lineage.artifact,result.release.lineage.deployment);
+      if(result.forge.intent)say('Forge witness identity',JSON.stringify(result.forge.intent));
+      for(const part of [result.ci,result.release,result.forge])if(part.reason)say(part.reason);
+      return;
+    }
+    if(action==='preview-reversal'&&!body){
+      reversal=reversalReview=undefined;
+      reversalPending=false;
+      reversal=await call('delivery.reversalPreview',base);
+      say('Private snapshot reversal');
+      for(const file of reversal.files){say(file.path);for(const line of file.diff.split('\n'))say(line);}
+      say('Use /delivery review-reversal confirm to record review of these exact draft removals.');
+      return;
+    }
+    const showReversal=(status:Data)=>{
+      reversalReview=status;
+      reversalPending=false;
+      say('Private reversal',status.status,'·',status.reviewId);
+      if(status.status==='reviewed')say('Use /delivery apply-reversal confirm to discard the reviewed drafts.');
+      if(status.receipt)say('Receipt verified against',status.receipt.files.length,'local draft result(s).');
+    };
+    if(action==='review-reversal'&&body==='confirm'){
+      if(!reversal)throw Error('Open the exact diff with /delivery preview-reversal first.');
+      const reviewed=await call('delivery.reversalReview',{...base,previewDigest:reversal.previewDigest});
+      return showReversal(reviewed.recovered?await call('delivery.reversalStatus',{deliveryId:base.deliveryId,reviewId:reviewed.reviewId}):reviewed);
+    }
+    if(action==='apply-reversal'&&body==='confirm'){
+      if(reversalPending)throw Error('Check /delivery reversal-status before attempting another local change.');
+      if(reversalReview?.status!=='reviewed')throw Error('Review the exact private snapshot reversal before applying it.');
+      const {reviewId}=reversalReview;
+      reversalPending=true;
+      const result=await call('delivery.reversalApply',{...base,reviewId});
+      return showReversal(result.recovered?await call('delivery.reversalStatus',{deliveryId:base.deliveryId,reviewId}):result);
+    }
+    if(action==='reversal-status'){
+      const reviewId=body||reversalReview?.reviewId;
+      if(!reviewId)throw Error('Supply the prior review ID or record the exact reversal review.');
+      return showReversal(await call('delivery.reversalStatus',{deliveryId:base.deliveryId,reviewId}));
+    }
+    if(action==='review-reversal'||action==='apply-reversal')throw Error('Use /delivery '+action+' confirm after reviewing the exact diff.');
+    if(action==='manifest'&&body){
+      manifest=undefined;
+      manifest=await call('delivery.manifest',{...base,policy:decode(body)});
+      say('Inert rehearsal',manifest.target.repository,'·',manifest.target.base,'→',manifest.target.head);
+      say('Manifest',manifest.manifestDigest);
+      say('Toolchain',manifest.policy.toolchain,'·',manifest.runtime.state);
+      say('Suggested checks',manifest.policy.checks.join(', '),'· separate cases',manifest.policy.withheld.join(', '));
+      for(const input of manifest.permits.inputs) say('Input',input.name,'· snapshot',input.revision,'· draft',input.draftRevision);
+      say('Use /delivery reversal to inspect the reversal diff or /delivery simulate help to supply sample outcomes.');
+      return;
+    }
+    if(action==='simulate'&&body==='help'){
+      say('Use /delivery simulate {"receipts":[{"checkId":"unit","stage":"baseline","outcome":"failed"},{"checkId":"unit","stage":"candidate","outcome":"passed"},{"checkId":"negative-case","stage":"withheld","outcome":"passed"}]}');
+      say('Receipts are reported rehearsal data. Repair assessment accepts an optional repairAttempts of 0 or 1.');
+      return;
+    }
+    if(!manifest)throw Error('Review a verification manifest with /delivery manifest POLICY_JSON first.');
+    if(action==='reversal'&&!body){
+      say('Reversal preview ·',manifest.reversal.requiredHeadDigest,'→',manifest.reversal.resultBaseDigest);
+      for(const file of manifest.reversal.files){
+        say(file.path);
+        for(const line of file.diff.split('\n'))say(line);
+      }
+      return;
+    }
+    if(action==='simulate'&&body){
+      const input=decode(body);
+      if(Object.keys(input).some(key=>key!=='receipts'&&key!=='repairAttempts'))throw Error('Use the reviewed manifest and supply only simulated receipts and repair attempts.');
+      const result=await call('delivery.simulate',{...base,policy:manifest.policy,manifestDigest:manifest.manifestDigest,...input});
+      say('Reported simulation ·',result.status.replaceAll('_',' '));
+      for(const receipt of result.observations)say(receipt.stage,receipt.checkId,receipt.outcome,receipt.note??'');
+      for(const gap of result.gaps)say('Coverage',gap);
+      say('Repair review',result.repair.recommendation.replaceAll('_',' '));
+      return;
+    }
+    throw Error('Use /delivery N, /delivery manifest POLICY_JSON, /delivery reversal or /delivery simulate RECEIPTS_JSON.');
+  }
+  async function advanced(arg:string){
+    const [operation,body]=word(arg);
+    if(!operation){
+      for(const name of Object.keys(adaptiveFields))if((project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
+      say('Use /adaptive OPERATION JSON for an available operation.');
+      return;
+    }
+    if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
+    if(operation==='delivery.reversalReview'||operation==='delivery.reversalApply')
+      throw Error('Use /delivery preview-reversal and the explicit local review or apply confirmation.');
+    const permitted=adaptiveFields[operation].split(' ').filter(field=>field&&!['workItemId','taskId','sessionId'].includes(field));
+    if(body==='help'){
+      say(operation,permitted.join(' '));
+      return;
+    }
+    const input=body?decode(body):{};
+    if(Object.keys(input).some(key=>!permitted.includes(key)))throw Error('Unexpected field. Use /adaptive '+operation+' help.');
+    for(const line of JSON.stringify(await call(operation,input),null,2).split('\n'))say(line);
+  }
+  return {
+    async command(cmd:string,arg:string){
+      if(cmd==='/adaptive')return advanced(arg);
+      if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');
+      if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg);
+      if(cmd==='/context-map')return contextCommand(arg);
+      if(cmd==='/graph')return graphCommand(arg);
+      if(cmd==='/impact')return impactCommand(arg);
+      if(cmd==='/delivery'||cmd==='/deliveries')return deliveryCommand(cmd,arg);
+      return researchCommand(arg);
+    },
+    reset(full=false){
+      goals=sources=nodes=deliveries=[];
+      goal=report=mapPreview=scan=selected=graphCursor=undefined;
+      delivery=undefined;
+      clearDeliveryPreparation();
+      mapGeneration=undefined;
+      graphRequest={};
+      if(full||researchTurn?.projectId)researchTurn=undefined;
+    },
+    async clear(){
+      const prior=researchTurn;
+      researchTurn=undefined;
+      if(prior)await call('research.stop',{turnId:prior.id},prior.projectId).catch(()=>{});
+    }
+  };
+}

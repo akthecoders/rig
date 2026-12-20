@@ -1,0 +1,700 @@
+{
+  "3187aa2a74cc": {
+    "family": "quantity",
+    "ids": [
+      "fcfa689ac5ce",
+      "04ab60755fcc"
+    ]
+  },
+  "e4e8fe411456": {
+    "family": "indicator",
+    "ids": [
+      "a1c817cc56a5"
+    ]
+  },
+  "09de357cea32": {
+    "family": "diagnosis",
+    "ids": [
+      "cadddc7de7b2"
+    ]
+  },
+  "a3be92a0c715": {
+    "family": "version",
+    "ids": [
+      "595557fd4e01",
+      "144b3309af9a"
+    ]
+  },
+  "5b1fe80f8537": {
+    "family": "version",
+    "ids": [
+      "595557fd4e01",
+      "144b3309af9a"
+    ]
+  },
+  "e1e7b6d4308c": {
+    "family": "termination",
+    "ids": [
+      "7f9b65197c6c"
+    ]
+  },
+  "eb1c1974cb02": {
+    "family": "measurement",
+    "ids": [
+      "feeaf57a8842",
+      "4d2fa49d6dc3"
+    ]
+  },
+  "2fa9df3ec6c8": {
+    "family": "scope",
+    "ids": [
+      "ba2eb518d355"
+    ]
+  },
+  "ab62d79f4cec": {
+    "family": "precedence",
+    "ids": [
+      "cd4112c8378d"
+    ]
+  },
+  "f769c3cdc569": {
+    "family": "interpretation",
+    "ids": [
+      "aaa1620ecbc5",
+      "5d3350a8d316"
+    ]
+  },
+  "352a18115dc7": {
+    "family": "missing",
+    "ids": []
+  },
+  "8c418b4c590a": {
+    "family": "access",
+    "ids": []
+  },
+  "a52497580735": {
+    "family": "future",
+    "ids": []
+  },
+  "a54f311ecf35": {
+    "family": "missing",
+    "ids": []
+  },
+  "0209856d7c99": {
+    "family": "scope_gap",
+    "ids": []
+  },
+  "eaea9e163c39": {
+    "family": "chronology",
+    "ids": [
+      "32f44a081651"
+    ]
+  },
+  "6cc8c101621f": {
+    "family": "measurement",
+    "ids": [
+      "4d2fa49d6dc3"
+    ]
+  },
+  "c7151aa156e7": {
+    "family": "historical",
+    "ids": [
+      "0b54580f4f38"
+    ]
+  },
+  "645ff8eb5594": {
+    "family": "missing",
+    "ids": []
+  },
+  "88d71d808717": {
+    "family": "interpretation",
+    "ids": [
+      "aaa1620ecbc5"
+    ]
+  },
+  "ca1acfcd268c": {
+    "family": "quantity",
+    "ids": [
+      "9602405db7b7",
+      "9b15ba757b32"
+    ]
+  },
+  "4c6fdaa11bdb": {
+    "family": "remaining",
+    "ids": [
+      "9602405db7b7",
+      "9b15ba757b32",
+      "e936fa51e7ba"
+    ]
+  },
+  "d7b8a133fe2c": {
+    "family": "clearance",
+    "ids": [
+      "329ca41dbe33",
+      "050590d84cb4",
+      "26c29e4b0558"
+    ]
+  },
+  "fb3c274b6ac1": {
+    "family": "clearance",
+    "ids": [
+      "329ca41dbe33",
+      "050590d84cb4"
+    ]
+  },
+  "01b07295cf1d": {
+    "family": "interpretation",
+    "ids": [
+      "5fe8efc5d962",
+      "23ffeed986a8"
+    ]
+  },
+  "49de19393444": {
+    "family": "historical",
+    "ids": [
+      "7ba93ba466a8"
+    ]
+  },
+  "f1f6284379e4": {
+    "family": "version",
+    "ids": [
+      "c96a888c8ba4"
+    ]
+  },
+  "d116658e4b4b": {
+    "family": "scope_gap",
+    "ids": []
+  },
+  "b41af854e7ca": {
+    "family": "future",
+    "ids": []
+  },
+  "e7b40051c416": {
+    "family": "diagnosis_gap",
+    "ids": []
+  },
+  "81fd6de3d240": {
+    "family": "access",
+    "ids": []
+  },
+  "a2be00d4e5fa": {
+    "family": "missing",
+    "ids": []
+  },
+  "22e46cef66a2": {
+    "family": "chronology",
+    "ids": [
+      "f8dba5cd0ec4"
+    ]
+  },
+  "51eda910e93c": {
+    "family": "measurement",
+    "ids": [
+      "f8dba5cd0ec4",
+      "d4c2f9e1b9d9"
+    ]
+  },
+  "baca2e600066": {
+    "family": "scope",
+    "ids": [
+      "1728430627fa"
+    ]
+  },
+  "1d5814461aee": {
+    "family": "indicator",
+    "ids": [
+      "50f22c2f44b2"
+    ]
+  },
+  "f341e7eb722b": {
+    "family": "scope",
+    "ids": [
+      "c5d6eacd2eaa"
+    ]
+  },
+  "0ba7d409abd1": {
+    "family": "observed",
+    "ids": [
+      "098f4095a19a"
+    ]
+  },
+  "25f875fdbea1": {
+    "family": "missing",
+    "ids": []
+  },
+  "f884eae98cfb": {
+    "family": "historical",
+    "ids": [
+      "7ba93ba466a8"
+    ]
+  },
+  "685decf65933": {
+    "family": "quantity",
+    "ids": [
+      "b2831ffe9b2d",
+      "8c435972f49a",
+      "0172de638600"
+    ]
+  },
+  "9ebb99915a3e": {
+    "family": "scope",
+    "ids": [
+      "8c435972f49a",
+      "0172de638600"
+    ]
+  },
+  "ddd64149572e": {
+    "family": "diagnosis",
+    "ids": [
+      "dec685148bf3"
+    ]
+  },
+  "3af463bdb7b2": {
+    "family": "measurement",
+    "ids": [
+      "dec685148bf3",
+      "0815c8de8d2f",
+      "9b26de26751a"
+    ]
+  },
+  "3c5622c4a788": {
+    "family": "interpretation",
+    "ids": [
+      "ccc186fd4bc2",
+      "77026a802a71"
+    ]
+  },
+  "20c4b463f98a": {
+    "family": "access",
+    "ids": []
+  },
+  "b5e666c50848": {
+    "family": "historical",
+    "ids": [
+      "f468c02f3955",
+      "70591eb5f6f2"
+    ]
+  },
+  "96b9439a62c7": {
+    "family": "version",
+    "ids": [
+      "f468c02f3955",
+      "70591eb5f6f2"
+    ]
+  },
+  "06898ddcaaa8": {
+    "family": "precedence",
+    "ids": [
+      "83d5c7cbf6b9",
+      "d65df4a93506"
+    ]
+  },
+  "ba518fdd649e": {
+    "family": "indicator",
+    "ids": [
+      "cf34b5210c7a",
+      "553799c53644"
+    ]
+  },
+  "3f3ad696a995": {
+    "family": "missing",
+    "ids": []
+  },
+  "5cdacbebedf3": {
+    "family": "future",
+    "ids": []
+  },
+  "b34f651ea94e": {
+    "family": "scope_gap",
+    "ids": []
+  },
+  "052ceaa7e5be": {
+    "family": "measurement",
+    "ids": [
+      "f468c02f3955",
+      "40cbd6b869e4"
+    ]
+  },
+  "7d4da04d62ce": {
+    "family": "missing",
+    "ids": []
+  },
+  "c4d26343437b": {
+    "family": "precision",
+    "ids": [
+      "94c4b5d2e7c0"
+    ]
+  },
+  "aeff705356a5": {
+    "family": "routing",
+    "ids": [
+      "70591eb5f6f2"
+    ]
+  },
+  "b474dcb004e0": {
+    "family": "indicator",
+    "ids": [
+      "cf34b5210c7a"
+    ]
+  },
+  "949599d7b6dd": {
+    "family": "observed",
+    "ids": [
+      "d65df4a93506"
+    ]
+  },
+  "7a2fb9e632f9": {
+    "family": "scope",
+    "ids": [
+      "0172de638600"
+    ]
+  },
+  "742df6c0bf3c": {
+    "family": "threshold",
+    "ids": [
+      "270ee8b92882",
+      "f6f95ac76eb6"
+    ]
+  },
+  "241d378dd89c": {
+    "family": "measurement",
+    "ids": [
+      "270ee8b92882",
+      "f6f95ac76eb6",
+      "e4c32819903b"
+    ]
+  },
+  "c771917448b4": {
+    "family": "interpretation",
+    "ids": [
+      "b2f7a1872199",
+      "629d7b7e5605"
+    ]
+  },
+  "633074347d1a": {
+    "family": "clearance",
+    "ids": [
+      "2c8459461d9c",
+      "f4a8b44f71f8"
+    ]
+  },
+  "9c8b4245eb31": {
+    "family": "scope",
+    "ids": [
+      "259131ff60bd"
+    ]
+  },
+  "49727ca0d689": {
+    "family": "version",
+    "ids": [
+      "3bc40e3ef5eb"
+    ]
+  },
+  "e6b1adb978d2": {
+    "family": "historical",
+    "ids": [
+      "ee5c8ae2f1c0"
+    ]
+  },
+  "8f561db853b8": {
+    "family": "quantity",
+    "ids": [
+      "830196cbb078",
+      "27e045733c70"
+    ]
+  },
+  "b23b36fe180f": {
+    "family": "localization",
+    "ids": [
+      "59aa58b10028"
+    ]
+  },
+  "393b154ef1a2": {
+    "family": "access",
+    "ids": []
+  },
+  "5b45cfb116ac": {
+    "family": "missing",
+    "ids": []
+  },
+  "8a78880d9e39": {
+    "family": "scope",
+    "ids": [
+      "ab54a103ca1d"
+    ]
+  },
+  "e6afd4d6d516": {
+    "family": "future",
+    "ids": []
+  },
+  "84c17f66bebf": {
+    "family": "diagnosis_gap",
+    "ids": []
+  },
+  "62eea65a9f6a": {
+    "family": "missing",
+    "ids": []
+  },
+  "91fdab9856b5": {
+    "family": "scope",
+    "ids": [
+      "2c8459461d9c"
+    ]
+  },
+  "d5dcf2f2a55a": {
+    "family": "observed",
+    "ids": [
+      "f6f95ac76eb6"
+    ]
+  },
+  "c35ce1ee7ce5": {
+    "family": "retention",
+    "ids": [
+      "ab54a103ca1d"
+    ]
+  },
+  "fb6600723a3e": {
+    "family": "indicator",
+    "ids": [
+      "b2f7a1872199"
+    ]
+  },
+  "d67b6200800d": {
+    "family": "topology",
+    "ids": [
+      "e13511d1f958"
+    ]
+  },
+  "8c859d7daf45": {
+    "family": "quantity",
+    "ids": [
+      "3f8d5ebc0238",
+      "e8d3f25c40af"
+    ]
+  },
+  "823e4856cd27": {
+    "family": "threshold",
+    "ids": [
+      "3f8d5ebc0238",
+      "e8d3f25c40af",
+      "217d98829d17"
+    ]
+  },
+  "f4721f4cdd5a": {
+    "family": "precedence",
+    "ids": [
+      "6240a94479a9",
+      "5f1441805e4d"
+    ]
+  },
+  "9b118217e72f": {
+    "family": "version",
+    "ids": [
+      "408f081e60ed",
+      "852f0245a7c6"
+    ]
+  },
+  "659fdc6159b0": {
+    "family": "scope_gap",
+    "ids": []
+  },
+  "64c9e42bdd55": {
+    "family": "scope",
+    "ids": [
+      "2ad0de84e73f"
+    ]
+  },
+  "977a6837a9ac": {
+    "family": "interpretation",
+    "ids": [
+      "ee2085140fc8",
+      "7a2a9460b372"
+    ]
+  },
+  "b89d05152f85": {
+    "family": "missing",
+    "ids": []
+  },
+  "9800cdef80da": {
+    "family": "revoked_gap",
+    "ids": []
+  },
+  "a410fda06c99": {
+    "family": "revocation",
+    "ids": [
+      "abde343dd1b0"
+    ]
+  },
+  "27a81092fcbe": {
+    "family": "historical",
+    "ids": [
+      "06b643bbb954"
+    ]
+  },
+  "81b3627065d0": {
+    "family": "access",
+    "ids": []
+  },
+  "dfbbd0eac00e": {
+    "family": "future",
+    "ids": []
+  },
+  "9c72df7c05bb": {
+    "family": "precision",
+    "ids": [
+      "c2036f634296",
+      "cd3c9580481f"
+    ]
+  },
+  "acfbc48bae7c": {
+    "family": "missing",
+    "ids": []
+  },
+  "33d8b65ba0e5": {
+    "family": "identity",
+    "ids": [
+      "32887d6c4b4b"
+    ]
+  },
+  "045cdd432951": {
+    "family": "observed",
+    "ids": [
+      "870cbda58cd4"
+    ]
+  },
+  "621ccd3ffd8e": {
+    "family": "scope",
+    "ids": [
+      "408f081e60ed"
+    ]
+  },
+  "923bab5fbe50": {
+    "family": "measurement",
+    "ids": [
+      "c2036f634296"
+    ]
+  },
+  "e52417819ceb": {
+    "family": "observed",
+    "ids": [
+      "5f1441805e4d"
+    ]
+  },
+  "25fac6c37052": {
+    "family": "quantity",
+    "ids": [
+      "3bf96ce9aab0",
+      "4fed34d64df3",
+      "6bfa56606585"
+    ]
+  },
+  "e3ec102ed2f6": {
+    "family": "scope",
+    "ids": [
+      "4fed34d64df3",
+      "6bfa56606585"
+    ]
+  },
+  "da53ff42a94a": {
+    "family": "historical",
+    "ids": [
+      "9c7e47f55bb8",
+      "a4f35bf255f2"
+    ]
+  },
+  "ee441d040883": {
+    "family": "version",
+    "ids": [
+      "9c7e47f55bb8",
+      "a4f35bf255f2"
+    ]
+  },
+  "1d413ba4fc57": {
+    "family": "clock",
+    "ids": [
+      "b40ee63d4819",
+      "7bfd9e742727"
+    ]
+  },
+  "48b31c8c21a7": {
+    "family": "scope",
+    "ids": [
+      "7ca4b4d8685d",
+      "8bfe23cf0ea0"
+    ]
+  },
+  "b2fc6e3cf461": {
+    "family": "scope_gap",
+    "ids": []
+  },
+  "f4d8e21dc959": {
+    "family": "decision",
+    "ids": [
+      "690d8e13365e",
+      "482d055c6488"
+    ]
+  },
+  "795ff5b5bfeb": {
+    "family": "interpretation",
+    "ids": [
+      "2fc48059816e",
+      "b5e5e331c822"
+    ]
+  },
+  "56f027d0d478": {
+    "family": "missing",
+    "ids": []
+  },
+  "62a462c77fb5": {
+    "family": "access",
+    "ids": []
+  },
+  "55fedaa12916": {
+    "family": "future",
+    "ids": []
+  },
+  "b12e40fa0b09": {
+    "family": "missing",
+    "ids": []
+  },
+  "22815090a335": {
+    "family": "scope_gap",
+    "ids": []
+  },
+  "0cf57a10a42b": {
+    "family": "observed",
+    "ids": [
+      "a8d97bf4afa7"
+    ]
+  },
+  "03d6172ade98": {
+    "family": "historical",
+    "ids": [
+      "71bc566a3752"
+    ]
+  },
+  "fa6d95f1b55e": {
+    "family": "scope",
+    "ids": [
+      "36e558e87be7"
+    ]
+  },
+  "731418a3b5c8": {
+    "family": "indicator",
+    "ids": [
+      "2fc48059816e"
+    ]
+  },
+  "2863c1126ee2": {
+    "family": "measurement",
+    "ids": [
+      "3bf96ce9aab0"
+    ]
+  },
+  "3d0a1af89336": {
+    "family": "observed",
+    "ids": [
+      "8bfe23cf0ea0"
+    ]
+  }
+}

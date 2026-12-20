@@ -1,0 +1,342 @@
+import Foundation
+
+extension RigState {
+    func clearVoiceWork() async {
+        let previous = workVoiceStream
+        workVoiceStream = UUID().uuidString.lowercased()
+        pendingVoiceSessions = []
+        if !context.isEmpty { _ = try? await rpc("assistant.endDrive", ["stream":previous]) }
+    }
+
+    func driveVoice(_ text:String, workspace:Bool, generation:UUID,
+                    observe:(() -> VoiceScreenObservation?)? = nil) async throws -> Record {
+        guard let revision = workVoice.revision else { throw CancellationError() }
+        let selected = workVoice.activeWorkChat
+        return try await voiceTurn(text, workspace:workspace, revision:revision, workChat:selected, observe:observe) {
+            self.workVoice.conversing && self.workVoice.generation == generation &&
+            self.workVoice.revision == revision && self.workVoice.activeWorkChat == selected &&
+            self.workVoice.admitsWorkChat(selected) && self.guide.foreground
+        }
+    }
+
+    // Only the local work session supplies transcripts here. A model reply is
+    // display data. It can never be passed back into this method as a command.
+    func voiceTurn(_ text:String, workspace:Bool, revision:String, workChat:WorkChatRoute? = nil,
+                   observe:(() -> VoiceScreenObservation?)? = nil, active:() -> Bool) async throws -> Record {
+        let stream = workVoiceStream, originalProfile = profileID
+        let originalProject = activeProject, originalTask = session, panel = taskTab, initialContext = context
+        if observe != nil, !body.isEmpty, !textMode {
+            guard active() else { throw CancellationError() }
+            guard await editor.flushed() else {
+                await clearVoiceWork()
+                return ["summary":"Finish the open edit or comment in the document before working by voice."]
+            }
+        }
+        let initialScreen = observe?()
+        guard observe == nil || initialScreen != nil else {
+            await clearVoiceWork()
+            return ["summary":"Wait for the local view to finish loading, close any dialog or protected view, and bring this Rig window forward."]
+        }
+        func check(_ original:Bool = true) throws {
+            try Task.checkCancellation()
+            guard active(), originalProfile == profileID, stream == workVoiceStream,
+                  !profileID.isEmpty, !context.isEmpty, !busy,
+                  observe != nil || body.isEmpty,
+                  !original || (originalProject == activeProject && originalTask == session &&
+                                taskTab == panel && initialContext == context && observe?() == initialScreen) else { throw CancellationError() }
+        }
+        func verifyProject(_ id:String, against prior:Record? = nil) async throws -> Record {
+            let fresh = try await rpc("project.get",project:id)
+            guard let project = prior ?? projects.first(where:{$0.str("id") == id}),
+                  fresh.str("id") == id, fresh.str("name") == project.str("name"), fresh.str("authority") == "local",
+                  fresh["available"] as? Bool == true, fresh["detached"] as? Bool != true,
+                  fresh["lab"] as? Bool != true || fresh["enabled"] as? Bool == true,
+                  ["checkoutGeneration","grantRevision","localRevision"].allSatisfy({ fresh.str($0) == project.str($0) })
+            else { throw RequestError(code:"STALE_REVISION",reason:"Project access changed. Refresh your workspace.") }
+            return fresh
+        }
+        try check()
+        guard pendingTitle.isEmpty, question.isEmpty, !pendingDiscussion, !dirtyNote, !dirtyFlow,
+              !sourceFiles.hasPendingChanges, webGuide.attachmentID == nil else {
+            await clearVoiceWork()
+            return ["summary":"Finish the open draft or close the attached browser before working by voice."]
+        }
+        // Home can retain a session for a later return. It has no active task
+        // editor, so a Home command must not gain that session's write scope.
+        let taskVisible = selected && (workspace || initialScreen?.surface == "document")
+        guard !taskVisible || activeProject.isEmpty || activeProject == source else {
+            return ["summary":"The task and project filter differ. Select the task’s project first."]
+        }
+        let project = taskVisible ? source : activeProject
+        let binding = [stream, revision, workChat?.approval ?? "", initialContext, project, originalTask, panel, String(workspace)]
+        let choices = pendingVoiceSessions
+        pendingVoiceSessions = []
+        if !choices.isEmpty, choices.first?["binding"] as? [String] == binding {
+            let command = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            if command.count == 3, ["open","resume","select"].contains(command[0]), command[1] == "session" {
+                let numbers = ["one","two","three","four","five","six","seven","eight","nine","ten"]
+                let number = numbers.firstIndex(of:command[2]).map { $0+1 } ?? Int(command[2]) ?? 0
+                guard number > 0 && number <= choices.count else { return ["summary":"Refresh the session choices by asking to resume that task again."] }
+                let choice = choices[number-1]
+                let item = choice.obj("item")
+                let previous = choice.obj("destination")
+                _ = try await verifyProject(item.str("projectId"),against:previous)
+                try check()
+                try await open(item,resume:choice.str("sessionId"))
+                _ = try await verifyProject(item.str("projectId"),against:previous)
+                try check(false)
+                guard session == choice.str("sessionId"), source == item.str("projectId") else { throw CancellationError() }
+                activeProject = source
+                return ["summary":"Resumed session \(number) for "+item.str("title")+".","workspace":true]
+            }
+        }
+        var fields:Record = ["stream":stream,"revision":revision,"panel":taskVisible ? panel : "overview","workspace":workspace]
+        if let workChat {
+            guard workChat.revision == revision, workVoice.activeWorkChat == workChat, workVoice.admitsWorkChat(workChat)
+            else { throw CancellationError() }
+            fields["workChatApproval"] = workChat.approval
+        }
+        if taskVisible { fields["focus"] = target }
+        if let initialScreen { fields["screen"] = initialScreen.fields }
+        let filter:String? = project.isEmpty ? nil : project
+        var response = try await rpc("assistant.drive", fields.plus(["text":text]), project:filter)
+        try check()
+        if response["workChatAnswer"] as? Bool == true {
+            guard workChat != nil, !response.str("summary").isEmpty else { throw BridgeError.failed }
+            return ["summary":response.str("summary"), "detail":response.str("detail"), "workChatAnswer":true]
+        }
+        if let chart = initialScreen?.chart, response["review"] == nil, response["permit"] == nil {
+            try await verifyDisplayedChart(chart)
+            try check()
+        }
+        if !response.str("permit").isEmpty {
+            // A fresh second request gets normal durable receipt tracking. Never
+            // retry on timeout, or interpret a recovered receipt as a new grant.
+            response = try await rpc("assistant.voiceConfirm", fields.plus(["permit":response.str("permit")]), project:filter)
+            try check()
+            if response["recovered"] as? Bool == true {
+                await clearVoiceWork()
+                return ["summary":"The change has a receipt. Check the current workspace before continuing."]
+            }
+        }
+        if let destination = response["selectProject"] as? String {
+            try await leave()
+            try check()
+            if response["reloadProjects"] as? Bool == true { try await refresh() }
+            try check(false)
+            _ = try await verifyProject(destination)
+            try check(false)
+            if selected && source != destination { resetTask() }
+            activeProject = destination
+        } else if let requested = response["selectTask"] as? Record {
+            try await inbox(state:"all")
+            try check()
+            let id = requested.str("projectId")
+            guard let item = items.first(where: { row in
+                ["projectId","taskId","workItemId"].allSatisfy { !requested.str($0).isEmpty && row.str($0) == requested.str($0) }
+            }) else { throw BridgeError.failed }
+            let destination = try await verifyProject(id)
+            try check()
+            try await selectTask(item,preferExisting:true)
+            _ = try await verifyProject(id,against:destination)
+            try check(false)
+            if !sessionChoices.isEmpty {
+                let choices = Array(sessionChoices.prefix(10))
+                pendingVoiceSessions = choices.map { ["binding":binding,"item":item,"destination":destination,"sessionId":$0.str("sessionId")] }
+                let detail = choices.enumerated().map { index, row in
+                    "Session \(index+1)" + (row["hasDraft"] as? Bool == true ? " · local draft" : "")
+                }.joined(separator:"\n")
+                dismissSessionChoices()
+                return ["summary":"Choose one of \(choices.count) recent sessions, newest first. Say resume session one, or another number.","detail":detail]
+            }
+            guard selected, source == id, work.str("taskId") == requested.str("taskId") else { throw BridgeError.failed }
+            activeProject = id
+        } else {
+            if let display = response["display"] as? Record, initialScreen != nil {
+                guard taskVisible, !project.isEmpty else { throw BridgeError.failed }
+                _ = try await verifyProject(project)
+                try check()
+                try await leave()
+                try check()
+                try await displayVoiceSelection(display, admit: { try check() })
+                response["workspace"] = true
+            } else if response["refresh"] as? Bool == true && taskVisible {
+                if let doc = initialScreen?.document {
+                    try await leave()
+                    try check()
+                    var selection:Record = ["kind":"document","documentId":doc.id]
+                    if let thread = initialScreen?.thread {
+                        selection["kind"] = "thread"
+                        selection["threadId"] = thread.id
+                    }
+                    try await displayVoiceSelection(selection, refreshing:true, admit: { try check() })
+                } else {
+                    try await open(work, resume:session)
+                    try check(false)
+                }
+            }
+            if let tab = response["tab"] as? String, response["display"] == nil || initialScreen == nil {
+                guard taskVisible, ["overview","checkpoint","documents","files","sources","activity"].contains(tab),
+                      tab != "sources" || relayTask, tab != "activity" || capabilities.contains("macGuide.v1") else { throw BridgeError.failed }
+                if !body.isEmpty && tab != "documents" {
+                    try await leave()
+                    try check()
+                    closeDocument()
+                }
+                taskTab = tab == "checkpoint" && !relayTask ? "overview" : tab
+                response["workspace"] = true
+            }
+        }
+        if response["home"] as? Bool == true, !body.isEmpty {
+            try await leave()
+            try check()
+            closeDocument()
+        }
+        try check(false)
+        return response
+    }
+
+    private func verifyDisplayedChart(_ chart:VoiceScreenObservation.Chart) async throws {
+        let report = try await rpc("assistant.chart",scoped:true)
+        guard report["synthetic"] as? Bool == true, VoiceScreenObservation.Chart(report) == chart else {
+            throw RequestError(code:"STALE_REVISION",reason:"The displayed incident sample changed. Read the current evidence before asking again.")
+        }
+    }
+
+    // A replay verifies current read authority without dispatching another command.
+    func verifyVoiceReplay(_ screen:VoiceScreenObservation) async throws {
+        let denied = RequestError(code:"STALE_REVISION",reason:"The workspace changed.")
+        let taskVisible = selected && (screen.surface == "task" || screen.surface == "document")
+        let project = taskVisible ? source : activeProject
+        if !project.isEmpty {
+            let row = try await rpc("project.get",project:project)
+            guard let known = projects.first(where:{ $0.str("id") == project }),
+                  row["available"] as? Bool == true, row["detached"] as? Bool != true, row.str("authority") == "local",
+                  row["lab"] as? Bool != true || row["enabled"] as? Bool == true,
+                  ["id","checkoutGeneration","grantRevision","localRevision"].allSatisfy({ row.str($0) == known.str($0) }) else { throw denied }
+        } else {
+            // This read rejects a revoked context even on an empty Home screen.
+            _ = try await rpc("inbox.list",["limit":1])
+        }
+        if taskVisible {
+            let fresh = try await rpc("work.get",scoped:true)
+            guard fresh.str("taskRevision") == taskRevision else { throw denied }
+        }
+        if let chart = screen.chart { try await verifyDisplayedChart(chart) }
+        if let file = screen.file {
+            let live = try await rpc("file.open",["fileId":file.item.id],scoped:true)
+            guard live.str("revision") == file.item.revision, live.str("draftRevision") == file.draftRevision,
+                  live["conflict"] as? Bool == false else { throw denied }
+        }
+        if let document = screen.document {
+            var ids:Record = ["documentId":document.id]
+            let live = try await rpc("document.get",ids,scoped:true)
+            guard live.str("documentId") == document.id, live.str("headRevision") == document.revision,
+                  live.str("revision") == document.revision, live["sourcesCurrent"] as? Bool != false else { throw denied }
+            if let draft = screen.documentDraft {
+                let row = try await rpc("document.getDraft",ids.plus(["draftId":draft.id]),scoped:true)
+                guard row.str("documentId") == document.id, row.str("draftId") == draft.id,
+                      row.str("revision") == draft.revision, row.str("baseRevision") == document.revision,
+                      row["sourcesCurrent"] as? Bool != false else { throw denied }
+            }
+            if let thread = screen.thread {
+                ids["threadId"] = thread.id
+                let row = try await rpc("thread.get",ids,scoped:true)
+                guard row.str("threadId") == thread.id, row.str("threadRevision") == thread.revision else { throw denied }
+                if let suggestion = screen.suggestion {
+                    guard row.str("pendingSuggestionId") == suggestion.id else { throw denied }
+                    let entry = try await rpc("suggestion.get",ids.plus(["suggestionId":suggestion.id]),scoped:true)
+                    guard entry.str("documentId") == document.id, entry.str("threadId") == thread.id,
+                          entry.str("suggestionId") == suggestion.id, entry.str("threadRevision") == thread.revision,
+                          entry.str("revision") == document.revision, entry.str("suggestionRevision") == suggestion.revision,
+                          entry.str("state") == "pending" else { throw denied }
+                }
+            }
+        }
+    }
+
+    private func displayVoiceSelection(_ display:Record, refreshing:Bool = false, admit:() throws -> Void) async throws {
+        let kind = display.str("kind")
+        let keys:[String]
+        var versions:[String] = []
+        switch kind {
+        case "file", "fileDiff": keys = ["fileId"]; versions = ["revision","draftRevision"]
+        case "document": keys = display["draftId"] == nil ? ["documentId"] : ["documentId","draftId"]; versions = display["draftId"] == nil ? ["revision"] : ["revision","draftRevision"]
+        case "thread": keys = ["documentId","threadId"]; versions = ["revision","threadRevision"]
+        case "suggestion": keys = ["documentId","threadId","suggestionId"]; versions = ["revision","threadRevision","suggestionRevision"]
+        case "closeDocument": keys = []
+        default: throw BridgeError.failed
+        }
+        if refreshing { versions = [] }
+        guard Set(display.keys) == Set(keys + versions + ["kind"]), versions.allSatisfy({ key in
+            let value = display.str(key)
+            guard let n = UInt64(value), String(n) == value else { return false }
+            return n > 0 || (key == "draftRevision" && ["file","fileDiff"].contains(kind))
+        }), keys.allSatisfy({
+            let id = display.str($0)
+            return UUID(uuidString:id)?.uuidString.lowercased() == id
+        }) else { throw BridgeError.failed }
+        switch kind {
+        case "closeDocument":
+            try admit()
+            closeDocument()
+            taskTab = "documents"
+        case "file", "fileDiff":
+            try await sourceFiles.voiceOpen(self, id:display.str("fileId"), comparison:kind == "fileDiff",
+                                            revision:display.str("revision"), draftRevision:display.str("draftRevision"), admit:admit)
+            closeDocument()
+            taskTab = "files"
+        default:
+            let id = display.str("documentId"), scope:Record = ["documentId":id]
+            let doc = try await rpc("document.get",scope,scoped:true)
+            let stale = RequestError(code:"STALE_REVISION",reason:"The selection changed. Open it again to review the current version.")
+            guard doc.str("documentId") == id, doc.str("headRevision") == doc.str("revision"),
+                  doc["sourcesCurrent"] as? Bool != false, refreshing || doc.str("revision") == display.str("revision") else { throw stale }
+            let wantedDraft = refreshing ? draftBody.str("draftId") : display.str("draftId")
+            let drafts = doc.rows("drafts").filter { $0.str("sessionId") == session }
+            let match = drafts.first { $0.str("draftId") == wantedDraft }
+            if !wantedDraft.isEmpty && !refreshing && match == nil { throw stale }
+            var draft:Record = [:]
+            if let item = match {
+                draft = try await rpc("document.getDraft",scope.plus(["draftId":wantedDraft]),scoped:true)
+                guard draft.str("draftId") == wantedDraft, draft.str("documentId") == id,
+                      draft.str("revision") == item.str("revision"), draft.str("baseRevision") == doc.str("revision"),
+                      draft["sourcesCurrent"] as? Bool != false, refreshing || draft.str("revision") == display.str("draftRevision") else { throw stale }
+            }
+            var list:[Record] = [], page = scope, cursors = Set<String>()
+            repeat {
+                let result = try await rpc("thread.list",page,scoped:true)
+                try admit()
+                list += result.rows("threads")
+                guard let next = result["nextCursor"] as? String else { break }
+                guard !next.isEmpty, cursors.insert(next).inserted else { throw BridgeError.failed }
+                page["cursor"] = next
+            } while list.count < 100
+            let tid = display.str("threadId")
+            var thread:Record = [:], inspected:Record = [:]
+            if !tid.isEmpty {
+                let ids = scope.plus(["threadId":tid])
+                thread = try await rpc("thread.get",ids,scoped:true)
+                guard thread.str("threadId") == tid, refreshing || thread.str("threadRevision") == display.str("threadRevision") else { throw stale }
+                if !list.contains(where: { $0.str("threadId") == tid }) { list.append(thread) }
+                let sid = display.str("suggestionId")
+                if !sid.isEmpty {
+                    inspected = try await rpc("suggestion.get",ids.plus(["suggestionId":sid]),scoped:true)
+                    guard inspected.str("suggestionId") == sid, inspected.str("documentId") == id,
+                          inspected.str("threadId") == tid, inspected.str("revision") == doc.str("revision"),
+                          inspected.str("threadRevision") == thread.str("threadRevision"), inspected.str("state") == "pending",
+                          inspected.str("suggestionRevision") == display.str("suggestionRevision") else { throw stale }
+                }
+            }
+            try admit()
+            closeDocument()
+            taskTab = "documents"
+            body = doc.plus(["generation":UUID().uuidString])
+            draftBody = draft
+            threads = list
+            discussion = thread
+            suggestion = inspected
+            replacement = inspected.str("after")
+        }
+    }
+}

@@ -1,0 +1,381 @@
+// Reviewed command routing for the offline inventory. Keep this registry
+// independent of both runtime dispatch and generated evidence.
+type Mapping = {operations:string[]; boundary:string; effect:string; reconciliation:string};
+const bindings=new Map<string,Mapping>();
+const local={
+  view:['current client window','change the displayed selection or panel','inspect the current selection or return to its parent'],
+  form:['current client window','edit or review pending input','cancel the form or inspect the unsent values'],
+  workChat:['foreground voice session and selected chat revision','allow otherwise unanswered questions to be sent as text','close the session or change the route to clear consent'],
+  playback:['selected device audio route','start or stop playback or recording','stop the device session and check the visible microphone state'],
+  provider:['explicit provider route','request the selected model or change its settings','check the selected route and its current status before resubmission'],
+  managed:['authenticated service endpoint','apply endpoint-specific authorization and conditional updates','consult the server state or event receipt before resubmission'],
+  device:['local device or CLI service','dispatch the named device command','inspect its reported status and reconcile ambiguous changes'],
+  legacyRead:['private device database','read the requested legacy device record','repeat the read with the same project or claim identity'],
+  legacyWrite:['private device database','change the selected legacy device record','read the resulting revision before considering another write'],
+  sharing:['linked tenant and enrolled device','exchange only enrolled synchronization events','check the device cursor and server receipt'],
+  worker:['tenant-scoped job API','apply the named job lifecycle transition','read the current job and its lease before repeating'],
+  protocol:['validated RPC envelope','dispatch the explicitly named registered operation','use the operation receipt and current authorized state'],
+  value:['current client parser','select a recognized value or display a usage example','inspect the enclosing command']
+} as const;
+type Local=keyof typeof local;
+
+function group(scope:string, specification:string){
+  for(const line of specification.trim().split('\n')){
+    const [rawNames,rawTargets]=line.trim().split(' = ');
+    if(!rawNames||!rawTargets)throw Error('Invalid reviewed binding: '+line);
+    const tokens=rawTargets.split(' ');
+    const roles=tokens.filter(t=>t.startsWith('@')).map(t=>t.slice(1) as Local);
+    const operations=tokens.filter(t=>!t.startsWith('@'));
+    if(roles.some(r=>!Object.hasOwn(local,r)))throw Error('Unknown binding boundary: '+line);
+    const descriptions=roles.map(role=>local[role]);
+    const entry={operations,
+      boundary:[...descriptions.map(d=>d[0]),...(operations.length?['current authority for each operation']:[])].join(' and '),
+      effect:[...descriptions.map(d=>d[1]),...operations].join('; '),
+      reconciliation:[...descriptions.map(d=>d[2]),...(operations.length?['check the classified postcondition and recovery path for each operation']:[])].join('; ')};
+    for(const name of rawNames.split(' ')){
+      const key=scope+' '+name;
+      if(bindings.has(key))throw Error('Duplicate reviewed binding '+key);
+      bindings.set(key,entry);
+    }
+  }
+}
+group('Rig for Mac',String.raw`
+rig.voiceWork.connectedConsent = @workChat
+rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
+rig.voiceWork.end = @playback assistant.endDrive
+rig.workspace.actOnce rig.workspace.guideOnce = guide.authorize
+rig.workspace.askRig rig.workspace.switchReview rig.workspace.workByVoice rig.webGuide.route.\(route.rawValue) = @view
+`);
+group('Web',`
+adaptive-context = context.list
+adaptive-research = @view
+adaptive-delivery = delivery.list
+adaptive-goals = goal.list
+adaptive-skills = skill.list
+all attach inbox = inbox.list
+brief triage ask-side send = assistant.route @provider
+clear close cancel workspace assistant harbor checks preview discuss back-doc body-mode checkpoint docs focus threads filter jump locate less more policy range theme panels recall replay scope guide-help voice-help private-command motion = @view
+append apply = @form
+area = @view home.save
+layout pin-panel = home.save
+choose = assistant.select
+select = task.create session.open session.resume
+attach-task jump-task open preview-open preview-attach session-new session-select = session.open session.resume
+private-end = assistant.endDrive
+private-run = assistant.command assistant.commandConfirm
+settings providers = @view @provider
+project = project.add
+feature task incident design = project.add work.create task.create
+directory = @managed
+launch-project project-open scope-set = project.list inbox.list home.save
+relay = lab.seed
+journey = journey.get
+engineering engineering-new = assistant.prepare
+engineering-card = assistant.card
+engineering-citation = file.open
+engineering-start start-reads = investigation.start
+engineering-progress read-progress = investigation.get
+engineering-cancel cancel-reads = investigation.cancel
+engineering-save create-doc = document.create
+doc = document.get thread.list
+source = evidence.read
+seen = work.review
+inbound-open = session.resume
+inbound-review = work.review
+history = @view document.history
+sessions = work.get
+companion tab = @view
+metrics preferences = @view
+knowledge = knowledge.search knowledge.local
+open-hit = document.get file.open
+mcp = catalog.discover @provider
+plan-reads = assistant.plan
+rfc prepare = assistant.preview
+simulate = flow.saveDraft flow.simulate
+update-save = flow.saveDraft
+keep-checkpoint = work.saveDraft
+keep-document = document.saveDraft
+checkpoint-draft checkpoint-drafts document-drafts = @view
+document-draft = document.getDraft
+discard-checkpoint = work.discardDraft
+discard-document = document.discardDraft
+rebase-checkpoint = work.rebaseDraft
+discard = work.get
+save = work.save
+save-doc = document.save
+propose rewrite = suggestion.prepare @provider
+inspect = suggestion.get
+private-compare = suggestion.get assistant.command assistant.commandConfirm @form
+comment-selected comment = thread.create
+reply = thread.reply
+resolve = thread.resolve
+reopen = thread.reopen
+record listen silence conversation = @playback
+stop = @device
+evidence-forget preference-forget = preference.forget
+evidence-style = preference.observe
+evidence-keep preference-apply = assistant.keep
+preference-configure = preference.configure
+preference-dismiss = preference.dismiss
+research-ask = research.open research.ask research.check
+research-compare = research.compare
+research-compare-stop research-stop = research.stop
+research-widen = research.widen research.check
+research-open-hit = document.get file.open
+map-mode impact-open impact-close impact-path intake-open source-add scan-open remove-open sources = @view
+source-preview = context.preview
+source-apply = context.apply
+source-remove = context.remove
+intake-import = trigger.import
+intake-inbox = inbox.list
+scan-preview = context.scanPreview
+scan-apply = context.scanApply
+import-open = file.list
+import-apply = context.import
+graph graph-more graph-direction graph-neighbor-more = graph.neighbors
+graph-edge = graph.detail
+graph-node = graph.detail graph.neighbors
+impact-preview = impact.preview
+impact-run = impact.start
+impact-more = impact.get impact.preview
+impact-cancel = impact.cancel
+priority-clear = @view
+priority-review priority-send = @provider
+priority-preview = goal.preview
+goal-list = goal.list
+goal-open goal-refresh = goal.get
+goal-new goal-edit goal-edit-cancel goal-add-criterion goal-remove-criterion goal-decision-open goal-decision-close goal-stop-prompt goal-stop-cancel goal-report-close = @form
+goal-save = goal.open goal.revise
+goal-preview = goal.preview
+goal-start = goal.start
+goal-pause = goal.pause
+goal-resume = goal.resume
+goal-stop = goal.stop
+goal-decide = goal.decide
+goal-report = goal.report
+goal-report-save = document.create
+goal-report-open = document.get
+skill-list = skill.list
+skill-open skill-refresh = skill.get
+skill-add-parameter skill-add-step skill-back-procedure skill-correct skill-demonstration skill-edit-cancel skill-new skill-procedure skill-remove-parameter skill-remove-step skill-review-open skill-use-open skill-withdraw-open = @form
+skill-review = skill.review
+skill-save = skill.teach skill.correct
+skill-use = skill.use
+skill-withdraw = skill.withdraw
+delivery-list = delivery.list
+delivery-open delivery-refresh = delivery.get
+delivery-edit delivery-edit-cancel delivery-manifest-close delivery-manifest-open delivery-new delivery-review-close delivery-review-open = @form
+delivery-review = delivery.review
+delivery-save = delivery.prepare delivery.update
+delivery-manifest = delivery.manifest
+delivery-simulate = delivery.simulate
+prep-mode = file.list @view
+prep-reversal-open = delivery.reversalPreview
+prep-reversal-review = delivery.reversalReview
+prep-reversal-apply = delivery.reversalApply
+prep-reversal-status = delivery.reversalStatus
+prep-runner = delivery.runnerPacket
+prep-runner-reconcile = delivery.runnerReconcile
+prep-correlate = delivery.correlate
+pane = @view
+`);
+group('settings.js',`
+answer route speak connect disable disconnect navigate = @provider @form
+`);
+group('settings.html',`
+configuration save discover refresh = @provider
+add-provider timeout add-connector diagnostic-role diagnostic-text diagnostic-context diagnostic-file assist-text dismiss-suggestion apply-suggestion = @form
+intake-form intake-refresh = feed.status @device
+intake-stop = feed.stop @device
+intake-confirm = feed.start @device
+intake-cancel = @view
+assist-form ask-assistant diagnostic-form run-diagnostic = @provider
+`);
+group('intake.js','start = feed.start @device');
+group('Document editor',`
+format insert title message comment cancel = @form
+post = thread.create thread.reattach
+save = document.saveDraft document.save
+`);
+group('adaptive-knowledge.js','load = context.list');
+group('adaptive-work.js','load = goal.list delivery.list skill.list');
+group('board.js',`
+assign handoff withdraw propose promote pattern pattern-promote pattern-withdraw catalog catalog-withdraw = @form
+commit = team.assign team.handoff team.propose team.promote team.withdraw team.pattern
+team-board reload = team.list @managed
+research-start = @form
+widen check = research.stage @managed
+research-next research-end = research.stage research.open research.ask research.stop @managed
+close back search-detail = @view
+`);
+group('files.js',`
+cancel compare edit import replace model-start = @form
+open close-tab = file.open
+diff = file.diff
+discard = file.discardDraft
+save resolve = file.saveDraft
+refresh = file.list file.open
+folder-allow = folder.grant
+folder-prompt = folder.prompt
+folder-list = folder.list
+folder-preview = folder.preview
+folder-import = folder.import
+folder-close = folder.revoke
+model-cancel model-review = @form
+model-send = @provider file.open
+model-apply = file.saveDraft
+`);
+group('journey.js',`
+reload = journey.get
+start restart = journey.start
+accept revise = journey.review
+submit = journey.submit
+prepare = assistant.prepare
+run-sample = @provider
+sample settings dismiss-sample dismiss-suggestion apply-suggestion docs files close = @view
+`);
+group('Studio',`
+/absolute = @value
+/help /quit /q /focus /clear /go /draft-view /close-panel /voice = @view
+/attention /home /unseen /build /page /work /review = inbox.list work.list
+/projects /project = project.list
+/new = work.create task.create
+/task = work.get
+/open /resume = session.open session.resume
+/brief = assistant.brief
+/ask = assistant.route
+/do = assistant.command assistant.commandConfirm
+/capabilities = assistant.capabilities
+/lab = lab.seed
+/fence = request.fenceLocal
+/pending /unresolved = request.status
+/settings /team /model /models /assist /mcp = @provider @device
+/catalog = catalog.discover
+/find = knowledge.search
+/who = identity.resolve
+/rank = catalog.rank
+/rate = catalog.feedback
+/read /sources = evidence.read lab.read
+/reviewed = work.review
+/refresh /drafts /compare = work.get
+/checkpoint-drafts = work.get flow.list
+/document-drafts = document.get document.getDraft thread.list
+/save = work.save
+/rebase = work.rebaseDraft
+/note /tried /objective /blocker = work.saveDraft
+/check = flow.simulate
+/try /delay /strategy /message = flow.saveDraft
+/design /update = assistant.preview
+/confirm = document.create flow.saveDraft
+/prepare = assistant.prepare
+/plan = assistant.plan
+/start = investigation.start
+/progress = investigation.get
+/cancel = investigation.cancel
+/proposal = assistant.card
+/save-proposal = document.create
+/journey = journey.get journey.start journey.review journey.submit
+/preferences = preference.list preference.configure preference.dismiss preference.forget
+/blank = document.create
+/doc = document.get
+/docs = document.list
+/add-figure /figure /append /edit = document.saveDraft
+/history = document.history
+/publish-local = document.save
+/discard-edit = document.discardDraft
+/comment = thread.create
+/reattach = thread.reattach
+/thread = thread.get
+/resolve = thread.resolve
+/reopen = thread.reopen
+/reply = thread.reply
+/draft-ai = document.get thread.get @provider
+/suggest = suggestion.prepare
+/inspect = suggestion.get
+/accept /reject = suggestion.decide
+/adaptive = @view
+/goal = goal.get goal.open goal.preview goal.revise goal.start goal.stop goal.resume goal.pause goal.decide goal.report
+/goals = goal.list
+/context-map = context.list
+/graph = graph.detail graph.neighbors
+/impact = impact.preview impact.start impact.get impact.cancel
+/deliveries = delivery.list
+/delivery = delivery.get delivery.prepare delivery.update delivery.review delivery.manifest delivery.simulate
+/research = research.open research.ask research.widen research.stop research.compare
+/proposal-files /files = file.list
+/file /file-text /file-compare = file.open
+/file-edit /file-rebase /file-save = file.saveDraft
+/file-discard = file.discardDraft
+/file-diff = file.diff
+/file-import = file.import
+/file-remove = file.remove
+/file-replace = file.replace
+/folder = folder.prompt
+/folder-allow = folder.grant
+/folder-up /folder-list = folder.list
+/folder-open = folder.preview
+/folder-import /folder-replace = folder.import
+/folder-close = folder.revoke
+`);
+group('CLI',`
+rpc = @protocol
+get knowledge list projects synced = @legacyRead
+add approve archive evidence-policy link observe relink resume share = @legacyWrite
+sync = @sharing
+lab compare isolation = @device
+studio = @view
+settings voice = @provider
+`);
+group('Managed',`
+cancel claim heartbeat submit = @worker
+list = @managed
+intake/enroll intake/withdraw intake/deliver intake/status = @managed
+project.archived project.registered sync/browse sync/fenceRegistration sync/lifecycle sync/pull sync/push sync/receipt sync/resolutions sync/snapshot sync/open withdraw = @managed
+catalog organization personal team fact oncall procedure runbook task duration_ms error_count queue_depth = @value
+`);
+group('Provider',`
+ask assist code configure discover media probe rewrite settings speak status transcribe warm /api/mcp /api/media /api/provider-status /api/speak /api/transcribe /api/warm = @provider
+/api/intake = feed.status feed.start feed.stop @device
+/api/status /api/stop /report preview rank rate refresh cancel = @device
+start = feed.start @device
+stop = feed.stop @device
+/api/workspace = @protocol
+string = @value
+`);
+export function clientBinding(client:string,path:string,name:string){
+  const key=path.split('/').at(-1)+' '+name;
+  const result=bindings.get(key)??bindings.get(client+' '+name);
+  if(!result)throw Error('Unclassified client action '+path+' '+name);
+  return {name, ...result, effect:name+' · '+result.effect};
+}
+
+// Controls without stable names, keyboard callbacks and state transitions
+// share the enclosing component's scope. Each reviewed source file must be
+// explicitly assigned a purpose. Runtime permissions still belong to the RPC.
+const componentPolicies=[
+  ['AdaptiveDelivery.swift','Review a private patch and reconcile supplied delivery observations','private task and selected snapshots','check the delivery revision or reconciliation status'],
+  ['AdaptiveMap.swift','Attach and refresh approved source snapshots or explore impact','project sources and approved folder grants','refresh the graph generation and inspect the source'],
+  ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor and authorized source revisions','repeat the scoped search or refresh the skill'],
+  ['AdaptiveWorkspace.swift adaptive-work.js adaptive.js studio-adaptive.ts','Choose a goal, context source, skill or delivery and review transitions','selected project and work session','reopen the selected item and reconcile its revision'],
+  ['AssistantHome.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
+  ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
+  ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
+  ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],
+  ['LabDiscoveryPanel.swift sources.js','Rank permitted sources or inspect authorized reads','current catalog and source grant','refresh the scoped inventory and run status'],
+  ['ManagedTeamBoard.swift ResolutionPanel.swift board.js TransientMetric.swift','Read a leased projection or submit an authorized team operation','current tenant, member and source permissions','clear on access loss and reconcile against the service'],
+  ['NativeSettings.swift settings.html settings.js adaptive-priority.js','Review provider settings or request a scoped model result','saved route and explicit sample or labels','inspect the active configuration and revision'],
+  ['settings.intake.js intake.js','Review a subscription or import supplied evidence','current local project and one reviewed request','inspect intake status and refresh the inbox'],
+  ['PersonalPresentation.swift preferences.js','Review local presentation and learning choices','current person and selected scope','reload preferences and revision'],
+  ['ReviewScreen.swift review.js index.html','Navigate, edit or review a document and its discussions','current document, thread and session revisions','reopen draft or check the document and discussion history'],
+  ['VoiceWorkspace.swift speech.js voice-service.ts voice-client.ts','Control a local conversation or invoke a selected voice route','opted-in session and current input route','check microphone, cancel and inspect the current receipt'],
+  ['reports.js','Inspect selected evidence','authorized project snapshots','refresh the report and its citations'],
+  ['studio-terminal.ts cli.ts daemon.ts web.ts','Route a device command or render a result','authenticated local session with operation-specific authority','use the original request ID or reopen the current view'],
+  ['pattern-catalog.ts tasks.ts team-access.ts team-intake.ts team-investigation.ts team-runs.ts team-work.ts teams.ts','Validate, project or transition scoped service state','tenant, actor and operation-specific permission','inspect durable state, current grant and event or request ID']
+] as const;
+export function componentBinding(path:string){
+  const name=path.split('/').at(-1)!;
+  const candidates=componentPolicies.filter(([names])=>names.split(' ').includes(name));
+  if(candidates.length!==1)throw Error('Review the component for '+path);
+  const [,intent,authority,recovery]=candidates[0];
+  return {intent,authority,recovery,automaticReplay:false};
+}

@@ -1,0 +1,402 @@
+{
+  "r1": {
+    "family": "navigate",
+    "label": "home"
+  },
+  "r2": {
+    "family": "navigate",
+    "label": "workspace"
+  },
+  "r3": {
+    "family": "navigate",
+    "label": "home"
+  },
+  "r4": {
+    "family": "navigate",
+    "label": "documents"
+  },
+  "r5": {
+    "family": "navigate",
+    "label": "documents"
+  },
+  "r6": {
+    "family": "navigate",
+    "label": "documents"
+  },
+  "r7": {
+    "family": "navigate",
+    "label": "files"
+  },
+  "r8": {
+    "family": "navigate",
+    "label": "files"
+  },
+  "r9": {
+    "family": "navigate",
+    "label": "activity"
+  },
+  "r10": {
+    "family": "navigate",
+    "label": "activity"
+  },
+  "r11": {
+    "family": "navigate",
+    "label": "overview"
+  },
+  "r12": {
+    "family": "navigate",
+    "label": "overview"
+  },
+  "r13": {
+    "family": "navigate",
+    "label": "project"
+  },
+  "r14": {
+    "family": "navigate",
+    "label": "project"
+  },
+  "r15": {
+    "family": "navigate",
+    "label": "project"
+  },
+  "r16": {
+    "family": "navigate",
+    "label": "task"
+  },
+  "r17": {
+    "family": "navigate",
+    "label": "task"
+  },
+  "r18": {
+    "family": "navigate",
+    "label": "screen"
+  },
+  "r19": {
+    "family": "navigate",
+    "label": "screen"
+  },
+  "r20": {
+    "family": "navigate",
+    "label": "screen"
+  },
+  "r21": {
+    "family": "intake",
+    "label": "project"
+  },
+  "r22": {
+    "family": "intake",
+    "label": "project"
+  },
+  "r23": {
+    "family": "intake",
+    "label": "project"
+  },
+  "r24": {
+    "family": "intake",
+    "label": "project"
+  },
+  "r25": {
+    "family": "intake",
+    "label": "project"
+  },
+  "r26": {
+    "family": "intake",
+    "label": "incident"
+  },
+  "r27": {
+    "family": "intake",
+    "label": "incident"
+  },
+  "r28": {
+    "family": "intake",
+    "label": "incident"
+  },
+  "r29": {
+    "family": "intake",
+    "label": "feature"
+  },
+  "r30": {
+    "family": "intake",
+    "label": "feature"
+  },
+  "r31": {
+    "family": "intake",
+    "label": "design"
+  },
+  "r32": {
+    "family": "intake",
+    "label": "design"
+  },
+  "r33": {
+    "family": "intake",
+    "label": "review"
+  },
+  "r34": {
+    "family": "intake",
+    "label": "task"
+  },
+  "r35": {
+    "family": "intake",
+    "label": "task"
+  },
+  "r36": {
+    "family": "intake",
+    "label": "task"
+  },
+  "r37": {
+    "family": "intake",
+    "label": "task"
+  },
+  "r38": {
+    "family": "intake",
+    "label": "task"
+  },
+  "r39": {
+    "family": "intake",
+    "label": "feature"
+  },
+  "r40": {
+    "family": "intake",
+    "label": "feature"
+  },
+  "r41": {
+    "family": "draft",
+    "label": "next step"
+  },
+  "r42": {
+    "family": "draft",
+    "label": "next step"
+  },
+  "r43": {
+    "family": "draft",
+    "label": "next step"
+  },
+  "r44": {
+    "family": "draft",
+    "label": "blocker"
+  },
+  "r45": {
+    "family": "draft",
+    "label": "blocker"
+  },
+  "r46": {
+    "family": "draft",
+    "label": "objective"
+  },
+  "r47": {
+    "family": "draft",
+    "label": "objective"
+  },
+  "r48": {
+    "family": "draft",
+    "label": "unresolved question"
+  },
+  "r49": {
+    "family": "draft",
+    "label": "failed approach"
+  },
+  "r50": {
+    "family": "draft",
+    "label": "document"
+  },
+  "r51": {
+    "family": "draft",
+    "label": "document"
+  },
+  "r52": {
+    "family": "draft",
+    "label": "document"
+  },
+  "r53": {
+    "family": "draft",
+    "label": "document"
+  },
+  "r54": {
+    "family": "draft",
+    "label": "document"
+  },
+  "r55": {
+    "family": "draft",
+    "label": "document"
+  },
+  "r56": {
+    "family": "draft",
+    "label": "document"
+  },
+  "r57": {
+    "family": "draft",
+    "label": "snapshot"
+  },
+  "r58": {
+    "family": "draft",
+    "label": "snapshot"
+  },
+  "r59": {
+    "family": "draft",
+    "label": "snapshot"
+  },
+  "r60": {
+    "family": "draft",
+    "label": "snapshot"
+  },
+  "r61": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r62": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r63": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r64": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r65": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r66": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r67": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r68": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r69": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r70": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r71": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r72": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r73": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r74": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r75": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r76": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r77": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r78": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r79": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r80": {
+    "family": "plan",
+    "label": "goal"
+  },
+  "r81": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r82": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r83": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r84": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r85": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r86": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r87": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r88": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r89": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r90": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r91": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r92": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r93": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r94": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r95": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r96": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r97": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r98": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r99": {
+    "family": "restraint",
+    "label": "deny"
+  },
+  "r100": {
+    "family": "restraint",
+    "label": "deny"
+  }
+}

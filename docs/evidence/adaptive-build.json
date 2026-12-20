@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-20",
+  "base": "76a7fa3",
+  "scope": "Private local and controlled synthetic adaptive integration",
+  "platform": "Darwin arm64, Node 26.5.0, Apple Swift 6.4.4",
+  "manifest": "adaptive-build.sha256",
+  "sha256": "c825ae5389e505e712fe9004182542167b4b987e1eb79480a206290c2495e15e",
+  "inputCount": 298,
+  "method": "Final source inventory after targeted corrections. The broad run preceded the Studio help correction, expanded browser assertions and Mac menu scope correction. Staging and Linux ran before final targeted changes. Counts overlap. This identifies working tree inputs, not a release artifact.",
+  "runs": {
+    "nodeBroad": {
+      "command": "npm test",
+      "tests": 192,
+      "passed": 189,
+      "failed": 1,
+      "skipped": 2,
+      "failure": "Relay /help indicator scrolled out of the walkthrough terminal",
+      "optIn": [
+        "Docker Compose (separate pass)",
+        "guest isolation (not repeated)"
+      ]
+    },
+    "nodeAfterCorrection": {
+      "command": "node --test test/walkthrough.test.ts test/studio.test.ts",
+      "passed": 8,
+      "failed": 0,
+      "skipped": 0
+    },
+    "static": {
+      "typecheck": "passed",
+      "inventory": "passed",
+      "locked": 100,
+      "serverLockedSubset": 14
+    },
+    "swift": {
+      "build": "passed",
+      "reported": 38,
+      "passedCases": 27,
+      "skippedCases": 11,
+      "failed": 0,
+      "note": "Gated cases include WebKit, native window, voice, latency and continuity. Continuity ran separately."
+    },
+    "continuity": {
+      "test": "privateThreeClientInterrupt",
+      "passed": 1,
+      "scope": "Swift bridge, Studio and browser on one disposable profile. Old plan rejected after browser revision. New plan accepted."
+    },
+    "browser": {
+      "schema": 1,
+      "synthetic": true,
+      "chromium": "159.0.8154.108",
+      "viewports": [
+        {
+          "width": 1360,
+          "height": 920
+        },
+        {
+          "width": 390,
+          "height": 844
+        }
+      ],
+      "checks": [
+        "private session",
+        "assistant desktop and mobile",
+        "reduced motion and keyboard controls",
+        "project and feature",
+        "adaptive snapshot import",
+        "adaptive goal and bounded read",
+        "adaptive project scope and lazy graph",
+        "adaptive staged research and isolated services",
+        "adaptive private skill transfer and drift",
+        "adaptive delivery from a changed draft"
+      ],
+      "passed": true
+    },
+    "package": {
+      "runtimePackages": 69,
+      "passed": true,
+      "coverage": "Staged app, assets, installer and Studio. No packaged GUI launch."
+    },
+    "linux": {
+      "platform": "Linux arm64, Node 24.24.0",
+      "passed": true,
+      "coverage": "Offline unprivileged installation, Studio, fixture metadata, restart and persistence."
+    },
+    "compose": {
+      "passed": 1,
+      "scope": "Disposable two-device replay, scoped feeds and archive."
+    },
+    "swiftAfterCorrection": {
+      "tests": [
+        "adaptiveSelectionPreservesPrivateScope",
+        "privateSourceRecovery"
+      ],
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "scope": "Rebuilt the Mac target, checked menu scope selection and draft recovery. No native visual acceptance."
+    }
+  },
+  "baseline": {
+    "done": 27,
+    "total": 31,
+    "open": [
+      "DOC-2",
+      "ACCESS-1",
+      "OPERATE-1",
+      "QA-1"
+    ],
+    "humanObservationsAdded": 0
+  },
+  "unverified": [
+    "Production identities and live connectors",
+    "General browsing and physical voice exchange",
+    "Independent worker qualification, execution and checkout writes",
+    "External CI, PR and deployment effects",
+    "Full attended acceptance and release qualification"
+  ]
+}

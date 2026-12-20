@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-20",
+  "scope": "local and synthetic follow-up",
+  "base": "76a7fa3",
+  "manifest": "engineering-loop.sha256",
+  "sha256": "140deddcb3925f3c3cb9f23368c94dbf535b3d60c95a0c1b11cd7f6cd4543ade",
+  "platform": "Darwin arm64, Node 26.5.0, Apple Swift 6.4.4",
+  "method": "One broad Node run, focused repairs and integration checks. Final source manifest includes fixes made after initial runs. No second full run. Overlapping counts are not additive.",
+  "runs": {
+    "folder": {
+      "exit": 0,
+      "elapsedSeconds": 2
+    },
+    "inventory": {
+      "exit": 0,
+      "elapsedSeconds": 1
+    },
+    "types": {
+      "exit": 2,
+      "elapsedSeconds": 3
+    },
+    "swiftTest": {
+      "exit": 1,
+      "elapsedSeconds": 7
+    },
+    "swiftCheck": {
+      "exit": 1,
+      "elapsedSeconds": 5
+    },
+    "swiftCandidate": {
+      "exit": 1,
+      "elapsedSeconds": 41
+    },
+    "swiftIntegrated": {
+      "exit": 0,
+      "elapsedSeconds": 18
+    },
+    "types2": {
+      "exit": 0,
+      "elapsedSeconds": 11
+    },
+    "guide": {
+      "exit": 0,
+      "elapsedSeconds": 30
+    },
+    "nodeSuite": {
+      "exit": 1,
+      "elapsedSeconds": 37,
+      "tests": 179,
+      "pass": 175,
+      "fail": 2,
+      "skipped": 2
+    },
+    "browser": {
+      "exit": 0,
+      "elapsedSeconds": 37
+    },
+    "repair": {
+      "exit": 0,
+      "elapsedSeconds": 1,
+      "tests": 10,
+      "pass": 10,
+      "fail": 0,
+      "skipped": 0
+    },
+    "service": {
+      "exit": 0,
+      "elapsedSeconds": 12
+    },
+    "docker": {
+      "exit": 0,
+      "elapsedSeconds": 12,
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0
+    },
+    "package": {
+      "exit": 0,
+      "elapsedSeconds": 22
+    },
+    "uiModels": {
+      "exit": 0,
+      "elapsedSeconds": 4
+    },
+    "nativeSettings": {
+      "exit": 0,
+      "elapsedSeconds": 23
+    },
+    "uiRouting": {
+      "exit": 0,
+      "elapsedSeconds": 4
+    },
+    "typesFinal": {
+      "exit": 0,
+      "elapsedSeconds": 4
+    },
+    "focus": {
+      "exit": 0,
+      "elapsedSeconds": 5,
+      "tests": 19,
+      "pass": 19,
+      "fail": 0,
+      "skipped": 0
+    },
+    "macPrivate": {
+      "exit": 0,
+      "elapsedSeconds": 31
+    },
+    "continuity": {
+      "exit": 0,
+      "elapsedSeconds": 14
+    },
+    "typesUI": {
+      "exit": 0,
+      "elapsedSeconds": 3
+    },
+    "centralUI": {
+      "exit": 0,
+      "elapsedSeconds": 12,
+      "tests": 7,
+      "pass": 7,
+      "fail": 0,
+      "skipped": 0
+    },
+    "macSpeech": {
+      "exit": 0,
+      "elapsedSeconds": 25
+    },
+    "inboundUI": {
+      "exit": 1,
+      "elapsedSeconds": 3
+    },
+    "incomingScreen": {
+      "exit": 0,
+      "elapsedSeconds": 4
+    },
+    "finalTypes": {
+      "exit": 0,
+      "elapsedSeconds": 3
+    },
+    "linux": {
+      "exit": 0,
+      "elapsedSeconds": 9
+    },
+    "restoration": {
+      "exit": 0,
+      "elapsedSeconds": 38,
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "browser": {
+    "schema": 1,
+    "synthetic": true,
+    "chromium": "159.0.8154.108",
+    "viewports": [
+      {
+        "width": 1360,
+        "height": 920
+      },
+      {
+        "width": 390,
+        "height": 844
+      }
+    ],
+    "checks": [
+      "private session",
+      "assistant desktop and mobile",
+      "reduced motion and keyboard controls",
+      "project and feature",
+      "checkpoint",
+      "document revision",
+      "keyboard selection and cancellation",
+      "anchored comment",
+      "discussion lifecycle",
+      "saved work after reload",
+      "proposal, before and after review, explicit decision",
+      "search saved private work",
+      "private snapshots, reviewed reads and exact file recovery",
+      "assistant task search",
+      "unsent question on task switch",
+      "opt-in lab and incident",
+      "retry simulation, review and resuming incident",
+      "dark workspace and MCP metadata discovery",
+      "confirmed parallel read plan",
+      "hands-free voice with file input",
+      "dictation controls and cancellation on blur",
+      "public reports without private work"
+    ],
+    "passed": true
+  },
+  "serviceBursts": [
+    {
+      "parallel": 1,
+      "n": 60,
+      "p50Ms": 5.19,
+      "p95Ms": 7.36,
+      "p99Ms": 7.86,
+      "requestsPerSecond": [
+        168,
+        193,
+        195
+      ]
+    },
+    {
+      "parallel": 5,
+      "n": 60,
+      "p50Ms": 11.29,
+      "p95Ms": 17.33,
+      "p99Ms": 19.34,
+      "requestsPerSecond": [
+        323,
+        352,
+        412
+      ]
+    },
+    {
+      "parallel": 20,
+      "n": 180,
+      "p50Ms": 23.2,
+      "p95Ms": 32.53,
+      "p99Ms": 37.92,
+      "requestsPerSecond": [
+        608,
+        700,
+        749
+      ]
+    },
+    {
+      "parallel": 40,
+      "n": 360,
+      "p50Ms": 40.8,
+      "p95Ms": 55.08,
+      "p99Ms": 59.14,
+      "requestsPerSecond": [
+        706,
+        803,
+        838
+      ]
+    }
+  ],
+  "corrections": {
+    "types": "Narrowed SQLite and evidence unions. Final type check passed.",
+    "swiftTest, swiftCheck, swiftCandidate": "Corrected actor isolation, snapshot comparison and overly complex workspace expression. Native checks passed.",
+    "nodeSuite": "Inbox evidence proof and undefined test roster field corrected. See repair and focus. Docker skip ran separately. No guest execution.",
+    "inboundUI": "Test driver initially dismissed its own unsaved settings prompt. The explicit disposal path now passes in incomingScreen."
+  },
+  "humanAcceptance": "Unchanged. 27 of 31. V05 and V10 partial. Six observations open.",
+  "notExercised": [
+    "worker execution",
+    "production providers and live service adapters",
+    "real website control",
+    "generalization of learned templates",
+    "native team approval UI with real accounts",
+    "physical voice interaction",
+    "attended acceptance"
+  ]
+}

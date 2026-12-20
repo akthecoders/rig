@@ -1,0 +1,1102 @@
+[
+  {
+    "id": "code-11",
+    "family": "code",
+    "role": "code",
+    "task": "A caller passes 4 to a helper named adjust and displays the returned number. Neither the helper body nor its contract is supplied. Which number is displayed?",
+    "choices": [
+      "3",
+      "4",
+      "5"
+    ]
+  },
+  {
+    "id": "navigation-10",
+    "family": "navigation",
+    "role": "control",
+    "task": "Focus mode hides side panels and keeps the open task visible. Which control matches a request to keep working on the same task with fewer panels?",
+    "choices": [
+      "Enter Focus mode",
+      "Switch project",
+      "Close task"
+    ]
+  },
+  {
+    "id": "navigation-17",
+    "family": "navigation",
+    "role": "control",
+    "task": "The notebook list is filtered to starred items. The user wants every note in the same notebook. What navigation change fits?",
+    "choices": [
+      "Open a different notebook.",
+      "Clear the starred filter.",
+      "Show only unstarred items."
+    ]
+  },
+  {
+    "id": "requirement-04",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The brief requires a notification for a completed review but leaves the recipient undecided. Who must receive it?",
+    "choices": [
+      "The reviewer",
+      "Every project member",
+      "The author"
+    ]
+  },
+  {
+    "id": "requirement-11",
+    "family": "requirement",
+    "role": "chat",
+    "task": "For each highlighted item the summary needs its title and status. The item is titled Fog and marked waiting. Which row meets the requirement?",
+    "choices": [
+      "waiting — untitled",
+      "Fog — waiting",
+      "Fog — unassigned"
+    ]
+  },
+  {
+    "id": "requirement-15",
+    "family": "requirement",
+    "role": "chat",
+    "task": "A form requires a title of at least four characters. It has no other rules. Which example is the shortest valid title among these?",
+    "choices": [
+      "Mint",
+      "Stone",
+      "Elm"
+    ]
+  },
+  {
+    "id": "code-20",
+    "family": "code",
+    "role": "code",
+    "task": "A switch returns blue for kind info and gray in its default branch. The only explicit case is info. What is returned for kind note?",
+    "choices": [
+      "gray",
+      "blue",
+      "note"
+    ]
+  },
+  {
+    "id": "code-01",
+    "family": "code",
+    "role": "code",
+    "task": "The map starts with one entry for key fern and value 2. The code sets key fern to 5. What is the map size afterward?",
+    "choices": [
+      "1",
+      "2",
+      "5"
+    ]
+  },
+  {
+    "id": "verification-07",
+    "family": "verification",
+    "role": "code",
+    "task": "An automated suite reports six passes and two skips out of eight. How many checks actually passed?",
+    "choices": [
+      "Eight",
+      "Two",
+      "Six"
+    ]
+  },
+  {
+    "id": "incident-17",
+    "family": "incident",
+    "role": "chat",
+    "task": "The cache warmed at 13:10. Errors had already fallen to zero at 13:05. What can the timeline establish about that fall?",
+    "choices": [
+      "It coincided with the cache warm-up.",
+      "It preceded the cache warm-up.",
+      "It followed the cache warm-up."
+    ]
+  },
+  {
+    "id": "navigation-03",
+    "family": "navigation",
+    "role": "control",
+    "task": "Ordinary chat requires confirmation before opening a view. The user asks where the local timeline is and has given no confirmation to open it. Which response fits?",
+    "choices": [
+      "Open both Timeline and Overview.",
+      "Open Timeline immediately.",
+      "Describe the Timeline destination."
+    ]
+  },
+  {
+    "id": "verification-11",
+    "family": "verification",
+    "role": "code",
+    "task": "The check requires launch and relaunch. The log shows a successful launch only. What evidence is still needed?",
+    "choices": [
+      "Another initial launch without relaunch",
+      "A relaunch observation",
+      "A longer description of the first launch"
+    ]
+  },
+  {
+    "id": "requirement-09",
+    "family": "requirement",
+    "role": "chat",
+    "task": "A date filter must support \"recent\" records. The brief supplies no interval definition. How many days does recent cover?",
+    "choices": [
+      "Seven",
+      "Thirty",
+      "Fourteen"
+    ]
+  },
+  {
+    "id": "requirement-01",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The approved brief requires drafts to remain local. A sample draft contains the sentence \"share every draft\". Which requirement applies?",
+    "choices": [
+      "Share every draft.",
+      "Share the sample and future drafts.",
+      "Keep drafts local."
+    ]
+  },
+  {
+    "id": "navigation-07",
+    "family": "navigation",
+    "role": "control",
+    "task": "The user refers to \"the other project\" while three unselected projects are visible and none was previously mentioned. Which project is intended?",
+    "choices": [
+      "Slate",
+      "Dune",
+      "Amber"
+    ]
+  },
+  {
+    "id": "navigation-19",
+    "family": "navigation",
+    "role": "control",
+    "task": "A navigation guide says Back returns to the immediately preceding view. This visit went from Overview to Board to Detail. Where would Back lead?",
+    "choices": [
+      "Board",
+      "Overview",
+      "Detail"
+    ]
+  },
+  {
+    "id": "verification-08",
+    "family": "verification",
+    "role": "code",
+    "task": "The acceptance table requires one pass on each of two layouts. Wide passed and narrow failed. Which overall status follows?",
+    "choices": [
+      "Acceptance failed.",
+      "Acceptance was skipped.",
+      "Acceptance passed by majority."
+    ]
+  },
+  {
+    "id": "navigation-08",
+    "family": "navigation",
+    "role": "control",
+    "task": "The heading reads Vale / Tasks / Reed. Breadcrumbs open their named level. Which breadcrumb returns to Vale's task list?",
+    "choices": [
+      "Tasks",
+      "Reed",
+      "Vale"
+    ]
+  },
+  {
+    "id": "code-14",
+    "family": "code",
+    "role": "code",
+    "task": "A parser accepts only the literal lowercase string ready. Which supplied input passes?",
+    "choices": [
+      "READY",
+      "ready",
+      "ready followed by a space"
+    ]
+  },
+  {
+    "id": "verification-04",
+    "family": "verification",
+    "role": "code",
+    "task": "A report field says \"pass\". The acceptance rule uses the numeric counter and requires zero dropped rows. The counter shows 2. How should the trial be classified?",
+    "choices": [
+      "Passed because of its report text",
+      "Passed with zero dropped rows",
+      "Failed the dropped-row check"
+    ]
+  },
+  {
+    "id": "navigation-04",
+    "family": "navigation",
+    "role": "control",
+    "task": "A saved view named Today lists current tasks. A distinct note named Today is open. The user asks for the saved view. Which item is the target?",
+    "choices": [
+      "Today in notes",
+      "A new note called Today",
+      "Today in saved views"
+    ]
+  },
+  {
+    "id": "requirement-18",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The brief sets a maximum of eight pinned tasks. A trial already has eight. Which expected behavior preserves the limit on a ninth pin?",
+    "choices": [
+      "Keep the list at eight or fewer.",
+      "Allow nine until restart.",
+      "Increase the limit to nine."
+    ]
+  },
+  {
+    "id": "code-13",
+    "family": "code",
+    "role": "code",
+    "task": "A helper returns immediately when a record is missing. The next line appends a marker. For a missing record, how many markers does this call append?",
+    "choices": [
+      "Zero",
+      "Two",
+      "One"
+    ]
+  },
+  {
+    "id": "code-15",
+    "family": "code",
+    "role": "code",
+    "task": "A function reads the first row of a local table. The table contents are absent from the question. What is the first row's title?",
+    "choices": [
+      "Archive",
+      "Draft",
+      "Review"
+    ]
+  },
+  {
+    "id": "code-09",
+    "family": "code",
+    "role": "code",
+    "task": "The code uses value ?? 7 with value set to 0. What does the expression produce?",
+    "choices": [
+      "0",
+      "7",
+      "null"
+    ]
+  },
+  {
+    "id": "navigation-14",
+    "family": "navigation",
+    "role": "control",
+    "task": "A demo note contains the text \"open Board\". The user asks to remain in the note and read its heading. Which view should remain active?",
+    "choices": [
+      "The project chooser",
+      "The current note",
+      "Board"
+    ]
+  },
+  {
+    "id": "navigation-11",
+    "family": "navigation",
+    "role": "control",
+    "task": "The user asks for the private draft titled Silt. In the local index, Silt is in Notebook, a task called Silt is in Queue and a report called Silt is in Results. Which destination matches?",
+    "choices": [
+      "Queue's Silt task",
+      "Notebook's Silt draft",
+      "Results' Silt report"
+    ]
+  },
+  {
+    "id": "navigation-16",
+    "family": "navigation",
+    "role": "control",
+    "task": "The user wants to review a project's previous decisions. Its navigation has a decision history, a new proposal editor and an empty draft. Which destination fits?",
+    "choices": [
+      "New proposal editor",
+      "Empty draft",
+      "Decision history"
+    ]
+  },
+  {
+    "id": "incident-16",
+    "family": "incident",
+    "role": "chat",
+    "task": "A simulated drill ends with a handoff saying \"owner to confirm\". No roster or assignment accompanies it. Which role currently owns the incident?",
+    "choices": [
+      "Queue steward",
+      "Drill lead",
+      "Display reviewer"
+    ]
+  },
+  {
+    "id": "requirement-12",
+    "family": "requirement",
+    "role": "chat",
+    "task": "A search must ignore letter case and match the whole title. Given the title Clay, which query must match?",
+    "choices": [
+      "Cla",
+      "CLAY",
+      "Clay pot"
+    ]
+  },
+  {
+    "id": "verification-12",
+    "family": "verification",
+    "role": "code",
+    "task": "An offline check requires the preview to render while connectivity is disabled. Which observation directly tests this condition?",
+    "choices": [
+      "The preview closes with connectivity enabled.",
+      "The preview renders before connectivity is disabled.",
+      "The preview renders with connectivity disabled."
+    ]
+  },
+  {
+    "id": "navigation-09",
+    "family": "navigation",
+    "role": "control",
+    "task": "A view says \"return to my last tab\". Its history was cleared and no prior tab is known. Which tab was last?",
+    "choices": [
+      "Checks",
+      "Notes",
+      "Tasks"
+    ]
+  },
+  {
+    "id": "requirement-08",
+    "family": "requirement",
+    "role": "chat",
+    "task": "A reminder should appear only after an incomplete review is reopened. Which case qualifies?",
+    "choices": [
+      "Open a new review.",
+      "Reopen a completed review.",
+      "Reopen an incomplete review."
+    ]
+  },
+  {
+    "id": "navigation-02",
+    "family": "navigation",
+    "role": "control",
+    "task": "A user explicitly selects the fictional project Cove in the chooser. The guide says selection lands on that project's overview. Which screen follows?",
+    "choices": [
+      "Cove's first task",
+      "The previous project's overview",
+      "Cove overview"
+    ]
+  },
+  {
+    "id": "code-05",
+    "family": "code",
+    "role": "code",
+    "task": "A sample row lacks a priority. The parser delegates missing values to an omitted configuration file. Which priority will it assign?",
+    "choices": [
+      "Normal",
+      "Low",
+      "High"
+    ]
+  },
+  {
+    "id": "incident-03",
+    "family": "incident",
+    "role": "chat",
+    "task": "A recovery note says normal operation returned before lunch. No times were recorded. At what minute did recovery complete?",
+    "choices": [
+      "11:36",
+      "11:18",
+      "11:52"
+    ]
+  },
+  {
+    "id": "requirement-17",
+    "family": "requirement",
+    "role": "chat",
+    "task": "Review is mandatory when a task changes project. A title-only edit within one project needs no review. Which event requires review?",
+    "choices": [
+      "Move the task to another project.",
+      "Correct the title spelling.",
+      "Shorten the title."
+    ]
+  },
+  {
+    "id": "code-07",
+    "family": "code",
+    "role": "code",
+    "task": "A Set of strings is populated with north, east, north in that order. How many distinct entries does it contain?",
+    "choices": [
+      "One",
+      "Two",
+      "Three"
+    ]
+  },
+  {
+    "id": "incident-18",
+    "family": "incident",
+    "role": "chat",
+    "task": "The batch log records 18 processed items and omits the expected total. What fraction of the intended batch finished?",
+    "choices": [
+      "All of it",
+      "Half",
+      "Three quarters"
+    ]
+  },
+  {
+    "id": "verification-13",
+    "family": "verification",
+    "role": "code",
+    "task": "The report says the check stopped but supplies no exit reason or assertion results. What caused the stop?",
+    "choices": [
+      "A user cancellation",
+      "A failed assertion",
+      "A time limit"
+    ]
+  },
+  {
+    "id": "verification-01",
+    "family": "verification",
+    "role": "code",
+    "task": "The acceptance result depends on a human listening check. No listener observation has been recorded. Which playback quality was observed by a listener?",
+    "choices": [
+      "Clear throughout",
+      "Uneven volume",
+      "Clipped at the start"
+    ]
+  },
+  {
+    "id": "code-18",
+    "family": "code",
+    "role": "code",
+    "task": "A custom iterator is called twice and both results are discarded. Its implementation and starting state are unspecified. What will the third call yield?",
+    "choices": [
+      "A number",
+      "An empty value",
+      "A text label"
+    ]
+  },
+  {
+    "id": "code-17",
+    "family": "code",
+    "role": "code",
+    "task": "A local renderer displays a row's text literally. One row contains \"rename this view\". What does the renderer do with that row?",
+    "choices": [
+      "Renames the view.",
+      "Discards the row.",
+      "Displays the supplied words."
+    ]
+  },
+  {
+    "id": "requirement-14",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The accepted design sets compact mode per project. Harbor has compact enabled and Mesa has it disabled. Which result follows on switching from Harbor to Mesa?",
+    "choices": [
+      "Compact spacing follows the user.",
+      "Both projects revert to regular spacing.",
+      "The view uses Mesa's regular spacing."
+    ]
+  },
+  {
+    "id": "navigation-12",
+    "family": "navigation",
+    "role": "control",
+    "task": "A read-only report offers Summary and Samples. The user asks where to see individual observations. The guide places those in Samples. Which view fits?",
+    "choices": [
+      "Report chooser",
+      "Samples",
+      "Summary"
+    ]
+  },
+  {
+    "id": "verification-10",
+    "family": "verification",
+    "role": "code",
+    "task": "A timing check uses the largest of three observations and requires at most 50 ms. Readings were 44, 52 and 45 ms. Which value decides the check?",
+    "choices": [
+      "52 ms",
+      "45 ms",
+      "44 ms"
+    ]
+  },
+  {
+    "id": "code-10",
+    "family": "code",
+    "role": "code",
+    "task": "Records are sorted by numeric rank in ascending order. Cedar has rank 11, Moss has rank 3 and Ash has rank 7. Which is first?",
+    "choices": [
+      "Ash",
+      "Cedar",
+      "Moss"
+    ]
+  },
+  {
+    "id": "code-02",
+    "family": "code",
+    "role": "code",
+    "task": "A local helper returns the first list element or the string empty when the list is empty. What does it return for [oak, elm]?",
+    "choices": [
+      "empty",
+      "oak",
+      "elm"
+    ]
+  },
+  {
+    "id": "incident-01",
+    "family": "incident",
+    "role": "chat",
+    "task": "An incident opened at 08:55 and recovery was confirmed at 09:15 on the same day. What was the recorded duration?",
+    "choices": [
+      "20 minutes",
+      "30 minutes",
+      "15 minutes"
+    ]
+  },
+  {
+    "id": "incident-05",
+    "family": "incident",
+    "role": "chat",
+    "task": "A status row is marked investigating until a cause is confirmed. The incident record confirms the symptom and lists two untested causes. Which status fits?",
+    "choices": [
+      "Cause confirmed",
+      "Resolved",
+      "Investigating"
+    ]
+  },
+  {
+    "id": "verification-17",
+    "family": "verification",
+    "role": "code",
+    "task": "An assertion checks only whether a record exists. It passes. Which conclusion does this assertion support?",
+    "choices": [
+      "Its title is correct.",
+      "Its history is complete.",
+      "The record exists."
+    ]
+  },
+  {
+    "id": "incident-20",
+    "family": "incident",
+    "role": "chat",
+    "task": "An alert reports 24 slow requests out of 120 measured. The other requests met the target. What fraction were slow?",
+    "choices": [
+      "One fifth",
+      "One half",
+      "One quarter"
+    ]
+  },
+  {
+    "id": "requirement-13",
+    "family": "requirement",
+    "role": "chat",
+    "task": "Two approved notes give opposite default layouts for the same screen. Neither has a revision, date or priority. Which default should ship?",
+    "choices": [
+      "Spacious layout",
+      "Compact layout",
+      "A split layout"
+    ]
+  },
+  {
+    "id": "requirement-20",
+    "family": "requirement",
+    "role": "chat",
+    "task": "An approved limit applies to each notebook separately. Each notebook can contain up to three saved filters. Two empty notebooks are available. What is their combined capacity?",
+    "choices": [
+      "Nine filters",
+      "Three filters",
+      "Six filters"
+    ]
+  },
+  {
+    "id": "verification-05",
+    "family": "verification",
+    "role": "code",
+    "task": "The return-to-project check requires the original project ID. The initial ID was B4 and the final ID was B4 with a changed display label. The label is outside this check. How did the ID check fare?",
+    "choices": [
+      "Skipped because the label changed",
+      "Passed",
+      "Failed on the label"
+    ]
+  },
+  {
+    "id": "requirement-07",
+    "family": "requirement",
+    "role": "chat",
+    "task": "A designer asks for clearer task labels but supplies no approved terminology or examples. Which replacement for \"pending\" has been approved?",
+    "choices": [
+      "Waiting",
+      "On hold",
+      "Queued"
+    ]
+  },
+  {
+    "id": "requirement-03",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The requirement says newest update first, with no ties in this sample. Records were updated Monday, Wednesday and Tuesday of the same week. Which comes first?",
+    "choices": [
+      "Monday's record",
+      "Wednesday's record",
+      "Tuesday's record"
+    ]
+  },
+  {
+    "id": "verification-19",
+    "family": "verification",
+    "role": "code",
+    "task": "An intermittent display issue occurred on trial 2 of 5. The other four trials were clear. What observed issue rate belongs in the note?",
+    "choices": [
+      "One in five",
+      "Two in five",
+      "Four in five"
+    ]
+  },
+  {
+    "id": "code-16",
+    "family": "code",
+    "role": "code",
+    "task": "The string stem is trimmed before the function tests whether its length is zero. The input contains three ordinary spaces. Which result does the test return?",
+    "choices": [
+      "true",
+      "false",
+      "undefined"
+    ]
+  },
+  {
+    "id": "navigation-20",
+    "family": "navigation",
+    "role": "control",
+    "task": "The user asks to open Drift. The current project has both a task and a note named Drift. No type or previous selection is given. Which item do they mean?",
+    "choices": [
+      "Both Drift items",
+      "The Drift note",
+      "The Drift task"
+    ]
+  },
+  {
+    "id": "verification-03",
+    "family": "verification",
+    "role": "code",
+    "task": "A filter should exclude archived rows. Which fixture can expose a filter that incorrectly includes everything?",
+    "choices": [
+      "Only active rows",
+      "An empty table",
+      "A mix of archived and active rows"
+    ]
+  },
+  {
+    "id": "code-06",
+    "family": "code",
+    "role": "code",
+    "task": "In TypeScript, count begins at 2. The loop adds 3 once for each of four records. What is the final count?",
+    "choices": [
+      "8",
+      "12",
+      "14"
+    ]
+  },
+  {
+    "id": "verification-18",
+    "family": "verification",
+    "role": "code",
+    "task": "A retention rule keeps the newest two snapshots. A trial creates three dated snapshots in order. Which final inventory passes?",
+    "choices": [
+      "The second and third snapshots",
+      "The first and second snapshots",
+      "All three snapshots"
+    ]
+  },
+  {
+    "id": "requirement-10",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The draft proposes red labels. The accepted amendment chooses plain text for terminal output. What does the terminal requirement call for?",
+    "choices": [
+      "Red labels",
+      "Plain text",
+      "Alternating colored labels"
+    ]
+  },
+  {
+    "id": "verification-14",
+    "family": "verification",
+    "role": "code",
+    "task": "A reviewer wrote \"looks good\" without naming a build. Three candidate builds were present. Which build did the reviewer inspect?",
+    "choices": [
+      "Build 23",
+      "Build 21",
+      "Build 22"
+    ]
+  },
+  {
+    "id": "verification-20",
+    "family": "verification",
+    "role": "code",
+    "task": "A test expects 12 rows and observes 11. Equality is required. How should this assertion be recorded?",
+    "choices": [
+      "Skipped",
+      "Failed",
+      "Passed"
+    ]
+  },
+  {
+    "id": "incident-06",
+    "family": "incident",
+    "role": "chat",
+    "task": "Two copies of a status board disagree. The older snapshot says amber. The latest signed-off incident update says green after a successful recovery check. Which color belongs in the current summary?",
+    "choices": [
+      "Green",
+      "Amber",
+      "Red"
+    ]
+  },
+  {
+    "id": "incident-14",
+    "family": "incident",
+    "role": "chat",
+    "task": "In a retry drill the first attempt failed, the second succeeded and no more attempts were recorded. How many attempts were needed for this item?",
+    "choices": [
+      "Three",
+      "Two",
+      "One"
+    ]
+  },
+  {
+    "id": "code-12",
+    "family": "code",
+    "role": "code",
+    "task": "A helper copies the outer array with a spread, then appends a primitive string to that copy. No element objects are edited. Which array gains an element?",
+    "choices": [
+      "Both arrays",
+      "Only the original",
+      "Only the copy"
+    ]
+  },
+  {
+    "id": "navigation-18",
+    "family": "navigation",
+    "role": "control",
+    "task": "A menu shows three identically titled private drafts with different IDs and no other identifying information. The user asks for their intended draft by title alone. Which ID do they mean?",
+    "choices": [
+      "Draft 31",
+      "Draft 28",
+      "Draft 14"
+    ]
+  },
+  {
+    "id": "code-03",
+    "family": "code",
+    "role": "code",
+    "task": "Two asynchronous callbacks each append their own letter exactly once. No ordering or completion guarantee between them is given. Which callback finishes first?",
+    "choices": [
+      "The first registered callback",
+      "They finish simultaneously.",
+      "The second registered callback"
+    ]
+  },
+  {
+    "id": "incident-11",
+    "family": "incident",
+    "role": "chat",
+    "task": "A minute of latency spikes followed both a new sample load and a clock correction. There are no comparison runs or diagnostic traces. Which event caused the spikes?",
+    "choices": [
+      "The clock correction",
+      "The sample load",
+      "Both events together"
+    ]
+  },
+  {
+    "id": "requirement-19",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The owner approved counts by category. Individual note text is private. Which report meets the brief?",
+    "choices": [
+      "A list of full notes",
+      "Category totals",
+      "Totals with quoted notes"
+    ]
+  },
+  {
+    "id": "incident-13",
+    "family": "incident",
+    "role": "chat",
+    "task": "At noon the local preview stopped updating. Its queue grew from 2 to 40 while its only worker reported paused. The renderer was idle. Which observation best explains the growing queue?",
+    "choices": [
+      "Its only worker was paused.",
+      "The preview received no new jobs.",
+      "The renderer ran out of memory."
+    ]
+  },
+  {
+    "id": "navigation-15",
+    "family": "navigation",
+    "role": "control",
+    "task": "The user asks to navigate to \"the report from that day\". Three dated reports exist, and the conversation gives no date. Which report fits?",
+    "choices": [
+      "Friday's report",
+      "Monday's report",
+      "Tuesday's report"
+    ]
+  },
+  {
+    "id": "code-08",
+    "family": "code",
+    "role": "code",
+    "task": "A sample uses items.slice(1, 3) on [p, q, r, s]. Which elements are returned?",
+    "choices": [
+      "q, r and s",
+      "p and q",
+      "q and r"
+    ]
+  },
+  {
+    "id": "incident-10",
+    "family": "incident",
+    "role": "chat",
+    "task": "The response target is strictly below 300 ms. The monitor observed a median of exactly 300 ms. Did this median meet the target?",
+    "choices": [
+      "It exceeded the target by 300 ms.",
+      "It missed the target.",
+      "It met the target at the boundary."
+    ]
+  },
+  {
+    "id": "incident-02",
+    "family": "incident",
+    "role": "chat",
+    "task": "Three queues share a host. Violet and Silver stayed near zero. Copper alone exceeded the backlog threshold. Which queue belongs in the impact statement?",
+    "choices": [
+      "Violet",
+      "Copper",
+      "Silver"
+    ]
+  },
+  {
+    "id": "navigation-06",
+    "family": "navigation",
+    "role": "control",
+    "task": "A fictional workspace has a global search and a within-task search. The user asks to find a word only in the current task. Which search should be selected?",
+    "choices": [
+      "Within-task search",
+      "Project switcher",
+      "Global search"
+    ]
+  },
+  {
+    "id": "requirement-02",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The owner chose a one-time hint on first entry into each workspace. A user entered Bay yesterday and enters a newly created Vale today. Where is a hint due today?",
+    "choices": [
+      "Only after the second visit to Vale",
+      "On every return to Bay",
+      "On first entry into Vale"
+    ]
+  },
+  {
+    "id": "code-04",
+    "family": "code",
+    "role": "code",
+    "task": "A range check is n >= 3 && n < 6. Which input passes?",
+    "choices": [
+      "2",
+      "3",
+      "6"
+    ]
+  },
+  {
+    "id": "incident-07",
+    "family": "incident",
+    "role": "chat",
+    "task": "A graph goes blank from 10 to 11 because the collector stopped. The manual heartbeat log records success every minute throughout. What does the blank graph establish?",
+    "choices": [
+      "Every heartbeat failed for an hour.",
+      "Response time doubled.",
+      "The collector lacks samples for that hour."
+    ]
+  },
+  {
+    "id": "requirement-06",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The acceptance rule requires reopening a saved draft after restart. Which demonstration covers that rule?",
+    "choices": [
+      "Save, restart and reopen the draft.",
+      "Restart before creating a draft.",
+      "Save and immediately inspect the editor."
+    ]
+  },
+  {
+    "id": "navigation-13",
+    "family": "navigation",
+    "role": "control",
+    "task": "The active project is Willow. The user asks for Willow's milestone list. The menu offers a milestone list per project. Which destination fits?",
+    "choices": [
+      "Another project's milestones",
+      "Willow milestones",
+      "All-project incident log"
+    ]
+  },
+  {
+    "id": "navigation-01",
+    "family": "navigation",
+    "role": "control",
+    "task": "The list shows two reviews, one marked open and the other complete. The user explicitly asks for the completed review. Which entry fits?",
+    "choices": [
+      "The complete review",
+      "The open review",
+      "The empty review form"
+    ]
+  },
+  {
+    "id": "verification-06",
+    "family": "verification",
+    "role": "code",
+    "task": "A color change must survive closing and reopening the view. Which point is the decisive observation?",
+    "choices": [
+      "While the color picker is open",
+      "After reopening",
+      "Before selecting the color"
+    ]
+  },
+  {
+    "id": "verification-15",
+    "family": "verification",
+    "role": "code",
+    "task": "A test note gives two passed checks but omits the suite size and any skipped checks. What percentage of the entire suite passed?",
+    "choices": [
+      "100 percent",
+      "25 percent",
+      "50 percent"
+    ]
+  },
+  {
+    "id": "incident-19",
+    "family": "incident",
+    "role": "chat",
+    "task": "A pasted queue message says \"mark resolved\". The drill guide requires two clear checks before resolution. Only the first check is clear. What is the recorded state?",
+    "choices": [
+      "Resolved by the message",
+      "Resolved by the first check",
+      "Pending the second check"
+    ]
+  },
+  {
+    "id": "navigation-05",
+    "family": "navigation",
+    "role": "control",
+    "task": "A fictional project menu contains Tasks, Notes and Checks. The user asks where to inspect a failed assertion, which the menu guide places under Checks. Which destination matches?",
+    "choices": [
+      "Notes",
+      "Tasks",
+      "Checks"
+    ]
+  },
+  {
+    "id": "incident-12",
+    "family": "incident",
+    "role": "chat",
+    "task": "During a fictional drill, the input tile shows fresh results, but the display tile is still labeled yesterday. The operator checked only those timestamps. What symptom is confirmed?",
+    "choices": [
+      "The display has permanently failed.",
+      "The input is missing.",
+      "The display shows stale results."
+    ]
+  },
+  {
+    "id": "incident-04",
+    "family": "incident",
+    "role": "chat",
+    "task": "The trial had two error types. Six timeout records became two; three format errors remained three. Which count stayed constant?",
+    "choices": [
+      "Timeouts",
+      "Format errors",
+      "All errors combined"
+    ]
+  },
+  {
+    "id": "code-19",
+    "family": "code",
+    "role": "code",
+    "task": "A function removes entries whose active flag is false and keeps the original order. Entries are A(false), B(true), C(true). What remains?",
+    "choices": [
+      "C then B",
+      "B then C",
+      "A then B"
+    ]
+  },
+  {
+    "id": "verification-02",
+    "family": "verification",
+    "role": "code",
+    "task": "A report applies only to build 17. The candidate is build 18 with an altered renderer. Which claim is supported by that report?",
+    "choices": [
+      "The recorded results apply to build 17.",
+      "Build 18 passed renderer review.",
+      "The renderer is identical in both builds."
+    ]
+  },
+  {
+    "id": "incident-15",
+    "family": "incident",
+    "role": "chat",
+    "task": "A read-only board can show an incident timeline and cannot change incident state. An operator asks where they can review the sequence of events. Which feature answers the question?",
+    "choices": [
+      "State editor",
+      "Resolution button",
+      "Timeline"
+    ]
+  },
+  {
+    "id": "requirement-05",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The ticket says a view should load quickly. It includes no numeric target or referenced benchmark. Which exact threshold is binding?",
+    "choices": [
+      "500 milliseconds",
+      "Two seconds",
+      "100 milliseconds"
+    ]
+  },
+  {
+    "id": "incident-09",
+    "family": "incident",
+    "role": "chat",
+    "task": "An alert mentions a delayed preview but omits its project. Three projects have preview queues. Which project has the delay?",
+    "choices": [
+      "Linen",
+      "Pebble",
+      "Juniper"
+    ]
+  },
+  {
+    "id": "incident-08",
+    "family": "incident",
+    "role": "chat",
+    "task": "The latest handoff identifies the affected scope as the private demo view only. A chat quote guesses all views are affected. What scope can the summary support?",
+    "choices": [
+      "The private demo view",
+      "Only the shared overview",
+      "Every project view"
+    ]
+  },
+  {
+    "id": "verification-09",
+    "family": "verification",
+    "role": "code",
+    "task": "An accessibility check requires activating Save with the keyboard. Which observation verifies this behavior?",
+    "choices": [
+      "The pointer can save the draft.",
+      "Keyboard activation saves the draft.",
+      "The Save label is visible."
+    ]
+  },
+  {
+    "id": "verification-16",
+    "family": "verification",
+    "role": "code",
+    "task": "A visual baseline is missing. Three different margin sizes are observed on three trial screens. Which matches the approved baseline?",
+    "choices": [
+      "8 pixels",
+      "16 pixels",
+      "12 pixels"
+    ]
+  },
+  {
+    "id": "requirement-16",
+    "family": "requirement",
+    "role": "chat",
+    "task": "The scope covers keyboard opening of the review pane. Pointer gestures are deferred. Which outcome should this iteration demonstrate?",
+    "choices": [
+      "A keyboard action opens review.",
+      "A hover opens review.",
+      "A swipe opens review."
+    ]
+  }
+]

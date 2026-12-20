@@ -1,0 +1,433 @@
+import AppKit
+import SwiftUI
+
+struct AdaptiveResearchView: View {
+    let c: AdaptiveClient
+    @State private var question = ""
+    @State private var mode = "auto"
+    @State private var result: Record = [:]
+    @State private var lastQuestion = ""
+    @State private var fixtureQuestion = ""
+    @State private var dataset = "relay"
+    @State private var comparison:Record = [:]
+    @State private var evidenceExpiry: ContinuousClock.Instant?
+
+    private func purgeResearch(_ message: String = "") {
+        evidenceExpiry = nil
+        result = [:]
+        lastQuestion = ""
+        if !message.isEmpty { c.message = message }
+    }
+
+    private func expireResearch(_ expiry: ContinuousClock.Instant) async {
+        do { try await ContinuousClock().sleep(until: expiry, tolerance: .zero) }
+        catch { return }
+        if evidenceExpiry == expiry { purgeResearch("Private evidence expired. Search again.") }
+    }
+
+    private func renewResearch(_ expiry: ContinuousClock.Instant) async {
+        let clock = ContinuousClock()
+        do { try await clock.sleep(until: expiry.advanced(by: .seconds(-2)), tolerance: .zero) }
+        catch { return }
+        guard evidenceExpiry == expiry, !Task.isCancelled else { return }
+        let turn = result.str("turnId"), started = clock.now
+        guard c.current, !turn.isEmpty, started < expiry else {
+            purgeResearch("Private evidence expired. Search again.")
+            return
+        }
+        do {
+            let checked = try await c.call("research.check", ["turnId":turn])
+            guard evidenceExpiry == expiry, !Task.isCancelled else { return }
+            if checked["current"] as? Bool == true, clock.now < expiry {
+                evidenceExpiry = started.advanced(by: .seconds(5))
+            } else {
+                purgeResearch("Private evidence changed or expired. Search again.")
+            }
+        } catch {
+            if evidenceExpiry == expiry, !Task.isCancelled { purgeResearch("Private evidence changed or expired. Search again.") }
+        }
+    }
+
+    private func ask(_ widen: Bool = false) {
+        let turn = result.str("turnId")
+        let prompt = widen ? lastQuestion : question
+        var input: Record = widen ? [:] : ["question":prompt,"mode":mode]
+        if !turn.isEmpty { input["turnId"] = turn }
+        c.perform {
+            purgeResearch()
+            let clock = ContinuousClock(), expiry = clock.now.advanced(by: .seconds(5))
+            let reply = try await c.call(widen ? "research.widen" : turn.isEmpty ? "research.open" : "research.ask",input)
+            if !reply.rows("results").isEmpty {
+                guard clock.now < expiry else {
+                    purgeResearch("Private evidence expired. Search again.")
+                    return
+                }
+                evidenceExpiry = expiry
+            }
+            result = reply
+            lastQuestion = prompt
+            if !widen, question == prompt { question = "" }
+        }
+    }
+    private func clearComparison() async throws {
+        let turn = comparison.str("turnId")
+        comparison = [:]
+        guard !turn.isEmpty else { return }
+        do { _ = try await c.call("research.stop",["turnId":turn]) }
+        catch let e as RequestError where e.code == "STALE_REVISION" {
+            // Fictional comparisons expire after sixty seconds.
+        }
+    }
+
+    var body: some View {
+        Panel {
+            TextField(result.isEmpty ? "Ask about saved work" : "Ask a follow-up",text:$question,axis:.vertical).lineLimit(2...5)
+            Picker("Sources",selection:$mode) {
+                Text("Automatic").tag("auto"); Text("Private saved work").tag("private"); Text("Include project snapshots").tag("context")
+            }
+            HStack {
+                Button("Search") { ask() }.disabled(question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).buttonStyle(.borderedProminent)
+                if !result.isEmpty {
+                    if result["canWiden"] as? Bool == true { Button("Include context") { ask(true) } }
+                    Button("End thread") { c.perform {
+                        let turn = result.str("turnId")
+                        purgeResearch()
+                        question = ""
+                        _ = try await c.call("research.stop",["turnId":turn])
+                    } }
+                }
+            }
+        }
+        if c.project.isEmpty && !c.model.capabilities.contains("centralBoard.v1") {
+            DisclosureGroup("Compare fictional services") {
+                VStack(alignment:.leading) {
+                    TextField("Question for the fictional dataset",text:$fixtureQuestion)
+                    Picker("Dataset",selection:$dataset) { ForEach(["relay","media","work"],id:\.self) { Text($0.capitalized).tag($0) } }
+                    Button("Compare fixture records") { c.perform {
+                        try await clearComparison()
+                        comparison = try await c.call("research.compare",["question":fixtureQuestion,"dataset":dataset])
+                    } }.disabled(fixtureQuestion.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    if !comparison.isEmpty {
+                        Text(verbatim:comparison.str("reason"))
+                        AdaptiveRows(rows:comparison.rows("results")) { r in
+                            Text(verbatim:r.str("title")+" · "+r.str("revision")).bold()
+                            Text(verbatim:r.str("excerpt"))
+                        }
+                        Button("Clear comparison") { c.perform {
+                            try await clearComparison()
+                        } }
+                    }
+                }
+            }
+        }
+        if !result.isEmpty {
+            Panel {
+                Text(verbatim:lastQuestion).font(.headline)
+                Text(verbatim:result.str("status").capitalized+" · "+result.str("reason"))
+                Text(verbatim:(result["checked"] as? [String] ?? []).joined(separator:" · ")).font(.caption)
+                if result["truncated"] as? Bool == true { Text("Coverage was bounded.").foregroundStyle(.orange) }
+                AdaptiveRows(rows:result.rows("results")) { r in
+                    Divider()
+                    Text(verbatim:r.str("title")).font(.headline)
+                    Text(verbatim:[r.str("projectName"),r.str("tier"),r.str("revision")].filter { !$0.isEmpty }.joined(separator:" · ")).font(.caption)
+                    Text(verbatim:r.str("excerpt")).textSelection(.enabled)
+                }
+            }
+            .task(id:evidenceExpiry) {
+                if let expiry = evidenceExpiry { await expireResearch(expiry) }
+            }
+            .task(id:evidenceExpiry) {
+                if let expiry = evidenceExpiry { await renewResearch(expiry) }
+            }
+        }
+    }
+}
+
+struct AdaptiveMapView: View {
+    let c: AdaptiveClient
+    @State private var map: Record = [:]
+    @State private var sourceID = ""
+    @State private var preview: Record = [:]
+    @State private var scan: Record = [:]
+    @State private var selectedFiles = Set<String>()
+    @State private var files = [Record]()
+    @State private var selectedSaved = Set<String>()
+    @State private var sourceName = ""
+    @State private var sourceKind = "folder"
+    @State private var reference = ""
+    @State private var node = ""
+    @State private var graph: Record = [:]
+    @State private var detail: Record = [:]
+    @State private var edgeDetail: Record = [:]
+    @State private var impact: Record = [:]
+    @State private var change = ""
+    @State private var environment = ""
+    @State private var direction = "both"
+    @State private var depth = 1
+    @State private var removing = false
+
+    private var generation: Int { map.int("generation") }
+    private var source: Record { map.rows("sources").first { $0.str("id") == sourceID } ?? [:] }
+
+    private func load() async throws {
+        map = try await c.call("context.list")
+        if !map.rows("sources").contains(where: { $0.str("id") == sourceID }) { sourceID = "" }
+        graph = try await c.call("graph.neighbors",["generation":generation])
+        if c.work { files = try await c.call("file.list",task:true).rows("files") }
+        node = ""; detail = [:]; edgeDetail = [:]; impact = [:]; preview = [:]; scan = [:]; selectedFiles = []; selectedSaved = []
+    }
+
+    private func inspect(_ id: String) {
+        c.perform {
+            detail = try await c.call("graph.detail",["nodeId":id,"generation":generation])
+            graph = try await c.call("graph.neighbors",["nodeId":id,"generation":generation,"direction":"both"])
+            node = id; impact = [:]; edgeDetail = [:]
+        }
+    }
+    private func folder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.prompt = "Preview file names"
+        guard c.current, let owner = NSApp.keyWindow else { return }
+        c.folderPanel = panel
+        panel.beginSheetModal(for:owner) { response in
+            c.folderPanel = nil
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in
+                c.perform {
+                    scan = try await c.call("context.scanPreview",["sourceId":sourceID,"version":source.int("version"),"generation":generation,"root":url.path])
+                    selectedFiles = []
+                }
+            }
+        }
+    }
+    var body: some View {
+        HStack {
+            Text("Generation \(generation)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Spacer()
+            Button("Reload map",systemImage:"arrow.clockwise") { c.perform { try await load() } }
+        }
+        if !c.model.capabilities.contains("centralBoard.v1") { AdaptiveEventImport(c:c) }
+        Panel {
+            Text("Context sources").font(.headline)
+            Picker("Active source",selection:$sourceID) {
+                Text("Choose a source").tag("")
+                AdaptiveRows(rows:map.rows("sources")) { s in Text(verbatim:s.str("name")+" · "+s.str("kind")).tag(s.str("id")) }
+            }.onChange(of:sourceID) { _,_ in scan = [:]; selectedSaved = [] }
+            if !source.isEmpty {
+                Text(verbatim:[source.str("mode"),source.str("revision","Awaiting snapshot"),source.str("reference")].filter { !$0.isEmpty }.joined(separator:" · "))
+                    .font(.caption).textSelection(.enabled)
+                ForEach(source["gaps"] as? [String] ?? [],id:\.self) { Text(verbatim:$0).foregroundStyle(.secondary) }
+                HStack {
+                    if ["repo","folder"].contains(source.str("kind")) { Button("Choose folder…",action:folder) }
+                    Button("Remove source",role:.destructive) { removing = true }
+                }
+                if c.work && !files.isEmpty {
+                    DisclosureGroup("Import saved base snapshots") {
+                        selection(files.map { ($0.str("fileId"),$0.str("name")) },selection:$selectedSaved)
+                        Button("Replace source with selected snapshots") { c.perform {
+                            _ = try await c.call("context.import",["sourceId":sourceID,"version":source.int("version"),"generation":generation,"fileIds":selectedSaved.sorted()],task:true)
+                            try await load()
+                        } }.disabled(selectedSaved.isEmpty)
+                    }
+                }
+                if !scan.isEmpty {
+                    Text(verbatim:scan.str("root")).font(.headline).textSelection(.enabled)
+                    Text(verbatim:scan.str("limits")).font(.caption)
+                    selection((scan["files"] as? [String] ?? []).map { ($0,$0) },selection:$selectedFiles)
+                    Button("Import selected files") { c.perform {
+                        _ = try await c.call("context.scanApply",["previewId":scan.str("previewId"),"files":selectedFiles.sorted()])
+                        try await load()
+                    } }.disabled(selectedFiles.isEmpty)
+                }
+            }
+            DisclosureGroup("Add a source") {
+                Picker("Kind",selection:$sourceKind) { ForEach(["folder","repo","link","service"],id:\.self) { Text($0.capitalized).tag($0) } }
+                TextField("Source name",text:$sourceName)
+                TextField("Optional reference",text:$reference)
+                Button("Preview source") { c.perform {
+                    var fields:Record = ["name":sourceName,"kind":sourceKind,"generation":generation]
+                    if !reference.isEmpty { fields["reference"] = reference }
+                    preview = try await c.call("context.preview",fields)
+                } }.disabled(sourceName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                if !preview.isEmpty {
+                    let proposed = preview.obj("source")
+                    Text(verbatim:[proposed.str("name"),proposed.str("kind"),proposed.str("reference")].filter { !$0.isEmpty }.joined(separator:" · "))
+                    Button("Add reviewed source") { c.perform {
+                        let r = try await c.call("context.apply",["previewId":preview.str("previewId"),"generation":preview.int("generation")])
+                        sourceID = r.obj("source").str("id"); sourceName = ""; reference = ""; try await load()
+                    } }
+                }
+            }
+        }
+        Panel {
+            HStack {
+                Text(node.isEmpty ? "Mapped entities" : detail.obj("node").str("name")).font(.headline)
+                Spacer()
+                if !node.isEmpty { Button("All entities") { c.perform { try await load() } } }
+            }
+            if !node.isEmpty && !graph.rows("edges").isEmpty {
+                AdaptiveNeighborhood(center:detail.obj("node"),nodes:graph.rows("nodes"),edges:graph.rows("edges"),choose:inspect)
+            }
+            if graph.rows("nodes").isEmpty { Text("No mapped neighbors in this view.").foregroundStyle(.secondary) }
+            AdaptiveRows(rows:graph.rows("nodes")) { n in
+                Button { inspect(n.str("id")) } label: { Label(n.str("name")+" · "+n.str("kind"),systemImage:"point.topleft.down.to.point.bottomright.curvepath") }
+            }
+            if !graph.str("cursor").isEmpty {
+                Button("More entities") { c.perform {
+                    var args:Record = ["generation":generation,"cursor":graph.str("cursor")]
+                    if !node.isEmpty { args["nodeId"] = node; args["direction"] = "both" }
+                    graph = try await c.call("graph.neighbors",args)
+                } }
+            }
+            if !node.isEmpty {
+                let names = Dictionary(graph.rows("nodes").map { ($0.str("id"),$0.str("name")) },uniquingKeysWith:{ a,_ in a })
+                AdaptiveRows(rows:graph.rows("edges")) { edge in
+                    let source = names[edge.str("from")] ?? detail.obj("node").str("name")
+                    let target = names[edge.str("to")] ?? detail.obj("node").str("name")
+                    Button(source+" → "+edge.str("kind")+" → "+target) { c.perform {
+                        edgeDetail = try await c.call("graph.detail",["edgeId":edge.str("id"),"generation":generation])
+                    } }
+                }
+                if !edgeDetail.isEmpty {
+                    Text(verbatim:edgeDetail.obj("edge").str("kind")+" · "+edgeDetail.obj("edge").str("certainty")).bold()
+                    AdaptiveRows(rows:edgeDetail.rows("evidence")) { e in
+                        Text(verbatim:e.str("path")+" · "+e.str("freshness")).font(.caption)
+                        Text(verbatim:e.str("excerpt")).textSelection(.enabled)
+                    }
+                }
+                AdaptiveRows(rows:detail.rows("evidence")) { citation in
+                    Text(verbatim:[citation.str("path"),citation.str("revision"),citation.str("freshness")].filter { !$0.isEmpty }.joined(separator:" · ")).font(.caption)
+                    Text(verbatim:citation.str("excerpt")).textSelection(.enabled)
+                }
+                Divider()
+                Text("Inspect impact").font(.headline)
+                TextField("Proposed change",text:$change); TextField("Environment (optional)",text:$environment)
+                Picker("Direction",selection:$direction) { ForEach(["incoming","outgoing","both"],id:\.self) { Text($0.capitalized).tag($0) } }
+                Stepper("Service hops   \(depth)",value:$depth,in:1...3)
+                Button("Inspect affected services") { c.perform {
+                    var fields:Record = ["nodeId":node,"generation":generation,"direction":direction,"depth":depth]
+                    if !change.isEmpty { fields["change"] = change }; if !environment.isEmpty { fields["environment"] = environment }
+                    impact = try await c.call("impact.start",fields)
+                } }
+                if !impact.isEmpty {
+                    Text(verbatim:impact.obj("coverage").str("reason")).font(.callout)
+                    AdaptiveRows(rows:impact.rows("paths")) { path in
+                        Text(verbatim:path.obj("service").str("name")+" · "+path.str("classification")).bold()
+                        AdaptiveRows(rows:path.rows("transitions")) { step in
+                            let edge = step.obj("edge")
+                            let endpoints = [step.obj("from"),step.obj("to")]
+                            let start = endpoints.first { $0.str("id") == edge.str("from") }?.str("name") ?? edge.str("from")
+                            let end = endpoints.first { $0.str("id") == edge.str("to") }?.str("name") ?? edge.str("to")
+                            Text(verbatim:start+" → "+end+" · "+step.str("freshness")).font(.caption)
+                        }
+                    }
+                    HStack {
+                        if !impact.str("cursor").isEmpty { Button("More paths") { c.perform {
+                            impact = try await c.call("impact.get",["runId":impact.str("runId"),"generation":generation,"cursor":impact.str("cursor")])
+                        } } }
+                        Button("End inspection") { c.perform {
+                            _ = try await c.call("impact.cancel",["runId":impact.str("runId"),"generation":generation]); impact = [:]
+                        } }
+                    }
+                }
+            }
+        }.onAppear { c.perform { try await load() } }
+        .confirmationDialog("Remove this context source and its mapped evidence?",isPresented:$removing) {
+            Button("Remove source",role:.destructive) { c.perform {
+                _ = try await c.call("context.remove",["sourceId":sourceID,"version":source.int("version"),"generation":generation]); try await load()
+            } }
+        }
+    }
+    private func selection(_ options: [(String,String)], selection: Binding<Set<String>>) -> some View {
+        VStack(alignment:.leading) {
+            ForEach(Array(options.enumerated()),id:\.offset) { _,row in
+                Toggle(row.1,isOn:Binding(get:{ selection.wrappedValue.contains(row.0) },set:{ enabled in
+                    if enabled { selection.wrappedValue.insert(row.0) } else { selection.wrappedValue.remove(row.0) }
+                }))
+            }
+        }
+    }
+}
+
+private struct AdaptiveEventImport: View {
+    let c:AdaptiveClient
+    @State private var payload = ""
+    @State private var preview:Record = [:]
+    @State private var received = ""
+
+    var body:some View {
+        DisclosureGroup("Import a local event") {
+            VStack(alignment:.leading,spacing:8) {
+                if preview.isEmpty {
+                    TextField("Paste the event JSON",text:$payload,axis:.vertical).lineLimit(3...10)
+                    Button("Review event") {
+                        do {
+                            guard payload.utf8.count <= 240000, let event = try JSONSerialization.jsonObject(with:Data(payload.utf8)) as? Record else { throw BridgeError.failed }
+                            preview = event; received = ""
+                        } catch { c.message = "Enter an event object under 240 KB." }
+                    }.disabled(payload.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                } else {
+                    let event = preview.str("specversion") == "1.0" ? preview.obj("data") : preview
+                    Text(verbatim:event.str("title")).font(.headline)
+                    Text(verbatim:[preview.str("type"),preview.str("source"),preview.str("id"),event.str("reference")].filter { !$0.isEmpty }.joined(separator:" · "))
+                    AdaptiveRows(rows:event.rows("inputs")) { input in
+                        DisclosureGroup(input.str("kind")) { Text(verbatim:input.str("text")).textSelection(.enabled) }
+                    }
+                    Text(verbatim:"Create private work in "+c.title+" and investigate only the supplied inputs.").foregroundStyle(.secondary)
+                    HStack {
+                        Button("Import into this project") { c.perform {
+                            let result = try await c.call("trigger.import",["event":preview])
+                            received = result["duplicate"] as? Bool == true ? "This event is already in the inbox." : "Imported into the private inbox."
+                            preview = [:]; payload = ""
+                            try await c.model.inbox()
+                        } }.buttonStyle(.borderedProminent)
+                        Button("Back to event") { preview = [:] }
+                    }
+                }
+                if !received.isEmpty { Text(verbatim:received).accessibilityAddTraits(.updatesFrequently) }
+            }
+        }
+    }
+}
+
+private struct AdaptiveNeighborhood: View {
+    let center:Record
+    let nodes:[Record]
+    let edges:[Record]
+    let choose:(String)->Void
+    private var neighbors:[Record] {
+        Array(nodes.filter { n in n.str("id") != center.str("id") && edges.contains { e in
+            e.str("from") == n.str("id") && e.str("to") == center.str("id") || e.str("to") == n.str("id") && e.str("from") == center.str("id")
+        } }.prefix(6))
+    }
+    var body:some View {
+        let points = neighbors
+        GeometryReader { geometry in
+            let size = geometry.size
+            let mid = CGPoint(x:size.width/2,y:size.height/2)
+            let outer = points.indices.map { index in
+                let angle = (Double(index) / Double(max(1,points.count))) * Double.pi * 2
+                return CGPoint(x:mid.x+CGFloat(cos(angle))*max(30,mid.x-72), y:mid.y+CGFloat(sin(angle))*max(32,mid.y-25))
+            }
+            ZStack {
+                Canvas { context,_ in
+                    for point in outer {
+                        var path = Path(); path.move(to:mid); path.addLine(to:point)
+                        context.stroke(path,with:.color(Color.accentColor.opacity(0.5)),lineWidth:1.5)
+                    }
+                }.accessibilityHidden(true)
+                Text(verbatim:center.str("name")).font(.callout.bold()).lineLimit(2)
+                    .frame(width:118).padding(6).background(.regularMaterial,in:RoundedRectangle(cornerRadius:8)).position(mid)
+                ForEach(Array(points.enumerated()),id:\.offset) { index,n in
+                    Button { choose(n.str("id")) } label:{
+                        VStack(spacing:2) {
+                            Text(verbatim:n.str("name")).font(.caption.bold()).lineLimit(2)
+                            Text(verbatim:n.str("kind")).font(.caption2).foregroundStyle(.secondary)
+                        }.frame(width:108)
+                    }.position(outer[index]).accessibilityHint("Inspect mapped neighbors")
+                }
+            }
+        }.frame(height:220).background(Color.accentColor.opacity(0.05),in:RoundedRectangle(cornerRadius:10))
+    }
+}

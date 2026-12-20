@@ -1,0 +1,2288 @@
+{
+  "format": 1,
+  "target": {
+    "os": "darwin",
+    "cpu": "arm64"
+  },
+  "locks": [
+    {
+      "path": "package-lock.json",
+      "bytes": 44823,
+      "sha256": "520ceb399a7a6551cb423261ee3bcc0ae943d52682c610da99742bf0b99607e3",
+      "total": 100,
+      "runtime": 69,
+      "dev": 31,
+      "optional": 27
+    },
+    {
+      "path": "server/package-lock.json",
+      "bytes": 5693,
+      "sha256": "d5707b0445133009ae032efc2fb679044e0401da726a7ade5d90b0bb27bc08a0",
+      "total": 14,
+      "runtime": 14,
+      "dev": 0,
+      "optional": 1
+    }
+  ],
+  "scope": "Both npm locks with a full Mac arm64 install and checked-in WebKit resources. Server notices reuse identical locked npm tarballs.",
+  "limitations": [
+    "Package integrity values come from npm locks. Verification covers installed metadata and notice texts. Full extracted trees are outside scope.",
+    "Foreign-platform optional binaries use lock metadata only. Optional peers absent from both locks are not shipped dependencies.",
+    "Companion notices for @ai-sdk/provider-utils, @lit-labs/ssr-dom-shim and @esbuild require redistribution review.",
+    "Excludes OS and image layers, platform frameworks, Node, browser, Swift toolchain, standalone executables and documentation previews.",
+    "No packaged release was inspected. Include the relevant notices with any distributed artifacts and review their actual contents."
+  ],
+  "notices": {
+    "path": "THIRD_PARTY_NOTICES.txt",
+    "sha256": "cf22db572bd95c25f0d25bbdb68cd81381be3ae3bcbc2e19c1aa6d86142337ce"
+  },
+  "editor": {
+    "tool": "esbuild@0.28.2",
+    "transformation": "bundled and minified for Safari 17, inline legal comments",
+    "resources": [
+      {
+        "path": "mac/Sources/HarnessMac/Resources/Review/index.html",
+        "bytes": 1811,
+        "sha256": "0369fa00644db256dd663df24d3cf23b0e6e27d1f5f74cd1ae7bc7d085517040"
+      },
+      {
+        "path": "mac/Sources/HarnessMac/Resources/Review/review.css",
+        "bytes": 4143,
+        "sha256": "452f3651e915fd551be8ccd0c2454125b8be7a859cea670d582a775657729018"
+      },
+      {
+        "path": "mac/Sources/HarnessMac/Resources/Review/review.js",
+        "bytes": 236287,
+        "sha256": "19e1524963e815a137baa6162935904103b7d79225f6139b6c5078acdfd3a68a"
+      }
+    ],
+    "fonts": "system fonts only",
+    "inputs": [
+      {
+        "path": "node_modules/@lit/reactive-element/css-tag.js",
+        "bytes": 1585,
+        "sha256": "902f8d23ab8fb24afe05596988c22941f080ab58d263e419877006e58ea6c366",
+        "bytesInOutput": 1087,
+        "package": "@lit/reactive-element"
+      },
+      {
+        "path": "node_modules/@lit/reactive-element/reactive-element.js",
+        "bytes": 6306,
+        "sha256": "76e9815ec67d16684bff1444224bf62532d6318dbd8f25e7c1e9546158b1335f",
+        "bytesInOutput": 5994,
+        "package": "@lit/reactive-element"
+      },
+      {
+        "path": "node_modules/lit-element/lit-element.js",
+        "bytes": 1124,
+        "sha256": "ee09e38303bb39c36959a961fb0a52663c798ee44493914472c3a61e84e55e3c",
+        "bytesInOutput": 838,
+        "package": "lit-element"
+      },
+      {
+        "path": "node_modules/lit-html/is-server.js",
+        "bytes": 162,
+        "sha256": "651fa2e2e2e4d9a97436aee49f4c13343e667ef5f3b31c29fb7e4acacbd2b580",
+        "bytesInOutput": 89,
+        "package": "lit-html"
+      },
+      {
+        "path": "node_modules/lit-html/lit-html.js",
+        "bytes": 7309,
+        "sha256": "b878e7f95dec8a9b6e9b217faca6b6a11bad82ebc44c0caa77419ed83edd81f2",
+        "bytesInOutput": 7201,
+        "package": "lit-html"
+      },
+      {
+        "path": "node_modules/lit/index.js",
+        "bytes": 157,
+        "sha256": "b1993a57ee9b162bc5af6b2f4bc44623c0bd3496be5119c83d5325b04093b65c",
+        "bytesInOutput": 0,
+        "package": "lit"
+      },
+      {
+        "path": "node_modules/orderedmap/dist/index.js",
+        "bytes": 4433,
+        "sha256": "c7cbbd34481992a8cf81dfa8951567ad5a586ab3f69511c92bedbe2241fb8969",
+        "bytesInOutput": 1439,
+        "package": "orderedmap"
+      },
+      {
+        "path": "node_modules/prosemirror-commands/dist/index.js",
+        "bytes": 34656,
+        "sha256": "ca2ed0b9cf4a9223696f8164c75097170bfc6b4ea5d976a9118e23bf42ca9442",
+        "bytesInOutput": 7992,
+        "package": "prosemirror-commands"
+      },
+      {
+        "path": "node_modules/prosemirror-history/dist/index.js",
+        "bytes": 19638,
+        "sha256": "4a7b3920b4391f28c2a73f116eaec59f3189102cef510d6b6ad0048124e907d1",
+        "bytesInOutput": 6273,
+        "package": "prosemirror-history"
+      },
+      {
+        "path": "node_modules/prosemirror-keymap/dist/index.js",
+        "bytes": 4909,
+        "sha256": "1ee13745be8bedc70790226aaf0b97cb24db71770f42d9dca9bf3583fde9d031",
+        "bytesInOutput": 1216,
+        "package": "prosemirror-keymap"
+      },
+      {
+        "path": "node_modules/prosemirror-model/dist/index.js",
+        "bytes": 125435,
+        "sha256": "ccf4899df18ecf346b1281d39fa8ed295470fa67bec9d87b909755d724094722",
+        "bytesInOutput": 45013,
+        "package": "prosemirror-model"
+      },
+      {
+        "path": "node_modules/prosemirror-state/dist/index.js",
+        "bytes": 36285,
+        "sha256": "d4bd4e98520abd0bb0150436d84a3832d856aa59636ea23a59409d35929730a3",
+        "bytesInOutput": 11848,
+        "package": "prosemirror-state"
+      },
+      {
+        "path": "node_modules/prosemirror-transform/dist/index.js",
+        "bytes": 90228,
+        "sha256": "ad53abac50706bb4dad39b44327f68f6170d6647fb93c057a1c05740f6b49ed5",
+        "bytesInOutput": 32640,
+        "package": "prosemirror-transform"
+      },
+      {
+        "path": "node_modules/prosemirror-view/dist/index.js",
+        "bytes": 252364,
+        "sha256": "301430f9dc5f4fced48925a564e256db4adaeff8f0c742ed0b5fa65d8b4630a7",
+        "bytesInOutput": 99919,
+        "package": "prosemirror-view"
+      },
+      {
+        "path": "node_modules/rope-sequence/dist/index.js",
+        "bytes": 7310,
+        "sha256": "ffe69b2d14402b9048f5df072d1bc95515d4c7f0fdfc9b99749cf6734f2360a2",
+        "bytesInOutput": 3398,
+        "package": "rope-sequence"
+      },
+      {
+        "path": "node_modules/w3c-keyname/index.js",
+        "bytes": 2630,
+        "sha256": "b649dec4f01c7c5eb05be4641b5b698c6938231ee50b38e17a2f0f822ca3df2e",
+        "bytesInOutput": 1495,
+        "package": "w3c-keyname"
+      },
+      {
+        "path": "ui/documents/review.js",
+        "bytes": 14507,
+        "sha256": "6bde10e6c782a47c6458dec87deb5855d148747f0e3814a4f11339a1c45ea369",
+        "bytesInOutput": 9820
+      }
+    ]
+  },
+  "packages": [
+    {
+      "name": "@ai-sdk/gateway",
+      "version": "4.0.176",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@ai-sdk/gateway/-/gateway-4.0.176.tgz",
+      "integrity": "sha512-Z2lARnYzucflgIe3i3GT3XxhKbqgiU/J4u8H0YZujcFEinDbxNYENKBbQZTvUlThDuW5A8VLadaE6K78h2U8Rg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@ai-sdk/provider": "4.0.43",
+        "@ai-sdk/provider-utils": "5.0.96",
+        "@vercel/oidc": "6.0.4"
+      },
+      "peerDependencies": {
+        "zod": "^3.25.76 || ^4.1.8"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@ai-sdk/gateway/LICENSE",
+          "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529"
+        }
+      ]
+    },
+    {
+      "name": "@ai-sdk/openai-compatible",
+      "version": "3.0.109",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@ai-sdk/openai-compatible/-/openai-compatible-3.0.109.tgz",
+      "integrity": "sha512-mU9jaxRbq1NYT077a7jiOVl4/OR78X0j45xFFy0lJtCfQTj/ijW6yZxq9L55uSurWBAIAJq19WZjFACiR2Zn0g==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@ai-sdk/provider": "4.0.43",
+        "@ai-sdk/provider-utils": "5.0.96"
+      },
+      "peerDependencies": {
+        "zod": "^3.25.76 || ^4.1.8"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@ai-sdk/openai-compatible/LICENSE",
+          "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529"
+        }
+      ]
+    },
+    {
+      "name": "@ai-sdk/provider",
+      "version": "4.0.43",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@ai-sdk/provider/-/provider-4.0.43.tgz",
+      "integrity": "sha512-DjOYOdZ3dzi5aexmgNpea2TXVOCFqgnfpMmOovSzo8QOXwVLHI4PiG6Xm6YPL283bcPzJ/lfv1QTtdD0HnzTmg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "json-schema": "^0.4.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@ai-sdk/provider/LICENSE",
+          "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529"
+        }
+      ]
+    },
+    {
+      "name": "@ai-sdk/provider-utils",
+      "version": "5.0.96",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@ai-sdk/provider-utils/-/provider-utils-5.0.96.tgz",
+      "integrity": "sha512-/Yj9xAWB2n/hC5PGYnQZJwahxo0Q5/oTbyX59AC8bscProOFbJ9flhFHHy0iaY/bWifKSziaeZYeimqn0EY5Rg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@ai-sdk/provider": "4.0.43",
+        "@standard-schema/spec": "^1.1.0",
+        "@workflow/serde": "4.1.0",
+        "eventsource-parser": "^3.1.1"
+      },
+      "peerDependencies": {
+        "zod": "^3.25.76 || ^4.1.8"
+      },
+      "notices": [
+        {
+          "source": "node_modules/ai/LICENSE",
+          "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529"
+        },
+        {
+          "source": "node_modules/@ai-sdk/provider-utils/src/to-json-schema/zod3-to-json-schema/LICENSE",
+          "sha256": "6dd0d97acd4d13f4608a0f530f0487e0ff20812888bd1803aecfaaa17ff0f849"
+        },
+        {
+          "source": "node_modules/@ai-sdk/provider-utils/src/secure-json-parse.ts",
+          "sha256": "81b44938498177ecfe9482470a1cc2aada2354604a4848f9133a3860f2ef5857"
+        }
+      ]
+    },
+    {
+      "name": "@esbuild/aix-ppc64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/aix-ppc64/-/aix-ppc64-0.28.2.tgz",
+      "integrity": "sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "aix"
+      ],
+      "cpu": [
+        "ppc64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/android-arm",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/android-arm/-/android-arm-0.28.2.tgz",
+      "integrity": "sha512-kXXoiPVVGQcnIYGOeaovwOURpniDBpSq4A03qkQ+BMQqtGG6HYap3xne9C1O1yo4TR3qxlCX5IqqmX6fFo2Lqg==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "android"
+      ],
+      "cpu": [
+        "arm"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/android-arm64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/android-arm64/-/android-arm64-0.28.2.tgz",
+      "integrity": "sha512-5YfKeeI8qWfBZIX+u2xZC3Zlb3Os/gLS2sbEKM+I4ZOcsWmHS2WLysCcQZDAFRslDUU5Oiq44gf6PYN1vGwG5A==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "android"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/android-x64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/android-x64/-/android-x64-0.28.2.tgz",
+      "integrity": "sha512-O387ite7SzUyCcy3JQX4P4bLtEA7bLLkx+esve5JHnyYfNTxcVpXZo9jhdB0lTKN44gztELTdU7nS8Nr16Fs1Q==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "android"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/darwin-arm64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-0.28.2.tgz",
+      "integrity": "sha512-n4KqkOQrraxHJcgjM1RvwbigfQKIKJVpM7xp+KsxiyUSrRdIXnt73VhrPAx0fV44hgfmIVKjxMN9J1t5jySVkw==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "darwin"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/esbuild/LICENSE.md",
+          "sha256": "f2b90afb27a6bc02915e506d60b5271f69a4dcc643b674c83584077c547d71dc"
+        }
+      ]
+    },
+    {
+      "name": "@esbuild/darwin-x64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.28.2.tgz",
+      "integrity": "sha512-uq6suIWYP37qzGddBKPw5QEQPi6HiLGsO7UmkpfyaYNQ3D+rN6w6WfwH+nuqcGXWvawGwxOEroO4YGnFh95azw==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "darwin"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/freebsd-arm64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-arm64/-/freebsd-arm64-0.28.2.tgz",
+      "integrity": "sha512-n+I0BTSRIoy+d6RPKnEVwql5UwBJolytvY4mAOIEJorKlqgPII8ix6slVVrfZ5Tnj7glIZvloylbB/EJPMWEXw==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "freebsd"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/freebsd-x64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-x64/-/freebsd-x64-0.28.2.tgz",
+      "integrity": "sha512-78XJTJkvPs0kz2w61301PJjXl4g7q3JqiYMZ/M/yVI73EHBrCRTgkhu9oqG7vPqq+a/yadEW8aD+agKlk5xrmg==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "freebsd"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/linux-arm",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm/-/linux-arm-0.28.2.tgz",
+      "integrity": "sha512-XlDnu2q5yoqems+xay6wSAcg9DDD7K9RLKZEBOMZm3ckNpJBvOX20tSfby8KfrrhINDyv9V2YVZKY/SpoGJI8w==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "arm"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/linux-arm64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm64/-/linux-arm64-0.28.2.tgz",
+      "integrity": "sha512-pW4AC0P3it8c7do9MVM4p51FzHzdM/TZrerurgRcHJ2WTa1VQ1CIq18xncfpBJw4ojkiZZrKW2yIBWBP92j6Ug==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/linux-ia32",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-ia32/-/linux-ia32-0.28.2.tgz",
+      "integrity": "sha512-CYbnj78HsIeA+DhgUKgFCfvNsTHFhMMrinUrMZpDXJXKN8T3XViTZ/+wtHeVxEWY8ewSzTFN+nRmSwO2tZaLUQ==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "ia32"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/linux-loong64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-loong64/-/linux-loong64-0.28.2.tgz",
+      "integrity": "sha512-buwkd8nsph4R+ajRvw0qM5Hja/TXQow3ptzWO2EbG/cqcIkHloRrdlBtQlshyYGTNFvfkfJ5tpPLVkY4DtsPfQ==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "loong64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/linux-mips64el",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-mips64el/-/linux-mips64el-0.28.2.tgz",
+      "integrity": "sha512-ZVykbDyk7519VwiNb9Lcj9m8XM6v5V9uKPvrEMkkEedVewf+0itkhahp4HDpgERXhwLRpWFypsGbG/J8s0QjJA==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "mips64el"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/linux-ppc64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-ppc64/-/linux-ppc64-0.28.2.tgz",
+      "integrity": "sha512-CAXl+Dtd9UUuJd8pKKdwh6MLm3MUMiqMPmhZ3tTSXPqfyQ3vDl6R5hZdZ/kYojK4ofXtdfSv1tFq8XzWx3heNQ==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "ppc64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/linux-riscv64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-riscv64/-/linux-riscv64-0.28.2.tgz",
+      "integrity": "sha512-GeXCej4IQtU1B+QlDV8W/RRvbzI3O/Stss+/bCXv4lZls5WGRtu2a+3JkA3i4qIUlMXpcHebWpF8AkJhATowuA==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "riscv64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/linux-s390x",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-s390x/-/linux-s390x-0.28.2.tgz",
+      "integrity": "sha512-3H1weTYZPxt/WOhByszQZybS9w5lKzUn1FDMsgEChbHWQwHYQQRfBxgCcZvPhjHfKyJjIievvMmEUawJrdY9Dg==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "s390x"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/linux-x64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz",
+      "integrity": "sha512-4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/netbsd-arm64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/netbsd-arm64/-/netbsd-arm64-0.28.2.tgz",
+      "integrity": "sha512-sSATRjPeDBg3pdgHoQfoYBob11Kk1FGa9lui5RIHZCoCkJa9QKlvl3/vKz2usCmYYjs7ymJR/2Nnsqe+Hjt5nw==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "netbsd"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/netbsd-x64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/netbsd-x64/-/netbsd-x64-0.28.2.tgz",
+      "integrity": "sha512-lqnzCV+mM0gIADaKihiCg6ifgfU2L3h5E33rNQBN1Y4MaVGnzryzmvvf7UHxprpQdE8hpqLolJ9Rl+SkIRDpyw==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "netbsd"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/openbsd-arm64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/openbsd-arm64/-/openbsd-arm64-0.28.2.tgz",
+      "integrity": "sha512-AL2qJILH7lNjrDmCQDvdxMfAUIv8KMNZOvrwAQ8i8//ntL9FflhOyMJ8OZSMBb8/AWXe3/5v5S20y3zCoZWKoQ==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "openbsd"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/openbsd-x64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/openbsd-x64/-/openbsd-x64-0.28.2.tgz",
+      "integrity": "sha512-QtiuPytchRyC4rwUKhexJdQKvDuZ6hWloi3igqPQNUJCS1/v9EiO3UTOXR6A3FoMo4fnAKbWJdqaIwhOzh8qEw==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "openbsd"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/openharmony-arm64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/openharmony-arm64/-/openharmony-arm64-0.28.2.tgz",
+      "integrity": "sha512-WkhYDmpTjLvGlScA1rwjRUmhl4k8oXR3cIbtqWmELgU/dFeHHlEllxDvdWcNJV9rbzCexB5vz8gtNewWLgCT7Q==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "openharmony"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/sunos-x64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/sunos-x64/-/sunos-x64-0.28.2.tgz",
+      "integrity": "sha512-GPMSkTOtMnv2U2F8gxe4Io6qmVs+YKyp832Etqqxr0hFngmXQ3rzwytelm3GIn7T4VviRUlf3sOgBOiTdvaf7g==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "sunos"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/win32-arm64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/win32-arm64/-/win32-arm64-0.28.2.tgz",
+      "integrity": "sha512-PIhhEkE9uPBleRBrQEJpUn7MBnibZzbGzYWPmY3x+YoVg/95zbjB4CxPPOQ8l5tYYM4mMaCthF8/1DIfBQQyWQ==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "win32"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/win32-ia32",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/win32-ia32/-/win32-ia32-0.28.2.tgz",
+      "integrity": "sha512-YmJbfTlvU7Sdn9BB+4PRES4oB6pxgS37MAONj+hBr/cpXS1aBPKXxNnDbu+QCWPj0o9dgyxeq79g6c5P8KeuYA==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "win32"
+      ],
+      "cpu": [
+        "ia32"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@esbuild/win32-x64",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.28.2.tgz",
+      "integrity": "sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g==",
+      "scope": "dev",
+      "direct": false,
+      "optional": true,
+      "os": [
+        "win32"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "macInstall": "skipped-platform",
+      "notices": []
+    },
+    {
+      "name": "@lit-labs/ssr-dom-shim",
+      "version": "1.6.0",
+      "declaredLicense": "BSD-3-Clause",
+      "resolved": "https://registry.npmjs.org/@lit-labs/ssr-dom-shim/-/ssr-dom-shim-1.6.0.tgz",
+      "integrity": "sha512-VHb0ALPMTlgKjM6yIxxoQNnpKyUKLD04VzeQdsiXkMqkvYlAHxq9glGLmgbb889/1GsohSOAjvQYoiBppXFqrQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/lit/LICENSE",
+          "sha256": "45d31799d0db956cc3eb5469346abbd9b7025babc5ff29fab10d7095da992ef1"
+        },
+        {
+          "source": "node_modules/@lit-labs/ssr-dom-shim/index.js",
+          "sha256": "af1b850d2520bccf4ec5fcb99f87391e2a706e50859fdcc8d70ab6d5a0418826"
+        },
+        {
+          "source": "node_modules/@lit-labs/ssr-dom-shim/lib/css.js",
+          "sha256": "e2d27f1851bdb205e1d9dfc5b2b9a556945e1c921c2d44a503a324b089c4e594"
+        },
+        {
+          "source": "node_modules/@lit-labs/ssr-dom-shim/lib/element-internals.js",
+          "sha256": "ed8e13d288cb1f786b8efb0f7f83a71af529aaa15d6601a2fc3b84ab5a61e93e"
+        },
+        {
+          "source": "node_modules/@lit-labs/ssr-dom-shim/lib/events.js",
+          "sha256": "ed8e13d288cb1f786b8efb0f7f83a71af529aaa15d6601a2fc3b84ab5a61e93e"
+        },
+        {
+          "source": "node_modules/@lit-labs/ssr-dom-shim/lib/observers.js",
+          "sha256": "e2d27f1851bdb205e1d9dfc5b2b9a556945e1c921c2d44a503a324b089c4e594"
+        },
+        {
+          "source": "node_modules/@lit-labs/ssr-dom-shim/register-css-hook.js",
+          "sha256": "e2d27f1851bdb205e1d9dfc5b2b9a556945e1c921c2d44a503a324b089c4e594"
+        }
+      ]
+    },
+    {
+      "name": "@lit/reactive-element",
+      "version": "2.1.2",
+      "declaredLicense": "BSD-3-Clause",
+      "resolved": "https://registry.npmjs.org/@lit/reactive-element/-/reactive-element-2.1.2.tgz",
+      "integrity": "sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@lit-labs/ssr-dom-shim": "^1.5.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@lit/reactive-element/LICENSE",
+          "sha256": "45d31799d0db956cc3eb5469346abbd9b7025babc5ff29fab10d7095da992ef1"
+        },
+        {
+          "source": "node_modules/@lit/reactive-element/css-tag.js",
+          "sha256": "af1b850d2520bccf4ec5fcb99f87391e2a706e50859fdcc8d70ab6d5a0418826"
+        },
+        {
+          "source": "node_modules/@lit/reactive-element/reactive-element.js",
+          "sha256": "1cd17f2f6f22b86efbe11425656360675d75bdb6a76fd5471d5e8948b5bb5c87"
+        }
+      ],
+      "editorBytes": 7081
+    },
+    {
+      "name": "@modelcontextprotocol/client",
+      "version": "2.6.0",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@modelcontextprotocol/client/-/client-2.6.0.tgz",
+      "integrity": "sha512-I7lOxh0EitQQ8NkzuA7uQ5iF2adnJerxi0TVoLm5ARl7SnlrzpxeO6oH5QjedITWgndGT/j1gJJeUDLbqPOY3A==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@modelcontextprotocol/core": "2.6.0",
+        "@opentelemetry/api": "~1.9.0",
+        "cross-spawn": "^7.0.5",
+        "eventsource": "^3.0.2",
+        "eventsource-parser": "^3.0.8",
+        "jose": "^6.1.3",
+        "pkce-challenge": "^5.0.0",
+        "zod": "^4.2.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@modelcontextprotocol/client/LICENSE",
+          "sha256": "f5854c00454b526e423bde71d45f2ae4d60678833360eac1327b900a79396ea6"
+        }
+      ]
+    },
+    {
+      "name": "@modelcontextprotocol/core",
+      "version": "2.6.0",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@modelcontextprotocol/core/-/core-2.6.0.tgz",
+      "integrity": "sha512-FQ6rdYfD52Nn+wQCUYi+QpHNvFfiBobEcWyUYsWCo4gbmwHoaDwaTTjRQccRW7d4MtfQgdG1JlNlkGh5OzR5bA==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "zod": "^4.2.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@modelcontextprotocol/core/LICENSE",
+          "sha256": "f5854c00454b526e423bde71d45f2ae4d60678833360eac1327b900a79396ea6"
+        }
+      ]
+    },
+    {
+      "name": "@modelcontextprotocol/server",
+      "version": "2.6.0",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@modelcontextprotocol/server/-/server-2.6.0.tgz",
+      "integrity": "sha512-pNAHpwuJ7EhB70XxG3EQOiRSe7/LMA70OaHzK38xnoUaSl/tVxTlqE2OR3fHDcwJsPyS6wNqLMlT4pvWiG7iFg==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@modelcontextprotocol/core": "2.6.0",
+        "@opentelemetry/api": "~1.9.0",
+        "zod": "^4.2.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@modelcontextprotocol/server/LICENSE",
+          "sha256": "f5854c00454b526e423bde71d45f2ae4d60678833360eac1327b900a79396ea6"
+        }
+      ]
+    },
+    {
+      "name": "@opentelemetry/api",
+      "version": "1.9.1",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@opentelemetry/api/-/api-1.9.1.tgz",
+      "integrity": "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/@opentelemetry/api/LICENSE",
+          "sha256": "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1"
+        }
+      ]
+    },
+    {
+      "name": "@standard-schema/spec",
+      "version": "1.1.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@standard-schema/spec/-/spec-1.1.0.tgz",
+      "integrity": "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/@standard-schema/spec/LICENSE",
+          "sha256": "653b779005a3a4d64a7288c940f7b9a0e8f0b1e0375f6aa6af9473caf131e564"
+        }
+      ]
+    },
+    {
+      "name": "@types/node",
+      "version": "24.19.5",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@types/node/-/node-24.19.5.tgz",
+      "integrity": "sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==",
+      "scope": "dev",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "undici-types": ">=7.24.0 <7.24.7"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@types/node/LICENSE",
+          "sha256": "d9a1b1e30d633d5732ea18e3cba9538d293ebc53e1a9e4e96ab739e0c5c4f1cb"
+        }
+      ]
+    },
+    {
+      "name": "@types/pg",
+      "version": "8.23.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@types/pg/-/pg-8.23.1.tgz",
+      "integrity": "sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==",
+      "scope": "dev",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@types/node": "*",
+        "pg-protocol": "*",
+        "pg-types": "^2.2.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@types/pg/LICENSE",
+          "sha256": "d9a1b1e30d633d5732ea18e3cba9538d293ebc53e1a9e4e96ab739e0c5c4f1cb"
+        }
+      ]
+    },
+    {
+      "name": "@types/trusted-types",
+      "version": "2.0.7",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/@types/trusted-types/-/trusted-types-2.0.7.tgz",
+      "integrity": "sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/@types/trusted-types/LICENSE",
+          "sha256": "d9a1b1e30d633d5732ea18e3cba9538d293ebc53e1a9e4e96ab739e0c5c4f1cb"
+        }
+      ]
+    },
+    {
+      "name": "@vercel/cli-config",
+      "version": "0.6.1",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@vercel/cli-config/-/cli-config-0.6.1.tgz",
+      "integrity": "sha512-2hW9CjHi0Ry+94F6BKIqVJg3s5X9Pe80AOHns3lNHaM3R/GLh5xVsOi0sY2uo97Vd6F50OmKaYKYt12BdMF5Ww==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "xdg-app-paths": "5.1.0",
+        "zod": "^4.6.6"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@vercel/cli-config/LICENSE",
+          "sha256": "5429b522eadea96797fbf83fae978b06e967fbbf4daffbd5431c7da3fe518278"
+        }
+      ]
+    },
+    {
+      "name": "@vercel/cli-exec",
+      "version": "2.0.2",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@vercel/cli-exec/-/cli-exec-2.0.2.tgz",
+      "integrity": "sha512-aHF6cO0yruJlX3qAQ3PvPMmOE089gIeWCMFmfqSXOpFPtBaHkh8Tdf2+k7dFDW8qzjWNpG9i7vFNrsYO2m8ywA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "execa": "5.1.1"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@vercel/cli-exec/LICENSE",
+          "sha256": "5429b522eadea96797fbf83fae978b06e967fbbf4daffbd5431c7da3fe518278"
+        }
+      ]
+    },
+    {
+      "name": "@vercel/oidc",
+      "version": "6.0.4",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@vercel/oidc/-/oidc-6.0.4.tgz",
+      "integrity": "sha512-hB5/ECra9GkJ4hVlw4aAglLe5B6HTMBcRAJqGUmWD3SoEuSksrKwjajAmnWguNPxMMioMuXN2H6rFlahV4AcaQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@vercel/cli-config": "0.6.1",
+        "@vercel/cli-exec": "2.0.2"
+      },
+      "notices": [
+        {
+          "source": "node_modules/@vercel/oidc/LICENSE",
+          "sha256": "5429b522eadea96797fbf83fae978b06e967fbbf4daffbd5431c7da3fe518278"
+        }
+      ]
+    },
+    {
+      "name": "@workflow/serde",
+      "version": "4.1.0",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/@workflow/serde/-/serde-4.1.0.tgz",
+      "integrity": "sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/@workflow/serde/LICENSE.md",
+          "sha256": "ffd75d2c5e788ba2fce2ad4d31ee9238a722591e14fffe794b5733bc42432bbc"
+        }
+      ]
+    },
+    {
+      "name": "ai",
+      "version": "7.1.15",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/ai/-/ai-7.1.15.tgz",
+      "integrity": "sha512-HLesnufbVRwzNT0BFhS1sZubuep7PKMVPPs0ddCelZsyXExlLLNzMaRWVYYrtyAfJVM0TxwB/iAHklPQy+319A==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@ai-sdk/gateway": "4.0.176",
+        "@ai-sdk/provider": "4.0.43",
+        "@ai-sdk/provider-utils": "5.0.96"
+      },
+      "peerDependencies": {
+        "zod": "^3.25.76 || ^4.1.8"
+      },
+      "notices": [
+        {
+          "source": "node_modules/ai/LICENSE",
+          "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529"
+        },
+        {
+          "source": "node_modules/ai/src/util/deep-partial.ts",
+          "sha256": "931fc3eab808c908911e3508ad704fd5eb16be61f60451bafbae673244dd3b19"
+        },
+        {
+          "source": "node_modules/ai/src/util/value-of.ts",
+          "sha256": "931fc3eab808c908911e3508ad704fd5eb16be61f60451bafbae673244dd3b19"
+        }
+      ]
+    },
+    {
+      "name": "cross-spawn",
+      "version": "7.1.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
+      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "path-key": "^3.1.0",
+        "shebang-command": "^2.0.0",
+        "which": "^2.0.1"
+      },
+      "notices": [
+        {
+          "source": "node_modules/cross-spawn/LICENSE",
+          "sha256": "5e7b89989b946961a7f3a87fc689adf92798f4322e2a27f1852c94ff2f9fa7f6"
+        }
+      ]
+    },
+    {
+      "name": "esbuild",
+      "version": "0.28.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/esbuild/-/esbuild-0.28.2.tgz",
+      "integrity": "sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==",
+      "scope": "dev",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "optionalDependencies": {
+        "@esbuild/aix-ppc64": "0.28.2",
+        "@esbuild/android-arm": "0.28.2",
+        "@esbuild/android-arm64": "0.28.2",
+        "@esbuild/android-x64": "0.28.2",
+        "@esbuild/darwin-arm64": "0.28.2",
+        "@esbuild/darwin-x64": "0.28.2",
+        "@esbuild/freebsd-arm64": "0.28.2",
+        "@esbuild/freebsd-x64": "0.28.2",
+        "@esbuild/linux-arm": "0.28.2",
+        "@esbuild/linux-arm64": "0.28.2",
+        "@esbuild/linux-ia32": "0.28.2",
+        "@esbuild/linux-loong64": "0.28.2",
+        "@esbuild/linux-mips64el": "0.28.2",
+        "@esbuild/linux-ppc64": "0.28.2",
+        "@esbuild/linux-riscv64": "0.28.2",
+        "@esbuild/linux-s390x": "0.28.2",
+        "@esbuild/linux-x64": "0.28.2",
+        "@esbuild/netbsd-arm64": "0.28.2",
+        "@esbuild/netbsd-x64": "0.28.2",
+        "@esbuild/openbsd-arm64": "0.28.2",
+        "@esbuild/openbsd-x64": "0.28.2",
+        "@esbuild/openharmony-arm64": "0.28.2",
+        "@esbuild/sunos-x64": "0.28.2",
+        "@esbuild/win32-arm64": "0.28.2",
+        "@esbuild/win32-ia32": "0.28.2",
+        "@esbuild/win32-x64": "0.28.2"
+      },
+      "notices": [
+        {
+          "source": "node_modules/esbuild/LICENSE.md",
+          "sha256": "f2b90afb27a6bc02915e506d60b5271f69a4dcc643b674c83584077c547d71dc"
+        }
+      ]
+    },
+    {
+      "name": "eventsource",
+      "version": "3.0.7",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/eventsource/-/eventsource-3.0.7.tgz",
+      "integrity": "sha512-CRT1WTyuQoD771GW56XEZFQ/ZoSfWid1alKGDYMmkt2yl8UXrVR4pspqWNEcqKvVIzg6PAltWjxcSSPrboA4iA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "eventsource-parser": "^3.0.1"
+      },
+      "notices": [
+        {
+          "source": "node_modules/eventsource/LICENSE",
+          "sha256": "e4f413b3ca5e13fb438a0527202f4f8c13c8c222513bc34a38663d5383994a18"
+        }
+      ]
+    },
+    {
+      "name": "eventsource-parser",
+      "version": "3.1.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/eventsource-parser/-/eventsource-parser-3.1.1.tgz",
+      "integrity": "sha512-EKN1vKAMcZ8MlYMpaNuxN6R9yakzH6uajHcHVTqWJzvu5pWw9DyhbP35HH8MVBQ+dZjAfDxk+A8NiR9KWaXiyQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/eventsource-parser/LICENSE",
+          "sha256": "39813fa23b1960640775d387e448bd83fe86c53bf502db509570fdf18a39b4f4"
+        }
+      ]
+    },
+    {
+      "name": "execa",
+      "version": "5.1.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/execa/-/execa-5.1.1.tgz",
+      "integrity": "sha512-8uSpZZocAZRBAPIEINJj3Lo9HyGitllczc27Eh5YYojjMFMn8yHMDMaUHE2Jqfq05D/wucwI4JGURyXt1vchyg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "cross-spawn": "^7.0.3",
+        "get-stream": "^6.0.0",
+        "human-signals": "^2.1.0",
+        "is-stream": "^2.0.0",
+        "merge-stream": "^2.0.0",
+        "npm-run-path": "^4.0.1",
+        "onetime": "^5.1.2",
+        "signal-exit": "^3.0.3",
+        "strip-final-newline": "^2.0.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/execa/license",
+          "sha256": "1529f88b3675095087120854c6fa2cc1113ab2da2f88c4f6aa4ffe52e98ef81b"
+        }
+      ]
+    },
+    {
+      "name": "get-stream",
+      "version": "6.0.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/get-stream/-/get-stream-6.0.1.tgz",
+      "integrity": "sha512-ts6Wi+2j3jQjqi70w5AlN8DFnkSwC+MqmxEzdEALB2qXZYV3X/b1CTfgPLGJNMeAWxdPfU8FO1ms3NUfaHCPYg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/get-stream/license",
+          "sha256": "1529f88b3675095087120854c6fa2cc1113ab2da2f88c4f6aa4ffe52e98ef81b"
+        }
+      ]
+    },
+    {
+      "name": "human-signals",
+      "version": "2.1.0",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/human-signals/-/human-signals-2.1.0.tgz",
+      "integrity": "sha512-B4FFZ6q/T2jhhksgkbEW3HBvWIfDW85snkQgawt07S7J5QXTk6BkNV+0yAeZrM5QpMAdYlocGoljn0sJ/WQkFw==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/human-signals/LICENSE",
+          "sha256": "930c6d1bfa3dd865666b4e40af012666ab8551d1204362677322f3761821a896"
+        }
+      ]
+    },
+    {
+      "name": "is-stream",
+      "version": "2.0.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/is-stream/-/is-stream-2.0.1.tgz",
+      "integrity": "sha512-hFoiJiTl63nn+kstHGBtewWSKnQLpyb155KHheA1l39uvtO9nWIop1p3udqPcUd/xbF1VLMO4n7OI6p7RbngDg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/is-stream/license",
+          "sha256": "1529f88b3675095087120854c6fa2cc1113ab2da2f88c4f6aa4ffe52e98ef81b"
+        }
+      ]
+    },
+    {
+      "name": "isexe",
+      "version": "2.0.0",
+      "declaredLicense": "ISC",
+      "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
+      "integrity": "sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/isexe/LICENSE",
+          "sha256": "0ae52fe329ccfd23fedbd688361bd0dedaf5cae3e3516eb2ad17831f2d8b347c"
+        }
+      ]
+    },
+    {
+      "name": "jose",
+      "version": "6.3.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/jose/-/jose-6.3.1.tgz",
+      "integrity": "sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/jose/LICENSE.md",
+          "sha256": "d6f4fc856b9900ac2bb491c9c82cfbb5ff8d9b8fb3d22c7dc47dd5ac644c79c4"
+        }
+      ]
+    },
+    {
+      "name": "json-schema",
+      "version": "0.4.0",
+      "declaredLicense": "(AFL-2.1 OR BSD-3-Clause)",
+      "resolved": "https://registry.npmjs.org/json-schema/-/json-schema-0.4.0.tgz",
+      "integrity": "sha512-es94M3nTIfsEPisRafak+HDLfHXnKBhV3vU5eqPcS3flIWqcxJWgXHXiey3YrpaNsanY5ei1VoYEbOzijuq9BA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/json-schema/LICENSE",
+          "sha256": "ffbe57aec5d41036fb000fc8f21f729f2c5d8b91d18f446684a061bf66a93717"
+        }
+      ]
+    },
+    {
+      "name": "lit",
+      "version": "3.3.3",
+      "declaredLicense": "BSD-3-Clause",
+      "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.3.tgz",
+      "integrity": "sha512-fycuvZg/hkpozL00lm1pEJH5nN/lr9ZXd6mJI2HSN4+Bzc+LDNdEApJ6HFbPkdFNHLvOplIIuJvxkS4XUxqirw==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@lit/reactive-element": "^2.1.0",
+        "lit-element": "^4.2.0",
+        "lit-html": "^3.3.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/lit/LICENSE",
+          "sha256": "45d31799d0db956cc3eb5469346abbd9b7025babc5ff29fab10d7095da992ef1"
+        }
+      ],
+      "editorBytes": 0
+    },
+    {
+      "name": "lit-element",
+      "version": "4.2.2",
+      "declaredLicense": "BSD-3-Clause",
+      "resolved": "https://registry.npmjs.org/lit-element/-/lit-element-4.2.2.tgz",
+      "integrity": "sha512-aFKhNToWxoyhkNDmWZwEva2SlQia+jfG0fjIWV//YeTaWrVnOxD89dPKfigCUspXFmjzOEUQpOkejH5Ly6sG0w==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@lit-labs/ssr-dom-shim": "^1.5.0",
+        "@lit/reactive-element": "^2.1.0",
+        "lit-html": "^3.3.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/lit-element/LICENSE",
+          "sha256": "45d31799d0db956cc3eb5469346abbd9b7025babc5ff29fab10d7095da992ef1"
+        },
+        {
+          "source": "node_modules/lit-element/lit-element.js",
+          "sha256": "1cd17f2f6f22b86efbe11425656360675d75bdb6a76fd5471d5e8948b5bb5c87"
+        }
+      ],
+      "editorBytes": 838
+    },
+    {
+      "name": "lit-html",
+      "version": "3.3.3",
+      "declaredLicense": "BSD-3-Clause",
+      "resolved": "https://registry.npmjs.org/lit-html/-/lit-html-3.3.3.tgz",
+      "integrity": "sha512-el8M6jK2o3RXBnrSHX3ZKrsN8zEV63pSExTO1wYJz7QndGYZ8353e2a5PPX+qHe2aGayfnchQmkAojaWAREOIA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "@types/trusted-types": "^2.0.2"
+      },
+      "notices": [
+        {
+          "source": "node_modules/lit-html/LICENSE",
+          "sha256": "45d31799d0db956cc3eb5469346abbd9b7025babc5ff29fab10d7095da992ef1"
+        },
+        {
+          "source": "node_modules/lit-html/is-server.js",
+          "sha256": "940f793f052749d086b554d0d49dc05479274a8b6f8f3623b991d06d78ed1e7c"
+        },
+        {
+          "source": "node_modules/lit-html/lit-html.js",
+          "sha256": "1cd17f2f6f22b86efbe11425656360675d75bdb6a76fd5471d5e8948b5bb5c87"
+        }
+      ],
+      "editorBytes": 7290
+    },
+    {
+      "name": "merge-stream",
+      "version": "2.0.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/merge-stream/-/merge-stream-2.0.0.tgz",
+      "integrity": "sha512-abv/qOcuPfk3URPfDzmZU1LKmuw8kT+0nIHvKrKgFrwifol/doWcdA4ZqsWQ8ENrFKkd67Mfpo/LovbIUsbt3w==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/merge-stream/LICENSE",
+          "sha256": "e9c49f7790ad63f2fbe973efeda71f2d3e20f2bfa18f700d71540ff452df4c27"
+        }
+      ]
+    },
+    {
+      "name": "mimic-fn",
+      "version": "2.1.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-2.1.0.tgz",
+      "integrity": "sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/mimic-fn/license",
+          "sha256": "c9808a775260db5602f6a0c29f5f8b78e81f9666a33623fedfa34a22208b1063"
+        }
+      ]
+    },
+    {
+      "name": "npm-run-path",
+      "version": "4.0.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/npm-run-path/-/npm-run-path-4.0.1.tgz",
+      "integrity": "sha512-S48WzZW777zhNIrn7gxOlISNAqi9ZC/uQFnRdbeIHhZhCA6UqpkOT8T1G7BvfdgP4Er8gF4sUbaS0i7QvIfCWw==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "path-key": "^3.0.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/npm-run-path/license",
+          "sha256": "c9808a775260db5602f6a0c29f5f8b78e81f9666a33623fedfa34a22208b1063"
+        }
+      ]
+    },
+    {
+      "name": "onetime",
+      "version": "5.1.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.2.tgz",
+      "integrity": "sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "mimic-fn": "^2.1.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/onetime/license",
+          "sha256": "1529f88b3675095087120854c6fa2cc1113ab2da2f88c4f6aa4ffe52e98ef81b"
+        }
+      ]
+    },
+    {
+      "name": "orderedmap",
+      "version": "2.1.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/orderedmap/-/orderedmap-2.1.1.tgz",
+      "integrity": "sha512-TvAWxi0nDe1j/rtMcWcIj94+Ffe6n7zhow33h40SKxmsmozs6dz/e+EajymfoFcHd7sxNn8yHM8839uixMOV6g==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/orderedmap/LICENSE",
+          "sha256": "4c54c0a6cedf9284bd56748ea6eb49bc0b3a5c8c621b17ccd0e1d9ffdb1a3a8f"
+        }
+      ],
+      "editorBytes": 1439
+    },
+    {
+      "name": "os-paths",
+      "version": "4.4.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/os-paths/-/os-paths-4.4.0.tgz",
+      "integrity": "sha512-wrAwOeXp1RRMFfQY8Sy7VaGVmPocaLwSFOYCGKSyo8qmJ+/yaafCl5BCA1IQZWqFSRBrKDYFeR9d/VyQzfH/jg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/os-paths/LICENSE",
+          "sha256": "096d38c8d6ccb7ade82772e5bebfc237ad2a5cd422ff3d172d0a7ef45ae5b8c1"
+        }
+      ]
+    },
+    {
+      "name": "path-key",
+      "version": "3.1.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/path-key/-/path-key-3.1.1.tgz",
+      "integrity": "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/path-key/license",
+          "sha256": "c9808a775260db5602f6a0c29f5f8b78e81f9666a33623fedfa34a22208b1063"
+        }
+      ]
+    },
+    {
+      "name": "pg",
+      "version": "8.23.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/pg/-/pg-8.23.1.tgz",
+      "integrity": "sha512-aL96AHANtWjPLDOLqnhx+ngp9+UK7ETEU8VJrDCGvsSSi/mGLcWYsS6Herg7lmaBJe4uwrfqsa7gTEFaSizDoQ==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": true,
+        "optional": false
+      },
+      "dependencies": {
+        "pg-connection-string": "^2.14.1",
+        "pg-pool": "^3.14.0",
+        "pg-protocol": "^1.16.1",
+        "pg-types": "2.2.0",
+        "pgpass": "1.0.5"
+      },
+      "optionalDependencies": {
+        "pg-cloudflare": "^1.4.1"
+      },
+      "peerDependencies": {
+        "pg-native": ">=3.0.1"
+      },
+      "peerDependenciesMeta": {
+        "pg-native": {
+          "optional": true
+        }
+      },
+      "notices": [
+        {
+          "source": "node_modules/pg/LICENSE",
+          "sha256": "a66a0335a42bfcb53bf1534bfdc3bac940b0d2cb0f1e9c92e56e24b412768f3a"
+        }
+      ]
+    },
+    {
+      "name": "pg-cloudflare",
+      "version": "1.4.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/pg-cloudflare/-/pg-cloudflare-1.4.1.tgz",
+      "integrity": "sha512-6PQbsFWZcp9EmJEwy5cGQ2La+AMWpP46lgbb8X+U/XsHIUweYDNCpeuKck5RxL2MdVFi7krbbEi5nX4Zh7JhrQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": true,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": true
+      },
+      "notices": [
+        {
+          "source": "node_modules/pg-cloudflare/LICENSE",
+          "sha256": "a66a0335a42bfcb53bf1534bfdc3bac940b0d2cb0f1e9c92e56e24b412768f3a"
+        }
+      ]
+    },
+    {
+      "name": "pg-connection-string",
+      "version": "2.14.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/pg-connection-string/-/pg-connection-string-2.14.1.tgz",
+      "integrity": "sha512-qR3kGNPBLpCNtz0evbKA0Y/MRFXwSSdT+pTJvYp/bXTcReZbvX1kzF0IyTc1QnxqF7AZbOeBhNL8R5mYQZV/MA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "notices": [
+        {
+          "source": "node_modules/pg-connection-string/LICENSE",
+          "sha256": "2244b5486c4427001b6756a87b9a297d427c111dcc3ba64a097492a8979c23d0"
+        },
+        {
+          "source": "node_modules/pg-connection-string/index.js",
+          "sha256": "50d116a44e37050d14850f56d3ce5dd89ad5ca17410ad55b43d8d4e36dad20a7"
+        }
+      ]
+    },
+    {
+      "name": "pg-int8",
+      "version": "1.0.1",
+      "declaredLicense": "ISC",
+      "resolved": "https://registry.npmjs.org/pg-int8/-/pg-int8-1.0.1.tgz",
+      "integrity": "sha512-WCtabS6t3c8SkpDBUlb1kjOs7l66xsGdKpIPZsg4wR+B3+u9UAum2odSsF9tnvxg80h4ZxLWMy4pRjOsFIqQpw==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "notices": [
+        {
+          "source": "node_modules/pg-int8/LICENSE",
+          "sha256": "1cd3df8c20bd2aa49630296f8e31741b3322e6d3b0a20296bd13e7e3a0646f85"
+        }
+      ]
+    },
+    {
+      "name": "pg-pool",
+      "version": "3.14.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/pg-pool/-/pg-pool-3.14.0.tgz",
+      "integrity": "sha512-gKtPkFdQPU3DksooVLi9LsjZxrsBUZIpa+7aVx+LV5pNh0KzP4Zleud2po+ConrxbuXGBJ6Hfer6hdgpIBpBaw==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "peerDependencies": {
+        "pg": ">=8.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/pg-pool/LICENSE",
+          "sha256": "6de3cefc5135b313b021b77e9ecef618d29a3efc0a86c99337403a9e8da24580"
+        }
+      ]
+    },
+    {
+      "name": "pg-protocol",
+      "version": "1.16.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/pg-protocol/-/pg-protocol-1.16.1.tgz",
+      "integrity": "sha512-p9VOFMiHB/ZbJATetbg+99PxssTVSQRnyuPSQ67mN1+1KBOjZaZ83ZQzltnxPhJwSsC3nwVjJ10DVJlerbFzLg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "notices": [
+        {
+          "source": "node_modules/pg-protocol/LICENSE",
+          "sha256": "a66a0335a42bfcb53bf1534bfdc3bac940b0d2cb0f1e9c92e56e24b412768f3a"
+        }
+      ]
+    },
+    {
+      "name": "pg-types",
+      "version": "2.2.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/pg-types/-/pg-types-2.2.0.tgz",
+      "integrity": "sha512-qTAAlrEsl8s4OiEQY69wDvcMIdQN6wdz5ojQiOy6YRMuynxenON0O5oCpJI6lshc6scgAY8qvJ2On/p+CXY0GA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "dependencies": {
+        "pg-int8": "1.0.1",
+        "postgres-array": "~2.0.0",
+        "postgres-bytea": "~1.0.0",
+        "postgres-date": "~1.0.4",
+        "postgres-interval": "^1.1.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/pg-types/README.md",
+          "sha256": "a3a081597284cb155888f951f1b74579d7ed3ceccc69ff5da66db24feb3d0597"
+        }
+      ]
+    },
+    {
+      "name": "pgpass",
+      "version": "1.0.5",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/pgpass/-/pgpass-1.0.5.tgz",
+      "integrity": "sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "dependencies": {
+        "split2": "^4.1.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/pgpass/README.md",
+          "sha256": "7a69666f39f8ad8b5574b60fb0443407abd3e2651b5cae8b559d640d5ff14e84"
+        }
+      ]
+    },
+    {
+      "name": "pkce-challenge",
+      "version": "5.0.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/pkce-challenge/-/pkce-challenge-5.0.2.tgz",
+      "integrity": "sha512-vCc54+qyIfKC5e2UN28AZKElwqjLINgiIV3RKI8pDu93TjaAJoB3QrgMzEBouy8yOKsXVXdAinO1QArJf9x5WA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/pkce-challenge/LICENSE",
+          "sha256": "64c4e54df59cc6516ddffd512abb053e7cee2e064d2af53ce5ada164be4a67fa"
+        }
+      ]
+    },
+    {
+      "name": "postgres-array",
+      "version": "2.0.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/postgres-array/-/postgres-array-2.0.0.tgz",
+      "integrity": "sha512-VpZrUqU5A69eQyW2c5CA1jtLecCsN2U/bD6VilrFDWq5+5UIEVO7nazS3TEcHf1zuPYO/sqGvUvW62g86RXZuA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "notices": [
+        {
+          "source": "node_modules/postgres-array/license",
+          "sha256": "764b88ead8dab3c5c15a3d38788495467d3b765004160547ddda64613260b7f8"
+        }
+      ]
+    },
+    {
+      "name": "postgres-bytea",
+      "version": "1.0.1",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/postgres-bytea/-/postgres-bytea-1.0.1.tgz",
+      "integrity": "sha512-5+5HqXnsZPE65IJZSMkZtURARZelel2oXUEO8rH83VS/hxH5vv1uHquPg5wZs8yMAfdv971IU+kcPUczi7NVBQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "notices": [
+        {
+          "source": "node_modules/postgres-bytea/license",
+          "sha256": "764b88ead8dab3c5c15a3d38788495467d3b765004160547ddda64613260b7f8"
+        }
+      ]
+    },
+    {
+      "name": "postgres-date",
+      "version": "1.0.7",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/postgres-date/-/postgres-date-1.0.7.tgz",
+      "integrity": "sha512-suDmjLVQg78nMK2UZ454hAG+OAW+HQPZ6n++TNDUX+L0+uUlLywnoxJKDou51Zm+zTCjrCl0Nq6J9C5hP9vK/Q==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "notices": [
+        {
+          "source": "node_modules/postgres-date/license",
+          "sha256": "764b88ead8dab3c5c15a3d38788495467d3b765004160547ddda64613260b7f8"
+        }
+      ]
+    },
+    {
+      "name": "postgres-interval",
+      "version": "1.2.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/postgres-interval/-/postgres-interval-1.2.0.tgz",
+      "integrity": "sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "dependencies": {
+        "xtend": "^4.0.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/postgres-interval/license",
+          "sha256": "764b88ead8dab3c5c15a3d38788495467d3b765004160547ddda64613260b7f8"
+        }
+      ]
+    },
+    {
+      "name": "prosemirror-commands",
+      "version": "1.7.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/prosemirror-commands/-/prosemirror-commands-1.7.2.tgz",
+      "integrity": "sha512-q6Q6szxqdu9Xd6EcdKsqXghu5nQdZTpB4Q9yd04WRc7/jt763e/rT60Owh0L1GYY+T46o5rD+9lEN36dZS43tw==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "prosemirror-model": "^1.0.0",
+        "prosemirror-state": "^1.0.0",
+        "prosemirror-transform": "^1.10.2"
+      },
+      "notices": [
+        {
+          "source": "node_modules/prosemirror-commands/LICENSE",
+          "sha256": "32b18408ca2d9dd65e84ab250271f939b82b6274b8724ed79f67ff37402b9649"
+        }
+      ],
+      "editorBytes": 7992
+    },
+    {
+      "name": "prosemirror-history",
+      "version": "1.5.3",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/prosemirror-history/-/prosemirror-history-1.5.3.tgz",
+      "integrity": "sha512-eVxyydMxDLDud1kfuLjv6TgNeu0gsjoSSZC88gRlZezUblmfhOjPPBI2Xe26619EwlO/0vdeeyio7DQTXj8GrA==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "prosemirror-state": "^1.2.2",
+        "prosemirror-transform": "^1.0.0",
+        "prosemirror-view": "^1.31.0",
+        "rope-sequence": "^1.3.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/prosemirror-history/LICENSE",
+          "sha256": "32b18408ca2d9dd65e84ab250271f939b82b6274b8724ed79f67ff37402b9649"
+        }
+      ],
+      "editorBytes": 6273
+    },
+    {
+      "name": "prosemirror-keymap",
+      "version": "1.2.3",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/prosemirror-keymap/-/prosemirror-keymap-1.2.3.tgz",
+      "integrity": "sha512-4HucRlpiLd1IPQQXNqeo81BGtkY8Ai5smHhKW9jjPKRc2wQIxksg7Hl1tTI2IfT2B/LgX6bfYvXxEpJl7aKYKw==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "prosemirror-state": "^1.0.0",
+        "w3c-keyname": "^2.2.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/prosemirror-keymap/LICENSE",
+          "sha256": "32b18408ca2d9dd65e84ab250271f939b82b6274b8724ed79f67ff37402b9649"
+        }
+      ],
+      "editorBytes": 1216
+    },
+    {
+      "name": "prosemirror-model",
+      "version": "1.25.13",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/prosemirror-model/-/prosemirror-model-1.25.13.tgz",
+      "integrity": "sha512-MlDMWGjYXaYOeCiO17jcybntCOzPnN+97U0809ke2QsgPtxW3n5/sD6ZKyJONUgMw1iP93ohZTjeKjnRJ7L6kQ==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "orderedmap": "^2.0.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/prosemirror-model/LICENSE",
+          "sha256": "32b18408ca2d9dd65e84ab250271f939b82b6274b8724ed79f67ff37402b9649"
+        }
+      ],
+      "editorBytes": 45013
+    },
+    {
+      "name": "prosemirror-state",
+      "version": "1.4.4",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/prosemirror-state/-/prosemirror-state-1.4.4.tgz",
+      "integrity": "sha512-6jiYHH2CIGbCfnxdHbXZ12gySFY/fz/ulZE333G6bPqIZ4F+TXo9ifiR86nAHpWnfoNjOb3o5ESi7J8Uz1jXHw==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "prosemirror-model": "^1.0.0",
+        "prosemirror-transform": "^1.0.0",
+        "prosemirror-view": "^1.27.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/prosemirror-state/LICENSE",
+          "sha256": "32b18408ca2d9dd65e84ab250271f939b82b6274b8724ed79f67ff37402b9649"
+        }
+      ],
+      "editorBytes": 11848
+    },
+    {
+      "name": "prosemirror-transform",
+      "version": "1.13.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/prosemirror-transform/-/prosemirror-transform-1.13.0.tgz",
+      "integrity": "sha512-vWI7Z5+bhUhc7Ntx4zLAUKKUMTMBEFtDXLU33fiWqOcyq3TMZhB0TRtQwWVVJPf45rGAB6DRxc26EJa+PaGdAA==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "prosemirror-model": "^1.21.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/prosemirror-transform/LICENSE",
+          "sha256": "32b18408ca2d9dd65e84ab250271f939b82b6274b8724ed79f67ff37402b9649"
+        }
+      ],
+      "editorBytes": 32640
+    },
+    {
+      "name": "prosemirror-view",
+      "version": "1.44.4",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/prosemirror-view/-/prosemirror-view-1.44.4.tgz",
+      "integrity": "sha512-en23VTenVnc5O2Mes9akMWcwuzVBSP32RLqRVH9n/aHqiVuz1dkQdDBPuE+S20HLVe7C2n66rrCgFBoHzJ7fOg==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "prosemirror-model": "^1.25.12",
+        "prosemirror-state": "^1.0.0",
+        "prosemirror-transform": "^1.13.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/prosemirror-view/LICENSE",
+          "sha256": "32b18408ca2d9dd65e84ab250271f939b82b6274b8724ed79f67ff37402b9649"
+        }
+      ],
+      "editorBytes": 99919
+    },
+    {
+      "name": "rope-sequence",
+      "version": "1.3.4",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/rope-sequence/-/rope-sequence-1.3.4.tgz",
+      "integrity": "sha512-UT5EDe2cu2E/6O4igUr5PSFs23nvvukicWHx6GnOPlHAiiYbzNuCRQCuiUdHJQcqKalLKlrYJnjY0ySGsXNQXQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/rope-sequence/LICENSE",
+          "sha256": "962bf55435d8d68b330d4fa9ef7eb1e9aac31ed04c597b0ce7b0c0f943a1db6d"
+        }
+      ],
+      "editorBytes": 3398
+    },
+    {
+      "name": "shebang-command",
+      "version": "2.0.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/shebang-command/-/shebang-command-2.0.0.tgz",
+      "integrity": "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "shebang-regex": "^3.0.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/shebang-command/license",
+          "sha256": "1407925f61282a6b72650585a14e4ab3674773c2ebee389fb2d0e4d11c21b5c1"
+        }
+      ]
+    },
+    {
+      "name": "shebang-regex",
+      "version": "3.0.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/shebang-regex/-/shebang-regex-3.0.0.tgz",
+      "integrity": "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/shebang-regex/license",
+          "sha256": "c9808a775260db5602f6a0c29f5f8b78e81f9666a33623fedfa34a22208b1063"
+        }
+      ]
+    },
+    {
+      "name": "signal-exit",
+      "version": "3.0.7",
+      "declaredLicense": "ISC",
+      "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.7.tgz",
+      "integrity": "sha512-wnD2ZE+l+SPC/uoS0vXeE9L1+0wuaMqKlfz9AMUo38JsyLSBWSFcHR1Rri62LZc12vLr1gb3jl7iwQhgwpAbGQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/signal-exit/LICENSE.txt",
+          "sha256": "fc5c72a172de77431df114615be9f47310fd93797dd741a1258552d116704e33"
+        }
+      ]
+    },
+    {
+      "name": "split2",
+      "version": "4.2.0",
+      "declaredLicense": "ISC",
+      "resolved": "https://registry.npmjs.org/split2/-/split2-4.2.0.tgz",
+      "integrity": "sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "notices": [
+        {
+          "source": "node_modules/split2/LICENSE",
+          "sha256": "a6f69779493956e3e43ad85d9f22a4cdfd0b330344dd0ded0c3049b587529203"
+        },
+        {
+          "source": "node_modules/split2/index.js",
+          "sha256": "a39b24081f1b5fac81c16de76514df3e891639de9fb761048ebccf6d4a00039e"
+        }
+      ]
+    },
+    {
+      "name": "strip-final-newline",
+      "version": "2.0.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/strip-final-newline/-/strip-final-newline-2.0.0.tgz",
+      "integrity": "sha512-BrpvfNAE3dcvq7ll3xVumzjKjZQ5tI1sEUIKr3Uoks0XUl45St3FlatVqef9prk4jRDzhW6WZg+3bk93y6pLjA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/strip-final-newline/license",
+          "sha256": "c9808a775260db5602f6a0c29f5f8b78e81f9666a33623fedfa34a22208b1063"
+        }
+      ]
+    },
+    {
+      "name": "typescript",
+      "version": "6.0.3",
+      "declaredLicense": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
+      "integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==",
+      "scope": "dev",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/typescript/LICENSE.txt",
+          "sha256": "d446a8c73d7bbe4872d6524b15ae206f9a2d7eb53f8c9cb6e6c893a43acc5276"
+        },
+        {
+          "source": "node_modules/typescript/ThirdPartyNoticeText.txt",
+          "sha256": "57756accac16650db8b09bf6a8c98bc774e15204bd7ad16ff719c7b30e1e18d3"
+        }
+      ]
+    },
+    {
+      "name": "undici-types",
+      "version": "7.24.6",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/undici-types/-/undici-types-7.24.6.tgz",
+      "integrity": "sha512-WRNW+sJgj5OBN4/0JpHFqtqzhpbnV0GuB+OozA9gCL7a993SmU+1JBZCzLNxYsbMfIeDL+lTsphD5jN5N+n0zg==",
+      "scope": "dev",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/undici-types/LICENSE",
+          "sha256": "fe64958bfaef10b1c9628b4ee9f1c48170b0219bd4b2a7ef4a0c41aebd920c9e"
+        }
+      ]
+    },
+    {
+      "name": "w3c-keyname",
+      "version": "2.2.8",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/w3c-keyname/-/w3c-keyname-2.2.8.tgz",
+      "integrity": "sha512-dpojBhNsCNN7T82Tm7k26A6G9ML3NkhDsnw9n/eoxSRlVBB4CEtIQ/KTCLI2Fwf3ataSXRhYFkQi3SlnFwPvPQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/w3c-keyname/LICENSE",
+          "sha256": "4c54c0a6cedf9284bd56748ea6eb49bc0b3a5c8c621b17ccd0e1d9ffdb1a3a8f"
+        }
+      ],
+      "editorBytes": 1495
+    },
+    {
+      "name": "which",
+      "version": "2.0.2",
+      "declaredLicense": "ISC",
+      "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
+      "integrity": "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "isexe": "^2.0.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/which/LICENSE",
+          "sha256": "0ae52fe329ccfd23fedbd688361bd0dedaf5cae3e3516eb2ad17831f2d8b347c"
+        }
+      ]
+    },
+    {
+      "name": "xdg-app-paths",
+      "version": "5.1.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/xdg-app-paths/-/xdg-app-paths-5.1.0.tgz",
+      "integrity": "sha512-RAQ3WkPf4KTU1A8RtFx3gWywzVKe00tfOPFfl2NDGqbIFENQO4kqAJp7mhQjNj/33W5x5hiWWUdyfPq/5SU3QA==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "xdg-portable": "^7.0.0"
+      },
+      "notices": [
+        {
+          "source": "node_modules/xdg-app-paths/license",
+          "sha256": "096d38c8d6ccb7ade82772e5bebfc237ad2a5cd422ff3d172d0a7ef45ae5b8c1"
+        }
+      ]
+    },
+    {
+      "name": "xdg-portable",
+      "version": "7.3.0",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/xdg-portable/-/xdg-portable-7.3.0.tgz",
+      "integrity": "sha512-sqMMuL1rc0FmMBOzCpd0yuy9trqF2yTTVe+E9ogwCSWQCdDEtQUwrZPT6AxqtsFGRNxycgncbP/xmOOSPw5ZUw==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "dependencies": {
+        "os-paths": "^4.0.1"
+      },
+      "notices": [
+        {
+          "source": "node_modules/xdg-portable/LICENSE",
+          "sha256": "096d38c8d6ccb7ade82772e5bebfc237ad2a5cd422ff3d172d0a7ef45ae5b8c1"
+        }
+      ]
+    },
+    {
+      "name": "xtend",
+      "version": "4.0.2",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/xtend/-/xtend-4.0.2.tgz",
+      "integrity": "sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==",
+      "scope": "runtime",
+      "direct": false,
+      "optional": false,
+      "macInstall": "included",
+      "server": {
+        "scope": "runtime",
+        "direct": false,
+        "optional": false
+      },
+      "notices": [
+        {
+          "source": "node_modules/xtend/LICENSE",
+          "sha256": "5c9d0334d815bf27bab1f5b67e9788b66e82f5e03774db757ad12fdebd8be10e"
+        }
+      ]
+    },
+    {
+      "name": "zod",
+      "version": "4.6.7",
+      "declaredLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/zod/-/zod-4.6.7.tgz",
+      "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==",
+      "scope": "runtime",
+      "direct": true,
+      "optional": false,
+      "macInstall": "included",
+      "notices": [
+        {
+          "source": "node_modules/zod/LICENSE",
+          "sha256": "f61cacc2acb8b71aa79a128b3e732bf25e02aab40747bbbd5bf00c97c9cda28d"
+        }
+      ]
+    }
+  ]
+}

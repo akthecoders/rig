@@ -1,0 +1,226 @@
+import SwiftUI
+
+struct AdaptiveDeliveryView: View {
+    let c:AdaptiveClient
+    @State private var list = [Record]()
+    @State private var files = [Record]()
+    @State private var selected = Set<String>()
+    @State private var draft:Record = [:]
+    @State private var repo = ""
+    @State private var base = ""
+    @State private var head = ""
+    @State private var summary = ""
+    @State private var checks = ""
+    @State private var risks = ""
+    @State private var findings = ""
+    @State private var questions = ""
+    @State private var title = ""
+    @State private var bodyText = ""
+    @State private var rollback = ""
+    @State private var policy = ""
+    @State private var ci = ""
+    @State private var release = ""
+    @State private var metrics = Set<String>()
+    @State private var editing = false
+    @State private var review = false
+
+    private var changes:[Record] { files.filter { ["source","contract","ci","test"].contains($0.str("kind")) && $0["changed"] as? Bool == true && $0["conflict"] as? Bool != true } }
+    private func lines(_ s:String) -> [String] { s.components(separatedBy:.newlines).map { $0.trimmingCharacters(in:.whitespaces) }.filter { !$0.isEmpty } }
+    private func load() async throws {
+        list = try await c.call("delivery.list",task:true).rows("items")
+        files = try await c.call("file.list",task:true).rows("files")
+    }
+    private func choose(_ r:Record) {
+        draft = r
+        let plan = r.obj("plan"), critique = r.obj("critique"), pr = r.obj("pr")
+        summary = plan.str("summary"); checks = (plan["checks"] as? [String] ?? []).joined(separator:"\n")
+        risks = (plan["risks"] as? [String] ?? []).joined(separator:"\n")
+        findings = (critique["findings"] as? [String] ?? []).joined(separator:"\n")
+        questions = (critique["openQuestions"] as? [String] ?? []).joined(separator:"\n")
+        title = pr.str("title"); bodyText = pr.str("body"); rollback = pr.str("rollback")
+        repo = r.obj("bundle").str("repository"); base = r.obj("bundle").str("base"); head = r.obj("bundle").str("head")
+        policy = r.obj("ci").obj("policy").str("fileId"); ci = r.obj("ci").obj("source").str("fileId")
+        release = r.obj("release").obj("source").str("fileId"); metrics = Set(r.obj("release").rows("metrics").map { $0.str("fileId") })
+        selected = []; editing = r.isEmpty; review = false
+    }
+    private func save(_ op:String, _ fields:Record) {
+        var input = fields.plus(["expectedTaskRevision":c.revision])
+        if !draft.isEmpty { input["deliveryId"] = draft.str("deliveryId"); input["expectedRevision"] = draft.str("revision") }
+        c.perform { choose(try await c.call("delivery."+op,input,task:true)); try await load() }
+    }
+    var body:some View {
+        HStack {
+            Menu("Saved deliveries") {
+                AdaptiveRows(rows:list) { r in Button(r.str("lastAction").capitalized+" · "+String(r.str("deliveryId").prefix(8))) {
+                    c.perform { choose(try await c.call("delivery.get",["deliveryId":r.str("deliveryId")],task:true)) }
+                } }
+            }.disabled(list.isEmpty)
+            Button("New delivery") { choose([:]) }
+            Spacer()
+            Button("Refresh") { c.perform {
+                try await load()
+                if !draft.isEmpty { choose(try await c.call("delivery.get",["deliveryId":draft.str("deliveryId")],task:true)) }
+            } }
+        }
+        if draft.isEmpty || editing { editor } else { detail }
+        Color.clear.frame(height:0).onAppear { c.perform { try await load() } }
+            .confirmationDialog("Record a private review of these exact drafts and observations?",isPresented:$review) {
+                Button("Record private review") { save("review",["reviewDigest":draft.str("reviewDigest")]) }
+            }
+    }
+    private var editor:some View {
+        Panel {
+            Text(draft.isEmpty ? "Prepare a private delivery" : "Edit delivery notes").font(.headline)
+            if draft.isEmpty {
+                TextField("Repository label (owner/repository)",text:$repo)
+                HStack { TextField("Base ref",text:$base); TextField("Head ref",text:$head) }
+                if changes.isEmpty { Text("Save a changed source, test, contract or CI draft in Files to prepare a delivery.").foregroundStyle(.secondary) }
+                AdaptiveRows(rows:changes) { f in
+                    let id = f.str("fileId")
+                    Toggle(f.str("name"),isOn:Binding(get:{ selected.contains(id) },set:{ if $0 { selected.insert(id) } else { selected.remove(id) } }))
+                }
+            }
+            TextField("Plan summary",text:$summary,axis:.vertical)
+            TextField("Proposed checks, one per line",text:$checks,axis:.vertical)
+            TextField("Risks, one per line",text:$risks,axis:.vertical)
+            TextField("Critique findings, one per line",text:$findings,axis:.vertical)
+            TextField("Open questions, one per line",text:$questions,axis:.vertical)
+            TextField("Proposed PR title",text:$title)
+            TextField("PR description",text:$bodyText,axis:.vertical)
+            TextField("Rollback plan",text:$rollback,axis:.vertical)
+            HStack {
+                Button(draft.isEmpty ? "Prepare private bundle" : "Save revision") {
+                    var fields:Record = ["plan":["summary":summary,"checks":lines(checks),"risks":lines(risks)] as Record,
+                                         "critique":["findings":lines(findings),"openQuestions":lines(questions)],
+                                         "pr":["title":title,"body":bodyText,"rollback":rollback]]
+                    if draft.isEmpty { fields = fields.plus(["repository":repo,"base":base,"head":head,"fileIds":selected.sorted()]) }
+                    save(draft.isEmpty ? "prepare" : "update",fields)
+                }.disabled([title,bodyText,rollback,summary].contains { $0.isEmpty } || draft.isEmpty && (selected.isEmpty || repo.isEmpty || base.isEmpty || head.isEmpty))
+                .buttonStyle(.borderedProminent)
+                if !draft.isEmpty { Button("Cancel") { choose(draft) } }
+            }
+        }
+    }
+    private func sourcePicker(_ label:String,_ kind:String,_ value:Binding<String>) -> some View {
+        Picker(label,selection:value) {
+            Text("No attachment").tag("")
+            AdaptiveRows(rows:files.filter { $0.str("kind") == kind }) { f in Text(verbatim:f.str("name")).tag(f.str("fileId")) }
+        }
+    }
+    private var detail:some View {
+        VStack(alignment:.leading,spacing:13) {
+            Panel {
+                Text(verbatim:draft.obj("pr").str("title","Delivery")).font(.title3.bold())
+                Text(verbatim:draft.str("status").capitalized+" · Revision "+draft.str("revision")).foregroundStyle(.tint)
+                Text(verbatim:[repo,base,head].filter { !$0.isEmpty }.joined(separator:" · "))
+                if draft.str("status") != "unavailable" {
+                    Text(verbatim:summary); Text(verbatim:bodyText).textSelection(.enabled)
+                    LabeledContent("Rollback",value:rollback)
+                    AdaptiveRows(rows:draft.obj("bundle").rows("files")) { f in
+                        DisclosureGroup(f.str("name")) { Text(verbatim:f.str("diff")).font(.body.monospaced()).textSelection(.enabled) }
+                    }
+                    ForEach(draft.obj("critique")["assessment"] as? [String] ?? [],id:\.self) { Text(verbatim:$0).foregroundStyle(.secondary) }
+                }
+                if !["stale","unavailable"].contains(draft.str("status")) {
+                    HStack {
+                        Button("Edit plan and PR text") { editing = true }
+                        if !draft.str("reviewDigest").isEmpty { Button("Review bundle") { review = true } }
+                    }
+                }
+            }
+            if !["stale","unavailable"].contains(draft.str("status")) {
+                AdaptiveVerificationView(c:c,draft:draft).id(draft.str("deliveryId")+"/"+draft.str("revision"))
+                Panel {
+                    Text("Supplied CI and release evidence").font(.headline)
+                    ForEach(["ci","release"],id:\.self) { key in
+                        let report = draft.obj(key)
+                        Text(verbatim:key.uppercased()+" · "+report.str("status")+" "+report.str("reason")).bold()
+                        AdaptiveRows(rows:report.rows("checks")) { check in Text(verbatim:check.str("name")+" · "+check.str("status")) }
+                        AdaptiveRows(rows:report.rows("objectives")) { objective in Text(verbatim:objective.obj("objective").str("name")+" · "+objective.str("status")) }
+                    }
+                    DisclosureGroup("Update evidence attachments") {
+                        sourcePicker("Branch policy","decision",$policy); sourcePicker("CI","ci",$ci); sourcePicker("Release","release",$release)
+                        AdaptiveRows(rows:files.filter { $0.str("kind") == "metrics" }) { f in
+                            let id = f.str("fileId")
+                            Toggle(f.str("name"),isOn:Binding(get:{ metrics.contains(id) },set:{ if $0 { metrics.insert(id) } else { metrics.remove(id) } }))
+                        }
+                        Button("Save evidence revision") {
+                            var fields:Record = ["metricFileIds":metrics.sorted()]
+                            for (k,v) in [("ciFileId",ci),("policyFileId",policy),("releaseFileId",release)] { fields[k] = v.isEmpty ? NSNull() as Any : v as Any }
+                            save("update",fields)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct AdaptiveVerificationView: View {
+    let c:AdaptiveClient
+    let draft:Record
+    @State private var toolchain = "node"
+    @State private var normal = "unit"
+    @State private var withheld = "negative-case"
+    @State private var seconds = 60
+    @State private var kb = 16
+    @State private var manifest:Record = [:]
+    @State private var results = [String:String]()
+    @State private var attempts = 0
+    @State private var simulation:Record = [:]
+    private var target:Record { ["expectedTaskRevision":c.revision,"deliveryId":draft.str("deliveryId"),"expectedRevision":draft.str("revision")] }
+    var body:some View {
+        DisclosureGroup("Verification rehearsal") {
+            VStack(alignment:.leading,spacing:8) {
+                if manifest.isEmpty {
+                    Picker("Toolchain",selection:$toolchain) {
+                        ForEach(["node","python","swift"],id:\.self) { Text($0.capitalized).tag($0) }
+                    }.onChange(of:toolchain) { _,_ in normal = "unit" }
+                    Picker("Baseline and candidate check",selection:$normal) {
+                        ForEach(["unit","contract",toolchain == "swift" ? "build" : "typecheck"],id:\.self) { Text($0).tag($0) }
+                    }
+                    Picker("Independent case",selection:$withheld) {
+                        ForEach(["negative-case","independent-unit","independent-contract"],id:\.self) { Text($0).tag($0) }
+                    }
+                    Stepper("Time budget   \(seconds)s",value:$seconds,in:1...180)
+                    Stepper("Output budget   \(kb) KiB",value:$kb,in:1...64)
+                    Button("Preview verification manifest") { c.perform {
+                        let policy:Record = ["toolchain":toolchain,"checks":[normal],"withheld":[withheld],
+                                             "maxSteps":3,"maxSeconds":seconds,"maxOutputBytes":kb*1024]
+                        manifest = try await c.call("delivery.manifest",target.plus(["policy":policy]),task:true)
+                    } }
+                } else {
+                    Text("Supplied simulation · "+manifest.obj("runtime").str("state")+" runtime").font(.headline)
+                    Text(verbatim:manifest.str("manifestDigest")).textSelection(.enabled).font(.caption.monospaced())
+                    AdaptiveRows(rows:manifest.obj("reversal").rows("files")) { file in
+                        DisclosureGroup("Reversal · "+file.str("path")) { Text(verbatim:file.str("diff")).textSelection(.enabled) }
+                    }
+                    ForEach(["baseline","candidate","withheld"],id:\.self) { stage in
+                        Picker(stage.capitalized+" · "+(stage == "withheld" ? withheld : normal),
+                               selection:Binding(get:{ results[stage] ?? "" },set:{ results[stage] = $0 })) {
+                            Text("Missing").tag("")
+                            ForEach(["passed","failed","unavailable"],id:\.self) { Text($0.capitalized).tag($0) }
+                        }
+                    }
+                    Stepper("Supplied repair attempts   \(attempts)",value:$attempts,in:0...1)
+                    HStack {
+                        Button("Compare supplied outcomes") { c.perform {
+                            let receipts:[Record] = results.compactMap { stage,value in
+                                guard !value.isEmpty else { return nil }
+                                return ["stage":stage,"checkId":stage == "withheld" ? withheld : normal,"outcome":value]
+                            }
+                            let fields:Record = ["policy":manifest.obj("policy"),"manifestDigest":manifest.str("manifestDigest"),"receipts":receipts,"repairAttempts":attempts]
+                            simulation = try await c.call("delivery.simulate",target.plus(fields),task:true)
+                        } }
+                        Button("Change manifest") { manifest = [:]; simulation = [:]; results = [:]; attempts = 0 }
+                    }
+                    if !simulation.isEmpty {
+                        Text(verbatim:simulation.str("status")).bold()
+                        ForEach(simulation["gaps"] as? [String] ?? [],id:\.self) { Text(verbatim:$0) }
+                        Text(verbatim:simulation.obj("repair").str("recommendation"))
+                    }
+                }
+            }
+        }
+    }
+}

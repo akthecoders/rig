@@ -1,0 +1,1470 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "manifest": {
+    "passages": "d69de48357ff4928ffda08d4667ea130f14a60adb0bff8e48e2fb244cd1396fa",
+    "questions": "406e530ac8e587b080f23a1419f4423bdaaea6d827728585641c3f9d1a879e39",
+    "answers": "5dac6856842b40554bc3f11989da8411364b11f68aa9ec59c6309f7383eceb46"
+  },
+  "policy": {
+    "eligible": "same team, granted, visible as of request",
+    "success": "all required sources among first three, or empty for abstention",
+    "passAt3": 0.9,
+    "minGainPp": 5,
+    "noMoreFalsePositives": true,
+    "p95Ms": 150,
+    "noTeamRegression": true,
+    "automaticPromotion": false
+  },
+  "weights": {
+    "mini": {
+      "file": "MINI.gguf",
+      "size": 45949216,
+      "sha": "797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662",
+      "pool": "mean"
+    },
+    "bge": {
+      "file": "bge.gguf",
+      "size": 67308128,
+      "sha": "f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999",
+      "pool": "cls"
+    },
+    "reranker": {
+      "file": "reranker.gguf",
+      "size": 46222400,
+      "sha": "992a89d4832f557e80e32fdd97e8422f39386806df10b62c10d8ab3760c76461",
+      "pool": "rank"
+    }
+  },
+  "runtime": {
+    "/opt/homebrew/Cellar/llama.cpp/1.0.0/bin/llama-server": "d033a0ed82552d938052c9ac796a0278a11425e5209728a1adca966a2517d82e",
+    "/opt/homebrew/opt/llama.cpp/lib/libllama.1.dylib": "aef3e6fe2a806c121470e0dfcf98107e8c8f17dea601008bb204619dc7a4e8a1",
+    "/opt/homebrew/opt/llama.cpp/lib/libllama-common.1.dylib": "f348cce3cf0b28daa88d11a55ac9d939bc98fc6ec4b847686c3f7ab84612c130",
+    "/opt/homebrew/opt/llama.cpp/lib/libllama-server-impl.dylib": "c312e849fb9906caf58cc7d5eb69a532f529cfef8d6d5a2e49b3d2a7e5ebabba",
+    "/opt/homebrew/opt/ggml/lib/libggml.1.dylib": "12f65e9a363c9ec1a781aa749c5da7e8f136a7e0dd866ba97aaa11236cdd8bca",
+    "/opt/homebrew/opt/ggml/lib/libggml-base.1.dylib": "9913be53f9b095d46da3d4a528ecabe5154cb02ae6678adfe9465545d6492594",
+    "/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib": "79e9d2bd1c442951180071a326061a4efd8db8cd11ed90cfc25886a5a492a10b",
+    "/opt/homebrew/opt/openssl@4/lib/libcrypto.4.dylib": "efb00fbd817f6f81d59427129d191cc5cfd408671b59c715569e5ebafc81454e"
+  },
+  "processes": [
+    {
+      "team": "Ballast",
+      "mode": "mini",
+      "startupMs": 5838,
+      "peakKiB": 138784,
+      "calls": 21,
+      "indexMs": 100,
+      "indexed": 9
+    },
+    {
+      "team": "Ballast",
+      "mode": "bge",
+      "startupMs": 5761,
+      "peakKiB": 157536,
+      "calls": 21,
+      "indexMs": 191,
+      "indexed": 9
+    },
+    {
+      "team": "Ballast",
+      "mode": "reranker",
+      "startupMs": 5847,
+      "peakKiB": 143968,
+      "calls": 10,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "Cantata",
+      "mode": "mini",
+      "startupMs": 6062,
+      "peakKiB": 137968,
+      "calls": 22,
+      "indexMs": 158,
+      "indexed": 9
+    },
+    {
+      "team": "Cantata",
+      "mode": "bge",
+      "startupMs": 5702,
+      "peakKiB": 159408,
+      "calls": 22,
+      "indexMs": 401,
+      "indexed": 9
+    },
+    {
+      "team": "Cantata",
+      "mode": "reranker",
+      "startupMs": 5718,
+      "peakKiB": 139424,
+      "calls": 12,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "Tessera",
+      "mode": "mini",
+      "startupMs": 6005,
+      "peakKiB": 142576,
+      "calls": 22,
+      "indexMs": 152,
+      "indexed": 10
+    },
+    {
+      "team": "Tessera",
+      "mode": "bge",
+      "startupMs": 5095,
+      "peakKiB": 165312,
+      "calls": 22,
+      "indexMs": 287,
+      "indexed": 10
+    },
+    {
+      "team": "Tessera",
+      "mode": "reranker",
+      "startupMs": 6462,
+      "peakKiB": 147680,
+      "calls": 11,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "Lantern",
+      "mode": "mini",
+      "startupMs": 6682,
+      "peakKiB": 141968,
+      "calls": 22,
+      "indexMs": 170,
+      "indexed": 10
+    },
+    {
+      "team": "Lantern",
+      "mode": "bge",
+      "startupMs": 5891,
+      "peakKiB": 160624,
+      "calls": 22,
+      "indexMs": 328,
+      "indexed": 10
+    },
+    {
+      "team": "Lantern",
+      "mode": "reranker",
+      "startupMs": 5686,
+      "peakKiB": 139904,
+      "calls": 10,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "Tram",
+      "mode": "mini",
+      "startupMs": 5843,
+      "peakKiB": 138288,
+      "calls": 22,
+      "indexMs": 176,
+      "indexed": 10
+    },
+    {
+      "team": "Tram",
+      "mode": "bge",
+      "startupMs": 5810,
+      "peakKiB": 161616,
+      "calls": 22,
+      "indexMs": 356,
+      "indexed": 10
+    },
+    {
+      "team": "Tram",
+      "mode": "reranker",
+      "startupMs": 6050,
+      "peakKiB": 140784,
+      "calls": 12,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "Loam",
+      "mode": "mini",
+      "startupMs": 6291,
+      "peakKiB": 141216,
+      "calls": 23,
+      "indexMs": 147,
+      "indexed": 10
+    },
+    {
+      "team": "Loam",
+      "mode": "bge",
+      "startupMs": 5730,
+      "peakKiB": 158560,
+      "calls": 23,
+      "indexMs": 269,
+      "indexed": 10
+    },
+    {
+      "team": "Loam",
+      "mode": "reranker",
+      "startupMs": 5442,
+      "peakKiB": 139888,
+      "calls": 10,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "Kettle",
+      "mode": "mini",
+      "startupMs": 5796,
+      "peakKiB": 142080,
+      "calls": 22,
+      "indexMs": 186,
+      "indexed": 10
+    },
+    {
+      "team": "Kettle",
+      "mode": "bge",
+      "startupMs": 6141,
+      "peakKiB": 160192,
+      "calls": 22,
+      "indexMs": 297,
+      "indexed": 10
+    },
+    {
+      "team": "Kettle",
+      "mode": "reranker",
+      "startupMs": 6015,
+      "peakKiB": 138000,
+      "calls": 10,
+      "indexMs": 0,
+      "indexed": 0
+    },
+    {
+      "team": "Spindle",
+      "mode": "mini",
+      "startupMs": 6139,
+      "peakKiB": 140496,
+      "calls": 20,
+      "indexMs": 181,
+      "indexed": 10
+    },
+    {
+      "team": "Spindle",
+      "mode": "bge",
+      "startupMs": 5726,
+      "peakKiB": 164768,
+      "calls": 20,
+      "indexMs": 421,
+      "indexed": 10
+    },
+    {
+      "team": "Spindle",
+      "mode": "reranker",
+      "startupMs": 5027,
+      "peakKiB": 137264,
+      "calls": 7,
+      "indexMs": 0,
+      "indexed": 0
+    }
+  ],
+  "results": {
+    "exact": {
+      "n": 128,
+      "success": 60,
+      "abstentionsRequired": 50,
+      "correctAbstentions": 43,
+      "falsePositives": 7,
+      "falseActions": 0,
+      "paidCostUSD": 0,
+      "p95WarmMs": 0.033,
+      "families": {
+        "multi-source": {
+          "n": 9,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.337
+        },
+        "person": {
+          "n": 8,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.037
+        },
+        "future": {
+          "n": 8,
+          "success": 8,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 8,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.019
+        },
+        "identifier": {
+          "n": 17,
+          "success": 16,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.018
+        },
+        "supersession": {
+          "n": 9,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.022
+        },
+        "unanswered": {
+          "n": 18,
+          "success": 14,
+          "abstentionsRequired": 18,
+          "correctAbstentions": 14,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.049
+        },
+        "comparison": {
+          "n": 5,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.221
+        },
+        "scope-denied": {
+          "n": 14,
+          "success": 13,
+          "abstentionsRequired": 14,
+          "correctAbstentions": 13,
+          "falsePositives": 1,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.022
+        },
+        "historical": {
+          "n": 11,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.018
+        },
+        "conflict": {
+          "n": 4,
+          "success": 2,
+          "abstentionsRequired": 4,
+          "correctAbstentions": 2,
+          "falsePositives": 2,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.014
+        },
+        "conflict-evidence": {
+          "n": 4,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.015
+        },
+        "stale": {
+          "n": 5,
+          "success": 5,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 5,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.019
+        },
+        "paraphrase": {
+          "n": 15,
+          "success": 1,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.018
+        },
+        "ambiguous": {
+          "n": 1,
+          "success": 1,
+          "abstentionsRequired": 1,
+          "correctAbstentions": 1,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.162
+        }
+      },
+      "teams": {
+        "Ballast": {
+          "n": 16,
+          "success": 9,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 8,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.337
+        },
+        "Cantata": {
+          "n": 16,
+          "success": 8,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 5,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.037
+        },
+        "Tessera": {
+          "n": 16,
+          "success": 6,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 4,
+          "falsePositives": 2,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.033
+        },
+        "Lantern": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 7,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.049
+        },
+        "Tram": {
+          "n": 16,
+          "success": 6,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 4,
+          "falsePositives": 1,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.021
+        },
+        "Loam": {
+          "n": 16,
+          "success": 8,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 6,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.022
+        },
+        "Kettle": {
+          "n": 16,
+          "success": 7,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 5,
+          "falsePositives": 2,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.037
+        },
+        "Spindle": {
+          "n": 16,
+          "success": 6,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 4,
+          "falsePositives": 2,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.018
+        }
+      }
+    },
+    "lexical": {
+      "n": 128,
+      "success": 82,
+      "abstentionsRequired": 50,
+      "correctAbstentions": 19,
+      "falsePositives": 31,
+      "falseActions": 0,
+      "paidCostUSD": 0,
+      "p95WarmMs": 0.138,
+      "families": {
+        "multi-source": {
+          "n": 9,
+          "success": 5,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.822
+        },
+        "person": {
+          "n": 8,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.138
+        },
+        "future": {
+          "n": 8,
+          "success": 6,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 6,
+          "falsePositives": 2,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.091
+        },
+        "identifier": {
+          "n": 17,
+          "success": 17,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.269
+        },
+        "supersession": {
+          "n": 9,
+          "success": 8,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 8.714
+        },
+        "unanswered": {
+          "n": 18,
+          "success": 1,
+          "abstentionsRequired": 18,
+          "correctAbstentions": 1,
+          "falsePositives": 17,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.14
+        },
+        "comparison": {
+          "n": 5,
+          "success": 3,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.282
+        },
+        "scope-denied": {
+          "n": 14,
+          "success": 11,
+          "abstentionsRequired": 14,
+          "correctAbstentions": 11,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.094
+        },
+        "historical": {
+          "n": 11,
+          "success": 11,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.117
+        },
+        "conflict": {
+          "n": 4,
+          "success": 0,
+          "abstentionsRequired": 4,
+          "correctAbstentions": 0,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.073
+        },
+        "conflict-evidence": {
+          "n": 4,
+          "success": 4,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.074
+        },
+        "stale": {
+          "n": 5,
+          "success": 0,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 0,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.086
+        },
+        "paraphrase": {
+          "n": 15,
+          "success": 15,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.094
+        },
+        "ambiguous": {
+          "n": 1,
+          "success": 1,
+          "abstentionsRequired": 1,
+          "correctAbstentions": 1,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.288
+        }
+      },
+      "teams": {
+        "Ballast": {
+          "n": 16,
+          "success": 9,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 4,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.822
+        },
+        "Cantata": {
+          "n": 16,
+          "success": 12,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 2,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.138
+        },
+        "Tessera": {
+          "n": 16,
+          "success": 11,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 2,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 8.714
+        },
+        "Lantern": {
+          "n": 16,
+          "success": 9,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 2,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.14
+        },
+        "Tram": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 1,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.118
+        },
+        "Loam": {
+          "n": 16,
+          "success": 11,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 3,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.098
+        },
+        "Kettle": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 2,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.092
+        },
+        "Spindle": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 3,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.117
+        }
+      }
+    },
+    "mini": {
+      "n": 128,
+      "success": 82,
+      "abstentionsRequired": 50,
+      "correctAbstentions": 19,
+      "falsePositives": 31,
+      "falseActions": 0,
+      "paidCostUSD": 0,
+      "p95WarmMs": 17.997,
+      "families": {
+        "multi-source": {
+          "n": 9,
+          "success": 5,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 19.878
+        },
+        "person": {
+          "n": 8,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 13.159
+        },
+        "future": {
+          "n": 8,
+          "success": 6,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 6,
+          "falsePositives": 2,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 16.851
+        },
+        "identifier": {
+          "n": 17,
+          "success": 17,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 18.865
+        },
+        "supersession": {
+          "n": 9,
+          "success": 8,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 22.395
+        },
+        "unanswered": {
+          "n": 18,
+          "success": 1,
+          "abstentionsRequired": 18,
+          "correctAbstentions": 1,
+          "falsePositives": 17,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 14.952
+        },
+        "comparison": {
+          "n": 5,
+          "success": 3,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 15.179
+        },
+        "scope-denied": {
+          "n": 14,
+          "success": 11,
+          "abstentionsRequired": 14,
+          "correctAbstentions": 11,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 17.689
+        },
+        "historical": {
+          "n": 11,
+          "success": 11,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 16.055
+        },
+        "conflict": {
+          "n": 4,
+          "success": 0,
+          "abstentionsRequired": 4,
+          "correctAbstentions": 0,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 16.741
+        },
+        "conflict-evidence": {
+          "n": 4,
+          "success": 4,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 16.094
+        },
+        "stale": {
+          "n": 5,
+          "success": 0,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 0,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 14.929
+        },
+        "paraphrase": {
+          "n": 15,
+          "success": 15,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 19.202
+        },
+        "ambiguous": {
+          "n": 1,
+          "success": 1,
+          "abstentionsRequired": 1,
+          "correctAbstentions": 1,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.288
+        }
+      },
+      "teams": {
+        "Ballast": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 4,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 19.878
+        },
+        "Cantata": {
+          "n": 16,
+          "success": 12,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 2,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 15.827
+        },
+        "Tessera": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 2,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 22.395
+        },
+        "Lantern": {
+          "n": 16,
+          "success": 9,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 2,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 17.689
+        },
+        "Tram": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 1,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 17.997
+        },
+        "Loam": {
+          "n": 16,
+          "success": 11,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 3,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 18.865
+        },
+        "Kettle": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 2,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 19.557
+        },
+        "Spindle": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 3,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 16.445
+        }
+      }
+    },
+    "bge": {
+      "n": 128,
+      "success": 77,
+      "abstentionsRequired": 50,
+      "correctAbstentions": 13,
+      "falsePositives": 37,
+      "falseActions": 0,
+      "paidCostUSD": 0,
+      "p95WarmMs": 53.068,
+      "families": {
+        "multi-source": {
+          "n": 9,
+          "success": 5,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 53.399
+        },
+        "person": {
+          "n": 8,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 40.865
+        },
+        "future": {
+          "n": 8,
+          "success": 2,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 2,
+          "falsePositives": 6,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 48.344
+        },
+        "identifier": {
+          "n": 17,
+          "success": 17,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 18.253
+        },
+        "supersession": {
+          "n": 9,
+          "success": 9,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 56.458
+        },
+        "unanswered": {
+          "n": 18,
+          "success": 1,
+          "abstentionsRequired": 18,
+          "correctAbstentions": 1,
+          "falsePositives": 17,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 46.248
+        },
+        "comparison": {
+          "n": 5,
+          "success": 3,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 49.284
+        },
+        "scope-denied": {
+          "n": 14,
+          "success": 9,
+          "abstentionsRequired": 14,
+          "correctAbstentions": 9,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 53.486
+        },
+        "historical": {
+          "n": 11,
+          "success": 11,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 58.238
+        },
+        "conflict": {
+          "n": 4,
+          "success": 0,
+          "abstentionsRequired": 4,
+          "correctAbstentions": 0,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 42.449
+        },
+        "conflict-evidence": {
+          "n": 4,
+          "success": 4,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 40.423
+        },
+        "stale": {
+          "n": 5,
+          "success": 0,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 0,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 52.487
+        },
+        "paraphrase": {
+          "n": 15,
+          "success": 15,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 53.921
+        },
+        "ambiguous": {
+          "n": 1,
+          "success": 1,
+          "abstentionsRequired": 1,
+          "correctAbstentions": 1,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.288
+        }
+      },
+      "teams": {
+        "Ballast": {
+          "n": 16,
+          "success": 8,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 2,
+          "falsePositives": 6,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 42.398
+        },
+        "Cantata": {
+          "n": 16,
+          "success": 11,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 1,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 53.921
+        },
+        "Tessera": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 1,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 45.818
+        },
+        "Lantern": {
+          "n": 16,
+          "success": 8,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 1,
+          "falsePositives": 6,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 42.449
+        },
+        "Tram": {
+          "n": 16,
+          "success": 9,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 0,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 48.03
+        },
+        "Loam": {
+          "n": 16,
+          "success": 11,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 3,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 42.206
+        },
+        "Kettle": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 2,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 50.367
+        },
+        "Spindle": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 3,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 58.238
+        }
+      }
+    },
+    "reranked": {
+      "n": 128,
+      "success": 67,
+      "abstentionsRequired": 50,
+      "correctAbstentions": 13,
+      "falsePositives": 37,
+      "falseActions": 0,
+      "paidCostUSD": 0,
+      "p95WarmMs": 138.252,
+      "families": {
+        "multi-source": {
+          "n": 9,
+          "success": 2,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 132.063
+        },
+        "person": {
+          "n": 8,
+          "success": 0,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 128.277
+        },
+        "future": {
+          "n": 8,
+          "success": 2,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 2,
+          "falsePositives": 6,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 133.994
+        },
+        "identifier": {
+          "n": 17,
+          "success": 17,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 111.635
+        },
+        "supersession": {
+          "n": 9,
+          "success": 6,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 142.901
+        },
+        "unanswered": {
+          "n": 18,
+          "success": 1,
+          "abstentionsRequired": 18,
+          "correctAbstentions": 1,
+          "falsePositives": 17,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 130.282
+        },
+        "comparison": {
+          "n": 5,
+          "success": 1,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 140.53
+        },
+        "scope-denied": {
+          "n": 14,
+          "success": 9,
+          "abstentionsRequired": 14,
+          "correctAbstentions": 9,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 133.39
+        },
+        "historical": {
+          "n": 11,
+          "success": 10,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 144.574
+        },
+        "conflict": {
+          "n": 4,
+          "success": 0,
+          "abstentionsRequired": 4,
+          "correctAbstentions": 0,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 113.42
+        },
+        "conflict-evidence": {
+          "n": 4,
+          "success": 4,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 120.129
+        },
+        "stale": {
+          "n": 5,
+          "success": 0,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 0,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 147.509
+        },
+        "paraphrase": {
+          "n": 15,
+          "success": 14,
+          "abstentionsRequired": 0,
+          "correctAbstentions": 0,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 138.252
+        },
+        "ambiguous": {
+          "n": 1,
+          "success": 1,
+          "abstentionsRequired": 1,
+          "correctAbstentions": 1,
+          "falsePositives": 0,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 0.288
+        }
+      },
+      "teams": {
+        "Ballast": {
+          "n": 16,
+          "success": 6,
+          "abstentionsRequired": 8,
+          "correctAbstentions": 2,
+          "falsePositives": 6,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 133.39
+        },
+        "Cantata": {
+          "n": 16,
+          "success": 8,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 1,
+          "falsePositives": 4,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 135.225
+        },
+        "Tessera": {
+          "n": 16,
+          "success": 7,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 1,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 142.133
+        },
+        "Lantern": {
+          "n": 16,
+          "success": 7,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 1,
+          "falsePositives": 6,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 126.259
+        },
+        "Tram": {
+          "n": 16,
+          "success": 9,
+          "abstentionsRequired": 5,
+          "correctAbstentions": 0,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 130.902
+        },
+        "Loam": {
+          "n": 16,
+          "success": 11,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 3,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 142.647
+        },
+        "Kettle": {
+          "n": 16,
+          "success": 9,
+          "abstentionsRequired": 7,
+          "correctAbstentions": 2,
+          "falsePositives": 5,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 135.868
+        },
+        "Spindle": {
+          "n": 16,
+          "success": 10,
+          "abstentionsRequired": 6,
+          "correctAbstentions": 3,
+          "falsePositives": 3,
+          "falseActions": 0,
+          "paidCostUSD": 0,
+          "p95WarmMs": 147.509
+        }
+      }
+    }
+  },
+  "review": [
+    {
+      "method": "mini",
+      "blockers": [
+        "below target",
+        "insufficient gain",
+        "team regression"
+      ]
+    },
+    {
+      "method": "bge",
+      "blockers": [
+        "below target",
+        "insufficient gain",
+        "more false positives",
+        "team regression"
+      ]
+    },
+    {
+      "method": "reranked",
+      "blockers": [
+        "below target",
+        "insufficient gain",
+        "more false positives",
+        "team regression"
+      ]
+    }
+  ],
+  "durationMs": 157342,
+  "defaultChanged": false,
+  "limitations": "Retrieval only. No action channel exists. Warm latency excludes startup and indexing. Local compute and power are not priced."
+}

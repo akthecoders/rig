@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Rig · Settings</title>
+  <link rel="stylesheet" href="./settings.css">
+  <script type="module" src="./settings.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to settings</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Rig workspace"><span class="brand-mark" aria-hidden="true"></span><span>Rig</span></a>
+      <span class="topbar-label">Settings</span>
+      <a class="button secondary exit" href="/">Back to workspace</a>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="rail">
+      <nav aria-label="Settings sections">
+        <a href="#routes" aria-current="location">Model routing</a>
+        <a href="#providers">Providers</a>
+        <a href="#connectors">MCP sources</a>
+        <a href="#intake">Task and page intake</a>
+        <a href="#diagnostics">Diagnostics</a>
+        <a href="#assistant">Settings assistant</a>
+      </nav>
+      <p class="rail-note">Provider access expires when this Rig session ends.</p>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div class="intro">
+        <h1>Settings</h1>
+        <p>Choose models by capability and manage the sources Rig can use.</p>
+      </div>
+      <p id="startup" class="notice" role="status">Loading settings…</p>
+      <div id="settings-content" hidden>
+        <form id="configuration">
+          <section class="panel" id="routes" aria-labelledby="routing-title">
+            <header class="panel-head">
+              <div><h2 id="routing-title">Model routing</h2><p>Assign a provider and model for each capability.</p></div>
+            </header>
+            <div id="route-fields"></div>
+          </section>
+          <section class="panel" id="providers" aria-labelledby="providers-title">
+            <header class="panel-head">
+              <div><h2 id="providers-title">Providers</h2><p>Rig sends the inputs listed for each route to its enabled provider.</p></div>
+              <button type="button" class="button secondary" id="add-provider">Add provider</button>
+            </header>
+            <div id="provider-fields"></div>
+            <div class="timeout">
+              <label for="timeout">Request timeout <small>5–55 seconds</small></label>
+              <div class="suffix"><input type="number" id="timeout" min="5" max="55" step="1" required><span aria-hidden="true">s</span></div>
+            </div>
+          </section>
+          <section class="panel" id="connectors" aria-labelledby="sources-title">
+            <header class="panel-head">
+              <div><h2 id="sources-title">MCP sources</h2><p>Add a Rig fixture or a loopback endpoint for capability discovery.</p></div>
+              <button type="button" class="button secondary" id="add-connector">Add source</button>
+            </header>
+            <div id="connector-fields"></div>
+            <div class="result-row">
+              <button type="button" class="button secondary" id="discover">Discover capabilities</button>
+              <span class="subtle">Uses saved sources</span>
+            </div>
+            <div id="discovered" class="discovery" role="status" hidden></div>
+          </section>
+        </form>
+        <section class="panel" id="intake">
+          <header class="panel-head"><div><h2>Task and page intake</h2><p>Import supplied synthetic events from a loopback test bridge into a private project. Live accounts are unavailable here.</p></div></header>
+          <form id="intake-form" class="panel-body" hidden>
+            <label>Private project<select name="project" required></select></label>
+            <label>Local event bridge<input name="url" type="url" required placeholder="http://127.0.0.1:8123/rig/v1/events" autocomplete="off"></label>
+            <label>Optional local bridge token<input name="token" type="password" maxlength="256" autocomplete="new-password" aria-describedby="intake-token-help"></label>
+            <small id="intake-token-help">For this loopback bridge only. The token leaves the form at review and expires with the feed.</small>
+            <label>Poll every (seconds)<input name="interval" type="number" min="5" max="300" value="30" required></label>
+            <label class="intake-checkbox"><input name="enrolled" type="checkbox" aria-controls="intake-enrollment">Match one CloudEvent source and type</label>
+            <small id="intake-legacy">Without a filter, the bridge can supply any supported local event for up to 15 minutes.</small>
+            <fieldset id="intake-enrollment" hidden disabled>
+              <legend>Event subscription</legend>
+              <label>CloudEvent source<input name="source" type="text" maxlength="159" placeholder="urn:example:local-pager" autocomplete="off" spellcheck="false" required></label>
+              <label>CloudEvent type<input name="type" type="text" maxlength="120" placeholder="com.example.page" autocomplete="off" spellcheck="false" required></label>
+              <label>Local work to prepare<select name="purpose">
+                <option value="goal">Goal from supplied inputs</option>
+                <option value="incident">Incident brief with a pager snapshot</option>
+                <option value="feature">Feature brief with a ticket snapshot</option>
+              </select></label>
+              <label>Maximum new events<input name="events" type="number" min="1" max="1000" value="64" required></label>
+              <label>Lease duration (seconds)<input name="seconds" type="number" min="5" max="900" value="900" required></label>
+              <small>Only exact source and type matches are admitted. The subscription stops at the first limit it reaches.</small>
+            </fieldset>
+            <div class="actions"><button type="submit" class="button secondary">Review local feed</button></div>
+          </form>
+          <div class="panel-body"><p id="intake-status" role="status"></p><div class="actions"><button type="button" id="intake-refresh" class="button secondary">Refresh status</button><button type="button" class="button secondary" id="intake-stop" hidden>Stop local feed</button></div></div>
+        </section>
+        <section class="panel" id="diagnostics" aria-labelledby="diagnostics-title">
+          <header class="panel-head"><div><h2 id="diagnostics-title">Diagnostics</h2><p>Try a saved route with the sample input you enter here.</p></div></header>
+          <form id="diagnostic-form" class="panel-body">
+            <div class="field"><label for="diagnostic-role">Capability</label><select id="diagnostic-role">
+              <option value="chat">Chat</option><option value="code">Code</option><option value="speak">Speech output</option>
+              <option value="transcribe">Transcription</option><option value="image">Image understanding</option><option value="video">Video understanding</option>
+            </select></div>
+            <p id="diagnostic-target" class="notice"></p>
+            <div class="field" id="diagnostic-prompt"><label for="diagnostic-text">Sample input</label><textarea rows="3" id="diagnostic-text" maxlength="4000"></textarea></div>
+            <div class="field" id="diagnostic-context-field" hidden><label for="diagnostic-context">Sample code or context <small>Optional</small></label><textarea rows="3" id="diagnostic-context" maxlength="4000"></textarea></div>
+            <div class="field" id="diagnostic-file-field" hidden><label for="diagnostic-file" id="diagnostic-file-label">Sample file</label><input type="file" id="diagnostic-file"><small id="diagnostic-file-help"></small></div>
+            <div class="actions"><button class="button secondary" type="submit" id="run-diagnostic">Run sample</button></div>
+            <audio controls id="diagnostic-audio" hidden></audio>
+            <pre id="diagnostic-result" class="result" role="status" tabindex="0" hidden></pre>
+          </form>
+        </section>
+        <section class="panel" id="assistant" aria-labelledby="assistant-title">
+          <header class="panel-head"><div><h2 id="assistant-title">Settings assistant</h2><p>Ask for navigation or a settings change. You can review the suggestion before applying it.</p></div></header>
+          <form id="assist-form" class="panel-body">
+            <p id="assist-target" class="notice"></p>
+            <div class="field"><label for="assist-text">Request</label><textarea rows="3" id="assist-text" maxlength="550" placeholder="Choose a model for code"></textarea></div>
+            <div class="actions"><button class="button secondary" type="submit" id="ask-assistant">Ask assistant</button></div>
+          </form>
+          <div id="suggestion" class="suggestion" hidden>
+            <p id="suggestion-text" role="status"></p>
+            <div class="actions">
+              <button type="button" class="button secondary" id="apply-suggestion">Apply to draft</button>
+              <button type="button" class="button ghost" id="dismiss-suggestion">Dismiss</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <footer id="savebar" class="savebar" hidden>
+    <div class="savebar-inner">
+      <p id="save-state" role="status">Saved</p>
+      <div class="actions">
+        <button type="button" class="button ghost" id="refresh">Refresh</button>
+        <button type="submit" class="button primary" id="save" form="configuration">Review and save</button>
+      </div>
+    </div>
+  </footer>
+  <dialog id="consent" aria-labelledby="consent-title">
+    <form method="dialog">
+      <h2 id="consent-title">Review settings changes</h2>
+      <div id="consent-summary"></div>
+      <div class="actions">
+        <button class="button secondary" value="cancel" autofocus>Cancel</button>
+        <button class="button primary" value="save">Confirm and save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="intake-review" aria-labelledby="intake-review-title" aria-describedby="intake-review-summary">
+    <h2 id="intake-review-title">Review local event subscription</h2>
+    <p id="intake-review-summary">Rig will poll this loopback bridge and prepare private work from the supplied events.</p>
+    <dl id="intake-review-fields"></dl>
+    <div class="actions">
+      <button type="button" class="button secondary" id="intake-cancel" autofocus>Cancel</button>
+      <button type="button" class="button primary" id="intake-confirm">Start local feed</button>
+    </div>
+  </dialog>
+  <div id="notice" class="live-notice" role="alert" hidden></div>
+</body>
+</html>

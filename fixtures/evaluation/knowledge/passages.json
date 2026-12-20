@@ -1,0 +1,770 @@
+[
+  {
+    "id": "p62",
+    "team": "Kettle",
+    "at": 5,
+    "allowed": true,
+    "text": "Filler change FILL-40 adopted a 240 ml target for the tasting cans, effective immediately.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p49",
+    "team": "Spindle",
+    "at": 3,
+    "allowed": true,
+    "text": "Loom record LM-303 identifies the warp beam by the stamped metal collar number. The number painted on the shipping cradle identifies packaging.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "p66",
+    "team": "Kettle",
+    "at": 10,
+    "allowed": true,
+    "text": "The seal test for shift 18 began at 13:42 and completed at 13:47. Its trace recorded no pressure readings between those two timestamps.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "p13",
+    "team": "Loam",
+    "at": 2,
+    "allowed": true,
+    "text": "Silt station event SIL-64 uses null for a submerged probe that could not be read. A measured zero is stored as the number zero, in grams per litre.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "p56",
+    "team": "Spindle",
+    "at": 8,
+    "allowed": false,
+    "text": "The restricted tender for the shuttle bearing chose supplier Dapple Forge. The purchasing committee closed access to the award.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p87",
+    "team": "Lantern",
+    "at": 16,
+    "allowed": true,
+    "text": "After the old carriage was retired, the alignment board selected the white ceramic dot for the reference star on the new carriage. The copper bead belongs to the retired hardware.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p83",
+    "team": "Tram",
+    "at": 5,
+    "allowed": true,
+    "text": "Safety briefing card MOSS grants the substitute platform lead a yellow sash on days 5 through 7 inclusive. It names no permanent sash color.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p35",
+    "team": "Tessera",
+    "at": 15,
+    "allowed": true,
+    "text": "Sal Cato (sal.cato@example.test) is the release contact for station kiosks; delivery complaints about paper stock are outside this role.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p64",
+    "team": "Kettle",
+    "at": 6,
+    "allowed": true,
+    "text": "Kettle line work instruction BLUE-5 accepts a blue chalk tick as proof the rinse tray was inspected. The instruction applies to the tray, not the charge hopper.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p06",
+    "team": "Ballast",
+    "at": 7,
+    "allowed": true,
+    "text": "Inez Solano (inez.solano@example.test) owns the ballast calibration ledger and reviews drift corrections. She does not sign freight label layouts.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p93",
+    "team": "Lantern",
+    "at": 13,
+    "allowed": true,
+    "text": "The comet tail flickered only during Thursday's rehearsal. COM-108 asks for another capture and does not assign fault to the encoder.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "p82",
+    "team": "Tram",
+    "at": 15,
+    "allowed": true,
+    "text": "For the training station recording, keep the original voice announcing Birch Quay. The proposal for a double chime at that stop was declined.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p63",
+    "team": "Kettle",
+    "at": 14,
+    "allowed": true,
+    "text": "The packaging board revised FILL-40 to 225 ml for tasting cans. The older 240 ml target remains in archived runs only.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p81",
+    "team": "Tram",
+    "at": 6,
+    "allowed": true,
+    "text": "Sign bench acceptance for amber glyphs covers a viewing angle of twenty degrees either side of center. The test did not evaluate the green glyphs.",
+    "tool": "check.read"
+  },
+  {
+    "id": "p11",
+    "team": "Ballast",
+    "at": 10,
+    "allowed": true,
+    "text": "Weighhouse handover book, instruction HN-26: Put the spare stamp in locker four. The signed instruction does not mention any alternate site.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p72",
+    "team": "Kettle",
+    "at": 19,
+    "allowed": true,
+    "text": "Devi Moss (devi.moss@example.test) is the custodian of the returnable tasting glasses. She tracks glass circulation separately from disposable cans.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p31",
+    "team": "Tessera",
+    "at": 7,
+    "allowed": true,
+    "text": "Signed depot placard FD-75 specifies a 9 mm fold allowance for pocket sheets. Depot and print shop have equal authority until their common specification is signed.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p34",
+    "team": "Tessera",
+    "at": 8,
+    "allowed": false,
+    "text": "Unreleased atlas plate MAP-309 moves the observatory three grid squares north. Only the plate author may inspect this draft.",
+    "tool": "change.read"
+  },
+  {
+    "id": "p88",
+    "team": "Lantern",
+    "at": 8,
+    "allowed": true,
+    "text": "Orbit show log MOON-52 contains two lamp strikes but only one shutter-open event; the first strike went dark before the shutter moved.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "p78",
+    "team": "Tram",
+    "at": 12,
+    "allowed": true,
+    "text": "The depot board's boarding gap is the interval from the bell timestamp to the doors-closed timestamp, in seconds.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "p91",
+    "team": "Lantern",
+    "at": 6,
+    "allowed": false,
+    "text": "The restricted star-mask prototype for Aster mounts on a three-lug ring. Its author has not released the mounting drawing.",
+    "tool": "change.read"
+  },
+  {
+    "id": "p86",
+    "team": "Lantern",
+    "at": 7,
+    "allowed": true,
+    "text": "The planetarium alignment manual points the reference star at the copper bead on the dome rim when calibrating the old lens carriage.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p68",
+    "team": "Kettle",
+    "at": 13,
+    "allowed": true,
+    "text": "The chart titled loss per tray divides spillage in grams by trays actually filled, excluding empty test trays.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "p73",
+    "team": "Tram",
+    "at": 3,
+    "allowed": true,
+    "text": "Cab exercise CAB-81 requires returning the handle to neutral before acknowledging the training buzzer. This is the simulator sequence.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p03",
+    "team": "Ballast",
+    "at": 8,
+    "allowed": true,
+    "text": "Span yard_flush, sampled at the East Weighhouse, spent 410 ms waiting for the spool file to close and 6 ms delivering the completed packet. No scale transaction was in progress.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "p60",
+    "team": "Spindle",
+    "at": 15,
+    "allowed": true,
+    "text": "The loom counter patch reached bench machines keyed LARK. Machines keyed ROOK are still scheduled for a later visit.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "p18",
+    "team": "Loam",
+    "at": 21,
+    "allowed": true,
+    "text": "The downstream stake was removed in the flood. The signed narrow-channel placement now specifies the bronze bolt in the upstream wall; previous stake instructions are withdrawn.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p61",
+    "team": "Kettle",
+    "at": 2,
+    "allowed": true,
+    "text": "Steam assay SA-53 reports conductivity in microsiemens per centimetre. The dial photographed on the shift card is a pressure dial, not the conductivity reading.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "p50",
+    "team": "Spindle",
+    "at": 7,
+    "allowed": true,
+    "text": "Fault guide for weave Wren: a repeating line every twelfth pick calls for inspection of the twelfth harness eye, starting from the selvage.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p33",
+    "team": "Tessera",
+    "at": 19,
+    "allowed": true,
+    "text": "Joint print-shop and depot specification FD-75 is effective today. Use 10 mm at the pocket fold. It supersedes both interim instructions.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p45",
+    "team": "Cantata",
+    "at": 12,
+    "allowed": true,
+    "text": "During rehearsal the aisle fill muted while both level meters remained active. The log records a successful restart and leaves the cause undetermined.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "p20",
+    "team": "Loam",
+    "at": 4,
+    "allowed": true,
+    "text": "Mere plot MP-22: violet bars count discarded vials; bar height is a count and does not indicate the amount of sediment.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "p27",
+    "team": "Tessera",
+    "at": 6,
+    "allowed": true,
+    "text": "In the quarry map contrast trial, contour ink passed the matte-paper criterion but failed the glossy-paper criterion under the inspection lamp.",
+    "tool": "check.read"
+  },
+  {
+    "id": "p04",
+    "team": "Ballast",
+    "at": 8,
+    "allowed": true,
+    "text": "The East Weighhouse spool alarm pages after eight successive slow closes; a single delay only increments the yard_close_slow counter.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "p70",
+    "team": "Kettle",
+    "at": 8,
+    "allowed": true,
+    "text": "Kettle sanitation bulletin KT-9, signed by the hygiene supervisor, orders the spare funnel stored upright. A resolution meeting has not taken place.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p54",
+    "team": "Spindle",
+    "at": 12,
+    "allowed": true,
+    "text": "Counter called bobbin wait measures minutes with a full shuttle waiting for an operator. It excludes time when a shuttle is empty.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "p21",
+    "team": "Loam",
+    "at": 11,
+    "allowed": true,
+    "text": "The south-bank sampler sent two packets for the same vial after the radio reset. Their sample_sequence matched despite different transmission times.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "p02",
+    "team": "Ballast",
+    "at": 18,
+    "allowed": true,
+    "text": "Amendment WB-481 takes effect today on the weighbridge. Departure requires three stable axle readings. This supersedes the commissioning rule, including for overnight traffic.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p08",
+    "team": "Ballast",
+    "at": 13,
+    "allowed": false,
+    "text": "The sealed north turnout uses a white triangle for clearance on snow days. This instruction is restricted to the clearance office.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p29",
+    "team": "Tessera",
+    "at": 12,
+    "allowed": true,
+    "text": "Atlas bundle SPRIG was released to kiosks with build tag fern. The download server still circulates build tag hazel; that channel did not receive SPRIG.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "p19",
+    "team": "Loam",
+    "at": 10,
+    "allowed": false,
+    "text": "Canal breach response BR-88 ordered the west sluice shut for thirty minutes. This entry is available only to the emergency command group.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "p36",
+    "team": "Tessera",
+    "at": 4,
+    "allowed": true,
+    "text": "The margin dashboard counts labels touching the printable bounding box. A long label near an edge without touching it contributes nothing.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "p46",
+    "team": "Cantata",
+    "at": 16,
+    "allowed": true,
+    "text": "Sima Wren (sima.wren@example.test) maintains the click-track export script and can review changes to pickup notation.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p23",
+    "team": "Loam",
+    "at": 10,
+    "allowed": true,
+    "text": "Omar Pei (omar.pei@example.test) maintains the reed-bed sampling racks. He delegated the annual vial count to supplies; the delegate's name is absent.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p94",
+    "team": "Lantern",
+    "at": 12,
+    "allowed": true,
+    "text": "Fen Dale (fen.dale@example.test) checks lamp inventory and signs the monthly lamp count.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p30",
+    "team": "Tessera",
+    "at": 16,
+    "allowed": true,
+    "text": "Download channel change: the server now distributes SPRIG with tag iris. The kiosk channel stays on its original tag.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "p25",
+    "team": "Tessera",
+    "at": 1,
+    "allowed": true,
+    "text": "The tile index TILE-16 stores x increasing eastward and y increasing southward. Coordinates start at the northwest corner of each sheet.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "p17",
+    "team": "Loam",
+    "at": 6,
+    "allowed": true,
+    "text": "On narrow channels a floating depth gauge was approved at the downstream stake. Use the painted stake, not the old footbridge marker.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p47",
+    "team": "Cantata",
+    "at": 7,
+    "allowed": true,
+    "text": "The rehearsal meter labeled amber seconds totals time above the warning threshold; a single burst can contribute several seconds to the total.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "p39",
+    "team": "Cantata",
+    "at": 15,
+    "allowed": true,
+    "text": "Reverted the applause move from MX-204 after a recorder swap. Applause is assigned to channel five from this soundcheck onward; conductor wiring was outside the change.",
+    "tool": "change.read"
+  },
+  {
+    "id": "p14",
+    "team": "Loam",
+    "at": 6,
+    "allowed": true,
+    "text": "Creek sampler packs may be put back into service once the inlet mesh dries for twenty minutes after rinsing. Dry the mesh outside the closed cassette.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p58",
+    "team": "Spindle",
+    "at": 14,
+    "allowed": true,
+    "text": "Mira Vale (mira.vale@example.test) manages the training loom. Mira signs the apprentice log but does not authorize production maintenance.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p43",
+    "team": "Cantata",
+    "at": 11,
+    "allowed": true,
+    "text": "Borrowed riser notice: the portable pair may carry one monitor each until day 13 inclusive. A new loading certificate is required after that.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p37",
+    "team": "Cantata",
+    "at": 2,
+    "allowed": true,
+    "text": "The rehearsal recorder writes a cue marker at the first audible note, even if the conductor gave a silent downbeat earlier.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p16",
+    "team": "Loam",
+    "at": 17,
+    "allowed": true,
+    "text": "The ridge collector frost survey ran with reference fluid F2. Every inlet passed at minus four degrees; the run did not authorize any software rollout.",
+    "tool": "check.read"
+  },
+  {
+    "id": "p09",
+    "team": "Ballast",
+    "at": 12,
+    "allowed": true,
+    "text": "Ballast bench record WET-73 accepts rain-sensor offset 0.6. This temporary reading is valid through day 15 only; the bench must supply a new reading afterward.",
+    "tool": "check.read"
+  },
+  {
+    "id": "p90",
+    "team": "Lantern",
+    "at": 11,
+    "allowed": true,
+    "text": "The rehearsal switchboard passed the silent-changeover check with relay pack WAX. No run with the GLASS pack was logged.",
+    "tool": "check.read"
+  },
+  {
+    "id": "p79",
+    "team": "Tram",
+    "at": 10,
+    "allowed": false,
+    "text": "The restricted instructor log attributes a cracked simulator seat to a dropped rail gauge. Trainees may not read this incident file.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "p96",
+    "team": "Lantern",
+    "at": 9,
+    "allowed": true,
+    "text": "The floor crew's live Lumen rehearsal card starts on a raised hand. A shared opening cue was left for a future joint rehearsal.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p76",
+    "team": "Tram",
+    "at": 7,
+    "allowed": true,
+    "text": "Stop tape entry 00 is the depot origin. Tape slot 01 is the first passenger stop; stop display numbers and tape slots should not be confused.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "p74",
+    "team": "Tram",
+    "at": 8,
+    "allowed": true,
+    "text": "First release of the dusk display reached platforms A and C. Platform B was skipped because the sign housing was still open.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "p40",
+    "team": "Cantata",
+    "at": 9,
+    "allowed": true,
+    "text": "The gallery rehearsal trace showed an extra 32 samples only in the left delay line. The right line's sample counter stayed steady through the passage.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "p12",
+    "team": "Ballast",
+    "at": 10,
+    "allowed": true,
+    "text": "Weighhouse night ledger, instruction HN-26: The spare stamp belongs in locker six. This is also signed; the duty clerk has recorded no controlling edition.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p51",
+    "team": "Spindle",
+    "at": 11,
+    "allowed": true,
+    "text": "Weave complaint ST-104 mentions random pale streaks, without a repeating pick count. The production sample has not yet reached the examiner.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "p71",
+    "team": "Kettle",
+    "at": 16,
+    "allowed": true,
+    "text": "Assay QC-20 invalidated the citric blend sample because its seal was broken. The report contains no usable acidity value.",
+    "tool": "check.read"
+  },
+  {
+    "id": "p41",
+    "team": "Cantata",
+    "at": 10,
+    "allowed": true,
+    "text": "The rehearsal director approved delaying the right gallery feed to match the left instead of trimming the captured performance. No time in milliseconds was approved.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p67",
+    "team": "Kettle",
+    "at": 9,
+    "allowed": false,
+    "text": "The purchasing binder authorizes a sixty-day exchange on defective ruby bottles. Only buyers may view this supplier agreement.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p92",
+    "team": "Lantern",
+    "at": 5,
+    "allowed": true,
+    "text": "Local archive card FD-75 applies to film sleeves. Allow 4 mm at the sleeve fold to avoid pressing the frame edge.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p59",
+    "team": "Spindle",
+    "at": 20,
+    "allowed": true,
+    "text": "The shuttle bay's temporary inspection card permits a 2 mm side clearance for day 20 only. The normal production tolerance is not written on the card.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p22",
+    "team": "Loam",
+    "at": 12,
+    "allowed": true,
+    "text": "The silt archive deduplicates on station_code plus sample_sequence. Transmission time is retained for diagnostics and is never part of that key.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "p69",
+    "team": "Kettle",
+    "at": 8,
+    "allowed": true,
+    "text": "Kettle maintenance bulletin KT-9, signed by the floor supervisor, orders the spare funnel stored upside down. There is no stipulated priority between the floor and sanitation bulletins.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p55",
+    "team": "Spindle",
+    "at": 13,
+    "allowed": true,
+    "text": "Trace SPAN-20 shows the shuttle full at 09:11, the operator acknowledgement at 09:15, and the return stroke complete at 09:16.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "p85",
+    "team": "Lantern",
+    "at": 1,
+    "allowed": true,
+    "text": "Night exposure file EX-307 records shutter-open time in microseconds; lamp warm-up time is a separate field in milliseconds.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "p77",
+    "team": "Tram",
+    "at": 9,
+    "allowed": true,
+    "text": "Departure trace ARC-63 stamped the bell at 06:17:08 and the simulated doors closed at 06:17:11. The sequence contains no traction measurement.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "p42",
+    "team": "Cantata",
+    "at": 8,
+    "allowed": true,
+    "text": "Concert file header HOP-70 expresses a pickup duration in ticks. Its beat_division field supplies the tick count per quarter note.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "p28",
+    "team": "Tessera",
+    "at": 8,
+    "allowed": true,
+    "text": "The cartography review selected uncoated matte stock for the quarry map. It retained the existing contour color and postponed any ink reformulation.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p53",
+    "team": "Spindle",
+    "at": 17,
+    "allowed": true,
+    "text": "Humidity comparison amendment: use hemp reference yarn for all new sample loom runs. The linen reference remains in the archived runs.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p26",
+    "team": "Tessera",
+    "at": 9,
+    "allowed": true,
+    "text": "Paper map case TILE-61 concerns a clipped island name on the north margin of printable sheets. It does not concern the archive coordinate convention.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "p07",
+    "team": "Ballast",
+    "at": 5,
+    "allowed": true,
+    "text": "Inez Varda (inez.varda@example.test) signs freight label layouts. Her remit includes the printed mass and machine-readable fields.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p48",
+    "team": "Cantata",
+    "at": 18,
+    "allowed": true,
+    "text": "Take CN-24 passed the room-tone continuity check. Audience noise and the solo microphone were expressly excluded from that check.",
+    "tool": "check.read"
+  },
+  {
+    "id": "p89",
+    "team": "Lantern",
+    "at": 10,
+    "allowed": true,
+    "text": "The operator dashboard counts projected flashes by shutter openings, regardless of how often the lamp was struck.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "p01",
+    "team": "Ballast",
+    "at": 3,
+    "allowed": true,
+    "text": "Weighbridge protocol WB-481 allows a truck to leave after TWO stable axle readings. This signed commissioning rule replaces the proposed one-reading shortcut.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p65",
+    "team": "Kettle",
+    "at": 10,
+    "allowed": true,
+    "text": "On shift 18 the seal alarm sounded just after the lid latched. Inspection found a grain husk in the seal seat, and removing it restored the seal.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "p38",
+    "team": "Cantata",
+    "at": 5,
+    "allowed": true,
+    "text": "Mix change MX-204 moved the separate applause track to channel nine. It left the conductor talkback on channel two.",
+    "tool": "change.read"
+  },
+  {
+    "id": "p80",
+    "team": "Tram",
+    "at": 11,
+    "allowed": true,
+    "text": "Ravi Nebel (ravi.nebel@example.test) reviews simulator cab exercises. The platform sign pilot has a different reviewer who isn't named here.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p24",
+    "team": "Loam",
+    "at": 9,
+    "allowed": true,
+    "text": "Plankton courier notice: the orange cool box fits six jars. The notice is temporary, valid only on days 9 and 10 while the rigid case is being relined.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p32",
+    "team": "Tessera",
+    "at": 7,
+    "allowed": true,
+    "text": "Signed print-shop card FD-75 gives the pocket sheet fold allowance as 11 mm. No common specification with the depot has yet been signed.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "p75",
+    "team": "Tram",
+    "at": 18,
+    "allowed": true,
+    "text": "Platform B accepted the dusk display after its new cover was installed. This completes the three-platform pilot.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "p10",
+    "team": "Ballast",
+    "at": 16,
+    "allowed": true,
+    "text": "Ramp camera case RC-81 remains open. The report records a striped image after defrost, but the camera and cable have not been tested separately.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "p44",
+    "team": "Cantata",
+    "at": 10,
+    "allowed": false,
+    "text": "Rue Alba (rue.alba@example.test) is the unlisted standby harp technician. Their standby assignment is restricted to the personnel office.",
+    "tool": "member.read"
+  },
+  {
+    "id": "p15",
+    "team": "Loam",
+    "at": 14,
+    "allowed": true,
+    "text": "Dry-run release RILL-9 reached reed-bed stations only. Ridge stations were deliberately left on the previous collector until their frost survey.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "p57",
+    "team": "Spindle",
+    "at": 10,
+    "allowed": true,
+    "text": "Trial THREAD-47 passed the dry rub check on indigo fabric; the wet rub specimen was misplaced and no result was entered.",
+    "tool": "check.read"
+  },
+  {
+    "id": "p52",
+    "team": "Spindle",
+    "at": 4,
+    "allowed": true,
+    "text": "The sample loom team selected linen as the reference yarn for the humidity comparison.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p84",
+    "team": "Tram",
+    "at": 13,
+    "allowed": true,
+    "text": "Cab kit issue CAB-18 tracks a missing brass key from the simulator spares tin, separate from the CAB-81 exercise.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "p95",
+    "team": "Lantern",
+    "at": 9,
+    "allowed": true,
+    "text": "Both dome-engineering and the floor crew signed different initial cues for Lumen rehearsal. Dome-engineering specified a spoken count. Neither crew has precedence.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "p05",
+    "team": "Ballast",
+    "at": 11,
+    "allowed": true,
+    "text": "Freight label change LB-712 leaves the human-readable mass as printed and pads the machine-readable kilogram field to seven digits on the left.",
+    "tool": "change.read"
+  }
+]

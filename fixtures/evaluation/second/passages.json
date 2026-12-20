@@ -1,0 +1,770 @@
+[
+  {
+    "id": "b053",
+    "team": "Wicket Pass",
+    "at": 20,
+    "allowed": true,
+    "text": "The west gate's WICK-57 trace contains two printer acknowledgements and three scans of token fern-4. No other admission token appears in the trace.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "b050",
+    "team": "Wicket Pass",
+    "at": 6,
+    "allowed": true,
+    "text": "A gate record distinguishes pass_printed, when the printer acknowledged its job, from pass_seen, when the gate read the visitor's ticket. An uncollected print job may have no gate read.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "b047",
+    "team": "Hushwell Controls",
+    "at": 31,
+    "allowed": true,
+    "text": "The weekly comfort chart reports the median of occupied ten-minute intervals. Overnight purge intervals have been excluded since the chart was introduced.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "b072",
+    "team": "Parlor Sound",
+    "at": 48,
+    "allowed": true,
+    "text": "The digitization board's transfer backlog counts reels with no complete archive master. A completed master with a missing access copy is put in a different queue.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "b001",
+    "team": "Fenwick Dispatch",
+    "at": 4,
+    "allowed": true,
+    "text": "A dispatch slip has two clocks. dock_at is the moment the bay reader hears the trailer tag; released_at is written only when the clerk opens the outbound barrier. Both timestamps are UTC.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "b021",
+    "team": "Linenleaf Archive",
+    "at": 30,
+    "allowed": true,
+    "text": "The reading-room dashboard's capture write timer starts after a slate profile is present. It stops on TIFF write acknowledgement, so profile lookup time belongs to a separate series.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "b040",
+    "team": "Hushwell Controls",
+    "at": 19,
+    "allowed": true,
+    "text": "Toma Rill (toma.rill@example.test) calibrates actuator position sensors at Hushwell. Occupancy schedule edits are neither assigned to him nor signed by calibration.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b024",
+    "team": "Linenleaf Archive",
+    "at": 49,
+    "allowed": true,
+    "text": "The corrected verso viewer shipped to the west reading desks under build acorn. The east desks were reserved for a conservation workshop and were left on build rowan.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b058",
+    "team": "Wicket Pass",
+    "at": 26,
+    "allowed": false,
+    "text": "Restricted staff assignment: Ceri Mard (ceri.mard@example.test) holds the duty-supervisor pager for the private donor evening. Ordinary visitor operations cannot see the rota.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b006",
+    "team": "Fenwick Dispatch",
+    "at": 29,
+    "allowed": true,
+    "text": "Bench replay QUILT-7 exercised the parcel quilt sorter with a torn tote label. The tote was routed to manual inspection. This bench is independent of the apron radio firmware.",
+    "tool": "check.read"
+  },
+  {
+    "id": "b046",
+    "team": "Hushwell Controls",
+    "at": 24,
+    "allowed": false,
+    "text": "A confidential building survey locates the caretaker's temporary switchboard in room C-19. The location is restricted to building services.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b009",
+    "team": "Fenwick Dispatch",
+    "at": 16,
+    "allowed": false,
+    "text": "Restricted carrier agreement for Fenwick's Orchard run: an empty trailer earns a seventy-crown stand-by fee. Only the carrier negotiators may inspect the rate sheet.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b081",
+    "team": "Talus Survey",
+    "at": 22,
+    "allowed": false,
+    "text": "The closed upstream land-access case records the party's rendezvous as the old kiln gate. Location sharing is restricted by the temporary land agreement.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "b087",
+    "team": "Sundial Rota",
+    "at": 13,
+    "allowed": true,
+    "text": "Rota import patch pocket-m keeps the badge and shift block in the assignment key across edition changes. It does not merge assignments on display name.",
+    "tool": "change.read"
+  },
+  {
+    "id": "b062",
+    "team": "Parlor Sound",
+    "at": 7,
+    "allowed": true,
+    "text": "For the parlor interviews, the first transfer recipe PEAR-14 used a one-second silence pad before the opening question. Archive masters were transferred without that pad.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b004",
+    "team": "Fenwick Dispatch",
+    "at": 19,
+    "allowed": true,
+    "text": "Incident HAUL-42: at the Moss apron a reader resumed with the previous trailer's tag still in its scratch register. Three empty departures acquired a trailer number. The clerk's release times were accurate.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "b070",
+    "team": "Parlor Sound",
+    "at": 19,
+    "allowed": false,
+    "text": "Unreleased rights instruction for the Heather interview limits public excerpts to 35 seconds. Only the rights group has access to the signed instruction.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b091",
+    "team": "Sundial Rota",
+    "at": 16,
+    "allowed": true,
+    "text": "Rota card PEAR-14 requires two standby ushers at the outdoor poetry reading when the rain plan is active. The card does not apply to the indoor gallery talk.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b033",
+    "team": "Copper Finch Clearing",
+    "at": 15,
+    "allowed": false,
+    "text": "The confidential reserve committee set the ash merchant holdback at 6.25 percent until the next review. Merchant support has no access to these minutes.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b069",
+    "team": "Parlor Sound",
+    "at": 36,
+    "allowed": true,
+    "text": "On splice-r3, the Meadow access copy aligned at the first and last word markers. The test did not inspect the Willow access copy that motivated the change.",
+    "tool": "check.read"
+  },
+  {
+    "id": "b071",
+    "team": "Parlor Sound",
+    "at": 42,
+    "allowed": true,
+    "text": "PAL-920 describes a metallic rattle during the introduction of the Birch interview. A fresh playthrough was requested before anyone attributes it to the microphone mount.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "b039",
+    "team": "Hushwell Controls",
+    "at": 16,
+    "allowed": true,
+    "text": "HW-27 concerns a cracked viewing window on the training damper box. The instructor requested replacement polycarbonate and recorded no failure in its feedback sensor.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "b077",
+    "team": "Talus Survey",
+    "at": 24,
+    "allowed": true,
+    "text": "Yali Cove (yali.cove@example.test) approves reservoir legend changes and maintains the contour symbol glossary. Survey party staffing is arranged by field operations.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b066",
+    "team": "Parlor Sound",
+    "at": 21,
+    "allowed": true,
+    "text": "The Willow interview's access copy carried the word boundary half a beat late after a sample-rate conversion. The archive master and its paper transcript were unaffected.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "b008",
+    "team": "Fenwick Dispatch",
+    "at": 43,
+    "allowed": true,
+    "text": "BAY-216 amendment after resurfacing: chilled vans at Moss now use lane F. Cargo bikes retain lane B. This is the signed replacement for the old apron cutover memo.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b019",
+    "team": "Linenleaf Archive",
+    "at": 39,
+    "allowed": true,
+    "text": "After the Larch slate was replaced, access copies now keep a 6-pixel border on every side. The replacement standard is effective today and leaves preservation masters uncropped.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b051",
+    "team": "Wicket Pass",
+    "at": 12,
+    "allowed": true,
+    "text": "WICK-57: the west thermal printer emitted two tickets for one job when paper was reloaded during the acknowledgement interval. Both tickets had the same admission token.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "b043",
+    "team": "Hushwell Controls",
+    "at": 28,
+    "allowed": true,
+    "text": "Post-repair stroke test for CLEVIS-8 reached 98 percent feedback at full command. The commissioning sheet requires at least 95 percent at that end of travel.",
+    "tool": "check.read"
+  },
+  {
+    "id": "b065",
+    "team": "Parlor Sound",
+    "at": 18,
+    "allowed": true,
+    "text": "Interview trace PAL-902 logged speech_in at frame 1200 and speech_out at frame 1750. The cue sheet header on that transfer recorded 25 frames per second.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "b096",
+    "team": "Sundial Rota",
+    "at": 47,
+    "allowed": true,
+    "text": "ROTA-36 is a request to enlarge type on the printed evening calendar. The ticket records that a sample is wanted, but contains no approved point size.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "b093",
+    "team": "Sundial Rota",
+    "at": 32,
+    "allowed": true,
+    "text": "On the Tuesday gallery roster, shift_block noon-2 contained badge k-71 and badge k-72. Both printed as Quinn Fern and were assigned to different entrance doors.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "b057",
+    "team": "Wicket Pass",
+    "at": 43,
+    "allowed": true,
+    "text": "The west entrance changed from rush to bracken today. This completed the two-entrance rollout and did not change the print driver.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b095",
+    "team": "Sundial Rota",
+    "at": 40,
+    "allowed": true,
+    "text": "The coverage chart counts unique filled shift blocks, not assigned volunteers. A second usher on a filled block adds headcount but leaves coverage unchanged.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "b075",
+    "team": "Talus Survey",
+    "at": 11,
+    "allowed": true,
+    "text": "Survey ticket REEF-28 reports that the Aster cairn is hidden from the east track by reeds. The crew asked permission to move the origin but had not moved it at the time of filing.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "b086",
+    "team": "Sundial Rota",
+    "at": 8,
+    "allowed": true,
+    "text": "ROTA-63 duplicated two Friday usher assignments after the calendar editor changed an edition number. Both displayed names were identical but the volunteers had different badges.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "b026",
+    "team": "Copper Finch Clearing",
+    "at": 9,
+    "allowed": true,
+    "text": "Incident NEST-13 duplicated eleven transit-card credits after a carrier replayed a transfer. The second delivery had a different lot reference and matched the original merchant batch reference.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "b014",
+    "team": "Linenleaf Archive",
+    "at": 7,
+    "allowed": true,
+    "text": "A Linenleaf capture manifest uses leaf_no for the physical leaf and face for recto or verso. Printed page numbers may be missing, duplicated, or written much later.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "b031",
+    "team": "Copper Finch Clearing",
+    "at": 32,
+    "allowed": true,
+    "text": "CRED-390 reached the reed merchant group in wave one. Copper and ash merchants stayed on observe-only ingestion while the replay queue drained.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b067",
+    "team": "Parlor Sound",
+    "at": 27,
+    "allowed": true,
+    "text": "Access-copy tool splice-r3 now recalculates word boundaries after resampling. This patch cites the Willow drift report; it makes no correction to the archive master.",
+    "tool": "change.read"
+  },
+  {
+    "id": "b060",
+    "team": "Wicket Pass",
+    "at": 38,
+    "allowed": true,
+    "text": "The wide desk scanner passed the torn-paper test with the token in the lower left corner. No test was run with a tear across the token itself.",
+    "tool": "check.read"
+  },
+  {
+    "id": "b080",
+    "team": "Talus Survey",
+    "at": 35,
+    "allowed": true,
+    "text": "On the reservoir printer, dashed blue inlet marks remained distinct at 1:12,000 but merged into a solid line at 1:24,000. The print test used the current field card SLOT-90.",
+    "tool": "check.read"
+  },
+  {
+    "id": "b018",
+    "team": "Linenleaf Archive",
+    "at": 21,
+    "allowed": true,
+    "text": "The imaging desk approved an interim crop of 18 pixels for the Larch slate border. It applies to access copies only, through the end of day 35; preservation masters keep the entire frame.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b045",
+    "team": "Hushwell Controls",
+    "at": 42,
+    "allowed": true,
+    "text": "Pearl-actuator instruction HW-72 is now signed. Put the Glass Hall inspection dial at 45 percent for the check. This instruction applies only to the pearl unit.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b042",
+    "team": "Hushwell Controls",
+    "at": 25,
+    "allowed": true,
+    "text": "Glass Hall repair order CLEVIS-8 replaced the loose linkage pin. It did not alter the occupied timetable or the actuator controller firmware.",
+    "tool": "change.read"
+  },
+  {
+    "id": "b049",
+    "team": "Wicket Pass",
+    "at": 3,
+    "allowed": true,
+    "text": "The museum west entrance has two ticket queues. Members with an intact copper seal use the narrow queue; damaged seals must be examined at the staffed wide desk.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b074",
+    "team": "Talus Survey",
+    "at": 7,
+    "allowed": true,
+    "text": "Talus review approved the white cairn as the point of origin for reservoir walk Aster. The hand-drawn arrow on the pump shed was rejected because the shed could move.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b061",
+    "team": "Parlor Sound",
+    "at": 2,
+    "allowed": true,
+    "text": "The oral-history cue sheet records speech_in and speech_out as frames. Its rate field gives frames per second; the file modification time has no relation to either cue.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "b059",
+    "team": "Wicket Pass",
+    "at": 30,
+    "allowed": true,
+    "text": "Counter ticket WICK-75 concerns raised ink flaking from copper membership seals. The materials lab requested three unused seals, not duplicate thermal prints.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "b064",
+    "team": "Parlor Sound",
+    "at": 14,
+    "allowed": true,
+    "text": "Iven Maal (iven.maal@example.test) handles excerpt licensing. Transfer operators send him the clip reference after the cue timing has been approved.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b022",
+    "team": "Linenleaf Archive",
+    "at": 33,
+    "allowed": false,
+    "text": "The closed acquisition note for the saffron ledger records its seller as Alder Steps Trust. Access is restricted while the gift agreement is under negotiation.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "b078",
+    "team": "Talus Survey",
+    "at": 29,
+    "allowed": true,
+    "text": "The signed Aster survey amendment moves the origin to the drilled socket in the immovable spillway wall. The white cairn is retained as a waypoint, not a datum.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b013",
+    "team": "Linenleaf Archive",
+    "at": 3,
+    "allowed": true,
+    "text": "For the miniature folio scanner, hang the pale grey backing behind a translucent leaf. The black backing in the drawer is for holes in opaque board only.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b012",
+    "team": "Fenwick Dispatch",
+    "at": 45,
+    "allowed": true,
+    "text": "Issue BAY-261 requests a camera for the south parcel cage. The issue is still in design; a sight-line sketch is attached but no lens has been selected.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "b092",
+    "team": "Sundial Rota",
+    "at": 26,
+    "allowed": true,
+    "text": "The timetable committee approved one standby usher for indoor gallery talks. The outdoor rain-plan staffing card remains in force under its original reference.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b007",
+    "team": "Fenwick Dispatch",
+    "at": 34,
+    "allowed": true,
+    "text": "Quill-7 was installed on Moss readers 2 and 3 during the Wednesday maintenance window. Reader 1 still has the previous image because its enclosure could not be opened.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b020",
+    "team": "Linenleaf Archive",
+    "at": 26,
+    "allowed": true,
+    "text": "Scan run RIB-55 waited 73 seconds for the slate profile and took 9 seconds to write the TIFF. The checksum finished before the write was acknowledged.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "b017",
+    "team": "Linenleaf Archive",
+    "at": 17,
+    "allowed": true,
+    "text": "Orin Vey (orin.vey@example.test) clears image rights for the public gallery. His shift does not include handling physical bindings.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b003",
+    "team": "Fenwick Dispatch",
+    "at": 13,
+    "allowed": true,
+    "text": "Nella Quist (nella.quist@example.test) maintains the dock reader firmware and approves antenna changes. Her call sign in the repair queue is Needle.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b088",
+    "team": "Sundial Rota",
+    "at": 18,
+    "allowed": true,
+    "text": "Pocket-m entered service on the morning roster only. The evening roster stayed on the previous importer while the editor was being trained.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b068",
+    "team": "Parlor Sound",
+    "at": 33,
+    "allowed": true,
+    "text": "PEAR-14 has been superseded for new access transfers. Add two seconds of headroom before the opening question and leave the archive master unpadded as before.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b029",
+    "team": "Copper Finch Clearing",
+    "at": 20,
+    "allowed": true,
+    "text": "CRED-390 switches the collector to the approved merchant-and-batch key. It changes future ingestion only; the commit includes no correction postings for earlier duplicates.",
+    "tool": "change.read"
+  },
+  {
+    "id": "b056",
+    "team": "Wicket Pass",
+    "at": 35,
+    "allowed": true,
+    "text": "Gate firmware bracken rolled out to the east entrance after closing. West remained on rush because the thermal printer team still had a live investigation.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b034",
+    "team": "Copper Finch Clearing",
+    "at": 29,
+    "allowed": true,
+    "text": "The clearing console's grey postage badge counts envelopes rejected before parsing. One envelope can contain multiple merchant lots; the badge is not a transaction count.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "b083",
+    "team": "Talus Survey",
+    "at": 44,
+    "allowed": true,
+    "text": "The new reservoir legend was issued to the Aster field tablets on day 44. Beryl still used printed cards while the bridge inspection report was pending.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b063",
+    "team": "Parlor Sound",
+    "at": 10,
+    "allowed": true,
+    "text": "Iven Brey (iven.brey@example.test) checks oral-history cue timing for Parlor Sound and signs transfer reports. He does not license interview excerpts.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b048",
+    "team": "Hushwell Controls",
+    "at": 37,
+    "allowed": true,
+    "text": "An overnight purge at Glass Hall ran from 02:10 through 02:40. The scheduler marked each of the three sampled intervals vacant.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "b032",
+    "team": "Copper Finch Clearing",
+    "at": 41,
+    "allowed": true,
+    "text": "Wave two turned on the new credit key for copper merchants. Ash merchants remain observe-only until a later capacity review.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b073",
+    "team": "Talus Survey",
+    "at": 4,
+    "allowed": true,
+    "text": "A field-map revision has a map_key and a walk_key. The map key follows the drawing across revisits; the walk key labels one trip by one survey party.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "b094",
+    "team": "Sundial Rota",
+    "at": 36,
+    "allowed": false,
+    "text": "The closed volunteer welfare note assigns the quiet rest office to Green Room 4 during the festival. Only the welfare coordinators may read the assignment.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b015",
+    "team": "Linenleaf Archive",
+    "at": 11,
+    "allowed": true,
+    "text": "Accession LL-184 contains two leaves both labeled 12 in pencil. The registrar has left the pencil marks untouched and asked imaging to distinguish the captures without renumbering the manuscript.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "b082",
+    "team": "Talus Survey",
+    "at": 37,
+    "allowed": true,
+    "text": "The temporary footbridge on walk Beryl carries one surveyor at a time during the inspection window on days 37 through 40 inclusive. This card gives no rating for later access.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b041",
+    "team": "Hushwell Controls",
+    "at": 23,
+    "allowed": true,
+    "text": "At Glass Hall, the scheduler recorded an occupied room while the actuator reported zero percent open. A loose linkage pin was found between the drive and the blades.",
+    "tool": "incident.read"
+  },
+  {
+    "id": "b054",
+    "team": "Wicket Pass",
+    "at": 17,
+    "allowed": true,
+    "text": "Pera Noll (pera.noll@example.test) reviews visitor gate firmware. Her twin queue Wicket Print is a service account for printer jobs, not a human deputy.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b002",
+    "team": "Fenwick Dispatch",
+    "at": 8,
+    "allowed": true,
+    "text": "The signed cutover memo for the Moss apron, BAY-216, reserves lane D for chilled vans. Cargo bikes continue to use lane B.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b038",
+    "team": "Hushwell Controls",
+    "at": 8,
+    "allowed": true,
+    "text": "Loop card HW-72 for the old amber actuator permits inspection with the dial at 30 percent. The card is valid only while that amber actuator is fitted.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b036",
+    "team": "Copper Finch Clearing",
+    "at": 48,
+    "allowed": true,
+    "text": "A debit investigation must quote the printed posting ID. A lot reference is acceptable for tracing a carrier envelope, but by itself cannot open the debit case.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b052",
+    "team": "Wicket Pass",
+    "at": 15,
+    "allowed": true,
+    "text": "West gate admission counts distinct scanned admission tokens. Duplicate physical prints and printer acknowledgements must not increment visitor attendance.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b028",
+    "team": "Copper Finch Clearing",
+    "at": 18,
+    "allowed": true,
+    "text": "Seli Thorn (seli.thorn@example.test) owns the merchant credit replay queue. Her initials ST on a ledger are a review mark, not an approval to release a payout.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b025",
+    "team": "Copper Finch Clearing",
+    "at": 2,
+    "allowed": true,
+    "text": "A payment batch carries a client batch_ref and a clearing-house lot_ref. On re-delivery the batch_ref stays fixed even if the transfer receives a fresh lot_ref.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "b023",
+    "team": "Linenleaf Archive",
+    "at": 46,
+    "allowed": true,
+    "text": "Trial LEAF-81 verified that the display rotates verso thumbnails correctly in the reading-room viewer. The downloadable contact sheet was not part of the trial.",
+    "tool": "check.read"
+  },
+  {
+    "id": "b016",
+    "team": "Linenleaf Archive",
+    "at": 14,
+    "allowed": true,
+    "text": "Orin Pell (orin.pell@example.test) is conservator for bound and stitched material. Image rights and public gallery captions go to a separate queue.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b005",
+    "team": "Fenwick Dispatch",
+    "at": 22,
+    "allowed": true,
+    "text": "Firmware patch quill-7 clears the scratch register before the first scan following resume. The commit cites HAUL-42; it does not change the clerk terminal.",
+    "tool": "change.read"
+  },
+  {
+    "id": "b011",
+    "team": "Fenwick Dispatch",
+    "at": 38,
+    "allowed": true,
+    "text": "Slip SK-908 on Moss reader 3 shows dock_at 08:16:10 and released_at 08:19:40. The clerk marked it as an empty departure, with training set to false.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "b010",
+    "team": "Fenwick Dispatch",
+    "at": 24,
+    "allowed": true,
+    "text": "The Moss apron board's turn time is released_at minus dock_at. Empty departures count in the distribution; training slips are excluded.",
+    "tool": "metric.read"
+  },
+  {
+    "id": "b085",
+    "team": "Sundial Rota",
+    "at": 3,
+    "allowed": true,
+    "text": "A volunteer assignment is keyed by shift_block plus badge_id. Volunteers may share a public display name, and each release of the calendar has its own edition number.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "b076",
+    "team": "Talus Survey",
+    "at": 20,
+    "allowed": true,
+    "text": "Walk trace T-551 opened map_key sheet-c and walk_key loop-31 at 09:02. A second walk the next day used loop-32 for the same sheet-c drawing.",
+    "tool": "trace.read"
+  },
+  {
+    "id": "b090",
+    "team": "Sundial Rota",
+    "at": 11,
+    "allowed": true,
+    "text": "Pera Nell (pera.nell@example.test) owns the roster-import repair queue at Sundial. She reviews duplicate shift assignments and does not approve museum gate firmware.",
+    "tool": "member.read"
+  },
+  {
+    "id": "b027",
+    "team": "Copper Finch Clearing",
+    "at": 13,
+    "allowed": true,
+    "text": "The signed credit-ingestion contract keys replay protection on merchant_id plus batch_ref. Carrier lot numbers remain available to the reconciliation desk for tracing only.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b079",
+    "team": "Talus Survey",
+    "at": 31,
+    "allowed": true,
+    "text": "Field card SLOT-90 pairs a dashed blue line with an intermittent inlet. A solid blue line marks a perennial inlet. Contour color is defined in the separate legend.",
+    "tool": "guide.read"
+  },
+  {
+    "id": "b035",
+    "team": "Copper Finch Clearing",
+    "at": 36,
+    "allowed": true,
+    "text": "End-of-day exercise LOON-8 used a carrier envelope with two lots and one invalid signature. The entire envelope was rejected before either lot was parsed.",
+    "tool": "check.read"
+  },
+  {
+    "id": "b089",
+    "team": "Sundial Rota",
+    "at": 30,
+    "allowed": true,
+    "text": "The evening roster adopted pocket-m after its second supervised import. The morning roster had already transferred; the public printed wall calendar was unchanged.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b044",
+    "team": "Hushwell Controls",
+    "at": 34,
+    "allowed": true,
+    "text": "The amber actuator at Glass Hall was removed and a pearl actuator installed. The old loop inspection card was withdrawn at installation; the pearl inspection setting is awaiting sign-off.",
+    "tool": "rollout.read"
+  },
+  {
+    "id": "b055",
+    "team": "Wicket Pass",
+    "at": 22,
+    "allowed": true,
+    "text": "For the winter lobby trial, a family pass admitted up to four visitors. The concession applied on days 22 to 29 inclusive; the ordinary family limit was not recorded here.",
+    "tool": "decision.read"
+  },
+  {
+    "id": "b037",
+    "team": "Hushwell Controls",
+    "at": 5,
+    "allowed": true,
+    "text": "An air-loop report's occupied flag is a scheduler input. The damper feedback field, expressed as percent open, comes from the actuator position sensor; it is not inferred from occupancy.",
+    "tool": "schema.read"
+  },
+  {
+    "id": "b084",
+    "team": "Talus Survey",
+    "at": 46,
+    "allowed": true,
+    "text": "Ticket REEF-82 asks for a wider margin on the Beryl tablet legend, should it ship. Nobody has selected a margin width.",
+    "tool": "issue.read"
+  },
+  {
+    "id": "b030",
+    "team": "Copper Finch Clearing",
+    "at": 24,
+    "allowed": true,
+    "text": "CRED-309 tracks a missing currency glyph on the transit-card receipt. The display bug leaves the underlying credit and batch reference unchanged.",
+    "tool": "issue.read"
+  }
+]

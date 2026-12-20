@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "date": "2026-12-20",
+  "platform": "darwin-arm64",
+  "node": "v26.5.0",
+  "scope": "Targeted integration checks during development in disposable profiles. No company account, paid gateway, production deployment, worker execution, hardware acceptance or release claim.",
+  "typecheck": "passed",
+  "groups": [
+    {
+      "tests": [
+        "model-routes",
+        "voice-connected",
+        "voice-work",
+        "incident-envelope",
+        "private-commands"
+      ],
+      "passed": 28,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "tests": [
+        "selection"
+      ],
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "tests": [
+        "interactive"
+      ],
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0
+    }
+  ],
+  "voice": {
+    "browser": "node scripts/verify-engineering.mjs --audio-only",
+    "mac": "node scripts/verify-guide.mjs --connected-panel",
+    "connectedChat": "loopback double",
+    "webChatCalls": 1,
+    "webTaskListNarration": "local speak request with task titles",
+    "macChatCalls": 1,
+    "macNarration": "private active task included in local narration",
+    "macDelayInjectedMs": 5600,
+    "closedStreamAndDisconnectedClient": "provider request cancelled in both local runtime modes",
+    "physicalMicrophone": false,
+    "providerCommandsExecuted": false
+  },
+  "continuity": {
+    "scenario": "privateThreeClientInterrupt",
+    "clients": [
+      "Swift state",
+      "headless Chrome",
+      "Studio"
+    ],
+    "simulatedFeed": "converted Alertmanager and Prometheus export",
+    "unrelatedFiltered": 1,
+    "duplicateDeliveries": 1,
+    "incidentsCreated": 1,
+    "metricMs": 1375,
+    "automaticDiagnosis": true,
+    "restoredSessionAndDraft": true,
+    "staleDocumentReviewDenied": true,
+    "staleGoalDenied": true,
+    "refreshedGoalVerified": true,
+    "revisedDocumentCreated": true,
+    "checkoutSentinelUnchanged": true,
+    "excluded": [
+      "live source",
+      "independent causal analysis",
+      "on-call transfer and revocation in same run",
+      "checkout edits"
+    ]
+  },
+  "individualTrial": {
+    "command": "node --test test/interactive.test.ts",
+    "scope": "sequential synthetic gateway regression, deliberate abstentions and malformed answers",
+    "calls": 660,
+    "restoredOutputsMatched": 220,
+    "simulatedCostMicroUsd": 1540,
+    "negativeRunsStoppedAtFirstAttempt": [
+      "missing cost",
+      "cost above limit",
+      "replayed request ID",
+      "provider refusal",
+      "tool request"
+    ],
+    "productionCostMicroUsd": null,
+    "qualityMeasured": false,
+    "promotion": false
+  },
+  "localModelSmoke": {
+    "command": "node scripts/compare-mixed.mjs --smoke",
+    "scored": false,
+    "concurrent": {
+      "paired": 8,
+      "expected": 9
+    },
+    "isolated": {
+      "paired": 9,
+      "expected": 9
+    },
+    "limit": "First failure reason was not recorded. Both runs retained. The smoke assertion now reports failure categories. This does not establish stable latency under load."
+  },
+  "remaining": {
+    "failed": [
+      "F18"
+    ],
+    "inProgress": [
+      "F25"
+    ],
+    "blocked": [
+      "F08",
+      "F21",
+      "F22",
+      "F23",
+      "F26",
+      "F27",
+      "F28",
+      "F29",
+      "F30",
+      "F31",
+      "F32",
+      "F33",
+      "F34"
+    ]
+  }
+}

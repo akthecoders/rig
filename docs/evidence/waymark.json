@@ -1,0 +1,138 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "observedAt": "2026-12-20T08:16:40.879Z",
+  "durationMs": 175583,
+  "name": "Waymark",
+  "checks": [
+    {
+      "label": "Four private repositories",
+      "detail": "Created an offline Git chain from Console through Coordinator and Documents to Retry engine. The engine uses three hash-checked Rig source files. Only retry.json changes."
+    },
+    {
+      "label": "Impact traced in both directions",
+      "detail": "Three service hops connected four repositories. Unchanged inputs required zero reparsing. A widened private lookup found the cited README line without external reads."
+    },
+    {
+      "label": "Organization enrolled",
+      "detail": "Eight engineers across three teams received one assignment each. A new hire was denied before enrollment. A foreign tenant and a monitor could not open the board."
+    },
+    {
+      "label": "Shared guidance reviewed",
+      "detail": "One team could not widen the audience. Two team approvals and six distinct supporters qualified the neutral procedure for project-wide review."
+    },
+    {
+      "label": "Assignment investigated",
+      "detail": "A real polling round created WM-31 and an initial analysis. A separate reviewed goal verified the two-second baseline and saved a cited document."
+    },
+    {
+      "label": "First build rejected",
+      "detail": "The proposed four-second delay produced twelve seconds of waiting. CI failed both the requirement and the ten-second budget. An obsolete graph generation was rejected."
+    },
+    {
+      "label": "Repaired build verified",
+      "detail": "Three plus six seconds passed five fixed checks. Rig marked the earlier bundle stale and refused to credit CI for another digest. Three unchanged map files were reused."
+    },
+    {
+      "label": "Lost response reconciled",
+      "detail": "The dummy review server rejected a different Git head. It dropped the connection immediately after saving the correct request. A separate lookup and a read-only SQLite audit found exactly one request without a second submission."
+    },
+    {
+      "label": "Canary held despite green CI",
+      "detail": "Missing control returned unknown. A different artifact returned mismatch. Nine seconds met the test threshold exactly but exceeded the separate eight-second canary objective. The review issued no external effect."
+    },
+    {
+      "label": "Page delivered once",
+      "detail": "A duplicate was ignored and a conflicting replay rejected. A skipped sequence and an unrelated release were flagged. Only the authorized on-call reader received the signal."
+    },
+    {
+      "label": "Work survived an interruption",
+      "detail": "WM-92 had an initial diagnosis before review and could not read the feature draft. After daemon restart, replay created no extra task. The exact draft and release warning survived. The earlier report correctly showed stale evidence. A new type of event created WM-93."
+    },
+    {
+      "label": "Handoff survived restart",
+      "detail": "After the control service restarted, seven members retained all eight assignments and the reviewed runbook. The departed engineer lost access and the procedure lost quorum. Event replay stayed idempotent. Withdrawing the lease hid the brief."
+    },
+    {
+      "label": "Infrastructure removed",
+      "detail": "The isolated builds and disposable organization were removed. Compose reported no remaining containers, networks or volumes for this project."
+    },
+    {
+      "label": "Temporary data removed",
+      "detail": "The local daemon stopped. Its profile, fixture Git histories and test snapshots were discarded."
+    }
+  ],
+  "builds": [
+    {
+      "cohort": "baseline",
+      "oid": "6a69efbe3ba0686703e4938370d7f039b5f09f06",
+      "artifact": "5e2df19cb400404b08bd8cc10cc806f8e3da7d308e15fc87554af6e6fa80a723",
+      "artifactId": "916c0751-be6b-4c02-82b3-7a21fd59e4c5",
+      "run": "52f68076-d4ed-4813-8fef-5348571ffd8e",
+      "checks": {
+        "contract": false,
+        "budget": true,
+        "boundary": true,
+        "legacy": true,
+        "rendering": true
+      },
+      "waitMs": 6000,
+      "samples": 40
+    },
+    {
+      "cohort": "control",
+      "oid": "6a69efbe3ba0686703e4938370d7f039b5f09f06",
+      "artifact": "5e2df19cb400404b08bd8cc10cc806f8e3da7d308e15fc87554af6e6fa80a723",
+      "artifactId": "9943b50c-5998-464b-bbfa-d9cd83706eb3",
+      "run": "5ba322ac-ecaa-4d59-86ed-a14c949cec40",
+      "checks": {
+        "contract": false,
+        "budget": true,
+        "boundary": true,
+        "legacy": true,
+        "rendering": true
+      },
+      "waitMs": 6000,
+      "samples": 40
+    },
+    {
+      "cohort": "initial",
+      "oid": "3b06d8dd46742d4f3cd1f074c6e26600a2ba5a08",
+      "artifact": "2d7c10d2e201c49de03f57047076b8c8130e4de00cee98d98ebce20e2c342a80",
+      "artifactId": "1e0393af-d2fb-4ba0-9ffa-545ec94341e7",
+      "run": "e8e9fa0a-84f8-488d-802e-77d514a06a03",
+      "checks": {
+        "contract": false,
+        "budget": false,
+        "boundary": true,
+        "legacy": true,
+        "rendering": true
+      },
+      "waitMs": 12000,
+      "samples": 40
+    },
+    {
+      "cohort": "repair",
+      "oid": "112a4e8477860ab258aaea98c3d888c8587e70b1",
+      "artifact": "a302810106d2315b2dfc39da4d25bdf6ada68bbb4c1fcf424bab21568d3a434c",
+      "artifactId": "b50ea63c-c642-47ac-ad3c-89f81db64d27",
+      "run": "70dcd1c0-b8a2-4292-bf06-d44eabce1c9e",
+      "checks": {
+        "contract": true,
+        "budget": true,
+        "boundary": true,
+        "legacy": true,
+        "rendering": true
+      },
+      "waitMs": 9000,
+      "samples": 40
+    }
+  ],
+  "scope": "Private daemon, fixed CI container, loopback team service and PostgreSQL.",
+  "limits": [
+    "The fixture relays a fictional assignment and page. No production identity provider or company data.",
+    "The builds use hash-checked Rig source with fixed policy inputs. No agent execution.",
+    "PR state uses a local HTTP and SQLite fixture. Cohorts replay virtual retry waits. No live deployment or rollback.",
+    "No participant, microphone or speaker observation."
+  ]
+}

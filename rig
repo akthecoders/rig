@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+case "${1:-}" in
+  start|setup) shift; exec "$root/install" "$@" ;;
+  daemon) shift; exec node "$root/src/daemon.ts" "$@" ;;
+  incident-envelope) shift; exec node "$root/scripts/incident-envelope.ts" "$@" ;;
+  mac) shift; exec "$root/run-mac" "$@" ;;
+  *) exec node "$root/src/cli.ts" "$@" ;;
+esac

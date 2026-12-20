@@ -1,0 +1,190 @@
+// Dedicated AppKit event loop. swift test's command-line host cannot reliably
+// report occlusion. Use a disposable build with a test entry and optional layout markers.
+import assert from 'node:assert/strict';
+import {spawn,spawnSync,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {constants,copyFileSync,cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+
+assert.equal(process.platform,'darwin','Requires a logged-in Mac desktop.');
+const combined=process.argv[2]==='--combined';
+const mixed=process.argv[2]==='--connected-panel';
+const speech=mixed||process.argv[2]==='--speech-panel';
+assert([undefined,'--combined','--panel','--assistant','--loopback','--teaching','--speech-panel','--connected-panel','--active-screen'].includes(process.argv[2]));
+const assistant=combined||speech||['--assistant','--active-screen'].includes(process.argv[2]);
+const root=fileURLToPath(new URL('../',import.meta.url));
+const scratch=mkdtempSync('/private/tmp/rig-guide-'),home=join(scratch,'profile');
+const stage=join(scratch,'app'),sources=join(stage,'Sources/HarnessMac');
+try{
+  mkdirSync(home,{mode:0o700});
+  for(const path of ['Package.swift','Sources','VoiceUsage.plist'])
+    cpSync(join(root,'mac',path),join(stage,path),{recursive:true});
+  mkdirSync(join(stage,'Tests/HarnessMacTests'),{recursive:true});
+  const entry=join(sources,'Workbench.swift'),body=readFileSync(entry,'utf8');
+  assert.equal(body.match(/^@main$/gm)?.length,1);
+  writeFileSync(entry,body.replace(/^@main$/m,''));
+  cpSync(join(root,'mac/Tests/GuideProbe/GuideRunner.swift'),join(sources,'GuideRunner.swift'));
+  if(combined||process.argv[2]==='--loopback'){
+    // Fault injection only at the serving boundary in the disposable build.
+    // Leave the title, route, response headers and expected passage unchanged.
+    const source=join(sources,'WebGuide.swift'),code=readFileSync(source,'utf8');
+    const marker='let passage = Self.passage(route, query: query)';
+    assert.equal(code.split(marker).length,2);
+    writeFileSync(source,code.replace(marker,
+      'let passage = getenv("RIG_PROBE_WRONG_BODY") != nil ? "Unexpected fixture body." : Self.passage(route, query: query)'));
+  }
+  if(assistant){
+    // CLI-hosted SwiftUI can expose an empty AX tree. Add noninteractive frame
+    // markers to our temporary build, leaving the real button actions intact.
+    const shell=join(sources,'WorkspaceShell.swift');
+    let code=readFileSync(shell,'utf8');
+    for(const [match,label] of [
+      ['.accessibilityIdentifier("rig.workspace.askRig")','Ask Rig'],
+      ['.help("Toggle task focus")','Task Focus'],
+      ['.accessibilityIdentifier("rig.workspace.switchReview")','Chooser'],
+      ['.accessibilityIdentifier("rig.workspace.actOnce")','Act · Open once'],
+      ['Button("Cancel") { dismissSwitch() }','Cancel'],
+      ['Button("Open this project") { openProject(project, reviewed: true) }','Open this project']
+    ]){
+      assert.equal(code.split(match).length,2);
+      code=code.replace(match,match+'.background(ProbeMarker(name:"'+label+'").allowsHitTesting(false))');
+    }
+    const bind='voiceWork.screen.bind($0)';
+    assert.equal(code.split(bind).length,2);
+    code=code.replace(bind,bind+'; if $0 != nil { ProbeMarker.screen = voiceWork.screen }');
+    const focusMarker='ProbeMarker(name:"Task Focus")';
+    assert.equal(code.split(focusMarker).length,2);
+    writeFileSync(shell,code.replace(focusMarker,'ProbeMarker(name:focus ? "Show panels" : "Task Focus")'));
+    const panel=join(sources,'VoiceWorkspace.swift');
+    const needle='.accessibilityIdentifier("rig.voiceWork.start")';
+    const source=readFileSync(panel,'utf8');
+    assert.equal(source.split(needle).length,2);
+    writeFileSync(panel,source.replace(needle,needle+'.background(ProbeMarker(name:"Voice start").allowsHitTesting(false))'));
+  }
+  if(speech){
+    // Only the disposable build replaces the two hardware boundaries. Leave
+    // recognition, consent, the turn limit, UI, command dispatch and TTS live.
+    const file=join(sources,'NativeVoice.swift');
+    let audio=readFileSync(file,'utf8');
+    const mic='begin { [weak self] text in self?.completeTurn(text) }';
+    const first=audio.indexOf('if continueConversation,allowInterruption,try await self.playWithInterruptions');
+    const last=audio.indexOf('if continueConversation && self.conversing && self.turnsLeft > 0',first);
+    assert.equal(audio.split(mic).length,2);
+    assert.ok(first>0&&last>first);
+    audio=audio.slice(0,first)+'try PanelAudio.output(data)\n                '+audio.slice(last);
+    writeFileSync(file,audio.replace(mic,'PanelAudio.send = { [weak self] text in self?.completeTurn(text) }'));
+    const session=join(sources,'VoiceWorkspace.swift');
+    const init='screen.freeze(model)';
+    const ui=readFileSync(session,'utf8');
+    assert.equal(ui.split(init).length,2);
+    writeFileSync(session,ui.replace(init,init+'; PanelAudio.current = self'));
+  }
+  if(combined||process.argv[2]==='--teaching'){
+    const source=join(sources,'FixtureTeaching.swift');
+    let code=readFileSync(source,'utf8');
+    const markers=[
+      ['.guideControl(target, model: model, activate: { false }, verify: { model.webGuide.route == route })','route.rawValue'],
+      ['.disabled(!enabled || model.webGuide.verifiedURL == nil)','"record"'],
+      ['Button("Review demonstration") { teaching = false; reviewing = true }.disabled(steps.isEmpty)','steps.isEmpty ? "waiting" : "review"'],
+      ['TextField("Template name", text: $name)','"name"'],
+      ['.disabled(!enabled || model.webGuide.verifiedURL == nil || name.trimmingCharacters(in: .whitespaces).isEmpty)','name.isEmpty ? "waiting" : "save"'],
+      ['.toggleStyle(.checkbox)','revised ? "v2" : "v1"'],
+      ['Button("Search fixture logs") { manuallyOpen(.logs, query: FixtureLogQuery(service: service, level: level, revised: revised)) }','"query"'],
+      ['prepareReplayStep(selected, position: 0)\n                    }.disabled(!enabled)','"replay"'],
+      ['servicePicker("Replay service").pickerStyle(.segmented).disabled(!enabled)','"parameter"'],
+      ['Button("Confirm and run this step") { replay(selected, index) }.disabled(!enabled)','"confirm"'],
+      ['Button("Save reviewed revision") { saveDrift(drift) }.disabled(!enabled || !stillObserved(drift))','"revise"'],
+      ['Button("Keep current template") { resetReplay(); status = "Current template retained." }','"keep"']
+    ];
+    for(const [match,label] of markers){
+      assert.equal(code.split(match).length,2,label);
+      code=code.replace(match,match+'.background(ProbeMarker(name:'+label+').allowsHitTesting(false))');
+    }
+    writeFileSync(source,code);
+  }
+  const built=spawnSync('swift',['build','--package-path',stage],{stdio:'inherit',timeout:240000});
+  assert.equal(built.status,0,'Failed to compile the isolated AppKit probe.');
+  for(const mode of combined?['--assistant','--loopback','--panel','--teaching','--active-screen']:speech?['--speech-panel']:[process.argv[2]??'--panel']){
+  const profile=join(home,mode);
+  mkdirSync(profile,{mode:0o700});
+  const env={HOME:profile,HARNESS_HOME:profile,TMPDIR:profile,HARNESS_CLI:join(root,'src/cli.ts'),
+    HARNESS_NODE:process.execPath,PATH:'/usr/bin:/bin'};
+  const spoken=mode==='--speech-panel';
+  if(spoken)env.RIG_MAC_VOICE='1';
+  if(mixed){
+    const folder='.cache/rig/voice-v1',weights=join(folder,'ggml-base.en.bin');
+    mkdirSync(join(profile,folder),{recursive:true,mode:0o700});
+    copyFileSync(join(process.env.HOME,weights),join(profile,weights),constants.COPYFILE_FICLONE);
+  }
+  const server=spawn(process.execPath,[join(root,'src/daemon.ts'),...(mixed?['--audio-only']:spoken?['--voice']:[])],
+    {env:spoken&&!mixed?{...env,HOME:process.env.HOME}:env,cwd:root,stdio:'ignore'});
+  const done=once(server,'exit');
+  let connected;
+  try{
+    for(let i=0;i<120&&!existsSync(join(profile,'local.sock'))&&server.exitCode===null;i++)await delay(50);
+    assert.ok(server.exitCode===null&&existsSync(join(profile,'local.sock')));
+    const received=[];
+    if(mixed){
+      connected=createServer(async(req,res)=>{
+        if(req.method!=='POST'||req.url!=='/answer'||Number(req.headers['content-length'])>8192){
+          res.writeHead(403).end();return;
+        }
+        const chunks=[];
+        for await(const part of req)chunks.push(part);
+        try{
+          const event=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          received.push(event);
+          // Longer than the ordinary RPC deadline, within this provider's reply budget.
+          await delay(5600);
+          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({text:'Connected answer. Go to documents.'}));
+        }catch{res.writeHead(400).end()}
+      });
+      connected.listen(0,'127.0.0.1');await once(connected,'listening');
+      env.RIG_GUIDE_PROVIDER='http://127.0.0.1:'+connected.address().port+'/answer';
+      process.env.HARNESS_HOME=profile;
+      const {localVoice}=await import('../src/voice-client.ts');
+      const settings=JSON.parse(await localVoice('settings',Buffer.from('{}')));
+      const {config,revision}=settings;
+      assert.equal(settings.builtin,false);
+      assert.deepEqual(settings.localRoles.sort(),['speak','transcribe']);
+      assert.equal(config.routes.chat,null);
+      assert.equal(config.controlFallback,false);
+      config.providers=[{id:'probe',label:'Probe',kind:'gateway',url:env.RIG_GUIDE_PROVIDER}];
+      config.routes.chat={provider:'probe',model:'probe-model'};
+      const saved=await localVoice('configure',Buffer.from(JSON.stringify({revision,config,active:['probe']})));
+      env.RIG_GUIDE_REVISION=JSON.parse(saved).revision;
+    }
+    const test=await promisify(execFile)(join(stage,'.build/debug/HarnessMac'),[mode],
+      {env,cwd:stage,encoding:'utf8',timeout:spoken?180000:45000}).catch(error=>{
+        console.error(error.stdout,error.stderr);throw error;
+      });
+    if(mixed){
+      assert.equal(received.length,1);
+      assert.equal(existsSync(join(profile,'.cache/rig/voice-v1/Qwen3-0.6B-Q8_0.gguf')),false);
+      console.log('Audio-only panel used local speech and one opted-in connected question without a local text model.');
+      const [item]=received;
+      assert.equal(item.task,'chat');assert.equal(item.model,'probe-model');
+      assert.deepEqual(Object.keys(item.input).sort(),['system','text']);
+      assert.match(item.input.text,/binary search/i);
+      assert.doesNotMatch(JSON.stringify(item),/Relay|DEV-284|INC-42|backlog|webhook|checkpoint/i);
+    }
+    assert.match(test.stdout,/Passed native guide/);
+    if(mode!=='--panel')console.log(test.stdout.trim());
+    else {
+      assert.match(test.stdout,/Stale and deleted revisions did not navigate/);
+      console.log(test.stdout.trim());
+      console.log('Verified two isolated panels, Guide, one-shot Act, attachment, changed log outcome, cancellation, replacement, focus loss and ephemeral native Settings.');
+    }
+  }finally{
+    connected?.closeAllConnections();connected?.close();
+    if(server.exitCode===null)server.kill('SIGTERM');
+    await done;
+  }
+  }
+}finally{
+  rmSync(scratch,{recursive:true,force:true});
+}

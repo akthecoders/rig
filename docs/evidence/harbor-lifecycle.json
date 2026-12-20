@@ -1,0 +1,225 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "observedAt": "2026-12-19T21:04:28.288Z",
+  "durationMs": 17686,
+  "engine": "Docker Compose · Rig v2 team API · PostgreSQL 17 · SQLite fixture ledger",
+  "checks": [
+    {
+      "id": "ORG-01",
+      "title": "Open Dispatch for 11 engineers",
+      "detail": "Four team leads registered four team projects and a shared project. Another tenant saw none. Maya had no access before enrollment.",
+      "passed": true
+    },
+    {
+      "id": "ORG-02",
+      "title": "Enroll Maya in Routing",
+      "detail": "All 12 engineers saw only Dispatch Shared and their own team project. Replaying any enrollment challenge failed.",
+      "passed": true
+    },
+    {
+      "id": "ORG-03",
+      "title": "Assign one task per engineer",
+      "detail": "Each engineer submitted a task. PostgreSQL and the team API confirmed 12 assignments, including linked work for Luca and Nora.",
+      "passed": true
+    },
+    {
+      "id": "ORG-04",
+      "title": "Share incident work across teams",
+      "detail": "All four leads could see INC-42. Maya could not submit there. Kai and the other tenant could not see Routing work.",
+      "passed": true
+    },
+    {
+      "id": "ORG-05",
+      "title": "Replay a carrier scan",
+      "detail": "A retry keeps its first route. Use carrier and event ID together. Escalate conflicting payloads.",
+      "passed": true
+    },
+    {
+      "id": "ORG-06",
+      "title": "Inspect Luca’s handover",
+      "detail": "Nora read the exact RTE-82 proposal while Luca was active. Maya could see task status but could not read the proposal.",
+      "passed": true
+    },
+    {
+      "id": "ORG-07",
+      "title": "Grant Maya review access",
+      "detail": "A borrowed cursor, the old session and the pre-promotion cursor failed. Maya could now review RTE-82 but could not cancel Luca’s task.",
+      "passed": true
+    },
+    {
+      "id": "ORG-08",
+      "title": "Revoke both of Luca’s devices",
+      "detail": "Six attempts to open a session, page old results and submit work returned HTTP 401. The old proposal became stale and could no longer be read or approved.",
+      "passed": true
+    },
+    {
+      "id": "ORG-09",
+      "title": "Require independent review of the handover",
+      "detail": "Nora republished the previously reviewed copy as RTE-81. Self-review and approval before inspection failed. Maya inspected the new bytes and approved.",
+      "passed": true
+    },
+    {
+      "id": "ORG-10",
+      "title": "Verify retention and the new receipt",
+      "detail": "PostgreSQL retained Luca’s author, proposal bytes and event history. Nora completed the linked work with one applied receipt from the inert local ledger.",
+      "passed": true
+    },
+    {
+      "id": "ORG-11",
+      "title": "Remove the disposable stack",
+      "detail": "The unique Compose project had no remaining containers, networks or volumes after cleanup.",
+      "passed": true
+    }
+  ],
+  "timeline": [
+    {
+      "time": "09:00",
+      "title": "Open Dispatch for 11 engineers",
+      "detail": "Four team leads registered four team projects and a shared project. Another tenant saw none. Maya had no access before enrollment."
+    },
+    {
+      "time": "09:05",
+      "title": "Enroll Maya in Routing",
+      "detail": "All 12 engineers saw only Dispatch Shared and their own team project. Replaying any enrollment challenge failed."
+    },
+    {
+      "time": "09:15",
+      "title": "Assign one task per engineer",
+      "detail": "Each engineer submitted a task. PostgreSQL and the team API confirmed 12 assignments, including linked work for Luca and Nora."
+    },
+    {
+      "time": "09:20",
+      "title": "Share incident work across teams",
+      "detail": "All four leads could see INC-42. Maya could not submit there. Kai and the other tenant could not see Routing work."
+    },
+    {
+      "time": "09:25",
+      "title": "Replay a carrier scan",
+      "detail": "A retry keeps its first route. Use carrier and event ID together. Escalate conflicting payloads."
+    },
+    {
+      "time": "09:35",
+      "title": "Inspect Luca’s handover",
+      "detail": "Nora read the exact RTE-82 proposal while Luca was active. Maya could see task status but could not read the proposal."
+    },
+    {
+      "time": "09:45",
+      "title": "Grant Maya review access",
+      "detail": "A borrowed cursor, the old session and the pre-promotion cursor failed. Maya could now review RTE-82 but could not cancel Luca’s task."
+    },
+    {
+      "time": "10:30",
+      "title": "Revoke both of Luca’s devices",
+      "detail": "Six attempts to open a session, page old results and submit work returned HTTP 401. The old proposal became stale and could no longer be read or approved."
+    },
+    {
+      "time": "10:35",
+      "title": "Require independent review of the handover",
+      "detail": "Nora republished the previously reviewed copy as RTE-81. Self-review and approval before inspection failed. Maya inspected the new bytes and approved."
+    },
+    {
+      "time": "10:40",
+      "title": "Verify retention and the new receipt",
+      "detail": "PostgreSQL retained Luca’s author, proposal bytes and event history. Nora completed the linked work with one applied receipt from the inert local ledger."
+    },
+    {
+      "time": "10:44",
+      "title": "Remove the disposable stack",
+      "detail": "The unique Compose project had no remaining containers, networks or volumes after cleanup."
+    }
+  ],
+  "assignments": [
+    {
+      "id": "DEV-284",
+      "owner": "cleo",
+      "team": "gateway",
+      "phase": "queued"
+    },
+    {
+      "id": "DEV-285",
+      "owner": "amir",
+      "team": "gateway",
+      "phase": "queued"
+    },
+    {
+      "id": "DEV-286",
+      "owner": "ivy",
+      "team": "gateway",
+      "phase": "queued"
+    },
+    {
+      "id": "RTE-81",
+      "owner": "nora",
+      "team": "routing",
+      "phase": "complete"
+    },
+    {
+      "id": "RTE-82",
+      "owner": "luca",
+      "team": "routing",
+      "phase": "stale"
+    },
+    {
+      "id": "RTE-83",
+      "owner": "maya",
+      "team": "routing",
+      "phase": "queued"
+    },
+    {
+      "id": "DAT-65",
+      "owner": "sam",
+      "team": "data",
+      "phase": "queued"
+    },
+    {
+      "id": "DAT-66",
+      "owner": "jo",
+      "team": "data",
+      "phase": "queued"
+    },
+    {
+      "id": "DAT-67",
+      "owner": "eli",
+      "team": "data",
+      "phase": "queued"
+    },
+    {
+      "id": "INC-42",
+      "owner": "kai",
+      "team": "reliability",
+      "phase": "queued"
+    },
+    {
+      "id": "OPS-105",
+      "owner": "ren",
+      "team": "reliability",
+      "phase": "queued"
+    },
+    {
+      "id": "OPS-106",
+      "owner": "ada",
+      "team": "reliability",
+      "phase": "queued"
+    }
+  ],
+  "retention": {
+    "retained": true,
+    "removedDevices": 2,
+    "author": "luca",
+    "successor": "nora",
+    "originalTask": "RTE-82",
+    "successorTask": "RTE-81",
+    "phases": [
+      "queued",
+      "preparing",
+      "waiting_review",
+      "stale"
+    ]
+  },
+  "limitations": [
+    "Directory changes replace the control container with a new synthetic token map. No live identity provider is connected.",
+    "Retention is verified before teardown. The successor uses a copy reviewed before departure. Stale proposals cannot be fetched again.",
+    "The 12 assignments exercise submission and visibility. Only the Routing handover is executed to completion in this scenario."
+  ]
+}

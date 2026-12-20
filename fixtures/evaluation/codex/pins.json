@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "modelIds": [
+    "gpt-6.2-astra",
+    "gpt-6.3-astra"
+  ],
+  "policy": {
+    "minimumSuccess": 0.9,
+    "minGainPp": 5,
+    "noMoreFalseAnswers": true,
+    "noRegression": true,
+    "maximumPassages": 3,
+    "onlineRankP95Ms": 150,
+    "onlineDecisionP95Ms": 1500,
+    "maxBatchSize": 20,
+    "manualPromotionOnly": true
+  },
+  "cli": "6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53",
+  "sources": {
+    "scripts/qualify-codex.mjs": "94b8f1e07bfcc947951f905c81a3cf5000001ec5547f5a4864769f6a6cc4ab83",
+    "scripts/codex-batch.mjs": "4cad161141d31c4797f1a84211035834834906b83bc1ac96b05221068e64bfc2",
+    "src/contracts.ts": "718b5006b1a68549052073172e1657aad2f67c27edd2d5b2ffa089f09d65bccc",
+    "src/research.ts": "9d529597e7ef2374dbde13b1472b69bda2e5b40be8c0dd8e86429c8c06e3381f",
+    "src/retrieval/runtime-rank.ts": "356f2212313a34b30980215e931d66f99b7938f801ec8808c9eb2f71f2a4a8d6",
+    "src/retrieval/selection.ts": "61605699c144e2416c16ef630576bfe2fa49f734b7647d11f7188fecbc149043",
+    "scripts/retrieval-process.mjs": "b30c06effbea294874b1a0c5b127964b4aec09f09b64741e4bf5a0256c8a2325",
+    "scripts/model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b"
+  }
+}

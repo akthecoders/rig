@@ -1,0 +1,866 @@
+[
+  {
+    "id": "lp9y2qpml",
+    "team": "Herbarium",
+    "at": 62,
+    "text": "Why is a swatch insufficient to identify a Pressleaf specimen across drawers?"
+  },
+  {
+    "id": "2srhx2kh4",
+    "team": "Kilnhouse",
+    "at": 68,
+    "text": "Where is the spare for K-82 and how do I recognize its envelope?"
+  },
+  {
+    "id": "ju0a1zikz",
+    "team": "Locks",
+    "at": 51,
+    "text": "What signoff do we need at Saltstairs to stop using the brass staff?"
+  },
+  {
+    "id": "50k4tpmgl",
+    "team": "Kilnhouse",
+    "at": 64,
+    "text": "For an uninstrumented firing, does witness_tag appear in the drying export?"
+  },
+  {
+    "id": "o0yncjyce",
+    "team": "Kilnhouse",
+    "at": 53,
+    "text": "What's the maximum mass loss allowed for Opal in the first hour?"
+  },
+  {
+    "id": "kcryb5p8",
+    "team": "Kilnhouse",
+    "at": 53,
+    "text": "By how much did the Opal witness tray lighten in its first hour?"
+  },
+  {
+    "id": "f5bacsgqd",
+    "team": "Locks",
+    "at": 57,
+    "text": "What is the numeric chart_zero for the Saltstairs berth?"
+  },
+  {
+    "id": "hvmpjqxbr",
+    "team": "Locks",
+    "at": 60,
+    "text": "Does Rin or Ibis own the code that renders a tide in Minnowgate?"
+  },
+  {
+    "id": "3r4y1a5nn",
+    "team": "Stagecraft",
+    "at": 63,
+    "text": "What would count as a pass for STG-9 at the curtain call?"
+  },
+  {
+    "id": "9df78usmc",
+    "team": "Locks",
+    "at": 59,
+    "text": "Who is the outside surveyor assigned to Shell Cut?"
+  },
+  {
+    "id": "9arimesrf",
+    "team": "Herbarium",
+    "at": 67,
+    "text": "Where does cropping happen after stitch-fold groups the paired images?"
+  },
+  {
+    "id": "eit2hcyal",
+    "team": "Orchard",
+    "at": 56,
+    "text": "Which grower signed off on the Russet rebate?"
+  },
+  {
+    "id": "kwwxin9rv",
+    "team": "Timetable",
+    "at": 59,
+    "text": "Who can sign the overtime claim at Lakeglass?"
+  },
+  {
+    "id": "pmp73ntxt",
+    "team": "Locks",
+    "at": 57,
+    "text": "With a Freshbar depth value in hand, what field tells me its reference datum and what are its units?"
+  },
+  {
+    "id": "3equpdcmg",
+    "team": "Timetable",
+    "at": 57,
+    "text": "Where did vw-41 stop on the way from Lakeglass to the printer?"
+  },
+  {
+    "id": "5501p7sza",
+    "team": "Kilnhouse",
+    "at": 65,
+    "text": "How did D-19 narrow the guild's witness-tray requirement?"
+  },
+  {
+    "id": "kak12iw5d",
+    "team": "Timetable",
+    "at": 50,
+    "text": "Why is the alpine case red on 382 when the coastal fixtures pass?"
+  },
+  {
+    "id": "pca218grr",
+    "team": "Stagecraft",
+    "at": 56,
+    "text": "What does Hemline 91 promise to preserve, and what specifically failed in the understudy run?"
+  },
+  {
+    "id": "meetd5ksj",
+    "team": "Kilnhouse",
+    "at": 51,
+    "text": "Under the original glaze trial rules, which firings had to carry witness trays?"
+  },
+  {
+    "id": "6wxe2dbze",
+    "team": "Orchard",
+    "at": 65,
+    "text": "Who's the Russet rebate signatory and why are the exported rates left unrounded?"
+  },
+  {
+    "id": "8yccllt3g",
+    "team": "Timetable",
+    "at": 58,
+    "text": "How much lag did the depot sign off on in TT-62?"
+  },
+  {
+    "id": "yi63se4em",
+    "team": "Stagecraft",
+    "at": 62,
+    "text": "How many audience complaints did the matinee aisle flash generate?"
+  },
+  {
+    "id": "p4fbhh7lw",
+    "team": "Orchard",
+    "at": 67,
+    "text": "Why do the growers insist on shipping an unrounded bruise fraction?"
+  },
+  {
+    "id": "w4k0tw2iw",
+    "team": "Timetable",
+    "at": 55,
+    "text": "I have to brief Maple 382. What code did it split, and what specific corruption did CI find?"
+  },
+  {
+    "id": "nuw5p5q7i",
+    "team": "Locks",
+    "at": 57,
+    "text": "Why did Weir 78 think midnight hadn't arrived?"
+  },
+  {
+    "id": "fqk3d259v",
+    "team": "Herbarium",
+    "at": 59,
+    "text": "Which courier picks up the red sleeves after a torn-label scan?"
+  },
+  {
+    "id": "bt8bmulik",
+    "team": "Orchard",
+    "at": 62,
+    "text": "Who can fix Pipwright's normalization if the scanner counts look right?"
+  },
+  {
+    "id": "1bvc4wmgo",
+    "team": "Herbarium",
+    "at": 60,
+    "text": "What version of the tablet operating system did the rotated-cover run use?"
+  },
+  {
+    "id": "xtw0rtk17",
+    "team": "Locks",
+    "at": 59,
+    "text": "What must the night crew demonstrate before LK-33 can close?"
+  },
+  {
+    "id": "4aov11ri6",
+    "team": "Timetable",
+    "at": 25,
+    "text": "As of this shift, which stations are scheduled to get the first Maple release?"
+  },
+  {
+    "id": "r098xd17i",
+    "team": "Orchard",
+    "at": 66,
+    "text": "What fraction of the evening Russet sample showed bruising?"
+  },
+  {
+    "id": "l8r38pskt",
+    "team": "Orchard",
+    "at": 54,
+    "text": "What were the numerator and denominator of the dawn Russet bruise sample?"
+  },
+  {
+    "id": "7m8q9ln31",
+    "team": "Stagecraft",
+    "at": 55,
+    "text": "Did the French translation of the Hemline 91 understudy fixture pass?"
+  },
+  {
+    "id": "4t0zy5k2m",
+    "team": "Kilnhouse",
+    "at": 60,
+    "text": "Why did Belgian export coverage fail on 509 while Canadian coverage stayed green?"
+  },
+  {
+    "id": "r0ruien7s",
+    "team": "Kilnhouse",
+    "at": 52,
+    "text": "How did the operators keep tracking humidity after Opal's drying board froze?"
+  },
+  {
+    "id": "js83cf4zi",
+    "team": "Orchard",
+    "at": 62,
+    "text": "What sent the Russet pallet to the shaded lane at intake?"
+  },
+  {
+    "id": "l8rr7qu70",
+    "team": "Kilnhouse",
+    "at": 53,
+    "text": "A humidity sample has repeated. What goes on the card beside the triangle?"
+  },
+  {
+    "id": "zdo806bgu",
+    "team": "Stagecraft",
+    "at": 64,
+    "text": "How slow was the worst green desk warm-up acknowledgement?"
+  },
+  {
+    "id": "o71v7gdjq",
+    "team": "Herbarium",
+    "at": 50,
+    "text": "Whose donation is recorded on HER-214?"
+  },
+  {
+    "id": "9rzx0fako",
+    "team": "Herbarium",
+    "at": 66,
+    "text": "How many clean shifts before Lintle can leave the fern room?"
+  },
+  {
+    "id": "nbojsjzc3",
+    "team": "Timetable",
+    "at": 56,
+    "text": "The feed is wedged, but the board still renders. Who gets the Cattail page this rotation?"
+  },
+  {
+    "id": "at19qmlae",
+    "team": "Orchard",
+    "at": 57,
+    "text": "What actually got delivered for OR-44?"
+  },
+  {
+    "id": "qwdvigxtq",
+    "team": "Locks",
+    "at": 66,
+    "text": "What time did the night crew accept LK-33?"
+  },
+  {
+    "id": "210n5asgb",
+    "team": "Herbarium",
+    "at": 25,
+    "text": "We're about to merge duplicate specimen entries. Which identity rule has the archive approved so far?"
+  },
+  {
+    "id": "1an0m09je",
+    "team": "Orchard",
+    "at": 54,
+    "text": "Does a missing windfall_count certify that no fallen fruit was found?"
+  },
+  {
+    "id": "os3xpfapi",
+    "team": "Herbarium",
+    "at": 58,
+    "text": "How much did storage for the violet run cost?"
+  },
+  {
+    "id": "541kv28z0",
+    "team": "Timetable",
+    "at": 49,
+    "text": "How many platform boards were stale in Sunday's Cattail sample?"
+  },
+  {
+    "id": "smlzecqsq",
+    "team": "Kilnhouse",
+    "at": 64,
+    "text": "Which supplier is on the guild's invoice for the new door?"
+  },
+  {
+    "id": "4bk7i1vaq",
+    "team": "Stagecraft",
+    "at": 50,
+    "text": "Who's the named understudy for the pair of kitchen scenes?"
+  },
+  {
+    "id": "j8hw8w9gv",
+    "team": "Kilnhouse",
+    "at": 52,
+    "text": "Who maintains the unit translation tables that Slipbox uses?"
+  },
+  {
+    "id": "koiu1ur4m",
+    "team": "Kilnhouse",
+    "at": 57,
+    "text": "Is the ash kiln on ramp C yet, and why is cobalt waiting?"
+  },
+  {
+    "id": "7ege4lh1p",
+    "team": "Herbarium",
+    "at": 62,
+    "text": "Which tablet input broke stitch-fold, and why?"
+  },
+  {
+    "id": "zfag4bn10",
+    "team": "Timetable",
+    "at": 60,
+    "text": "How many departures were still late in that first complete sample after the parser repair?"
+  },
+  {
+    "id": "b3pit78nk",
+    "team": "Herbarium",
+    "at": 65,
+    "text": "What was wrong with the back image on HER-214, and which donor supplied that voucher?"
+  },
+  {
+    "id": "05lm2gkks",
+    "team": "Timetable",
+    "at": 59,
+    "text": "What happens to the printed timetable when board_delta is absent?"
+  },
+  {
+    "id": "w4ihgdyds",
+    "team": "Locks",
+    "at": 55,
+    "text": "What did knuckle-3 show on the return leg, and who owns the display adapter that needs investigation?"
+  },
+  {
+    "id": "jubnmz21i",
+    "team": "Kilnhouse",
+    "at": 54,
+    "text": "For the Opal shift note, give me the reason the board froze, the independent first-hour weight loss, and the mark required on a replay card."
+  },
+  {
+    "id": "dbsgkenh1",
+    "team": "Locks",
+    "at": 62,
+    "text": "How long did the first circular expect observers to spend at Bell Lock?"
+  },
+  {
+    "id": "fwo3mz19a",
+    "team": "Kilnhouse",
+    "at": 65,
+    "text": "What is keeping cobalt off ramp C and how much pressure did its D8 test lose?"
+  },
+  {
+    "id": "0h4u7hdd9",
+    "team": "Stagecraft",
+    "at": 25,
+    "text": "Which room should I tell the dress-night pilot crew to set up in according to the handover we have?"
+  },
+  {
+    "id": "w96i6of6z",
+    "team": "Timetable",
+    "at": 52,
+    "text": "What maximum packet size did the depot approve in TT-62?"
+  },
+  {
+    "id": "gzcgl69f6",
+    "team": "Orchard",
+    "at": 51,
+    "text": "How much did the shaded lane lease reserve for paint?"
+  },
+  {
+    "id": "pv3shgvwd",
+    "team": "Orchard",
+    "at": 54,
+    "text": "What consistency guarantee is PP-431 trying to add, and where is an old label still observable?"
+  },
+  {
+    "id": "chk4kp7ws",
+    "team": "Herbarium",
+    "at": 61,
+    "text": "What is the longest Vellum queue dwell allowed by the archive's service agreement?"
+  },
+  {
+    "id": "558pew6mx",
+    "team": "Locks",
+    "at": 54,
+    "text": "What replaced the electronic reading on shift when Saltstairs showed yesterday's tide?"
+  },
+  {
+    "id": "6ndfsfab3",
+    "team": "Orchard",
+    "at": 57,
+    "text": "Where can we still trial the scanners while the rain gauge is wet?"
+  },
+  {
+    "id": "zxgvkliqv",
+    "team": "Timetable",
+    "at": 64,
+    "text": "What did the internal closeout identify as the cause of dispatcher fatigue?"
+  },
+  {
+    "id": "9fts34mki",
+    "team": "Locks",
+    "at": 62,
+    "text": "When exactly did the stale-tide alarm clear?"
+  },
+  {
+    "id": "liq5kzbv1",
+    "team": "Kilnhouse",
+    "at": 68,
+    "text": "How many milliseconds did unit translation add to coiled-ash?"
+  },
+  {
+    "id": "x2rpcaluq",
+    "team": "Orchard",
+    "at": 55,
+    "text": "Under the original Peartree plan how much of the upper orchard could use hand scanners?"
+  },
+  {
+    "id": "vcjiluoro",
+    "team": "Timetable",
+    "at": 49,
+    "text": "Which glyph do we expect for a coastal midnight departure in the archived display tests?"
+  },
+  {
+    "id": "hquqoce5a",
+    "team": "Stagecraft",
+    "at": 61,
+    "text": "Which Promptcase field identifies the actor who requested an early cue?"
+  },
+  {
+    "id": "i4s3644ag",
+    "team": "Herbarium",
+    "at": 52,
+    "text": "What's the agreed temporary substitute for the board on HER-241?"
+  },
+  {
+    "id": "tp7dzet3e",
+    "team": "Kilnhouse",
+    "at": 68,
+    "text": "Who's assigned to cobalt's insurance inspection?"
+  },
+  {
+    "id": "eomm3exkv",
+    "team": "Herbarium",
+    "at": 61,
+    "text": "What was wrong with the specimen image that reopened HER-214?"
+  },
+  {
+    "id": "prmmw7r57",
+    "team": "Kilnhouse",
+    "at": 60,
+    "text": "Which date does the curing schedule give for cobalt's return to ramp C?"
+  },
+  {
+    "id": "vznwook3x",
+    "team": "Orchard",
+    "at": 25,
+    "text": "Where in the upper orchard can I take the hand scanner under the plan we have so far?"
+  },
+  {
+    "id": "657ahy78x",
+    "team": "Kilnhouse",
+    "at": 62,
+    "text": "What pressure drop did the cobalt door test D8 measure?"
+  },
+  {
+    "id": "4rafenzmi",
+    "team": "Stagecraft",
+    "at": 51,
+    "text": "Which space gets the lighting pilot under the replacement handover sheet?"
+  },
+  {
+    "id": "ucmwq9dcy",
+    "team": "Herbarium",
+    "at": 54,
+    "text": "An accession correction landed in imaging support. To whom should I send it?"
+  },
+  {
+    "id": "c968qavlt",
+    "team": "Orchard",
+    "at": 62,
+    "text": "Did the crate vanish in Peartree or after the fog-72 scan was forwarded?"
+  },
+  {
+    "id": "f2bcnkvrl",
+    "team": "Herbarium",
+    "at": 66,
+    "text": "Which leg of the juno-6 trip took longest?"
+  },
+  {
+    "id": "hnjyo33of",
+    "team": "Orchard",
+    "at": 60,
+    "text": "Which Peartree attribute tells us the row the scanner was in?"
+  },
+  {
+    "id": "evxsvyez6",
+    "team": "Locks",
+    "at": 56,
+    "text": "For knuckle-3, which component returned old data despite a valid sensor write?"
+  },
+  {
+    "id": "l12vbtr8u",
+    "team": "Orchard",
+    "at": 63,
+    "text": "How many minutes did Russet remain in the shaded lane?"
+  },
+  {
+    "id": "pviqlo050",
+    "team": "Orchard",
+    "at": 50,
+    "text": "What's the reason Russet went into holding, and what needs photographing for its release?"
+  },
+  {
+    "id": "yk5k4atsm",
+    "team": "Timetable",
+    "at": 67,
+    "text": "How did the station selection for the first Maple wave change between the two plans?"
+  },
+  {
+    "id": "2437or35p",
+    "team": "Kilnhouse",
+    "at": 52,
+    "text": "Why did coiled-ash loop back through Slipbox when coiled-elm could go straight to the board?"
+  },
+  {
+    "id": "25bxtfocp",
+    "team": "Locks",
+    "at": 57,
+    "text": "Which ink color does procurement require on the Saltstairs staff sheet?"
+  },
+  {
+    "id": "4lj6vp0dc",
+    "team": "Locks",
+    "at": 66,
+    "text": "How far off was the Saltstairs display at flood?"
+  },
+  {
+    "id": "49ry7d7ko",
+    "team": "Stagecraft",
+    "at": 53,
+    "text": "Why did the evening balcony go dark, and what must the crew do before pulling the jammed card?"
+  },
+  {
+    "id": "egl1i3x4i",
+    "team": "Herbarium",
+    "at": 55,
+    "text": "When did the fern-room pilot actually graduate?"
+  },
+  {
+    "id": "uia87xxe7",
+    "team": "Timetable",
+    "at": 63,
+    "text": "Which library did Maple review 382 deliberately leave alone?"
+  },
+  {
+    "id": "jgyug610p",
+    "team": "Kilnhouse",
+    "at": 54,
+    "text": "Why does coiled-ash pass through Slipbox twice?"
+  },
+  {
+    "id": "md2qc01lv",
+    "team": "Timetable",
+    "at": 64,
+    "text": "Where do I obtain the replacement station clock for the amber spool replay?"
+  },
+  {
+    "id": "od1bsn0fe",
+    "team": "Locks",
+    "at": 51,
+    "text": "What benefit was Weir 78 meant to give the archive, and what's wrong with its rollover test clock?"
+  },
+  {
+    "id": "cq2j89egk",
+    "team": "Timetable",
+    "at": 59,
+    "text": "Who owns ingestion this rotation, and what fallback was visible to riders during the double-header incident?"
+  },
+  {
+    "id": "l40n8iued",
+    "team": "Stagecraft",
+    "at": 65,
+    "text": "Where did the dress-night lighting pilot move from and to?"
+  },
+  {
+    "id": "fkgzfjhyi",
+    "team": "Orchard",
+    "at": 53,
+    "text": "What evidence should the packers collect before releasing a pallet with transposed tags?"
+  },
+  {
+    "id": "k163r6vmk",
+    "team": "Herbarium",
+    "at": 53,
+    "text": "Which image problem reopened the voucher HER-214, and who normally handles a Pressleaf imaging fault?"
+  },
+  {
+    "id": "ut4uki8do",
+    "team": "Timetable",
+    "at": 52,
+    "text": "Who actually goes first under the amended Maple rollout?"
+  },
+  {
+    "id": "zz4qzscw4",
+    "team": "Stagecraft",
+    "at": 60,
+    "text": "What's the copper desk's typical acknowledgement time during the matinee, excluding warm-up?"
+  },
+  {
+    "id": "i1k6din1t",
+    "team": "Stagecraft",
+    "at": 65,
+    "text": "How many people complained about the matinee aisle flash, and what signal did stage management revert to?"
+  },
+  {
+    "id": "99u7bn2no",
+    "team": "Stagecraft",
+    "at": 56,
+    "text": "Why does the understudy import break even though both kitchen scenes are valid individually?"
+  },
+  {
+    "id": "yzp4n14z5",
+    "team": "Locks",
+    "at": 68,
+    "text": "What's the rationale for moving tide rounding downstream in Weir 78?"
+  },
+  {
+    "id": "p3uhfv1ci",
+    "team": "Timetable",
+    "at": 67,
+    "text": "Before I replay the amber spool, what needs checking and by whom?"
+  },
+  {
+    "id": "p989harzz",
+    "team": "Herbarium",
+    "at": 55,
+    "text": "How did the acetate overlay in juno-8 avoid Vellum?"
+  },
+  {
+    "id": "4djtr94ui",
+    "team": "Herbarium",
+    "at": 64,
+    "text": "A Pressleaf label tore in two. What do I do with the pieces before asking for another?"
+  },
+  {
+    "id": "jx98wyljl",
+    "team": "Kilnhouse",
+    "at": 25,
+    "text": "I'm packing trays for a whole round of glaze trial firings. How many of those firings currently require one?"
+  },
+  {
+    "id": "csmg6npr6",
+    "team": "Orchard",
+    "at": 68,
+    "text": "Which copy of the tally still showed the old label during PP-431 retry coverage?"
+  },
+  {
+    "id": "ob7nij4ck",
+    "team": "Stagecraft",
+    "at": 63,
+    "text": "Did tassel-9 arrive at Promptcase twice, or was the second delivery emitted later?"
+  },
+  {
+    "id": "ac49qjxe3",
+    "team": "Locks",
+    "at": 49,
+    "text": "Where should crews turn up for the revised first Weir trial?"
+  },
+  {
+    "id": "q8w5j6ssp",
+    "team": "Timetable",
+    "at": 65,
+    "text": "Who owns Cattail ingestion, and how many platforms were still stale in Sunday's count?"
+  },
+  {
+    "id": "t35wrfgoq",
+    "team": "Timetable",
+    "at": 51,
+    "text": "In the original ramp plan how did we pick the rural stations for wave one?"
+  },
+  {
+    "id": "0p27pu0pf",
+    "team": "Timetable",
+    "at": 65,
+    "text": "How long did the coastal fixture suite take on Maple 382?"
+  },
+  {
+    "id": "4wg1ko8xe",
+    "team": "Locks",
+    "at": 51,
+    "text": "What evidence does LK-38 call for from the night shift before launch?"
+  },
+  {
+    "id": "724e3kfz4",
+    "team": "Orchard",
+    "at": 51,
+    "text": "How did the permitted hand-scanner area change after the weather revision?"
+  },
+  {
+    "id": "rgypjgxoc",
+    "team": "Locks",
+    "at": 65,
+    "text": "Give me the Shell Cut surveyor's name and the duration of the first Weir trial."
+  },
+  {
+    "id": "t3zk7ff8i",
+    "team": "Orchard",
+    "at": 62,
+    "text": "At what bruise rate does a pallet start earning a rebate?"
+  },
+  {
+    "id": "fkq8j6957",
+    "team": "Herbarium",
+    "at": 53,
+    "text": "Is there a way to tell a withheld collector name from a missing one on the wire?"
+  },
+  {
+    "id": "eqnzha52a",
+    "team": "Stagecraft",
+    "at": 58,
+    "text": "Which room was on the dress-night lighting pilot in the first handover sheet?"
+  },
+  {
+    "id": "ur06lljsr",
+    "team": "Stagecraft",
+    "at": 52,
+    "text": "What did the copper desk warranty claim pay out?"
+  },
+  {
+    "id": "1o5uzx26r",
+    "team": "Herbarium",
+    "at": 59,
+    "text": "How fast were sheets arriving at the violet run's Tuesday peak, and do repeats count?"
+  },
+  {
+    "id": "tza6knm7h",
+    "team": "Kilnhouse",
+    "at": 61,
+    "text": "Which export representation changed in Stoneware 509 and which locale tripped the check?"
+  },
+  {
+    "id": "4cx46l3p5",
+    "team": "Stagecraft",
+    "at": 57,
+    "text": "How does Promptcase express that a cue should run a quarter beat early?"
+  },
+  {
+    "id": "nou4axkgh",
+    "team": "Locks",
+    "at": 25,
+    "text": "I'm booking a boat for the first Weir trial. Which site is down on the circular as of now?"
+  },
+  {
+    "id": "oui62lma0",
+    "team": "Herbarium",
+    "at": 66,
+    "text": "How were the original Pressleaf duplicates identified before the archivists amended the decision?"
+  },
+  {
+    "id": "b1i2cd7cc",
+    "team": "Stagecraft",
+    "at": 56,
+    "text": "Draft the three facts for the lighting call: where the duplicate tassel-9 delivery began, the median desk acknowledgement time, and the owner of cue dispatch."
+  },
+  {
+    "id": "i7aaefu3r",
+    "team": "Locks",
+    "at": 57,
+    "text": "At ebb, how far apart were the Saltstairs reference and display?"
+  },
+  {
+    "id": "u8tk8gbls",
+    "team": "Locks",
+    "at": 56,
+    "text": "Which two locks were named in successive first-trial plans, and did the observation period change?"
+  },
+  {
+    "id": "rt6rzcc45",
+    "team": "Stagecraft",
+    "at": 52,
+    "text": "How many late cues did the rehearsal loft see after intermission on dress night?"
+  },
+  {
+    "id": "o7ud09yzi",
+    "team": "Herbarium",
+    "at": 55,
+    "text": "How does stitch-fold change the queue input, and which device orientation issue held it up?"
+  },
+  {
+    "id": "8xi578rr6",
+    "team": "Stagecraft",
+    "at": 67,
+    "text": "When an aisle cue doubles, should we disarm the desk or change the cue sheet mode?"
+  },
+  {
+    "id": "4nccnfj8n",
+    "team": "Stagecraft",
+    "at": 68,
+    "text": "Why were the aisle lamps flashing twice at the matinee and how did stage management carry on?"
+  },
+  {
+    "id": "211c5mswr",
+    "team": "Timetable",
+    "at": 53,
+    "text": "Which tools should I take for the clock enclosure job TT-26?"
+  },
+  {
+    "id": "h7ts2nanv",
+    "team": "Timetable",
+    "at": 63,
+    "text": "What did passengers see while Cattail was choking on the second header?"
+  },
+  {
+    "id": "h40jz5new",
+    "team": "Kilnhouse",
+    "at": 51,
+    "text": "For the next run of an unchanged glaze, do we have to add another witness tray under D-19?"
+  },
+  {
+    "id": "g3hahf0eu",
+    "team": "Locks",
+    "at": 57,
+    "text": "What did the Bell survey find against the eastern wall at flood?"
+  },
+  {
+    "id": "8v52tjgyx",
+    "team": "Orchard",
+    "at": 62,
+    "text": "What database type stores the crate tag in Pipwright?"
+  },
+  {
+    "id": "az4nbijch",
+    "team": "Stagecraft",
+    "at": 55,
+    "text": "What does Hemline 91 use to keep handwritten pauses on a second import?"
+  },
+  {
+    "id": "k50s0l3eu",
+    "team": "Orchard",
+    "at": 52,
+    "text": "How does PP-431 prevent the two swapped-tag mappings from getting out of step?"
+  },
+  {
+    "id": "s5h3rislb",
+    "team": "Herbarium",
+    "at": 50,
+    "text": "Give me both the abandoned and the accepted identity rule for Pressleaf duplicates."
+  },
+  {
+    "id": "sllqzlphf",
+    "team": "Kilnhouse",
+    "at": 68,
+    "text": "Is Slipbox switching the balance internals to decimal grams in review 509?"
+  },
+  {
+    "id": "vbdut0zhp",
+    "team": "Stagecraft",
+    "at": 58,
+    "text": "Who should get a dispatch logic bug for Larkspur, as opposed to a bad copper desk?"
+  }
+]

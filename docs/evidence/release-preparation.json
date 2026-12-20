@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "base": "76a7fa367a41b9422b371dfc69123368bba8c05c",
+  "date": "2026-12-20",
+  "scope": "Local controlled groups during development. Checks overlap and are not one release run. No human acceptance, company data, operational worker or deployment.",
+  "node": "v26.5.0",
+  "static": {
+    "typecheck": "passed",
+    "operations": 180,
+    "namedControls": 683,
+    "handlerLines": 1405,
+    "surfaces": 7
+  },
+  "groups": [
+    {
+      "tests": [
+        "team-recovery",
+        "model-routes",
+        "goal-integration",
+        "walkthrough",
+        "incident-envelope"
+      ],
+      "passed": 34
+    },
+    {
+      "tests": [
+        "model-routes",
+        "walkthrough"
+      ],
+      "passed": 11,
+      "scope": "Targeted follow-up on independent review and provider receipts"
+    },
+    {
+      "tests": [
+        "private-commands",
+        "voice-work",
+        "voice-connected"
+      ],
+      "passed": 19,
+      "scope": "Connected voice and local control"
+    },
+    {
+      "tests": [
+        "nativeVoiceTrialTimings",
+        "nativeVoiceRejectsTransientNoiseAndDelayedSpeechEcho",
+        "nativeVoiceQuietContinuationInvalidatesEarlyRecognition",
+        "nativeVoiceStopsOnlyWholeCommands"
+      ],
+      "passed": 4
+    }
+  ],
+  "privateBuild": {
+    "mode": "F08 preparation",
+    "human": false,
+    "terminal": "verified",
+    "screenedPanes": 2,
+    "revocationChecked": true,
+    "acceptanceGranted": false
+  },
+  "guide": {
+    "controlledModes": [
+      "assistant",
+      "loopback",
+      "panel",
+      "teaching",
+      "active-screen"
+    ],
+    "checks": [
+      "changed filter during authorization",
+      "wrong body with correct URL and title",
+      "detached origin",
+      "replay drift"
+    ],
+    "generatedLocalReplies": 8,
+    "typedFallbacks": 0,
+    "generatedConnectedQuestions": 1,
+    "connectedProvider": "loopback fixture",
+    "microphoneAndOutputDevices": false
+  },
+  "install": [
+    "69 dependencies, lock and notices",
+    "signed local Mac artifact, microphone declaration, editor assets",
+    "offline monitoring import",
+    "private installer",
+    "Studio",
+    "Mac inbox",
+    "web resume"
+  ],
+  "service": {
+    "type": "disposable Compose service and PostgreSQL",
+    "deviceChecks": 20,
+    "teams": 4,
+    "organizations": 2,
+    "recovery": {
+      "scope": "synthetic PostgreSQL aggregate",
+      "clock": "simulated loss, wall recovery",
+      "snapshotAgeMs": 300000,
+      "lostLabels": 1,
+      "oldestLostMs": 285000,
+      "recoveryMs": 134,
+      "coldReaderProcess": true,
+      "lateWritesRejected": true,
+      "staleCursorRejected": true,
+      "reopened": true,
+      "counterChanges": 0
+    }
+  },
+  "waymarkChecks": 17,
+  "measures": [
+    "retrieval-screen.json",
+    "retrieval-independent.json",
+    "mixed-decisions.json",
+    "waymark-preparation.json"
+  ],
+  "verdict": {
+    "F18": "failed",
+    "F25": "in progress",
+    "livePilot": false,
+    "acceptanceGranted": false
+  }
+}

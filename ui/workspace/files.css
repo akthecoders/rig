@@ -1,0 +1,226 @@
+#files {min-width:0}
+.fileHeader,.fileBar,.fileActions,.fileTab {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  flex-wrap:wrap;
+}
+.fileHeader,.fileBar {justify-content:space-between}
+.fileHeader {margin-bottom:15px}
+.fileHeader h2 {font-size:22px;letter-spacing:-.025em}
+.fileLayout {
+  display:grid;
+  grid-template-columns:minmax(160px,220px) minmax(0,1fr);
+  min-height:390px;
+  border:1px solid var(--line);
+  border-radius:15px;
+  overflow:hidden;
+  background:var(--pale);
+}
+.fileSide {
+  min-width:0;
+  background:var(--paper);
+  border-right:1px solid var(--line);
+  padding:13px 9px;
+}
+.fileSide label {display:grid;gap:6px;padding:0 4px 8px;color:var(--muted)}
+.fileSide input,.fileForm input,.fileForm select,.fileForm textarea {
+  width:100%;
+  color:var(--ink);
+  background:var(--pale);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:7px 9px;
+}
+.fileSide [data-file-tree] {
+  min-width:0;
+  max-height:56dvh;
+  overflow:auto;
+}
+.fileSide summary,.fileSide button {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  color:var(--muted);
+  padding:6px;
+  border-radius:7px;
+  width:100%;
+  cursor:pointer;
+  min-width:0;
+  text-align:left;
+}
+.fileSide summary::-webkit-details-marker {display:none}
+.fileSide summary::before {content:"›";width:7px;flex:none;color:var(--muted)}
+.fileSide details[open]>summary::before {transform:rotate(90deg)}
+.fileSide summary:hover,.fileSide button:hover,.fileTabs button:hover {background:var(--wash)}
+.fileSide button[aria-current=true] {background:var(--tint);color:var(--ink)}
+.fileSide button span,.fileSide summary span,.fileTab button:first-child {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.fileSide button i {width:6px;height:6px;border-radius:50%;background:var(--ac);flex:none;margin-left:auto}
+.fileBranch {margin-left:8px;border-left:1px solid var(--line);padding-left:4px}
+.fileMain {min-width:0}
+.fileTabs {
+  display:flex;
+  align-items:center;
+  gap:5px;
+  overflow:auto;
+  padding:7px 9px;
+  min-height:40px;
+  background:var(--paper);
+  border-bottom:1px solid var(--line);
+}
+.fileTab {
+  flex-wrap:nowrap;
+  white-space:nowrap;
+  gap:2px;
+  max-width:180px;
+  border-radius:7px;
+  font-size:12px;
+  color:var(--muted);
+}
+.fileTab button {padding:5px 6px;color:inherit}
+.fileTab.selected {background:var(--tint);color:var(--ink)}
+.fileBar {
+  padding:9px 12px;
+  border-bottom:1px solid var(--line);
+  color:var(--muted);
+  font-size:12px;
+}
+.fileActions button,.fileBar button,.fileConflict button {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  min-height:31px;
+  color:var(--ink);
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:0 9px;
+  font-size:12px;
+}
+.fileActions button.primary,.fileBar button.primary {color:var(--paper);background:var(--ac);border-color:transparent}
+.fileActions button:hover,.fileBar button:hover,.fileConflict button:hover {border-color:var(--ac)}
+.filePath {font:12px/1.4 var(--mono);overflow-wrap:anywhere;color:var(--ink)}
+.fileEditorLabel {padding:9px 12px;color:var(--muted);font-size:12px}
+#studio #files [data-file-editor] {
+  width:100%;
+  min-height:340px;
+  border:none;
+  border-top:1px solid var(--line);
+  border-bottom:1px solid var(--line);
+  background:var(--pale);
+  color:var(--ink);
+  border-radius:0;
+  margin:0;
+  padding:13px 15px;
+  tab-size:4;
+  white-space:pre;
+  overflow:auto;
+  font:13px/1.6 var(--mono);
+}
+#studio #files [data-file-editor]:focus-visible {outline-offset:-2px}
+.fileEmpty,.fileForm {padding:16px}
+.fileEmpty h2,.fileForm h2 {font-size:17px}
+.fileEmpty p {margin-top:8px}
+.fileForm {display:grid;gap:13px}
+.fileForm label {display:grid;gap:4px}
+.folderPanel {min-width:0}
+.folderPanel .fileBar {padding:0 0 10px}
+.folderEntries {
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px;
+  max-height:160px;
+  overflow:auto;
+}
+.folderEntries button {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  max-width:100%;
+  text-align:left;
+  overflow-wrap:anywhere;
+  border:1px solid var(--line);
+  border-radius:7px;
+  padding:5px 7px;
+  color:var(--ink);
+  background:var(--paper);
+}
+.folderEntries button svg {flex:none}
+.folderEntries button:hover {border-color:var(--ac)}
+.folderReview {display:grid;gap:8px;min-width:0}
+.folderReview h4 {font-size:12px;margin-bottom:4px}
+.folderText {
+  margin-top:5px;
+  max-height:40dvh;
+  overflow:auto;
+  padding:8px;
+  border:1px solid var(--line);
+  border-radius:7px;
+  background:var(--paper);
+  color:var(--ink);
+  font:12px/1.55 var(--mono);
+  white-space:pre;
+}
+.filePatch {
+  max-height:55dvh;
+  padding:9px;
+  background:var(--pale);
+  overflow:auto;
+}
+.filePatch span {
+  display:block;
+  white-space:pre;
+  width:max-content;
+  min-width:100%;
+  min-height:1.5em;
+  padding-inline:8px;
+  color:var(--muted);
+}
+.filePatch .add {color:var(--good);background:color-mix(in srgb,var(--good) 12%,transparent)}
+.filePatch .remove {color:var(--risk);background:color-mix(in srgb,var(--risk) 12%,transparent)}
+.filePatch .hunk {color:var(--ac)}
+.fileModel {
+  display:grid;
+  gap:11px;
+  min-width:0;
+  margin:10px 12px;
+  padding:13px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--paper);
+}
+.fileModel[hidden],.fileActions button[hidden] {display:none}
+.fileModel h3 {font-size:15px}
+.fileModel p,.fileModel summary,.fileModel label {font-size:13px}
+.fileModel summary {cursor:pointer}
+.fileModel label {display:grid;gap:5px}
+.fileModel textarea {
+  width:100%;
+  color:var(--ink);
+  background:var(--pale);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:8px 10px;
+  resize:vertical;
+}
+.fileModel .fileModelDestination {color:var(--ac);overflow-wrap:anywhere}
+.fileModelPatch {min-width:0}
+.fileConflict {display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:10px 12px;color:var(--risk)}
+.fileBases {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:10px 12px}
+.fileBases h3 {font-size:12px;margin-bottom:6px}
+.fileBases pre {max-height:225px;background:var(--paper);font:12px/1.55 var(--mono);overflow:auto;white-space:pre}
+.fileStatus {min-height:20px;margin-top:7px}
+.fileVisuallyHidden {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:830px) {
+  .fileLayout {grid-template-columns:minmax(0,1fr)}
+  .fileSide {border-right:0;border-bottom:1px solid var(--line)}
+  .fileSide [data-file-tree] {max-height:150px}
+}
+@media(max-width:460px) {
+  .fileBases {grid-template-columns:minmax(0,1fr)}
+  #studio #files [data-file-editor] {min-height:230px}
+}

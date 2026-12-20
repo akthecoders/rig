@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "scenarioId": "media-settings-v1",
+  "synthetic": true,
+  "clock": "2026-12-01T10:00:00Z",
+  "organization": "fictional-co",
+  "teams": ["settings", "media"],
+  "projects": [
+    {"id": "p-settings", "team": "settings", "repository": "r-settings"},
+    {"id": "p-media", "team": "media", "repository": "r-media"}
+  ],
+  "actors": [
+    {"id": "a-dev", "team": "settings", "grants": ["settings.read", "contract.read", "operations.read"]},
+    {"id": "a-owner", "team": "media", "grants": ["media.read", "contract.read", "operations.read"]},
+    {"id": "a-limited", "team": "settings", "grants": ["settings.read"]}
+  ],
+  "records": [
+    {"id": "ENG-1428", "kind": "workitem", "project": "p-settings", "requires": "settings.read", "revision": 1, "requestedMaxBytes": 5000000, "title": "Allow profile photos up to 5 MB"},
+    {"id": "contract-v1", "kind": "contract", "project": "p-media", "requires": "contract.read", "reference": "fixture://media/upload-contract/v1", "service": "fixture-media", "revision": "fixture-v1", "method": "POST", "path": "/media/uploads", "maxBytes": 1048576, "acceptedTypes": ["image/png", "image/jpeg"]},
+    {"id": "caller-1", "kind": "caller", "project": "p-settings", "requires": "settings.read", "alsoRequires": ["contract.read"], "repository": "r-settings", "symbol": "ProfilePhoto.upload", "maxBytes": 900000, "service": "fixture-media", "method": "POST", "path": "/media/uploads", "revision": "settings-A"},
+    {"id": "change-1", "kind": "merge", "project": "p-media", "requires": "media.read", "repository": "r-media", "commitAlias": "media-B", "ref": "main"},
+    {"id": "build-1", "kind": "build", "project": "p-media", "requires": "operations.read", "commitAlias": "media-B", "artifact": "image-B", "result": "passed"},
+    {"id": "deploy-1", "kind": "deployment", "project": "p-media", "requires": "operations.read", "artifact": "image-B", "environment": "staging", "status": "succeeded", "at": "2026-12-01T09:30:00Z", "service": "fixture-media"},
+    {"id": "metric-1", "kind": "metric", "project": "p-media", "requires": "operations.read", "environment": "staging", "service": "fixture-media", "name": "upload.p95", "unit": "ms", "before": 110, "after": 390, "windowMinutes": 15, "boundary": "2026-12-01T09:30:00Z", "path": "/media/uploads", "method": "POST"}
+  ],
+  "mutations": [
+    {"id": "tighten", "operation": "supersede", "record": "contract-v1", "replacement": {"id": "contract-v2", "revision": "fixture-v2", "reference": "fixture://media/upload-contract/v2", "maxBytes": 524288}},
+    {"id": "rollback", "operation": "rollback", "record": "deploy-1", "at": "2026-12-01T10:05:00Z"},
+    {"id": "revoke", "operation": "revoke", "actor": "a-dev", "grant": "contract.read"}
+  ],
+  "expectations": [
+    {"case": "reuse", "actor": "a-dev", "mutations": [], "answer": "incompatible_size", "evidence": ["ENG-1428", "contract-v1"]},
+    {"case": "restricted", "actor": "a-limited", "mutations": [], "answer": "unknown_contract", "evidence": ["ENG-1428"]},
+    {"case": "impact", "actor": "a-dev", "mutations": ["tighten"], "answer": "known_caller_exceeds_new_limit", "evidence": ["caller-1", "contract-v1", "contract-v2"]},
+    {"case": "diagnosis", "actor": "a-owner", "mutations": [], "answer": "staging_correlation_only", "evidence": ["deploy-1", "metric-1"]},
+    {"case": "release", "asOf": "2026-12-01T10:06:00Z", "actor": "a-owner", "mutations": ["rollback"], "answer": "staging_rolled_back_production_unknown", "evidence": ["build-1", "deploy-1", "rollback"]},
+    {"case": "revoked", "actor": "a-dev", "mutations": ["revoke"], "answer": "unknown_contract", "evidence": ["ENG-1428"]}
+  ]
+}

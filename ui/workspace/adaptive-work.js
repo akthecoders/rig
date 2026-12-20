@@ -1,0 +1,557 @@
+import {priorityView,priorityAction} from './adaptive-priority.js';
+
+const criterionTypes=[['research','Research question'],['human','Engineer decision'],['contains','Exact text present'],['absent','Exact text absent']];
+const checkStatus=value=>({reported_passed:'Passed',reported_failed:'Failed',reported_pending:'Pending',reported_cancelled:'Cancelled'})[value]??pretty(value);
+const parameterTypes=[['text','Text'],['integer','Integer'],['boolean','Yes or no'],['choice','Choice']];
+const stepActions=[['read','Read'],['compare','Compare'],['record','Record']];
+const pretty=value=>String(value??'').replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());
+const options=(files,kind)=>[['','No attachment'],...files.filter(file=>file.kind===kind&&!file.hasDraft).map(file=>[file.fileId,file.name])];
+const lines=value=>value?.join('\n')??'';
+const integer=value=>value===''||value===null?undefined:Number(value);
+const list=(value,t)=>t.lines(String(value??'').replaceAll(',','\n'));
+const required='required maxlength="2000"';
+
+function sectionList(title,action,rows,key,name,t){
+  return `<div class="ad-section"><div class="ad-row"><h3>${title}</h3>${t.btn(action,'New '+name,{primary:true})}</div>
+    <div class="ad-cards">${rows?.map(row=>`<article class="ad-card ad-row"><div>
+      <strong>${t.esc(row.title??row.outcome??'Bundle '+String(row[key]).slice(0,8))}</strong>
+      <small>${t.esc(row.withdrawn?'Withdrawn':pretty(row.status??row.lastAction??(row.activeRevision?'Approved':'Draft')))} · Revision ${t.esc(row.revision)}</small></div>
+      ${t.btn(key==='goalId'?'goal-open':key==='skillId'?'skill-open':'delivery-open','Open',{id:row[key]})}</article>`).join('')||'<p class="ad-empty">No entries in this workspace yet.</p>'}</div></div>`;
+}
+
+function goalForm(s,t){
+  const {field,area,select,btn,submit,esc}=t;
+  const draft=s.goalForm;
+  return `<form data-ad-form="goal-save" class="ad-section ad-fields">
+    <h3>${s.goal?'Revise goal':'Open a goal'}</h3>${area('outcome','Desired outcome',draft.outcome,required)}
+    <div class="ad-row"><h4>Acceptance criteria</h4>${btn('goal-add-criterion','Add criterion',{disabled:draft.criteria.length>=6})}</div>
+    ${draft.criteria.map((row,i)=>`<fieldset class="ad-card ad-fields"><legend>Criterion ${i+1}</legend>
+      ${select('type'+i,'Type',criterionTypes,row.type)}${area('query'+i,'Question, decision or exact text',row.query,required)}
+      ${field('kind'+i,'Limit to source kind',row.sourceKind??'','maxlength="60"')}
+      ${field('age'+i,'Maximum evidence age in seconds',row.maxAgeSeconds??'','type="number" min="1" max="2592000"')}
+      ${s.files?.length?`<details><summary>Choose exact snapshots</summary><div class="ad-checklist">${s.files.map(file=>
+        `<label><input type="checkbox" name="source${i}" value="${esc(file.fileId)}" ${row.sourceIds?.includes(file.fileId)?'checked':''}><span>${esc(file.name)}</span></label>`).join('')}</div></details>`:''}
+      ${draft.criteria.length>1?btn('goal-remove-criterion','Remove criterion',{id:i}):''}
+    </fieldset>`).join('')}
+    ${s.goal?'':`<details class="ad-card"><summary>Read budget</summary><div class="ad-fields">
+      ${field('calls','Maximum snapshot reads',draft.calls??12,'type="number" min="1" max="12" required')}
+      ${field('bytes','Maximum bytes',draft.bytes??2097152,'type="number" min="1" max="2097152" required')}</div></details>`}
+    <div class="ad-actions">${submit('Save goal')}${btn('goal-edit-cancel','Cancel')}</div>
+  </form>`;
+}
+
+function goalDetail(s,t){
+  const {esc,btn,area,select,submit}=t;
+  const goal=s.goal,budget=goal.budget;
+  const stopped=goal.status==='cancelled',paused=goal.status==='paused',active=!stopped&&!paused;
+  const decision=s.goalDecision;
+  const report=s.report;
+  return `<section class="ad-section"><div class="ad-actions">${btn('goal-list','All goals')}${btn('goal-refresh','Refresh')}</div>
+    <div class="ad-card ad-accent"><div class="ad-row"><small>Revision ${esc(goal.revision)}</small><span class="ad-status">${esc(pretty(goal.status))}</span></div>
+      <h3>${esc(goal.outcome)}</h3><p>${esc(goal.reason)}</p>
+      <small>${budget.spentCalls} of ${budget.calls} reads · ${budget.spentBytes.toLocaleString()} of ${budget.bytes.toLocaleString()} bytes</small>
+      <div class="ad-actions">${active?btn('goal-edit','Revise goal')+btn('goal-pause','Pause'):''}
+        ${paused?btn('goal-resume','Resume',{primary:true}):''}${!stopped?btn('goal-stop-prompt','Stop goal'):''}
+        ${btn('goal-report','Prepare report')}</div>
+    </div>${priorityView(s,t)}
+    ${s.stopGoal?`<section class="ad-card"><h3>Stop this goal?</h3><p>Keep the recorded observations and close the goal to further reads.</p>
+      <div class="ad-actions">${btn('goal-stop','Stop and keep history',{primary:true})}${btn('goal-stop-cancel','Continue goal')}</div></section>`:''}
+    ${report?`<section class="ad-card ad-accent"><h3>${esc(report.title)}</h3>
+      ${report.blocks.map(block=>`<p class="ad-wrap">${esc(block.text)}</p>`).join('')}
+      <div class="ad-actions">${btn('goal-report-save','Create private document',{primary:true})}${btn('goal-report-close','Close preview')}</div></section>`:''}
+    ${s.document?`<section class="ad-card"><p>Private report saved.</p>${btn('goal-report-open','Open in Documents',{primary:true})}</section>`:''}
+    <div class="ad-stack"><h3>Criteria and evidence</h3>
+      ${goal.results.map((result,index)=>{
+        const criterion=goal.criteria[index];
+        return `<article class="ad-card"><div class="ad-row"><strong>${esc(criterion.query)}</strong><span class="ad-status">${esc(pretty(result.status))}</span></div>
+          <p>${esc(result.reason)}</p>
+          ${result.evidence.length?`<details><summary>${result.evidence.length} cited ${result.evidence.length===1?'observation':'observations'}</summary>
+            ${result.evidence.map(cite=>`<div class="ad-card"><strong>${esc(cite.name)}</strong>
+              <small>Revision ${esc(cite.revision)}${cite.line?' · line '+esc(cite.line):''} · ${esc(cite.coverage)}</small>
+              ${cite.excerpt?`<pre tabindex="0">${esc(cite.excerpt)}</pre>`:''}</div>`).join('')}</details>`:''}
+          ${active&&['human','research'].includes(criterion.type)?btn('goal-decision-open','Record decision',{id:result.criterionId}):''}
+          ${decision===result.criterionId?`<form data-ad-form="goal-decide" class="ad-fields">
+            ${select('verdict','Finding',[['satisfied','Satisfied'],['disproved','Disproved']],'satisfied')}
+            ${area('reason','Decision reason','','required maxlength="600"')}<div class="ad-actions">${submit('Record decision')}${btn('goal-decision-close','Cancel')}</div></form>`:''}
+        </article>`;
+      }).join('')}</div>
+    ${active&&goal.nodes.length?`<div class="ad-card"><h3>${goal.previewId?'Reviewed read plan':'Proposed reads'}</h3>
+      <ol class="ad-plan">${goal.nodes.map(node=>`<li><strong>${esc(node.name)}</strong><small>${esc(node.bytes)} bytes · Revision ${esc(node.revision)}</small><p>${esc(node.reason)}</p></li>`).join('')}</ol>
+      ${goal.previewId?btn('goal-start','Read these snapshots',{primary:true}):btn('goal-preview','Review read plan',{primary:true})}</div>`:''}
+    ${goal.history.length?`<details class="ad-card"><summary>History</summary><ol class="ad-plan">
+      ${goal.history.map(event=>`<li><strong>${esc(pretty(event.operation.replace(/^goal\./,'')))}</strong>
+        <small>Revision ${esc(event.revision)} · ${esc(new Date(event.at).toLocaleString())}</small>
+        ${event.added||event.kept||event.superseded?`<p>${event.added?.length??0} added · ${event.kept?.length??0} kept · ${event.superseded?.length??0} superseded</p>`:''}</li>`).join('')}</ol></details>`:''}
+  </section>`;
+}
+
+function skillProcedure(s,t){
+  const {field,area,select,btn,submit}=t,form=s.skillForm;
+  const expires=form.expiresAt?new Date(form.expiresAt).toISOString().slice(0,10):'';
+  return `<form data-ad-form="skill-procedure" class="ad-section ad-fields">
+    <h3>${s.skill?'Propose a correction':'Teach a private skill'}</h3>
+    ${field('title','Title',form.title,'required maxlength="120"')}${area('intent','What does this procedure accomplish?',form.intent,'required maxlength="600"')}
+    ${s.skill?area('reason','What changed?',form.reason??'','required maxlength="600"'):''}
+    <div class="ad-form-grid">
+      ${area('kinds','Applicable task kinds',lines(form.applicability.taskKinds),'required placeholder="One identifier per line"')}
+      ${area('requires','Required facts',lines(form.applicability.requires),'placeholder="One identifier per line"')}
+      ${area('excludes','Facts that rule it out',lines(form.applicability.excludes),'placeholder="One identifier per line"')}
+    </div>
+    ${field('expires','Review expiry date (UTC)',expires,'type="date"')}
+    <div class="ad-row"><h4>Parameters</h4>${btn('skill-add-parameter','Add parameter',{disabled:form.parameters.length>=12})}</div>
+    ${form.parameters.map((entry,i)=>`<fieldset class="ad-card ad-fields"><legend>Parameter ${i+1}</legend>
+      <div class="ad-form-grid">${field('parameter-name'+i,'Name',entry.name,'required maxlength="80"')}
+        ${select('parameter-type'+i,'Value type',parameterTypes,entry.type)}</div>
+      <div class="ad-form-grid">${field('parameter-choices'+i,'Choices for a choice parameter',entry.choices?.join(', ')??'','placeholder="Comma-separated identifiers"')}
+        ${field('parameter-min'+i,'Minimum for text length or integer',entry.min??'','type="number"')}
+        ${field('parameter-max'+i,'Maximum for text length or integer',entry.max??'','type="number"')}</div>
+      ${btn('skill-remove-parameter','Remove parameter',{id:i})}
+    </fieldset>`).join('')}
+    <div class="ad-row"><h4>Procedure steps</h4>${btn('skill-add-step','Add step',{disabled:form.steps.length>=12})}</div>
+    ${form.steps.map((step,i)=>`<fieldset class="ad-card ad-fields"><legend>Step ${i+1}</legend>
+      ${select('step-action'+i,'Operation',stepActions,step.action)}${area('step-instruction'+i,'Instruction',step.instruction,'required maxlength="600"')}
+      <div class="ad-form-grid">${field('step-control'+i,'Semantic control',step.control,'required maxlength="80" placeholder="For example, results.table"')}
+        ${field('step-version'+i,'Expected control revision',step.controlRevision,'required maxlength="80"')}
+        ${field('step-outcome'+i,'Expected outcome identifier',step.expectedOutcome,'required maxlength="80"')}</div>
+      ${field('step-parameters'+i,'Parameter names used',step.parameterNames.join(', '),'placeholder="Comma-separated names"')}
+      ${form.steps.length>1?btn('skill-remove-step','Remove step',{id:i}):''}
+    </fieldset>`).join('')}
+    <div class="ad-actions">${submit('Describe demonstration')}${btn('skill-edit-cancel','Cancel')}</div>
+  </form>`;
+}
+
+function inputFields(lesson,input,prefix,t,{blank=false,fixedKind=false}={}){
+  const {field,area,select}=t;
+  const parameters=lesson.parameters.map((entry,index)=>{
+    const name=prefix+'value'+index,label=entry.name,value=blank?'':input?.values?.[entry.name]??'';
+    if(entry.type==='boolean')return select(name,label,[['','Choose'],['true','Yes'],['false','No']],String(value));
+    if(entry.type==='choice')return select(name,label,[['','Choose'],...entry.choices.map(key=>[key,key])],value);
+    return field(name,label,value,entry.type==='integer'?'type="number"':'maxlength="320"');
+  });
+  return `<div class="ad-fields">
+    ${field(prefix+'kind','Task kind',input?.taskKind??'',fixedKind?'readonly':'required maxlength="80" list="ad-task-kinds"')}
+    ${area(prefix+'facts','Observed facts',lines(input?.facts),'placeholder="One identifier per line"')}
+    ${parameters.length?`<div class="ad-form-grid">${parameters.join('')}</div>`:''}
+    ${controlSteps(lesson).map((step,i)=>`<div class="ad-form-grid">
+      ${field(prefix+'control'+i,step.control+' revision',input?.controls?.[step.control]??'','maxlength="80" placeholder="Leave blank if absent"')}
+      ${field(prefix+'outcome'+i,step.control+' observed outcome',input?.observedOutcomes?.[step.control]??'','maxlength="80" placeholder="Optional identifier"')}
+    </div>`).join('')}
+  </div>`;
+}
+
+const controlSteps=lesson=>[...new Map(lesson.steps.map(step=>[step.control,step])).values()];
+const seedInput=lesson=>({taskKind:lesson.applicability.taskKinds[0]??'',facts:lesson.applicability.requires,values:{},
+  controls:Object.fromEntries(controlSteps(lesson).map(step=>[step.control,step.controlRevision]))});
+const skillStep=()=>({action:'read',instruction:'',control:'',controlRevision:'',expectedOutcome:'',parameterNames:[]});
+
+function skillForm(s,t){
+  if(s.skillMode==='procedure')return skillProcedure(s,t);
+  const {btn,submit}=t;
+  return `<form class="ad-section ad-fields" data-ad-form="skill-save">
+    <h3>Record the demonstrated inputs</h3><p>Use values from the completed task and the control revisions you observed.</p>
+    <datalist id="ad-task-kinds">${s.skillForm.applicability.taskKinds.map(kind=>`<option value="${t.esc(kind)}"></option>`).join('')}</datalist>
+    ${inputFields(s.skillForm,s.skillDemo??seedInput(s.skillForm),'demo',t)}
+    <div class="ad-actions">${submit('Save skill draft')}${btn('skill-back-procedure','Back to procedure')}</div>
+  </form>`;
+}
+
+function skillDetail(s,t){
+  const {esc,btn,submit}=t,skill=s.skill;
+  if(skill.withdrawn)return `<div class="ad-section"><h3>Skill withdrawn</h3>
+    <p>This skill is unavailable for reuse.</p>${btn('skill-list','All skills')}</div>`;
+  const candidate=skill.candidate.lesson;
+  const active=skill.activeRevision===skill.candidate.revision?skill.candidate:skill.previous;
+  const activeLesson=active?.lesson;
+  const cases=[
+    ['fresh','Fresh task','Change a parameter or apply the same steps in a different eligible context.',
+      {...candidate.demonstration},true],
+    ['negative','Incompatible task','Choose an out-of-scope task kind or vary an applicability fact.',
+      {...candidate.demonstration,taskKind:''},false],
+    ['drift','Changed control or outcome','Remove or change a control revision, or provide an unexpected outcome.',candidate.demonstration,false]
+  ];
+  return `<section class="ad-section">
+    <div class="ad-actions">${btn('skill-list','All skills')}${btn('skill-refresh','Refresh')}</div>
+    <article class="ad-card ad-accent"><div class="ad-row"><h3>${esc(candidate.title)}</h3>
+      <span class="ad-status">${skill.reviewDigest?'Review pending':'Approved'}</span></div>
+      <p>${esc(candidate.intent)}</p><small>Candidate revision ${esc(skill.candidate.revision)}${skill.activeRevision?' · Active revision '+esc(skill.activeRevision):''}</small>
+      ${skill.candidate.reason?`<p>${esc(skill.candidate.reason)}</p>`:''}
+      <div class="ad-actions">${skill.reviewDigest?btn('skill-review-open','Review skill',{primary:true}):''}
+        ${active?btn('skill-use-open','Try in this task',{primary:!skill.reviewDigest}):''}
+        ${btn('skill-correct','Propose correction')}${btn('skill-withdraw-open','Withdraw')}</div>
+    </article>
+    ${s.skillMode==='withdraw'?`<section class="ad-card"><h3>Withdraw this skill?</h3><p>Remove every version from private reuse.</p>
+      <div class="ad-actions">${btn('skill-withdraw','Withdraw skill',{primary:true})}${btn('skill-edit-cancel','Cancel')}</div></section>`:''}
+    <article class="ad-card"><h3>Applicability and procedure</h3>
+      <p>${esc(candidate.applicability.taskKinds.join(', '))}</p>
+      ${candidate.applicability.requires.length?`<small>Requires ${esc(candidate.applicability.requires.join(', '))}</small>`:''}
+      ${candidate.applicability.excludes.length?`<small>Excludes ${esc(candidate.applicability.excludes.join(', '))}</small>`:''}
+      <ol class="ad-plan">${candidate.steps.map(step=>`<li><strong>${esc(step.instruction)}</strong>
+        <small>${esc(step.control)} · ${esc(step.controlRevision)} · ${esc(step.expectedOutcome)}</small></li>`).join('')}</ol>
+    </article>
+    ${skill.previous?`<details class="ad-card"><summary>Compare with active revision ${esc(skill.previous.revision)}</summary>
+      ${t.lineList(skill.previous.lesson.steps.map(step=>step.instruction+' · '+step.controlRevision+' · '+step.expectedOutcome))}</details>`:''}
+    ${s.skillMode==='review'?`<form data-ad-form="skill-review" class="ad-card ad-fields"><h3>Compare supplied examples</h3>
+      <datalist id="ad-task-kinds">${candidate.applicability.taskKinds.map(kind=>`<option value="${esc(kind)}"></option>`).join('')}</datalist>
+      ${cases.map(([id,title,note,input,blank])=>`<fieldset class="ad-card"><legend>${title}</legend><p>${note}</p>${inputFields(candidate,input,id,t,{blank})}</fieldset>`).join('')}
+      <div class="ad-actions">${submit('Review examples and approve')}${btn('skill-edit-cancel','Cancel')}</div></form>`:''}
+    ${s.skillMode==='use'&&activeLesson?`<form data-ad-form="skill-use" class="ad-card ad-fields"><h3>Check applicability in this task</h3>
+      <datalist id="ad-task-kinds">${activeLesson.applicability.taskKinds.map(kind=>`<option value="${esc(kind)}"></option>`).join('')}</datalist>
+      ${inputFields(activeLesson,{taskKind:s.taskKind},'use',t,{fixedKind:true})}
+      <div class="ad-actions">${submit('Check and show steps')}${btn('skill-edit-cancel','Cancel')}</div></form>`:''}
+    ${s.skillResult?`<section class="ad-card"><h3>${esc(pretty(s.skillResult.status))}</h3>${t.lineList(s.skillResult.reasons)}
+      ${s.skillResult.steps?`<p>Guidance for the supplied observations.</p><ol class="ad-plan">${s.skillResult.steps.map(step=>
+        `<li><strong>${esc(step.instruction)}</strong><small>${esc(step.expectedOutcome)}</small>
+          ${Object.keys(step.parameters).length?`<p>${esc(Object.entries(step.parameters).map(([key,val])=>key+' = '+val).join(' · '))}</p>`:''}</li>`).join('')}</ol>`:''}</section>`:''}
+    ${skill.review?`<details class="ad-card"><summary>Reviewed comparisons</summary><ul>${skill.review.comparisons.map(record=>
+      `<li>${esc(pretty(record.kind))} · ${esc(record.candidate.status)}${record.previous?' · Previous '+esc(record.previous.status):''}</li>`).join('')}</ul></details>`:''}
+  </section>`;
+}
+
+function deliveryForm(s,t){
+  const {btn,field,area,select,submit,esc}=t;
+  const current=s.delivery;
+  const files=s.files??[];
+  const patches=files.filter(file=>file.hasDraft&&file.changed&&!file.conflict&&['source','test','contract','ci'].includes(file.kind));
+  const metrics=files.filter(file=>file.kind==='metrics'&&!file.hasDraft);
+  const editable=`<div class="ad-card ad-fields"><h4>Plan</h4>
+      ${area('summary','Approach',current?.plan.summary??'',required)}
+      ${area('risks','Risks',lines(current?.plan.risks),'placeholder="One risk per line"')}
+      ${area('checks','Verification plan',lines(current?.plan.checks),'placeholder="One check per line"')}</div>
+    <div class="ad-card ad-fields"><h4>Critique</h4>
+      ${area('findings','Review findings',lines(current?.critique.findings),'placeholder="One finding per line"')}
+      ${area('questions','Open questions',lines(current?.critique.openQuestions),'placeholder="One question per line"')}</div>
+    <div class="ad-card ad-fields"><h4>Pull request draft</h4>
+      ${field('title','Title',current?.pr.title??'','required maxlength="160"')}
+      ${area('body','Description',current?.pr.body??'','required maxlength="10000"')}
+      ${area('rollback','Rollback proposal',current?.pr.rollback??'',required)}</div>`;
+  return `<form class="ad-section ad-fields" data-ad-form="delivery-save">
+    <h3>${current?'Edit delivery review':'Prepare delivery review'}</h3>
+    ${current?`<div class="ad-card ad-fields"><h4>Attach supplied evidence</h4>
+      ${select('policyFileId','Branch policy snapshot',options(files,'decision'),current.ci.policy?.fileId??'')}
+      ${select('ciFileId','CI snapshot',options(files,'ci'),current.ci.source?.fileId??'')}
+      ${select('releaseFileId','Release record',options(files,'release'),current.release.source?.fileId??'')}
+      ${metrics.length?`<details><summary>Telemetry snapshots</summary><div class="ad-checklist">${metrics.map(file=>
+        `<label><input type="checkbox" name="metricFileIds" value="${esc(file.fileId)}"
+        ${current.release.metrics?.some(cite=>cite.fileId===file.fileId)?'checked':''}><span>${esc(file.name)}</span></label>`).join('')}</div></details>`:''}
+      <p>Import versioned decision, CI, release and metrics records through Files.</p>
+    </div>`:`<div class="ad-card ad-fields"><h4>Change scope</h4>
+      ${field('repository','Repository label','','required maxlength="120" placeholder="owner/repository"')}
+      <div class="ad-form-grid">${field('base','Base ref','','required maxlength="120"')}${field('head','Proposed head ref','','required maxlength="120"')}</div>
+      ${patches.length?`<div class="ad-checklist" aria-label="Changed private drafts">${patches.map(file=>
+        `<label><input type="checkbox" name="fileIds" value="${esc(file.fileId)}"><span>${esc(file.name)}</span></label>`).join('')}</div>`:
+        '<p>Save changed drafts in Files to prepare a bundle.</p>'}</div>`}
+    ${editable}<div class="ad-actions">${current||patches.length?submit(current?'Save review edits':'Create patch bundle'):''}${btn('delivery-edit-cancel','Cancel')}</div>
+  </form>`;
+}
+
+function deliveryDetail(s,t){
+  const {esc,btn,lineList}=t,record=s.delivery;
+  if(!record.bundle)return `<div class="ad-section"><h3>Delivery bundle unavailable</h3><p>Confirm source access before reopening the bundle.</p>${btn('delivery-list','All delivery reviews')}</div>`;
+  const {bundle,plan,critique,pr,ci,release,proof}=record;
+  return `<section class="ad-section"><div class="ad-actions">${btn('delivery-list','All delivery reviews')}${btn('delivery-refresh','Refresh')}</div>
+    <article class="ad-card ad-accent"><div class="ad-row"><h3>${esc(pr.title)}</h3><span class="ad-status">${esc(pretty(record.status))}</span></div>
+      <p>${esc(bundle.repository)} · ${esc(bundle.base)} ← ${esc(bundle.head)}</p>
+      <small>${bundle.files.length} changed ${bundle.files.length===1?'file':'files'} · Revision ${esc(record.revision)}</small>
+      <div class="ad-actions">${btn('delivery-edit','Edit review')}${record.status!=='stale'?btn('delivery-manifest-open','Verification rehearsal'):''}
+      ${record.reviewDigest?btn('delivery-review-open','Record review',{primary:true}):''}</div></article>
+    ${s.deliveryReview?`<article class="ad-card"><h3>Record this exact review?</h3>
+      <p>This saves a private review receipt for the bundle, evidence and pull request draft below.</p>
+      <div class="ad-actions">${btn('delivery-review','Confirm private review',{primary:true})}${btn('delivery-review-close','Cancel')}</div>
+    </article>`:''}
+    ${proof?`<article class="ad-card"><h3>Private review receipt</h3><p>${esc(new Date(proof.reviewedAt).toLocaleString())} · Reviewed revision ${esc(proof.reviewedRevision)}${proof.current?'':' · Superseded approval'}</p>
+      <small class="ad-wrap">${esc(proof.proofId)}</small></article>`:''}
+    ${s.deliveryRehearsal?deliveryRehearsal(s,t):''}
+    <div class="ad-cards">
+      <article class="ad-card"><h3>Plan</h3><p class="ad-wrap">${esc(plan.summary)}</p>${lineList(plan.risks)}${lineList(plan.checks)}</article>
+      <article class="ad-card"><h3>Critique</h3>${lineList(critique.findings)}${lineList(critique.openQuestions)}${lineList(critique.assessment)}</article>
+      <article class="ad-card"><h3>Pull request draft</h3><p class="ad-wrap">${esc(pr.body)}</p><h4>Rollback proposal</h4><p class="ad-wrap">${esc(pr.rollback)}</p></article>
+    </div>
+    <div class="ad-form-grid">
+      <article class="ad-card"><div class="ad-row"><h3>CI evidence</h3><span class="ad-status" data-result="${esc(ci.status)}">${esc(pretty(ci.status))}</span></div>
+        <small>Supplied snapshots</small>${ci.reason?`<p>${esc(ci.reason)}</p>`:''}
+        ${lineList(ci.checks?.map(check=>check.name+' · '+checkStatus(check.status)))}</article>
+      <article class="ad-card"><div class="ad-row"><h3>Release health</h3><span class="ad-status" data-result="${esc(release.status)}">${esc(pretty(release.status))}</span></div>
+        <small>Supplied snapshots</small>${release.reason?`<p>${esc(release.reason)}</p>`:''}
+        ${release.correlation?`<p>${esc(release.correlation.service)} · ${esc(release.correlation.environment)}</p>
+          <details><summary>Release identifiers</summary><dl class="ad-digests">
+            <dt>Commit</dt><dd>${esc(release.correlation.commit)}</dd><dt>Build</dt><dd>${esc(release.correlation.build)}</dd>
+            <dt>Artifact</dt><dd>${esc(release.correlation.candidate.artifact)}</dd>
+            <dt>Deployment</dt><dd>${esc(release.correlation.candidate.deployment)}</dd></dl></details>`:''}
+        ${lineList(release.objectives?.map(result=>result.objective.name+' · '+pretty(result.status)+' · '+(result.objective.direction==='atMost'?'≤ ':'≥ ')+
+          result.objective.limit+' · Maximum regression '+result.objective.maxRegression+' · '+[
+          result.values.candidate?.value??'missing',result.values.baseline?.value??'missing',result.values.control?.value??'missing'
+        ].join(' / ')))}
+        ${release.objectives?.length?'<small>Values shown as candidate / baseline / control.</small>':''}</article>
+    </div>
+    <div class="ad-stack"><h3>Exact patch bundle</h3>
+      <details class="ad-card"><summary>Snapshot identifiers</summary><dl class="ad-digests">
+        <dt>Bundle</dt><dd>${esc(bundle.bundleDigest)}</dd><dt>Base</dt><dd>${esc(bundle.baseDigest)}</dd>
+        <dt>Head</dt><dd>${esc(bundle.headDigest)}</dd></dl></details>
+      ${bundle.files.map(file=>`<details class="ad-card"><summary>${esc(file.name)}</summary>
+        <pre class="ad-patch" tabindex="0" aria-label="Unified diff">${file.diff.split('\n').map(line=>{
+          const type=line.startsWith('+')?'added':line.startsWith('-')?'removed':line.startsWith('@@')?'hunk':'plain';
+          return `<span class="${type}">${esc(line)}</span>`;
+        }).join('\n')}</pre></details>`).join('')}</div>
+  </section>`;
+}
+
+const verificationStages=['baseline','candidate','withheld'];
+const simulatedOutcomes=[['','Missing'],['passed','Reported pass'],['failed','Reported fail'],['unavailable','Unavailable']];
+const manifestRows=policy=>verificationStages.flatMap(stage=>(stage==='withheld'?policy.withheld:policy.checks).map(checkId=>({stage,checkId})));
+
+function deliveryRehearsal(s,t){
+  const {esc,field,select,btn,submit}=t;
+  const manifest=s.manifest;
+  const simulation=s.simulation;
+  if(!manifest){
+    const choices=(name,entries)=>entries.map(([key,label])=>
+      `<label><input type="checkbox" name="${name}" value="${key}"><span>${label}</span></label>`).join('');
+    return `<form class="ad-card ad-accent ad-fields" data-ad-form="delivery-manifest"><h3>Verification rehearsal</h3>
+      <p>Prepare a bounded manifest and compare supplied rehearsal results.</p>
+      ${select('toolchain','Toolchain',[['node','Node'],['python','Python'],['swift','Swift']],'node')}
+      <fieldset class="ad-checklist"><legend>Baseline and candidate checks</legend>
+        ${choices('checks',[['toolchain','Toolchain validation'],['unit','Unit'],['contract','Contract']])}</fieldset>
+      <fieldset class="ad-checklist"><legend>Independent cases</legend>
+        ${choices('withheld',[['independent-unit','Independent unit'],['independent-contract','Independent contract'],['negative-case','Negative case']])}</fieldset>
+      <div class="ad-form-grid">${field('maxSeconds','Time limit in seconds','60','type="number" min="1" max="180" required')}
+        ${field('maxOutputBytes','Output budget in bytes','16384','type="number" min="1024" max="65536" required')}</div>
+      <div class="ad-actions">${submit('Review manifest')}${btn('delivery-manifest-close','Cancel')}</div>
+    </form>`;
+  }
+  return `<div class="ad-card ad-accent ad-fields"><div class="ad-row"><div><h3>Verification rehearsal</h3><small>Supplied simulation only</small></div>
+      <div class="ad-actions">${btn('delivery-manifest-open','Change manifest')}${btn('delivery-manifest-close','Close rehearsal')}</div></div>
+    <p>${esc(pretty(manifest.runtime.toolchain))} · ${esc(manifest.runtime.state)} runtime · ${esc(manifest.policy.maxSteps)} steps
+      · ${esc(manifest.policy.maxSeconds)} seconds · ${esc(manifest.policy.maxOutputBytes)} bytes</p>
+    <small class="ad-wrap">${esc(manifest.manifestDigest)}</small>
+    <details class="ad-card"><summary>Exact reversal preview</summary>
+      ${manifest.reversal.files.map(file=>`<details><summary>${esc(file.path)}</summary><pre tabindex="0">${esc(file.diff)}</pre></details>`).join('')}</details>
+    <form data-ad-form="delivery-simulate" class="ad-fields">
+      <div class="ad-form-grid">${manifestRows(manifest.policy).map((row,index)=>{
+        const previous=simulation?.observations.find(item=>item.stage===row.stage&&item.checkId===row.checkId);
+        return select('result'+index,pretty(row.stage)+' · '+pretty(row.checkId),simulatedOutcomes,previous?.outcome??'');
+      }).join('')}</div>
+      ${select('repairAttempts','Recorded repair attempts',[['0','0'],['1','1']],String(simulation?.repair.attempts??0))}
+      <div class="ad-actions">${submit('Compare supplied outcomes')}</div>
+    </form>
+    ${simulation?`<section class="ad-card"><h4>${esc(pretty(simulation.status))}</h4>${t.lineList(simulation.gaps)}
+      ${simulation.simulatedFixes.length?`<p>Simulated fixes · ${esc(simulation.simulatedFixes.join(', '))}</p>`:''}
+      <small>Repair recommendation · ${esc(pretty(simulation.repair.recommendation))}</small></section>`:''}
+  </div>`;
+}
+
+export function workView(pane,s,t){
+  if(pane==='goals')return s.goalForm?goalForm(s,t):s.goal?goalDetail(s,t):
+    sectionList('Task goals','goal-new',s.items,'goalId','goal',t);
+  if(pane==='skills')return ['procedure','demo'].includes(s.skillMode)?skillForm(s,t):
+    s.skill?skillDetail(s,t):sectionList('Private skills','skill-new',s.items,'skillId','skill',t)+
+      (s.demonstrations?.length?'<section class="ad-card ad-fields"><h3>From your saved tab demonstrations</h3>'+
+        '<p>Review the recorded controls, parameters and expected outcomes before teaching a new private skill.</p>'+
+        s.demonstrations.map((d,i)=>t.btn('skill-demonstration',d.lesson.title+' · revision '+d.revision,{id:i})).join('')+'</section>':'');
+  return s.deliveryEdit?deliveryForm(s,t):s.delivery?deliveryDetail(s,t):
+    sectionList('Delivery reviews','delivery-new',s.items,'deliveryId','review',t);
+}
+
+function goalDraft(s,form){
+  const fields=s.goalForm;
+  return {
+    outcome:form.get('outcome'),calls:integer(form.get('calls')),bytes:integer(form.get('bytes')),
+    criteria:fields.criteria.map((prior,i)=>{
+      const sourceIds=form.getAll('source'+i);
+      for(const id of prior.sourceIds??[])if(!s.files.some(file=>file.fileId===id))sourceIds.push(id);
+      return {type:form.get('type'+i),query:form.get('query'+i),sourceKind:form.get('kind'+i)||undefined,
+        maxAgeSeconds:integer(form.get('age'+i)),sourceIds:sourceIds.length?sourceIds:undefined};
+    })
+  };
+}
+
+function guideDraft(current,form,t){
+  return {
+    ...current,title:form.get('title'),intent:form.get('intent'),reason:form.get('reason')??undefined,
+    expiresAt:form.get('expires')?Date.parse(form.get('expires')+'T00:00:00Z'):undefined,
+    applicability:{taskKinds:list(form.get('kinds'),t),requires:list(form.get('requires'),t),excludes:list(form.get('excludes'),t)},
+    parameters:current.parameters.map((_,i)=>{
+      const type=form.get('parameter-type'+i),name=form.get('parameter-name'+i);
+      if(type==='choice')return {type,name,choices:list(form.get('parameter-choices'+i),t)};
+      if(type==='boolean')return {type,name};
+      return {type,name,min:integer(form.get('parameter-min'+i)),max:integer(form.get('parameter-max'+i))};
+    }),
+    steps:current.steps.map((_,i)=>({action:form.get('step-action'+i),instruction:form.get('step-instruction'+i),
+      control:form.get('step-control'+i),controlRevision:form.get('step-version'+i),expectedOutcome:form.get('step-outcome'+i),
+      parameterNames:list(form.get('step-parameters'+i),t)}))
+  };
+}
+
+function guideInput(lesson,form,prefix,t){
+  const values=lesson.parameters.flatMap((entry,index)=>{
+    const value=form.get(prefix+'value'+index);
+    if(!value?.length)return [];
+    return [[entry.name,entry.type==='integer'?Number(value):entry.type==='boolean'?value==='true':value]];
+  });
+  const observed=field=>Object.fromEntries(controlSteps(lesson).flatMap((step,i)=>{
+    const value=form.get(prefix+field+i);
+    return value?[[step.control,value]]:[];
+  }));
+  return {taskKind:form.get(prefix+'kind'),facts:list(form.get(prefix+'facts'),t),values:Object.fromEntries(values),
+    controls:observed('control'),observedOutcomes:observed('outcome')};
+}
+
+async function goalAction(s,action,id,form,call,binding){
+  const p=()=>({goalId:s.goal.goalId,expectedRevision:s.goal.revision});
+  const manage=async(op,data={})=>{
+    const goal=await call(op,{...p(),...data});
+    s.goal=goal;s.goalDecision=s.stopGoal=s.report=undefined;
+  };
+  const open=async goalId=>{s.goal=await call('goal.get',{goalId});s.report=s.document=undefined;};
+  switch(action){
+    case 'load':
+      if(binding.initialGoalId)return open(binding.initialGoalId);
+      s.items=(await call('goal.list')).goals;return;
+    case 'goal-list':s.items=(await call('goal.list')).goals;s.goal=s.goalForm=undefined;return;
+    case 'goal-open':return open(id);
+    case 'goal-new':case 'goal-edit':
+      s.files=(await call('file.list')).files;
+      s.goalForm={outcome:s.goal?.outcome??'',criteria:s.goal?.criteria??[{type:'research',query:''}]};return;
+    case 'goal-edit-cancel':s.goalForm=undefined;return;
+    case 'goal-add-criterion':case 'goal-remove-criterion':
+      s.goalForm=goalDraft(s,form);
+      if(action==='goal-add-criterion')s.goalForm.criteria.push({type:'research',query:''});
+      else s.goalForm.criteria.splice(Number(id),1);
+      return;
+    case 'goal-save':{
+      const {outcome,criteria,calls,bytes}=goalDraft(s,form);
+      const selected=criteria.length===1&&!criteria[0].query.trim()&&criteria[0].type==='research'?undefined:criteria;
+      if(s.goal)await manage('goal.revise',{outcome,criteria:selected});
+      else s.goal=await call('goal.open',{expectedTaskRevision:binding.taskRevision,outcome,criteria:selected,budget:{calls,bytes}});
+      s.goalForm=undefined;return;
+    }
+    case 'goal-refresh':return open(s.goal.goalId);
+    case 'goal-preview':return manage('goal.preview');
+    case 'goal-start':return manage('goal.start',{previewId:s.goal.previewId});
+    case 'goal-pause':return manage('goal.pause');
+    case 'goal-resume':return manage('goal.resume');
+    case 'goal-stop-prompt':s.stopGoal=true;return;
+    case 'goal-stop-cancel':s.stopGoal=false;return;
+    case 'goal-stop':return manage('goal.stop');
+    case 'goal-decision-open':s.goalDecision=id;return;
+    case 'goal-decision-close':s.goalDecision=undefined;return;
+    case 'goal-decide':return manage('goal.decide',{...Object.fromEntries(form),criterionId:s.goalDecision,reviewToken:s.goal.reviewToken});
+    case 'goal-report':s.report=await call('goal.report',p());return;
+    case 'goal-report-close':s.report=undefined;return;
+    case 'goal-report-save':{
+      const {previewId,previewDigest}=s.report;
+      s.document=await call('document.create',{expectedRevision:'0',previewId,previewDigest});s.report=undefined;return;
+    }
+    case 'goal-report-open':return binding.openDocument(s.document.documentId);
+  }
+}
+
+async function skillAction(s,action,id,form,call,t,binding){
+  const expectedTaskRevision=binding.taskRevision;
+  const target=()=>({skillId:s.skill.skillId,expectedRevision:s.skill.revision,expectedTaskRevision});
+  const open=async skillId=>{s.skill=await call('skill.get',{skillId});s.skillMode=s.skillResult=undefined;};
+  switch(action){
+    case 'load':case 'skill-list':{
+      const list=await call('skill.list');
+      s.items=list.items;s.demonstrations=list.demonstrations;s.skill=s.skillMode=undefined;return;
+    }
+    case 'skill-demonstration':
+      s.skill=undefined;s.skillMode='procedure';
+      s.skillForm=structuredClone(s.demonstrations[Number(id)].lesson);
+      s.skillDemo=s.skillForm.demonstration;return;
+    case 'skill-open':return open(id);
+    case 'skill-refresh':return open(s.skill.skillId);
+    case 'skill-new':
+      s.skill=undefined;s.skillMode='procedure';s.skillDemo=undefined;
+      s.skillForm={title:'',intent:'',applicability:{taskKinds:[],requires:[],excludes:[]},parameters:[],steps:[skillStep()]};return;
+    case 'skill-correct':s.skillMode='procedure';s.skillForm=structuredClone(s.skill.candidate.lesson);
+      s.skillDemo=s.skillForm.demonstration;return;
+    case 'skill-add-parameter':case 'skill-remove-parameter':case 'skill-add-step':case 'skill-remove-step':
+      s.skillForm=guideDraft(s.skillForm,form,t);
+      if(action==='skill-add-parameter')s.skillForm.parameters.push({name:'',type:'text'});
+      if(action==='skill-remove-parameter')s.skillForm.parameters.splice(Number(id),1);
+      if(action==='skill-add-step')s.skillForm.steps.push(skillStep());
+      if(action==='skill-remove-step')s.skillForm.steps.splice(Number(id),1);
+      return;
+    case 'skill-procedure':s.skillForm=guideDraft(s.skillForm,form,t);s.skillMode='demo';return;
+    case 'skill-back-procedure':s.skillDemo=guideInput(s.skillForm,form,'demo',t);s.skillMode='procedure';return;
+    case 'skill-edit-cancel':s.skillMode=s.skillResult=undefined;return;
+    case 'skill-save':{
+      const {reason,...procedure}=s.skillForm;
+      const lesson={...procedure,demonstration:guideInput(procedure,form,'demo',t)};
+      s.skill=s.skill?await call('skill.correct',{...target(),lesson,reason}):await call('skill.teach',{expectedTaskRevision,lesson});
+      s.skillMode=undefined;return;
+    }
+    case 'skill-review-open':s.skillMode='review';return;
+    case 'skill-review':{
+      const cases=[['fresh','ready'],['negative','inactive'],['drift','paused']].map(([kind,expected])=>({
+        kind,expected,input:guideInput(s.skill.candidate.lesson,form,kind,t)
+      }));
+      s.skill=await call('skill.review',{...target(),reviewDigest:s.skill.reviewDigest,cases});s.skillMode=undefined;return;
+    }
+    case 'skill-use-open':s.skillMode='use';s.skillResult=undefined;s.taskKind=binding.taskKind;return;
+    case 'skill-use':{
+      const {activeRevision,skillId,candidate,previous}=s.skill;
+      const lesson=(activeRevision===candidate.revision?candidate:previous).lesson;
+      const input={...guideInput(lesson,form,'use',t),taskKind:binding.taskKind};
+      s.skillResult=await call('skill.use',{skillId,revision:activeRevision,expectedTaskRevision,input});
+      s.skillMode=undefined;return;
+    }
+    case 'skill-withdraw-open':s.skillMode='withdraw';return;
+    case 'skill-withdraw':s.skill=await call('skill.withdraw',target());s.skillMode=undefined;return;
+  }
+}
+
+async function deliveryAction(s,action,id,form,call,t,binding){
+  const expectedTaskRevision=binding.taskRevision;
+  const target=()=>({deliveryId:s.delivery.deliveryId,expectedRevision:s.delivery.revision,expectedTaskRevision});
+  const clearRehearsal=()=>{s.deliveryRehearsal=false;s.manifest=s.simulation=undefined;};
+  const open=async deliveryId=>{s.delivery=await call('delivery.get',{deliveryId});s.deliveryReview=s.deliveryEdit=false;clearRehearsal();};
+  switch(action){
+    case 'load':case 'delivery-list':s.items=(await call('delivery.list')).items;s.delivery=s.deliveryEdit=undefined;clearRehearsal();return;
+    case 'delivery-open':return open(id);
+    case 'delivery-refresh':return open(s.delivery.deliveryId);
+    case 'delivery-new':case 'delivery-edit':
+      s.files=(await call('file.list')).files;s.deliveryEdit=true;return;
+    case 'delivery-edit-cancel':s.deliveryEdit=false;return;
+    case 'delivery-save':{
+      const value=Object.fromEntries(form);
+      const details={plan:{summary:value.summary,risks:t.lines(value.risks),checks:t.lines(value.checks)},
+        critique:{findings:t.lines(value.findings),openQuestions:t.lines(value.questions)},
+        pr:{title:value.title,body:value.body,rollback:value.rollback}};
+      if(s.delivery)s.delivery=await call('delivery.update',{...target(),...details,policyFileId:value.policyFileId||null,
+        ciFileId:value.ciFileId||null,releaseFileId:value.releaseFileId||null,metricFileIds:form.getAll('metricFileIds')});
+      else s.delivery=await call('delivery.prepare',{expectedTaskRevision,...details,fileIds:form.getAll('fileIds'),
+        repository:value.repository,base:value.base,head:value.head});
+      s.deliveryReview=s.deliveryEdit=false;clearRehearsal();return;
+    }
+    case 'delivery-review-open':s.deliveryReview=true;return;
+    case 'delivery-review-close':s.deliveryReview=false;return;
+    case 'delivery-review':
+      s.delivery=await call('delivery.review',{...target(),reviewDigest:s.delivery.reviewDigest});s.deliveryReview=false;clearRehearsal();return;
+    case 'delivery-manifest-open':clearRehearsal();s.deliveryRehearsal=true;return;
+    case 'delivery-manifest-close':clearRehearsal();return;
+    case 'delivery-manifest':{
+      const {toolchain,maxSeconds,maxOutputBytes}=Object.fromEntries(form);
+      const checks=form.getAll('checks').map(check=>check==='toolchain'?toolchain==='swift'?'build':'typecheck':check);
+      const withheld=form.getAll('withheld');
+      const policy={toolchain,checks,withheld,maxSteps:checks.length*2+withheld.length,maxSeconds:Number(maxSeconds),maxOutputBytes:Number(maxOutputBytes)};
+      s.manifest=await call('delivery.manifest',{...target(),policy});return;
+    }
+    case 'delivery-simulate':{
+      const {policy,manifestDigest}=s.manifest;
+      const receipts=manifestRows(policy).flatMap((row,index)=>{
+        const outcome=form.get('result'+index);
+        return outcome?[{...row,outcome}]:[];
+      });
+      s.simulation=await call('delivery.simulate',{...target(),policy,manifestDigest,receipts,repairAttempts:Number(form.get('repairAttempts'))});return;
+    }
+  }
+}
+
+export function workAction(pane,s,action,id,form,call,t,binding){
+  if(action.startsWith('priority-'))return priorityAction(s,action,call,binding);
+  if(pane==='goals')return goalAction(s,action,id,form,call,binding);
+  if(pane==='skills')return skillAction(s,action,id,form,call,t,binding);
+  return deliveryAction(s,action,id,form,call,t,binding);
+}
+

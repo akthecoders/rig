@@ -1,0 +1,818 @@
+[
+  {
+    "id": "q7tuzn7c1",
+    "team": "Herbarium",
+    "at": 4,
+    "allowed": true,
+    "tool": "check.read",
+    "text": "The stitch-fold tablet run failed only on rotated covers because a landscape size was reused. Desktop scans passed."
+  },
+  {
+    "id": "t2uz8d22n",
+    "team": "Orchard",
+    "at": 37,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "The weather revision limits the hand-scanner trial to sheltered espalier rows until the rain gauge dries."
+  },
+  {
+    "id": "8cd9b9ll3",
+    "team": "Locks",
+    "at": 3,
+    "allowed": false,
+    "tool": "member.read",
+    "text": "The outside surveyor assigned to Shell Cut is Pell Ister."
+  },
+  {
+    "id": "21mxqoud7",
+    "team": "Locks",
+    "at": 18,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "The Saltstairs staff comparison at ebb showed an offset of 11 centimetres. Flood readings were excluded."
+  },
+  {
+    "id": "zfhwqvs81",
+    "team": "Stagecraft",
+    "at": 6,
+    "allowed": true,
+    "tool": "change.read",
+    "text": "Hemline 91 preserves manually pencilled pauses when importing a second cue sheet, by matching the scene slug."
+  },
+  {
+    "id": "kurgdoxek",
+    "team": "Kilnhouse",
+    "at": 84,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "Cobalt door test D8 lost six pascals across the fresh seal."
+  },
+  {
+    "id": "435fk3moa",
+    "team": "Orchard",
+    "at": 19,
+    "allowed": true,
+    "tool": "schema.read",
+    "text": "Peartree stores the scanner's row in orchard_strip. This value is assigned before the load reaches Pipwright."
+  },
+  {
+    "id": "yro5n5487",
+    "team": "Locks",
+    "at": 9,
+    "allowed": true,
+    "tool": "change.read",
+    "text": "Weir 78 moves tide rounding from Freshbar into Minnowgate's display adapter to preserve precision in archives."
+  },
+  {
+    "id": "eot92kg6b",
+    "team": "Orchard",
+    "at": 9,
+    "allowed": true,
+    "tool": "change.read",
+    "text": "Review PP-431 moves the orchard's rebinding of swapped crate tags into a single transaction to keep both mappings together."
+  },
+  {
+    "id": "0hfvfbqtm",
+    "team": "Timetable",
+    "at": 5,
+    "allowed": true,
+    "tool": "schema.read",
+    "text": "The departure contract calls the operator-supplied correction field board_delta. A missing value leaves the printed schedule untouched."
+  },
+  {
+    "id": "0a3l0do1j",
+    "team": "Stagecraft",
+    "at": 15,
+    "allowed": true,
+    "tool": "schema.read",
+    "text": "Promptcase uses a negative beat_offset for a cue before the downbeat. beat_offset is in quarter beats."
+  },
+  {
+    "id": "v237nseld",
+    "team": "Herbarium",
+    "at": 16,
+    "allowed": true,
+    "tool": "trace.read",
+    "text": "Receipt juno-6 follows a Pressleaf request through Lintle into the vellum queue. It spent most of its time between Lintle and the queue."
+  },
+  {
+    "id": "j20j9j0z8",
+    "team": "Kilnhouse",
+    "at": 19,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "Kiln K-82's replacement thermocouple is on the upper shelf in cabinet pearl. Its envelope reads Fern."
+  },
+  {
+    "id": "aljur6w3q",
+    "team": "Locks",
+    "at": 18,
+    "allowed": true,
+    "tool": "incident.read",
+    "text": "At the Saltstairs alarm the lock display echoed yesterday's tide. The shift reverted to readings from the brass staff."
+  },
+  {
+    "id": "4lggrsnid",
+    "team": "Herbarium",
+    "at": 18,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "Voucher HER-214 was reopened because the reverse-side image had been scanned upside down."
+  },
+  {
+    "id": "61r8o2zam",
+    "team": "Kilnhouse",
+    "at": 14,
+    "allowed": true,
+    "tool": "decision.read",
+    "text": "The kiln guild originally required a witness tray in every firing for the glaze trial."
+  },
+  {
+    "id": "jk8vrmjib",
+    "team": "Stagecraft",
+    "at": 15,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "Promptcase's first handover sheet called for the north balcony to join the lighting pilot on dress night."
+  },
+  {
+    "id": "lye4kq4sb",
+    "team": "Stagecraft",
+    "at": 19,
+    "allowed": true,
+    "tool": "guide.read",
+    "text": "If an aisle cue repeats, leave the desk armed and put the cue sheet in manual mode until the stage manager calls clear."
+  },
+  {
+    "id": "br6l2wisy",
+    "team": "Herbarium",
+    "at": 19,
+    "allowed": true,
+    "tool": "member.read",
+    "text": "Vale Senn handles Pressleaf imaging faults. Accession corrections go to Bo Wyn. Neither role maintains cabinet hardware."
+  },
+  {
+    "id": "2at8n4i58",
+    "team": "Herbarium",
+    "at": 3,
+    "allowed": false,
+    "tool": "issue.read",
+    "text": "The donor named in voucher HER-214 was Cirra Noll."
+  },
+  {
+    "id": "f0t11v7fe",
+    "team": "Timetable",
+    "at": 12,
+    "allowed": true,
+    "tool": "decision.read",
+    "text": "The original Maple ramp plan assigned every other rural station to the first wave."
+  },
+  {
+    "id": "j7bjs8vp9",
+    "team": "Orchard",
+    "at": 13,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "Windfalls in the Russet block were weighed by the whole basket at dawn, with an empty basket tare of 90 grams."
+  },
+  {
+    "id": "b12jhjox0",
+    "team": "Kilnhouse",
+    "at": 43,
+    "allowed": true,
+    "tool": "decision.read",
+    "text": "Guild amendment D-19 keeps witness trays only for the first firing after a glaze recipe changes. It took effect immediately."
+  },
+  {
+    "id": "bywu12bsw",
+    "team": "Orchard",
+    "at": 6,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "The packing lead closed OR-44 after the yellow lane received a second roller bed. Adding a canopy remains a separate request."
+  },
+  {
+    "id": "976q9jiys",
+    "team": "Timetable",
+    "at": 7,
+    "allowed": true,
+    "tool": "incident.read",
+    "text": "Cattail departure imports stalled when the station feed sent two headers. Staff kept the last good timetable on display."
+  },
+  {
+    "id": "472z9ugz3",
+    "team": "Timetable",
+    "at": 13,
+    "allowed": true,
+    "tool": "member.read",
+    "text": "For this rotation Jori Pell is accountable for Cattail ingestion. Direct display-rendering pages to Em Marlow."
+  },
+  {
+    "id": "o893ktxjz",
+    "team": "Herbarium",
+    "at": 11,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "During the Pressleaf violet run reprints went into a separate bin marked Moth; its counter was offline."
+  },
+  {
+    "id": "4il1ahjid",
+    "team": "Orchard",
+    "at": 13,
+    "allowed": true,
+    "tool": "trace.read",
+    "text": "For stamp fog-72, Peartree forwarded the scan with the correct crate count. Pipwright's intake normalizer dropped the final crate."
+  },
+  {
+    "id": "b3cry2dqd",
+    "team": "Kilnhouse",
+    "at": 4,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "For comparison a Lime witness tray on the old glaze lost 18 grams over two hours on an in-kiln balance."
+  },
+  {
+    "id": "jtv2mj73z",
+    "team": "Timetable",
+    "at": 7,
+    "allowed": true,
+    "tool": "guide.read",
+    "text": "During a Cattail feed freeze, replay the amber spool only after a dispatcher verifies the station clock."
+  },
+  {
+    "id": "hdjk2ch6j",
+    "team": "Orchard",
+    "at": 9,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "The first Peartree plan allowed hand scanners in every row of the upper orchard."
+  },
+  {
+    "id": "l836uuuld",
+    "team": "Kilnhouse",
+    "at": 10,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "The Opal witness tray lost 14 grams during the first hour. The weight came from a bench scale, independent of the controller."
+  },
+  {
+    "id": "vjvxbq65k",
+    "team": "Timetable",
+    "at": 18,
+    "allowed": false,
+    "tool": "member.read",
+    "text": "The officer cleared to sign the Lakeglass overtime claim is Zin Calve."
+  },
+  {
+    "id": "ia47kt3i5",
+    "team": "Herbarium",
+    "at": 6,
+    "allowed": true,
+    "tool": "guide.read",
+    "text": "If a label tears during a Pressleaf scan, save both halves in the red sleeve before requesting a new label."
+  },
+  {
+    "id": "c72wp1vp0",
+    "team": "Timetable",
+    "at": 11,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "For TT-62, the depot accepted a twelve-minute display delay during the clock cutover."
+  },
+  {
+    "id": "qgs08sg1m",
+    "team": "Locks",
+    "at": 11,
+    "allowed": true,
+    "tool": "trace.read",
+    "text": "Span knuckle-3 recorded Freshbar writing a valid tide; Minnowgate served a cached afternoon reply on the return leg."
+  },
+  {
+    "id": "1ubjze6qs",
+    "team": "Locks",
+    "at": 18,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "Docket LK-33 closes once the night crew can print a complete ebb chart without network access."
+  },
+  {
+    "id": "likw3l181",
+    "team": "Orchard",
+    "at": 13,
+    "allowed": true,
+    "tool": "schema.read",
+    "text": "A missing windfall_count in Pipwright means the fallen fruit was not sampled. Zero indicates an empty sample was taken."
+  },
+  {
+    "id": "pi6f4afs5",
+    "team": "Stagecraft",
+    "at": 18,
+    "allowed": true,
+    "tool": "incident.read",
+    "text": "At the evening show the balcony lamps stayed dark when a scene card jammed under a reader. The loft lamps worked."
+  },
+  {
+    "id": "vm6jui5y1",
+    "team": "Stagecraft",
+    "at": 18,
+    "allowed": false,
+    "tool": "incident.read",
+    "text": "The private audience log records seven complaints about the matinee aisle flash."
+  },
+  {
+    "id": "divmmkam2",
+    "team": "Herbarium",
+    "at": 11,
+    "allowed": true,
+    "tool": "schema.read",
+    "text": "Pressleaf's missing collector name is serialized as null. An empty string means the collector explicitly withheld their name."
+  },
+  {
+    "id": "haa2gz6ng",
+    "team": "Timetable",
+    "at": 15,
+    "allowed": true,
+    "tool": "change.read",
+    "text": "Maple review 382 splits header detection from row decoding. The author intentionally kept the old timezone library."
+  },
+  {
+    "id": "clg85704f",
+    "team": "Locks",
+    "at": 19,
+    "allowed": true,
+    "tool": "check.read",
+    "text": "Weir change 78 failed its midnight rollover check because the simulated lunar day started at noon."
+  },
+  {
+    "id": "4mxnxurqo",
+    "team": "Stagecraft",
+    "at": 8,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "The copper desk logged a 420 ms median acknowledgement time at the matinee. The summary omits the warm-up cues."
+  },
+  {
+    "id": "2uk8x4bm8",
+    "team": "Locks",
+    "at": 11,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "Docket LK-38 covers the Shell Cut ramp rather than the night printer. The night shift must photograph the chain marker before launch."
+  },
+  {
+    "id": "ad8stm4bf",
+    "team": "Stagecraft",
+    "at": 81,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "The dress-night rehearsal loft reported 29 late cues after intermission."
+  },
+  {
+    "id": "6i393xax6",
+    "team": "Locks",
+    "at": 19,
+    "allowed": true,
+    "tool": "guide.read",
+    "text": "At the tide school, instructors sign the practice staff sheet in pencil. Field procurement maintains separate instructions."
+  },
+  {
+    "id": "5ffp0n02x",
+    "team": "Herbarium",
+    "at": 14,
+    "allowed": true,
+    "tool": "change.read",
+    "text": "Branch stitch-fold changes Lintle to group front and back images before queuing; cropping remains on the scanner."
+  },
+  {
+    "id": "1uvr5d3n7",
+    "team": "Herbarium",
+    "at": 38,
+    "allowed": true,
+    "tool": "decision.read",
+    "text": "The accepted Pressleaf amendment defines a specimen by cabinet plus accession. The rationale cites identical swatches in different drawers."
+  },
+  {
+    "id": "jmxvsfdww",
+    "team": "Locks",
+    "at": 83,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "The night crew accepted LK-33 at 04:20 on its second trial."
+  },
+  {
+    "id": "wdjpk9jcg",
+    "team": "Kilnhouse",
+    "at": 9,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "Driftware ramp C excludes the cobalt kiln while its door seal cures. The ash kiln is already on ramp C."
+  },
+  {
+    "id": "uzx6x82y3",
+    "team": "Stagecraft",
+    "at": 13,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "STG-9's acceptance condition is a single curtain call recorded from both wings with matching cue numbers."
+  },
+  {
+    "id": "cmvzx1j90",
+    "team": "Herbarium",
+    "at": 14,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "The Lintle desk pilot covers the fern room. Expansion requires three consecutive shifts without a missing back image."
+  },
+  {
+    "id": "es2uwo6hn",
+    "team": "Orchard",
+    "at": 19,
+    "allowed": true,
+    "tool": "check.read",
+    "text": "PP-431's retry fixture still observed the previous label on a cached tally. The discrepancy vanished after a cache refresh."
+  },
+  {
+    "id": "xfak0bpcw",
+    "team": "Herbarium",
+    "at": 10,
+    "allowed": false,
+    "tool": "metric.read",
+    "text": "An internal storage invoice put the violet run at 32 crowns."
+  },
+  {
+    "id": "aajq5ng3e",
+    "team": "Kilnhouse",
+    "at": 11,
+    "allowed": false,
+    "tool": "issue.read",
+    "text": "The guild's sealed invoice names Sedge Clayworks as the replacement door supplier."
+  },
+  {
+    "id": "wyrpxincz",
+    "team": "Herbarium",
+    "at": 5,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "Voucher HER-241 lacks its mounting board. The owner agreed to substitute linen while the board is on order."
+  },
+  {
+    "id": "ypg1wqsco",
+    "team": "Timetable",
+    "at": 8,
+    "allowed": false,
+    "tool": "incident.read",
+    "text": "The internal closeout attributes a dispatcher's fatigue to a double shift."
+  },
+  {
+    "id": "3u2fkqk8p",
+    "team": "Timetable",
+    "at": 41,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "The amended Maple ramp starts with the four staffed terminals. Rural stations wait until a dispatcher signs the overnight report."
+  },
+  {
+    "id": "386rk7xqc",
+    "team": "Stagecraft",
+    "at": 3,
+    "allowed": true,
+    "tool": "check.read",
+    "text": "Hemline 91 failed the understudy import because two scenes shared the slug kitchen. Each scene was valid in isolation."
+  },
+  {
+    "id": "8sk33p7gf",
+    "team": "Herbarium",
+    "at": 11,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "Vellum's Tuesday intake peaked at 68 sheets per minute during the violet run. The rate excludes reprints."
+  },
+  {
+    "id": "cczgmaj33",
+    "team": "Locks",
+    "at": 18,
+    "allowed": false,
+    "tool": "decision.read",
+    "text": "The private Saltstairs procurement note chose purple ink for the brass staff sheet."
+  },
+  {
+    "id": "ejslak6cn",
+    "team": "Timetable",
+    "at": 13,
+    "allowed": true,
+    "tool": "issue.read",
+    "text": "Workbench TT-26 concerns a broken enclosure on the Lakeglass station clock. The repair kit is the blue-handled socket set."
+  },
+  {
+    "id": "p1u47tjm6",
+    "team": "Kilnhouse",
+    "at": 7,
+    "allowed": true,
+    "tool": "member.read",
+    "text": "Ty Orr is the duty operator for the Driftware drying board. The Slipbox translation tables belong to Mae Kipp."
+  },
+  {
+    "id": "jxjps4f6s",
+    "team": "Kilnhouse",
+    "at": 15,
+    "allowed": true,
+    "tool": "change.read",
+    "text": "Stoneware review 509 switches to decimal grams when exporting Slipbox tray losses; the internal balance stays in milligrams."
+  },
+  {
+    "id": "mkwf0oifq",
+    "team": "Kilnhouse",
+    "at": 3,
+    "allowed": false,
+    "tool": "member.read",
+    "text": "Ola Tern is assigned to the insurance inspection for kiln cobalt."
+  },
+  {
+    "id": "25pf7pzbx",
+    "team": "Herbarium",
+    "at": 8,
+    "allowed": true,
+    "tool": "decision.read",
+    "text": "Archivists originally chose color swatches as the deduplication key for Pressleaf specimens."
+  },
+  {
+    "id": "uevkmm9za",
+    "team": "Herbarium",
+    "at": 78,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "The fern-room pilot graduated on Thursday afternoon after shift Indigo signed off."
+  },
+  {
+    "id": "hvcrevht3",
+    "team": "Orchard",
+    "at": 16,
+    "allowed": false,
+    "tool": "decision.read",
+    "text": "The shaded lane lease renewal set aside 40 crowns for repainting."
+  },
+  {
+    "id": "szvva0208",
+    "team": "Stagecraft",
+    "at": 10,
+    "allowed": true,
+    "tool": "member.read",
+    "text": "The copper desk hardware goes to Noor Fay. Sol Kest owns Larkspur cue dispatch; casting and show calls belong to the stage manager."
+  },
+  {
+    "id": "8fns7mqpx",
+    "team": "Stagecraft",
+    "at": 12,
+    "allowed": true,
+    "tool": "incident.read",
+    "text": "A duplicate curtain cue in Larkspur made the aisle lamps flash twice during the matinee. Stage management switched to a hand signal."
+  },
+  {
+    "id": "6bx3hexd8",
+    "team": "Locks",
+    "at": 13,
+    "allowed": true,
+    "tool": "guide.read",
+    "text": "At Saltstairs two lockkeepers must separately initial the sheet before switching back from the brass staff to electronic readings."
+  },
+  {
+    "id": "25krqra6t",
+    "team": "Stagecraft",
+    "at": 19,
+    "allowed": true,
+    "tool": "guide.read",
+    "text": "On a live show, lock the scene reader before removing a jammed card and wait for the manager's hand signal before restarting."
+  },
+  {
+    "id": "tpkcs4c8g",
+    "team": "Stagecraft",
+    "at": 13,
+    "allowed": false,
+    "tool": "issue.read",
+    "text": "The payout on the copper desk warranty claim was 80 crowns."
+  },
+  {
+    "id": "fplrnpqar",
+    "team": "Locks",
+    "at": 5,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "At Bell Lock a survey boat recorded a 16 cm difference at flood. This comparison used the eastern wall marker."
+  },
+  {
+    "id": "5u0g3qgi3",
+    "team": "Orchard",
+    "at": 5,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "At dawn the Russet sample had 18 bruised fruit per 600 inspected. Windfalls are counted on a separate sheet."
+  },
+  {
+    "id": "2phqkey36",
+    "team": "Stagecraft",
+    "at": 11,
+    "allowed": true,
+    "tool": "trace.read",
+    "text": "Cue receipt tassel-9 arrived once at Promptcase. Two Larkspur deliveries were emitted after the local desk acknowledged late."
+  },
+  {
+    "id": "brggq81n2",
+    "team": "Orchard",
+    "at": 4,
+    "allowed": true,
+    "tool": "guide.read",
+    "text": "A pallet held for transposed tags needs its two original paper tallies photographed together before the packing lead may release it."
+  },
+  {
+    "id": "pu05272r2",
+    "team": "Timetable",
+    "at": 16,
+    "allowed": true,
+    "tool": "trace.read",
+    "text": "Sample vw-41 followed a Lakeglass board update into Cattail and stopped at the decoder; the event never reached the printer."
+  },
+  {
+    "id": "l8lvaorm8",
+    "team": "Kilnhouse",
+    "at": 7,
+    "allowed": true,
+    "tool": "check.read",
+    "text": "Review 509's export check rejected a decimal comma in the Belgian fixture. The Canadian fixture passed with a decimal point."
+  },
+  {
+    "id": "tft8iu9ay",
+    "team": "Timetable",
+    "at": 5,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "The first full sample after the Cattail parser fix had 17 late departures out of 410. The collector samples for six minutes."
+  },
+  {
+    "id": "acxxjq8hc",
+    "team": "Kilnhouse",
+    "at": 18,
+    "allowed": true,
+    "tool": "incident.read",
+    "text": "The Driftware drying board froze on batch Opal because a controller replayed its last sample. Operators used the paper humidity cards."
+  },
+  {
+    "id": "zisojkscq",
+    "team": "Kilnhouse",
+    "at": 15,
+    "allowed": true,
+    "tool": "trace.read",
+    "text": "Coiled-elm took a direct route from Slipbox to the drying board because its sensor supplied display units."
+  },
+  {
+    "id": "9naiexjxr",
+    "team": "Herbarium",
+    "at": 6,
+    "allowed": true,
+    "tool": "trace.read",
+    "text": "Receipt juno-8 skipped the vellum queue. Lintle routed the acetate overlay straight to the cabinet laminator."
+  },
+  {
+    "id": "oe2mxabir",
+    "team": "Orchard",
+    "at": 12,
+    "allowed": true,
+    "tool": "incident.read",
+    "text": "Pipwright rejected the Russet pallet on intake because two crate tags were transposed. The packers put it in the shaded lane."
+  },
+  {
+    "id": "hzru4x1lx",
+    "team": "Locks",
+    "at": 19,
+    "allowed": true,
+    "tool": "schema.read",
+    "text": "In a Freshbar sample chart_zero names the local survey datum. depth is relative to that datum, in millimetres."
+  },
+  {
+    "id": "gjr2nv4fq",
+    "team": "Kilnhouse",
+    "at": 11,
+    "allowed": true,
+    "tool": "guide.read",
+    "text": "For a replayed humidity sample, mark the paper card with a triangle and record the bench hygrometer reading next to it."
+  },
+  {
+    "id": "ukokva15b",
+    "team": "Timetable",
+    "at": 80,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "Cattail's Sunday sample counted two stale platform boards."
+  },
+  {
+    "id": "xp92vz5wy",
+    "team": "Timetable",
+    "at": 15,
+    "allowed": true,
+    "tool": "check.read",
+    "text": "Maple 382, train fixture suite: platform strings lost leading zeroes on the alpine sample. All coastal fixtures passed."
+  },
+  {
+    "id": "utg9rub25",
+    "team": "Orchard",
+    "at": 9,
+    "allowed": false,
+    "tool": "issue.read",
+    "text": "The grower who signed the Russet rebate is Ash Durr."
+  },
+  {
+    "id": "ocvmsn2tk",
+    "team": "Locks",
+    "at": 11,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "Weir's trial circular listed Bell Lock as the first site and specified a full tide cycle there."
+  },
+  {
+    "id": "zmliu7spf",
+    "team": "Timetable",
+    "at": 8,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "A Wednesday Maple count found nine delays among 302 morning arrivals. The team keeps arrival statistics separately from departure statistics."
+  },
+  {
+    "id": "yhlc5mtgl",
+    "team": "Kilnhouse",
+    "at": 17,
+    "allowed": true,
+    "tool": "trace.read",
+    "text": "Trace coiled-ash moved from Slipbox to Driftware, then returned to Slipbox for unit translation before reaching the drying board."
+  },
+  {
+    "id": "qur5o4b5p",
+    "team": "Orchard",
+    "at": 18,
+    "allowed": true,
+    "tool": "decision.read",
+    "text": "The growers declined to round bruise rates before export. Buyers calculate rebates on the unrounded fraction."
+  },
+  {
+    "id": "may3k5mre",
+    "team": "Orchard",
+    "at": 12,
+    "allowed": true,
+    "tool": "member.read",
+    "text": "Mira Veil maintains Pipwright normalization. Taro Linn owns Peartree scanners; questions about the shaded lane go to the packing lead."
+  },
+  {
+    "id": "tuw54flcf",
+    "team": "Orchard",
+    "at": 93,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "The evening Russet sample recorded nine bruised fruit per 500."
+  },
+  {
+    "id": "h4ecg1i1x",
+    "team": "Locks",
+    "at": 17,
+    "allowed": true,
+    "tool": "member.read",
+    "text": "Rin Dowe owns Minnowgate's display adapter. Ibis Venn handles Freshbar sensor ingestion. The lockmaster handles manual staff readings."
+  },
+  {
+    "id": "76ncnpvvy",
+    "team": "Timetable",
+    "at": 5,
+    "allowed": true,
+    "tool": "check.read",
+    "text": "The Maple archived display checks expect midnight departures to show a moon icon on the coastal fixture. These checks run separately from the train parser suite."
+  },
+  {
+    "id": "6xdjosy08",
+    "team": "Stagecraft",
+    "at": 9,
+    "allowed": true,
+    "tool": "metric.read",
+    "text": "Only warm-up cues are in the green desk briefing. Their slowest acknowledgement was 710 ms."
+  },
+  {
+    "id": "5j6ji48sl",
+    "team": "Stagecraft",
+    "at": 36,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "The replacement handover sheet assigns the rehearsal loft to the dress-night lighting pilot. All house boxes stay out."
+  },
+  {
+    "id": "v67z42los",
+    "team": "Locks",
+    "at": 46,
+    "allowed": true,
+    "tool": "rollout.read",
+    "text": "The signed revision assigns Shell Cut the first Weir trial following the dredging closure. Observers must stay for a full tide cycle."
+  },
+  {
+    "id": "q641v9bym",
+    "team": "Kilnhouse",
+    "at": 7,
+    "allowed": true,
+    "tool": "schema.read",
+    "text": "The Driftware export writes the tray barcode into witness_tag and leaves the field absent for firings without a tray."
+  }
+]

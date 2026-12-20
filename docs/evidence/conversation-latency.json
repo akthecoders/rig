@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "physicalObservation": false,
+  "observed": "2026-12-20",
+  "host": "Apple M3 Pro",
+  "prompt": "What is two plus three? Answer with one word.",
+  "audio": "Samantha 16 kHz mono PCM",
+  "inputMs": 2766,
+  "runtime": [
+    "Whisper base.en CPU",
+    "Qwen3 0.6B Q8_0 CPU",
+    "Kokoro Heart"
+  ],
+  "method": "Serial direct calls. First cold then three warm in one process. Durations in ms, measured independently and rounded. Chat match checks 5 or five. Always synthesize Five. for comparable timings. Longer TTS sample uses the same follow-up about the build, retries and logs. No endpoint, network or output device.",
+  "before": {
+    "results": [
+      {
+        "stt": 5779,
+        "chat": 5845,
+        "tts": 660,
+        "total": 12284,
+        "matches": true,
+        "samples": 33000
+      },
+      {
+        "stt": 5873,
+        "chat": 196,
+        "tts": 473,
+        "total": 6542,
+        "matches": true,
+        "samples": 33000
+      },
+      {
+        "stt": 5748,
+        "chat": 195,
+        "tts": 469,
+        "total": 6412,
+        "matches": true,
+        "samples": 33000
+      },
+      {
+        "stt": 6009,
+        "chat": 195,
+        "tts": 467,
+        "total": 6672,
+        "matches": true,
+        "samples": 33000
+      }
+    ],
+    "longer": [
+      {
+        "ms": 1037,
+        "bytes": 321644
+      },
+      {
+        "ms": 1031,
+        "bytes": 321644
+      }
+    ]
+  },
+  "after": {
+    "results": [
+      {
+        "stt": 1108,
+        "chat": 6028,
+        "tts": 522,
+        "total": 7657,
+        "matches": true,
+        "samples": 33000
+      },
+      {
+        "stt": 785,
+        "chat": 238,
+        "tts": 204,
+        "total": 1227,
+        "matches": true,
+        "samples": 33000
+      },
+      {
+        "stt": 870,
+        "chat": 263,
+        "tts": 169,
+        "total": 1302,
+        "matches": true,
+        "samples": 33000
+      },
+      {
+        "stt": 785,
+        "chat": 230,
+        "tts": 162,
+        "total": 1176,
+        "matches": true,
+        "samples": 33000
+      }
+    ],
+    "longer": [
+      {
+        "ms": 731,
+        "bytes": 321644
+      },
+      {
+        "ms": 704,
+        "bytes": 321644
+      }
+    ]
+  }
+}

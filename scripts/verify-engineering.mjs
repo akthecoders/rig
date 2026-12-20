@@ -1,0 +1,353 @@
+// Installed UI against isolated loopback doubles. No real provider, user profile, media, or network account.
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createServer} from 'node:http';
+import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,statSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {audioReady} from './voice.ts';
+import {createRequire} from 'node:module';
+import {join,dirname} from 'node:path';
+import assert from 'node:assert/strict';
+import {sampleEvents} from '../fixtures/events.ts';
+
+const chromium=createRequire(process.env.RIG_PLAYWRIGHT?realpathSync(process.env.RIG_PLAYWRIGHT):import.meta.url)('playwright').chromium;
+const audioOnly=process.argv[2]==='--audio-only';
+if(audioOnly)assert.ok(audioReady(),'Requires the optional verified Whisper runtime.');
+const home=mkdtempSync(join(realpathSync('/tmp'),'rig-engineering-'));
+const env={HOME:home,HARNESS_HOME:join(home,'profile'),TMPDIR:home,LANG:'C',npm_config_offline:'true',
+  PATH:dirname(process.execPath)+':'+process.env.PATH};
+const token='fictional-only-76';
+const roles=['chat','code','transcribe','speak','image','video','control'];
+const wav=Buffer.alloc(3244);
+wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
+wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);
+wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);
+wav.writeUInt32LE(wav.length-44,40);wav.writeInt16LE(1000,50);
+const calls=[];
+let phase='setup',browser,child,closed,errors=0;
+const doubles=createServer(async(req,res)=>{
+  const json=body=>{res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(body))};
+  if(req.url==='/rig/v1/events'&&req.method==='GET'&&!req.headers.authorization)return json({version:1,events:sampleEvents});
+  if(req.headers.authorization!=='Bearer '+token||req.method!=='POST'||req.url!=='/gateway/')return res.writeHead(403).end();
+  const buffer=[];for await(const part of req)buffer.push(part);
+  const {task,version,model,input}=JSON.parse(Buffer.concat(buffer).toString());
+  if(version!==1||!input||task!=='probe'&&model!=='fixture')return res.writeHead(400).end();
+  calls.push(task);
+  if(task==='probe')return json({models:['fixture']});
+  if(task==='control')return json({text:JSON.stringify({action:'disable',role:'code'})});
+  if(task==='speak')return json({data:wav.toString('base64')});
+  json({text:'Processed '+task,duration:0.125});
+});
+async function launch(){
+  if(audioOnly){
+    const dir='.cache/rig/voice-v1',weights=join(dir,'ggml-base.en.bin');
+    mkdirSync(join(home,dir),{recursive:true,mode:0o700});
+    copyFileSync(join(homedir(),weights),join(home,weights),constants.COPYFILE_FICLONE);
+  }
+  child=spawn('./install',['--local',audioOnly?'--audio-only':'--no-voice','--no-open'],{env,cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','pipe'],timeout:85000});
+  closed=once(child,'exit');child.stderr.resume();
+  return new Promise((resolve,reject)=>{
+    let pending='';
+    child.stdout.on('data',data=>{
+      pending+=data;
+      const match=/^(http:\/\/127\.0\.0\.1:\d+)\/#key=([a-f0-9]{64})$/m.exec(pending);
+      if(match)resolve({origin:match[1],key:match[2]});
+    });
+    closed.then(()=>reject(Error('Launcher stopped.')),reject);
+  });
+}
+async function check(){
+try{
+  doubles.listen(0,'127.0.0.1');await once(doubles,'listening');
+  const mock='http://127.0.0.1:'+doubles.address().port;
+  const {origin,key}=await launch();
+  browser=await chromium.launch({channel:'chrome',headless:true,env,args:['--mute-audio','--disable-background-networking',
+    '--disable-component-update','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  const context=await browser.newContext({serviceWorkers:'block',permissions:[]});
+  await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  const page=await context.newPage();
+  page.setDefaultTimeout(6000);
+  page.on('pageerror',()=>errors++);
+  const api=async(name,body={},revision)=>{
+    const res=await fetch(origin+'/api/'+name,{method:'POST',redirect:'error',headers:{origin,'x-rig-session':key,'content-type':'application/json',
+      ...(revision?{'x-rig-revision':revision}:{})},body:JSON.stringify(body)});
+    assert.ok(res.ok,name);return res.json();
+  };
+  if(audioOnly){
+    phase='open the speech-only workspace';
+    const {contextId}=await api('workspace',{op:'project.list',input:{}});
+    await api('workspace',{op:'lab.seed',input:{contextId}});
+    await page.goto(origin+'/#key='+key);
+    await page.click('[data-act="settings"]');
+    const opened=page.waitForEvent('popup');
+    await page.click('[data-act="providers"]');
+    const settings=await opened;
+    settings.on('pageerror',()=>errors++);
+    const role=name=>settings.locator('select[data-role="'+name+'"][data-field="provider"]');
+    for(const name of ['transcribe','speak'])assert.equal(await role(name).inputValue(),'builtin');
+    for(const name of ['control','chat','code']){
+      assert.equal(await role(name).inputValue(),'');
+      assert.equal(await role(name).locator('option[value="builtin"]').count(),0);
+    }
+    phase='configure connected chat without local text models';
+    await settings.click('#add-provider');
+    const provider=k=>settings.locator('[data-provider="0"][data-field="'+k+'"]');
+    await provider('label').fill('Test answers');
+    await provider('kind').selectOption('gateway');
+    await provider('url').fill(mock+'/gateway/');
+    await provider('enabled').check();
+    await provider('token').fill(token);
+    await role('chat').selectOption(await provider('id').inputValue());
+    await settings.fill('input[data-role="chat"][data-field="model"]','fixture');
+    async function save(){
+      await settings.click('#save');
+      const applied=page.waitForResponse(origin+'/api/provider-status');
+      await settings.click('#consent [value="save"]');
+      return (await applied).json();
+    }
+    const connected=await save();
+    assert.equal(connected.chat,true);assert.equal(connected.control,false);
+    assert.equal(connected.audioLocal,true);
+    assert.equal(connected.workChat.destination,mock+'/gateway/');
+    assert.equal(calls.length,0);
+    phase='send one typed question';
+    await page.bringToFront();
+    await page.getByText('Chat via '+mock+'/gateway/',{exact:true}).waitFor();
+    await page.fill('#query','What is binary search?');
+    await page.click('[data-act="send"]');
+    await page.locator('.bubble.assistant').filter({hasText:'Processed chat'}).waitFor();
+    assert.deepEqual(calls,['chat']);
+    phase='read a private local answer without sharing it with the chat provider';
+    await page.check('#spoken');
+    await page.fill('#query','List tasks');
+    const spoken=page.waitForRequest(origin+'/api/speak',{timeout:8000});
+    await page.click('[data-act="send"]');
+    const narration=(await spoken).postDataJSON().text;
+    assert.match(narration,/Retry failed webhooks|Delivery latency spike/i);
+    assert.deepEqual(calls,['chat']);
+    await page.check('#talk');
+    phase='remove the chat route and verify consent reset';
+    await settings.bringToFront();
+    await role('chat').selectOption('');
+    await provider('enabled').uncheck();
+    const disconnected=await save();
+    assert.equal(disconnected.chat,false);assert.equal(disconnected.audioLocal,true);
+    await page.bringToFront();
+    await page.locator('.chatDestination').waitFor({state:'detached'});
+    assert.equal(await page.locator('.bubble.assistant').count(),0);
+    assert.equal(await page.isChecked('#talk'),false);
+    assert.equal(existsSync(join(home,'.cache/rig/voice-v1/Qwen3-0.6B-Q8_0.gguf')),false);
+    assert.deepEqual(calls,['chat']);assert.equal(errors,0);
+    console.log('Verified Whisper-only installation, Settings, loopback Chat, one provider question, local task narration, separate Control and consent reset after disconnect.');
+    return;
+  }
+  const rpc=(op,input,projectId)=>api('workspace',{op,input,projectId});
+  const {contextId}=await rpc('project.list',{});
+  const {id:projectId}=await rpc('project.add',{contextId,name:'Receipt practice'});
+  phase='open Settings without local inference';
+  const response=await page.goto(origin+'/settings.html#key='+key);
+  assert.ok(response.headers()['content-security-policy'].includes("frame-src 'none'"));
+  await page.click('#add-provider');
+  const field=k=>page.locator('[data-provider="0"][data-field="'+k+'"]');
+  await field('label').fill('Fictional gateway');
+  await field('kind').selectOption('gateway');
+  await field('url').fill(mock+'/gateway/');
+  await field('enabled').check();await field('token').fill(token);
+  const id=await field('id').inputValue();
+  for(const role of roles){
+    phase='assign '+role;
+    await page.selectOption('select[data-role="'+role+'"]',id);
+    await page.fill('input[data-role="'+role+'"][data-field="model"]','fixture');
+  }
+  phase='review settings';
+  await page.click('#add-connector');await page.click('#save');
+  await page.waitForSelector('#consent[open]');
+  assert.equal(calls.length,0);
+  const configured=page.waitForResponse(origin+'/api/configure');
+  await page.click('#consent [value="save"]');assert.equal((await configured).status(),200);
+  const {revision}=await api('settings');
+  const path=join(env.HARNESS_HOME,'model-settings.v1.json');
+  assert.equal(statSync(path).mode&0o777,0o600);assert.ok(!readFileSync(path,'utf8').includes(token));
+  phase='model probe';await page.click('[data-probe="0"]');
+  await page.waitForFunction(()=>document.querySelector('[data-probe-result]').textContent.includes('Reached'));
+  phase='discover fixture MCP';
+  await page.click('#discover');
+  await page.waitForFunction(()=>document.querySelector('#discovered li'));
+  for(const role of roles.slice(0,-1)){
+    phase='diagnostic '+role;
+    await page.selectOption('#diagnostic-role',role);
+    if(role!=='transcribe')await page.fill('#diagnostic-text','Sample '+role);
+    if(['transcribe','image','video'].includes(role)){
+      const [ext,mimeType,buffer]=role==='transcribe'?['wav','audio/wav',wav]:role==='image'?
+        ['png','image/png',Buffer.from('89504e470d0a1a0a0000000d49484452','hex')]:['mp4','video/mp4',Buffer.from('000000186674797069736f6d00000200','hex')];
+      await page.setInputFiles('#diagnostic-file',{name:'synthetic.'+ext,mimeType,buffer});
+    }
+    await page.click('#run-diagnostic');
+    await page.waitForFunction(role=>document.querySelector('#diagnostic-result').textContent.includes(role==='speak'?'Speech sample ready':'Processed '+role),role);
+  }
+  phase='assistant requests a draft only';
+  await page.fill('#assist-text','Disable the code route.');await page.click('#ask-assistant');
+  await page.click('#apply-suggestion');
+  assert.equal((await api('settings')).revision,revision);
+  assert.equal(await page.inputValue('select[data-role="code"]'),'');
+  assert.deepEqual(calls,['probe',...roles]);
+  phase='start isolated event feed';
+  page.on('dialog',d=>d.type()==='beforeunload'||d.message().startsWith('Poll '+mock+'/rig/v1/events ')?d.accept():d.dismiss());
+  await page.fill('#intake-form [name=url]',mock+'/rig/v1/events');
+  await page.click('#intake-form button');await page.waitForSelector('#intake-stop');
+  for(let i=0;i<40;i++){
+    if((await api('intake',{action:'status'})).feed.processed===2)break;
+    await new Promise(r=>setTimeout(r,100));
+  }
+  await page.click('#intake-refresh');
+  await page.waitForFunction(()=>document.querySelector('#intake-status').textContent.includes('2 new events'));
+  await page.click('#intake-stop');await page.waitForSelector('#intake-form');
+  phase='cancel a reviewed subscription and refuse replay';
+  const intake=name=>'#intake-form [name='+name+']';
+  await page.check(intake('enrolled'));
+  await page.fill(intake('source'),'urn:quartz:ops');
+  await page.fill(intake('type'),'quartz.service.anomaly');
+  await page.selectOption(intake('purpose'),'incident');
+  await page.fill(intake('token'),'fixture-only-77');
+  const preview=page.waitForResponse(origin+'/api/intake');
+  await page.click('#intake-form button');
+  await page.waitForSelector('#intake-review[open]');
+  const subscription=await (await preview).json();
+  assert.ok(subscription.reviewId&&!JSON.stringify(subscription).includes('fixture-only-77'));
+  const review=await page.innerText('#intake-review');
+  assert.ok(review.includes('urn:quartz:ops')&&review.includes('quartz.service.anomaly')&&!review.includes('fixture-only-77'));
+  assert.equal(await page.inputValue(intake('token')),'');
+  const cancelled=page.waitForResponse(origin+'/api/intake');
+  await page.click('#intake-cancel');
+  assert.ok((await cancelled).ok());
+  await assert.rejects(api('intake',{action:'start',reviewId:subscription.reviewId}));
+  assert.equal((await api('intake',{action:'status'})).feed.running,false);
+  phase='start a scoped feed and exclude the unrelated deliveries';
+  await page.click('#intake-form button');
+  await page.click('#intake-confirm');
+  await page.waitForSelector('#intake-stop');
+  let observed;
+  for(let i=0;i<40;i++){
+    observed=(await api('intake',{action:'status'})).feed;
+    if(observed.enrollment?.filtered===2)break;
+    await new Promise(r=>setTimeout(r,75));
+  }
+  assert.equal(observed.enrollment?.filtered,2);
+  assert.equal(observed.processed,0);
+  await page.click('#intake-stop');await page.waitForSelector('#intake-form');
+  const {items}=await rpc('inbox.list',{contextId},projectId);
+  assert.equal(items.length,2);
+  for(const {taskId,workItemId} of items){
+    const {incoming}=await rpc('work.get',{taskId,workItemId,contextId},projectId);
+    const record=await rpc('journey.get',{contextId,taskId,workItemId,sessionId:incoming.sessionId},projectId);
+    assert.equal(record.currentStage,'ticket');assert.ok(record.stages.some(s=>s.analysis));
+  }
+  phase='open an incoming page from Assistant';
+  await page.goto(origin+'/');
+  phase='review a private command without inference';
+  await page.click('[data-act=settings]');
+  await page.click('[data-act=private-command]');
+  const submit=async text=>{
+    await page.fill('#private-command',text);
+    await page.click('[data-act=private-run]');
+  };
+  await submit('list projects');
+  await page.locator('#sheet [role=status]').filter({hasText:'Receipt practice'}).waitFor();
+  await submit('create project named Obsidian');
+  const words=await page.locator('#sheet strong').first().innerText();
+  assert.match(words,/^Confirm [a-z]+ [a-z]+/);
+  await submit('dismiss review');
+  await page.locator('#sheet [role=status]').filter({hasText:'Nothing was approved'}).waitFor();
+  assert.equal((await rpc('project.list',{})).projects.length,1);
+  await page.click('[data-act=private-end]');
+  await page.waitForFunction(()=>document.querySelector('#alert')?.textContent==='Private command session ended.');
+  phase='ask for page by reference';
+  await page.fill('#query','open PAGE-217');
+  await page.press('#query','Enter');
+  phase='choose page by name';
+  const choice=page.locator('[data-act=choose]').filter({hasText:'Receipt upload latency increased'}).first();
+  try{await choice.click()}catch(e){
+    console.error('Rendered choices',await page.locator('[data-act=choose]').count(),'query retained',!!(await page.inputValue('#query')),
+      'error visible',await page.locator('#alert').isVisible(),'script errors',errors);
+    throw e;
+  }
+  phase='open prepared evidence';
+  await page.click('[data-act=inbound-review]');
+  phase='review incoming requirements';
+  await page.click('#rig-journey [data-action=accept]');
+  await page.waitForSelector('#rig-journey [data-stage=diagnosis][aria-current=step]');
+  phase='return the diagnosis for changes';
+  await page.fill('#rig-journey [data-input=reviewNote]','Compare east with west before choosing a cause.');
+  await page.click('#rig-journey [data-action=revise]');
+  await page.waitForSelector('#rig-journey [data-status=changes_requested]');
+  phase='resume the incident and review a real private draft';
+  await page.goto(origin+'/');
+  await page.click('[data-act=settings]');
+  await page.click('[data-act=private-command]');
+  await submit('resume PAGE 217');
+  await page.waitForSelector('[data-act=inbound-review]');
+  await page.click('[data-act=settings]');
+  await page.click('[data-act=private-command]');
+  await submit('set the next step to compare the regions');
+  const challenge=(await page.locator('#sheet strong').first().innerText()).split(' · ')[0];
+  assert.match(challenge,/^Confirm [a-z]+ [a-z]+$/);
+  await submit(challenge);
+  await page.locator('#sheet [role=status]').filter({hasText:'Saved the next step draft locally'}).waitFor();
+  const incident=items.find(x=>x.reference==='PAGE-217');
+  const local=await rpc('work.get',{workItemId:incident.workItemId,taskId:incident.taskId,contextId},projectId);
+  assert.equal(local.drafts[0].body.nextStep,'compare the regions');
+  await page.click('[data-act=private-end]');
+  await page.waitForFunction(()=>document.querySelector('#alert')?.textContent==='Private command session ended.');
+  phase='read a file selection and its actual unified diff';
+  const bound={workItemId:incident.workItemId,taskId:incident.taskId,sessionId:local.incoming.sessionId,contextId};
+  const {fileId}=await rpc('file.import',{...bound,kind:'source',name:'limits.ts',text:'old limit'},projectId);
+  const selected=await rpc('file.open',{...bound,fileId},projectId);
+  await rpc('file.saveDraft',{...bound,fileId,baseDigest:selected.baseDigest,expectedRevision:'0',
+    expectedTaskRevision:local.taskRevision,text:'new limit'},projectId);
+  const doCommand=async words=>{
+    await page.click('[data-act=settings]');
+    await page.click('[data-act=private-command]');
+    await submit(words);
+  };
+  await doCommand('open file limits.ts');
+  const editor=page.locator('[data-file-editor]');
+  await editor.waitFor();
+  assert.equal(await editor.inputValue(),'new limit');
+  await editor.evaluate(el=>{el.focus();el.setSelectionRange(4,9)});
+  await doCommand('read selection');
+  await page.locator('#sheet [role=status]').filter({hasText:'limit'}).waitFor();
+  await submit('show diff');
+  const patch=await page.locator('.filePatch').innerText();
+  assert.ok(patch.includes('-old limit')&&patch.includes('+new limit'));
+  phase='navigate real incident tabs and toggle Focus using the command shortcut';
+  const shortcut=async text=>{
+    await page.keyboard.press('Control+Shift+L');
+    await page.locator('#private-command').waitFor();
+    await submit(text);
+  };
+  await shortcut('go to signals');
+  await page.locator('[data-act=metrics]').waitFor();
+  await shortcut('next tab');
+  await page.getByText('Record findings',{exact:true}).waitFor();
+  await shortcut('next tab');
+  await page.locator('#update').waitFor();
+  await shortcut('enter focus mode');
+  await page.locator('#studio.ufocus').waitFor();
+  await shortcut('exit focus mode');
+  await page.locator('#studio:not(.ufocus)').waitFor();
+  await shortcut('previous tab');
+  await page.locator('#update').waitFor({state:'detached'});
+  assert.equal(calls.length,8);
+  assert.equal(errors,0);
+  console.log('Verified no-local-model Settings, fixture MCP, seven gateway routes, draft-only Assistant controls and two automatic reviews, scoped enrollment, cancellation, replay denial and filtering, plus typed navigation, cancelled project creation and a reviewed private draft, exact selection and unified diff without model egress.');
+}catch(error){
+  console.error('Engineering UI check failed during '+phase+'.',error?.name);process.exitCode=1;
+}finally{
+  await browser?.close();
+  if(child&&child.exitCode===null)child.kill('SIGTERM');
+  if(closed)await closed;
+  doubles.close();
+  rmSync(home,{recursive:true,force:true});
+}
+}
+await check();

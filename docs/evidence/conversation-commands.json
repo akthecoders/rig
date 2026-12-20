@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "browser": "159.0.8154.108",
+  "observedAt": "2026-12-20T10:37:42.966Z",
+  "input": "Three generated commands through browser fake microphone",
+  "spokenStop": true,
+  "typedWorkReference": true,
+  "companionShortcut": true,
+  "confirmedTab": "Documents",
+  "confirmedProject": "Waymark voice practice",
+  "chatCalls": 0,
+  "allTracksStopped": true,
+  "physicalObservation": false
+}

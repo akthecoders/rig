@@ -1,0 +1,866 @@
+[
+  {
+    "id": "fcfa689ac5ce",
+    "team": "Reed Pier",
+    "at": 1,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The label spooler held 80 slips per tray throughout the Ash trial. Counts on the dashboard are trays, including those held for inspection."
+  },
+  {
+    "id": "04ab60755fcc",
+    "team": "Reed Pier",
+    "at": 2,
+    "allowed": true,
+    "tool": "shift",
+    "text": "Ash closed with five trays on the dashboard. The red cord marked one full tray as quarantined. All other trays went to dispatch."
+  },
+  {
+    "id": "a1c817cc56a5",
+    "team": "Reed Pier",
+    "at": 3,
+    "allowed": true,
+    "tool": "design",
+    "text": "An Ash slip's violet margin is printed by the alignment pass. It certifies registration only."
+  },
+  {
+    "id": "cadddc7de7b2",
+    "team": "Reed Pier",
+    "at": 4,
+    "allowed": true,
+    "tool": "shift",
+    "text": "The return chute in Bay Lime accumulated paper dust at the elbow. Cleaning the elbow cleared the Friday stoppage."
+  },
+  {
+    "id": "595557fd4e01",
+    "team": "Reed Pier",
+    "at": 5,
+    "allowed": true,
+    "tool": "design",
+    "text": "On release 3 the empty-tray contact is normally open. Release 4 inverts only that contact. The jam contact stays normally closed."
+  },
+  {
+    "id": "144b3309af9a",
+    "team": "Reed Pier",
+    "at": 6,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "Bay Lime's Friday build was spooler 3. Release 4 first entered service the following Monday."
+  },
+  {
+    "id": "7f9b65197c6c",
+    "team": "Reed Pier",
+    "at": 7,
+    "allowed": true,
+    "tool": "shift",
+    "text": "The Monday soak ended after 48 minutes. Its stop condition was a depleted roll, and the incident field was left blank."
+  },
+  {
+    "id": "feeaf57a8842",
+    "team": "Reed Pier",
+    "at": 8,
+    "allowed": true,
+    "tool": "catalog",
+    "text": "A roll-change sample measures time between the last good slip on one roll and the first good slip on its successor."
+  },
+  {
+    "id": "4d2fa49d6dc3",
+    "team": "Reed Pier",
+    "at": 9,
+    "allowed": true,
+    "tool": "shift",
+    "text": "Monday changeover sample: last accepted slip at 11:03:40, spindle latched at 11:04:05, next accepted slip at 11:04:18."
+  },
+  {
+    "id": "ba2eb518d355",
+    "team": "Reed Pier",
+    "at": 10,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The Alder charter excludes stock counts from the quality ledger. Only rejected slips enter that ledger."
+  },
+  {
+    "id": "32f44a081651",
+    "team": "Reed Pier",
+    "at": 11,
+    "allowed": true,
+    "tool": "shift",
+    "text": "Ash dispatch logged two bent slips at the loading door. They were replaced after dispatch had already signed for the trays."
+  },
+  {
+    "id": "aaa1620ecbc5",
+    "team": "Reed Pier",
+    "at": 12,
+    "allowed": true,
+    "tool": "design",
+    "text": "The spiral icon signals platen cooling. A blinking spiral instead means the platen thermometer is unavailable."
+  },
+  {
+    "id": "5d3350a8d316",
+    "team": "Reed Pier",
+    "at": 13,
+    "allowed": true,
+    "tool": "shift",
+    "text": "At Monday start the console showed a blinking spiral for 12 seconds, then the icon vanished."
+  },
+  {
+    "id": "4b3fa7a581cd",
+    "team": "Reed Pier",
+    "at": 14,
+    "allowed": false,
+    "tool": "ledger",
+    "text": "The signed trip sheet gives Bay Lime's Monday power draw as 420 watts."
+  },
+  {
+    "id": "64d25b7bc3fa",
+    "team": "Reed Pier",
+    "at": 15,
+    "allowed": true,
+    "tool": "design",
+    "text": "The meter proposal lists watts and amperes as potential display units. The proposal includes no readings."
+  },
+  {
+    "id": "cd4112c8378d",
+    "team": "Reed Pier",
+    "at": 8,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "Correction on day 8: the Ash dispatch discrepancy was two bent slips, not three as in the unsigned worksheet."
+  },
+  {
+    "id": "0b54580f4f38",
+    "team": "Reed Pier",
+    "at": 17,
+    "allowed": true,
+    "tool": "shift",
+    "text": "An unsigned Ash worksheet lists three bent slips seen at dispatch."
+  },
+  {
+    "id": "42596f2c9475",
+    "team": "Reed Pier",
+    "at": 30,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "Day 30 laboratory weighing put one empty Ash tray at 960 grams."
+  },
+  {
+    "id": "9602405db7b7",
+    "team": "Amber Hoist",
+    "at": 1,
+    "allowed": true,
+    "tool": "guide",
+    "text": "The gallery lift counts laden ascents only in its service budget. Empty repositioning and descents do not spend an ascent."
+  },
+  {
+    "id": "9b15ba757b32",
+    "team": "Amber Hoist",
+    "at": 2,
+    "allowed": true,
+    "tool": "log",
+    "text": "During the chalk exhibit, trolley C made nine upward trips, two with an empty cage. There were also six descents."
+  },
+  {
+    "id": "e936fa51e7ba",
+    "team": "Amber Hoist",
+    "at": 3,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "A fresh rack insert is due after 25 counted ascents. The tally just before the chalk exhibit stood at sixteen."
+  },
+  {
+    "id": "329ca41dbe33",
+    "team": "Amber Hoist",
+    "at": 4,
+    "allowed": true,
+    "tool": "survey",
+    "text": "The south gallery lintel offers 218 cm of clear height at its lowest point, measured with the floor mat installed."
+  },
+  {
+    "id": "050590d84cb4",
+    "team": "Amber Hoist",
+    "at": 5,
+    "allowed": true,
+    "tool": "guide",
+    "text": "For a rolled backdrop to travel upright in the cage, allow 14 cm above the roll for the clamp. The wheels are already included in quoted roll heights."
+  },
+  {
+    "id": "26c29e4b0558",
+    "team": "Amber Hoist",
+    "at": 6,
+    "allowed": true,
+    "tool": "log",
+    "text": "The Copper roll was catalogued as 207 cm including wheels. Its cloth weight was never measured during intake."
+  },
+  {
+    "id": "5fe8efc5d962",
+    "team": "Amber Hoist",
+    "at": 7,
+    "allowed": true,
+    "tool": "guide",
+    "text": "The dimple near the gate latch is a factory witness mark. Fresh shiny edges elsewhere on the latch count as wear."
+  },
+  {
+    "id": "23ffeed986a8",
+    "team": "Amber Hoist",
+    "at": 8,
+    "allowed": true,
+    "tool": "log",
+    "text": "The chalk exhibit ended with an intact witness mark and a bright new edge on the latch tongue."
+  },
+  {
+    "id": "c96a888c8ba4",
+    "team": "Amber Hoist",
+    "at": 12,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "Bulletin H retired the green tag on day 12. From then on only a punched white disc records a completed load check."
+  },
+  {
+    "id": "7ba93ba466a8",
+    "team": "Amber Hoist",
+    "at": 10,
+    "allowed": true,
+    "tool": "guide",
+    "text": "Before day 12 inspectors tied a green tag to record a completed load check. Blue tags identified cleaning visits."
+  },
+  {
+    "id": "c5d6eacd2eaa",
+    "team": "Amber Hoist",
+    "at": 11,
+    "allowed": true,
+    "tool": "survey",
+    "text": "A west gallery survey records ambient noise at 54 dB with doors shut and the cage idle. It did not measure moving noise."
+  },
+  {
+    "id": "098f4095a19a",
+    "team": "Amber Hoist",
+    "at": 12,
+    "allowed": true,
+    "tool": "log",
+    "text": "West gallery staff heard a rattle only on descent. The source was not isolated."
+  },
+  {
+    "id": "f8dba5cd0ec4",
+    "team": "Amber Hoist",
+    "at": 13,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The rehearsal reservation covers the north stage from noon to 14:30. The return slot belongs to scenery and starts at 15:00."
+  },
+  {
+    "id": "d4c2f9e1b9d9",
+    "team": "Amber Hoist",
+    "at": 14,
+    "allowed": true,
+    "tool": "guide",
+    "text": "A booking's return slot is distinct from its rehearsal window. Only rehearsal time appears in the cast report."
+  },
+  {
+    "id": "0f6d71b8b33d",
+    "team": "Amber Hoist",
+    "at": 15,
+    "allowed": false,
+    "tool": "survey",
+    "text": "A restricted balance sheet measured Copper cloth alone at 31 kg."
+  },
+  {
+    "id": "1728430627fa",
+    "team": "Amber Hoist",
+    "at": 16,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The enamel mock-up used a foam core. The delivered Copper roll used a wooden core."
+  },
+  {
+    "id": "50f22c2f44b2",
+    "team": "Amber Hoist",
+    "at": 17,
+    "allowed": true,
+    "tool": "log",
+    "text": "Stagehands chalked a cross at the landing to show the cage's parking position. It has no inspection meaning."
+  },
+  {
+    "id": "615002aa560f",
+    "team": "Amber Hoist",
+    "at": 32,
+    "allowed": true,
+    "tool": "survey",
+    "text": "The day 32 acoustic survey measured the moving west cage at 62 dB on descent."
+  },
+  {
+    "id": "b2831ffe9b2d",
+    "team": "Moss Dial",
+    "at": 1,
+    "allowed": true,
+    "tool": "spec",
+    "text": "Rain-index rows store tenths of a millimetre per bucket tip. Each completed tip on head R contributes two tenths."
+  },
+  {
+    "id": "8c435972f49a",
+    "team": "Moss Dial",
+    "at": 2,
+    "allowed": true,
+    "tool": "log",
+    "text": "Head R reported 31 completed tips in window K, including three injected by the maintenance paddle."
+  },
+  {
+    "id": "0172de638600",
+    "team": "Moss Dial",
+    "at": 3,
+    "allowed": true,
+    "tool": "spec",
+    "text": "Weather totals exclude paddle injections. Mechanical cycle counts include them."
+  },
+  {
+    "id": "dec685148bf3",
+    "team": "Moss Dial",
+    "at": 4,
+    "allowed": true,
+    "tool": "log",
+    "text": "Window K's first six minutes were blank because the field logger was being carried between posts."
+  },
+  {
+    "id": "0815c8de8d2f",
+    "team": "Moss Dial",
+    "at": 5,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The daily completeness figure divides populated one-minute cells by scheduled cells. A blank remains in the denominator."
+  },
+  {
+    "id": "9b26de26751a",
+    "team": "Moss Dial",
+    "at": 6,
+    "allowed": true,
+    "tool": "log",
+    "text": "Window K had 60 scheduled cells and all cells after minute six were populated."
+  },
+  {
+    "id": "ccc186fd4bc2",
+    "team": "Moss Dial",
+    "at": 7,
+    "allowed": true,
+    "tool": "spec",
+    "text": "The flag named reed means the magnet lingered beside the contact. Wind direction is recorded on a separate channel."
+  },
+  {
+    "id": "77026a802a71",
+    "team": "Moss Dial",
+    "at": 8,
+    "allowed": true,
+    "tool": "log",
+    "text": "During window J the reed flag repeated on head S. No vane samples survived the card change."
+  },
+  {
+    "id": "f468c02f3955",
+    "team": "Moss Dial",
+    "at": 9,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "Head S's bench calibration B superseded A on day 14. B assigns 0.25 mm to a tip; A assigned 0.20 mm."
+  },
+  {
+    "id": "70591eb5f6f2",
+    "team": "Moss Dial",
+    "at": 10,
+    "allowed": true,
+    "tool": "log",
+    "text": "Head S was swapped into post Fern on day 10 and removed on day 19. At other times Fern hosted head R."
+  },
+  {
+    "id": "83d5c7cbf6b9",
+    "team": "Moss Dial",
+    "at": 11,
+    "allowed": true,
+    "tool": "survey",
+    "text": "Only the east fence reference rod is surveyed to the post datum. Paint stripes on the shed are approximate."
+  },
+  {
+    "id": "d65df4a93506",
+    "team": "Moss Dial",
+    "at": 12,
+    "allowed": true,
+    "tool": "log",
+    "text": "The day 16 east rod reading was 18 cm. A shed photo stamped the same morning shows a stripe marked 22."
+  },
+  {
+    "id": "cf34b5210c7a",
+    "team": "Moss Dial",
+    "at": 13,
+    "allowed": true,
+    "tool": "spec",
+    "text": "The dew sampler's blue ring marks a charged cartridge. Amber means the cartridge was removed before its cycle finished."
+  },
+  {
+    "id": "553799c53644",
+    "team": "Moss Dial",
+    "at": 14,
+    "allowed": true,
+    "tool": "log",
+    "text": "The day 15 dew sampler photo shows an amber ring. The log contains no condensate volume."
+  },
+  {
+    "id": "bc07172e273f",
+    "team": "Moss Dial",
+    "at": 15,
+    "allowed": false,
+    "tool": "survey",
+    "text": "The card recovery found the J-window wind bearing was 076 degrees."
+  },
+  {
+    "id": "94c4b5d2e7c0",
+    "team": "Moss Dial",
+    "at": 16,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "Daily exports round only the final total to one decimal place; the bench series retains each calibrated value."
+  },
+  {
+    "id": "40cbd6b869e4",
+    "team": "Moss Dial",
+    "at": 17,
+    "allowed": true,
+    "tool": "log",
+    "text": "In a bench series with head S on day 16 the counter advanced five times. No paddle was fitted."
+  },
+  {
+    "id": "c85dd7bd9e17",
+    "team": "Moss Dial",
+    "at": 29,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "Day 29 disposal receipt gives the serial of the decommissioned dew sampler as QP28."
+  },
+  {
+    "id": "270ee8b92882",
+    "team": "Cinder Loom",
+    "at": 1,
+    "allowed": true,
+    "tool": "design",
+    "text": "The caption relay holds a cue until it sees two distinct frame numbers carrying the same phrase. Duplicate packets for one frame do not count twice."
+  },
+  {
+    "id": "f6f95ac76eb6",
+    "team": "Cinder Loom",
+    "at": 2,
+    "allowed": true,
+    "tool": "trace",
+    "text": "In reel Kite the phrase 'low cloud' appeared on frames 81, 81 and 84, in that order. Frame 85 carried 'reed bed'."
+  },
+  {
+    "id": "e4c32819903b",
+    "team": "Cinder Loom",
+    "at": 3,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The release clock reads 24 frames per second throughout Kite. Its frame numbers are continuous."
+  },
+  {
+    "id": "b2f7a1872199",
+    "team": "Cinder Loom",
+    "at": 4,
+    "allowed": true,
+    "tool": "guide",
+    "text": "A hollow diamond in the review strip marks a cue that was manually aligned. A filled diamond marks one imported from tape."
+  },
+  {
+    "id": "629d7b7e5605",
+    "team": "Cinder Loom",
+    "at": 5,
+    "allowed": true,
+    "tool": "trace",
+    "text": "Kite's final review strip shows a hollow diamond beside the opening cue and a filled one beside its coda."
+  },
+  {
+    "id": "2c8459461d9c",
+    "team": "Cinder Loom",
+    "at": 6,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The festival deliverable uses profile Hearth, which allows 38 visible glyphs per line. Courtyard's limit is 44."
+  },
+  {
+    "id": "f4a8b44f71f8",
+    "team": "Cinder Loom",
+    "at": 7,
+    "allowed": true,
+    "tool": "trace",
+    "text": "The longest single line in the festival proof measured 41 visible glyphs. The line did not contain a speaker label."
+  },
+  {
+    "id": "259131ff60bd",
+    "team": "Cinder Loom",
+    "at": 8,
+    "allowed": true,
+    "tool": "guide",
+    "text": "Hearth treats a speaker label as part of the visible glyph count. Formatting controls consume no glyph allowance."
+  },
+  {
+    "id": "3bc40e3ef5eb",
+    "team": "Cinder Loom",
+    "at": 13,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "On day 13 the signed mix sheet replaced the scratch sheet for reel Fold. The signed sheet identifies track C as the dialogue reference."
+  },
+  {
+    "id": "ee5c8ae2f1c0",
+    "team": "Cinder Loom",
+    "at": 10,
+    "allowed": true,
+    "tool": "trace",
+    "text": "Fold's scratch sheet assigned dialogue reference to track A, with a pencil note saying the assignment was provisional."
+  },
+  {
+    "id": "830196cbb078",
+    "team": "Cinder Loom",
+    "at": 11,
+    "allowed": true,
+    "tool": "guide",
+    "text": "The gray pad in a reel head is reserved space for a leader and carries no spoken words. It is excluded from speaking duration."
+  },
+  {
+    "id": "27e045733c70",
+    "team": "Cinder Loom",
+    "at": 12,
+    "allowed": true,
+    "tool": "trace",
+    "text": "Fold's readout totals 96 seconds from reel head to tail, including 7 seconds of gray pad. Every other second carries dialogue."
+  },
+  {
+    "id": "59aa58b10028",
+    "team": "Cinder Loom",
+    "at": 13,
+    "allowed": true,
+    "tool": "trace",
+    "text": "The Kite projection rehearsal lost captions after the splitter. A monitor upstream of it still showed cues."
+  },
+  {
+    "id": "e13511d1f958",
+    "team": "Cinder Loom",
+    "at": 14,
+    "allowed": true,
+    "tool": "guide",
+    "text": "Two display branches leave the splitter. The rehearsal log names neither branch as the screen feed."
+  },
+  {
+    "id": "77b56093e197",
+    "team": "Cinder Loom",
+    "at": 15,
+    "allowed": false,
+    "tool": "ledger",
+    "text": "The restricted booth map identifies the south branch as Kite's screen feed."
+  },
+  {
+    "id": "2a98e77b4003",
+    "team": "Cinder Loom",
+    "at": 16,
+    "allowed": true,
+    "tool": "trace",
+    "text": "The operator saw a violet test card on the spare monitor. Its timestamp had been cropped away."
+  },
+  {
+    "id": "ab54a103ca1d",
+    "team": "Cinder Loom",
+    "at": 17,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The archive preserves Fold's scratch and signed sheets as separate records. Neither sheet assigns an effects reference."
+  },
+  {
+    "id": "8b9e19801f27",
+    "team": "Cinder Loom",
+    "at": 31,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The day 31 attendance return records 72 people at the Kite rehearsal."
+  },
+  {
+    "id": "3f8d5ebc0238",
+    "team": "Ochre Finch",
+    "at": 1,
+    "allowed": true,
+    "tool": "spec",
+    "text": "The kiln historian emits one strip for every four minutes that the chamber is soaking. Warm-up strips are labeled separately."
+  },
+  {
+    "id": "e8d3f25c40af",
+    "team": "Ochre Finch",
+    "at": 2,
+    "allowed": true,
+    "tool": "log",
+    "text": "The Umber run saved six soak strips and three warm-up strips. Each strip is complete."
+  },
+  {
+    "id": "217d98829d17",
+    "team": "Ochre Finch",
+    "at": 3,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "Umber's approved soak window was 20 through 26 minutes, inclusive. The target applied to chamber time."
+  },
+  {
+    "id": "6240a94479a9",
+    "team": "Ochre Finch",
+    "at": 4,
+    "allowed": true,
+    "tool": "spec",
+    "text": "An edge coupon stands near the door and a core coupon sits in the middle. Only the core coupon is used to accept a glaze lot."
+  },
+  {
+    "id": "5f1441805e4d",
+    "team": "Ochre Finch",
+    "at": 5,
+    "allowed": true,
+    "tool": "log",
+    "text": "For glaze V the door coupon showed pinholes. The coupon from the middle was smooth and passed every recorded glaze check."
+  },
+  {
+    "id": "408f081e60ed",
+    "team": "Ochre Finch",
+    "at": 6,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The ledger uses suffix P for a proposed schedule and suffix R for a released schedule. A proposal cannot supersede a release."
+  },
+  {
+    "id": "852f0245a7c6",
+    "team": "Ochre Finch",
+    "at": 7,
+    "allowed": true,
+    "tool": "log",
+    "text": "For glaze V, schedule 7R specifies a 14-degree ramp and the later 8P draft specifies 11 degrees. These are the only schedule cards on file."
+  },
+  {
+    "id": "2ad0de84e73f",
+    "team": "Ochre Finch",
+    "at": 8,
+    "allowed": true,
+    "tool": "survey",
+    "text": "The stack probe is above the flue damper. Its measurements describe exhaust rather than chamber air."
+  },
+  {
+    "id": "870cbda58cd4",
+    "team": "Ochre Finch",
+    "at": 9,
+    "allowed": true,
+    "tool": "log",
+    "text": "At Umber shutdown, the stack probe read 130 degrees and the room thermometer read 22. The chamber logger was disconnected."
+  },
+  {
+    "id": "ee2085140fc8",
+    "team": "Ochre Finch",
+    "at": 10,
+    "allowed": true,
+    "tool": "spec",
+    "text": "Mottled black on a witness cone marks contact with the shelf wash. Deflection, measured from vertical, is the heat-work indicator."
+  },
+  {
+    "id": "7a2a9460b372",
+    "team": "Ochre Finch",
+    "at": 11,
+    "allowed": true,
+    "tool": "log",
+    "text": "Umber's witness cone had mottled black flecks. Its deflection could not be read because the tip was missing."
+  },
+  {
+    "id": "abde343dd1b0",
+    "team": "Ochre Finch",
+    "at": 11,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "On day 11 the reuse release for shelf batch C was revoked over surface spalling. Prior approval had applied only to C, never D."
+  },
+  {
+    "id": "06b643bbb954",
+    "team": "Ochre Finch",
+    "at": 13,
+    "allowed": true,
+    "tool": "log",
+    "text": "A day 9 shelf card marked C as reusable. A day 14 staging slip lists C and D side by side without an approval field."
+  },
+  {
+    "id": "77a1cf4f916e",
+    "team": "Ochre Finch",
+    "at": 14,
+    "allowed": false,
+    "tool": "survey",
+    "text": "The private salvage report gives the replacement shelf quote as 84 credits."
+  },
+  {
+    "id": "c2036f634296",
+    "team": "Ochre Finch",
+    "at": 15,
+    "allowed": true,
+    "tool": "spec",
+    "text": "The kiln timer reports whole minutes by discarding partial minutes. The weigh station rounds to the nearest gram."
+  },
+  {
+    "id": "cd3c9580481f",
+    "team": "Ochre Finch",
+    "at": 16,
+    "allowed": true,
+    "tool": "log",
+    "text": "The weigh station displayed 63 g for the dry tile. The tare had already been removed."
+  },
+  {
+    "id": "32887d6c4b4b",
+    "team": "Ochre Finch",
+    "at": 17,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The drying tray identifier is embossed underneath the handle; the painted number on the rim identifies the rack."
+  },
+  {
+    "id": "7c7a0145fc12",
+    "team": "Ochre Finch",
+    "at": 28,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The day 28 repair ticket names a worn sleeve as the source of the door squeal."
+  },
+  {
+    "id": "3bf96ce9aab0",
+    "team": "Lilac Weir",
+    "at": 1,
+    "allowed": true,
+    "tool": "guide",
+    "text": "The listening buoy archives clips in pairs. Each pair contains a 12-second lead and a 28-second tail, even when their contents overlap."
+  },
+  {
+    "id": "4fed34d64df3",
+    "team": "Lilac Weir",
+    "at": 2,
+    "allowed": true,
+    "tool": "log",
+    "text": "Three complete pairs were recovered from float Elm on the east transect. One detached lead was also recovered."
+  },
+  {
+    "id": "6bfa56606585",
+    "team": "Lilac Weir",
+    "at": 3,
+    "allowed": true,
+    "tool": "spec",
+    "text": "Archive occupancy counts every stored second, including detached clips. The pairing score counts only complete pairs."
+  },
+  {
+    "id": "9c7e47f55bb8",
+    "team": "Lilac Weir",
+    "at": 17,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The east transect changed from an eight-minute to a six-minute sampling cadence on day 17. The west transect remained at ten minutes."
+  },
+  {
+    "id": "a4f35bf255f2",
+    "team": "Lilac Weir",
+    "at": 20,
+    "allowed": true,
+    "tool": "log",
+    "text": "Float Lark crossed from the west transect to the east at noon on day 16. It stayed in the east through day 20."
+  },
+  {
+    "id": "b40ee63d4819",
+    "team": "Lilac Weir",
+    "at": 6,
+    "allowed": true,
+    "tool": "guide",
+    "text": "A local tick in the header uses the float oscillator. Only the pier stamp is tied to the shore clock."
+  },
+  {
+    "id": "7bfd9e742727",
+    "team": "Lilac Weir",
+    "at": 7,
+    "allowed": true,
+    "tool": "log",
+    "text": "For the gull-call clip the header tick reads 09:11:10 and the pier stamp reads 09:12:05. Both values refer to the capture start."
+  },
+  {
+    "id": "7ca4b4d8685d",
+    "team": "Lilac Weir",
+    "at": 8,
+    "allowed": true,
+    "tool": "survey",
+    "text": "The hydrophone response chart covers 100 to 900 Hz. The roll-off below 100 Hz was not characterized."
+  },
+  {
+    "id": "8bfe23cf0ea0",
+    "team": "Lilac Weir",
+    "at": 9,
+    "allowed": true,
+    "tool": "log",
+    "text": "The west drum peaked at 85 Hz on the plot. The gull clip peaked at 670 Hz."
+  },
+  {
+    "id": "690d8e13365e",
+    "team": "Lilac Weir",
+    "at": 10,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "Quality protocol: salt on the connector is a visual finding. It may invalidate a clip only when its continuity reading is also outside tolerance."
+  },
+  {
+    "id": "482d055c6488",
+    "team": "Lilac Weir",
+    "at": 11,
+    "allowed": true,
+    "tool": "log",
+    "text": "Elm's connector showed salt after retrieval. Its paired continuity check passed."
+  },
+  {
+    "id": "2fc48059816e",
+    "team": "Lilac Weir",
+    "at": 12,
+    "allowed": true,
+    "tool": "guide",
+    "text": "The pale triangle is the synchronizer waiting for a pier stamp. The dark triangle is its acknowledgement."
+  },
+  {
+    "id": "b5e5e331c822",
+    "team": "Lilac Weir",
+    "at": 13,
+    "allowed": true,
+    "tool": "log",
+    "text": "Lark showed a pale triangle on return. Its card was removed before another display observation."
+  },
+  {
+    "id": "271ed23d6b02",
+    "team": "Lilac Weir",
+    "at": 14,
+    "allowed": false,
+    "tool": "ledger",
+    "text": "The closed survey ledger gives the seabed depth under the drum recording as 19 metres."
+  },
+  {
+    "id": "36e558e87be7",
+    "team": "Lilac Weir",
+    "at": 15,
+    "allowed": true,
+    "tool": "survey",
+    "text": "A chart for low tide gives 14 metres at the west slip. The drum recording was offshore from that slip."
+  },
+  {
+    "id": "71bc566a3752",
+    "team": "Lilac Weir",
+    "at": 16,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "The day 10 loan inventory lists one spare hydrophone and two spare oscillators. Floats in service are excluded."
+  },
+  {
+    "id": "a8d97bf4afa7",
+    "team": "Lilac Weir",
+    "at": 17,
+    "allowed": true,
+    "tool": "log",
+    "text": "Two spare oscillators were on the bench; one had a torn packing sleeve. Neither was installed during the run."
+  },
+  {
+    "id": "c96839f30730",
+    "team": "Lilac Weir",
+    "at": 33,
+    "allowed": true,
+    "tool": "ledger",
+    "text": "On day 33 the lab recovered the detached Elm lead's partner. Its card address was C18."
+  }
+]

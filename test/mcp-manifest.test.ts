@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict'
+import {test,type TestContext} from 'node:test'
+import {createServer} from 'node:http'
+import {once} from 'node:events'
+import {spawn,spawnSync} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
+import {join} from 'node:path'
+import {mkdtempSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
+import {createDiscovery} from '../src/lab/manifest.ts'
+import {mcpService,readSchema} from '../fixtures/lab/services.ts'
+
+function local(t:TestContext){
+  const dir=mkdtempSync('/tmp/rig-mcp-'),file=join(dir,'authorized.json')
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  return {dir,file,save:(...sources:unknown[])=>writeFileSync(file,JSON.stringify({version:1,sources}))}
+}
+
+test('Explicit MCP manifest rejects executable directives, credentials, ambiguous and non-loopback sources before connection',async t=>{
+  const {save,file}=local(t),discovery=createDiscovery()
+  const source={id:'relay',fixture:'relay',protocol:'current'}
+  for(const url of ['https://example.invalid/mcp','http://localhost:8080/mcp','http://127.0.0.1:80/mcp',
+    'http://name@127.0.0.1:8080/mcp','http://127.0.0.1:8080/mcp?token=redact','http://127.0.0.1:8080/other']){
+    save({id:'local',protocol:'current',url})
+    await assert.rejects(discovery.discover(file),/manifest/)
+  }
+  for(const item of [{...source,command:'print'},{...source,headers:{}},{...source,fixture:'unknown'}]){
+    save(item)
+    await assert.rejects(discovery.discover(file),/manifest/)
+  }
+  save(source,source)
+  await assert.rejects(discovery.discover(file),/manifest/)
+  save(source)
+  symlinkSync(file,file+'.json')
+  await assert.rejects(discovery.discover(file+'.json'),/manifest/)
+  await assert.rejects(discovery.discover('authorized.json'),/manifest/)
+  writeFileSync(file,'{"version":1,"version":1,"sources":[]}')
+  await assert.rejects(discovery.discover(file),/manifest/)
+})
+
+test('Explicit loopback MCP endpoint paginates live names, scopes feedback and withholds incomplete results',async t=>{
+  const {save,file}=local(t)
+  const methods:string[]=[]
+  let names=['find_pr','get_build'],fault=false,calls=0,allowed=true,withdraw=false
+  const service={names:()=>names,schema:readSchema,read:()=>{calls++;throw Error()}}
+  const normal=mcpService(service),broken=mcpService(service,'cursorLoop')
+  const server=createServer(async(req,res)=>{
+    const chunks:Buffer[]=[]
+    for await(const chunk of req)chunks.push(chunk)
+    const body=Buffer.concat(chunks)
+    methods.push(JSON.parse(body.toString()).method)
+    if(withdraw&&methods.at(-1)==='tools/list')allowed=false
+    assert.equal(req.url,'/mcp');assert.equal(req.method,'POST')
+    assert.equal(req.headers.authorization,undefined);assert.equal(req.headers.cookie,undefined)
+    assert.ok(!body.includes('never send this search'))
+    const response=await (fault?broken:normal)(new Request(url,{method:'POST',headers:req.headers as Record<string,string>,body}))
+    res.writeHead(response.status,Object.fromEntries(response.headers))
+    res.end(Buffer.from(await response.arrayBuffer()))
+  })
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const address=server.address()
+  assert.ok(address&&typeof address==='object')
+  const url='http://127.0.0.1:'+address.port+'/mcp'
+  save({id:'local',url,protocol:'current'})
+  const discovery=createDiscovery(async()=>{if(!allowed)throw Error()})
+  const first=await discovery.discover(file)
+  assert.deepEqual(first.entries.map(x=>x.name),names)
+  assert.equal(methods.filter(x=>x==='tools/list').length,2)
+  assert.ok(['server/discover','resources/list','resources/templates/list','prompts/list'].every(m=>methods.includes(m)))
+  const voted=await discovery.rate(first.version,2,true)
+  assert.equal(voted.entries[0].name,'get_build')
+  assert.equal(voted.entries[0].helpful,true)
+  await assert.rejects(discovery.rate(first.version,1,false),/latest/)
+  const ranked=await discovery.rank('never send this search find_pr')
+  assert.equal(ranked.entries[0].name,'find_pr')
+  names=['find_pr','new_tool']
+  const fresh=await discovery.refresh()
+  assert.ok(fresh.entries.some(x=>x.name==='new_tool'))
+  assert.ok(!fresh.entries.some(x=>x.name==='get_build'))
+  names.push('get_build')
+  assert.equal((await discovery.refresh()).entries.find(x=>x.name==='get_build')?.helpful,null)
+  fault=true
+  await assert.rejects(discovery.refresh(),/incomplete/)
+  await assert.rejects(discovery.rank('build'),/manifest/)
+  fault=false
+  await discovery.discover(file)
+  allowed=false
+  const before=methods.length
+  await assert.rejects(discovery.refresh(),/incomplete/)
+  assert.equal(methods.length,before)
+  allowed=true;withdraw=true
+  await assert.rejects(discovery.discover(file),/incomplete/)
+  assert.equal(methods.slice(before).filter(m=>m==='tools/list').length,1)
+  assert.equal(methods.at(-1),'tools/list')
+  await assert.rejects(discovery.rank('build'),/manifest/)
+  assert.equal(calls,0)
+})
+
+test('Studio entry point enumerates current and legacy MCP fixtures, ranks and clears the active session',{timeout:30000},async t=>{
+  const {dir,file,save}=local(t)
+  save({id:'delivery',fixture:'relay',protocol:'current'},{id:'issue',fixture:'work',protocol:'legacy'})
+  const rig=fileURLToPath(new URL('../rig',import.meta.url))
+  const env={PATH:process.env.PATH,HOME:dir,HARNESS_HOME:join(dir,'profile'),NO_COLOR:'1'}
+  const daemon=spawn(rig,['daemon'],{cwd:dir,env,stdio:['ignore','pipe','pipe']})
+  try{
+    await once(daemon.stdout,'data')
+    const input=['/lab','/open 1','/mcp discover '+file,'/mcp rank Argus p95 latency','/mcp rate 1 yes',
+      '/mcp refresh','/mcp clear','/quit',''].join('\n')
+    const reply=spawnSync(rig,['studio'],{cwd:dir,env,input,encoding:'utf8',timeout:20_000})
+    assert.equal(reply.status,0)
+    const out=reply.stdout
+    assert.doesNotMatch(out,/^  !/m)
+    assert.match(out,/delivery current \/ tool read_monitoring/)
+    assert.match(out,/issue legacy \/ tool read_forge/)
+    assert.doesNotMatch(out,/issue legacy \/ tool read_tracker/)
+    assert.match(out,/1 delivery current \/ tool read_monitoring · related · helpful/)
+    assert.match(out,/Local MCP session cleared/)
+    assert.ok(!out.includes(file))
+  }finally{
+    if(daemon.exitCode===null&&daemon.signalCode===null){
+      const done=once(daemon,'exit');daemon.kill('SIGTERM');await done
+    }
+  }
+})
+
+test('Legacy MCP metadata only · prompts, resources, templates and skills stay separate from callable operations',async t=>{
+  const {save,file}=local(t)
+  const methods:string[]=[]
+  let redirect=false
+  const server=createServer(async(req,res)=>{
+    const chunks:Buffer[]=[]
+    for await(const chunk of req)chunks.push(chunk)
+    const {id,method}=JSON.parse(Buffer.concat(chunks).toString())
+    methods.push(method)
+    if(redirect){
+      res.writeHead(307,{location:'/other'})
+      res.end();return
+    }
+    if(method==='notifications/initialized'){res.writeHead(202);res.end();return}
+    const result:Record<string,unknown>={
+      initialize:{protocolVersion:'2025-11-25',serverInfo:{name:'local-metadata',version:'1'},
+        capabilities:{tools:{},resources:{},prompts:{},extensions:{'io.modelcontextprotocol/skills':{}}}},
+      'tools/list':{tools:[{name:'get_ticket',inputSchema:{type:'object'}}]},
+      'resources/list':{resources:[{name:'Runbook',uri:'fixture://private/runbook'}]},
+      'resources/templates/list':{resourceTemplates:[{name:'Ticket',uriTemplate:'fixture://private/issues/{id}'}]},
+      'prompts/list':{prompts:[{name:'inspect_changes',description:'prompt text must stay private'}]},
+      'skills/list':{skills:[{uri:'fixture://private/incident-handover/SKILL.md',frontmatter:{
+        name:'incident-handover',description:'Check current paging rotation'},resources:'dynamic'}],
+        ttlMs:0,cacheScope:'private'}
+    }
+    res.writeHead(200,{'content-type':'application/json'})
+    res.end(JSON.stringify({jsonrpc:'2.0',id,result:result[method]}))
+  })
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const address=server.address()
+  assert.ok(address&&typeof address==='object')
+  const source={id:'ops',url:'http://127.0.0.1:'+address.port+'/mcp',protocol:'legacy'}
+  save(source)
+  const discovery=createDiscovery()
+  const listed=await discovery.discover(file)
+  assert.deepEqual(listed.entries.map(x=>x.kind).sort(),['prompt','resource','skill','template','tool'])
+  assert.doesNotMatch(JSON.stringify(listed),/private|SKILL\.md|fixture:\/\//)
+  assert.deepEqual(methods,['initialize','notifications/initialized','tools/list','resources/list',
+    'resources/templates/list','prompts/list','skills/list'])
+  save({...source,id:'changed'})
+  await assert.rejects(discovery.refresh(),/incomplete/)
+  assert.equal(methods.length,7)
+  redirect=true
+  await assert.rejects(discovery.discover(file),/incomplete/)
+  assert.equal(methods.length,8)
+})
+
+test('Browser MCP and Studio refuse disabled Relay even while work.get succeeds, and regrant cannot revive old votes',{timeout:20000},async t=>{
+  const {dir,file,save}=local(t)
+  save({id:'demo',fixture:'relay',protocol:'current'})
+  const root=fileURLToPath(new URL('../',import.meta.url)),rig=join(root,'rig')
+  const env={PATH:process.env.PATH,HOME:dir,HARNESS_HOME:join(dir,'profile'),NO_COLOR:'1'}
+  const app=spawn(process.execPath,['scripts/setup.ts','--local','--no-open','--no-voice','--mcp-manifest',file],
+    {cwd:root,env,stdio:['ignore','pipe','ignore']})
+  const done=once(app,'close')
+  const rpc=(operation:string,input:object={},projectId?:string)=>{
+    const r=spawnSync(rig,['rpc'],{cwd:dir,env,input:JSON.stringify({operation,projectId,input}),encoding:'utf8',timeout:5000})
+    const reply=JSON.parse(r.stdout)
+    assert.equal(reply.ok,true,operation)
+    return reply.result
+  }
+  try{
+    let text='',link:RegExpExecArray|null=null
+    for await(const chunk of app.stdout.iterator({destroyOnReturn:false})){
+      text+=chunk
+      link=/(http:\/\/127\.0\.0\.1:\d+)\/#key=([0-9a-f]{64})/.exec(text)
+      if(link)break
+    }
+    assert.ok(link)
+    const [,origin,key]=link
+    const {contextId}=rpc('project.list')
+    const {projectId,items}=rpc('lab.seed',{contextId,route:'mixed'})
+    const {workItemId,taskId}=items[0]
+    const {sessionId}=rpc('session.open',{contextId,workItemId,taskId},projectId)
+    const binding={contextId,workItemId,taskId,sessionId}
+    const request=async(operation:string,extra:object={},expected=200)=>{
+      const r=await fetch(origin+'/api/mcp',{method:'POST',signal:AbortSignal.timeout(4000),
+        headers:{origin,'content-type':'application/json','x-rig-session':key},
+        body:JSON.stringify({projectId,...binding,operation,...extra})})
+      assert.equal(r.status,expected)
+      const value=await r.json() as {code?:string,version:string,entries:{helpful:boolean|null}[]}
+      if(expected===403){assert.equal(value.code,'ACCESS_LOST');assert.ok(!value.entries)}
+      return value
+    }
+    const access=(enabled:boolean,expectedRevision:string)=>rpc('lab.access',{contextId,enabled,expectedRevision},projectId)
+    const list=await request('discover')
+    await request('rate',{version:list.version,index:1,helpful:true})
+    access(false,'1')
+    assert.equal(rpc('work.get',binding,projectId).taskId,taskId)
+    await request('refresh',{},403)
+    await request('discover',{},403)
+    const studio=spawnSync(rig,['studio'],{cwd:dir,env,encoding:'utf8',timeout:5000,
+      input:'/open 1\n/mcp discover '+file+'\n/quit\n'})
+    assert.match(studio.stdout,/Workspace access changed/)
+    assert.doesNotMatch(studio.stdout,/read_monitoring/)
+    access(true,'2')
+    const fresh=await request('discover')
+    assert.ok(fresh.entries.length>0&&fresh.entries.every(x=>x.helpful===null))
+    access(false,'3');access(true,'4')
+    await request('rate',{version:fresh.version,index:1,helpful:true},403)
+    assert.ok((await request('discover')).entries.every(x=>x.helpful===null))
+  }finally{
+    if(app.exitCode===null&&app.signalCode===null)app.kill('SIGTERM')
+    await done
+  }
+})

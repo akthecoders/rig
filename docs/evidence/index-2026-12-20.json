@@ -1,0 +1,380 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "scope": "In-memory KnowledgeIndex only, logical client bursts on one event loop",
+  "revision": "76a7fa367a41b9422b371dfc69123368bba8c05c",
+  "sha256": {
+    "script": "b7343fdee8f54f5eef1a672e140d9e03371f25327c32fef058dce4bad7f02e54",
+    "index": "ee64c524713bdc180e4131e33a3ebfb1ec557e42fc16a35680c9c26ba4b37d1f",
+    "seeds": "3b88bbe0a5680a70c7fe9e1d33c8bbb403931bac1133ce8def2f0f9c7218560a"
+  },
+  "os": "darwin",
+  "release": "27.2.0",
+  "arch": "arm64",
+  "node": "v26.5.0",
+  "sqlite": "3.53.3",
+  "observedAt": "2026-12-20T10:42:00Z",
+  "sources": [
+    "directory",
+    "tracker",
+    "forge",
+    "ci",
+    "catalog",
+    "pager",
+    "release",
+    "monitoring",
+    "rotation"
+  ],
+  "descriptorsPerSourcePerTeam": 100,
+  "rounds": 8,
+  "streamsPerClient": 2,
+  "measurements": [
+    {
+      "name": "single-engineer",
+      "teamSizes": [
+        10000
+      ],
+      "clientsPerTeam": 2,
+      "runs": [
+        {
+          "seed": 1741,
+          "corpusSha256": "d932eade258f6f36920ff38ce2cfed42be009d4a39831d52d2d45f48a31cad92",
+          "loadMs": 744.347,
+          "firstSearchMs": {
+            "n": 1,
+            "p50": 4.926,
+            "p95": 4.926,
+            "p99": 4.926,
+            "max": 4.926
+          },
+          "burstDepth": 4,
+          "steadySearchMs": {
+            "n": 32,
+            "p50": 0.129,
+            "p95": 20.678,
+            "p99": 21.385,
+            "max": 21.385
+          },
+          "queuedCompletionMs": {
+            "n": 32,
+            "p50": 0.507,
+            "p95": 40.793,
+            "p99": 42.549,
+            "max": 42.549
+          },
+          "steadyQueriesPerSecond": 348.918,
+          "denyAndClearMs": {
+            "n": 1,
+            "p50": 90.726,
+            "p95": 90.726,
+            "p99": 90.726,
+            "max": 90.726
+          },
+          "negativeChecks": 2,
+          "lookups": 35,
+          "failedLookups": 0,
+          "missing": 0,
+          "foreignHits": 0,
+          "unexpectedMatches": 0,
+          "denials": 1,
+          "unexpectedGrant": 0,
+          "retainedAfterRegrant": 0,
+          "lookupErrorRate": 0,
+          "failures": 0
+        },
+        {
+          "seed": 2741,
+          "corpusSha256": "bfa36b6b7c7aec74a92a9fa698951f85feb38afc998905377042096f088a3c77",
+          "loadMs": 831.701,
+          "firstSearchMs": {
+            "n": 1,
+            "p50": 0.273,
+            "p95": 0.273,
+            "p99": 0.273,
+            "max": 0.273
+          },
+          "burstDepth": 4,
+          "steadySearchMs": {
+            "n": 32,
+            "p50": 0.115,
+            "p95": 19.849,
+            "p99": 19.995,
+            "max": 19.995
+          },
+          "queuedCompletionMs": {
+            "n": 32,
+            "p50": 0.394,
+            "p95": 38.436,
+            "p99": 40.426,
+            "max": 40.426
+          },
+          "steadyQueriesPerSecond": 360.106,
+          "denyAndClearMs": {
+            "n": 1,
+            "p50": 86.913,
+            "p95": 86.913,
+            "p99": 86.913,
+            "max": 86.913
+          },
+          "negativeChecks": 2,
+          "lookups": 35,
+          "failedLookups": 0,
+          "missing": 0,
+          "foreignHits": 0,
+          "unexpectedMatches": 0,
+          "denials": 1,
+          "unexpectedGrant": 0,
+          "retainedAfterRegrant": 0,
+          "lookupErrorRate": 0,
+          "failures": 0
+        },
+        {
+          "seed": 3741,
+          "corpusSha256": "59c4ee9a62ba0780a3d468ebb35ebe652650bfa28094ca2ed72a7308393ee751",
+          "loadMs": 863.431,
+          "firstSearchMs": {
+            "n": 1,
+            "p50": 0.303,
+            "p95": 0.303,
+            "p99": 0.303,
+            "max": 0.303
+          },
+          "burstDepth": 4,
+          "steadySearchMs": {
+            "n": 32,
+            "p50": 0.126,
+            "p95": 21.02,
+            "p99": 21.794,
+            "max": 21.794
+          },
+          "queuedCompletionMs": {
+            "n": 32,
+            "p50": 0.462,
+            "p95": 40.972,
+            "p99": 43.213,
+            "max": 43.213
+          },
+          "steadyQueriesPerSecond": 363.376,
+          "denyAndClearMs": {
+            "n": 1,
+            "p50": 89.688,
+            "p95": 89.688,
+            "p99": 89.688,
+            "max": 89.688
+          },
+          "negativeChecks": 2,
+          "lookups": 35,
+          "failedLookups": 0,
+          "missing": 0,
+          "foreignHits": 0,
+          "unexpectedMatches": 0,
+          "denials": 1,
+          "unexpectedGrant": 0,
+          "retainedAfterRegrant": 0,
+          "lookupErrorRate": 0,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "name": "two-organizations",
+      "teamSizes": [
+        7000,
+        1000,
+        1000,
+        1000
+      ],
+      "clientsPerTeam": 5,
+      "runs": [
+        {
+          "seed": 1741,
+          "corpusSha256": "3a1a3334dda19000e752829f00ed2f0cc611fa9714bfd1bd2091c089bdbeed9f",
+          "loadMs": 890.557,
+          "firstSearchMs": {
+            "n": 4,
+            "p50": 0.141,
+            "p95": 0.313,
+            "p99": 0.313,
+            "max": 0.313
+          },
+          "burstDepth": 40,
+          "steadySearchMs": {
+            "n": 320,
+            "p50": 0.129,
+            "p95": 2.981,
+            "p99": 15.903,
+            "max": 18.063
+          },
+          "queuedCompletionMs": {
+            "n": 320,
+            "p50": 4.048,
+            "p95": 91.254,
+            "p99": 122.618,
+            "max": 133.259
+          },
+          "steadyQueriesPerSecond": 1075.816,
+          "denyAndClearMs": {
+            "n": 4,
+            "p50": 8.238,
+            "p95": 130.345,
+            "p99": 130.345,
+            "max": 130.345
+          },
+          "negativeChecks": 28,
+          "lookups": 352,
+          "failedLookups": 0,
+          "missing": 0,
+          "foreignHits": 0,
+          "unexpectedMatches": 0,
+          "denials": 4,
+          "unexpectedGrant": 0,
+          "retainedAfterRegrant": 0,
+          "lookupErrorRate": 0,
+          "failures": 0
+        },
+        {
+          "seed": 2741,
+          "corpusSha256": "a2a2f11d73d53207949abb50293692e50b55787cb913c5220242233636d6f805",
+          "loadMs": 750.551,
+          "firstSearchMs": {
+            "n": 4,
+            "p50": 0.151,
+            "p95": 0.315,
+            "p99": 0.315,
+            "max": 0.315
+          },
+          "burstDepth": 40,
+          "steadySearchMs": {
+            "n": 320,
+            "p50": 0.126,
+            "p95": 2.3,
+            "p99": 14.286,
+            "max": 17.759
+          },
+          "queuedCompletionMs": {
+            "n": 320,
+            "p50": 4.562,
+            "p95": 83.551,
+            "p99": 115.086,
+            "max": 119.808
+          },
+          "steadyQueriesPerSecond": 1164.621,
+          "denyAndClearMs": {
+            "n": 4,
+            "p50": 6.862,
+            "p95": 62.112,
+            "p99": 62.112,
+            "max": 62.112
+          },
+          "negativeChecks": 28,
+          "lookups": 352,
+          "failedLookups": 0,
+          "missing": 0,
+          "foreignHits": 0,
+          "unexpectedMatches": 0,
+          "denials": 4,
+          "unexpectedGrant": 0,
+          "retainedAfterRegrant": 0,
+          "lookupErrorRate": 0,
+          "failures": 0
+        },
+        {
+          "seed": 3741,
+          "corpusSha256": "d18a223a0d17331473ec22c7057c0967d3fae65d90e8dadce5eefd493bcfe407",
+          "loadMs": 679.726,
+          "firstSearchMs": {
+            "n": 4,
+            "p50": 0.144,
+            "p95": 0.281,
+            "p99": 0.281,
+            "max": 0.281
+          },
+          "burstDepth": 40,
+          "steadySearchMs": {
+            "n": 320,
+            "p50": 0.112,
+            "p95": 2.113,
+            "p99": 13.627,
+            "max": 14.389
+          },
+          "queuedCompletionMs": {
+            "n": 320,
+            "p50": 3.576,
+            "p95": 85.18,
+            "p99": 99.476,
+            "max": 101.927
+          },
+          "steadyQueriesPerSecond": 1319.322,
+          "denyAndClearMs": {
+            "n": 4,
+            "p50": 6.988,
+            "p95": 62.592,
+            "p99": 62.592,
+            "max": 62.592
+          },
+          "negativeChecks": 28,
+          "lookups": 352,
+          "failedLookups": 0,
+          "missing": 0,
+          "foreignHits": 0,
+          "unexpectedMatches": 0,
+          "denials": 4,
+          "unexpectedGrant": 0,
+          "retainedAfterRegrant": 0,
+          "lookupErrorRate": 0,
+          "failures": 0
+        }
+      ]
+    }
+  ],
+  "indexOnlyBoundary": [
+    {
+      "seed": 1741,
+      "results": [
+        {
+          "entries": 1000,
+          "found": true,
+          "elapsedMs": 62.117
+        },
+        {
+          "entries": 1001,
+          "found": true,
+          "elapsedMs": 62.347
+        }
+      ]
+    },
+    {
+      "seed": 2741,
+      "results": [
+        {
+          "entries": 1000,
+          "found": true,
+          "elapsedMs": 59.284
+        },
+        {
+          "entries": 1001,
+          "found": true,
+          "elapsedMs": 59.481
+        }
+      ]
+    },
+    {
+      "seed": 3741,
+      "results": [
+        {
+          "entries": 1000,
+          "found": true,
+          "elapsedMs": 64.214
+        },
+        {
+          "entries": 1001,
+          "found": true,
+          "elapsedMs": 64.4
+        }
+      ]
+    }
+  ],
+  "elapsedMs": 6688.236,
+  "cpuMs": 6409.564,
+  "processPeakRssKiB": 195360
+}

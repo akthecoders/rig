@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: harness
+      POSTGRES_USER: harness_fixture
+      POSTGRES_PASSWORD: ${HARNESS_DB_PASSWORD:?Set HARNESS_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U harness_fixture -d harness"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - db:/var/lib/postgresql/data
+  control:
+    build: .
+    environment:
+      PGHOST: db
+      PGUSER: harness_fixture
+      PGDATABASE: harness
+      PGPASSWORD: ${HARNESS_DB_PASSWORD:?Set HARNESS_DB_PASSWORD}
+      HARNESS_FIXTURE_IDENTITIES: ${HARNESS_FIXTURE_IDENTITIES:?Set fixture token mapping}
+      HARNESS_FIXTURE_INVESTIGATION_EVIDENCE: ${HARNESS_FIXTURE_INVESTIGATION_EVIDENCE:-[]}
+      HARNESS_FIXTURE_STATE: /var/lib/rig
+    volumes:
+      - journal:/var/lib/rig
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HARNESS_PORT:-0}:8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+volumes:
+  db:
+  journal:

@@ -1,0 +1,50 @@
+{
+  "name": "local-ai-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "daemon": "node src/daemon.ts",
+    "harness": "node src/cli.ts",
+    "test": "node --test test/*.test.ts",
+    "test:docker": "HARNESS_DOCKER_TEST=1 node --test test/docker-sync.test.ts",
+    "gate:isolation": "node src/gate.ts",
+    "gate:record": "node src/gate.ts --record",
+    "test:guest": "HARNESS_GUEST_TEST=1 node --test test/worker-isolation.test.ts",
+    "typecheck": "tsc",
+    "bundle": "node ui/documents/bundle.mjs",
+    "studio": "node src/cli.ts studio",
+    "measure": "node scripts/measure.ts",
+    "inventory": "node scripts/inventory.mjs --check",
+    "tracker:sync": "node scripts/sync-tracker.mjs",
+    "tracker:check": "node scripts/sync-tracker.mjs --check",
+    "verify:service": "node scripts/verify-service.ts",
+    "verify:package": "node scripts/verify-package.mjs"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "3.0.109",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/core": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "ai": "7.1.15",
+    "lit": "3.3.3",
+    "pg": "8.23.1",
+    "prosemirror-commands": "1.7.2",
+    "prosemirror-history": "1.5.3",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-model": "1.25.13",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-transform": "1.13.0",
+    "prosemirror-view": "1.44.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
+}

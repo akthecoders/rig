@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "observedAt": "2026-12-20T08:12:34.203Z",
+  "browser": "159.0.8154.108",
+  "input": "Generated WAV via fake capture",
+  "transcriptMatched": true,
+  "reviewBeforeSend": true,
+  "answerContainedFive": true,
+  "playbackEnded": true,
+  "captureReleased": true,
+  "physicalObservation": false,
+  "output": "Muted browser playback"
+}

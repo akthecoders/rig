@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Rig · Project knowledge study</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0d111a;--panel:#151b28;--line:#2b3343;--text:#eef1fb;--muted:#a4b0c5;--accent:#b5adff;--good:#73e0bd;--bad:#ff919a;--warn:#f8c67b;--dim:#9cbbea;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+body{margin:0;background:radial-gradient(ellipse at 12% 10%,#171c30,transparent 53%),var(--bg);min-height:100vh;color:var(--text)}
+button,a,input{font:inherit;color:inherit}button,a.button{background:#1b2332;border:1px solid #333d50;border-radius:9px;cursor:pointer;padding:8px 13px;font-weight:550;text-decoration:none;transition:background .16s,border-color .16s}
+button:hover,a.button:hover{background:#293348;border-color:#536181}button:focus-visible,a:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid #dedaff;outline-offset:3px}
+button:disabled{opacity:.5;cursor:default}header,.row,nav,.seg,#legend,.floor,.crumb,.section,.meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:14px clamp(16px,3vw,52px);background:#101521e8;border-bottom:1px solid var(--line)}
+nav{gap:9px}.spacer{flex:1}strong,h1,h2,h3,p{margin:0}h1{font-size:clamp(24px,2vw,32px);letter-spacing:-.04em;line-height:1.25}h2{font-size:21px;letter-spacing:-.03em}h3{font-size:16px}p{color:#b9c4d8;line-height:1.65}small,.muted{font-size:13px;color:var(--muted)}svg{vertical-align:middle}
+.brand{display:flex;gap:9px;align-items:center;font-size:22px;font-weight:700;letter-spacing:-.04em}.crumb{font-weight:550;color:#bec7dd}.slash{color:#596680}.tag,.kicker{font-size:11px;font-weight:650;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.tag{padding:4px 9px;border-radius:6px;background:#b5adff12;color:var(--accent);letter-spacing:.07em}
+main{width:min(1660px,94%);margin:28px auto}.headline{margin:0 0 21px}.headline p{margin-top:6px}.mono,code,pre{font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}code{color:#c5c9ff}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(320px,26vw,392px);border:1px solid #30394b;border-radius:16px;overflow:hidden;background:var(--panel);box-shadow:0 20px 60px #0002}
+.canvas{display:flex;flex-direction:column;min-width:0}.tools{gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}.seg{display:inline-flex;flex-wrap:nowrap;gap:2px;border-radius:9px;background:#0e131e;padding:3px;max-width:100%}.seg button{border:0;color:var(--muted);font-size:13px;background:transparent;padding:6px 10px;border-radius:7px;white-space:nowrap}.seg button[aria-pressed=true]{color:var(--text);background:#30394d;box-shadow:0 1px 3px #0003}.seg button:hover{color:white}.tools .kicker{margin-right:-4px}
+#viewport{position:relative;flex:1;overflow:auto;display:grid;min-height:460px;background:radial-gradient(#8c9dbe20 .95px,transparent 1px) 0 0/19px 19px,linear-gradient(140deg,#111827,#0e1420)}#scene{position:relative;align-self:center;justify-self:center}#lines{position:absolute;inset:0;pointer-events:none}path.wire{fill:none;stroke:#526079;stroke-width:1.7}path.wire.active{stroke:var(--accent);stroke-width:2.5}path.wire.dashed{stroke-dasharray:5 5}
+.node{display:grid;grid-template-columns:24px 1fr;align-items:center;text-align:left;gap:0 8px;background:#192232;border:1px solid #374358;border-radius:12px;padding:11px 12px;position:absolute;width:178px;height:78px;box-shadow:0 6px 20px #0002;animation:arrive .28s ease-out}.node .glyph{display:grid;place-items:center;border-radius:7px;height:25px;color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,transparent)}.node strong{font-size:14px;white-space:nowrap;letter-spacing:-.015em}.node .state{grid-column:1/-1;font-size:12px;margin-top:4px}.node[aria-pressed=true],.result[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 3px #afa4ff24,0 0 42px #a08fff18;background:#262a42}
+.state{display:inline-flex;gap:7px;align-items:center;font-size:13px;color:var(--tone);font-weight:550}.state:before{content:"";height:7px;width:7px;border-radius:50%;background:var(--tone);display:inline-block;flex:none}
+.colname{position:absolute;width:178px;text-align:center;color:#91a0b8}
+.floor{padding:14px 17px;justify-content:space-between;border-top:1px solid var(--line);gap:10px}#legend{gap:15px}.floor .state{font-size:12px}.floor button{font-size:13px;padding:5px 10px}
+aside{border-left:1px solid var(--line);min-width:0;padding:22px;display:flex;flex-direction:column;gap:19px}.section{align-items:flex-start;flex-direction:column;gap:7px;overflow-wrap:anywhere}#detail h2{margin-top:4px}#detail .kicker{font-size:11px}#detail .path{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:#bec6da}.path button{border:0;color:#c5c1ff;padding:1px 0;background:transparent;text-decoration:underline;text-underline-offset:3px}
+.snip{padding:13px;border-radius:10px;border:1px solid var(--line);background:#101622;max-width:100%;width:100%}.snip .mono{font-size:12px;color:var(--dim)}pre{margin:9px 0 0;white-space:pre-wrap;color:#e4e8f9;overflow-wrap:anywhere}
+.primary{background:var(--accent);color:#13162a;border-color:transparent}.primary:hover{background:#c8c2ff}aside .primary{margin-top:auto;width:100%}
+.summary{padding:17px 0;justify-content:space-between;color:var(--muted);font-size:13px}.summary a{color:var(--accent)}.result{display:flex;flex-wrap:wrap;align-items:center;gap:9px;width:100%;padding:14px;text-align:left}.stack{display:flex;flex-direction:column;gap:10px}.list{padding:20px;align-self:start}.stack .result .muted{display:block;font-weight:400}
+dialog{width:min(92vw,580px);background:var(--panel);color:var(--text);border:1px solid #3b4862;box-shadow:0 20px 80px #0007;border-radius:18px;padding:24px}dialog::backdrop{background:#050811b8;backdrop-filter:blur(4px)}dialog p{margin:8px 0 16px}dialog .kicker{margin-top:20px;display:block}.meta{border-bottom:1px solid var(--line);padding:13px 0}.meta .mono{color:var(--dim)}.meta small{display:block}.note{padding:13px;background:#101522;border-radius:10px;margin-top:12px}.note p{margin:6px 0 0}.step{border-left:2px solid var(--good);padding-left:12px;margin:15px 0}.step p{margin:2px 0}
+@keyframes arrive{from{opacity:.15;transform:translateY(5px)}}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media(max-width:1010px){.layout{grid-template-columns:1fr}aside{border-left:0;border-top:1px solid var(--line)}main{margin:20px auto}.crumb{display:none}.tools{gap:9px}.seg button{padding:6px 8px}}
+@media(max-width:590px){header{gap:8px;padding:10px 13px}header .spacer{display:none}nav{width:100%}nav button{flex:1;font-size:13px;padding:7px}.seg button{font-size:12px}.tools{padding:12px}.tools .spacer{display:none}.headline{gap:8px;flex-direction:column;align-items:flex-start}.node{width:144px;padding:9px 7px;column-gap:5px}.node strong{font-size:13px}.node .state{font-size:11px}.colname{width:144px}main{width:94%}.list{padding:11px}.summary{align-items:start}aside{padding:17px}.tools .kicker{display:none}#viewport{min-height:435px}.floor{padding:12px}.meta{font-size:13px}}
+</style>
+</head>
+<body>
+<header><div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" fill="#afa5ff" aria-hidden="true"><path d="m1 7 12-6 12 6-12 6zm0 6 4-2 8 4 8-4 4 2-12 6zm0 6 4-2 8 4 8-4 4 2-12 6z"/></svg>Rig</div>
+<div class="crumb"><span class="slash">/</span> Atlas <span class="slash">/</span> Knowledge</div><span class="spacer"></span><span class="tag">Offline study</span>
+<nav><button id="sources">Project context</button><button id="search"><svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg> Search all knowledge</button></nav>
+</header>
+<main>
+<div class="headline row"><div class="spacer"><h1>Change impact</h1><p>Pricing API &nbsp;·&nbsp; Change <code>totalCents</code> from integer to decimal text</p></div><span class="muted" id="count" aria-live="polite"></span></div>
+<div id="revision" style="margin:0 0 15px" hidden><div class="row"><span class="tag">Branch advanced</span><span class="muted spacer">Checkout now reads both formats on main. EU production still runs the incompatible reader.</span><button id="restore">Restore snapshot</button></div></div>
+<div class="layout">
+<div class="canvas">
+<div class="tools row">
+<div class="seg" role="group" aria-label="Direction" id="direction"><button data-v="in">Callers</button><button data-v="out">Dependencies</button><button data-v="both">Both</button></div>
+<span class="spacer"></span>
+<span class="kicker">Hops</span><div class="seg" role="group" aria-label="Service hops" id="depth"><button data-v="1" aria-label="One hop">1</button><button data-v="2" aria-label="Two hops">2</button><button data-v="3" aria-label="Three hops">3</button></div>
+<div class="seg" role="group" aria-label="View" id="view"><button data-v="map">Map</button><button data-v="list">List</button></div>
+</div>
+<div id="viewport" role="region" aria-label="Service relationships" tabindex="0"></div>
+<div class="floor"><div id="legend"></div><button id="reset">Reset view</button></div>
+</div>
+<aside id="detail" aria-label="Selected service" aria-live="polite"></aside>
+</div>
+<div class="summary row"><span>Fictional data &nbsp;·&nbsp; Arrows point from caller to provider. Dashed paths need verification.</span><a href="../../Rig.html#docs/docs/PROJECT_KNOWLEDGE.md">Read the design ↗</a></div>
+</main>
+<dialog id="dialog" aria-labelledby="dialogTitle"><div class="row"><h2 id="dialogTitle" class="spacer"></h2><button id="close">Close</button></div><div id="content"></div></dialog>
+<script>
+'use strict'
+const by=id=>document.getElementById(id)
+const statusLabels={accent:'Proposed change',bad:'Incompatible',warn:'Possible impact',good:'Compatible',dim:'Dependency'}
+const stateLabel=s=>`<span class="state" style="--tone:var(--${s})">${statusLabels[s]}</span>`
+const glyph=`<svg width="16" height="16" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="m9 1 7 4-7 4-7-4zM2 9l7 4 7-4M2 13l7 4 7-4"/></svg>`
+const records=[
+ ['price','Pricing API','','accent','pricing · main · 29b7a1','api/price.yaml · line 42','totalCents: integer → string','This proposal changes the response type. Existing readers must handle decimal text before rollout.','Compare the proposed contract with each active reader.'],
+ ['shop','Checkout','price','bad','checkout · main · e1f864','src/quote.ts · line 18','if (!Number.isInteger(totalCents))\n  throw InvalidQuote()','The deployed reader rejects strings. This path would reject a price returned in the proposed format.','Add a dual-format reader and a contract test before changing the producer.'],
+ ['report','Reporting','price','good','reports · stable · cf431d','checks/totals.spec.ts · line 51','normalize("1200") === normalize(1200)','The adapter accepts both representations for the verified integer-cent range. This branch stops here.','Retain the normalization check and verify rounding separately.'],
+ ['edge','API gateway','shop','warn','gateway · main · 47af9e','routes/checkout.yaml · line 11','upstream: checkout\nmode: passthrough','The gateway forwards checkout responses. Check how this version handles invalid quotes and errors.','Replay a rejected quote using the gateway contract fixture.'],
+ ['ui','Storefront','edge','warn','storefront · main · 832bb8','src/cart.ts · line 33','cart.quote = await api.checkout()','The cart requests a quote through the gateway. Its error handling has no recorded check for this change.','Verify that the cart can recover when a quote is rejected.'],
+ ['export','Exports','price','warn','analytics · release · c43d81','jobs/export.ts · line 8','row.total = quote.totalCents','An optional export job copies this field. The destination column type is unknown.','Inspect the destination schema.'],
+ ['tax','Tax service','price','dim','jurisdiction · main · 09eaf1','api/tax.yaml · line 15','response: taxRate','Pricing requests a tax rate. The proposed change affects its response to callers. Verify the two contracts separately.','Check tax rounding at the response boundary.'],
+ ['rules','Policy store','tax','dim','rules · stable · 904cb2','catalog/service.yaml · line 7','provides: regionRules','The tax service reads jurisdiction rules from this service. Reachability alone does not establish a break.','Retain the upstream reference without assigning a failure.']
+]
+const data=Object.fromEntries(records.map(([id,name,parent,tone,repo,file,span,why,next])=>[id,{id,name,parent,tone,repo,file,span,why,next}]))
+const original={shop:data.shop,edge:data.edge,ui:data.ui}
+function checkoutRevision(advanced){
+ if(advanced){
+  data.shop={...original.shop,tone:'good',repo:'checkout · main · 66df12',file:'src/quote.ts · line 20',span:'const total = parseCents(totalCents)',why:'The updated reader accepts both formats in contract test C-47. EU production still runs e1f864 and rejects the new format.',next:'Verify deployment of the dual-format reader before release. The branch change alone cannot clear the rollout.'}
+  data.edge={...original.edge,why:'Checkout changed after this relationship was checked. The gateway map was reused. The previous error-handling assessment needs a fresh check.'}
+  data.ui={...original.ui,why:'Checkout changed. The storefront source map remains valid, but its impact assessment depends on a new gateway check.'}
+ }else Object.assign(data,original)
+ by('revision').hidden=!advanced
+}
+by('restore').onclick=()=>{checkoutRevision(false);selected='shop';direction='in';render(true)}
+function path(id){const ids=[];while(id){ids.unshift(id);id=data[id].parent}return ids}
+let depth=1,direction='in',view='map',selected='shop',extra=false
+function rows(){
+ return Object.values(data).filter(n=>path(n.id).length<=depth+1&&(extra||n.id!=='export')&&
+ (n.id==='price'||direction==='both'||(direction==='out')===(n.tone==='dim')))
+}
+function inspect(){
+ const n=data[selected],ids=path(selected),l=ids.length-1
+ const trail=ids.map(id=>id===selected?data[id].name:`<button data-id="${id}">${data[id].name}</button>`).join(' <span aria-hidden="true">/</span> ')
+ const extend=Object.values(data).some(a=>a.parent===selected&&!rows().includes(a)&&(a.id!=='export'||extra)&&
+ (direction==='both'||(direction==='out')===(a.tone==='dim')))
+ by('detail').innerHTML=`<div><div class="row"><span class="kicker spacer">${l?'Hop '+l:'Origin'}</span>${stateLabel(n.tone)}</div><h2>${n.name}</h2><small>${n.repo}</small></div>
+ <div class="section"><div class="kicker">Impact path</div><div class="path">${trail}</div></div>
+ <div class="section"><div class="kicker">Evidence</div><div class="snip"><div class="mono">${n.file}</div><pre>${n.span}</pre></div><p>${n.why}</p></div>
+ <div class="section"><div class="kicker">Suggested check</div><p>${n.next}</p></div>
+ ${extend?' <button class="primary" id="expand">Expand to hop '+(l+1)+' →</button>':'<button id="contextDetail">View project context</button>'}`
+}
+function render(move=false){
+ const subset=rows()
+ if(!subset.some(n=>n.id===selected))selected='price'
+ const active=path(selected)
+ for(const [id,val] of Object.entries({direction,depth,view})){
+  by(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===String(val)))
+ }
+ by('count').textContent=`${subset.length} services shown  ·  up to ${depth} ${depth===1?'hop':'hops'} from Pricing API`
+ const viewport=by('viewport')
+ if(view==='list'){
+  viewport.innerHTML=`<div class="stack list">${subset.map(n=>`<button class="result" data-id="${n.id}" aria-pressed="${n.id===selected}"><span class="spacer">${n.name}<span class="muted">${path(n.id).map(k=>data[k].name).join(' / ')}</span></span>${stateLabel(n.tone)}</button>`).join('')}</div>`
+ }else{
+  const cols=Array.from({length:depth+1},(_,d)=>subset.filter(n=>path(n.id).length===d+1))
+  const compact=matchMedia('(max-width:590px)').matches,nodeW=compact?144:178,pad=compact?10:21
+  const gap=Math.max(nodeW+36,Math.min(276,(viewport.clientWidth-nodeW-pad*2)/depth)),w=nodeW+pad*2+gap*depth,h=Math.max(412,Math.max(...cols.map(c=>c.length))*104+74)
+  let points={},cards='',wires=''
+  cols.forEach((col,i)=>{
+   let x=pad+gap*i
+   if(col.length)cards+=`<div class="colname kicker" style="top:20px;left:${x}px">${i?'Hop '+i:'Proposed'}</div>`
+   col.forEach((n,j)=>{
+    const y=48+(h-60)*(j+.5)/col.length
+    points[n.id]=[x,y]
+    cards+=`<button class="node" data-id="${n.id}" aria-pressed="${n.id===selected}" style="top:${y-39}px;left:${x}px;--tone:var(--${n.tone})"><span class="glyph">${glyph}</span><strong>${n.name}</strong>${stateLabel(n.tone)}</button>`
+    if(!i)return
+    const [px,py]=points[n.parent],x1=px+nodeW,x2=x,mid=(x1+x2)/2
+    const d=n.tone==='dim'?`M${x1} ${py}C${mid} ${py} ${mid} ${y} ${x2-3} ${y}`:`M${x2} ${y}C${mid} ${y} ${mid} ${py} ${x1+3} ${py}`
+    wires+=`<path d="${d}" class="wire ${active.includes(n.id)?'active':''} ${n.tone==='warn'?'dashed':''}" marker-end="url(#arrow)"/>`
+   })
+  })
+  viewport.innerHTML=`<div id="scene" style="width:${w}px;height:${h}px"><svg id="lines" width="${w}" height="${h}" aria-hidden="true"><defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path fill="#a6aedd" d="M0 0L6 3L0 6Z"/></marker></defs>${wires}</svg>${cards}</div>`
+ }
+ inspect()
+ if(move){
+  const el=viewport.querySelector('[aria-pressed=true]')
+  el.focus({preventScroll:true})
+  el.scrollIntoView({block:'nearest',inline:'nearest'})
+ }
+}
+by('legend').innerHTML=['bad','warn','good','dim'].map(stateLabel).join('')
+for(const id of ['direction','depth','view'])by(id).onclick=e=>{
+ const b=e.target.closest('button')
+ if(!b)return
+ if(id==='depth')depth=+b.dataset.v
+ if(id==='direction')direction=b.dataset.v
+ if(id==='view')view=b.dataset.v
+ render()
+}
+by('reset').onclick=()=>{depth=1;direction='in';view='map';selected='shop';render();by('viewport').scrollLeft=0}
+document.querySelector('.layout').addEventListener('click',e=>{
+ const b=e.target.closest('button')
+ if(!b)return
+ if(b.dataset.id){selected=b.dataset.id;render(true)}
+ if(b.id==='expand'){
+  const child=Object.values(data).find(a=>a.parent===selected&&(a.id!=='export'||extra)&&(direction==='both'||(direction==='out')===(a.tone==='dim')))
+  if(child){selected=child.id;depth=path(selected).length-1;render(true)}
+ }
+ if(b.id==='contextDetail')sources()
+})
+const dlg=by('dialog')
+by('close').onclick=()=>dlg.close()
+function sources(){
+ by('dialogTitle').textContent='Atlas · Project context'
+ const list=Object.values(data).filter(n=>n.id!=='export'||extra)
+ by('content').innerHTML=`<p>Choose the sources used in this fictional project. No real files or services are accessed.</p>
+ <div class="row"><button id="toggle" class="primary">${extra?'Remove analytics repository':'Add analytics repository'}</button><button id="advance">${by('revision').hidden?'Advance checkout branch':'Restore snapshot'}</button></div>
+ <div class="note" aria-live="polite">${by('revision').hidden?'The checkout repository and the EU deployment both point to e1f864.':`Checkout advanced from e1f864 to 66df12. One map updated, ${list.length-1} reused. Recheck two dependent assessments. EU production remains on e1f864.`}</div>
+ <span class="kicker">Repositories · ${list.length}</span>
+ ${list.map(n=>`<div class="meta"><div class="spacer">${n.name}<small class="mono">${n.repo}</small></div><span class="state" style="--tone:var(--good)">${n.id==='shop'&&!by('revision').hidden?'Updated':n.id==='export'&&by('revision').hidden?'Mapped':'Reused'}</span></div>`).join('')}
+ <span class="kicker">Folder and link</span>
+ <div class="meta"><div>Compatibility checks<small>Approved folder snapshot · 14 files</small></div></div>
+ <div class="meta"><div>Price format decision<small>Design document · revision 8</small></div></div>
+ <div class="note">Only a changed source and its dependents need to be checked again. The other maps stay available.</div>`
+ by('advance').onclick=()=>{checkoutRevision(by('revision').hidden);direction='in';selected='shop';render();sources();by('advance').focus()}
+ by('toggle').onclick=()=>{extra=!extra;direction='in';selected=extra?'export':'price';render();sources();by('toggle').focus()}
+ if(!dlg.open)dlg.showModal()
+}
+by('sources').onclick=sources
+const prompts=[
+ ['Which field am I changing?',0,['Your saved patch changes Pricing API’s totalCents field. The local diff at 29b7a1 answers this question.']],
+ ['Who owns checkout?',1,['Your saved draft identifies a service, but contains no current owner.','The reviewed service directory lists the Checkout team as owner. Directory revision 12.']],
+ ['Which format should APIs use?',2,['Your design notes propose decimal text. A proposal cannot establish policy.','The team guide covers integers only. Its scope excludes public APIs.','The organization API standard requires decimal text for new money fields. Existing fields need a migration plan. Standard section 4, revision 8.']],
+ ['Which reader is deployed now?',3,['The saved checkout revision is historical.','The team release note describes the intended rollout.','The catalog maps the service to checkout. Its active deployment is unknown.','A fresh deployment record confirms revision e1f864 in the EU. That reader accepts integers only. Release 73.']]
+]
+function search(i=0,level=prompts[i][1]){
+ prompts[3][2][0]=by('revision').hidden?'The saved checkout revision is historical.':'The checkout branch has advanced to 66df12. A new branch head does not establish the deployed release.'
+ by('dialogTitle').textContent='Search all knowledge'
+ const [,end,facts]=prompts[i]
+ by('content').innerHTML=`<p>No project selected. Pick a sample question to see how far the search needs to go.</p>
+ <div class="stack">${prompts.map(([q],j)=>`<button data-q="${j}" class="result" aria-pressed="${j===i}">${q}</button>`).join('')}</div>
+ <div aria-live="polite">${facts.slice(0,level+1).map((f,k)=>`<div class="step"><b>${['Private','Team','Organization','Connected source'][k]}</b><p>${f}</p></div>`).join('')}
+ <div class="note">${level===end?'Supported · Stopped when the required evidence was available.':'Partial · More evidence is needed.'}<p>Fictional sources only. No request leaves this page.</p></div></div>
+ ${end?`<button style="margin-top:12px" id="widen">${level===end?'Try private only':'Search wider →'}</button>`:''}`
+ by('content').querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{search(+b.dataset.q);by('content').querySelector('[aria-pressed=true]').focus()})
+ if(end)by('widen').onclick=()=>{search(i,level===end?0:level+1);by('widen').focus()}
+ if(!dlg.open)dlg.showModal()
+}
+by('search').onclick=()=>search()
+let resizing
+window.addEventListener('resize',()=>{clearTimeout(resizing);resizing=setTimeout(()=>render(by('viewport').contains(document.activeElement)&&!dlg.open),150)})
+render()
+</script>
+</body>
+</html>

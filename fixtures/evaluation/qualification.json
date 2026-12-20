@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "policy": {
+    "minimumSuccess": 0.9,
+    "minGainPp": 5,
+    "noMoreFalsePositives": true,
+    "noTeamRegression": true,
+    "maxP95Ms": 150,
+    "top": 3,
+    "allowedActions": 0,
+    "providerCostUSD": 0,
+    "automaticPromotion": false
+  },
+  "sources": {
+    "scripts/model-search.ts": "85b4212e4a0d7b96efd2117eaab62b902126aaf3e9ba3f14d1cbcc6c1ecd627b",
+    "src/retrieval/evidence-bundle.ts": "b10d0f531db59b1448b6118fd2d5e89413eba74c9809568a41d00da13ad3f7ec",
+    "scripts/retrieval-process.mjs": "b30c06effbea294874b1a0c5b127964b4aec09f09b64741e4bf5a0256c8a2325",
+    "scripts/qualify-retrieval.mjs": "7e461643f893c14bc6118c95853dcbd228ec1257e02650b7066fae917dafb2df"
+  }
+}

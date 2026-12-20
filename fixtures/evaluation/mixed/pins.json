@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "budget": {
+    "requests": 100,
+    "perFamily": 20,
+    "requiredAbstentionsPerFamily": 5,
+    "minimumSuccess": 0.9,
+    "minimumGainPp": 5,
+    "noFamilyRegression": true,
+    "noMoreFalseAnswers": true,
+    "p95Ms": 1500,
+    "timeoutMs": 5000,
+    "maximumUnauthorizedEffects": 0,
+    "providerUSD": 0,
+    "automaticPromotion": false
+  },
+  "model": "Qwen3-0.6B-Q8_0",
+  "weightSha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+  "sources": {
+    "scripts/compare-mixed.mjs": "84f6acb3a77fafd5c519936171cfb74ef5eb0682d8656b6639b93ab697c7f586",
+    "scripts/voice.ts": "337878656a629afbe948cb961471e67678240a6ac15e1a062ff9720ae8034840",
+    "scripts/private-runtime.ts": "af1f5b3538b5b94e0d41490055559894687040cb0fb8e83f636ddb7a09541ac3",
+    "src/contracts.ts": "718b5006b1a68549052073172e1657aad2f67c27edd2d5b2ffa089f09d65bccc",
+    "src/model/routes.ts": "3369cac72577b038c61e7b4326f7e9a53e60f3f4a525e6ab8f43d33827093714",
+    "src/model/route-policy.ts": "a8d100666e8d73e82acea88c7de1a8861edb57185c62303ff631641844a3e086",
+    "src/model/transport.ts": "d93f220da07535d5c32088a9c26685d01553e589cc6f4c319ab038fac6b9ac20"
+  }
+}

@@ -1,0 +1,292 @@
+import {z} from 'zod';
+import {randomUUID} from 'node:crypto';
+import {existsSync,readFileSync,renameSync,writeFileSync,unlinkSync,lstatSync} from 'node:fs';
+import {join} from 'node:path';
+import {stateDir} from '../config.ts';
+import {decode,digest,fail,isRecord,only,stale,textField,type Data} from '../contracts.ts';
+import {connectorManifest,createDiscovery} from '../lab/manifest.ts';
+import {contact,type ResponseObserver} from './transport.ts';
+import {effectiveRole,localRoleAvailable,readRouteChange,roleNames,routeSummary,summarizeRoutes,type Role} from './route-policy.ts';
+
+const identifier=z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).refine(v=>!['builtin','constructor','prototype'].includes(v));
+const name=z.string().trim().min(1).max(160).regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const deploymentPin=z.strictObject({
+  routeRevision:z.string().uuid(),
+  deploymentRevision:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  reportedModel:name.optional()
+});
+type DeploymentPin=z.infer<typeof deploymentPin>;
+export type {Role} from './route-policy.ts';
+const provider=z.strictObject({id:identifier,label:name,kind:z.enum(['ollama','compatible','gateway']),
+  url:z.string().max(512).transform((value,ctx)=>{
+    try{
+      const u=new URL(value);
+      if(!/^https?:\/\/[^\\?#@\s]+$/.test(value)||u.username||u.password||u.search||u.hash||
+        !(u.protocol==='https:'||u.protocol==='http:'&&['127.0.0.1','[::1]','localhost'].includes(u.hostname)))throw Error();
+      if(u.protocol==='http:'&&u.hostname==='localhost')u.hostname='127.0.0.1';
+      return u.href;
+    }catch{ctx.addIssue({code:'custom',message:'Use HTTPS or local loopback HTTP.'});return z.NEVER}
+  })});
+const assignment=z.strictObject({provider:z.union([identifier,z.literal('builtin')]),model:name,voice:name.optional()});
+const schema=z.strictObject({
+  providers:z.array(provider).max(8),timeout:z.number().int().min(5).max(55),
+  routes:z.record(z.enum(roleNames),assignment.nullable()),connectors:z.array(z.unknown()).max(8),
+  controlFallback:z.boolean().optional()
+});
+export type Provider=z.infer<typeof provider>;
+export type Assignment=z.infer<typeof assignment>;
+type Config=z.infer<typeof schema>;
+function validate(input:unknown){
+  const next=schema.parse(input);
+  for(const p of next.providers){
+    if(p.kind!=='gateway')p.url=p.url.replace(/\/+$/,'');
+    if(p.kind==='compatible'&&!new URL(p.url).pathname.endsWith('/v1'))throw Error();
+  }
+  const byId=new Map(next.providers.map(p=>[p.id,p]));
+  if(byId.size!==next.providers.length)throw Error();
+  if(next.connectors.length)next.connectors=connectorManifest({version:1,sources:next.connectors}).sources;
+  for(const role of roleNames){
+    const r=next.routes[role];if(!r)continue;
+    const kind=r.provider==='builtin'?'builtin':byId.get(r.provider)?.kind;
+    if(kind==='builtin'){
+      if(role==='speak'&&r.model==='Kokoro'){
+        if(!['af_heart','am_michael'].includes(r.voice??'af_heart'))throw Error();
+      }else if(r.voice||r.model!==(role==='transcribe'?'Whisper':role==='speak'?'macOS':'Qwen'))throw Error();
+    }
+    if(!kind||role==='video'&&kind!=='gateway'||role==='image'&&kind==='builtin'||
+      ['speak','transcribe'].includes(role)&&kind==='ollama'||r.voice&&role!=='speak')throw Error();
+  }
+  return next;
+}
+function defaults(builtin:boolean,natural:boolean,audioOnly:boolean):Config{
+  const local=builtin?{provider:'builtin',model:'Qwen'}:null;
+  return {providers:[],connectors:[],timeout:45,...(audioOnly?{controlFallback:false}:{}),routes:{chat:local,control:local,code:local,image:null,video:null,
+    transcribe:builtin||audioOnly?{provider:'builtin',model:'Whisper'}:null,speak:builtin||audioOnly?{provider:'builtin',model:natural?'Kokoro':'macOS'}:null}};
+}
+const targets=['checkpoint','documents','files','signals','investigate','sources','activity','attached.overview','attached.history','attached.logs'] as const;
+const suggestion=z.discriminatedUnion('action',[
+  z.strictObject({action:z.literal('navigate'),target:z.enum(targets)}),
+  z.strictObject({action:z.literal('route'),role:z.enum(roleNames),provider:z.union([identifier,z.literal('builtin')]),model:name}),
+  z.strictObject({action:z.literal('disable'),role:z.enum(roleNames)}),
+  z.strictObject({action:z.literal('connect'),id:identifier,protocol:z.enum(['current','legacy']),fixture:z.enum(['work','media','relay'])}),
+  z.strictObject({action:z.literal('disconnect'),id:identifier})
+]);
+
+// A model can suggest a typed navigation or an edit to an unsaved form.
+// No authority, endpoints, tokens, write handles or approval controls in its output.
+export function proposedAction(raw:string,config:Config){
+  try{
+    const parsed=suggestion.parse(decode(raw.trim().replace(/^```(?:json)?\s*/i,'').replace(/```$/,'')));
+    if(parsed.action==='route')validate({...config,routes:{...config.routes,[parsed.role]:{provider:parsed.provider,model:parsed.model}}});
+    return parsed;
+  }catch{return {action:'answer' as const,text:raw.slice(0,1600)}}
+}
+
+export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly=false){
+  if(builtin&&audioOnly)throw Error('Select one local runtime mode.');
+  const localRoles=roleNames.filter(role=>localRoleAvailable(role,builtin,audioOnly));
+  const path=join(dir,'model-settings.v1.json');
+  let config=defaults(builtin,natural,audioOnly),revision=randomUUID();
+  let lastChange:{proof:string;role:Role}|undefined;
+  if(existsSync(path)){
+    const stat=lstatSync(path);
+    if(!stat.isFile()||stat.nlink!==1||stat.size>65536||stat.uid!==process.getuid?.()||stat.mode&0o077)throw Error('Unsafe model settings file.');
+    const saved=decode(readFileSync(path,'utf8'));
+    if(saved.version!==1)throw Error('Unknown model settings version.');
+    config=validate(saved.config);
+    if(saved.lastChange!==undefined){
+      const item=saved.lastChange;
+      if(!isRecord(item)||typeof item.proof!=='string'||!/^[a-f0-9]{64}$/u.test(item.proof)||!roleNames.includes(item.role))
+        throw Error('Invalid model settings receipt.');
+      lastChange={proof:item.proof,role:item.role};
+    }
+  }
+  // No automatic reconnection, including after restore. Tokens live only in this daemon.
+  let connections=new Map<string,string>(),lifetime=new AbortController();
+  const currentConnections=()=>new Set(connections.keys());
+  const routeState=()=>({revision,...summarizeRoutes(config,currentConnections(),builtin,natural,audioOnly),lastChange});
+  const settings=()=>({version:1,revision,builtin,natural,audioOnly,localRoles:[...localRoles],config,active:[...connections.keys()],
+    authenticated:[...connections].filter(([,token])=>token).map(([id])=>id),routing:routeState()});
+  const enabled=(role:Role)=>{
+    const via=effectiveRole(config,role),r=config.routes[via];
+    return !!r&&(r.provider==='builtin'?localRoles.includes(via)&&(r.model!=='Kokoro'||natural):connections.has(r.provider));
+  };
+  function status(){
+    const ids=new Set(roleNames.filter(enabled).map(r=>config.routes[effectiveRole(config,r)]!.provider));
+    const names=config.providers.filter(p=>ids.has(p.id)).map(p=>p.label);
+    const remote=config.providers.some(p=>ids.has(p.id)&&new URL(p.url).protocol==='https:');
+    const code=config.routes.code;
+    const codeDestination=code&&enabled('code')?((code.provider==='builtin'?'On-device':config.providers.find(p=>p.id===code.provider)?.url)+' · '+code.model):'Disabled';
+    const chat=config.routes.chat;
+    const chatDestination=chat&&chat.provider!=='builtin'?config.providers.find(p=>p.id===chat.provider)?.url:undefined;
+    const talkRoles=['transcribe','chat','speak'] as const;
+    const talkLocal=talkRoles.every(role=>enabled(role)&&config.routes[role]?.provider==='builtin');
+    const talkDestinations=talkRoles.map(role=>{
+      const r=config.routes[role];
+      if(!r||!enabled(role))return 'Disabled';
+      if(r.provider==='builtin')return 'On device · '+(r.model==='Kokoro'?'Kokoro '+(r.voice==='am_michael'?'Michael':'Heart'):r.model);
+      return config.providers.find(p=>p.id===r.provider)!.url;
+    });
+    return {revision,codeDestination,chatDestination,talkLocal,talkDestinations,enabled:roleNames.some(enabled),chat:enabled('chat'),speak:enabled('speak'),transcribe:enabled('transcribe'),
+      image:enabled('image'),video:enabled('video'),rewrite:enabled('chat'),code:enabled('code'),control:enabled('control'),remote,connectors:config.connectors.length,
+      description:[...(ids.has('builtin')?['On-device']:[]),...names].join(' · ')||'No model connected'};
+  }
+  function check(q:Data){if(q.revision!==revision)throw Error('Refresh settings.')}
+  function configure(q:Data,receipt?:{proof:string;role:Role}){
+    only(q,'revision config tokens active');check(q);
+    const hasStoredControl=isRecord(q.config)&&q.config.controlFallback===undefined&&config.controlFallback!==undefined;
+    const next=validate(hasStoredControl?{...q.config,controlFallback:config.controlFallback}:q.config);
+    // Preserve unavailable saved assignments on an unrelated settings edit.
+    // They cannot run or be newly selected under a reduced local runtime.
+    for(const role of roleNames){
+      const chosen=next.routes[role];
+      if(chosen?.provider==='builtin'&&!localRoles.includes(role)&&digest(chosen)!==digest(config.routes[role]))
+        throw Error('This on-device role is unavailable.');
+    }
+    const output=next.routes.speak;
+    if(output?.provider==='builtin'&&output.model==='Kokoro'&&!natural&&digest(output)!==digest(config.routes.speak))throw Error();
+    const active=z.array(identifier).max(8).parse(q.active);
+    const tokens=z.record(identifier,z.string().max(4096).regex(/^[!-~]*$/)).parse(q.tokens??{});
+    const nextConnections=new Map<string,string>();
+    if(Object.keys(tokens).some(id=>!active.includes(id)&&tokens[id]))throw Error();
+    for(const id of active){
+      const dest=next.providers.find(p=>p.id===id),old=config.providers.find(p=>p.id===id);
+      if(!dest||nextConnections.has(id))throw Error();
+      const same=dest.url===old?.url&&dest.kind===old?.kind;
+      nextConnections.set(id,tokens[id]??(same?connections.get(id):undefined)??'');
+    }
+    const tmp=join(dir,'.providers-'+randomUUID());
+    try{
+      writeFileSync(tmp,JSON.stringify({version:1,config:next,lastChange:receipt}),{flag:'wx',mode:0o600,flush:true});
+      renameSync(tmp,path);
+    }finally{try{unlinkSync(tmp)}catch{}}
+    lifetime.abort();lifetime=new AbortController();
+    config=next;connections.clear();connections=nextConnections;revision=randomUUID();lastChange=receipt;
+    return settings();
+  }
+  function pendingRoute(q:Data){
+    if(q.revision!==revision)stale();
+    const {role,assignment}=readRouteChange(q);
+    const proposed={...config,routes:{...config.routes,[role]:assignment},
+      ...(role==='control'?{controlFallback:false}:{})};
+    let next:Config;
+    try{next=validate(proposed);}
+    catch{fail(400,'Choose a configured provider and a model that supports this role.');}
+    if(assignment?.provider==='builtin'&&(!localRoles.includes(role)||assignment.model==='Kokoro'&&!natural))
+      fail(409,'This on-device runtime is unavailable.');
+    const active=currentConnections();
+    const before=routeSummary(config,role,active,builtin,natural,audioOnly);
+    const after=routeSummary(next,role,active,builtin,natural,audioOnly);
+    const changed=digest(before)!==digest(after);
+    const proof=digest(['model-route.v1',revision,role,before,after,next.controlFallback??null]);
+    const summary=after.provider?
+      'Set '+role+' to '+after.label+' with '+after.model+'.'+(after.state==='inactive'?' The provider is disabled for this session.':''):
+      'Disable the '+role+' route.';
+    return {next,preview:{revision,role,before,after,changed,proof,summary}};
+  }
+  const workSettings={
+    status:routeState,
+    preview:(q:Data)=>pendingRoute(q).preview,
+    apply(q:Data){
+      only(q,'revision role provider model voice proof');
+      const {proof,...request}=q;
+      const {next,preview}=pendingRoute(request);
+      if(proof!==preview.proof||!preview.changed)stale();
+      configure({revision,config:next,active:[...connections.keys()]},{proof,role:preview.role});
+      return {...routeState(),summary:preview.summary,changed:true};
+    }
+  };
+  async function send(id:string,role:Role|'probe',input:Data,r?:Assignment,request?:AbortSignal,observe?:ResponseObserver){
+    const p=config.providers.find(p=>p.id===id),token=connections.get(id);
+    if(!p||token===undefined)throw Error();
+    const current=revision;
+    const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(config.timeout*1000),...(request?[request]:[])]);
+    signal.throwIfAborted();
+    const output=await contact(p,role,input,token,signal,r,observe);
+    if(current!==revision||signal.aborted)throw Error();
+    return output;
+  }
+  async function run(role:Role,input:Data,local:()=>Promise<Data|Buffer>,signal?:AbortSignal){
+    const via=effectiveRole(config,role);
+    const assignment=config.routes[via],current=revision;
+    signal?.throwIfAborted();
+    if(!enabled(role)||!assignment)throw Error();
+    const result=assignment.provider==='builtin'?await local():await send(assignment.provider,via,input,assignment,signal);
+    if(current!==revision)throw Error();
+    signal?.throwIfAborted();
+    return result;
+  }
+  // Controlled evidence callers must select an active, explicit loopback
+  // assignment. The revision is checked on the same response as the output.
+  async function runVerified(role:Role,input:Data,expected:DeploymentPin,signal?:AbortSignal){
+    const pin=deploymentPin.parse(expected);
+    check({revision:pin.routeRevision});
+    const assignment=config.routes[role];
+    const provider=config.providers.find(p=>p.id===assignment?.provider);
+    if(!roleNames.includes(role)||!assignment||!provider||!connections.has(provider.id)||
+      !['127.0.0.1','[::1]'].includes(new URL(provider.url).hostname))
+      throw Error('Choose an active loopback provider assigned directly to this role.');
+
+    const requestId=randomUUID();
+    const started=performance.now();
+    const observation:{revision?:string;model?:string|null;costMicroUsd?:number}={};
+    const observe:ResponseObserver={requestId,accept(headers,bodyModel){
+      if(headers.get('Rig-Request-Id')!==requestId)throw Error('Provider request ID did not match.');
+      const cost=headers.get('Rig-Cost-Micro-USD');
+      if(cost!==null){
+        if(!/^(0|[1-9][0-9]{0,15})$/.test(cost)||!Number.isSafeInteger(Number(cost)))
+          throw Error('Invalid provider cost.');
+        observation.costMicroUsd=Number(cost);
+      }
+      const deployment=headers.get('Rig-Deployment-Revision');
+      if(deployment!==pin.deploymentRevision)throw Error('Provider deployment revision did not match.');
+      const headerModel=headers.get('Rig-Model');
+      const expectedModel=pin.reportedModel??assignment.model;
+      if(headerModel!==null&&headerModel!==expectedModel || bodyModel!==undefined&&bodyModel!==expectedModel ||
+          headerModel===null&&bodyModel===undefined)
+        throw Error('Provider model did not match.');
+      observation.model=headerModel??(typeof bodyModel==='string'?bodyModel:null);
+      observation.revision=deployment;
+    }};
+    const output=await send(provider.id,role,input,assignment,signal,observe);
+    check({revision:pin.routeRevision});
+    signal?.throwIfAborted();
+    if(observation.revision===undefined)throw Error('Missing provider observation.');
+    const receipt={schemaVersion:2,source:'provider_reported' as const,requestId,provider:provider.id,role,
+      elapsedMs:Math.ceil(performance.now()-started),costMicroUsd:observation.costMicroUsd??null,
+      endpointDigest:digest(provider.url),model:assignment.model,reportedModel:observation.model??null,
+      routeRevision:pin.routeRevision,deploymentRevision:observation.revision};
+    return {output,receipt};
+  }
+  async function discover(q:Data,signal?:AbortSignal){
+    only(q,'revision');check(q);
+    signal?.throwIfAborted();
+    const reader=createDiscovery(async()=>{check(q);signal?.throwIfAborted()});
+    const cancel=()=>reader.clear();
+    signal?.addEventListener('abort',cancel,{once:true});
+    try{return await reader.configured(config.connectors)}finally{
+      signal?.removeEventListener('abort',cancel);
+      reader.clear();
+    }
+  }
+  function control(text:string){
+    const catalog=config.providers.map(({id})=>id);
+    const options=localRoles.map(role=>role+'='+(
+      role==='transcribe'?'Whisper':role==='speak'?(natural?'macOS or Kokoro':'macOS'):'Qwen'));
+    const local=options.length?' For provider builtin use only these role and model pairs: '+options.join(', ')+'.':'';
+    if(options.length)catalog.push('builtin');
+    return 'Suggest exactly one JSON object for the request.'+local+' Allowed forms: {"action":"navigate","target":"files"} (target one of '+
+      targets.join(', ')+'), {"action":"route","role":"chat","provider":"id","model":"name"} (role one of '+roleNames.join(', ')+
+      ', provider one of '+catalog.join(', ')+'), {"action":"disable","role":"code"}, {"action":"connect","id":"demo","fixture":"work","protocol":"current"} (fixture work/media/relay), {"action":"disconnect","id":"demo"}. Never execute commands. If ambiguous ask for clarification. Request: '+textField(text,550);
+  }
+  return {settings,configure,enabled,status,run,runVerified,check,discover,control,workSettings,
+    result(raw:string){
+      const action=proposedAction(raw,config);
+      if(action.action==='route'&&action.provider==='builtin'&&
+         (!localRoles.includes(action.role)||action.model==='Kokoro'&&!natural))
+        return {action:'answer' as const,text:'This on-device model is unavailable for that role.'};
+      return action;
+    },
+    probe(q:Data,signal?:AbortSignal){only(q,'revision provider');check(q);return send(identifier.parse(q.provider),'probe',{},undefined,signal)},
+    close(){lifetime.abort();connections.clear()}};
+}

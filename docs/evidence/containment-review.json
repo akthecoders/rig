@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "node": "v26.5.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "disabled": {
+    "allowed": false,
+    "writeAgents": "disabled",
+    "gate": {
+      "state": "passed",
+      "reason": "The gate passed on the recorded guest only. Live isolation has not been established by this status check.",
+      "recordedAt": "2026-12-19T20:59:02.612Z"
+    }
+  },
+  "spec": {
+    "version": 3,
+    "image": "node@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202",
+    "runtime": "runc",
+    "pull": "never",
+    "network": "none",
+    "ipc": "none",
+    "readonlyRootfs": true,
+    "capDrop": "ALL",
+    "noNewPrivileges": "no-new-privileges",
+    "user": "65534:65534",
+    "hostname": "rig-worker",
+    "pidsLimit": 32,
+    "memoryBytes": 134217728,
+    "cpus": 1,
+    "logDriver": "none",
+    "env": {
+      "HOME": "/nonexistent"
+    },
+    "workdir": "/workspace",
+    "command": [
+      "node",
+      "--input-type=module",
+      "-"
+    ],
+    "label": "rig.gate",
+    "mounts": {
+      "workspace": {
+        "path": "/workspace",
+        "mode": "ro"
+      },
+      "artifacts": {
+        "path": "/artifacts",
+        "mode": "rw"
+      }
+    }
+  },
+  "specDigest": "4dc75bcb9269a1cb9d5fde62e7b62605f0c5064237b0be2d83996ba94faa921b",
+  "probeDigest": "319bf42830b2dcf9c0190c679d114f04d1d2741a4cb0816911b84f84fba75623",
+  "gateDigest": "cfdbfb1d7795fd2c5dae79d318a0091c3b28762edc7f95bcb33a5c3af6ec3c8f"
+}

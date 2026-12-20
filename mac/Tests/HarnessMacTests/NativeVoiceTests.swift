@@ -1,0 +1,322 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import HarnessMac
+
+@Test
+func nativeVoiceProducesCanonicalBoundedPCM() throws {
+    for rate in [44100.0,48000.0] {
+        let source = try VoiceSamples(rate:rate)
+        #expect(throws:VoiceIssue.self){try source.wav()}
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate:rate,channels:2))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat:format,frameCapacity:UInt32(rate)))
+        buffer.frameLength = buffer.frameCapacity
+        for sample in 0..<Int(rate) {
+            buffer.floatChannelData![0][sample] = sin(Float(sample)*0.05)/3
+        }
+        source.add(buffer)
+        let wav = try source.wav()
+        #expect(wav.prefix(4) == Data("RIFF".utf8))
+        #expect(wav[24..<28] == Data([128,62,0,0]))
+        #expect((31000...32044).contains(wav.count))
+        for _ in 0..<30 {source.add(buffer)}
+        let capped = try source.wav()
+        #expect(capped.count <= 928044)
+        #expect(capped.count > 927000)
+    }
+}
+
+// Opt-in. Generated speech, no access to the microphone or output device.
+@Test(.enabled(if:ProcessInfo.processInfo.environment["RIG_SPEECH_TEST"] == "1"))
+@MainActor
+func nativeVoiceWithOptInDaemon() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let node = try #require(env["HARNESS_NODE"])
+    let root = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().path
+    let fm = FileManager.default
+    let dir = "/private/tmp/rig-speech-\(UUID())"
+    try fm.createDirectory(atPath:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    defer {try? fm.removeItem(atPath:dir)}
+    let config = ["HARNESS_NODE":node,"HARNESS_HOME":dir,"HARNESS_CLI":root+"/src/cli.ts",
+                  "PATH":"/usr/bin:/bin","HOME":try #require(env["HOME"]),"RIG_MAC_VOICE":"1"]
+    let server = Process()
+    server.executableURL = URL(fileURLWithPath:node)
+    server.arguments = [root+"/src/daemon.ts","--voice"]
+    server.environment = config
+    try server.run()
+    defer { if server.isRunning { server.terminate() };server.waitUntilExit() }
+    for _ in 0..<160 {
+        if fm.fileExists(atPath:dir+"/local.sock") || !server.isRunning {break}
+        try await Task.sleep(for:.milliseconds(50))
+    }
+    try #require(server.isRunning)
+    try await Bridge.$clientEnvironment.withValue(config) {
+        let model = RigState()
+        try await model.refresh()
+        try await model.seed()
+        let task = try #require(model.assistantTasks.first{$0.str("reference") == "INC-42"})
+        try await model.selectTask(task)
+        model.notes["nextStep"] = "Kai Liu is the on-call engineer for the delivery incident INC-42."
+        model.edited(note:true)
+        try await model.saveNote()
+        let before = model.checkpoint.str("checkpointRevision")
+        await model.voice.check()
+        try #require(model.voice.ready)
+        let warm = try await Bridge.transport(Data("{}".utf8),voice:"warm",revision:model.voice.revision)
+        #expect(!warm.isEmpty)
+        model.question = "What am I working on?"
+        try await model.ask()
+        #expect(!model.inference && model.answer.lowercased().contains("delivery latency"))
+        model.question = "What is my next step?"
+        try await model.ask()
+        #expect(!model.inference && model.answer.contains("Kai Liu"))
+        let initialTab = model.taskTab
+        model.question = "Show me documents."
+        try await model.ask()
+        #expect(model.navigationProposal?.target == .documents)
+        #expect(model.guide.grant == nil && model.taskTab == initialTab)
+        model.clearPrompt()
+        #expect(model.navigationProposal == nil)
+        @MainActor func transcript(_ phrase:String) async throws -> String {
+            let request = try JSONEncoder().encode(["text":phrase])
+            let spoken = try await Bridge.transport(request,voice:"speak")
+            try #require(model.voice.talkLocal)
+            try #require(spoken.count > 44 && spoken.prefix(4) == Data("RIFF".utf8))
+            let rate = Double(spoken[24..<28].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
+            try #require(rate == 16000 || rate == 24000)
+            let pcm = try VoiceSamples(rate:rate)
+            let format = try #require(AVAudioFormat(standardFormatWithSampleRate:rate,channels:1))
+            let count = (spoken.count-44)/2
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat:format,frameCapacity:UInt32(count)))
+            buffer.frameLength = buffer.frameCapacity
+            for i in 0..<count {
+                let j = 44+2*i
+                let raw = UInt16(spoken[j]) | UInt16(spoken[j+1]) << 8
+                buffer.floatChannelData![0][i] = Float(Int16(bitPattern:raw))/32768
+            }
+            pcm.add(buffer)
+            return try await NativeVoice.text("transcribe",pcm.wav())
+        }
+        let stop = try await transcript("End conversation.")
+        #expect(NativeVoice.isEndRequest(stop), "Heard \(stop)")
+        for (phrase, action) in [("Go to another project.", WorkspaceSwitch.project), ("Go to another tab.", .tab)] {
+            let heard = try await transcript(phrase)
+            model.setTranscribedQuestion(heard)
+            try await model.ask()
+            #expect(model.workspaceSwitch == action, "Heard \(heard)")
+            #expect(!model.inference && model.guide.grant == nil && model.taskTab == initialTab)
+            model.clearPrompt()
+        }
+        let docs = try await transcript("Go to documents.")
+        model.setTranscribedQuestion(docs)
+        try await model.ask()
+        #expect(model.navigationProposal?.target == .documents, "Heard \(docs)")
+        model.clearPrompt()
+        model.setTranscribedQuestion(try await transcript("Who is the on call engineer for the delivery incident?"))
+        try #require(model.question.lowercased().contains("delivery incident"))
+        let firstPrompt = model.question
+        model.voice.includeCheckpoint = true
+        try await model.ask()
+        #expect(model.inference && model.answer.contains("Kai Liu"))
+        #expect(model.question.isEmpty && model.lastPrompt == firstPrompt)
+        let reply = try await Bridge.transport(JSONEncoder().encode(["text":model.answer]),voice:"speak")
+        #expect(reply.count > 3200 && reply.prefix(4) == Data("RIFF".utf8))
+        model.question = "Deploy INC-42"
+        try await model.ask()
+        #expect(!model.inference && model.choices.isEmpty)
+        let after = try await model.rpc("work.get",scoped:true)
+        #expect(after.str("checkpointRevision") == before)
+        model.clearPrompt()
+        #expect(model.lastPrompt.isEmpty && model.question.isEmpty)
+        #expect(!model.voice.includeCheckpoint && model.voice.idle && model.answer.isEmpty)
+
+        let revision = try #require(model.voice.revision)
+        @MainActor func drive(_ command:String) async throws -> Record {
+            try await model.voiceTurn(command,workspace:true,revision:revision,active:{true})
+        }
+        let parked=try await model.voiceTurn("Set the next step to park this task",workspace:false,revision:revision,active:{true})
+        #expect(parked.str("review").isEmpty && parked.str("permit").isEmpty)
+        #expect(model.notes["nextStep"] != "park this task")
+        _ = try await drive(docs)
+        #expect(model.taskTab == "documents")
+        let move = try await transcript("Go to another tab.")
+        _ = try await drive(move)
+        #expect(model.taskTab == "sources", "Heard \(move)")
+        let create = try await transcript("Create project named Cedar.")
+        let proposed = try await drive(create)
+        try #require(!proposed.str("review").isEmpty, "Heard \(create)")
+        let spokenDecision = try await transcript(proposed.str("review")+".")
+        let outcome = try await drive(spokenDecision)
+        if outcome.str("summary").contains("No approval recorded") {
+            // A speech error must fail closed. Use a new review, never fuzzy-match consent.
+            try #require(model.selected)
+            print("Voice confirmation was not recognized. Initial proposal was not applied.")
+            let replacement = try await drive(create)
+            _ = try await drive(replacement.str("review"))
+        } else {
+            print("Generated voice confirmation selected the private project.")
+        }
+        try #require(!model.activeProject.isEmpty && !model.selected)
+        let project = model.activeProject
+        let review = try await drive("Create an incident called Delivery stopped.")
+        _ = try await drive(review.str("review"))
+        try #require(model.selected && model.source == project && model.isIncident)
+        let newFile = try await drive("Create file named retries.txt saying const retries = 2;")
+        _ = try await drive(newFile.str("review"))
+        let files = try await drive("List files")
+        #expect(files.str("detail").contains("retries.txt"))
+        let change = try await drive("Draft code for file one saying change the retries constant to 3")
+        #expect(change.str("detail").contains("3"), "Expected a proposed change to the retry constant")
+        #expect(change.str("detail").contains("-const retries = 2;"))
+        _ = try await drive("Discard proposed file draft")
+        let newDraft = try await drive("Set the next step to check the backlog")
+        _ = try await drive(newDraft.str("review"))
+        #expect(model.notes["nextStep"] == "check the backlog")
+        let nextProject = try await transcript("Go to another project.")
+        _ = try await drive(nextProject)
+        #expect(model.activeProject != project && !model.selected, "Heard \(nextProject)")
+        _ = try await drive("Resume DEV 284.")
+        #expect(model.work.str("reference") == "DEV-284")
+        await model.clearVoiceWork()
+    }
+}
+
+@Test
+func nativeVoiceRejectsTransientNoiseAndDelayedSpeechEcho() throws {
+    var gate = ReplySpeechGate()
+    var seed: UInt32 = 17
+    for i in 0..<32 {
+        var noise = [Float]()
+        for _ in 0..<256 {
+            seed = seed &* 1664525 &+ 1013904223
+            noise.append((Float(seed) / Float(UInt32.max) - 0.5) * 0.08)
+        }
+        var click = [Float](repeating:0,count:256)
+        click[24] = 0.7
+        let hum:[Float] = (0..<256).map { 0.04 * sin(2 * Float.pi * 132 * Float($0) / 8000) }
+        let stopped = gate.observe(i % 3 == 0 ? click:i % 3 == 1 ? noise:hum)
+        #expect(!stopped)
+    }
+    var triggered = false, echoGate = ReplySpeechGate()
+    for i in 0..<7 {
+        let amplitude = Float(25+i*8) / 1000
+        let pitch:Float = i % 2 == 0 ? 145:181
+        let frame:[Float] = (0..<256).map { j in
+            let t = 2 * Float.pi * pitch * Float(j) / 8000
+            let harmonics = sin(t) + 0.45 * sin(2*t) + 0.20 * sin(3*t)
+            return amplitude * harmonics
+        }
+        let reference = [Float](repeating:0,count:512) + frame
+        let echo = ReplySpeechGate.matchesPlayback(frame,reference:reference,expectedStart:768)
+        #expect(echo)
+        let echoed = echoGate.observe(frame,playbackEcho:echo)
+        #expect(!echoed)
+        if gate.observe(frame) { triggered = true }
+        if i < 4 { #expect(!triggered) }
+    }
+    #expect(triggered)
+}
+
+@Test
+func nativeVoiceQuietContinuationInvalidatesEarlyRecognition() throws {
+    func progress(_ frames:Int)->VoicePauseProgress {
+        VoicePauseProgress(rate:16000,frames:frames,lastActivity:16000,confirmedVoice:true)
+    }
+    #expect(progress(20479).earlyMarker == nil)
+    #expect(progress(20480).earlyMarker == 16000)
+    #expect(!progress(28799).endpoint)
+    #expect(progress(28800).canReuse(16000))
+    let input = try VoiceSamples(rate:16000,detectPause:true,earlyTranscription:true)
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate:16000,channels:1))
+    func add(_ count:Int,_ amplitude:Float) throws {
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat:format,frameCapacity:UInt32(count)))
+        buffer.frameLength = buffer.frameCapacity
+        for i in 0..<count { buffer.floatChannelData![0][i] = amplitude * sin(2 * Float.pi * 170 * Float(i) / 16000) }
+        input.add(buffer)
+    }
+    try add(4800,0.12)
+    try add(4800,0)
+    let early = try #require(input.earlyAudio())
+    #expect(input.sealAtEndpoint() == nil)
+    try add(3200,0.006)
+    try add(12960,0)
+    let final = try #require(input.sealAtEndpoint())
+    #expect(!final.canReuse(early.marker))
+    #expect(early.input.samples.count == 9600)
+    try add(3200,0.16)
+    #expect(input.audio().samples.count == final.frames)
+}
+
+@Test
+func nativeVoiceStopsOnlyWholeCommands() {
+    for text in ["End conversation.", "and conversation.", "and the conversation.", "Please stop listening."] {
+        #expect(NativeVoice.isEndRequest(text))
+    }
+    for text in ["How do I end conversation?", "Don't stop.", "What is the end conversation button?", "Stop a deployment."] {
+        #expect(!NativeVoice.isEndRequest(text))
+    }
+}
+
+@Test @MainActor
+func nativeVoiceTrialTimings() throws {
+    let timings = VoiceTrialTimings()
+    timings.captured(end: 1)
+    timings.playbackObserved(at: 1.1)
+    #expect(timings.summary(.reply).contains("No samples"))
+    timings.reset(enabled: true)
+    for end in [nil, Double.nan, 2] as [Double?] {
+        timings.captured(end: end)
+        timings.playbackObserved(at: 1.1)
+    }
+    #expect(timings.summary(.reply).contains("No samples"))
+    timings.captured(end: 1)
+    timings.playbackObserved(at: 1.1)
+    timings.playbackObserved(at: 1.3)
+    #expect(timings.summary(.reply).contains("n=1, p50 100 ms, p95 100 ms"))
+    for stop in [1.2, 1.3, 1.1] { timings.stopped(onset: 1, at: stop) }
+    #expect(timings.summary(.stop).contains("n=3, p50 200 ms, p95 300 ms"))
+    timings.clearTurn()
+    timings.verifiedDisplay()
+    #expect(timings.summary(.action).contains("No samples"))
+    timings.reset()
+    #expect(VoiceTrialTimings.Metric.allCases.allSatisfy { timings.summary($0).contains("No samples") })
+
+    let source = try VoiceSamples(rate: 16000)
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1))
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16000))
+    buffer.frameLength = 16000
+    buffer.floatChannelData![0].update(repeating: 0, count: 16000)
+    source.add(buffer)
+    var wave = try source.wav()
+    #expect(NativeVoice.firstSignalTime(wave) == nil)
+    wave[44] = 32
+    wave[44+3200] = 33
+    #expect(NativeVoice.firstSignalTime(wave) == 0.1)
+    #expect(NativeVoice.firstSignalTime(Data()) == nil)
+}
+
+@Test @MainActor
+func nativeVoiceConsentExpiresOnRouteChangeAndDisconnect() {
+    let voice = NativeVoice()
+    var status:Record = ["revision":UUID().uuidString.lowercased(),"chat":true,"transcribe":true,"speak":true,"talkLocal":true]
+    voice.applyStatus(status)
+    voice.includeCheckpoint = true
+    voice.sendAfter = true
+    voice.speaking = true
+    voice.allowInterruptions = true
+    voice.applyStatus(status)
+    #expect(voice.includeCheckpoint && voice.sendAfter && voice.speaking && voice.allowInterruptions)
+    status["revision"] = UUID().uuidString.lowercased()
+    status["chatDestination"] = "http://127.0.0.1:9900/chat"
+    status["talkLocal"] = false
+    voice.applyStatus(status)
+    #expect(voice.chatDestination == "http://127.0.0.1:9900/chat")
+    #expect(!voice.includeCheckpoint && !voice.sendAfter && !voice.speaking && !voice.allowInterruptions)
+    voice.includeCheckpoint = true
+    voice.sendAfter = true
+    voice.speaking = true
+    voice.applyStatus([:])
+    #expect(!voice.includeCheckpoint && !voice.sendAfter && !voice.speaking)
+    #expect(voice.chatDestination.isEmpty && !voice.canChat && voice.revision == nil)
+}

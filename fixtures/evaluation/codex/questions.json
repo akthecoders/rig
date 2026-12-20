@@ -1,0 +1,722 @@
+[
+  {
+    "id": "3187aa2a74cc",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "At the spooler’s rated tray capacity, how many slips could the trays sent to dispatch have held when Ash closed?"
+  },
+  {
+    "id": "e4e8fe411456",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "Can the violet strip alone establish that a slip passed the stock audit? What does it establish?"
+  },
+  {
+    "id": "09de357cea32",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "What physical obstruction accounted for the Friday paper backup in Lime?"
+  },
+  {
+    "id": "a3be92a0c715",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "On the Friday unit, what position does the empty-tray contact rest in?"
+  },
+  {
+    "id": "5b1fe80f8537",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "When Lime upgraded on Monday, which sensor changed polarity?"
+  },
+  {
+    "id": "e1e7b6d4308c",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "What ended the 48-minute soak?"
+  },
+  {
+    "id": "eb1c1974cb02",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "How long did the measured Monday roll swap take under the sample definition?"
+  },
+  {
+    "id": "2fa9df3ec6c8",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "Would a routine inventory total belong in Alder's quality ledger?"
+  },
+  {
+    "id": "ab62d79f4cec",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "What date does the Ash correction carry, and from what damage count to what revised count did it amend the worksheet?"
+  },
+  {
+    "id": "f769c3cdc569",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "What condition did the brief startup animation report on Monday?"
+  },
+  {
+    "id": "352a18115dc7",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "What was the measured current on the Monday run?"
+  },
+  {
+    "id": "8c418b4c590a",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "How many watts did Lime actually draw on Monday?"
+  },
+  {
+    "id": "a52497580735",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "How heavy was a bare Ash tray according to the laboratory weighing?"
+  },
+  {
+    "id": "a54f311ecf35",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "How many slips per minute did the Monday soak produce on average?"
+  },
+  {
+    "id": "0209856d7c99",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "How many stock-count discrepancies did the Alder inventory audit find?"
+  },
+  {
+    "id": "eaea9e163c39",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "In the Ash loading-door log, did dispatch sign for the trays before or after the bent slips were replaced?"
+  },
+  {
+    "id": "6cc8c101621f",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "How many seconds passed from latching the spindle until the next accepted output?"
+  },
+  {
+    "id": "c7151aa156e7",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "Which unsigned worksheet entry is the primary record of the original count of bent Ash slips at dispatch? Quote that entry."
+  },
+  {
+    "id": "645ff8eb5594",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "What minimum temperature clears the cooling icon?"
+  },
+  {
+    "id": "88d71d808717",
+    "team": "Reed Pier",
+    "at": 20,
+    "text": "How would the console indicate cooling with a working thermometer?"
+  },
+  {
+    "id": "ca1acfcd268c",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "How many of trolley C’s trips during the chalk exhibit counted toward the gallery lift’s service budget?"
+  },
+  {
+    "id": "4c6fdaa11bdb",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "After the chalk exhibit, how many more budgeted ascents until an insert is due?"
+  },
+  {
+    "id": "d7b8a133fe2c",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "By how many centimetres would Copper exceed the available upright height under the south lintel?"
+  },
+  {
+    "id": "fb3c274b6ac1",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "What is the tallest quoted roll that the south opening could admit upright with its clamp?"
+  },
+  {
+    "id": "01b07295cf1d",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "Which of the recorded end-of-exhibit observations counts as new latch wear?"
+  },
+  {
+    "id": "49de19393444",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "On day 8, which tag would document that the load had been checked?"
+  },
+  {
+    "id": "f1f6284379e4",
+    "team": "Amber Hoist",
+    "at": 15,
+    "text": "What proof of a load check should appear on a cage inspected on day 15?"
+  },
+  {
+    "id": "d116658e4b4b",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "What did the acoustic survey measure with the west doors open?"
+  },
+  {
+    "id": "b41af854e7ca",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "How loud was the moving west cage on descent, in decibels?"
+  },
+  {
+    "id": "e7b40051c416",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "Which component was conclusively responsible for the noise on the downward ride?"
+  },
+  {
+    "id": "81fd6de3d240",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "What was the measured weight of the fabric alone on Copper?"
+  },
+  {
+    "id": "a2be00d4e5fa",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "How far apart are the parking marks at adjacent landings?"
+  },
+  {
+    "id": "22e46cef66a2",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "What is the gap between the north rehearsal ending and scenery's return slot?"
+  },
+  {
+    "id": "51eda910e93c",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "How many hours of the north reservation belong in the cast report?"
+  },
+  {
+    "id": "baca2e600066",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "If a replica is meant to match the delivered Copper roll, what core material does the record support?"
+  },
+  {
+    "id": "1d5814461aee",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "What does the floor cross tell stagehands at the landing?"
+  },
+  {
+    "id": "f341e7eb722b",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "Under what operating and door conditions was the 54 dB result taken?"
+  },
+  {
+    "id": "0ba7d409abd1",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "In which direction of travel did the west rattle occur?"
+  },
+  {
+    "id": "25f875fdbea1",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "How many of the rehearsal bookings were cancelled this month?"
+  },
+  {
+    "id": "f884eae98cfb",
+    "team": "Amber Hoist",
+    "at": 20,
+    "text": "What kind of visit would a blue tag have identified before the bulletin?"
+  },
+  {
+    "id": "685decf65933",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "What depth from natural precipitation does R's window K represent?"
+  },
+  {
+    "id": "9ebb99915a3e",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "How many K tips belong in the mechanical cycle count?"
+  },
+  {
+    "id": "ddd64149572e",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "Why was the start of K unpopulated?"
+  },
+  {
+    "id": "3af463bdb7b2",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "What percentage completeness should be reported for window K?"
+  },
+  {
+    "id": "3c5622c4a788",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "What do the repeated J-window warnings on S actually say about its contact?"
+  },
+  {
+    "id": "20c4b463f98a",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "What was the wind bearing in J according to the recovered card?"
+  },
+  {
+    "id": "b5e666c50848",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "Which calibration amount applied per tip to the installed Fern head on day 12?"
+  },
+  {
+    "id": "96b9439a62c7",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "For Fern on day 17, what millimetres should be credited per tip?"
+  },
+  {
+    "id": "06898ddcaaa8",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "Which day 16 height is traceable to the post datum?"
+  },
+  {
+    "id": "ba518fdd649e",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "What does the day 15 sampler photograph tell us about cycle completion?"
+  },
+  {
+    "id": "3f3ad696a995",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "How much condensate was in the cartridge on day 15?"
+  },
+  {
+    "id": "5cdacbebedf3",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "Which serial is on the sampler's disposal receipt?"
+  },
+  {
+    "id": "b34f651ea94e",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "What was the precise elevation of the shed's stripe relative to the post datum?"
+  },
+  {
+    "id": "052ceaa7e5be",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "What unrounded depth is represented by the five-count bench run?"
+  },
+  {
+    "id": "7d4da04d62ce",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "At what clock time did head S leave post Fern on day 19?"
+  },
+  {
+    "id": "c4d26343437b",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "At which stage does the export discard extra decimal places?"
+  },
+  {
+    "id": "aeff705356a5",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "Which head served Fern immediately after day 19?"
+  },
+  {
+    "id": "b474dcb004e0",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "How does the ring identify a charged dew cartridge?"
+  },
+  {
+    "id": "949599d7b6dd",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "What numeral is visible on the shed stripe in the day 16 image?"
+  },
+  {
+    "id": "7a2fb9e632f9",
+    "team": "Moss Dial",
+    "at": 20,
+    "text": "Which of the two kinds of count includes artificial paddle events?"
+  },
+  {
+    "id": "742df6c0bf3c",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "On which specific frame could the relay first release 'low cloud' in Kite?"
+  },
+  {
+    "id": "241d378dd89c",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "How many seconds elapsed from the first low-cloud packet until the release condition was met?"
+  },
+  {
+    "id": "c771917448b4",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "What different origins do the opening and final alignment markers indicate?"
+  },
+  {
+    "id": "633074347d1a",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "How far over its permitted width was the festival proof's longest line?"
+  },
+  {
+    "id": "9c8b4245eb31",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "For a Hearth line containing a speaker name and formatting controls, what uses the glyph budget?"
+  },
+  {
+    "id": "49727ca0d689",
+    "team": "Cinder Loom",
+    "at": 15,
+    "text": "Which dialogue reference governed Fold after the signed sheet came into force?"
+  },
+  {
+    "id": "e6b1adb978d2",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "What provisional track did the Fold scratch sheet propose?"
+  },
+  {
+    "id": "8f561db853b8",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "How many seconds count as speaking on Fold?"
+  },
+  {
+    "id": "b23b36fe180f",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "Where along the projection chain did Kite still show captions during the loss?"
+  },
+  {
+    "id": "393b154ef1a2",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "Which named display branch fed the rehearsal screen?"
+  },
+  {
+    "id": "5b45cfb116ac",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "When exactly did the violet card appear on the spare monitor?"
+  },
+  {
+    "id": "8a78880d9e39",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "According to the archive record, did either of Fold’s two mix sheets designate an effects reference?"
+  },
+  {
+    "id": "e6afd4d6d516",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "How many people attended the Kite projection rehearsal?"
+  },
+  {
+    "id": "84c17f66bebf",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "Which failed component was established to have caused the rehearsal caption loss?"
+  },
+  {
+    "id": "62eea65a9f6a",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "What words did the first speaking cue in Fold contain?"
+  },
+  {
+    "id": "91fdab9856b5",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "How many visible glyphs does Courtyard allow on one line?"
+  },
+  {
+    "id": "d5dcf2f2a55a",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "What was the first phrase following the low-cloud sequence?"
+  },
+  {
+    "id": "c35ce1ee7ce5",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "How does the archive retain the provisional sheet once a signed one exists?"
+  },
+  {
+    "id": "fb6600723a3e",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "What marker would a reviewer expect for a cue imported from tape?"
+  },
+  {
+    "id": "d67b6200800d",
+    "team": "Cinder Loom",
+    "at": 20,
+    "text": "How many display branches are downstream of the splitter?"
+  },
+  {
+    "id": "8c859d7daf45",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "How long did the chamber spend soaking during Umber?"
+  },
+  {
+    "id": "823e4856cd27",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "Did the archived strips put Umber within its approved time window?"
+  },
+  {
+    "id": "f4721f4cdd5a",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "Which coupon outcome governs the glaze V acceptance decision?"
+  },
+  {
+    "id": "9b118217e72f",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "What ramp should be quoted as released for glaze V?"
+  },
+  {
+    "id": "659fdc6159b0",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "What was the chamber air temperature on shutdown?"
+  },
+  {
+    "id": "64c9e42bdd55",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "Which air stream does the stack instrument characterize?"
+  },
+  {
+    "id": "977a6837a9ac",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "What can account for Umber's black flecks according to the cone guide?"
+  },
+  {
+    "id": "b89d05152f85",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "What was the witness cone's final deflection angle?"
+  },
+  {
+    "id": "9800cdef80da",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "Which replacement shelf batch received a new reuse release after C lost approval?"
+  },
+  {
+    "id": "a410fda06c99",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "Why did the reuse release for shelf C cease to apply?"
+  },
+  {
+    "id": "27a81092fcbe",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "What status did C's day 9 card actually display?"
+  },
+  {
+    "id": "81b3627065d0",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "How many credits did the replacement shelf quote specify?"
+  },
+  {
+    "id": "dfbbd0eac00e",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "What did the repair ticket identify as the cause of the door squeal?"
+  },
+  {
+    "id": "9c72df7c05bb",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "To what precision and with what tare treatment was the dry tile mass reported?"
+  },
+  {
+    "id": "acfbc48bae7c",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "What was the exact unrounded mass of the dry tile?"
+  },
+  {
+    "id": "33d8b65ba0e5",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "Where on a drying tray would an inspector read the tray identifier?"
+  },
+  {
+    "id": "045cdd432951",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "Which two temperatures did the shutdown log actually capture?"
+  },
+  {
+    "id": "621ccd3ffd8e",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "Can a later draft displace an earlier release under the schedule convention?"
+  },
+  {
+    "id": "923bab5fbe50",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "What time would the kiln display for a period lasting 9 minutes and 50 seconds?"
+  },
+  {
+    "id": "e52417819ceb",
+    "team": "Ochre Finch",
+    "at": 20,
+    "text": "Where on the V firing were pinholes seen?"
+  },
+  {
+    "id": "25fac6c37052",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "Under the archive occupancy rule, how many seconds should be booked against Elm?"
+  },
+  {
+    "id": "e3ec102ed2f6",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "How many items qualify for Elm's pairing score when each qualifying pair is one item?"
+  },
+  {
+    "id": "da53ff42a94a",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "What sampling interval applied to Lark on the evening of day 16?"
+  },
+  {
+    "id": "ee441d040883",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "What interval was in force for Lark on day 18?"
+  },
+  {
+    "id": "1d413ba4fc57",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "How far and in which direction did the gull clip's local start tick differ from shore time?"
+  },
+  {
+    "id": "48b31c8c21a7",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "Of the two observed peaks, which falls within the charted response?"
+  },
+  {
+    "id": "b2fc6e3cf461",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "How much attenuation did the chart establish at the west drum peak?"
+  },
+  {
+    "id": "f4d8e21dc959",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "Does the reported connector finding on Elm meet the protocol's condition for invalidation?"
+  },
+  {
+    "id": "795ff5b5bfeb",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "What was Lark's synchronizer waiting for at its last observation?"
+  },
+  {
+    "id": "56f027d0d478",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "When did Lark's synchronizer acknowledge its final stamp?"
+  },
+  {
+    "id": "62a462c77fb5",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "What was the surveyed depth at the offshore drum recording site?"
+  },
+  {
+    "id": "55fedaa12916",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "At what card address was the partner of the detached lead found?"
+  },
+  {
+    "id": "b12e40fa0b09",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "What was the capacity in bytes of Elm's archive card?"
+  },
+  {
+    "id": "22815090a335",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "How many hydrophones were installed in floats when the day 10 inventory was compiled?"
+  },
+  {
+    "id": "0cf57a10a42b",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "Which part of the bench stock showed damage, and what was damaged?"
+  },
+  {
+    "id": "03d6172ade98",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "How many spare hydrophones were listed in the loan inventory on day 10?"
+  },
+  {
+    "id": "fa6d95f1b55e",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "To what location and tidal condition does the 14-metre sounding refer?"
+  },
+  {
+    "id": "731418a3b5c8",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "Which display symbol acknowledges a pier timestamp?"
+  },
+  {
+    "id": "2863c1126ee2",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "How much longer is the tail clip than the lead in a complete pair?"
+  },
+  {
+    "id": "3d0a1af89336",
+    "team": "Lilac Weir",
+    "at": 20,
+    "text": "Where in frequency did the gull recording peak?"
+  }
+]

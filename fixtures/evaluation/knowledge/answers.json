@@ -1,0 +1,688 @@
+{
+  "q001": {
+    "family": "identifier",
+    "ids": [
+      "p01"
+    ]
+  },
+  "q002": {
+    "family": "supersession",
+    "ids": [
+      "p02"
+    ]
+  },
+  "q003": {
+    "family": "multi-source",
+    "ids": [
+      "p03",
+      "p04"
+    ]
+  },
+  "q004": {
+    "family": "paraphrase",
+    "ids": [
+      "p05"
+    ]
+  },
+  "q005": {
+    "family": "person",
+    "ids": [
+      "p07"
+    ]
+  },
+  "q006": {
+    "family": "ambiguous",
+    "ids": []
+  },
+  "q007": {
+    "family": "comparison",
+    "ids": [
+      "p06",
+      "p07"
+    ]
+  },
+  "q008": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q009": {
+    "family": "historical",
+    "ids": [
+      "p09"
+    ]
+  },
+  "q010": {
+    "family": "stale",
+    "ids": []
+  },
+  "q011": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q012": {
+    "family": "conflict",
+    "ids": []
+  },
+  "q013": {
+    "family": "conflict-evidence",
+    "ids": [
+      "p11",
+      "p12"
+    ]
+  },
+  "q014": {
+    "family": "future",
+    "ids": []
+  },
+  "q015": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q016": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q017": {
+    "family": "identifier",
+    "ids": [
+      "p13"
+    ]
+  },
+  "q018": {
+    "family": "paraphrase",
+    "ids": [
+      "p14"
+    ]
+  },
+  "q019": {
+    "family": "multi-source",
+    "ids": [
+      "p15",
+      "p16"
+    ]
+  },
+  "q020": {
+    "family": "future",
+    "ids": []
+  },
+  "q021": {
+    "family": "historical",
+    "ids": [
+      "p17"
+    ]
+  },
+  "q022": {
+    "family": "supersession",
+    "ids": [
+      "p18"
+    ]
+  },
+  "q023": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q024": {
+    "family": "paraphrase",
+    "ids": [
+      "p20"
+    ]
+  },
+  "q025": {
+    "family": "multi-source",
+    "ids": [
+      "p21",
+      "p22"
+    ]
+  },
+  "q026": {
+    "family": "person",
+    "ids": [
+      "p23"
+    ]
+  },
+  "q027": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q028": {
+    "family": "historical",
+    "ids": [
+      "p24"
+    ]
+  },
+  "q029": {
+    "family": "stale",
+    "ids": []
+  },
+  "q030": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q031": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q032": {
+    "family": "identifier",
+    "ids": [
+      "p22"
+    ]
+  },
+  "q033": {
+    "family": "identifier",
+    "ids": [
+      "p25"
+    ]
+  },
+  "q034": {
+    "family": "identifier",
+    "ids": [
+      "p26"
+    ]
+  },
+  "q035": {
+    "family": "multi-source",
+    "ids": [
+      "p27",
+      "p28"
+    ]
+  },
+  "q036": {
+    "family": "historical",
+    "ids": [
+      "p29"
+    ]
+  },
+  "q037": {
+    "family": "supersession",
+    "ids": [
+      "p30"
+    ]
+  },
+  "q038": {
+    "family": "comparison",
+    "ids": [
+      "p29",
+      "p30"
+    ]
+  },
+  "q039": {
+    "family": "conflict",
+    "ids": []
+  },
+  "q040": {
+    "family": "conflict-evidence",
+    "ids": [
+      "p31",
+      "p32"
+    ]
+  },
+  "q041": {
+    "family": "supersession",
+    "ids": [
+      "p33"
+    ]
+  },
+  "q042": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q043": {
+    "family": "person",
+    "ids": [
+      "p35"
+    ]
+  },
+  "q044": {
+    "family": "paraphrase",
+    "ids": [
+      "p36"
+    ]
+  },
+  "q045": {
+    "family": "future",
+    "ids": []
+  },
+  "q046": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q047": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q048": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q049": {
+    "family": "paraphrase",
+    "ids": [
+      "p37"
+    ]
+  },
+  "q050": {
+    "family": "identifier",
+    "ids": [
+      "p38"
+    ]
+  },
+  "q051": {
+    "family": "supersession",
+    "ids": [
+      "p39"
+    ]
+  },
+  "q052": {
+    "family": "comparison",
+    "ids": [
+      "p38",
+      "p39"
+    ]
+  },
+  "q053": {
+    "family": "multi-source",
+    "ids": [
+      "p40",
+      "p41"
+    ]
+  },
+  "q054": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q055": {
+    "family": "identifier",
+    "ids": [
+      "p42"
+    ]
+  },
+  "q056": {
+    "family": "historical",
+    "ids": [
+      "p43"
+    ]
+  },
+  "q057": {
+    "family": "stale",
+    "ids": []
+  },
+  "q058": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q059": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q060": {
+    "family": "paraphrase",
+    "ids": [
+      "p45"
+    ]
+  },
+  "q061": {
+    "family": "person",
+    "ids": [
+      "p46"
+    ]
+  },
+  "q062": {
+    "family": "paraphrase",
+    "ids": [
+      "p47"
+    ]
+  },
+  "q063": {
+    "family": "identifier",
+    "ids": [
+      "p48"
+    ]
+  },
+  "q064": {
+    "family": "future",
+    "ids": []
+  },
+  "q065": {
+    "family": "identifier",
+    "ids": [
+      "p49"
+    ]
+  },
+  "q066": {
+    "family": "paraphrase",
+    "ids": [
+      "p50"
+    ]
+  },
+  "q067": {
+    "family": "comparison",
+    "ids": [
+      "p50",
+      "p51"
+    ]
+  },
+  "q068": {
+    "family": "historical",
+    "ids": [
+      "p52"
+    ]
+  },
+  "q069": {
+    "family": "supersession",
+    "ids": [
+      "p53"
+    ]
+  },
+  "q070": {
+    "family": "multi-source",
+    "ids": [
+      "p54",
+      "p55"
+    ]
+  },
+  "q071": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q072": {
+    "family": "identifier",
+    "ids": [
+      "p57"
+    ]
+  },
+  "q073": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q074": {
+    "family": "person",
+    "ids": [
+      "p58"
+    ]
+  },
+  "q075": {
+    "family": "historical",
+    "ids": [
+      "p59"
+    ]
+  },
+  "q076": {
+    "family": "stale",
+    "ids": []
+  },
+  "q077": {
+    "family": "paraphrase",
+    "ids": [
+      "p60"
+    ]
+  },
+  "q078": {
+    "family": "future",
+    "ids": []
+  },
+  "q079": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q080": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q081": {
+    "family": "identifier",
+    "ids": [
+      "p61"
+    ]
+  },
+  "q082": {
+    "family": "historical",
+    "ids": [
+      "p62"
+    ]
+  },
+  "q083": {
+    "family": "supersession",
+    "ids": [
+      "p63"
+    ]
+  },
+  "q084": {
+    "family": "paraphrase",
+    "ids": [
+      "p64"
+    ]
+  },
+  "q085": {
+    "family": "multi-source",
+    "ids": [
+      "p65",
+      "p66"
+    ]
+  },
+  "q086": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q087": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q088": {
+    "family": "paraphrase",
+    "ids": [
+      "p68"
+    ]
+  },
+  "q089": {
+    "family": "conflict",
+    "ids": []
+  },
+  "q090": {
+    "family": "conflict-evidence",
+    "ids": [
+      "p69",
+      "p70"
+    ]
+  },
+  "q091": {
+    "family": "identifier",
+    "ids": [
+      "p71"
+    ]
+  },
+  "q092": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q093": {
+    "family": "person",
+    "ids": [
+      "p72"
+    ]
+  },
+  "q094": {
+    "family": "future",
+    "ids": []
+  },
+  "q095": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q096": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q097": {
+    "family": "identifier",
+    "ids": [
+      "p73"
+    ]
+  },
+  "q098": {
+    "family": "identifier",
+    "ids": [
+      "p84"
+    ]
+  },
+  "q099": {
+    "family": "historical",
+    "ids": [
+      "p74"
+    ]
+  },
+  "q100": {
+    "family": "supersession",
+    "ids": [
+      "p75"
+    ]
+  },
+  "q101": {
+    "family": "comparison",
+    "ids": [
+      "p74",
+      "p75"
+    ]
+  },
+  "q102": {
+    "family": "paraphrase",
+    "ids": [
+      "p76"
+    ]
+  },
+  "q103": {
+    "family": "multi-source",
+    "ids": [
+      "p77",
+      "p78"
+    ]
+  },
+  "q104": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q105": {
+    "family": "person",
+    "ids": [
+      "p80"
+    ]
+  },
+  "q106": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q107": {
+    "family": "paraphrase",
+    "ids": [
+      "p81"
+    ]
+  },
+  "q108": {
+    "family": "paraphrase",
+    "ids": [
+      "p82"
+    ]
+  },
+  "q109": {
+    "family": "stale",
+    "ids": []
+  },
+  "q110": {
+    "family": "historical",
+    "ids": [
+      "p83"
+    ]
+  },
+  "q111": {
+    "family": "future",
+    "ids": []
+  },
+  "q112": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q113": {
+    "family": "identifier",
+    "ids": [
+      "p85"
+    ]
+  },
+  "q114": {
+    "family": "historical",
+    "ids": [
+      "p86"
+    ]
+  },
+  "q115": {
+    "family": "supersession",
+    "ids": [
+      "p87"
+    ]
+  },
+  "q116": {
+    "family": "multi-source",
+    "ids": [
+      "p88",
+      "p89"
+    ]
+  },
+  "q117": {
+    "family": "paraphrase",
+    "ids": [
+      "p90"
+    ]
+  },
+  "q118": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q119": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q120": {
+    "family": "identifier",
+    "ids": [
+      "p92"
+    ]
+  },
+  "q121": {
+    "family": "scope-denied",
+    "ids": []
+  },
+  "q122": {
+    "family": "identifier",
+    "ids": [
+      "p93"
+    ]
+  },
+  "q123": {
+    "family": "unanswered",
+    "ids": []
+  },
+  "q124": {
+    "family": "person",
+    "ids": [
+      "p94"
+    ]
+  },
+  "q125": {
+    "family": "conflict",
+    "ids": []
+  },
+  "q126": {
+    "family": "conflict-evidence",
+    "ids": [
+      "p95",
+      "p96"
+    ]
+  },
+  "q127": {
+    "family": "future",
+    "ids": []
+  },
+  "q128": {
+    "family": "unanswered",
+    "ids": []
+  }
+}

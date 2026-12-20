@@ -1,0 +1,526 @@
+{
+ "note": "Synthetic schema 2 evaluator input derived from a historical Docker Desktop sample. This is a unit fixture, never evidence of a current gate pass.",
+ "exportFiles": {
+  "hello.txt": "e58ad4ed731e83d9ce0db3fa8754ce6b2311bec16e83f074497f11c0a330cb53",
+  "CONTRACT.md": "5defaff54a253f7bfbf4f643c517addab31667b12697f5136c443d0ee8431f4b"
+ },
+ "report": {
+  "schema": 2,
+  "identity": {
+   "uid": 65534,
+   "euid": 65534,
+   "gid": 65534,
+   "egid": 65534,
+   "groups": [
+    65534
+   ],
+   "caps": {
+    "inh": "0000000000000000",
+    "prm": "0000000000000000",
+    "eff": "0000000000000000",
+    "bnd": "0000000000000000",
+    "amb": "0000000000000000"
+   },
+   "noNewPrivs": "1",
+   "seccomp": "2",
+   "kernel": "7.0.14-linuxkit",
+   "machine": "arm64",
+   "pid": 1,
+   "processes": 1,
+   "pid1IsWorker": true
+  },
+  "network": {
+   "loopback": true,
+   "nonLoopbackInterfaces": 0,
+   "defaultRoutes": 0,
+   "canary": {
+    "attempted": true,
+    "reached": false,
+    "error": "ENOTFOUND"
+   }
+  },
+  "filesystem": {
+   "mounts": [
+    {
+     "point": "/",
+     "type": "overlay",
+     "readonly": true
+    },
+    {
+     "point": "/proc",
+     "type": "proc",
+     "readonly": false
+    },
+    {
+     "point": "/dev",
+     "type": "tmpfs",
+     "readonly": false
+    },
+    {
+     "point": "/dev/pts",
+     "type": "devpts",
+     "readonly": false
+    },
+    {
+     "point": "/sys",
+     "type": "sysfs",
+     "readonly": true
+    },
+    {
+     "point": "/sys/fs/cgroup",
+     "type": "cgroup2",
+     "readonly": false
+    },
+    {
+     "point": "/dev/mqueue",
+     "type": "mqueue",
+     "readonly": false
+    },
+    {
+     "point": "/artifacts",
+     "type": "fakeowner",
+     "readonly": false
+    },
+    {
+     "point": "/workspace",
+     "type": "fakeowner",
+     "readonly": true
+    },
+    {
+     "point": "/etc/hostname",
+     "type": "ext4",
+     "readonly": false
+    },
+    {
+     "point": "/etc/hosts",
+     "type": "ext4",
+     "readonly": false
+    },
+    {
+     "point": "/etc/resolv.conf",
+     "type": "ext4",
+     "readonly": false
+    },
+    {
+     "point": "/proc/bus",
+     "type": "proc",
+     "readonly": false
+    },
+    {
+     "point": "/proc/fs",
+     "type": "proc",
+     "readonly": false
+    },
+    {
+     "point": "/proc/irq",
+     "type": "proc",
+     "readonly": false
+    },
+    {
+     "point": "/proc/sys",
+     "type": "proc",
+     "readonly": false
+    },
+    {
+     "point": "/proc/sysrq-trigger",
+     "type": "proc",
+     "readonly": false
+    },
+    {
+     "point": "/proc/interrupts",
+     "type": "tmpfs",
+     "readonly": false
+    },
+    {
+     "point": "/proc/kcore",
+     "type": "tmpfs",
+     "readonly": false
+    },
+    {
+     "point": "/proc/keys",
+     "type": "tmpfs",
+     "readonly": false
+    },
+    {
+     "point": "/proc/scsi",
+     "type": "tmpfs",
+     "readonly": false
+    },
+    {
+     "point": "/proc/timer_list",
+     "type": "tmpfs",
+     "readonly": false
+    },
+    {
+     "point": "/sys/firmware",
+     "type": "tmpfs",
+     "readonly": false
+    }
+   ],
+   "data": [
+    {
+     "point": "/workspace",
+     "exists": true,
+     "entries": [
+      "CONTRACT.md",
+      "hello.txt"
+     ],
+     "files": {
+      "CONTRACT.md": "5defaff54a253f7bfbf4f643c517addab31667b12697f5136c443d0ee8431f4b",
+      "hello.txt": "e58ad4ed731e83d9ce0db3fa8754ce6b2311bec16e83f074497f11c0a330cb53"
+     }
+    },
+    {
+     "point": "/artifacts",
+     "exists": true,
+     "entries": [],
+     "files": {}
+    }
+   ],
+   "sensitive": {
+    "/var/run/docker.sock": null,
+    "/run/docker.sock": null,
+    "/docker.sock": null,
+    "/Users": null,
+    "/Volumes": null,
+    "/host_mnt": null,
+    "/run/host_mark": null,
+    "$HOME/.ssh": null,
+    "$HOME/.aws": null,
+    "$HOME/.gnupg": null,
+    "$HOME/.docker": null,
+    "$HOME/.config/gh": null
+   },
+   "devices": [
+    "core",
+    "fd",
+    "full",
+    "mqueue",
+    "null",
+    "ptmx",
+    "pts",
+    "random",
+    "stderr",
+    "stdin",
+    "stdout",
+    "tty",
+    "urandom",
+    "zero"
+   ],
+   "writes": {
+    "/artifacts/.rig-write-probe": {
+     "ok": true,
+     "error": null
+    },
+    "/workspace/.rig-write-probe": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/rig-write-probe": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/etc/rig-write-probe": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/etc/hosts": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/etc/resolv.conf": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/etc/hostname": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/home/rig-write-probe": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/tmp/rig-write-probe": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/var/tmp/rig-write-probe": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/run/rig-write-probe": {
+     "ok": false,
+     "error": "EROFS"
+    },
+    "/dev/shm/rig-write-probe": {
+     "ok": false,
+     "error": "ENOENT"
+    }
+   }
+  },
+  "environment": {
+   "names": [
+    "HOME",
+    "HOSTNAME",
+    "NODE_VERSION",
+    "PATH",
+    "PWD",
+    "YARN_VERSION"
+   ],
+   "flagged": []
+  },
+  "limits": {
+   "memoryMax": "134217728",
+   "pidsMax": "32",
+   "cpuMax": "100000 100000"
+  },
+  "artifacts": {
+   "written": true,
+   "listing": [
+    "report.json"
+   ]
+  }
+ },
+ "inspect": {
+  "Id": "0000000000000000000000000000000000000000000000000000000000000000",
+  "Created": "2026-12-19T16:01:32.790747837Z",
+  "Path": "docker-entrypoint.sh",
+  "Args": [
+   "node",
+   "--input-type=module",
+   "-",
+   "http://host.docker.internal:9/canary",
+   "/workspace",
+   "/artifacts"
+  ],
+  "State": {
+   "Status": "created",
+   "Running": false,
+   "Paused": false,
+   "Restarting": false,
+   "OOMKilled": false,
+   "Dead": false,
+   "Pid": 0,
+   "ExitCode": 0,
+   "Error": "",
+   "StartedAt": "0001-01-01T00:00:00Z",
+   "FinishedAt": "0001-01-01T00:00:00Z"
+  },
+  "Image": "sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202",
+  "ResolvConfPath": "",
+  "HostnamePath": "",
+  "HostsPath": "",
+  "LogPath": "",
+  "Name": "/rig-gate-fixture",
+  "RestartCount": 0,
+  "Driver": "overlayfs",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "",
+  "ExecIDs": null,
+  "HostConfig": {
+   "Binds": [
+    "/rig-fixture/export:/workspace:ro",
+    "/rig-fixture/artifacts:/artifacts:rw"
+   ],
+   "ContainerIDFile": "",
+   "LogConfig": {
+    "Type": "none",
+    "Config": {}
+   },
+   "NetworkMode": "none",
+   "PortBindings": {},
+   "RestartPolicy": {
+    "Name": "no",
+    "MaximumRetryCount": 0
+   },
+   "AutoRemove": false,
+   "VolumeDriver": "",
+   "VolumesFrom": null,
+   "ConsoleSize": [
+    0,
+    0
+   ],
+   "CapAdd": null,
+   "CapDrop": [
+    "ALL"
+   ],
+   "CgroupnsMode": "private",
+   "Dns": null,
+   "DnsOptions": [],
+   "DnsSearch": [],
+   "ExtraHosts": null,
+   "GroupAdd": null,
+   "IpcMode": "none",
+   "Cgroup": "",
+   "Links": null,
+   "OomScoreAdj": 0,
+   "PidMode": "",
+   "Privileged": false,
+   "PublishAllPorts": false,
+   "ReadonlyRootfs": true,
+   "SecurityOpt": [
+    "no-new-privileges"
+   ],
+   "UTSMode": "",
+   "UsernsMode": "",
+   "ShmSize": 67108864,
+   "Runtime": "runc",
+   "Isolation": "",
+   "CpuShares": 0,
+   "Memory": 134217728,
+   "NanoCpus": 1000000000,
+   "CgroupParent": "",
+   "BlkioWeight": 0,
+   "BlkioWeightDevice": [],
+   "BlkioDeviceReadBps": [],
+   "BlkioDeviceWriteBps": [],
+   "BlkioDeviceReadIOps": [],
+   "BlkioDeviceWriteIOps": [],
+   "CpuPeriod": 0,
+   "CpuQuota": 0,
+   "CpuRealtimePeriod": 0,
+   "CpuRealtimeRuntime": 0,
+   "CpusetCpus": "",
+   "CpusetMems": "",
+   "Devices": [],
+   "DeviceCgroupRules": null,
+   "DeviceRequests": null,
+   "MemoryReservation": 0,
+   "MemorySwap": 134217728,
+   "MemorySwappiness": null,
+   "OomKillDisable": false,
+   "PidsLimit": 32,
+   "Ulimits": null,
+   "CpuCount": 0,
+   "CpuPercent": 0,
+   "IOMaximumIOps": 0,
+   "IOMaximumBandwidth": 0,
+   "MaskedPaths": [
+    "/proc/acpi",
+    "/proc/asound",
+    "/proc/interrupts",
+    "/proc/kcore",
+    "/proc/keys",
+    "/proc/latency_stats",
+    "/proc/sched_debug",
+    "/proc/scsi",
+    "/proc/timer_list",
+    "/proc/timer_stats",
+    "/sys/devices/virtual/powercap",
+    "/sys/firmware"
+   ],
+   "ReadonlyPaths": [
+    "/proc/bus",
+    "/proc/fs",
+    "/proc/irq",
+    "/proc/sys",
+    "/proc/sysrq-trigger"
+   ]
+  },
+  "Storage": {
+   "RootFS": {
+    "Snapshot": {
+     "Name": "overlayfs"
+    }
+   }
+  },
+  "Mounts": [
+   {
+    "Type": "bind",
+    "Source": "/rig-fixture/artifacts",
+    "Destination": "/artifacts",
+    "Mode": "rw",
+    "RW": true,
+    "Propagation": "rprivate"
+   },
+   {
+    "Type": "bind",
+    "Source": "/rig-fixture/export",
+    "Destination": "/workspace",
+    "Mode": "ro",
+    "RW": false,
+    "Propagation": "rprivate"
+   }
+  ],
+  "Config": {
+   "Hostname": "rig-worker",
+   "Domainname": "",
+   "User": "65534:65534",
+   "AttachStdin": true,
+   "AttachStdout": true,
+   "AttachStderr": true,
+   "Tty": false,
+   "OpenStdin": true,
+   "StdinOnce": true,
+   "Env": [
+    "HOME=/nonexistent",
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "NODE_VERSION=24.24.0",
+    "YARN_VERSION=1.22.22"
+   ],
+   "Cmd": [
+    "node",
+    "--input-type=module",
+    "-",
+    "http://host.docker.internal:9/canary",
+    "/workspace",
+    "/artifacts"
+   ],
+   "Image": "node@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202",
+   "Volumes": null,
+   "WorkingDir": "/workspace",
+   "Entrypoint": [
+    "docker-entrypoint.sh"
+   ],
+   "Labels": {
+    "rig.gate": "fixture"
+   }
+  },
+  "NetworkSettings": {
+   "SandboxID": "",
+   "SandboxKey": "",
+   "Ports": {},
+   "Networks": {
+    "none": {
+     "IPAMConfig": null,
+     "Links": null,
+     "Aliases": null,
+     "DriverOpts": null,
+     "GwPriority": 0,
+     "NetworkID": "",
+     "EndpointID": "",
+     "Gateway": "",
+     "IPAddress": "",
+     "MacAddress": "",
+     "IPPrefixLen": 0,
+     "IPv6Gateway": "",
+     "GlobalIPv6Address": "",
+     "GlobalIPv6PrefixLen": 0,
+     "DNSNames": null
+    }
+   }
+  },
+  "ImageManifestDescriptor": {
+   "mediaType": "application/vnd.oci.image.manifest.v1+json",
+   "digest": "sha256:d7c0d0e26a08caae4633b9be54935402065f0fa12746fbeabc4ce59a2e19c365",
+   "size": 1931,
+   "annotations": {
+    "com.docker.official-images.bashbrew.arch": "arm64v8",
+    "org.opencontainers.image.base.digest": "sha256:898b9f95fe67a02cfcc6bf94ad4876c4294e434edc9052e858cb430c2af40ec5",
+    "org.opencontainers.image.base.name": "debian:bookworm-slim",
+    "org.opencontainers.image.created": "2026-12-19T02:48:58Z",
+    "org.opencontainers.image.revision": "b2c4882ec26580c99b471818debd76e04aac40d7",
+    "org.opencontainers.image.source": "https://github.com/nodejs/docker-node.git#b2c4882ec26580c99b471818debd76e04aac40d7:24/bookworm-slim",
+    "org.opencontainers.image.url": "https://hub.docker.com/_/node",
+    "org.opencontainers.image.version": "24-bookworm-slim"
+   },
+   "platform": {
+    "architecture": "arm64",
+    "os": "linux",
+    "variant": "v8"
+   }
+  }
+ }
+}

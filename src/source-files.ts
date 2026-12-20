@@ -1,0 +1,133 @@
+// The input is an explicit UTF-8 snapshot. Logical names are never resolved
+// against a filesystem. Only a new import can advance the project base.
+import {randomUUID} from 'node:crypto';
+import type {DatabaseSync} from 'node:sqlite';
+import {type Data,digest,expected,fail,id,missing,stale,textField} from './contracts.ts';
+
+export const fileSchema=`CREATE TABLE source_entries (
+ project_id TEXT NOT NULL REFERENCES projects(id),file_id TEXT NOT NULL,principal_id TEXT NOT NULL,
+ generation INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,revision INTEGER NOT NULL,
+ content TEXT NOT NULL,base_digest TEXT NOT NULL,PRIMARY KEY(project_id,file_id),
+ UNIQUE(project_id,principal_id,generation,name)
+) STRICT;
+CREATE TABLE source_drafts (
+ project_id TEXT NOT NULL,work_item_id TEXT NOT NULL,task_id TEXT NOT NULL,session_id TEXT NOT NULL,
+ file_id TEXT NOT NULL,base_digest TEXT NOT NULL,original TEXT NOT NULL,content TEXT,revision INTEGER NOT NULL,
+ PRIMARY KEY(project_id,work_item_id,task_id,session_id,file_id),
+ FOREIGN KEY(project_id,work_item_id,task_id,session_id) REFERENCES sessions,
+ FOREIGN KEY(project_id,file_id) REFERENCES source_entries ON DELETE CASCADE
+) STRICT;`;
+
+export {relativeName as sourceName,content as sourceText};
+const kinds=new Set(['source','test','contract','ticket','ci','release','metrics','logs','pager','directory','decision']);
+const where='project_id=? AND work_item_id=? AND task_id=? AND session_id=?';
+function relativeName(v:unknown){
+  const name=textField(v,180);
+  if(!name.split('/').every(p=>/^[\p{L}\p{N}_@][\p{L}\p{N}_@. -]{0,79}$/u.test(p)&&!/[. ]$/.test(p))||
+      name.normalize('NFC')!==name||/(^|\/)(node_modules|credentials?|secrets?|id_rsa|id_ed25519)([./]|$)|\.(pem|p12|key|keystore|env)$/i.test(name))
+    fail(400,'Choose a relative source name without hidden or sensitive entries.');
+  return name;
+}
+function content(v:unknown){
+  const text=textField(v,64000,true);
+  if(Buffer.byteLength(JSON.stringify(text))>96000||/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(text))fail(400,'Unsupported source text or size.');
+  if(/-----BEGIN [^\n]*PRIVATE KEY-----|(?:^|\s)(?:password|secret|access[_-]?token|api[_-]?key)\s*[:=]\s*["']?[^\s"']{8}/im.test(text))
+    fail(400,'Remove sensitive material before adding a snapshot.');
+  return text;
+}
+
+// Preserve terminators in the comparison. One hunk spans the changed region
+// with at most three lines of context on each side. No shell, Git or plugins.
+export function unified(name:string,left:string,right:string){
+  if(left===right)return '';
+  const lines=(s:string):string[]=>s.match(/[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+$/g)??[];
+  const before=lines(left),after=lines(right),min=Math.min(before.length,after.length);
+  let start=0,tail=0;
+  while(start<min&&before[start]===after[start])start++;
+  while(tail<min-start&&before[before.length-tail-1]===after[after.length-tail-1])tail++;
+  const head=Math.max(0,start-3),skip=Math.max(0,tail-3);
+  const range=(n:number)=>[n?head+1:0,n-head-skip].join(',');
+  const show=(rows:string[],prefix:string)=>rows.map(x=>prefix+x+(x.endsWith('\n')?'':x.endsWith('\r')?'\n':'\n\\ No newline at end of file\n')).join('');
+  return '--- a/'+name+'\n+++ b/'+name+'\n@@ -'+range(before.length)+' +'+range(after.length)+' @@\n'
+    +show(before.slice(head,start),' ')+show(before.slice(start,before.length-tail),'-')
+    +show(after.slice(start,after.length-tail),'+')+show(after.slice(after.length-tail,after.length-skip),' ');
+}
+
+export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
+  const scope=[p,ctx.workItemId,ctx.taskId,ctx.sessionId];
+  const generation=db.prepare('SELECT generation FROM root_identity WHERE project_id=?').get(p)?.generation??0;
+  const args=[p,ctx.principalId,generation];
+  const list=()=>db.prepare(`SELECT f.file_id AS fileId,name,kind,CAST(f.revision AS TEXT) AS revision,
+    f.base_digest AS baseDigest,CAST(COALESCE(d.revision,0) AS TEXT) AS draftRevision,
+    d.content IS NOT NULL AS hasDraft,CASE WHEN d.content IS NULL THEN 0 ELSE d.base_digest<>f.base_digest END AS conflict,
+    CASE WHEN d.content IS NULL THEN 0 ELSE d.content<>f.content END AS changed
+    FROM source_entries f LEFT JOIN source_drafts d ON f.project_id=d.project_id AND d.file_id=f.file_id
+    AND d.work_item_id=? AND d.task_id=? AND d.session_id=?
+    WHERE f.project_id=? AND f.principal_id=? AND f.generation=? AND NOT EXISTS(
+      SELECT 1 FROM incoming_inputs i WHERE i.project_id=f.project_id AND i.file_id=f.file_id
+        AND (i.work_item_id<>? OR i.task_id<>?)) ORDER BY name`)
+    .all(...scope.slice(1),...args,ctx.workItemId,ctx.taskId).map(r=>({...r,hasDraft:!!r.hasDraft,changed:!!r.changed,conflict:!!r.conflict}) as Data);
+  const manifest=(files=list())=>digest([scope,generation,files]);
+  function open(fileId:string):Data{
+    const file=list().find(f=>f.fileId===id(fileId));
+    if(!file)missing();
+    const source=db.prepare('SELECT content FROM source_entries WHERE project_id=? AND principal_id=? AND generation=? AND file_id=?').get(...args,fileId);
+    if(!source)missing();
+    const saved=db.prepare('SELECT original,content FROM source_drafts WHERE '+where+' AND file_id=?').get(...scope,fileId);
+    return {...file,base:String(source.content),text:String(saved?.content??source.content),originalBase:String(saved?.content!=null?saved.original:source.content)};
+  }
+  function handle(op:string,a:Data):Data{
+    const files=list();
+    if(op==='file.list')return {files,manifestDigest:manifest(files)};
+    if(op==='file.import'){
+      if(files.length>=128)fail(413,'Snapshot limit reached.');
+      const name=relativeName(a.name),text=content(a.text),fileId=randomUUID();
+      if(!kinds.has(a.kind))fail(400,'Unknown source kind.');
+      const k=name.toLowerCase();
+      if(!Object.hasOwn(ctx,'inbound')&&(k==='inbox'||k.startsWith('inbox/')))fail(400,'Choose a name outside the incoming folder.');
+      if(files.some(f=>{const n=f.name.toLowerCase();return n===k||n.startsWith(k+'/')||k.startsWith(n+'/')}))
+        fail(409,'Name already exists. Review the current snapshot.');
+      db.prepare('INSERT INTO source_entries VALUES(?,?,?,?,?,?,1,?,?)').run(p,fileId,ctx.principalId,generation,name,a.kind,text,digest([fileId,1,text]));
+      return {fileId,revision:'1'};
+    }
+    const fileId=id(a.fileId);
+    const row=open(fileId);
+    if(op==='file.open')return row;
+    if(op==='file.diff')return {diff:unified(row.name,row.originalBase,row.text),manifestDigest:manifest(files),conflict:row.conflict};
+    if(a.baseDigest!==row.baseDigest)stale();
+    if(op==='file.previewEdit'){
+      expected(a.expectedRevision,row.draftRevision);
+      if(row.conflict)stale();
+      const candidate=content(a.text);
+      return {diff:unified(row.name,row.text,candidate),fileId,baseDigest:row.baseDigest,draftRevision:row.draftRevision};
+    }
+    if(op==='file.replace'||op==='file.remove'){
+      expected(a.expectedRevision,row.revision);
+      if(op==='file.remove'){
+        if(db.prepare('SELECT 1 FROM source_drafts WHERE project_id=? AND file_id=? AND content IS NOT NULL').get(p,fileId))fail(409,'Resolve drafts before removing the snapshot.');
+        db.prepare('DELETE FROM source_entries WHERE project_id=? AND file_id=?').run(p,fileId);
+        return {fileId,deleted:true};
+      }
+      const text=content(a.text),revision=Number(row.revision)+1;
+      db.prepare('UPDATE source_entries SET content=?,revision=?,base_digest=? WHERE project_id=? AND file_id=?')
+        .run(text,revision,digest([fileId,revision,text]),p,fileId);
+      return {fileId,revision:String(revision)};
+    }
+    expected(a.expectedRevision,row.draftRevision);
+    if(op==='file.discardDraft'){
+      if(!row.hasDraft)missing();
+      db.prepare("UPDATE source_drafts SET original='',content=NULL,revision=revision+1 WHERE "+where+' AND file_id=?').run(...scope,fileId);
+      return {fileId,discarded:true,revision:String(Number(row.draftRevision)+1)};
+    }
+    if(op!=='file.saveDraft')missing();
+    expected(a.expectedTaskRevision,ctx.taskRevision);
+    if(row.conflict?a.rebase!==true:a.rebase!==undefined&&a.rebase!==false)stale();
+    const revision=Number(row.draftRevision)+1;
+    db.prepare(`INSERT INTO source_drafts VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT DO UPDATE SET content=excluded.content,base_digest=excluded.base_digest,
+      original=excluded.original,revision=excluded.revision`)
+      .run(...scope,fileId,row.baseDigest,row.base,content(a.text),revision);
+    return {fileId,revision:String(revision)};
+  }
+  return {list,manifest,open,handle};
+}

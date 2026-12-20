@@ -1,0 +1,291 @@
+import {posix} from 'node:path';
+import {citation,compare,mapId,type Citation,type Edge,type EntityKind,type MapGraph,type MappedFile,type Node,type Relation,type Snapshot} from './model.ts';
+import {matchingPathCandidates,moduleCandidates,type StaticFacts,type StaticModule,type StaticReference} from './static.ts';
+
+const maxNodes=5000,maxEdges=8000,maxProposals=32000;
+const serviceKinds=new Set(['calls','depends','imports','uses','implements','publishes','subscribes','event']);
+type Scoped={snapshot:Snapshot;anchor:Node;keys:Map<string,Set<string>>;files:Map<string,Node>;defaultService:Node|null;
+  serviceDirectories:Map<string,Node|null>;modules:Map<string,StaticModule>};
+type Ownership={node:Node;scope:Scoped;service:string|null;environment:string|null;path:string|null};
+const under=(directory:string,path:string)=>directory==='.'||path===directory||path.startsWith(directory+'/');
+
+function index<K,V>(map:Map<K,Set<V>>,key:K,value:V){
+  const set=map.get(key)??new Set<V>();
+  set.add(value);
+  map.set(key,set);
+}
+function mergeCitations(a:Citation[],b:Citation[]){
+  return [...new Map([...a,...b].map(c=>[c.id,c])).values()].slice(0,20);
+}
+
+export function buildGraph(project:string,principal:string,snapshots:Snapshot[]):MapGraph{
+  const nodes=new Map<string,Node>(),edges=new Map<string,Edge>();
+  const keys=new Map<string,Set<string>>(),aliases=new Map<string,Set<string>>();
+  const packageNames=new Map<string,Set<string>>();
+  const scopes:Scoped[]=[],ownership:Ownership[]=[];
+  let unresolved=0,proposals=0,truncated=false;
+
+  function addNode(node:Node,scope?:Scoped):Node|null{
+    const old=nodes.get(node.id);
+    if(old){
+      old.sourceIds=[...new Set([...old.sourceIds,...node.sourceIds])];
+      old.aliases=[...new Set([...old.aliases,...node.aliases])].slice(0,40);
+      old.citations=mergeCitations(old.citations,node.citations);
+    }else if(nodes.size>=maxNodes){
+      truncated=true;
+      return null;
+    }else nodes.set(node.id,node);
+    const target=old??node;
+    if(scope)index(scope.keys,node.key,node.id);
+    index(keys,node.key,node.id);
+    if(node.kind!=='file'){
+      for(const alias of [node.name,...node.aliases])index(aliases,alias,node.id);
+    }
+    return target;
+  }
+
+  function resolve(scope:Scoped,key:string,environment:string|null=null,serviceOnly=false):Node|null{
+    const eligible=(set?:Set<string>)=>{
+      const found=[...(set??[])].map(id=>nodes.get(id)!)
+        .filter(n=>(!serviceOnly||n.kind==='service')&&(!environment||!n.environment||environment===n.environment));
+      const specific=environment?found.filter(n=>n.environment===environment):[];
+      return specific.length?specific:found;
+    };
+    const local=eligible(scope.keys.get(key));
+    if(local.length)return local.length===1?local[0]:null;
+    const exact=eligible(keys.get(key));
+    if(exact.length)return exact.length===1?exact[0]:null;
+    const named=eligible(aliases.get(key));
+    return named.length===1?named[0]:null;
+  }
+
+  function addEdge(from:Node,to:Node,relation:Pick<Relation,'kind'|'certainty'|'environment'|'propagation'|'change'>,citations:Citation[],transition=false){
+    if(from.id===to.id)return;
+    const environment=relation.environment??from.environment??to.environment;
+    if(!relation.environment&&from.environment&&to.environment&&from.environment!==to.environment){
+      unresolved++;
+      return;
+    }
+    const propagation=relation.certainty==='observed'&&relation.change&&citations.some(cite=>cite.artifact&&cite.line)
+      ?relation.propagation:'unknown';
+    const change=propagation==='unknown'?null:relation.change??null;
+    const id=mapId(project,principal,from.id,to.id,relation.kind,environment,transition,change);
+    const old=edges.get(id);
+    if(old){
+      old.citations=mergeCitations(old.citations,citations);
+      const next=relation.certainty;
+      const rank={inferred:0,declared:1,observed:2,conflicting:3};
+      if(rank[next]>rank[old.certainty])old.certainty=next;
+      if(old.propagation==='unknown')old.propagation=propagation;
+      else if(propagation!=='unknown'&&old.propagation!==propagation)old.certainty='conflicting';
+      return;
+    }
+    if(edges.size>=maxEdges){
+      truncated=true;
+      return;
+    }
+    edges.set(id,{id,from:from.id,to:to.id,kind:relation.kind,certainty:relation.certainty,
+      propagation,change,environment,citations,serviceTransition:transition});
+  }
+
+  const contains={kind:'contains',certainty:'declared',environment:null,propagation:'unknown'} as const;
+  const inferredContains={...contains,certainty:'inferred'} as const;
+  const sourceKind:Record<Snapshot['binding']['kind'],EntityKind>={repo:'repository',folder:'folder',link:'link',service:'service-source'};
+  const base=(id:string,key:string,name:string,kind:EntityKind,sourceId:string,citations:Citation[]):Node=>
+    ({id,key,name,kind,sourceIds:[sourceId],citations,aliases:[],serviceIds:[],environment:null,version:null});
+
+  for(const snapshot of snapshots){
+    const {binding}=snapshot;
+    const id=mapId(project,principal,binding.id,'source');
+    const anchor=addNode(base(id,'source:'+binding.id,binding.name,sourceKind[binding.kind],binding.id,[citation(binding.id)]));
+    if(!anchor)continue;
+    const scope:Scoped={snapshot,anchor,keys:new Map(),files:new Map(),defaultService:null,serviceDirectories:new Map(),modules:new Map()};
+    scopes.push(scope);
+    const artifacts=new Map(snapshot.files.map(file=>[file.path,file.blobId]));
+    const services=snapshot.entities.filter(e=>e.kind==='service');
+    if(binding.mode==='snapshot'&&binding.kind!=='link'&&services.length===0){
+      const fallback=base(mapId(project,principal,binding.id,'default-service'),binding.name,binding.name,'service',binding.id,[citation(binding.id)]);
+      scope.defaultService=addNode(fallback,scope);
+      if(scope.defaultService){
+        anchor.serviceIds.push(scope.defaultService.id);
+        addEdge(anchor,scope.defaultService,inferredContains,[citation(binding.id)]);
+      }
+    }
+    for(const entity of snapshot.entities){
+      const {key,name,kind,path,line,environment,version}=entity;
+      const id=kind==='service'?mapId(project,principal,'service',key,environment,version):mapId(project,principal,binding.id,'entity',key);
+      const declared=base(id,key,name,kind,binding.id,[citation(binding.id,path,line,null,path?artifacts.get(path):null)]);
+      const node=addNode({...declared,environment,version,aliases:entity.aliases},scope);
+      if(node){
+        addEdge(anchor,node,contains,declared.citations);
+        if(kind!=='service')ownership.push({node,scope,service:entity.service,environment,path});
+        else{
+          anchor.serviceIds.push(node.id);
+          if(path){
+            const directory=posix.dirname(path);
+            const prior=scope.serviceDirectories.get(directory);
+            if(prior===undefined||prior?.id===node.id)scope.serviceDirectories.set(directory,node);
+            else{
+              scope.serviceDirectories.set(directory,null);
+              unresolved++;
+            }
+          }
+        }
+        if(services.length===1&&kind==='service')scope.defaultService=node;
+      }
+    }
+    for(const file of snapshot.files){
+      const id=mapId(project,principal,binding.id,'file',file.path);
+      const node=addNode(base(id,'file:'+file.path,file.path,'file',binding.id,[citation(binding.id,file.path,null,null,file.blobId)]),scope);
+      if(!node)continue;
+      scope.files.set(file.path,node);
+      ownership.push({node,scope,service:file.service,environment:null,path:file.path});
+      addEdge(anchor,node,contains,node.citations);
+    }
+    const knownPythonRoots=new Set<string>();
+    function addModule(file:MappedFile,module:StaticModule,basis?:MappedFile){
+      const directory=posix.dirname(file.path);
+      const moduleCitation=citation(binding.id,file.path,module.line,null,file.blobId);
+      const citations=basis?[moduleCitation,citation(binding.id,basis.path,1,null,basis.blobId)]:[moduleCitation];
+      if(module.ecosystem==='go'||module.ecosystem==='npm')scope.modules.set(module.ecosystem+':'+directory,module);
+      if(!services.length&&/^(?:apps|services)\/[^/]+$/.test(directory)&&!scope.serviceDirectories.has(directory)){
+        const id=mapId(project,principal,binding.id,'service-directory',directory);
+        const derived=base(id,'service-directory:'+directory,posix.basename(directory),'service',binding.id,citations);
+        const owner=addNode(derived,scope);
+        if(owner){
+          scope.serviceDirectories.set(directory,owner);
+          scope.anchor.serviceIds.push(owner.id);
+          addEdge(scope.anchor,owner,inferredContains,citations);
+        }
+      }
+      const moduleKey=module.ecosystem+':'+module.name;
+      const moduleId=mapId(project,principal,binding.id,'module',file.path,moduleKey);
+      const node=addNode({...base(moduleId,moduleKey,module.name,'package',binding.id,citations),version:module.version??null},scope);
+      if(node){
+        index(packageNames,moduleKey,node.id);
+        ownership.push({node,scope,service:file.service,environment:null,path:file.path});
+        addEdge(scope.anchor,node,inferredContains,citations);
+        const manifest=scope.files.get(file.path);
+        if(manifest)addEdge(manifest,node,inferredContains,citations);
+      }
+    }
+    const filesByPath=new Map(snapshot.files.map(file=>[file.path,file]));
+    for(const file of snapshot.files){
+      for(const module of (file.facts as StaticFacts).modules??[]){
+        if(module.ecosystem!=='python'){addModule(file,module);continue}
+        const dir=posix.dirname(file.path),paths=[posix.join(dir,module.name),posix.join(dir,'src',module.name)];
+        const markers=paths.flatMap(root=>[root+'.py',root+'/__init__.py']).map(path=>filesByPath.get(path))
+          .filter((row):row is MappedFile=>!!row);
+        if(markers.length!==1){unresolved++;continue}
+        if(knownPythonRoots.has(markers[0].path))continue;
+        knownPythonRoots.add(markers[0].path);
+        addModule(file,module,markers[0]);
+      }
+    }
+    for(const file of snapshot.files){
+      const path=/^(?:src\/)?([a-zA-Z_][\w]*)\/__init__\.py$/.exec(file.path);
+      if(path&&!knownPythonRoots.has(file.path))addModule(file,{ecosystem:'python',name:path[1],line:1});
+    }
+  }
+  for(const {node,scope,service,environment,path} of ownership){
+    const directory=[...scope.serviceDirectories.keys()].filter(dir=>path&&under(dir,path))
+      .sort((a,b)=>b.length-a.length)[0];
+    const owner=service?resolve(scope,service,environment,true):(directory===undefined?scope.defaultService:scope.serviceDirectories.get(directory));
+    if(owner){
+      node.serviceIds=[owner.id];
+      addEdge(owner,node,service?contains:inferredContains,node.citations);
+    }else if(service)unresolved++;
+  }
+  function connect(from:Node,to:Node,relation:Pick<Relation,'kind'|'certainty'|'environment'|'propagation'|'change'>,citations:Citation[]){
+    const isService=serviceKinds.has(relation.kind);
+    const direct=isService&&from.kind==='service'&&to.kind==='service';
+    addEdge(from,to,relation,citations,direct);
+    if(!isService||direct||from.kind==='topic'||to.kind==='topic')return;
+    const origin=from.kind==='service'?from:nodes.get(from.serviceIds[0]??'');
+    const target=to.kind==='service'?to:nodes.get(to.serviceIds[0]??'');
+    if(origin&&target)addEdge(origin,target,relation,citations,true);
+  }
+  function resolveStatic(scope:Scoped,from:string,ref:StaticReference):Node|null{
+    const {target,ecosystem}=ref;
+    if(target.startsWith('./')||target.startsWith('../')||ecosystem==='python'&&target.startsWith('.')){
+      const relative=matchingPathCandidates(from,target,ecosystem);
+      const candidates=[...new Set(relative.map(path=>scope.files.get(path)).filter((n):n is Node=>!!n))];
+      return candidates.length===1?candidates[0]:null;
+    }
+    if(ecosystem){
+      let requested:Record<string,string>|undefined;
+      if(ecosystem==='go'||ecosystem==='npm'){
+        const prefix=ecosystem+':';
+        const nearest=[...scope.modules].filter(([dir])=>dir.startsWith(prefix)&&under(dir.slice(prefix.length),from))
+          .sort(([a],[b])=>b.length-a.length)[0]?.[1];
+        if(nearest?.replacementsIncomplete||nearest?.replaced?.some(module=>target===module||target.startsWith(module+'/')))return null;
+        requested=nearest?.requires;
+      }
+      for(const name of moduleCandidates(ecosystem,target)){
+        const matching=packageNames.get(ecosystem+':'+name);
+        if(matching){
+          const exact=typeof requested?.[name]==='string'?requested[name]:null;
+          const candidates=[...matching].map(id=>nodes.get(id)!).filter(node=>!exact||node.version===exact);
+          return candidates.length===1?candidates[0]:null;
+        }
+      }
+    }
+    const exact=resolve(scope,target);
+    if(exact)return exact;
+    if(/^https?:\/\//.test(target)){
+      try{
+        const url=new URL(target);
+        if(!url.username&&!url.password)return resolve(scope,url.hostname,null,true);
+      }catch{/* Invalid URL-like tokens stay unresolved. */}
+    }
+    return null;
+  }
+  for(const scope of scopes){
+    const {snapshot}=scope,{binding}=snapshot;
+    const artifacts=new Map(snapshot.files.map(file=>[file.path,file.blobId]));
+    for(const def of snapshot.relations){
+      const from=scope.files.get(def.from)??resolve(scope,def.from,def.environment);
+      const to=scope.files.get(def.to)??resolve(scope,def.to,def.environment);
+      if(!from||!to){unresolved++;continue}
+      connect(from,to,def,[citation(binding.id,def.path,def.line,def.note,def.path?artifacts.get(def.path):null)]);
+    }
+    for(const file of snapshot.files){
+      const from=scope.files.get(file.path);
+      if(!from)continue;
+      if(file.facts.partial)truncated=true;
+      for(const ref of (file.facts as StaticFacts).references){
+        if(++proposals>maxProposals){truncated=true;break}
+        const to=resolveStatic(scope,file.path,ref);
+        if(!to){unresolved++;continue}
+        const origins=[citation(binding.id,file.path,ref.line,null,file.blobId)];
+        connect(from,to,{kind:ref.dependency?'depends':ref.kind,certainty:'inferred',environment:null,propagation:'unknown'},
+          to.kind==='package'?mergeCitations(origins,to.citations):origins);
+      }
+    }
+  }
+
+  // Collapse producer → topic → consumer into one service transition while retaining both bases.
+  const publishers=new Map<string,Set<Edge>>(),subscribers=new Map<string,Set<Edge>>();
+  for(const edge of edges.values()){
+    if(edge.kind==='publishes'&&nodes.get(edge.to)?.kind==='topic')index(publishers,edge.to,edge);
+    if(edge.kind==='subscribes'&&nodes.get(edge.from)?.kind==='topic')index(subscribers,edge.from,edge);
+  }
+  topicLinks: for(const [topic,incoming] of publishers){
+    for(const publish of incoming){
+      for(const subscribe of subscribers.get(topic)??[]){
+        if(++proposals>maxProposals){truncated=true;break topicLinks}
+        if(publish.environment&&subscribe.environment&&publish.environment!==subscribe.environment)continue;
+        const producer=nodes.get(publish.from)!,consumer=nodes.get(subscribe.to)!;
+        const from=producer.kind==='service'?producer:nodes.get(producer.serviceIds[0]??'');
+        const to=consumer.kind==='service'?consumer:nodes.get(consumer.serviceIds[0]??'');
+        if(!from||!to)continue;
+        const certainty=publish.certainty==='conflicting'||subscribe.certainty==='conflicting'?'conflicting':
+          publish.certainty==='inferred'||subscribe.certainty==='inferred'?'inferred':
+          publish.certainty==='observed'&&subscribe.certainty==='observed'?'observed':'declared';
+        addEdge(from,to,{kind:'event',certainty,environment:publish.environment??subscribe.environment,
+          propagation:subscribe.propagation,change:subscribe.change},mergeCitations(publish.citations,subscribe.citations),true);
+      }
+    }
+  }
+  return {nodes:[...nodes.values()].sort((a,b)=>compare(a.id,b.id)),edges:[...edges.values()].sort((a,b)=>compare(a.id,b.id)),unresolved,truncated};
+}

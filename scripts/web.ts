@@ -121,8 +121,8 @@ function intakeConfig(input:unknown){
     return {url:url as string,interval};
   }
   if(!isRecord(subscription))throw Error('Enter the enrolled event scope.');
-  only(subscription,'source type types instance purpose events seconds');
-  const {source,type,types,instance,purpose,events,seconds}=subscription;
+  only(subscription,'source type types instance purpose events seconds evidence');
+  const {source,type,types,instance,purpose,events,seconds,evidence}=subscription;
   if(typeof source!=='string'||!/^(?:urn:|\/)[a-zA-Z0-9.:/_-]{1,155}$/u.test(source)||
      type!==undefined&&(typeof type!=='string'||!/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/u.test(type)))
     throw Error('Enter an exact CloudEvent source and type.');
@@ -130,7 +130,7 @@ function intakeConfig(input:unknown){
   if(!bounded(events,1,1000)||!bounded(seconds,5,900))
     throw Error('Choose 1 to 1000 events and a lease of 5 to 900 seconds.');
   const scope={source,...(types===undefined?{}:{types}),...(type===undefined?{}:{type}),
-    ...(instance===undefined?{}:{instance}),purpose};
+    ...(instance===undefined?{}:{instance}),...(evidence===undefined?{}:{evidence}),purpose};
   const format=providerFeedFormat(input.format,scope);
   if(input.resume!==undefined&&(input.resume!==true||!format||!scope.instance))throw Error('Choose a labeled provider feed for restart recovery.');
   return {url:url as string,interval,...(format?{format}:{}),...(input.resume===true?{resume:true}:{}),subscription:{...scope,events,seconds}};

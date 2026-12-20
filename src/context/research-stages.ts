@@ -1,8 +1,9 @@
 import {digest,fail,isRecord,missing,stale,type Data} from '../contracts.ts';
-import {compareServiceEvidence,controlledEvidenceBasis} from '../controlled-research.ts';
+import {compareServiceEvidence,controlledEvidenceBasis,type FixtureAgreement} from '../controlled-research.ts';
 import {sensitive} from '../local-search.ts';
-import {researchPassage,researchSubject,type ResearchAnchor,type ResearchBasis,type ResearchTurn} from '../research.ts';
-import {followUpFocus} from '../research-evidence.ts';
+import {researchSubject,type ResearchAnchor,type ResearchBasis,type ResearchTurn} from '../research.ts';
+import {supportsContext,supportsTopic,topicalTerms} from '../research-evidence.ts';
+import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,type Focus,type Restriction} from '../research-answer.ts';
 import {procedure} from '../../server/pattern-catalog.ts';
 
 const phases=['team','organization','connected'] as const;
@@ -24,8 +25,8 @@ const revision=(value:unknown):value is string=>value==='0'||typeof value==='str
 
 type View={incarnation:string;policyVersion:string;visibilityVersion:string;generation:string};
 type BoardSnapshot={board:Data;view:View;basis:string;until:number;checkedAt:number};
-export type StagedResearchTurn={kind:'staged-research';projectId:string;scope:Stage;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];
-  boardBasis:string;view:View;privateBasis:ResearchBasis;dataset?:Dataset;connectedBasis?:string};
+export type StagedResearchTurn=Focus&{restriction?:Restriction;kind:'staged-research';projectId:string;scope:Stage;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];
+  boardBasis:string;view:View;privateBasis:ResearchBasis;dataset?:Dataset;connectedBasis?:string;agreement?:FixtureAgreement};
 export function isStagedResearch(value:unknown):value is StagedResearchTurn{
   return isRecord(value)&&value.kind==='staged-research';
 }
@@ -58,7 +59,7 @@ function rows(value:unknown,max:number):Data[]{
   return value;
 }
 
-function sharedHits(projectId:string,stage:'team'|'organization',board:Data,lookup:string[],anchors:ResearchAnchor[],focus:string[]){
+function sharedHits(projectId:string,stage:'team'|'organization',board:Data,lookup:string[],anchors:ResearchAnchor[],focus:string[],policy:Focus){
   const words=new Set(lookup),hits:Data[]=[];
   const projectName=typeof board.shareLabel==='string'&&board.shareLabel.length<=240&&!sensitive(board.shareLabel)
     ?board.shareLabel:'Shared project';
@@ -68,7 +69,7 @@ function sharedHits(projectId:string,stage:'team'|'organization',board:Data,look
       if(row.status!=='published'||!['fact','runbook','procedure'].includes(row.kind)||!uuid(knowledgeId)||!uuid(sourceId)||
         !counter(sourceRevision)||typeof title!=='string'||title.length>240||typeof text!=='string'||text.length>6000||
         sensitive(title)||sensitive(text))continue;
-      const hit=researchPassage(title,text,words,anchors,focus);
+      const hit=focusedPassage(title,text,words,anchors,focus,policy);
       if(hit)hits.push({...hit,projectId,projectName,title,tier:stage,kind:row.kind,sourceId,knowledgeId,
         revision:sourceRevision,boardRevision:board.revision,...(uuid(row.replaces)?{correction:true}:{})});
     }
@@ -81,7 +82,7 @@ function sharedHits(projectId:string,stage:'team'|'organization',board:Data,look
     const canonical=procedure(row.patternId),title=canonical?.label??patternNames.get(row.patternId);
     if(!title||seen.has(row.patternId))continue;
     seen.add(row.patternId);
-    const hit=researchPassage(row.patternId,title,words,anchors,focus);
+    const hit=focusedPassage(row.patternId,title,words,anchors,focus,policy);
     if(hit)hits.push({terms:hit.terms,excerpt:title,projectId,projectName,title,tier:stage,kind:'approved pattern',
       sourceId:row.patternId,revision:board.revision});
   }
@@ -122,31 +123,44 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
 
   const nextScope=action==='widen'?approvedScope:prior!.scope;
   const {words,lookup,anchors}=action==='ask'?researchSubject(question,prior!.words,prior!.anchors):previous;
-  const focus=action==='ask'?followUpFocus(question,anchors):previous.focus??[];
+  const policy=action==='ask'?contextFocus(question,anchors,prior!.words):{facet:previous.facet,subjects:previous.subjects};
+  const request=action==='ask'?question:isStagedResearch(previous)?'':previous.question;
+  const priorRestriction=previous.restriction??(!isStagedResearch(previous)?answerRestriction(previous.question,previous.anchors):undefined);
+  const restriction=action==='ask'?answerRestriction(question,anchors,priorRestriction):priorRestriction;
+  const focus=action==='ask'?evidenceFocus(question,anchors,policy.facet):previous.focus??[];
   const connectedDataset=nextScope==='connected'?(prior?.dataset??dataset) as Dataset:undefined;
-  let result:Data,until=start.until,connectedBasis:string|undefined;
+  let result:Data,until=start.until,connectedBasis:string|undefined,agreement:FixtureAgreement|undefined;
   if(connectedDataset){
-    const comparison=await compareServiceEvidence({question:lookup.join(' '),dataset:connectedDataset},check,start.until,anchors);
+    const topics=new Set(focus.length?focus:topicalTerms(new Set(lookup),anchors));
+    const subjects=policy.subjects?new Set(policy.subjects):undefined;
+    const accept=(text:string)=>!!(topics.size||anchors.length)&&!sensitive(text)&&supportsContext(anchors,text,[])&&
+      supportsTopic(text,topics)&&(!subjects||subjects.size>0&&supportsTopic(text,subjects));
+    const comparison=await compareServiceEvidence({question:lookup.join(' '),dataset:connectedDataset},check,start.until,anchors,
+      {accept,agreement:prior?.agreement});
     check();
     if(prior?.connectedBasis&&comparison.basis!==prior.connectedBasis)stale();
     const latest=await freshBoard(access,prior);
     if(latest.basis!==start.basis)stale();
     until=Math.min(until,latest.until);
     connectedBasis=comparison.basis;
-    result={...comparison.result,status:comparison.result.results.length?'partial':'unknown',synthetic:true};
+    agreement=comparison.agreement;
+    result={...comparison.result,synthetic:true,answer:{kind:'abstain',citations:[]}};
   }else{
     if(nextScope==='connected')missing();
-    const hits=sharedHits(projectId,nextScope,start.board,lookup,anchors,focus),results=hits.slice(0,maxResults);
-    const reason=results.some(hit=>hit.correction)?'A published correction matched. Check the cited revision.':
+    const hits=sharedHits(projectId,nextScope,start.board,lookup,anchors,focus,policy),results=hits.slice(0,maxResults);
+    const answer=groundedAnswer(request,lookup,anchors,results,!!restriction||hits.length>maxResults,policy.facet,focus);
+    const reason=answer.kind==='passage'?'Passage '+answer.citations[0]+' records the requested detail in the published revision.':differentAccounts(results)?
+      'The published passages give distinct accounts. Compare the cited revisions.':results.some(hit=>hit.competingPassages)?
+      'Published passages contain competing or qualified observations. Review the cited revision.':results.some(hit=>hit.correction)?'A published correction matched. Check the cited revision.':
       results.length?'Published evidence matched. Check the cited revisions before reaching a conclusion.':
       'No matching published evidence was visible in this scope.';
-    result={status:results.length?'partial':'unknown',reason,checked:[labels[nextScope]],terms:lookup,
+    result={status:results.length?'partial':'unknown',reason,answer,checked:[labels[nextScope]],terms:lookup,
       results,truncated:hits.length>maxResults,externalReads:0};
   }
   access.checkPrivate(privateBasis);
   const nextStage=phases[phases.indexOf(nextScope)+1];
-  const next:StagedResearchTurn={kind:'staged-research',projectId,scope:nextScope,words,lookup,anchors,focus,privateBasis,
-    boardBasis:start.basis,view:start.view,dataset:connectedDataset,connectedBasis};
+  const next:StagedResearchTurn={kind:'staged-research',projectId,scope:nextScope,words,lookup,anchors,focus,...policy,restriction,privateBasis,
+    boardBasis:start.basis,view:start.view,dataset:connectedDataset,connectedBasis,agreement};
   return {next,result:{...result,checkedAt:start.checkedAt,scope:nextScope,canWiden:!!nextStage,nextScope:nextStage,...lease(until)}};
 }
 
@@ -154,7 +168,7 @@ function privateSeed(previous:ResearchTurn|StagedResearchTurn):ResearchBasis{
   if(isStagedResearch(previous)||previous.filter!==undefined||!Array.isArray(previous.basis)||
     !Array.isArray(previous.lookup)||!Array.isArray(previous.words)||!Array.isArray(previous.anchors)||
     !isRecord(previous.evidenceBasis)||typeof previous.localBasis!=='string')missing();
-  const {lookup,anchors,focus,scopeTruncated,localBasis,evidenceBasis}=previous;
+  const {lookup,anchors,focus,facet,subjects,scopeTruncated,localBasis,localProof,evidenceBasis}=previous;
   const basis=previous.basis.map(({id,generation})=>({id,generation}));
-  return {lookup,anchors,focus,scopeTruncated,localBasis,evidenceBasis,basis};
+  return {lookup,anchors,focus,facet,subjects,scopeTruncated,localBasis,localProof,evidenceBasis,basis};
 }

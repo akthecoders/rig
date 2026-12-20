@@ -1,7 +1,8 @@
 import type {DatabaseSync} from 'node:sqlite';
-import {fail,isRecord,textField,type Data} from './contracts.ts';
+import {digest,fail,isRecord,textField,type Data} from './contracts.ts';
 import {sensitive,type ResearchAnchor} from './retrieval/runtime-rank.ts';
 import {supportsContext,supportsTopic,topicalTerms} from './research-evidence.ts';
+import {focusedPassage,type Focus} from './research-answer.ts';
 export {sensitive};
 
 // No secondary index, external service, model prompt or result cache. The
@@ -27,7 +28,7 @@ function searchTerms(value:unknown){
 }
 
 type Hit={kind:'checkpoint'|'document';workItemId:string;taskId:string;title:string;revision:string;
-  documentId?:string;excerpt:string;match:'phrase'|'terms'|'prefix'};
+  documentId?:string;canQuote?:boolean;competingPassages?:boolean;excerpt:string;match:'phrase'|'terms'|'prefix'};
 type Token={word:string;start:number;end:number};
 function tokenize(text:string):Token[]{
   return Array.from(text.matchAll(wordPattern),m=>({word:normalized(m[0]),start:m.index,end:m.index+m[0].length}));
@@ -100,50 +101,72 @@ function fields(content:string,document:boolean):string[]{
     ?[block.text]:[]);
 }
 
+type VisibleHead={kind:Hit['kind'];row:Data};
+export function savedProjection(db:DatabaseSync,projectId:string,actor:string){
+  const rows:VisibleHead[]=[];
+  let truncated=false;
+  for(const kind of ['checkpoint','document'] as const){
+    let count=0,bytes=0;
+    for(const row of db.prepare(kind==='document'?documentSql:checkpointSql).iterate(projectId,actor,maxHeads+1) as Iterable<Data>){
+      bytes+=Buffer.byteLength(row.content);
+      if(++count>maxHeads||bytes>maxBytes){truncated=true;break}
+      rows.push({kind,row});
+    }
+  }
+  // The digest covers the ordered, bounded rows that can affect ranking,
+  // including text, labels, visibility-filtered membership and truncation.
+  // Only this digest leaves the lifetime of the request.
+  return {stamp:()=>digest([projectId,actor,truncated,rows]),
+    search:(terms:string[],anchors:ResearchAnchor[]=[],focus:string[]=[],policy?:Focus)=>searchRows(projectId,rows,truncated,terms,anchors,focus,policy)};
+}
+
 export function localSearch(db:DatabaseSync,projectId:string,actor:string,query:unknown,anchors:ResearchAnchor[]=[],focus:string[]=[]){
   const terms=searchTerms(query);
+  return savedProjection(db,projectId,actor).search(terms,anchors,focus);
+}
+
+function searchRows(projectId:string,rows:VisibleHead[],truncated:boolean,terms:string[],anchors:ResearchAnchor[],focus:string[],policy?:Focus){
   const topics=new Set(focus.length?focus:anchors.length?topicalTerms(new Set(terms),anchors):[]);
   const hits:{score:number;hit:Hit}[]=[];
-  let truncated=false;
-  if(!terms.length)return {projectId,results:[],truncated};
-  for(const kind of ['checkpoint','document'] as const){
-    const docs=kind==='document';
-    let scanned=0,bytes=0;
-    for(const row of db.prepare(docs?documentSql:checkpointSql).iterate(projectId,actor,maxHeads+1) as Iterable<Data>){
-      bytes+=Buffer.byteLength(row.content);
-      if(++scanned>maxHeads||bytes>maxBytes){truncated=true;break}
-      const reference=typeof row.reference==='string'?row.reference:'';
-      const body=fields(row.content,docs);
-      const text=[row.title,reference,...body];
-      if(text.some(sensitive))continue;
-      const labels=[row.title,reference];
-      let best:ReturnType<typeof passage>;
-      for(const [index,field] of text.entries()){
-        if(index<2&&topics.size)continue;
-        const candidate=passage(field,terms,index!==1);
-        if(!candidate||!supportsTopic(candidate.excerpt,topics)||!supportsContext(anchors,candidate.excerpt,labels))continue;
-        if(index<2)candidate.score+=7;
-        if(!best||candidate.score>best.score)best=candidate;
-      }
-      // Let an exact task reference or title qualify a matching body passage.
-      // Require evidence in the body as well so context alone cannot inflate a result.
-      if(!best&&terms.length>1){
-        const context=tokenize(row.title+' '+reference).map(token=>token.word);
-        const missingTerms=terms.filter(term=>!context.includes(term));
-        const remainder=missingTerms.length?missingTerms:[...topics];
-        if(remainder.length>0&&remainder.length<terms.length){
-          for(const field of body){
-            const candidate=passage(field,remainder,false);
-            if(candidate&&supportsTopic(candidate.excerpt,topics)&&supportsContext(anchors,candidate.excerpt,labels)&&(!best||candidate.score>best.score))best=candidate;
-          }
-          if(best)best={...best,match:'terms',score:34};
-        }
-      }
-      if(!best)continue;
-      hits.push({score:best.score,hit:{kind,workItemId:row.work_item_id,taskId:row.task_id,
-        ...(docs?{documentId:row.document_id}:{}),title:clip(compact(row.title),120),
-        revision:row.revision,excerpt:best.excerpt,match:best.match}});
+  for(const {kind,row} of rows){
+    const reference=typeof row.reference==='string'?row.reference:'';
+    const body=fields(row.content,kind==='document');
+    const text=[row.title,reference,...body];
+    if(text.some(sensitive))continue;
+    if(policy?.facet||policy?.subjects){
+      const evidence=focusedPassage(row.title+' '+reference,body.join('\n'),new Set(terms),anchors,focus,policy);
+      if(evidence)hits.push({score:40+evidence.terms,hit:{kind,workItemId:row.work_item_id,taskId:row.task_id,
+        ...(kind==='document'?{documentId:row.document_id}:{}),title:clip(compact(row.title),120),revision:row.revision,
+        excerpt:evidence.excerpt,match:'terms',...('canQuote' in evidence&&{canQuote:evidence.canQuote,competingPassages:evidence.competingPassages})}});
+      continue;
     }
+    const labels=[row.title,reference];
+    let best:ReturnType<typeof passage>;
+    for(const [index,field] of text.entries()){
+      if(index<2&&topics.size)continue;
+      const candidate=passage(field,terms,index!==1);
+      if(!candidate||!supportsTopic(candidate.excerpt,topics)||!supportsContext(anchors,candidate.excerpt,labels))continue;
+      if(index<2)candidate.score+=7;
+      if(!best||candidate.score>best.score)best=candidate;
+    }
+    // Let an exact task reference or title qualify a matching body passage.
+    // Require evidence in the body as well so context alone cannot inflate a result.
+    if(!best&&terms.length>1){
+      const context=tokenize(row.title+' '+reference).map(token=>token.word);
+      const missingTerms=terms.filter(term=>!context.includes(term));
+      const remainder=missingTerms.length?missingTerms:[...topics];
+      if(remainder.length>0&&remainder.length<terms.length){
+        for(const field of body){
+          const candidate=passage(field,remainder,false);
+          if(candidate&&supportsTopic(candidate.excerpt,topics)&&supportsContext(anchors,candidate.excerpt,labels)&&(!best||candidate.score>best.score))best=candidate;
+        }
+        if(best)best={...best,match:'terms',score:34};
+      }
+    }
+    if(!best)continue;
+    hits.push({score:best.score,hit:{kind,workItemId:row.work_item_id,taskId:row.task_id,
+      ...(kind==='document'?{documentId:row.document_id}:{}),title:clip(compact(row.title),120),
+      revision:row.revision,excerpt:best.excerpt,match:best.match}});
   }
   hits.sort((a,b)=>b.score-a.score);
   return {projectId,results:hits.slice(0,maxHits).map(h=>h.hit),truncated:truncated||hits.length>maxHits};

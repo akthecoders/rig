@@ -97,14 +97,17 @@ enum WebGuideFixture {
 // Reject unrecognized inputs before handing them to WebKit. Navigation
 // policy callbacks alone run too late to rule out a speculative connection.
 @MainActor
-private final class FixtureOnlyWebView: WKWebView {
+final class FixtureOnlyWebView: WKWebView {
     weak var owner: WebGuideSession?
+    var rejectedLoad: (() -> Void)?
+    var suppressContextMenu = false
 
     func openFixture(_ request: URLRequest) -> WKNavigation? {
         super.load(request)
     }
     private func deny() -> WKNavigation? {
         owner?.invalidated(self)
+        rejectedLoad?()
         return nil
     }
     override func load(_ request: URLRequest) -> WKNavigation? { deny() }
@@ -116,6 +119,7 @@ private final class FixtureOnlyWebView: WKWebView {
     override func goBack() -> WKNavigation? { deny() }
     override func goForward() -> WKNavigation? { deny() }
     override func go(to item: WKBackForwardListItem) -> WKNavigation? { deny() }
+    override func menu(for event: NSEvent) -> NSMenu? { suppressContextMenu ? nil : super.menu(for: event) }
 }
 
 struct WebGuidePage: Equatable {

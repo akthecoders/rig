@@ -10,6 +10,7 @@ import {goals} from './goals/index.ts';
 import {proposeBrief} from './goals/brief.ts';
 import {Fault} from './registry.ts';
 import {enrolledEventOrigin,matchesEnrollment,validateInbound,type InboundAdmission} from './incident-feed.ts';
+import {assessSignals} from './incident-signals.ts';
 
 const observedSources=`FROM provider_incident_observations o JOIN incoming_receipts r USING(project_id,event_key)
   JOIN incoming_inputs i ON i.project_id=o.project_id AND i.file_id=o.file_id
@@ -64,9 +65,18 @@ export function providerHistory(db:DatabaseSync,p:string,ctx:Data){
   // A task can retain at most 128 visible snapshots. Assess all retained
   // reports so older receipts with newer provider times remain represented.
   const reports=db.prepare(`SELECT o.file_id AS fileId,o.transition,o.reported_at AS reportedAt,r.created AS receivedAt
-    ${observedSources} AND r.session_id=? ORDER BY o.rowid DESC`).all(p,ctx.workItemId,ctx.taskId,ctx.principalId,ctx.sessionId) as Report[];
+    ${observedSources} AND r.session_id=? AND f.kind='pager' ORDER BY o.rowid DESC`).all(p,ctx.workItemId,ctx.taskId,ctx.principalId,ctx.sessionId) as Report[];
   if(!reports.length)return;
-  return {total:reports.length,observations:reports.slice(0,12),assessment:assessReports(reports)};
+  const signals=db.prepare(`SELECT o.file_id AS fileId,o.transition,o.reported_at AS reportedAt,r.created AS receivedAt,f.content AS body
+    ${observedSources} AND r.session_id=? AND f.kind IN ('metrics','logs','release') AND o.transition=('evidence.'||f.kind)
+    ORDER BY o.rowid DESC`).all(p,ctx.workItemId,ctx.taskId,ctx.principalId,ctx.sessionId) as (Report&{body:string})[];
+  const assessment=assessReports(reports),telemetry=assessSignals(signals,Date.now(),assessment.latestReportedAt);
+  return {total:reports.length,observations:reports.slice(0,12),assessment:telemetry?{...assessment,telemetry,
+    summary:assessment.summary+' '+telemetry.summary,
+    gaps:[...assessment.gaps.filter(gap=>gap!=='Current service impact, cause and recovery still require telemetry.'),
+      'Service impact, cause and recovery still require independent confirmation.',...telemetry.gaps],
+    handoff:assessment.conflictingLatest?assessment.handoff+' '+telemetry.handoff:telemetry.handoff,
+    evidenceFileIds:[...new Set([...assessment.evidenceFileIds,...telemetry.evidenceFileIds])]}:assessment};
 }
 
 function openIncoming(db:DatabaseSync,p:string,actor:string,e:Data,kind:string){
@@ -134,16 +144,24 @@ export function deliver(db:DatabaseSync,p:string,actor:string,event:Data,origin:
     const namespace=digest(['provider-incident-scope.v1',p,actor,identity,provider.bridge,provider.format,envelope.source]);
     caseKey=digest(['provider-occurrence.v1',namespace,provider.occurrence]);
     key=digest(['provider-event.v1',namespace,envelope.id]);
+    if(provider.signal){
+      const {kind,parentId}=provider.signal;
+      const parentKey=digest(['provider-event.v1',namespace,parentId]);
+      if(!enrollment.instance||!enrollment.evidence?.includes(kind)||e.inputs.length!==1||e.inputs[0].kind!==kind||
+        !db.prepare(`SELECT 1 FROM provider_incident_observations WHERE project_id=? AND event_key=? AND case_key=? AND transition=?`)
+          .get(p,parentKey,caseKey,envelope.type))fail(403,'The incident and its evidence subscription must match the retained page.');
+    }
   }else{
     key=digest(generic?['cloudevents.v1',origin,envelope.source,envelope.id]:[origin,envelope.id]);
   }
-  const hash=provider?digest([caseKey,provider.reportedAt,envelope]):digest(envelope);
+  const hash=provider?.signal?digest(['native-evidence-receipt.v1',caseKey,provider.reportedAt,provider.signal.kind,e.inputs]):
+    provider?digest([caseKey,provider.reportedAt,envelope]):digest(envelope);
   const saved=db.prepare('SELECT body_hash FROM incoming_receipts WHERE project_id=? AND event_key=?').get(p,key);
   if(saved){if(saved.body_hash!==hash)stale();return false}
   const kind=generic?enrollment?.purpose==='incident'||enrollment?.purpose==='feature'?enrollment.purpose:'local':
     e.type==='incident.triggered'?'incident':'feature';
   const primary=kind==='incident'?'pager':kind==='feature'?'ticket':undefined;
-  if(primary&&!e.inputs.some((input:Data)=>input.kind===primary))fail(400,'The event is missing its enrolled primary input.');
+  if(primary&&!provider?.signal&&!e.inputs.some((input:Data)=>input.kind===primary))fail(400,'The event is missing its enrolled primary input.');
   const existing=caseKey?db.prepare(`SELECT r.work_item_id AS workItemId,r.task_id AS taskId,r.session_id AS sessionId
     FROM provider_incident_observations o JOIN incoming_receipts r USING(project_id,event_key)
     WHERE o.project_id=? AND o.case_key=? LIMIT 1`).get(p,caseKey):undefined;
@@ -161,7 +179,7 @@ export function deliver(db:DatabaseSync,p:string,actor:string,event:Data,origin:
   db.prepare('INSERT INTO incoming_receipts VALUES(?,?,?,?,?,?,?)').run(p,key,hash,workItemId,taskId,sessionId,now);
   if(provider&&caseKey){
     db.prepare('INSERT INTO provider_incident_observations(project_id,event_key,case_key,file_id,transition,reported_at) VALUES(?,?,?,?,?,?)')
-      .run(p,key,caseKey,records[0].fileId,envelope.type,provider.reportedAt);
+      .run(p,key,caseKey,records[0].fileId,provider.signal?'evidence.'+provider.signal.kind:envelope.type,provider.reportedAt);
   }
   enrollment?.charge?.();
   const eventKind=existing?'incident.observed':kind==='local'?'goal.received':kind==='incident'?'incident.diagnosed':'task.received';

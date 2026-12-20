@@ -126,9 +126,19 @@ struct AdaptiveResearchView: View {
                 Text(verbatim:result.str("status").capitalized+" · "+result.str("reason"))
                 Text(verbatim:(result["checked"] as? [String] ?? []).joined(separator:" · ")).font(.caption)
                 if result["truncated"] as? Bool == true { Text("Coverage was bounded.").foregroundStyle(.orange) }
-                AdaptiveRows(rows:result.rows("results")) { r in
+                let answer = result.obj("answer")
+                let hits = result.rows("results")
+                if answer.str("kind") == "passage", !hits.isEmpty {
+                    Text(verbatim:answer.str("text")).font(.headline).textSelection(.enabled)
+                    let citations = (answer["citations"] as? [Int] ?? []).map { String($0) }.joined(separator: ", ")
+                    Text(verbatim:"From evidence " + citations).font(.caption)
+                } else if answer.str("kind") == "abstain" {
+                    Text("No supported answer yet").font(.headline)
+                }
+                ForEach(hits.indices, id: \.self) { index in
+                    let r = hits[index]
                     Divider()
-                    Text(verbatim:r.str("title")).font(.headline)
+                    Text(verbatim:String(index+1)+" · "+r.str("title")).font(.headline)
                     Text(verbatim:[r.str("projectName"),r.str("tier"),r.str("revision")].filter { !$0.isEmpty }.joined(separator:" · ")).font(.caption)
                     Text(verbatim:r.str("excerpt")).textSelection(.enabled)
                 }

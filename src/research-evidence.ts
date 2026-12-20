@@ -63,12 +63,13 @@ export function supportsTopic(excerpt:string,topics:Set<string>){
   return found.some(word=>!quantity.test(word))||[...topics].every(word=>quantity.test(word));
 }
 
-export function researchPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[]=[],focus:string[]=[]){
+export function researchPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[]=[],focus:string[]=[],ownership=false){
   if(sensitive(name))return;
   const explicit=new Set(anchors.flatMap(a=>[...researchWords(a.text)]));
   const contentTerms=new Set(topicalTerms(new Set(focus.length?focus:lookup),anchors));
   if(!contentTerms.size&&!anchors.length)return;
   const scoring=new Set([...topicalTerms(lookup,anchors),...explicit]);
+  if(ownership)for(const word of ['owner','owners','owns','owned','ownership','maintainer','maintains','maintain'])scoring.add(word);
   const remaining=anchors.filter(anchor=>!researchAnchorMatches(anchor,name));
   // A name may supply an incident or environment. It cannot add topical
   // points to an incidental body word or outrank a more specific excerpt.
@@ -76,7 +77,7 @@ export function researchPassage(name:string,text:string,lookup:Set<string>,ancho
   if(!first)return;
   const labels=[name];
   function eligible(excerpt:string){
-    return supportsContext(anchors,excerpt,labels)&&(contentTerms.size?supportsTopic(excerpt,contentTerms):
+    return supportsContext(anchors,excerpt,labels)&&(contentTerms.size?supportsTopic(ownership?excerpt.replace(/\b(?:owners?|owns|owned|ownership|maintainer|maintains|maintain)\b/gi,'owner'):excerpt,contentTerms):
       anchors.some(anchor=>researchAnchorMatches(anchor,excerpt)));
   }
   if(eligible(first.excerpt))return first;

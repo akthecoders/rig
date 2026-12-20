@@ -6,14 +6,14 @@ const asEditor=text=>text.replace(/\r\n?/g,'\n');
 const breakPattern=/\r\n|\r|\n/g;
 const modelFileLimit=5400;
 
-function unwrapReplacement(value){
+export function unwrapReplacement(value){
   const lines=value.match(/[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+$/g)??[];
   const opening=lines[0]?.match(/^(\x60{3,}|~{3,})[\w.+-]*[ \t]*(?:\r\n|[\r\n])$/);
   const closing=lines.at(-1)?.match(/^(\x60{3,}|~{3,})[ \t]*(?:\r\n|[\r\n])?$/);
   return lines.length>=2&&opening?.[1]&&closing?.[1]===opening[1]?lines.slice(1,-1).join(''):value;
 }
 
-function updateBytes(previous,value,paste){
+export function updateBytes(previous,value,paste){
   const normalized=asEditor(previous);
   if(paste){
     const {start,end,text}=paste;

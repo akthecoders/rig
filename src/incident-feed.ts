@@ -2,6 +2,7 @@ import {request} from 'node:http';
 import {decode, decodeProvider, digest, fail, id, isRecord, only, textField, type Data} from './contracts.ts';
 import {enrolledProviderObservations, matchesEventType, providerFeedFormat, type ProviderFormat} from './provider-intake.ts';
 import {remainingLease,type IncidentLease,type IncidentLeaseStore} from './incident-lease.ts';
+import type {SignalScope,SignalLink} from './incident-signals.ts';
 import {sourceText} from './source-files.ts';
 
 const path='/rig/v1/events';
@@ -15,8 +16,8 @@ const typePattern=/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/;
 const count=(value:unknown,min:number,max:number):value is number=>
   typeof value==='number'&&Number.isSafeInteger(value)&&value>=min&&value<=max;
 export const enrolledEventOrigin='local-enrolled:v1';
-export type InboundEnrollment={source:string;type?:string;types?:string[];instance?:string;purpose:'goal'|'incident'|'feature'};
-type ProviderIdentity={format:ProviderFormat;bridge:string;occurrence:string;reportedAt:string};
+export type InboundEnrollment=SignalScope & {source:string;type?:string;types?:string[];instance?:string;purpose:'goal'|'incident'|'feature'};
+type ProviderIdentity={format:ProviderFormat;bridge:string;occurrence:string;reportedAt:string;signal?:SignalLink};
 type FeedEntry={event:Data;provider?:ProviderIdentity};
 type FeedBatch={events:FeedEntry[];filtered:number};
 export type InboundAdmission=InboundEnrollment&{check:()=>void;charge?:()=>void;provider?:ProviderIdentity};
@@ -61,12 +62,13 @@ export function validateInbound(value:unknown):Data {
 function enrollment(input:unknown){
   if(input===undefined)return;
   if(!isRecord(input))fail(400,'Invalid event subscription.');
-  only(input,'source type types instance purpose events seconds');
-  const {source,type,types,instance,purpose='goal',events=64,seconds=lifetimeMs/1000}=input;
+  only(input,'source type types instance purpose events seconds evidence');
+  const {source,type,types,instance,evidence,purpose='goal',events=64,seconds=lifetimeMs/1000}=input;
   if(typeof source!=='string'||!sourcePattern.test(source)||(type!==undefined&&(typeof type!=='string'||!typePattern.test(type)))||
     (purpose!=='goal'&&purpose!=='incident'&&purpose!=='feature')||!count(events,1,maxSeen)||!count(seconds,5,lifetimeMs/1000))
     fail(400,'Choose one local event source, type and bounded subscription.');
-  return {scope:{source,type,types:Array.isArray(types)?[...types]:types,instance,purpose} as InboundEnrollment,events,seconds};
+  return {scope:{source,type,types:Array.isArray(types)?[...types]:types,instance,purpose,
+    ...(evidence===undefined?{}:{evidence:Array.isArray(evidence)?[...evidence]:evidence})} as InboundEnrollment,events,seconds};
 }
 
 function settings(config:Data) {
@@ -141,8 +143,8 @@ async function readFeed(port:number,token:string|undefined,abort:AbortSignal,for
     if(!scope)fail(400,'A provider feed requires a reviewed subscription.');
     const bridge=digest(['loopback-incident-bridge.v1','127.0.0.1',port,path,...(scope.instance?[scope.instance]:[])]);
     const {observations,filtered}=enrolledProviderObservations(format,decodeProvider(raw),scope);
-    return {events:observations.map(({event,occurrence,reportedAt})=>({
-      event:validateInbound(event),provider:{format,bridge,occurrence,reportedAt}
+    return {events:observations.map(({event,occurrence,reportedAt,signal})=>({
+      event:validateInbound(event),provider:{format,bridge,occurrence,reportedAt,...(signal?{signal}:{})}
     })),filtered};
   }
   const body=decode(raw);
@@ -241,7 +243,9 @@ export function incidentFeed(
         continue;
       }
       const key=event.specversion?'event/'+digest([event.source,event.id]):event.id;
-      const mark=digest(provider?[provider,event]:event),previous=fresh.get(key)?.mark??run.seen.get(key);
+      const mark=provider?.signal?digest([provider.format,provider.bridge,provider.occurrence,provider.reportedAt,provider.signal.kind,event.data.inputs]):
+        digest(provider?[provider,event]:event);
+      const previous=fresh.get(key)?.mark??run.seen.get(key);
       if(previous&&previous!==mark){end(run,'The feed reused an identifier for a different event.');return}
       if(previous)run.duplicates++;
       else fresh.set(key,{mark,event,provider});

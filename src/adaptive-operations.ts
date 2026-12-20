@@ -1,6 +1,7 @@
 // RPC v2. One allowlist for the daemon, loopback web transport and Studio.
 const scope='workItemId taskId sessionId ';
 const edit=scope+'expectedTaskRevision ';
+const repair=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest text';
 const goal=scope+'goalId expectedRevision';
 const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
 export const adaptiveFields:Record<string,string>={
@@ -24,6 +25,7 @@ export const adaptiveFields:Record<string,string>={
   'delivery.update':edit+'deliveryId expectedRevision plan critique pr ciFileId policyFileId releaseFileId metricFileIds',
   'delivery.manifest':edit+'deliveryId expectedRevision policy',
   'delivery.assessChecks':edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId',
+  'delivery.repairPreview':repair,'delivery.repairSave':repair+' previewDigest',
   'delivery.simulate':edit+'deliveryId expectedRevision policy manifestDigest receipts repairAttempts',
   'delivery.review':edit+'deliveryId expectedRevision reviewDigest',
   'delivery.checkoutPreview':edit+'deliveryId expectedRevision grantId files',
@@ -40,6 +42,6 @@ export const adaptiveChanges=new Set([
   'goal.open','goal.preview','goal.revise','goal.start','goal.pause','goal.resume','goal.stop','goal.decide',
   'trigger.import','context.apply','context.remove','context.refresh','context.import','context.scanApply','context.trackStop',
   'skill.teach','skill.correct','skill.review','skill.withdraw',
-  'delivery.prepare','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
+  'delivery.prepare','delivery.repairSave','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
 ]);
 export const adaptiveCapabilities=['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'];

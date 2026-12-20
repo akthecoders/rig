@@ -244,7 +244,7 @@ export class TeamBoard {
   #renderStudy(reply){
     const {scope,nextScope}=this.#study;
     const names={private:'Private work',team:'Team publications',organization:'Approved organization patterns',connected:'Fictional services'};
-    const rows=(reply?.results??[]).map(row=>`<article><strong>${esc(row.title)}</strong>
+    const rows=(reply?.results??[]).map((row,index)=>`<article><strong>${index+1} · ${esc(row.title)}</strong>
       <p>${esc(row.excerpt)}</p><small>${esc([row.projectName,row.sourceId,row.revision&&'Revision '+row.revision,row.capability].filter(Boolean).join(' · '))}</small></article>`);
     this.#frame('Research across scopes',`<div class="boardBody stack" data-stage="${scope}">
       <div class="boardToolbar"><h3>${names[scope]}</h3>${button('research-end','End research')}</div>
@@ -252,6 +252,8 @@ export class TeamBoard {
       <form data-research>${field('question',reply?'Ask a follow-up':'What do you want to find?', '',300)}
         <button type="submit" class="primary">Search</button></form>
       <p role="status">${esc(reply?.reason??'Start with your saved work and repository context.')}${reply?.truncated?' Some results were omitted.':''}</p>
+      ${reply?.answer?.kind==='passage'&&rows.length?`<blockquote>${esc(reply.answer.text)}</blockquote>
+        <small>From evidence ${esc(reply.answer.citations.join(', '))}</small>`:''}
       <div class="boardRows">${rows.join('')}</div>
       ${nextScope?`<div class="actions">${nextScope==='connected'?namedField('dataset','Fictional dataset',
         option('relay','Relay')+option('work','Work')+option('media','Media')):''}

@@ -129,7 +129,10 @@ struct AdaptiveDeliveryView: View {
                 }
             }
             if !["stale","unavailable"].contains(draft.str("status")) {
-                AdaptiveVerificationView(c:c,draft:draft,files:files,deliveries:list).id(draft.str("deliveryId")+"/"+draft.str("revision"))
+                AdaptiveVerificationView(c:c,draft:draft,files:files,deliveries:list) { deliveryId in
+                    try await load()
+                    choose(try await c.call("delivery.get",["deliveryId":deliveryId],task:true))
+                }.id(draft.str("deliveryId")+"/"+draft.str("revision"))
                 Panel {
                     Text("Supplied CI and release evidence").font(.headline)
                     ForEach(["ci","release"],id:\.self) { key in
@@ -160,6 +163,7 @@ private struct AdaptiveVerificationView: View {
     let c:AdaptiveClient
     let draft:Record
     let files, deliveries:[Record]
+    let didRepair: @MainActor (String) async throws -> Void
     @State private var toolchain = "node"
     @State private var normal = "unit"
     @State private var withheld = "negative-case"
@@ -177,22 +181,32 @@ private struct AdaptiveVerificationView: View {
         DisclosureGroup("Verification rehearsal") {
             VStack(alignment:.leading,spacing:8) {
                 if manifest.isEmpty {
-                    Picker("Toolchain",selection:$toolchain) {
-                        ForEach(["node","python","swift"],id:\.self) { Text($0.capitalized).tag($0) }
-                    }.onChange(of:toolchain) { _,_ in normal = "unit" }
-                    Picker("Baseline and candidate check",selection:$normal) {
-                        ForEach(["unit","contract",toolchain == "swift" ? "build" : "typecheck"],id:\.self) { Text($0).tag($0) }
+                    let repair = draft.obj("repair")
+                    if !repair.isEmpty {
+                        Text("Recheck this private repair against the earlier delivery.").font(.callout)
+                        Button("Use original verification policy") { c.perform {
+                            manifest = try await c.call("delivery.manifest",target.plus(["policy":repair.obj("policy")]),task:true)
+                            previousDelivery = repair.str("previousDeliveryId")
+                            evidence = Set(repair["evidenceFileIds"] as? [String] ?? [])
+                        } }
+                    } else {
+                        Picker("Toolchain",selection:$toolchain) {
+                            ForEach(["node","python","swift"],id:\.self) { Text($0.capitalized).tag($0) }
+                        }.onChange(of:toolchain) { _,_ in normal = "unit" }
+                        Picker("Baseline and candidate check",selection:$normal) {
+                            ForEach(["unit","contract",toolchain == "swift" ? "build" : "typecheck"],id:\.self) { Text($0).tag($0) }
+                        }
+                        Picker("Independent case",selection:$withheld) {
+                            ForEach(["negative-case","independent-unit","independent-contract"],id:\.self) { Text($0).tag($0) }
+                        }
+                        Stepper("Time budget   \(seconds)s",value:$seconds,in:1...180)
+                        Stepper("Output budget   \(kb) KiB",value:$kb,in:1...64)
+                        Button("Preview verification manifest") { c.perform {
+                            let policy:Record = ["toolchain":toolchain,"checks":[normal],"withheld":[withheld],
+                                                 "maxSteps":3,"maxSeconds":seconds,"maxOutputBytes":kb*1024]
+                            manifest = try await c.call("delivery.manifest",target.plus(["policy":policy]),task:true)
+                        } }
                     }
-                    Picker("Independent case",selection:$withheld) {
-                        ForEach(["negative-case","independent-unit","independent-contract"],id:\.self) { Text($0).tag($0) }
-                    }
-                    Stepper("Time budget   \(seconds)s",value:$seconds,in:1...180)
-                    Stepper("Output budget   \(kb) KiB",value:$kb,in:1...64)
-                    Button("Preview verification manifest") { c.perform {
-                        let policy:Record = ["toolchain":toolchain,"checks":[normal],"withheld":[withheld],
-                                             "maxSteps":3,"maxSeconds":seconds,"maxOutputBytes":kb*1024]
-                        manifest = try await c.call("delivery.manifest",target.plus(["policy":policy]),task:true)
-                    } }
                 } else {
                     Text("Supplied simulation · "+manifest.obj("runtime").str("state")+" runtime").font(.headline)
                     Text(verbatim:manifest.str("manifestDigest")).textSelection(.enabled).font(.caption.monospaced())
@@ -242,13 +256,14 @@ private struct AdaptiveVerificationView: View {
                     AdaptiveRows(rows: deliveries.filter { $0.str("deliveryId") != draft.str("deliveryId") }) { item in
                         Text(verbatim: item.obj("pr").str("title", item.str("deliveryId"))).tag(item.str("deliveryId"))
                     }
-                }.onChange(of: previousDelivery) { assessment = [:] }
+                }.disabled(!draft.obj("repair").isEmpty).onChange(of: previousDelivery) { assessment = [:] }
                 AdaptiveRows(rows: files.filter { $0.str("kind") == "ci" && $0["hasDraft"] as? Bool == false && $0["conflict"] as? Bool == false }) { file in
                     let id = file.str("fileId")
                     Toggle(file.str("name"), isOn: Binding(get: { evidence.contains(id) }, set: { chosen in
                         if chosen { evidence.insert(id) } else { evidence.remove(id) }
                         assessment = [:]
-                    })).disabled(evidence.count >= 12 && !evidence.contains(id))
+                    })).disabled((draft.obj("repair")["evidenceFileIds"] as? [String] ?? []).contains(id) ||
+                        (evidence.count >= (previousDelivery.isEmpty ? 12 : 21) && !evidence.contains(id)))
                 }
                 Button("Assess selected reports") { c.perform {
                     assessment = [:]
@@ -270,6 +285,13 @@ private struct AdaptiveVerificationView: View {
                             if !diagnostic.isEmpty {
                                 Text(verbatim: "\(diagnostic.str("name")) line \(diagnostic.int("line")) · \(diagnostic.str("message"))")
                                     .font(.callout).foregroundStyle(.secondary)
+                                if previousDelivery.isEmpty, draft.obj("repair").isEmpty, row.str("outcome") == "failed",
+                                   ["candidate","withheld"].contains(row.str("stage")) {
+                                    AdaptiveRepairView(c:c, fields:target.plus(["policy":manifest.obj("policy"),
+                                        "evidenceFileIds":evidence.sorted(), "receiptId":row.str("receiptId"),
+                                        "assessmentDigest":assessment.str("assessmentDigest")]),didRepair:didRepair)
+                                        .id(assessment.str("assessmentDigest")+row.str("receiptId"))
+                                }
                             }
                         }
                     }
@@ -284,6 +306,57 @@ private struct AdaptiveVerificationView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private struct AdaptiveRepairView: View {
+    let c: AdaptiveClient
+    let fields: Record
+    let didRepair: @MainActor (String) async throws -> Void
+    @State private var text = ""
+    @State private var editing = false
+    @State private var preview: Record = [:]
+    @State private var submitted = false
+
+    var body: some View {
+        if submitted {
+            Text("Check Saved deliveries for the new bundle before making another change.").font(.callout)
+        } else if !editing {
+            Button("Prepare repair") { c.perform {
+                let detail = try await c.call("delivery.repairPreview",fields,task:true)
+                text = detail.str("original")
+                editing = true
+            } }
+        } else {
+            if preview.isEmpty {
+                TextEditor(text:$text).font(.body.monospaced()).frame(minHeight:200)
+                    .accessibilityLabel("Complete replacement file")
+                Button("Preview repair") { c.perform {
+                    let candidate = text
+                    let result = try await c.call("delivery.repairPreview",fields.plus(["text":candidate]),task:true)
+                    guard text.utf8.elementsEqual(candidate.utf8) else { return }
+                    preview = result
+                } }
+            } else {
+                Text(verbatim:preview.str("diff")).font(.body.monospaced()).textSelection(.enabled)
+                let checks = preview.obj("checks")
+                Text(verbatim:checks.str("summary")).font(.callout)
+                let issues = checks["issues"] as? [String] ?? []
+                ForEach(issues,id:\.self) { issue in Text(verbatim:issue).foregroundStyle(.orange) }
+                if issues.isEmpty, !preview.str("previewDigest").isEmpty {
+                    Text("Update the saved draft and create a new private bundle for review and retesting. No checkout changes.").font(.callout)
+                    Button("Save draft and new delivery") { c.perform {
+                        guard !submitted else { return }
+                        submitted = true
+                        let input = fields.plus(["text":text,"previewDigest":preview.str("previewDigest")])
+                        let saved = try await c.call("delivery.repairSave",input,task:true)
+                        try await didRepair(saved.str("deliveryId"))
+                    } }
+                }
+                Button("Edit repair") { preview = [:] }
+            }
+            Button("Cancel repair") { text = ""; preview = [:]; editing = false }
         }
     }
 }

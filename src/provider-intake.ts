@@ -1,7 +1,8 @@
 import {digest, fail, isRecord, only, type Data} from './contracts.ts';
+import {checkSignalScope,projectSignal,type SignalLink,type SignalScope} from './incident-signals.ts';
 
 export type ProviderFormat = 'pagerduty-v3' | 'alertmanager-v4';
-type Scope = {source:string; type?:string; types?:string[]; instance?:string; purpose:string};
+type Scope = SignalScope & {source:string; type?:string; types?:string[]; instance?:string; purpose:string};
 const pagerEvents = new Set(['incident.triggered','incident.acknowledged','incident.resolved']);
 const alertStatuses = new Set(['firing','resolved']);
 const alertEvents = new Set(['alert.firing','alert.resolved']);
@@ -14,6 +15,7 @@ function invalidWebhook(): never {
 }
 
 export function providerFeedFormat(format:unknown, scope?:Scope): ProviderFormat | undefined {
+  checkSignalScope(scope?.evidence,format!==undefined&&typeof scope?.instance==='string'&&instancePattern.test(scope.instance));
   if (format===undefined) {
     if(scope&&(scope.types!==undefined||scope.instance!==undefined||typeof scope.type!=='string'))
       fail(400,'CloudEvents subscriptions require one exact event type.');
@@ -54,7 +56,7 @@ export function incidentInstant(value: unknown) {
     text:new Date(millis).toISOString().slice(0,19)+(fraction==='000000000'?'':'.'+fraction.replace(/0+$/,''))+'Z'};
 }
 
-export type ProviderObservation = {event:Data;occurrence:string;reportedAt:string};
+export type ProviderObservation = {event:Data;occurrence:string;reportedAt:string;signal?:SignalLink};
 function pagerDutyObservation(webhook:unknown): ProviderObservation {
   if (!isRecord(webhook) || !isRecord(webhook.event)) invalidWebhook();
   const {id, occurred_at, event_type, resource_type, data} = webhook.event;
@@ -134,14 +136,39 @@ function alertObservations(webhook:Data,scope?:Scope){
 // descriptions, timestamps and incident bodies are irrelevant to this lease.
 export function enrolledProviderObservations(format:ProviderFormat,webhook:Data,scope:Scope){
   providerFeedFormat(format,scope);
+  let evidence:unknown[]=[];
   if(scope.instance!==undefined){
-    only(webhook,'version instance webhook');
-    if(webhook.version!==1||typeof webhook.instance!=='string'||!instancePattern.test(webhook.instance)||!isRecord(webhook.webhook))
+    const enriched=webhook.version===2;
+    only(webhook,enriched?'version instance webhook evidence':'version instance webhook');
+    if(!enriched&&webhook.version!==1||typeof webhook.instance!=='string'||!instancePattern.test(webhook.instance)||!isRecord(webhook.webhook))
       fail(400,'A labeled feed requires a versioned instance and webhook from the loopback bridge.');
     if(webhook.instance!==scope.instance)return {observations:[],filtered:1};
+    if(enriched){
+      if(!Array.isArray(webhook.evidence)||webhook.evidence.length>8)invalidWebhook();
+      if(scope.evidence)evidence=webhook.evidence;
+    }
     webhook=webhook.webhook;
   }
-  if(format==='alertmanager-v4')return alertObservations(webhook,scope);
+  const batch=format==='alertmanager-v4'?alertObservations(webhook,scope):enrolledPager(webhook,scope);
+  if(!batch.observations.length||!evidence.length)return batch;
+  const pages=[...batch.observations];
+  for(const row of evidence){
+    if(!isRecord(row)||typeof row.source!=='string'||typeof row.kind!=='string')invalidWebhook();
+    if(row.source!==scope.source||!scope.evidence?.some(kind=>kind===row.kind)){batch.filtered++;continue}
+    const occurrence=format==='alertmanager-v4'?digest(['alertmanager.occurrence.v1',row.source,incidentInstant(row.occurrence).text]):
+      typeof row.occurrence==='string'&&/^[A-Za-z0-9_-]{1,128}$/u.test(row.occurrence)?
+        digest(['pagerduty.incident.v1',row.source,row.occurrence]):invalidWebhook();
+    const page=pages.find(observation=>observation.occurrence===occurrence);
+    if(!page){batch.filtered++;continue}
+    const signal=projectSignal(row,incidentInstant,scope.instance!,occurrence);
+    const event={...page.event,id:digest(['native-evidence.v1',occurrence,signal.id]),data:{...page.event.data,
+      inputs:[{kind:signal.kind,text:signal.text}]}};
+    batch.observations.push({event,occurrence,reportedAt:signal.at,signal:{kind:signal.kind,parentId:page.event.id}});
+  }
+  return batch;
+}
+
+function enrolledPager(webhook:Data,scope:Scope):{observations:ProviderObservation[];filtered:number}{
   const event=webhook.event;
   if(!isRecord(event)||typeof event.resource_type!=='string'||!/^[a-z][a-z0-9_]{0,63}$/u.test(event.resource_type)||
     typeof event.event_type!=='string'||event.event_type.length>120||!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/u.test(event.event_type)||

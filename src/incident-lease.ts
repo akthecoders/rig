@@ -66,6 +66,7 @@ export function incidentLeaseStore(db:DatabaseSync,authority:(p:string)=>string,
     if(config.resume!==true||config.token!==undefined||!subscription?.instance||!format)fail(400,'Choose a labeled token-free provider feed.');
     const safe={resume:true,url:config.url,interval,format,subscription:{source:subscription.source,
       ...(subscription.types?{types:[...subscription.types]}:{type:subscription.type}),instance:subscription.instance,
+      ...(subscription.evidence?{evidence:[...subscription.evidence]}:{}),
       purpose:'incident',events:subscription.events,seconds:subscription.seconds}};
     const now=Date.now(),row:Lease={holder:randomUUID(),projectId,binding:'',config:safe,started:now,tick:tick(),
       expires:now+subscription.seconds*1000,eventLimit:subscription.events,admitted:0,failures:0,nextPoll:now};

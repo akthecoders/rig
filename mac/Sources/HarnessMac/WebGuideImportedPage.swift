@@ -33,8 +33,41 @@ struct WebGuideImportedPage: Identifiable {
 
     let id, title: String
     let targets: [Target]
+    let presentation: UUID
+    private let body: String
 
-    func named(_ key: String) -> Self { Self(id: key, title: title, targets: targets) }
+    func named(_ key: String) -> Self { Self(id: key, title: title, targets: targets, presentation: presentation, body: body) }
+    var ticket: String { presentation.uuidString.lowercased() }
+    var address: URL { URL(string: "rig-imported-page://render/\(ticket)")! }
+
+    func pickURL(_ target: Target) -> URL { URL(string: "rig-imported-page://pick/\(ticket)/\(target.id)")! }
+
+    static let contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; " +
+        "worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
+
+    var document: Data {
+        Data("""
+        <!doctype html><html lang="en" data-rig-ticket="\(ticket)"><head><meta charset="utf-8">
+        <meta name="color-scheme" content="light dark">
+        <meta http-equiv="Content-Security-Policy" content="\(Self.contentPolicy)">
+        <title>\(Self.escape(title))</title><style>
+        body { font: 16px/1.55 -apple-system, sans-serif; margin: 0 auto; padding: 24px; max-width: 76ch; }
+        section, article, nav { margin-block: 1rem; padding: .6rem; border: 1px solid GrayText; border-radius: 6px; }
+        a { color: LinkText; text-underline-offset: .15em; }
+        .rig-control { display: inline-block; padding: .15em .45em; border: 1px solid LinkText; border-radius: 5px; }
+        .rig-section { display: block; width: fit-content; font-size: .86em; }
+        table { border-collapse: collapse; max-width: 100%; }
+        th, td { padding: .3em .55em; border: 1px solid GrayText; }
+        [data-rig-highlight] { outline: 3px solid Highlight; outline-offset: 4px; background: Mark; color: MarkText; }
+        [data-rig-highlight] a, a[data-rig-highlight] { color: MarkText; }
+        </style></head><body>\(body)</body></html>
+        """.utf8)
+    }
+
+    private static func escape(_ value: String) -> String {
+        value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
 
     static func isPageID(_ value: String) -> Bool {
         let bytes = value.utf8
@@ -97,15 +130,17 @@ struct WebGuideImportedPage: Identifiable {
         // closing tags. The transient tree never reaches the view or WebKit.
         let document = try XMLDocument(xmlString: markup, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever])
         guard let html = document.rootElement(), let body = html.elements(forName: "body").first else { throw ImportIssue.invalidMarkup }
-        var projection = PageProjection()
-        projection.collect(body)
+        let presentation = UUID()
+        var projection = PageProjection(ticket: presentation.uuidString.lowercased())
+        let rendered = projection.render(body)
         guard !projection.targets.isEmpty, !projection.overflow else { throw ImportIssue.invalidMarkup }
         let titleNode = html.elements(forName: "head").first?.elements(forName: "title").first
         let title = titleNode.flatMap { PageProjection.label($0) } ??
             projection.targets.first(where: { $0.role == .heading })?.label ?? "Imported page"
         let key = title.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "-0123456789"))
-        return Self(id: key.isEmpty ? "page" : String(key.prefix(40)), title: title, targets: projection.targets)
+        return Self(id: key.isEmpty ? "page" : String(key.prefix(40)), title: title, targets: projection.targets,
+                    presentation: presentation, body: rendered)
     }
 
     enum ImportIssue: LocalizedError {
@@ -127,24 +162,59 @@ struct WebGuideImportedPage: Identifiable {
             "script", "style", "template", "noscript", "form", "input", "textarea", "select", "option", "label",
             "iframe", "frame", "object", "embed", "audio", "video", "canvas", "svg", "math", "meta", "link", "base", "pre", "code"
         ])
+        private static let supported = Set([
+            "address", "article", "aside", "blockquote", "caption", "dd", "div", "dl", "dt", "em", "figcaption", "figure",
+            "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "li", "main", "nav", "ol", "p", "section", "small",
+            "span", "strong", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"
+        ])
+        private static let secretShape = #"-----BEGIN [^-\r\n]*PRIVATE KEY-----|\b(?:password|secret|access[_-]?token|api[_-]?key|cookie|authorization)\s*[:=]\s*\S+|\bbearer\s+[a-z0-9._-]{8,}"#
+        let ticket: String
         private(set) var targets: [Target] = []
         private(set) var overflow = false
         private var heading = ""
+        private var nodeCount = 0
 
-        mutating func collect(_ element: XMLElement, depth: Int = 0) {
-            guard !overflow, !Self.skipped(element) else { return }
-            guard depth <= 48 else { overflow = true; return }
+        init(ticket: String) { self.ticket = ticket }
+
+        mutating func render(_ node: XMLNode, depth: Int = 0) -> String {
+            guard !overflow else { return "" }
+            nodeCount += 1
+            guard depth <= 48, nodeCount <= 4096 else { overflow = true; return "" }
+            if node.kind == .text {
+                let text = node.stringValue ?? ""
+                return Self.sensitive(text) ? "[Private text omitted]" : WebGuideImportedPage.escape(text)
+            }
+            guard let element = node as? XMLElement, !Self.skipped(element) else { return "" }
             let tag = element.name?.lowercased() ?? ""
             if let role = Target.Role(tag: tag), let label = Self.label(element, section: role == .section) {
-                guard targets.count < 64 else { overflow = true; return }
+                guard targets.count < 64 else { overflow = true; return "" }
                 let semanticID = element.attribute(forName: "id")?.stringValue.flatMap(Self.clean)
                 let context = semanticID ?? (role == .heading ? "" : heading)
                 let material = [role.rawValue, label.precomposedStringWithCanonicalMapping, context].joined(separator: "\0")
                 let fingerprint = SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
-                targets.append(Target(id: String(targets.count), label: label, fingerprint: fingerprint, role: role))
+                let id = String(targets.count)
+                targets.append(Target(id: id, label: label, fingerprint: fingerprint, role: role))
                 if role == .heading { heading = label }
+                let pick = "rig-imported-page://pick/\(ticket)/\(id)"
+                let text = WebGuideImportedPage.escape(label)
+                switch role {
+                case .link: return "<a id=\"rig-target-\(id)\" href=\"\(pick)\">\(text)</a>"
+                case .button: return "<a class=\"rig-control\" id=\"rig-target-\(id)\" href=\"\(pick)\">\(text)</a>"
+                case .heading: return "<\(tag) id=\"rig-target-\(id)\"><a href=\"\(pick)\">\(text)</a></\(tag)>"
+                case .section:
+                    return "<\(tag) id=\"rig-target-\(id)\"><a class=\"rig-section\" href=\"\(pick)\">Select \(text) section</a>" +
+                        renderChildren(element, depth: depth) + "</\(tag)>"
+                }
             }
-            for case let child as XMLElement in element.children ?? [] { collect(child, depth: depth + 1) }
+            if tag == "br" || tag == "hr" { return "<\(tag)>" }
+            let children = renderChildren(element, depth: depth)
+            return Self.supported.contains(tag) ? "<\(tag)>\(children)</\(tag)>" : children
+        }
+
+        private mutating func renderChildren(_ node: XMLNode, depth: Int) -> String {
+            var result = ""
+            for child in node.children ?? [] { result += render(child, depth: depth + 1) }
+            return result
         }
 
         private static func skipped(_ element: XMLElement) -> Bool {
@@ -176,9 +246,13 @@ struct WebGuideImportedPage: Identifiable {
 
         private static func clean(_ value: String) -> String? {
             let label = value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            guard (1...120).contains(label.utf16.count),
+            guard (1...120).contains(label.utf16.count), !sensitive(label),
                   !label.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
             return label
+        }
+
+        private static func sensitive(_ text: String) -> Bool {
+            text.range(of: secretShape, options: [.regularExpression, .caseInsensitive]) != nil
         }
     }
 }

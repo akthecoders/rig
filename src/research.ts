@@ -1,23 +1,23 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {digest,fail,missing,stale,textField,type Data} from './contracts.ts';
-import {localSearch} from './local-search.ts';
-import {normalizeResearch as normalize,orderResearchHits,prepareSubject,researchAnchorMatches,researchAnchors,
+import {savedProjection} from './local-search.ts';
+import {normalizeResearch as normalize,orderResearchHits,researchAnchorMatches,researchAnchors,
   resultLimit,sensitive,snapshotByteLimit,type ResearchAnchor} from './retrieval/runtime-rank.ts';
 import {differences,statement} from './evidence-comparison.ts';
-import {absenceQuestion,followUpFocus,researchPassage} from './research-evidence.ts';
+import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,prepareResearchQuestion,type Focus,type Restriction} from './research-answer.ts';
+import {researchPassage} from './research-evidence.ts';
 export {researchAnchors,researchAnchorMatches,researchPassage,type ResearchAnchor};
 
-// Only carry search terms across turns. Re-run visibility and ranking on every turn.
+// Carry search context and proofs across turns. Revalidate visibility and inputs every time.
 // The protected board has its own leased, non-printing presentation channel.
-const current=/\b(production|live|now|current(?:ly)?|latest|deployed|today|active|all|none|every|never|anywhere|policy)\b/i;
 type Scope={id:string;name:string;generation:string};
-export type ResearchTurn={filter?:string;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];question:string;mode:string;basis:Scope[];
-  scopeTruncated:boolean;evidenceBasis:Record<string,string>;localBasis:string};
-export type ResearchBasis=Pick<ResearchTurn,'filter'|'lookup'|'anchors'|'focus'|'scopeTruncated'|'evidenceBasis'|'localBasis'>&{
+export type ResearchTurn=Focus&{restriction?:Restriction;filter?:string;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];question:string;mode:string;basis:Scope[];
+  scopeTruncated:boolean;evidenceBasis:Record<string,string>;localBasis:string;localProof?:Record<string,{input:string;hits:string}>};
+export type ResearchBasis=Pick<ResearchTurn,'filter'|'lookup'|'anchors'|'focus'|'facet'|'subjects'|'scopeTruncated'|'evidenceBasis'|'localBasis'|'localProof'>&{
   basis:Pick<Scope,'id'|'generation'>[]};
 
 export function researchSubject(value:unknown,previousWords?:string[],previousAnchors:ResearchAnchor[]=[]){
-  const subject=prepareSubject(textField(value,300),previousWords,previousAnchors);
+  const subject=prepareResearchQuestion(textField(value,300),previousWords,previousAnchors);
   if('error' in subject)fail(400,subject.error);
   return subject;
 }
@@ -57,23 +57,50 @@ function checkSnapshots(selected:Scope[],reader:ReturnType<typeof snapshotReader
   }
 }
 
-function savedWork(db:DatabaseSync,actor:string,selected:Scope[],lookup:string[],anchors:ResearchAnchor[],focus:string[]=[]){
-  const results:(Data & {title:string;terms?:number})[]=[];
-  let truncated=false;
+type Search=Pick<ResearchTurn,'lookup'|'anchors'|'focus'|'facet'|'subjects'>;
+const searchKey=(q:Search)=>digest([q.lookup,q.anchors,q.focus??[],q.facet??null,q.subjects??null]);
+function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search,previous?:ResearchBasis){
+  type Hit=Data&{title:string;terms?:number};
+  const results:Hit[]=[],legacy:Hit[]=[],oldHashes:string[]=[],newHashes:string[]=[];
+  const localProof:NonNullable<ResearchTurn['localProof']>={};
+  const same=!!request&&!!previous&&searchKey(request)===searchKey(previous);
+  let truncated=false,legacyTruncated=false;
   for(const project of selected){
-    const local=localSearch(db,project.id,actor,lookup.join(' '),anchors,focus);
-    truncated||=local.truncated;
-    for(const hit of local.results){
-      results.push({...hit,projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,tier:'private'});
+    const projection=savedProjection(db,project.id,actor);
+    const input=digest([project.name,project.generation,projection.stamp()]);
+    const read=(q:Search)=>{
+      const local=projection.search(q.lookup,q.anchors,q.focus,q);
+      const hits=local.results.map(hit=>({...hit,projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,tier:'private'}));
+      return {hits,truncated:local.truncated,hash:digest([project.id,hits,local.truncated])};
+    };
+    const fresh=request?read(request):undefined;
+    if(fresh){
+      results.push(...fresh.hits);truncated||=fresh.truncated;newHashes.push(fresh.hash);
+      localProof[project.id]={input,hits:fresh.hash};
+    }
+    if(previous){
+      const prior=previous.localProof?.[project.id];
+      if(prior&&prior.input===input)oldHashes.push(prior.hits);
+      else{
+        // Reads that only changed unrelated heads need not invalidate a turn.
+        const old=same&&fresh?fresh:read(previous);
+        oldHashes.push(old.hash);
+        if(!previous.localProof){legacy.push(...old.hits);legacyTruncated||=old.truncated}
+      }
     }
   }
-  return {results,truncated,basis:digest([lookup,anchors,results,truncated])};
+  if(previous){
+    const basis=previous.localProof?digest([searchKey(previous),oldHashes]):
+      digest([previous.lookup,previous.anchors,legacy,legacyTruncated]);
+    if(basis!==previous.localBasis)stale();
+  }
+  return {results,truncated,localBasis:request?digest([searchKey(request),newHashes]):'',localProof};
 }
 
 export function verifyResearchBasis(db:DatabaseSync,actor:string,previous:ResearchBasis,eligible:()=>Scope[],mapped:(projectId:string)=>Data[]){
   const {selected}=select(eligible(),previous,previous.filter);
   checkSnapshots(selected,snapshotReader(mapped),previous);
-  if(savedWork(db,actor,selected,previous.lookup,previous.anchors,previous.focus).basis!==previous.localBasis)stale();
+  savedWork(db,actor,selected,undefined,previous);
 }
 
 export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:string|undefined,
@@ -85,18 +112,17 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   const reader=snapshotReader(mapped);
   checkSnapshots(selected,reader,previous);
   const {question,words,lookup,anchors}=op==='research.widen'?previous!:researchSubject(a.question,previous?.words,previous?.anchors);
-  const absence=absenceQuestion.test(question);
-  const focus=op==='research.widen'?previous?.focus??[]:previous||absence?followUpFocus(question,anchors):[];
+  const priorRestriction=previous?.restriction??(previous&&answerRestriction(previous.question,previous.anchors));
+  const restriction=op==='research.widen'?priorRestriction:answerRestriction(question,anchors,priorRestriction);
+  const absence=restriction==='absence';
+  const policy=op==='research.widen'?{facet:previous!.facet,subjects:previous!.subjects}:contextFocus(question,anchors,previous?.words);
+  const focus=op==='research.widen'?previous?.focus??[]:previous||absence||policy.facet?evidenceFocus(question,anchors,policy.facet):[];
   const mode=op==='research.widen'?'context':a.mode??previous?.mode??'auto';
   if(!['auto','private','context'].includes(mode))fail(400,'Choose a research scope.');
-  const {results,basis:localBasis,truncated:localTruncated}=savedWork(db,actor,selected,lookup,anchors,focus);
-  if(previous){
-    const unchanged=digest([lookup,anchors,focus])===digest([previous.lookup,previous.anchors,previous.focus??[]]);
-    if((unchanged?localBasis:savedWork(db,actor,selected,previous.lookup,previous.anchors,previous.focus).basis)!==previous.localBasis)stale();
-  }
+  const {results,localBasis,localProof,truncated:localTruncated}=savedWork(db,actor,selected,{lookup,anchors,focus,...policy},previous);
   let truncated=scopeTruncated||localTruncated;
   const checked=['Private saved work'];
-  const needLive=current.test(question);
+  const needLive=restriction==='coverage'||absence;
   const factual=/\?|^\s*(?:please\s+)?(?:tell me\s+)?(?:who|what|when|where|why|how|which|is|are|was|were|can|could|did|does|do|should)\b|\b(?:whether|why|how many)\b/i.test(question);
   const direct=results.length===1&&results[0].match==='phrase'&&!needLive&&!factual&&!truncated&&
     normalize(results[0].excerpt)!==normalize(results[0].title)&&!researchAnchors(results[0].excerpt)
@@ -112,11 +138,11 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
         if(bytes>snapshotByteLimit){truncated=true;break}
         if(sensitive(r.name))continue;
         const text=typeof r.read==='function'?r.read():r.text;
-        const match=researchPassage(r.name,text,query,anchors,focus);
+        const match=focusedPassage(r.name,text,query,anchors,focus,policy);
         if(!match)continue;
         const hit={projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,title:r.name,kind:r.kind,sourceId:r.id,
           revision:r.revision,excerpt:match.excerpt,line:match.line,tier:'context',terms:match.terms,
-          coverage:r.complete===true?'complete':'partial'};
+          ...('canQuote' in match&&{canQuote:match.canQuote,competingPassages:match.competingPassages}),coverage:r.complete===true?'complete':'partial'};
         results.push(hit);
         if(typeof r.read==='function'){
           const contentDigest=digest(text);
@@ -151,7 +177,12 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   else if(new Set(displayed.map(hit=>hit.projectId)).size>1)
     reason='The cited passages come from different projects. Identify the intended project before combining their evidence.';
   if(competing.length)reason='Compare passages '+competing.map(i=>i+1).join(', ')+'. Their reported values or states differ. Check scope, time and revision before drawing a conclusion. '+reason;
-  const turnId=save({question,filter,mode,words,lookup,anchors,focus,basis:selected,scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis});
-  return {turnId,status,reason,checked,truncated,terms:lookup,results:displayed,
+  const inside=displayed.flatMap((hit,i)=>hit.competingPassages?[i+1]:[]);
+  if(!competing.length&&differentAccounts(displayed))reason='The cited passages give distinct accounts. Compare the original revisions before choosing an answer.';
+  if(inside.length)reason='Passages '+inside.join(', ')+' contain competing or qualified observations. Review the original revision before choosing a value.';
+  const answer=groundedAnswer(question,lookup,anchors,displayed,truncated||qualified||absence||needLive||!!competing.length||!!inside.length,policy.facet,focus);
+  if(answer.kind==='passage')reason='Passage '+answer.citations[0]+' records the requested detail in the cited revision.';
+  const turnId=save({question,filter,mode,words,lookup,anchors,focus,...policy,restriction,basis:selected,scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis,localProof});
+  return {turnId,status,reason,answer,checked,truncated,terms:lookup,results:displayed,
     canWiden:checked.length===1,externalReads:0};
 }

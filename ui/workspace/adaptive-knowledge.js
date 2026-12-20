@@ -160,9 +160,11 @@ function researchView(s,t){
       <p>${esc(turn.reason)}</p><small>${esc(turn.checked.join(' · '))}</small></details>`).join('')}</div>`:''}
     ${result?`<div class="ad-research-result ad-stack">
       <div class="ad-card ad-accent"><h3>${esc(s.question)}</h3><p>${esc(result.reason)}</p>
+      ${result.answer?.kind==='passage'&&result.results.length?`<blockquote>${esc(result.answer.text)}</blockquote><small>From evidence ${esc(result.answer.citations.join(', '))}</small>`:
+        result.answer?.kind==='abstain'?'<strong>No supported answer yet</strong>':''}
       <small>${esc(result.checked.join(' · '))}${result.truncated?' · Bounded results':''}</small></div>
       <div class="ad-cards">${result.results.map((hit,index)=>`<article class="ad-card">
-        <div class="ad-row"><strong>${esc(hit.title)}</strong><span class="ad-status">${hit.tier==='private'?'Saved work':'Project snapshot'}</span></div>
+        <div class="ad-row"><strong>${index+1} · ${esc(hit.title)}</strong><span class="ad-status">${hit.tier==='private'?'Saved work':'Project snapshot'}</span></div>
         <small>${esc(hit.projectName)} · Revision ${esc(hit.revision)}${hit.line?' · line '+esc(hit.line):''}</small>
         ${hit.excerpt?`<blockquote>${esc(hit.excerpt)}</blockquote>`:''}
         ${hit.taskId?btn('research-open-hit','Open cited work',{id:index}):''}

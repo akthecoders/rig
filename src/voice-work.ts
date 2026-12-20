@@ -62,7 +62,7 @@ const nativePanels=new Set(['overview','checkpoint','documents','sources','files
 const help=[
   'Workspace · Enter focus mode, exit focus mode, list projects, create project named Cedar, open project Cedar, list tasks, resume DEV 284, next tab, what is on screen?',
   'Work · Create a feature called retry policy, create incident named slow delivery, set next step to check the logs, what is blocking me?',
-  'Analysis · Plan how to verify retries, show my plan, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, investigate this incident, show monitoring status, show test evidence, review delivery.',
+  'Analysis · Plan how to verify retries, show my plan, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, investigate this incident, show monitoring status, show test evidence, review delivery, show delivery diff, record private review for delivery one.',
   'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
   'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
@@ -219,6 +219,8 @@ function readSource(value:string){
 function reviewText(details:string,fingerprint:unknown){
   if(!isRecord(fingerprint))return details;
   if(fingerprint.op==='file.import')return fingerprint.input.text?readSource(fingerprint.input.text):details;
+  if(fingerprint.op==='delivery.review')return fingerprint.summary+' '+fingerprint.files.map((file:Data)=>
+    'File '+readSource(file.name)+'. '+reviewText(file.diff,{op:'file.saveDraft'})).join(' ');
   if(fingerprint.op!=='file.saveDraft')return details;
   return details.split('\n').slice(2).map(line=>{
     if(line.startsWith('@@'))return 'Change at '+readSource(line);

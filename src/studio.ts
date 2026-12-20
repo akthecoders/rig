@@ -326,6 +326,7 @@ export async function studio(){
       const history=checkpoint.incoming.providerHistory;
       if(match&&history?.assessment){
         say('Latest provider assessment',history.assessment.summary);
+        for(const item of history.assessment.telemetry?.timeline??[])say(item.at,'·',item.kind,'·',item.freshness,'·',item.summary);
         say('Handoff',history.assessment.handoff);
         for(const gap of history.assessment.gaps)say('Still unknown',gap);
       }

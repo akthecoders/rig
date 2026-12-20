@@ -99,6 +99,12 @@
                 <small>Use the nonsecret label your local bridge includes with each webhook. Different labels keep incident histories separate.</small>
               </label>
               <label class="intake-checkbox" hidden><input type="checkbox" name="resume" disabled>Resume this feed if the private daemon restarts</label>
+              <fieldset id="intake-evidence" hidden disabled><legend>Additional evidence from this labeled bridge</legend>
+                <label class="intake-checkbox"><input type="checkbox" name="evidence" value="metrics">Metric readings and comparable baselines</label>
+                <label class="intake-checkbox"><input type="checkbox" name="evidence" value="logs">Counts of reported log events</label>
+                <label class="intake-checkbox"><input type="checkbox" name="evidence" value="release">Deployment times and phases</label>
+                <small>Each observation must match the enrolled page and uses one admission from the same limit.</small>
+              </fieldset>
               <small id="intake-resume-help" hidden>Requires a labeled, token-free bridge. Rig retains the original expiry and remaining event limit.</small>
               <label>CloudEvent source<input name="source" type="text" maxlength="159" placeholder="urn:example:local-pager" autocomplete="off" spellcheck="false" required></label>
               <label>CloudEvent type<input name="type" type="text" maxlength="120" placeholder="com.example.page" autocomplete="off" spellcheck="false" required></label>

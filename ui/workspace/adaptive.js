@@ -205,12 +205,14 @@ export class AdaptiveWorkspace {
   #researchLease;
   #researchExpiry;
   #researchRenewal;
+  #providerController;
 
   get active(){return this.#dialog?.open===true}
 
   open(pane,binding){
     this.close(false);
-    this.#binding=binding;
+    const {signal}=this.#providerController=new AbortController();
+    this.#binding={...binding,providerCall:(path,body,revision)=>binding.providerCall(path,body,revision,signal)};
     this.#pane=pane;
     this.#state={};
     this.#origin=document.activeElement;
@@ -256,6 +258,7 @@ export class AdaptiveWorkspace {
     if(!this.#dialog)return;
     this.#cancelResearchLease();
     this.#sequence++;
+    this.#providerController?.abort();
     this.#dialog.close();
     this.#dialog.remove();
     if(restore&&this.#origin?.isConnected)this.#origin.focus({preventScroll:true});
@@ -383,13 +386,17 @@ export class AdaptiveWorkspace {
     if(!this.#binding.current()){this.close();return}
     const sequence=this.#sequence,binding=this.#binding,pane=this.#pane;
     if(pane==='delivery'&&(action==='prep-correlate'||action==='prep-mode'&&id==='evidence'))this.#clearEvidenceResult();
+    if(pane==='delivery'&&['delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action)){
+      delete this.#state.checkReport;
+      this.#dialog.querySelector('[data-check-report]')?.remove();
+    }
     this.#busy=true;this.#message=undefined;this.#banner();
     const start=performance.now(),wall=Date.now();
     const privateSearch=pane==='research'&&(action==='research-ask'||action==='research-widen');
     if(pane==='research'&&['research-ask','research-widen','research-stop','research-compare'].includes(action)){
       this.#cancelResearchLease();
       this.#removeResearchHits();
-      if(this.#state.research)this.#state.research={...this.#state.research,results:[]};
+      if(this.#state.research)this.#state.research={...this.#state.research,results:[],answer:undefined};
     }
     const call=async(op,input={})=>{
       if(sequence!==this.#sequence||!binding.current())throw Error('The workspace changed. Reopen the current view.');
@@ -418,6 +425,7 @@ export class AdaptiveWorkspace {
     }catch(error){
       if(sequence!==this.#sequence)return;
       if(error.accessLost){this.close(false);binding.accessLost(error);return}
+      if(pane==='delivery'&&['delivery-repair-send','delivery-repair-save','delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action))repaint=true;
       if(pane==='research'){
         this.#cancelResearchLease();
         for(const name of ['research','question','turns','comparison','comparisonQuestion'])delete this.#state[name];

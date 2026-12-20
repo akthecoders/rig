@@ -1,3 +1,4 @@
+import {updateBytes,unwrapReplacement} from './files.js';
 import {priorityView,priorityAction} from './adaptive-priority.js';
 
 const criterionTypes=[['research','Research question'],['human','Engineer decision'],['contains','Exact text present'],['absent','Exact text absent']];
@@ -261,7 +262,34 @@ function deliveryForm(s,t){
   </form>`;
 }
 
+function repairView(s,t){
+  const {esc,btn,submit}=t,{failure,preview,route,text,uncertain}=s.repair;
+  const intro=`<h3>Repair · ${esc(failure.name)}</h3>
+    <p>${esc(failure.stage)} · ${esc(failure.checkId)} · line ${failure.line}</p>
+    <pre tabindex="0">${esc(failure.diagnostic)}</pre>`;
+  const cancel=btn('delivery-repair-close','Back to evidence');
+  if(uncertain)return `<section class="ad-card">${intro}<p>The save outcome is unknown. Check the delivery list before making another change.</p>${btn('delivery-list','Check deliveries')}</section>`;
+  if(route)return `<section class="ad-card ad-fields">${intro}<h4>Send this request to ${esc(route.destination)}?</h4>
+    <p>Only this file and failure detail are included. The model cannot save or run the repair.</p>
+    <pre tabindex="0">${esc(failure.modelRequest.text)}</pre><pre tabindex="0">${esc(failure.modelRequest.context)}</pre>
+    <div class="ad-actions">${btn('delivery-repair-send','Send to coding model',{primary:true})}${btn('delivery-repair-edit','Edit manually')}${cancel}</div></section>`;
+  if(preview)return `<section class="ad-card ad-fields">${intro}<h4>Review the change from the failed candidate</h4>
+    <pre tabindex="0">${esc(preview.diff)}</pre>
+    <p>${esc(preview.checks.summary)}</p>${t.lineList(preview.checks.issues)}
+    <p>This updates the private draft and creates a separate delivery with the same plan and PR text. The old bundle stays in history. Review the text again and supply new results. No tests or checkout changes run here.</p>
+    <div class="ad-actions">${preview.checks.issues.length?'':btn('delivery-repair-save','Save draft and new delivery',{primary:true})}
+      ${btn('delivery-repair-edit','Edit repair')}${cancel}</div></section>`;
+  return `<section class="ad-card ad-fields">${intro}
+    <form data-ad-form="delivery-repair-preview" class="ad-fields">
+    ${failure.modelRequest&&text===failure.original?btn('delivery-repair-model','Review coding model request'):'<p>Use a manual repair. Independent check details and larger inputs stay local.</p>'}
+    <label>Replacement file · review before saving
+      <textarea name="text" rows="16" autocapitalize="off" spellcheck="false" required>\n${esc(text)}</textarea></label>
+      <div class="ad-actions">${submit('Preview repair')}${cancel}</div>
+    </form></section>`;
+}
+
 function deliveryDetail(s,t){
+  if(s.repair)return repairView(s,t);
   const {esc,btn,lineList}=t,record=s.delivery;
   if(!record.bundle)return `<div class="ad-section"><h3>Delivery bundle unavailable</h3><p>Confirm source access before reopening the bundle.</p>${btn('delivery-list','All delivery reviews')}</div>`;
   const {bundle,plan,critique,pr,ci,release,proof}=record;
@@ -269,8 +297,10 @@ function deliveryDetail(s,t){
     <article class="ad-card ad-accent"><div class="ad-row"><h3>${esc(pr.title)}</h3><span class="ad-status">${esc(pretty(record.status))}</span></div>
       <p>${esc(bundle.repository)} · ${esc(bundle.base)} ← ${esc(bundle.head)}</p>
       <small>${bundle.files.length} changed ${bundle.files.length===1?'file':'files'} · Revision ${esc(record.revision)}</small>
-      <div class="ad-actions">${btn('delivery-edit','Edit review')}${record.status!=='stale'?btn('delivery-manifest-open','Check evidence and rehearsal'):''}
+      <div class="ad-actions">${btn('delivery-edit','Edit review')}${record.status!=='stale'&&!record.repair?btn('delivery-manifest-open','Check evidence and rehearsal'):''}
+      ${record.repair&&record.status!=='stale'?btn('delivery-retest','Compare with failed delivery'):''}
       ${record.reviewDigest?btn('delivery-review-open','Record review',{primary:true}):''}</div></article>
+    ${record.repair?`<p>Repair for ${esc(record.repair.checkId)} at line ${record.repair.line} · Original delivery ${esc(record.repair.previousDeliveryId)}. Review the new bundle and check the retest evidence.</p>`:''}
     ${s.deliveryReview?`<article class="ad-card"><h3>Record this exact review?</h3>
       <p>This saves a private review receipt for the bundle, evidence and pull request draft below.</p>
       <div class="ad-actions">${btn('delivery-review','Confirm private review',{primary:true})}${btn('delivery-review-close','Cancel')}</div>
@@ -319,24 +349,27 @@ const manifestRows=policy=>verificationStages.flatMap(stage=>(stage==='withheld'
 function deliveryChecks(s,t){
   const {esc,select,btn,submit}=t,report=s.checkReport;
   if(!s.checkFiles)return btn('delivery-checks-open','Assess saved check evidence');
+  const pin=s.delivery.repair;
   const choices=s.checkFiles.filter(file=>file.kind==='ci'&&!file.hasDraft&&!file.conflict);
   return `<section class="ad-card ad-fields"><h4>Check evidence for this patch</h4>
     <form data-ad-form="delivery-assess-checks" class="ad-fields">
-      ${select('previousDeliveryId','Earlier failed delivery for a repair',[
+      ${pin?`<p>Original failure · ${esc(pin.previousDeliveryId)} · ${esc(pin.checkId)}</p>`:select('previousDeliveryId','Earlier failed delivery for a repair',[
         ['','Assess this candidate'],...s.checkDeliveries.filter(d=>d.deliveryId!==s.delivery.deliveryId)
           .map(d=>[d.deliveryId,d.deliveryId+' · Revision '+d.revision])],s.previousCheckDelivery??'')}
       <fieldset class="ad-checklist"><legend>Saved CI reports</legend>
         ${choices.length?choices.map(f=>`<label><input type="checkbox" name="evidenceFileIds" value="${esc(f.fileId)}"
-          ${s.checkIds?.includes(f.fileId)?'checked':''}><span>${esc(f.name)}</span></label>`).join(''):
+          ${pin?.evidenceFileIds.includes(f.fileId)?'checked disabled':s.checkIds?.includes(f.fileId)?'checked':''}><span>${esc(f.name)}</span></label>`).join(''):
           '<p>Import a CI snapshot in Files to add supplied evidence.</p>'}</fieldset>
       <div class="ad-actions">${submit('Assess selected reports')}${btn('delivery-checks-open','Refresh reports')}</div></form>
-    ${report?`<h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
+    ${report?`<div data-check-report><h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
       ${t.lineList(report.gaps)}
       ${report.repair.changedFiles.length?`<h4>Changes since the failed candidate</h4>${t.lineList(report.repair.changedFiles.map(f=>
         f.name+' · Draft revision '+f.fromRevision+' → '+f.toRevision))}`:''}
       <ol class="ad-plan">${report.observations.map(row=>`<li><strong>${esc(pretty(row.trial)+' '+row.stage+' · '+row.checkId)}</strong>
         <small>${esc(pretty(row.outcome))}${row.receiptId?' · '+esc(row.observer)+' · '+esc(row.receiptId):''}</small>
-        ${row.diagnostic?`<p>${esc(row.diagnostic.name)} · Line ${esc(row.diagnostic.line)} · ${esc(row.diagnostic.message)}</p>`:''}</li>`).join('')}</ol>
+        ${row.diagnostic?`<p>${esc(row.diagnostic.name)} · Line ${esc(row.diagnostic.line)} · ${esc(row.diagnostic.message)}</p>`:''}
+        ${row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage)&&!s.previousCheckDelivery&&!s.delivery.repair?
+          btn('delivery-repair-open','Prepare repair',{id:row.receiptId}):''}</li>`).join('')}</ol>
       <details><summary>Report format and exact patch digests</summary>
         <p>Save one JSON report per stage and observer as a CI snapshot in Files. Copy the matching header below. Set observer to a short identifier.
         Each checks entry needs checkId, checkDigest (the 64-character lowercase digest of the check definition and fixtures),
@@ -345,7 +378,7 @@ function deliveryChecks(s,t){
         Receipts must follow the delivery revision and fall within the last seven days.</p>
         ${t.lineList(s.delivery.bundle.files.map(f=>f.name+' · '+f.fileId))}
         ${report.reportTargets.map(({checks,...header})=>`<h4>${esc(header.stage+' · '+header.deliveryId)}</h4>
-          <small>${esc(checks.join(', '))}</small><pre tabindex="0">${esc(JSON.stringify({...header,observer:'',checks:[]},null,2))}</pre>`).join('')}</details>`:''}
+          <small>${esc(checks.join(', '))}</small><pre tabindex="0">${esc(JSON.stringify({...header,observer:'',checks:[]},null,2))}</pre>`).join('')}</details></div>`:''}
   </section>`;
 }
 
@@ -369,7 +402,7 @@ function deliveryRehearsal(s,t){
     </form>`;
   }
   return `<div class="ad-card ad-accent ad-fields"><div class="ad-row"><div><h3>Verification plan</h3><small>Private offline assessment</small></div>
-      <div class="ad-actions">${btn('delivery-manifest-open','Change manifest')}${btn('delivery-manifest-close','Close rehearsal')}</div></div>
+      <div class="ad-actions">${s.delivery.repair?'':btn('delivery-manifest-open','Change manifest')}${btn('delivery-manifest-close','Close rehearsal')}</div></div>
     <p>${esc(pretty(manifest.runtime.toolchain))} · ${esc(manifest.runtime.state)} runtime · ${esc(manifest.policy.maxSteps)} steps
       · ${esc(manifest.policy.maxSeconds)} seconds · ${esc(manifest.policy.maxOutputBytes)} bytes</p>
     <small class="ad-wrap">${esc(manifest.manifestDigest)}</small>
@@ -611,7 +644,7 @@ async function skillAction(s,action,id,form,call,t,binding){
 async function deliveryAction(s,action,id,form,call,t,binding){
   const expectedTaskRevision=binding.taskRevision;
   const target=()=>({deliveryId:s.delivery.deliveryId,expectedRevision:s.delivery.revision,expectedTaskRevision});
-  const clearRehearsal=()=>{s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
+  const clearRehearsal=()=>{s.repair=undefined;s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
     s.checkIds=s.previousCheckDelivery=undefined;};
   const open=async deliveryId=>{s.delivery=await call('delivery.get',{deliveryId});s.deliveryReview=s.deliveryEdit=false;clearRehearsal();};
   switch(action){
@@ -636,7 +669,9 @@ async function deliveryAction(s,action,id,form,call,t,binding){
     case 'delivery-review-close':s.deliveryReview=false;return;
     case 'delivery-review':
       s.delivery=await call('delivery.review',{...target(),reviewDigest:s.delivery.reviewDigest});s.deliveryReview=false;clearRehearsal();return;
-    case 'delivery-manifest-open':clearRehearsal();s.deliveryRehearsal=true;return;
+    case 'delivery-manifest-open':
+      if(s.delivery.repair)return deliveryAction(s,'delivery-retest',id,form,call,t,binding);
+      clearRehearsal();s.deliveryRehearsal=true;return;
     case 'delivery-manifest-close':clearRehearsal();return;
     case 'delivery-manifest':{
       const {toolchain,maxSeconds,maxOutputBytes}=Object.fromEntries(form);
@@ -646,6 +681,7 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       s.manifest=await call('delivery.manifest',{...target(),policy});return;
     }
     case 'delivery-checks-open':{
+      if(s.delivery.repair)return deliveryAction(s,'delivery-retest',id,form,call,t,binding);
       s.checkReport=undefined;
       const files=(await call('file.list')).files,deliveries=(await call('delivery.list')).items;
       s.checkFiles=files;s.checkDeliveries=deliveries;
@@ -654,9 +690,75 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       return;
     }
     case 'delivery-assess-checks':{
-      s.checkReport=undefined;s.checkIds=form.getAll('evidenceFileIds');s.previousCheckDelivery=form.get('previousDeliveryId');
+      s.checkReport=undefined;
+      s.checkIds=[...(s.delivery.repair?.evidenceFileIds??[]),...form.getAll('evidenceFileIds')];
+      s.previousCheckDelivery=s.delivery.repair?.previousDeliveryId??form.get('previousDeliveryId');
       s.checkReport=await call('delivery.assessChecks',{...target(),policy:s.manifest.policy,evidenceFileIds:s.checkIds,
         ...(s.previousCheckDelivery?{previousDeliveryId:s.previousCheckDelivery}:{})});
+      return;
+    }
+    case 'delivery-retest':{
+      const {policy,evidenceFileIds,previousDeliveryId}=s.delivery.repair;
+      const manifest=await call('delivery.manifest',{...target(),policy});
+      const {files}=await call('file.list'),{items}=await call('delivery.list');
+      const report=await call('delivery.assessChecks',{...target(),policy,evidenceFileIds,previousDeliveryId});
+      clearRehearsal();
+      Object.assign(s,{deliveryRehearsal:true,manifest,checkFiles:files,checkDeliveries:items,checkReport:report,
+        previousCheckDelivery:previousDeliveryId,checkIds:evidenceFileIds});
+      return;
+    }
+    case 'delivery-repair-open':{
+      if(s.previousCheckDelivery||s.delivery.repair)throw Error('Select a failed candidate before preparing a repair.');
+      const input={...target(),policy:s.manifest.policy,evidenceFileIds:s.checkIds,assessmentDigest:s.checkReport.assessmentDigest,receiptId:id};
+      const failure=await call('delivery.repairPreview',input);
+      s.repair={input,failure,text:failure.original};
+      return;
+    }
+    case 'delivery-repair-close':s.repair=undefined;return;
+    case 'delivery-repair-edit':s.repair.preview=s.repair.route=undefined;return;
+    case 'delivery-repair-model':{
+      const repair=s.repair;
+      if(!repair.failure.modelRequest)throw Error('A model request is unavailable for this check.');
+      if(updateBytes(repair.text,form.get('text'))!==repair.failure.original)
+        throw Error('Preview the manual edits first or restore the original file to request a model suggestion.');
+      const status=await binding.providerCall('provider-status');
+      if(!status.code||!status.codeDestination||!status.revision)throw Error('Connect a coding model in Settings first.');
+      await call('delivery.repairPreview',repair.input);
+      repair.route={revision:status.revision,destination:status.codeDestination};
+      return;
+    }
+    case 'delivery-repair-send':{
+      const repair=s.repair,route=repair.route;
+      repair.route=undefined;
+      const guard=async()=>{
+        if(!route||document.hidden||!document.hasFocus()||!binding.current())throw Error('Review a fresh model request.');
+        const state=await binding.providerCall('provider-status');
+        const current=await call('delivery.repairPreview',repair.input);
+        if(!state.code||state.codeDestination!==route.destination||route.revision!==state.revision||document.hidden||
+          !document.hasFocus()||!binding.current()||JSON.stringify(current.modelRequest)!==JSON.stringify(repair.failure.modelRequest))
+          throw Error('The model or failure changed. Review a fresh request.');
+      };
+      await guard();
+      const output=await binding.providerCall('code',{revision:route.revision,...repair.failure.modelRequest},route.revision);
+      await guard();
+      if(typeof output?.text!=='string'||!output.text.trim()||output.text.length>24000)throw Error('The model returned no usable replacement.');
+      const text=unwrapReplacement(output.text);
+      const preview=await call('delivery.repairPreview',{...repair.input,text});
+      Object.assign(repair,{text,preview});
+      return;
+    }
+    case 'delivery-repair-preview':{
+      const repair=s.repair;
+      const text=updateBytes(repair.text,form.get('text'));
+      const preview=await call('delivery.repairPreview',{...repair.input,text});
+      Object.assign(repair,{text,preview});return;
+    }
+    case 'delivery-repair-save':{
+      const repair=s.repair;
+      if(repair.uncertain||!repair.preview?.previewDigest)throw Error('Verify the delivery list before continuing.');
+      repair.uncertain=true;
+      const {deliveryId}=await call('delivery.repairSave',{...repair.input,text:repair.text,previewDigest:repair.preview.previewDigest});
+      await open(deliveryId);
       return;
     }
     case 'delivery-simulate':{

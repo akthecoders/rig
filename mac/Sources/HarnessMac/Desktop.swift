@@ -187,6 +187,15 @@ private struct IncidentIntake: View {
             if !assessment.isEmpty {
                 Text("Latest provider assessment").font(.headline)
                 Text(verbatim: assessment.str("summary")).textSelection(.enabled)
+                let timeline = assessment.obj("telemetry").rows("timeline")
+                if !timeline.isEmpty {
+                    DisclosureGroup("Telemetry timeline") {
+                        AdaptiveRows(rows:timeline) { row in
+                            Text(verbatim:[row.str("at"),row.str("kind"),row.str("freshness"),row.str("summary")].joined(separator:" · "))
+                                .font(.callout).textSelection(.enabled)
+                        }
+                    }
+                }
                 Text(verbatim: "Handoff · " + assessment.str("handoff")).textSelection(.enabled)
                 ForEach(assessment["gaps"] as? [String] ?? [], id: \.self) { Text(verbatim: $0).font(.caption) }
             }

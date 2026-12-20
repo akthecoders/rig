@@ -16,6 +16,7 @@ export function bindIntake(api){
   const enabled=form.elements.namedItem('enrolled');
   const project=form.elements.namedItem('project');
   const bridgeToken=form.elements.namedItem('token');
+  const evidence=document.querySelector('#intake-evidence');
   const field=name=>form.elements.namedItem(name);
   const formats={
     'pagerduty-v3':{label:'PagerDuty webhook v3',prefix:'urn:rig:pagerduty:',resource:'PagerDuty service ID',sample:'PSVC001',
@@ -30,6 +31,8 @@ export function bindIntake(api){
       el.closest('label').hidden=el.disabled=['source','type'].includes(key)?!!selected:!selected;
     }
     field('resume').checked=false;
+    evidence.hidden=evidence.disabled=!selected;
+    for(const box of evidence.querySelectorAll('input'))box.checked=false;
     field('instance').required=false;
     document.querySelector('#intake-resume-help').hidden=!selected;
     field('purpose').disabled=!!selected;
@@ -44,7 +47,9 @@ export function bindIntake(api){
     }
   }
   field('format').onchange=setFormat;
-  field('resume').onchange=()=>{field('instance').required=field('resume').checked;};
+  const requireInstance=()=>{field('instance').required=field('resume').checked||!!evidence.querySelector('input:checked');};
+  field('resume').onchange=requireInstance;
+  evidence.onchange=requireInstance;
   setFormat();
   let pending=false;
 
@@ -98,6 +103,7 @@ export function bindIntake(api){
       ['Exact event source',subscription.source],
       [subscription.types?'Exact event types':'Exact event type',subscription.types?.join(', ')??subscription.type],
       ...(subscription.instance?[['Bridge instance',subscription.instance]]:[]),
+      ...(subscription.evidence?[['Additional evidence',subscription.evidence.join(', ')+' · Each observation uses one admission.']]:[]),
       ['Private work',purposes[subscription.purpose]],
       ['Event limit',subscription.events+' new events'],
       ['Lease duration',subscription.seconds+' seconds'],
@@ -143,6 +149,7 @@ export function bindIntake(api){
             ...(provider&&fields.get('notification')==='lifecycle'?{types:[...provider.types]}:
               {type:provider?fields.get('notification'):fields.get('type').trim()}),
             ...(provider&&fields.get('instance').trim()?{instance:fields.get('instance').trim()}:{}),
+            ...(provider&&fields.has('evidence')?{evidence:fields.getAll('evidence')}:{}),
             purpose:provider?'incident':fields.get('purpose'),
             events:Number(fields.get('events')),seconds:Number(fields.get('seconds'))
           };

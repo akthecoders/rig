@@ -777,7 +777,10 @@ function content(){
     const update=received?history?.assessment:undefined;
     const currentAssessment=update?`<section aria-label="Latest provider assessment"><h3>Latest provider assessment</h3>
       <p>${esc(update.summary)}</p><p><strong>Handoff</strong> · ${esc(update.handoff)}</p>
-      <ul>${update.gaps.map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul></section>`:'';
+      <ul>${update.gaps.map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>
+      ${update.telemetry?.timeline?.length?`<details><summary>Telemetry timeline · ${esc(update.telemetry.status)}</summary>
+        <ol>${update.telemetry.timeline.map(item=>`<li>${esc(item.at)} · ${esc(item.kind)} · ${esc(item.freshness)}<br>${esc(item.summary)}</li>`).join('')}</ol>
+      </details>`:''}</section>`:'';
     const observations=history?.observations?.length?`<section aria-label="Provider observations">
       <h3>Provider reports · ${esc(history.total)}</h3>
       <p class="hint">Latest ${history.observations.length} received, newest receipt first. Times are from the provider. A late report may describe an earlier state.</p>

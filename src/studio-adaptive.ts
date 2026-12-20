@@ -48,9 +48,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
   let researchTurn:{id:string;projectId?:string}|undefined;
   let deliveries:Data[]=[],delivery:Data|undefined,manifest:Data|undefined;
+  let failureBasis:Data|undefined,repair:Data|undefined;
   let runner:Data|undefined,reversal:Data|undefined,reversalReview:Data|undefined,reversalPending=false;
   function clearDeliveryPreparation(){
-    manifest=runner=reversal=reversalReview=undefined;
+    failureBasis=repair=manifest=runner=reversal=reversalReview=undefined;
     reversalPending=false;
   }
 
@@ -289,7 +290,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   function showResearch(result:Data){
     say(result.status,'·',result.reason);
     if(result.checked?.length)say('Checked',result.checked.join(', '));
-    for(const match of result.results??[])say(match.projectName,'·',match.title,'·',match.tier,
+    if(result.answer?.kind==='passage'&&result.results?.length)say('From evidence',result.answer.citations.join(', '),'·',result.answer.text);
+    if(result.answer?.kind==='abstain')say('No supported answer yet.');
+    for(const [index,match] of (result.results??[]).entries())say(index+1,match.projectName,'·',match.title,'·',match.tier,
       match.revision?'· revision '+match.revision:'',match.line?'· line '+match.line:'',match.excerpt??'');
     if(result.truncated)say('Additional results may exist beyond the search limit.');
   }
@@ -342,6 +345,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say(bundle.repository,'·',bundle.base,'→',bundle.head);
       for(const file of bundle.files??[])say(file.kind,file.name);
       for(const finding of delivery.critique?.assessment??[])say('•',finding);
+      if(delivery.repair)say('Repair of',delivery.repair.previousDeliveryId,'· retest',delivery.repair.checkId,'with /delivery assess. Retain the original report IDs',...delivery.repair.evidenceFileIds);
       say('Use /delivery manifest help, /delivery runner help, /delivery correlate help or /delivery preview-reversal.');
       return;
     }
@@ -407,10 +411,42 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if(action==='assess'&&body){
-      const {policy,evidenceFileIds,previousDeliveryId}=decode(body);
-      const report=await call('delivery.assessChecks',{...base,policy:policy??manifest?.policy,evidenceFileIds,previousDeliveryId});
+      const {policy,evidenceFileIds,previousDeliveryId=delivery.repair?.previousDeliveryId}=decode(body);
+      failureBasis=repair=undefined;
+      const assessment={...base,policy:policy??manifest?.policy??delivery.repair?.policy,evidenceFileIds};
+      const report=await call('delivery.assessChecks',{...assessment,previousDeliveryId});
+      if(!previousDeliveryId&&!delivery.repair&&report.observations.some((row:Data)=>row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage))){
+        failureBasis={...assessment,assessmentDigest:report.assessmentDigest};
+        say('Use /delivery repair {"receiptId":"failed-receipt","text":"complete replacement"} to preview an edit.');
+      }
       say('Supplied checks only · no execution or checkout approval');
       say(JSON.stringify(report,null,2));
+      return;
+    }
+    if(action==='repair'&&body){
+      if(!failureBasis)throw Error('Assess a current failed delivery with a diagnostic first.');
+      repair=undefined;
+      const {receiptId,text}=decode(body);
+      if(typeof text!=='string'||typeof receiptId!=='string')throw Error('Provide the failed receiptId and complete replacement text.');
+      const fields={...failureBasis,receiptId,text};
+      const edit=await call('delivery.repairPreview',fields);
+      say('Private repair ·',edit.name,'·',edit.checkId,'· line',edit.line);
+      for(const line of edit.diff.split('\n'))say(line);
+      say(edit.checks.summary);
+      for(const issue of edit.checks.issues)say(issue);
+      if(!edit.checks.issues.length){
+        repair={...fields,previewDigest:edit.previewDigest};
+        say('Use /delivery save-repair confirm to save the draft and a new private delivery. A retest is required.');
+      }
+      return;
+    }
+    if(action==='save-repair'&&body==='confirm'){
+      if(!repair)throw Error('Review an eligible repair first.');
+      const fields=repair;
+      clearDeliveryPreparation();
+      const saved=await call('delivery.repairSave',fields);
+      say('Saved private repair',saved.deliveryId,'· review the new delivery and supply retest evidence.');
+      delivery=await call('delivery.get',{deliveryId:saved.deliveryId});
       return;
     }
     if(action==='preview-reversal'&&!body){
@@ -493,6 +529,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
+    if(operation==='delivery.repairSave')throw Error('Use /delivery repair followed by /delivery save-repair confirm.');
     if(operation==='delivery.reversalReview'||operation==='delivery.reversalApply')
       throw Error('Use /delivery preview-reversal and the explicit local review or apply confirmation.');
     const permitted=adaptiveFields[operation].split(' ').filter(field=>field&&!['workItemId','taskId','sessionId'].includes(field));

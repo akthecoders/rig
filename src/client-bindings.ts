@@ -45,7 +45,7 @@ rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
 rig.voiceWork.end = @playback assistant.endDrive
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize
 rig.fixture.replay.service.\(replacement.rawValue) = @form
-rig.incident.intake rig.incident.providerHistory = @view
+rig.incident.intake rig.incident.providerHistory rig.imported.page = @view
 rig.workspace.askRig rig.workspace.switchReview rig.workspace.workByVoice rig.webGuide.route.\(route.rawValue) = @view
 `);
 group('Web',`
@@ -173,13 +173,19 @@ skill-use = skill.use
 skill-withdraw = skill.withdraw
 delivery-list = delivery.list
 delivery-open delivery-refresh = delivery.get
-delivery-edit delivery-edit-cancel delivery-manifest-close delivery-manifest-open delivery-new delivery-review-close delivery-review-open = @form
+delivery-edit-cancel delivery-manifest-close delivery-review-close delivery-review-open delivery-manifest-open = @form
+delivery-edit delivery-new = @form file.list
 delivery-review = delivery.review
 delivery-save = delivery.prepare delivery.update
 delivery-manifest = delivery.manifest
 delivery-simulate = delivery.simulate
-delivery-checks-open = file.list delivery.list delivery.assessChecks
+delivery-checks-open = file.list delivery.list delivery.manifest delivery.assessChecks
 delivery-assess-checks = delivery.assessChecks
+delivery-retest = delivery.manifest file.list delivery.list delivery.assessChecks
+delivery-repair-open delivery-repair-preview = delivery.repairPreview
+delivery-repair-model delivery-repair-send = @provider delivery.repairPreview
+delivery-repair-edit delivery-repair-close = @form
+delivery-repair-save = delivery.repairSave delivery.get
 prep-mode = file.list @view
 prep-reversal-open = delivery.reversalPreview
 prep-reversal-review = delivery.reversalReview
@@ -315,7 +321,7 @@ group('Studio',`
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
-/delivery = delivery.get delivery.prepare delivery.update delivery.review delivery.manifest delivery.simulate delivery.assessChecks
+/delivery = delivery.get delivery.prepare delivery.update delivery.review delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
 /research = research.open research.ask research.widen research.stop research.compare
 /proposal-files /files = file.list
 /file /file-text = file.open
@@ -380,6 +386,7 @@ const componentPolicies=[
   ['AdaptiveWorkspace.swift adaptive-work.js adaptive.js studio-adaptive.ts','Choose a goal, context source, skill or delivery and review transitions','selected project and work session','reopen the selected item and reconcile its revision'],
   ['AssistantHome.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
+  ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected local HTML in the current private task','reopen the page and verify the saved procedure revision'],
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
   ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],
   ['LabDiscoveryPanel.swift sources.js','Rank permitted sources or inspect authorized reads','current catalog and source grant','refresh the scoped inventory and run status'],

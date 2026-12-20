@@ -223,12 +223,13 @@ async function research(w:VoiceWork,action:string,part?:string):Promise<VoiceRes
     action==='ask'?await w.project('research.ask',{turnId,question}):await w.project('research.widen',{turnId});
   w.state.analysisResearch={projectId:w.projectId,turnId:result.turnId};
   const entries=rows(result.results);
-  const first=entries[0];
-  const excerpt=first?display(first.excerpt,190):'';
+  const cited=result.answer?.citations?.[0];
+  const first=result.answer?.kind==='abstain'?undefined:entries[Number.isInteger(cited)?cited-1:0];
+  const excerpt=first?display(result.answer?.text??first.excerpt,190):'';
   return {
     summary:first?'I found '+entries.length+' saved research '+(entries.length===1?'match. ':'matches. ')+
       'From '+label(first,'title','a saved source')+'.'+(excerpt?' '+excerpt:''):
-      'I found no matching saved evidence.',
+      (result.answer?.kind==='abstain'?'I cannot confirm an answer. '+display(result.reason):'I found no matching saved evidence.'),
     detail:lines([display(result.reason),...entries.slice(0,4).map(evidenceLine),
       result.truncated?'The search reached its coverage limit.':''])
   };
@@ -298,6 +299,39 @@ const deliveryKinds:Record<string,string[]>={
 
 function assessment(name:string,value:Data|undefined){
   return value?name+' is '+words(value.status)+'. '+display(value.reason):'';
+}
+
+async function deliveryReview(w:VoiceWork,index:string|undefined,record:boolean):Promise<VoiceResult>{
+  if(!w.focus.taskId)return needsTask;
+  const items=await availableList(w,'delivery.list','items')??[];
+  const item=choose(items,index,'deliveryId',w.state.analysisDeliveryId);
+  if(!item)return {summary:items.length?'Name one delivery by number.':'There are no saved deliveries in this task session.'};
+  const draft=await w.call('delivery.get',{deliveryId:item.deliveryId});
+  if(!draft.bundle||!['draft','reviewed'].includes(draft.status))
+    return {summary:'This delivery is stale or unavailable. Refresh the evidence first.'};
+  const {bundle,plan,critique,pr}=draft;
+  const files=rows(bundle.files).map(({name,diff})=>({name,diff}));
+  const summary=[
+    'Private review only. No execution, checkout change or submission.',
+    bundle.repository+' from '+bundle.base+' to '+bundle.head+', revision '+draft.revision+'.',
+    'Plan. '+plan.summary,...plan.risks.map((s:string)=>'Risk. '+s),...plan.checks.map((s:string)=>'Proposed check. '+s),
+    ...critique.findings,...critique.openQuestions,...critique.assessment,
+    'Proposed pull request. '+pr.title+'. '+pr.body,'Rollback. '+pr.rollback,
+    draft.repair?'This is a repair. Review the separate retest evidence.':'',
+    assessment('CI',draft.ci),assessment('Release',draft.release)
+  ].filter(Boolean).join('\n');
+  const details=summary+'\n'+files.map(f=>f.diff).join('\n');
+  if(!files.length||details.length>3400||sensitive(details))
+    return {summary:'Open Delivery review to inspect this larger or sensitive change. No review was recorded.'};
+  w.state.analysisDeliveryId=item.deliveryId;
+  if(!record)return {summary:'Delivery '+(items.indexOf(item)+1)+' changes '+files.length+' files. '+display(pr.title),
+    detail:details};
+  if(!draft.reviewDigest)return {summary:'This private review was already recorded.'};
+  const input={deliveryId:item.deliveryId,expectedTaskRevision:bundle.taskRevision,expectedRevision:draft.revision,reviewDigest:draft.reviewDigest};
+  return w.review('Record private delivery review',details,{op:'delivery.review',summary,files,input},async()=>{
+    const changed=await w.call('delivery.review',input);
+    return {summary:changed.proof?.current?'Private review recorded. No code ran or left Rig.':'Check the delivery receipt before proceeding.',refresh:true};
+  });
 }
 
 async function reviewEvidence(w:VoiceWork,kind:string,index?:string):Promise<VoiceResult>{
@@ -407,13 +441,18 @@ async function impact(w:VoiceWork,part:string):Promise<VoiceResult>{
 
 export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   const cmd=w.command;
-  if(/^(?:read|show|summari[sz]e|give me) (?:the )?(?:latest )?(?:incident handoff|provider assessment|incident updates?)$/u.test(cmd)){
+  const inspectTelemetry=/^(?:show|review|check|read) (?:the )?(?:telemetry|incident timeline|monitoring status|monitoring|current metrics|latency)$/u.test(cmd);
+  if(inspectTelemetry||/^(?:read|show|summari[sz]e|give me) (?:the )?(?:latest )?(?:incident handoff|provider assessment|incident updates?)$/u.test(cmd)){
     if(!w.focus.taskId)return needsTask;
     const source=(await w.call('work.get')).incoming;
     const assessment=source?.sessionId===w.focus.sessionId&&source.providerHistory?.assessment;
-    if(!assessment)return {summary:'No provider assessment in this task session. Open the incident intake session.'};
-    return {summary:display(assessment.summary,400)||'Review the latest reports in the incident.',
-      detail:lines([display(assessment.handoff,600),...assessment.gaps.map((gap:string)=>display(gap))])};
+    if(assessment&&(!inspectTelemetry||assessment.telemetry)){
+      const evidence=inspectTelemetry?assessment.telemetry:assessment;
+      return {summary:display(evidence.summary,400)||'Review the latest reports in the incident.',
+        detail:lines([display(evidence.handoff,600),...evidence.gaps.map((gap:string)=>display(gap)),
+          ...rows(assessment.telemetry?.timeline).map(item=>display(item.at+' · '+item.freshness+' · '+item.summary,300))])};
+    }
+    if(!inspectTelemetry)return {summary:'No provider assessment in this task session. Open the incident intake session.'};
   }
   const track=/^(?:stop tracking|stop refreshing) (?:repository|repo|source) (.+)$/u.exec(cmd);
   if(track||/^(?:show|list|review) (?:my |the )?(?:tracked repositories|tracked sources|repository tracking)$/u.test(cmd)){
@@ -470,7 +509,7 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(/^(?:show|review|check) (?:the )?(?:test (?:evidence|results|status)|ci and test (?:evidence|results))$/u.test(cmd))
     return reviewEvidence(w,'test');
   if(/^(?:show|review|check) (?:the )?ci(?: status| evidence)?$/u.test(cmd))return reviewEvidence(w,'ci');
-  if(/^(?:show|review|check) (?:the )?(?:monitoring status|monitoring|current metrics|latency)$/u.test(cmd)){
+  if(inspectTelemetry){
     if(w.focus.taskId){
       const available=rows((await w.call('file.list')).files).filter(f=>f.kind==='metrics'&&!f.conflict);
       if(available.length===1)return metrics(w);
@@ -481,6 +520,9 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
     return reviewEvidence(w,'release');
   const metric=/^(?:show|review) (?:the )?(?:saved )?metrics(?: snapshot(?: (\w+))?)?$/u.exec(cmd);
   if(metric)return metrics(w,metric[1]);
+  const inspectDelivery=/^(?:show|review|read) (?:the )?(?:delivery|patch) diff(?: (?:for delivery )?(\w+))?$/u.exec(cmd);
+  const recordDelivery=/^(?:record|save) (?:a |the )?(?:private )?review for delivery(?: (\w+))?$/u.exec(cmd);
+  if(inspectDelivery||recordDelivery)return deliveryReview(w,(inspectDelivery??recordDelivery)?.[1],!!recordDelivery);
   const delivery=/^(?:show|review|check) (?:the )?delivery(?: (?:draft|status))?(?: (\w+))?$/u.exec(cmd);
   if(delivery)return reviewEvidence(w,'delivery',delivery[1]);
   const effect=/^(?:analy[sz]e (?:the )?impact of|show (?:the )?impact (?:of|for)) (.+)$/u.exec(cmd);

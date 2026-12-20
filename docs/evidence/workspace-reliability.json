@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-20",
+  "scope": "Development checks in disposable profiles. No release decision.",
+  "baseline": "d10c11c",
+  "node": {
+    "runtime": "26.5.0",
+    "grouped": {
+      "passed": 131,
+      "failed": 0,
+      "skipped": 1
+    },
+    "historicalUpgrade": "passed separately",
+    "additionalCases": [
+      "cancelled check",
+      "stop simulated Mac build child"
+    ],
+    "repeatedCase": "occupied port and same-profile restart",
+    "uniquePassed": 134
+  },
+  "browser": {
+    "schema": 1,
+    "synthetic": true,
+    "chromium": "159.0.8154.108",
+    "viewports": [
+      {
+        "width": 1360,
+        "height": 920
+      },
+      {
+        "width": 390,
+        "height": 844
+      }
+    ],
+    "checks": [
+      "private session",
+      "assistant desktop and mobile",
+      "reduced motion and keyboard controls",
+      "project and feature",
+      "checkpoint",
+      "draft survives a refused document revision",
+      "keyboard selection and cancellation",
+      "anchored comment",
+      "discussion lifecycle",
+      "recover an unusable workspace bookmark without losing saved work",
+      "focus loss between spoken-style private challenge and permit suppresses dispatch",
+      "pointer comparison remains independent of private commands",
+      "search saved private work",
+      "private snapshots, reviewed reads and exact file recovery",
+      "assistant task search",
+      "unsent question on task switch",
+      "opt-in lab and incident",
+      "retry simulation, review and resuming incident",
+      "dark workspace and MCP metadata discovery",
+      "confirmed parallel read plan",
+      "public reports without private work"
+    ],
+    "passed": true
+  },
+  "adaptive": {
+    "schema": 1,
+    "synthetic": true,
+    "chromium": "159.0.8154.108",
+    "viewports": [
+      {
+        "width": 1360,
+        "height": 920
+      },
+      {
+        "width": 390,
+        "height": 844
+      }
+    ],
+    "checks": [
+      "private session",
+      "assistant desktop and mobile",
+      "reduced motion and keyboard controls",
+      "project and feature",
+      "adaptive snapshot import",
+      "adaptive goal and bounded read",
+      "adaptive project scope and lazy graph",
+      "adaptive staged research and isolated services",
+      "adaptive private skill transfer and drift",
+      "adaptive delivery from a changed draft"
+    ],
+    "passed": true
+  },
+  "stagedMac": {
+    "build": true,
+    "localSignature": true,
+    "inbox": true,
+    "studio": true,
+    "browserResume": true,
+    "notarized": false
+  },
+  "linux": {
+    "node": "24.24.0",
+    "arch": "arm64",
+    "externalNetwork": false,
+    "hostMounts": false,
+    "initialFailures": [
+      "settings asset staging",
+      "missing natural voice import"
+    ],
+    "restart": true,
+    "document": true,
+    "checkpoint": true,
+    "projectAndTaskIdentity": true
+  },
+  "mixedSmoke": {
+    "requests": 9,
+    "paired": 9,
+    "loadThreads": 3,
+    "workMs": 25,
+    "idleMs": 15,
+    "scored": false,
+    "promotion": false
+  },
+  "deploymentTested": false,
+  "humanAcceptanceChanged": false,
+  "fullRelease": false,
+  "integration": {
+    "scope": "Targeted overlapping checks against synthetic, disposable profiles. No live pilots.",
+    "managed": {
+      "tlsJoinedCases": 5,
+      "linkedHandoff": true,
+      "revokedDuringReview": true,
+      "postgresInvestigatorTakeovers": 2,
+      "privateDraftRecovery": "separate case"
+    },
+    "connected": {
+      "stalledChatCancelled": true,
+      "nextQuestionAnswered": true,
+      "contradictoryIdentityRejected": true
+    },
+    "routeDiagnostic": {
+      "cases": 2,
+      "requests": 660,
+      "coldReadbacks": 3,
+      "restoredConfigMatched": true,
+      "outputsMatched": 220,
+      "regressionOnly": true
+    },
+    "expandedAdaptiveBrowser": [
+      "private session",
+      "assistant desktop and mobile",
+      "reduced motion and keyboard controls",
+      "project and feature",
+      "adaptive snapshot import",
+      "adaptive goal and bounded read",
+      "adaptive project scope and lazy graph",
+      "adaptive staged research and isolated services",
+      "adaptive private skill transfer and drift",
+      "adaptive delivery from a changed draft",
+      "adaptive branch evidence and superseded comparisons"
+    ],
+    "focusedOperationsStudioCI": 11
+  },
+  "privateEngineering": {
+    "scope": "Controlled local development, overlapping targeted checks. No user data, publication, pilots or release decision.",
+    "node": {
+      "uniquePassedNames": 125,
+      "typecheck": "passed",
+      "historicalUpgrade": "passed separately",
+      "firstFailuresCorrected": [
+        "Node strip-only parser support",
+        "unexpected field in goal revision case"
+      ]
+    },
+    "journey": [
+      "fictional requirement changed",
+      "Go service callers traced",
+      "anchored suggestion accepted on cited design",
+      "duplicate private incident after draft",
+      "restart with same draft and revised document",
+      "static delivery findings with no execution"
+    ],
+    "nativeBridge": {
+      "formats": [
+        "pagerduty-v3",
+        "alertmanager-v4"
+      ],
+      "realProvider": false,
+      "pagerLeaseObserved": [
+        "triggered",
+        "acknowledged",
+        "resolved"
+      ],
+      "stoppedAtAdmissionLimit": true,
+      "restart": [
+        "replay deduplication",
+        "late reports retained",
+        "base immutability",
+        "private notes preserved",
+        "generic envelope separated",
+        "bridge instance isolation"
+      ]
+    },
+    "browser": {
+      "adaptive": {
+        "schema": 1,
+        "synthetic": true,
+        "chromium": "159.0.8154.108",
+        "viewports": [
+          {
+            "width": 1360,
+            "height": 920
+          },
+          {
+            "width": 390,
+            "height": 844
+          }
+        ],
+        "checks": [
+          "private session",
+          "assistant desktop and mobile",
+          "reduced motion and keyboard controls",
+          "project and feature",
+          "adaptive snapshot import",
+          "adaptive goal and bounded read",
+          "adaptive project scope and lazy graph",
+          "adaptive staged research and isolated services",
+          "adaptive private skill transfer and drift",
+          "adaptive delivery from a changed draft",
+          "adaptive branch evidence and superseded comparisons"
+        ],
+        "passed": true
+      },
+      "engineering": [
+        "paired roles on loopback gateway",
+        "consent cancellation before sending",
+        "sibling cancellation on failure",
+        "credential-shaped input refused",
+        "independent original inputs",
+        "review before incorporation",
+        "three-way comparison and separate save",
+        "lifecycle scope consent and raw provider diagnosis"
+      ]
+    },
+    "onDevice": {
+      "model": "Qwen",
+      "syntheticRequests": 1,
+      "proposal": "expected small TypeScript change",
+      "review": "bounded nonempty text",
+      "mode": "sequential",
+      "adviceGraded": false,
+      "microphoneUsed": false
+    },
+    "mac": {
+      "headlessPassed": [
+        "template service parameter and revision scope",
+        "model CLI cancellation and next request"
+      ],
+      "teachingWindow": "incomplete",
+      "observations": [
+        "service selection initially unconfirmed",
+        "key and foreground state unavailable during focused probe"
+      ]
+    },
+    "operationInventory": {
+      "operations": 180,
+      "namedBindings": 693,
+      "handlerLines": 1428,
+      "surfaces": 7
+    },
+    "historicalComparison": {
+      "originalCaller": "d10c11c",
+      "sourceRefusedOnCurrentCaller": true,
+      "historicalConsistencyCheck": "passed",
+      "questions": 120,
+      "decisions": 100,
+      "modelPromoted": false
+    },
+    "agentWorkerEnabled": false,
+    "checkoutWrites": false,
+    "humanAcceptanceChanged": false,
+    "fullSuiteRun": false
+  }
+}

@@ -67,6 +67,11 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
   const result=decodeProvider(new TextDecoder('utf8',{fatal:true}).decode(bytes));
   if(result.error)throw Error();
   if(role!=='probe'){
+    // A deployment alias can differ from the requested name, but both
+    // same-response identity fields must agree about the model that replied.
+    const reportedModel=res.headers.get('Rig-Model');
+    if(reportedModel!==null&&result.model!==undefined&&reportedModel!==result.model)
+      throw Error('Conflicting provider model identity.');
     // Never treat a refusal, tool request or partial answer as usable text.
     const choice=!gateway&&!ollama?result.choices?.[0]:undefined;
     const message=ollama?result.message:choice?.message;
@@ -74,11 +79,14 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
       if(!item)continue;
       if(item.function_call||item.refusal||item.tool_calls!=null&&
         (!Array.isArray(item.tool_calls)||item.tool_calls.length))throw Error('Unexpected provider action or refusal.');
-      if(item.finish_reason!=null&&item.finish_reason!=='stop')throw Error('Incomplete provider reply.');
+      if(item.truncated===true||item.status==='incomplete'||item.finish_reason!=null&&item.finish_reason!=='stop')
+        throw Error('Incomplete provider reply.');
     }
     if(ollama&&(result.done===false||result.done_reason!=null&&result.done_reason!=='stop'))
       throw Error('Incomplete provider reply.');
-    if(observe&&choice&&(result.choices.length!==1||!Array.isArray(result.choices)))
+    if(role==='code'&&!gateway&&(ollama?result.done!==true:choice?.finish_reason!=='stop'))
+      throw Error('Unconfirmed code completion.');
+    if(choice&&(result.choices.length!==1||!Array.isArray(result.choices)))
       throw Error('Ambiguous provider reply.');
   }
   observe?.accept(res.headers,result.model);

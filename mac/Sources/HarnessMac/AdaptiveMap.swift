@@ -149,6 +149,7 @@ struct AdaptiveMapView: View {
     @State private var sourceID = ""
     @State private var preview: Record = [:]
     @State private var scan: Record = [:]
+    @State private var trackChanges = false
     @State private var selectedFiles = Set<String>()
     @State private var files = [Record]()
     @State private var selectedSaved = Set<String>()
@@ -196,7 +197,7 @@ struct AdaptiveMapView: View {
             Task { @MainActor in
                 c.perform {
                     scan = try await c.call("context.scanPreview",["sourceId":sourceID,"version":source.int("version"),"generation":generation,"root":url.path])
-                    selectedFiles = []
+                    selectedFiles = []; trackChanges = false
                 }
             }
         }
@@ -222,6 +223,15 @@ struct AdaptiveMapView: View {
                     if ["repo","folder"].contains(source.str("kind")) { Button("Choose folder…",action:folder) }
                     Button("Remove source",role:.destructive) { removing = true }
                 }
+                if let status = source["tracking"] as? Record {
+                    HStack {
+                        Text("Auto-refresh · \(status.str("status")) · \(status.int("fileCount")) files").font(.caption)
+                        Button("Stop tracking") {
+                            let args: Record = ["sourceId":sourceID,"version":source.int("version"),"generation":generation,"trackingId":status.str("id")]
+                            c.perform { _ = try await c.call("context.trackStop",args); try await load() }
+                        }
+                    }
+                }
                 if c.work && !files.isEmpty {
                     DisclosureGroup("Import saved base snapshots") {
                         selection(files.map { ($0.str("fileId"),$0.str("name")) },selection:$selectedSaved)
@@ -235,8 +245,14 @@ struct AdaptiveMapView: View {
                     Text(verbatim:scan.str("root")).font(.headline).textSelection(.enabled)
                     Text(verbatim:scan.str("limits")).font(.caption)
                     selection((scan["files"] as? [String] ?? []).map { ($0,$0) },selection:$selectedFiles)
-                    Button("Import selected files") { c.perform {
-                        _ = try await c.call("context.scanApply",["previewId":scan.str("previewId"),"files":selectedFiles.sorted()])
+                    if source.str("kind") == "repo" {
+                        Toggle("Remember this local directory and auto-refresh only selected files while Rig runs, including after restart",isOn:$trackChanges)
+                        if !source.obj("tracking").isEmpty && !trackChanges { Text("A one-time import stops previous tracking.").font(.caption) }
+                    }
+                    Button(trackChanges ? "Import and track selection" : "Import selected files") {
+                        let args: Record = ["previewId":scan.str("previewId"),"files":selectedFiles.sorted(),"track":trackChanges]
+                        c.perform {
+                        _ = try await c.call("context.scanApply",args)
                         try await load()
                     } }.disabled(selectedFiles.isEmpty)
                 }

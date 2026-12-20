@@ -27,7 +27,7 @@ test('Ollama and compatible APIs pin their assignments, discard credentials, ref
     }
     assert.equal(path,'/v1/chat/completions');
     assert.equal(body.model,'company');
-    return json({choices:[{message:{content:'company reply'}}],timing:0.375});
+    return json({choices:[{message:{content:'company reply'},finish_reason:'stop'}],timing:0.375});
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const s=server.address();assert.ok(s&&typeof s!=='string');
@@ -132,7 +132,7 @@ test('controlled route receipts bind an explicit local model to its same-respons
   const server=createServer((req,res)=>{
     req.resume();
     requestId=req.headers['rig-request-id'];
-    if(echo)res.setHeader('Rig-Request-Id',echo==='current'?requestId!:echo);
+    if(echo&&requestId)res.setHeader('Rig-Request-Id',echo==='current'?requestId:echo);
     if(cost!==undefined)res.setHeader('Rig-Cost-Micro-USD',cost);
     if(deployment)res.setHeader('Rig-Deployment-Revision',deployment);
     if(header)res.setHeader('Rig-Model',header);
@@ -167,6 +167,7 @@ test('controlled route receipts bind an explicit local model to its same-respons
     {refusal:'No'},{function_call:{name:'send'}},{tool_calls:[{name:'run'}]},
     {choices:[{message:{content:'answer',refusal:'No'}}]},
     {choices:[{message:{content:'partial'},finish_reason:'length'}]},
+    {choices:[{message:{content:'partial'},truncated:true}]},{status:'incomplete'},
     {choices:[{message:{content:'a'}},{message:{content:'b'}}]}
   ])await assert.rejects(run());
   metadata={};
@@ -178,6 +179,12 @@ test('controlled route receipts bind an explicit local model to its same-respons
   deployment='build-43';await assert.rejects(run(),/deployment/);
   deployment='build-42';alias='mismatch';await assert.rejects(run(),/model/);
   header='version-one';await assert.rejects(run(),/model/);
+  let fallbacks=0;
+  const ordinary=()=>router.run('chat',input,async()=>{fallbacks++;return {text:'unrequested local response'}});
+  await assert.rejects(ordinary());
+  assert.equal(fallbacks,0);
+  alias=header;
+  assert.deepEqual(await ordinary(),{text:'private output'});
   header=undefined;alias=undefined;await assert.rejects(run(),/model/);
   await assert.rejects(router.runVerified('chat',input,{routeRevision,deploymentRevision:'build-42'}),/model/);
   await assert.rejects(router.runVerified('speak',input,pin),/model/);

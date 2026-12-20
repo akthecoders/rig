@@ -2,6 +2,8 @@
 // against a filesystem. Only a new import can advance the project base.
 import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
+import {checkSource} from './source-checks.ts';
+import {rebasePreview} from './source-merge.ts';
 import {type Data,digest,expected,fail,id,missing,stale,textField} from './contracts.ts';
 
 export const fileSchema=`CREATE TABLE source_entries (
@@ -80,7 +82,7 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
     const files=list();
     if(op==='file.list')return {files,manifestDigest:manifest(files)};
     if(op==='file.import'){
-      if(files.length>=128)fail(413,'Snapshot limit reached.');
+      if(files.length>=128)fail(413,'Snapshot limit reached.','SNAPSHOT_LIMIT');
       const name=relativeName(a.name),text=content(a.text),fileId=randomUUID();
       if(!kinds.has(a.kind))fail(400,'Unknown source kind.');
       const k=name.toLowerCase();
@@ -93,15 +95,29 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
     const fileId=id(a.fileId);
     const row=open(fileId);
     if(op==='file.open')return row;
-    if(op==='file.diff')return {diff:unified(row.name,row.originalBase,row.text),manifestDigest:manifest(files),conflict:row.conflict};
+    if(op==='file.diff'){
+      const result={diff:unified(row.name,row.originalBase,row.text),manifestDigest:manifest(files),conflict:row.conflict,
+        checks:checkSource(row.name,row.originalBase,row.text)};
+      if(!row.conflict)return result;
+      let proposal=rebasePreview(row.originalBase,row.base,row.text);
+      if(proposal.text!==undefined){
+        try{content(proposal.text)}
+        catch{proposal={version:1,status:'unavailable',reason:'The combined draft did not pass snapshot validation.'}}
+      }
+      return {...result,rebasePreview:{...proposal,fileId,baseDigest:row.baseDigest,revision:row.revision,draftRevision:row.draftRevision,
+        ...(proposal.text!==undefined?{diff:unified(row.name,row.base,proposal.text)}:{})}};
+    }
     if(a.baseDigest!==row.baseDigest)stale();
     if(op==='file.previewEdit'){
       expected(a.expectedRevision,row.draftRevision);
       if(row.conflict)stale();
       const candidate=content(a.text);
-      return {diff:unified(row.name,row.text,candidate),fileId,baseDigest:row.baseDigest,draftRevision:row.draftRevision};
+      return {diff:unified(row.name,row.text,candidate),fileId,baseDigest:row.baseDigest,draftRevision:row.draftRevision,
+        checks:checkSource(row.name,row.text,candidate)};
     }
     if(op==='file.replace'||op==='file.remove'){
+      if(db.prepare('SELECT 1 FROM provider_incident_observations WHERE project_id=? AND file_id=?').get(p,fileId))
+        fail(409,'The original provider observation is immutable. Save a private draft to annotate it.');
       expected(a.expectedRevision,row.revision);
       if(op==='file.remove'){
         if(db.prepare('SELECT 1 FROM source_drafts WHERE project_id=? AND file_id=? AND content IS NOT NULL').get(p,fileId))fail(409,'Resolve drafts before removing the snapshot.');

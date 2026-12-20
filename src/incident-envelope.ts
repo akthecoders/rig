@@ -1,4 +1,5 @@
 import {decodeProvider, digest, isRecord, only, type Data} from './contracts.ts';
+import {incidentInstant as instant, alertGroup, alertTimes, pagerDutyEvent} from './provider-intake.ts';
 import {validateInbound} from './incident-feed.ts';
 
 export const incidentEnvelopeLimit = 512 * 1024;
@@ -13,38 +14,17 @@ function sourceId(value: unknown): string {
   return value;
 }
 
-// Alertmanager uses RFC3339 timestamps and can include nanoseconds.
-function instant(value: unknown) {
-  if (typeof value !== 'string') invalid();
-  const match = /^(\d{4}-\d\d-\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
-  if (!match || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4]) > 59) invalid();
-  const zone = match[6];
-  if (zone!=='Z' && (Number(zone.slice(1,3)) > 23 || Number(zone.slice(4,6)) > 59)) invalid();
-  const day = new Date(match[1]+'T00:00:00Z');
-  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0,10) !== match[1]) invalid();
-  const millis = Date.parse(match[1]+'T'+match[2]+':'+match[3]+':'+match[4]+zone);
-  if (!Number.isSafeInteger(millis) || millis < 0 || millis > 253402300799999) invalid();
-  const fraction = (match[5] ?? '').padEnd(9,'0');
-  return {ns:BigInt(millis)*1_000_000n + BigInt(fraction),
-    text:new Date(millis).toISOString().slice(0,19)+(fraction==='000000000'?'':'.'+fraction.replace(/0+$/,''))+'Z'};
-}
-
 function selectAlert(input: unknown, asOf: ReturnType<typeof instant>, maxAge: bigint) {
   if (!isRecord(input)) invalid();
   only(input,'sourceId capturedAt fingerprint webhook');
   const alias = sourceId(input.sourceId), captured = instant(input.capturedAt);
   const {webhook, fingerprint} = input;
   if (captured.ns > asOf.ns || typeof fingerprint !== 'string' || !/^[a-f0-9]{16}$/.test(fingerprint) ||
-      !isRecord(webhook) || webhook.version !== '4' || webhook.truncatedAlerts !== 0 ||
-      !['firing','resolved'].includes(webhook.status) || !Array.isArray(webhook.alerts) ||
-      webhook.alerts.length < 1 || webhook.alerts.length > 256) invalid();
-  if (!webhook.alerts.every(row=>isRecord(row) && ['firing','resolved'].includes(row.status)) ||
-      (webhook.alerts.some(row=>row.status==='firing')?'firing':'resolved') !== webhook.status) invalid();
-  const matches = webhook.alerts.filter(row=>row.fingerprint===fingerprint);
+      !isRecord(webhook)) invalid();
+  const matches = alertGroup(webhook).filter(row=>row.fingerprint===fingerprint);
   if (matches.length !== 1) invalid();
-  const alert = matches[0], started = instant(alert.startsAt);
-  const ended = alert.status==='resolved'?instant(alert.endsAt):undefined;
-  if (started.ns > captured.ns || ended && (ended.ns < started.ns || ended.ns > captured.ns)) invalid();
+  const alert = matches[0], {started, ended} = alertTimes(alert);
+  if (started.ns > captured.ns || ended && ended.ns > captured.ns) invalid();
   const occurrence = digest(['alertmanager.alert.v1', alias, fingerprint, started.text]);
   const eventId = digest([occurrence, alert.status, ended?.text ?? null]);
   const freshness = asOf.ns-captured.ns > maxAge?'stale':'within window';
@@ -96,6 +76,15 @@ function metricText(input: unknown, asOf: ReturnType<typeof instant>, maxAge: bi
 export function incidentEnvelope(raw: string): Data {
   if (typeof raw!=='string' || Buffer.byteLength(raw)>incidentEnvelopeLimit) invalid();
   const input = decodeProvider(raw);
+  if (Object.hasOwn(input,'pagerduty')) {
+    only(input,'version pagerduty');
+    const selection = input.pagerduty;
+    if (input.version!==1 || !isRecord(selection)) invalid();
+    only(selection,'serviceId webhook');
+    const event = pagerDutyEvent(selection.webhook);
+    if (typeof selection.serviceId!=='string' || event.source!=='urn:rig:pagerduty:'+selection.serviceId) invalid();
+    return validateInbound(event);
+  }
   only(input,'version asOf maxAgeSeconds alertmanager prometheus');
   const asOf = instant(input.asOf), age = input.maxAgeSeconds;
   if (input.version!==1 || !Number.isSafeInteger(age) || age<1 || age>86400) invalid();

@@ -7,7 +7,7 @@ import {planFields,previewPlan,progressView,cardView} from './engineering.js';
 import {openJourney} from './journey.js';
 import {TeamBoard} from './board.js';
 import {AdaptiveWorkspace} from './adaptive.js';
-import {preferencePanel,preferenceFields,preferenceNotice,evidenceControls} from './preferences.js';
+import {preferencePanel,preferenceFields,preferenceNotice,evidenceControls,taskEvidenceNotice} from './preferences.js';
 
 const $=selector=>document.querySelector(selector);
 const view=$('#view'), sheet=$('#sheet');
@@ -36,10 +36,10 @@ function note(message){
   timer=setTimeout(()=>box.hidden=true,7000);
 }
 const error=e=>note(e.message||'The action failed. Refresh to inspect the saved state.');
-async function api(path,body={},reviewedRevision){
+async function api(path,body={},reviewedRevision,signal){
   const audio=path==='transcribe';
   const r=await fetch('/api/'+path,{method:'POST',headers:{'content-type':audio?'audio/wav':'application/json','x-rig-session':key,...((reviewedRevision||mode.revision)?{'x-rig-revision':reviewedRevision||mode.revision}:{})},
-    body:audio?body:JSON.stringify(body)});
+    body:audio?body:JSON.stringify(body),signal});
   if(r.ok&&path==='speak')return r.blob();
   const result=await r.json();
   if(!r.ok)throw Object.assign(Error(result.error),{accessLost:result.code==='ACCESS_LOST'});
@@ -56,8 +56,7 @@ const speech=createSpeech(api,e=>{if(conversation)endConversation();error(e)});
 function endConversation(redraw=true){
   if(!conversation)return;
   conversation=undefined;
-  run++;thinking=false;
-  if(chat.at(-1)?.role==='user')chat.pop();
+  cancelQuestion();
   speech.cancel();
   if(redraw&&assistantActive())assistant();
 }
@@ -87,6 +86,14 @@ function nextRecording(turn){
 }
 let mode={},account={},project,rows=[],task,sessionId,checkpoint,checkpointDraft,documents=[],paper,documentDraft,threads=[],tab='checkpoint',report;
 let chat=[],query='',spoken=false,talk=false,attach=false,thinking=false,run=0;
+let questionRequest;
+function cancelQuestion(){
+  run++;
+  questionRequest?.abort();
+  questionRequest=undefined;
+  if(thinking&&chat.at(-1)?.role==='user')chat.pop();
+  thinking=false;
+}
 const rpc=(op,data={},projectId)=>api('workspace',{op,input:op==='project.list'?{}:{contextId:account.contextId,...data},projectId});
 const scoped=(op,data={})=>rpc(op,{taskId:task.taskId,workItemId:task.workItemId,sessionId,...data},project.id);
 async function pages(op,field,args={},scope=false){
@@ -206,11 +213,11 @@ function setScreen(page){
   document.title='Rig · '+({workspace:'Workspace',assistant:'Assistant',harbor:'Harbor rehearsal',checks:'System checks'}[page]);
   const hash=page==='workspace'?workspacePath():'#'+page;
   if(location.hash!==hash)history.pushState(null,'',hash);
-  if(previous!==page){pauseAudio();thinking=false;run++;window.scrollTo(0,0)}
+  if(previous!==page){pauseAudio();cancelQuestion();window.scrollTo(0,0)}
 
 }
 function resetChat(){
-  endConversation(false);run++;thinking=false;chat=[];result=undefined;query='';attach=false;speech.cancel();visual.voice=false;
+  endConversation(false);cancelQuestion();chat=[];result=undefined;query='';attach=false;speech.cancel();visual.voice=false;
 }
 function lockWorkspace(reason){
   sheet.close();sheet.replaceChildren();board.close();adaptive.close(false);clearTask();files.clear();engineeringJobs.clear();
@@ -569,11 +576,14 @@ async function keepDocument(){
   return documentDraft;
 }
 async function savePaper(){
+  const previous=documentDraft;
   const saved=await keepDocument();
   if(!saved){editing=false;editorTarget=undefined;note('No document changes.');return}
   if(saved.baseRevision!==paper.revision){
     workspace();note('The saved revision changed. Your draft remains available.');return;
   }
+  // Show the saved draft so a failed revision commit cannot stage the new block twice.
+  if(saved!==previous)workspace();
   const {documentId,revision}=paper;
   await scoped('document.save',{documentId,draftId:saved.draftId,draftRevision:saved.revision,expectedRevision:revision});
   documentDraft=undefined;
@@ -659,6 +669,18 @@ function availableTabs(){
   if(tab==='review')tabs.push(['review','Review','review']);
   return tabs;
 }
+let evidenceExpiry;
+function displayTaskEvidence(){
+  clearTimeout(evidenceExpiry);
+  view.querySelector('[data-task-evidence]')?.remove();
+  const head=view.querySelector('.uhead'),hint=checkpoint?.evidenceSuggestion;
+  const prefs=personal?.projectId===project?.id?personal?.state:undefined;
+  const message=taskEvidenceNotice(prefs,hint,task?.taskRevision);
+  if(!head||!message)return;
+  const detail=document.createElement('p');
+  detail.className='hint';detail.dataset.taskEvidence='';detail.textContent=message;head.append(detail);
+  evidenceExpiry=setTimeout(displayTaskEvidence,Math.min(2147483647,Math.max(1,hint.expiresAt-Date.now())));
+}
 function workspace(){
   setScreen('workspace');editing=false;editorTarget=undefined;tempSelection=undefined;selected=-1;
   const showPaper=paper&&['docs','review'].includes(tab);
@@ -672,6 +694,7 @@ function workspace(){
       task?(checkpoint.checkpoint.objective===task.title?'Private '+task.kind+' task · '+project.name:checkpoint.checkpoint.objective):
       project?'Choose a task or start a new piece of work.':'Create a local project to start working.';
     view.innerHTML=workFrame({project,task,tab,tabs,night,focus,caption,notice,main:content(),side:sidebar()});
+    displayTaskEvidence();
     bindChart(series,windowSize);
   }
   for(const field of view.querySelectorAll('textarea[name],textarea[data-block],#unote')){
@@ -700,7 +723,7 @@ function mountFiles(){
   const ids={...taskIds(task),sessionId},projectId=project.id,contextId=account.contextId;
   const scope=JSON.stringify([account.profileId,projectId,ids.workItemId,ids.taskId,ids.sessionId,project.checkoutGeneration]);
   const current=()=>screen==='workspace'&&tab==='files'&&project?.id===projectId&&task?.taskId===ids.taskId&&sessionId===ids.sessionId;
-  files.mount($('#files'),{scope,current,providerCall:api,providerStatus:()=>api('provider-status'),codeEnabled:!!mode.code,folderAvailable:supportsPreferences(project)&&!project.detached&&account.capabilities?.includes('folder.v1'),fileId,fileLine,fileBasis,taskRevision:task.taskRevision,
+  files.mount($('#files'),{scope,current,providerCall:api,providerStatus:()=>api('provider-status'),codeEnabled:!!mode.code&&project?.authority==='local'&&project.available&&!project.detached&&!project.lab,folderAvailable:supportsPreferences(project)&&!project.detached&&account.capabilities?.includes('folder.v1'),fileId,fileLine,fileBasis,taskRevision:task.taskRevision,
     selected:(id,keepCitation)=>{
       if(fileId!==id||!keepCitation)fileLine=fileBasis=undefined;
       fileId=id;history.replaceState(null,'',workspacePath());
@@ -750,9 +773,19 @@ function content(){
   const inbound=checkpoint?.incoming;
   if(inbound&&canPlan()&&['signals','checkpoint','investigate'].includes(tab)&&!series){
     const received=inbound.sessionId===sessionId;
-    const summary='<div class="stack"><h2>'+(inbound.kind==='incident'?'Initial diagnosis':'Initial research')+'</h2><p>'+esc(inbound.summary)+'</p>'+
+    const history=inbound.providerHistory;
+    const update=received?history?.assessment:undefined;
+    const currentAssessment=update?`<section aria-label="Latest provider assessment"><h3>Latest provider assessment</h3>
+      <p>${esc(update.summary)}</p><p><strong>Handoff</strong> · ${esc(update.handoff)}</p>
+      <ul>${update.gaps.map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul></section>`:'';
+    const observations=history?.observations?.length?`<section aria-label="Provider observations">
+      <h3>Provider reports · ${esc(history.total)}</h3>
+      <p class="hint">Latest ${history.observations.length} received, newest receipt first. Times are from the provider. A late report may describe an earlier state.</p>
+      <ol>${history.observations.map(row=>`<li>${esc(row.transition)} · ${esc(row.reportedAt)}</li>`).join('')}</ol></section>`:'';
+    const summary='<div class="stack"><h2>'+(inbound.kind==='incident'?'Initial diagnosis':'Initial research')+'</h2><p>'+esc(inbound.summary)+'</p>'+currentAssessment+observations+
       '<p class="hint">Prepared from incoming records · Review required · '+inbound.gaps.length+' evidence gaps</p><div class="actions">'+
       (received?btn('inbound-review','Review evidence','primary'):btn('inbound-open','Resume intake session'))+
+      (received&&inbound.requirementGoalId?btn('inbound-plan','Review requirement checks'):'')+
       (tab==='signals'?btn('metrics','Chart additional measurements'):'')+'</div></div>';
     if(tab==='signals')return summary;
     if(tab==='checkpoint')return summary+checkpointView();
@@ -951,7 +984,14 @@ async function ask(explicit){
       await checkRevision();
       if(current!==run)return;
       const workspace=mode.talkLocal&&request.focus&&!context?route.workspace:undefined;
-      const r=await api('ask',{text,history,context,workspace});
+      const controller=new AbortController();
+      questionRequest=controller;
+      let r;
+      try{
+        r=await api('ask',{text,history,context,workspace},undefined,controller.signal);
+      }finally{
+        if(questionRequest===controller)questionRequest=undefined;
+      }
       if(current!==run)return;
       await checkRevision();
       if(current!==run)return;
@@ -1294,7 +1334,7 @@ async function go({page,parts,locationView}=currentRoute()){
 async function navigate(page){
   if(page==='assistant'){
     askPanel=false;
-    endConversation(false);speech.cancel();run++;thinking=false;
+    endConversation(false);speech.cancel();cancelQuestion();
     await load(scope||project?.id);assistant();return;
   }
   if(page==='workspace'){
@@ -1306,7 +1346,7 @@ async function navigate(page){
 async function readPreferences(target){
   if(!supportsPreferences(target))return undefined;
   const state=await rpc('preference.list',{},target.id);
-  personal={projectId:target.id,state};return state;
+  personal={projectId:target.id,state};displayTaskEvidence();return state;
 }
 function preferences(target,state){
   popup('Personal preferences',preferencePanel(target,state,task?.projectId===target.id&&!!sessionId));
@@ -1318,7 +1358,7 @@ async function preferenceAction(id,value){
   const update=async(op,payload)=>{
     const next=await rpc(op,{expectedRevision:state.revision,...payload},target.id);
     personal={projectId:target.id,state:next.revision?next:await readPreferences(target)};
-    return personal.state;
+    displayTaskEvidence();return personal.state;
   };
   if(id==='preference-configure'){
     modal('Learning and briefings',preferenceFields(state),'Save preferences',async input=>{
@@ -1471,6 +1511,9 @@ async function action(id,i){
     case 'settings':return menu();
     case 'providers':sheet.close();return openSettings();
     case 'inbound-open':return enter(task,'open',checkpoint.incoming.sessionId);
+    case 'inbound-plan':
+      if(checkpoint?.incoming?.sessionId!==sessionId||!checkpoint?.incoming?.requirementGoalId)return;
+      return adaptivePanel('goals',checkpoint.incoming.requirementGoalId);
     case 'inbound-review':{
       tab='plan';workspace();
       return checkpoint.incoming.goalId?adaptivePanel('goals',checkpoint.incoming.goalId):journeyPanel();
@@ -1581,7 +1624,7 @@ async function action(id,i){
     case 'voice-help':return popup('Enable voice','<p>Choose speech recognition and playback in Settings. You can also launch with <code>./rig start --voice</code> for the verified Mac runtimes. The microphone stays off until you start it.</p>'+btn('providers','Open Settings'));
     case 'discuss':attach=true;chat=[];result=undefined;return navigate('assistant');
     case 'ask-side':{
-      askPanel=!askPanel;pauseAudio();run++;thinking=false;
+      askPanel=!askPanel;pauseAudio();cancelQuestion();
       if(askPanel){attach=false;chat=[];result=undefined;mountAssistantPanel();$('#query')?.focus()}
       else{$('.aContext')?.remove();$('#studio').classList.remove('withAsk');view.querySelector('[data-act=ask-side]')?.focus()}
       return;
@@ -1668,10 +1711,10 @@ async function action(id,i){
         target.taskId===task?.taskId&&target.workItemId===task?.workItemId;
       const {showCatalog}=await import('./sources.js');
       if(!current())return;
-      return showCatalog({popup,current:()=>current()&&dialog===sheet.firstElementChild,read:async request=>{
+      return showCatalog({popup,current:()=>current()&&dialog===sheet.firstElementChild,read:async(request,signal)=>{
         if(!current())return;
         try{
-          const result=await api('mcp',{...target,...request});
+          const result=await api('mcp',{...target,...request},undefined,signal);
           if(current())return result;
         }catch(e){if(!current())return;if(e.accessLost)lockWorkspace(e);throw e}
       }});
@@ -1706,7 +1749,9 @@ async function action(id,i){
     case 'update-save':
       await keepUpdate();workspace();note('Saved unsent draft.');return;
     case 'keep-checkpoint':case 'keep-document':{
+      const previous=documentDraft;
       const saved=await (id==='keep-checkpoint'?keepCheckpoint():keepDocument());
+      if(id==='keep-document'&&documentDraft!==previous)workspace();
       if(saved)await refresh();
       workspace();note(saved?'Saved private draft.':'No draft changes.');return;
     }
@@ -1811,8 +1856,8 @@ async function handle(b){
     'open','jump-task','choose','recall','clear','project-open','preview-open','session-select','session-new'];
   if(assistantActive()&&query.trim()&&replacesQuestion.includes(id)&&
     !confirm('Continue and discard the unsent question?'))return;
-  const leavesWorkspace=[...replacesQuestion,'assistant','harbor','checks','area','tab','select','theme','stop','engineering-citation','inbound-open','inbound-review'];
-  if(leavesWorkspace.includes(id)&&!leaveSnapshotForm())return;
+  const leavesWorkspace=[...replacesQuestion,'assistant','harbor','checks','area','tab','select','theme','stop','engineering-citation',
+    'inbound-open','inbound-review','inbound-plan','attach-task','preview-attach','discuss','docs','checkpoint','save','keep-checkpoint','discard','apply','append'];
   if((recording||starting||transcribing)&&!['record','silence'].includes(id)){
     speech.cancel();
     if(id==='send')return;
@@ -1824,6 +1869,7 @@ async function handle(b){
   if(editing&&((id==='update-save'&&$('#update')?.readOnly)||(id==='save'&&$('#unote')?.readOnly))){
     note('Save the field you were editing first.');return;
   }
+  if((keepBefore||leavesWorkspace.includes(id))&&!leaveSnapshotForm())return;
   let restore=rememberView();
   const locked=keepFile||keepBefore||!['record','send','clear','silence','listen','brief','triage'].includes(id);
   if(locked){working=true;view.inert=true}
@@ -1855,7 +1901,7 @@ view.addEventListener('click',e=>{
 });
 for(const root of [view,sheet])root.addEventListener('click',event=>void handle(event.target.closest('[data-act]')));
 view.addEventListener('input',e=>{
-  if(e.target.matches('textarea:not(#query):not([data-file-editor])')&&!e.target.closest('.fileForm')){
+  if(e.target.matches('.editor textarea[name],#unote,#update,#paragraph,textarea[data-block]')){
     editing=true;
     editorTarget=e.target.id==='update'?'update':e.target.matches('#paragraph,[data-block]')?'document':'checkpoint';
   }
@@ -1910,7 +1956,7 @@ window.addEventListener('hashchange',e=>{
     if(working)note('Wait for the current action to finish.');
     return;
   }
-  sheet.close();pauseAudio();run++;thinking=false;
+  sheet.close();pauseAudio();cancelQuestion();
   let restore=rememberView(),flushed=false;
   working=view.inert=true;
   (async()=>{
@@ -1931,7 +1977,7 @@ let settingsWindow,settingsScope;
 async function updateProviders(){
   const routing=await api('provider-status');
   if(mode.revision&&mode.revision!==routing.revision){
-    endConversation(false);speech.cancel();run++;thinking=false;chat=[];result=undefined;interruptions=spoken=talk=attach=false;
+    endConversation(false);speech.cancel();cancelQuestion();chat=[];result=undefined;interruptions=spoken=talk=attach=false;
   }
   Object.assign(mode,{chatDestination:undefined,workChat:undefined,speakLocal:false},routing,{voice:routing.chat,mcp:!mode.central&&(mode.launchMcp||routing.connectors>0)});
 }
@@ -1988,8 +2034,13 @@ function adaptivePanel(pane,initialGoalId){
     (!projectId||account.projects.some(p=>p.id===projectId&&p.checkoutGeneration===target.checkoutGeneration))&&
     (!ids||task?.taskId===ids.taskId&&sessionId===ids.sessionId&&task.taskRevision===taskRevision);
   const navigateFromPanel=async handler=>{
-    adaptive.close(false);
-    try{await handler()}catch(e){if(e.accessLost)lockWorkspace(e);else error(e)}
+    if(working||!current()||!leaveSnapshotForm())return;
+    working=view.inert=true;
+    try{
+      adaptive.close(false);
+      await handler();
+    }catch(e){if(e.accessLost)lockWorkspace(e);else error(e)}
+    finally{working=view.inert=false}
   };
   adaptive.open(pane,{current,panes:available,projectLabel:target?.name,taskLabel:ids?task.title:undefined,taskKind:ids?task.kind:undefined,
     taskRevision,initialGoalId,providerCall:api,
@@ -2006,6 +2057,7 @@ function adaptivePanel(pane,initialGoalId){
     })});
 }
 function leaveForeground(){
+  files.cancelModel();
   if(commandActive)void resetCommands()?.catch(()=>{});
   if(sheet.querySelector('#private-command,[data-act=private-compare]')){
     if(sheet.open)sheet.close();
@@ -2015,11 +2067,29 @@ function leaveForeground(){
 }
 window.addEventListener('blur',leaveForeground);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)leaveForeground()});
-window.addEventListener('pagehide',leaveForeground);
+window.addEventListener('pagehide',()=>{
+  leaveForeground();
+  if(thinking){
+    cancelQuestion();
+    if(assistantActive())assistant();
+  }
+});
 try{
   if(key){mode=await api('status');mode.launchMcp=mode.mcp;await updateProviders();mode.ready=true}
 }catch(e){error(e)}
 working=true;
-await go().catch(e=>{error(e);view.innerHTML='<div class="stopped"><h1>Unable to load Rig</h1><p>Check the running server and reopen your private link.</p></div>'});
+try{
+  try{await go()}
+  catch(e){
+    if(!mode.ready||!/^#workspace(?:[/?]|$)/.test(location.hash))throw e;
+    clearTask();scope=project=undefined;rows=[];
+    history.replaceState(null,'','#assistant');
+    await go();
+    note('This workspace link could not be opened. Find current work in Assistant.');
+  }
+}catch(e){
+  error(e);
+  view.innerHTML='<div class="stopped"><h1>Unable to load Rig</h1><p>Check the running server and reopen your private link.</p></div>';
+}
 working=false;
 if(location.pathname==='/team.html'&&mode.central&&account.contextId)await action('directory').catch(error);

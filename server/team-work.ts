@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {intakeProjection,type IntakeState} from './team-intake.ts';
+import {intakeProjection,linkIntakeAssignment,type IntakeState} from './team-intake.ts';
 import {digest,fields,requireThat,role,validId,validLabel,type Data,type Grant,type Identity} from './team-access.ts';
 import {bump,type Project,type State} from './team-state.ts';
 import {applyPattern,patternProjection,sweepPatterns,type PatternState} from './team-patterns.ts';
@@ -70,7 +70,11 @@ export function workBoard(s:State,a:Identity,projectId:string,now:number,actors:
     validId(team.id)&&hasTeam(actor,project,team.id)).map(team=>team.id))):[];
   const sources=canPrepare?[...sourceGrants.values()].filter(grant=>!board.withdrawn[grant.resource])
     .map(grant=>({sourceId:grant.resource,sourceRevision:grant.revision})).sort((x,y)=>x.sourceId.localeCompare(y.sourceId)):[];
-  const tasks=Object.values(board.tasks).sort((x,y)=>x.updatedAt-y.updatedAt||x.taskId.localeCompare(y.taskId));
+  const {briefs,investigations,assignmentRefs}=intakeProjection(s,project,a,actors,now);
+  const tasks=Object.values(board.tasks).sort((x,y)=>x.updatedAt-y.updatedAt||x.taskId.localeCompare(y.taskId)).map(task=>{
+    const intakeRef=assignmentRefs.get(task.taskId);
+    return intakeRef?{...task,intakeRef}:task;
+  });
   const knowledge=Object.values(board.knowledge).filter(record=>allows(record)&&(record.status==='published'||
     record.status==='proposed'&&(record.authorId===a.principalId||canReview&&currentAuthor(record)))).map(record=>{
       const {replaces,...visible}=record;
@@ -86,7 +90,6 @@ export function workBoard(s:State,a:Identity,projectId:string,now:number,actors:
   const {view:patterns,admission}=patternProjection(board.patterns,s.orgId,project,a,actors,now);
   const revision=patterns.patternCatalog.length?digest([tasks,knowledge,audit,patterns.patterns,patterns.patternCatalog,patterns.catalogPatterns,admission]):patterns.patterns.length?digest([tasks,knowledge,audit,patterns.patterns,admission]):
     tasks.length||knowledge.length||audit.length?digest([tasks,knowledge,audit]):'0';
-  const {briefs,investigations}=intakeProjection(s,project,a,actors,now);
   const observedRevision=investigations.length?digest([revision,briefs,investigations]):briefs.length?digest([revision,briefs]):revision;
   return {shareLabel:project.shareLabel,revision:observedRevision,tasks,knowledge,audit,memberIds,teamIds,roles,sources,...patterns,
     ...(briefs.length?{intakeBriefs:briefs}:{}),...(investigations.length?{intakeInvestigations:investigations}:{})};
@@ -164,19 +167,27 @@ export function workOperation(s:State,a:Identity,projectId:string,op:string,inpu
   const event={actorId:a.principalId,at:now};
   let audit:Audit,status:string;
   if(op==='work/assign'){
-    fields(input,['expectedRevision','title','kind','teamId','ownerId']);
+    fields(input,['expectedRevision','title','kind','teamId','ownerId','intakeRef']);
     requireThat(admin(a,project),'ACCESS_DENIED',403);
     requireThat(validLabel(input.title)&&(input.kind==='task'||input.kind==='oncall'));
     requireThat(Object.keys(board.tasks).length<128,'TOO_LARGE',413);
     const selection=ownership(input,project,roster),taskId=randomUUID();
+    if(input.intakeRef!==undefined){
+      requireThat(input.kind==='oncall');
+      linkIntakeAssignment(s,project,a,taskId,input.intakeRef,actors,now);
+    }
     board.tasks[taskId]={taskId,title:input.title,kind:input.kind,...selection,updatedAt:now};
     audit={...event,action:'assign',taskId,...selection};status='assigned';
   }else if(op==='work/handoff'){
-    fields(input,['expectedRevision','taskId','teamId','ownerId']);
+    fields(input,['expectedRevision','taskId','teamId','ownerId','intakeRef']);
     requireThat(admin(a,project),'ACCESS_DENIED',403);
     requireThat(validId(input.taskId)&&board.tasks[input.taskId],'NOT_AVAILABLE',404);
     const selection=ownership(input,project,roster),taskId=input.taskId;
     const {title,kind}=board.tasks[taskId];
+    if(input.intakeRef!==undefined){
+      requireThat(kind==='oncall');
+      linkIntakeAssignment(s,project,a,taskId,input.intakeRef,actors,now);
+    }
     board.tasks[taskId]={taskId,title,kind,...selection,updatedAt:now};
     audit={...event,action:kind==='oncall'?'rotate':'handoff',taskId,...selection};status=kind==='oncall'?'rotated':'handed-off';
   }else if(op==='work/propose'){

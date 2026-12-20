@@ -1,0 +1,153 @@
+import {decode,digest,expected,fail,id,isRecord,only,textField,type Data} from '../contracts.ts';
+import {digestText,type PatchTarget} from './patch.ts';
+
+const stages=['baseline','candidate','withheld','retest'] as const;
+type Stage=typeof stages[number];
+type Finding={fileId:string;line:number;message:string};
+type Check={checkId:string;checkDigest:string;outcome:'passed'|'failed'|'unavailable';receiptId:string;observedAt:number;diagnostic?:Finding};
+type Report={stage:Stage;observer:string;checks:Check[];deliveryId:string;revision:string;bundleDigest:string;
+  manifestDigest:string;contentDigest:string};
+export type CheckTrial={exact:PatchTarget;manifest:Data;createdAt:number;preparedAt:number;sequence:number};
+type Input={citation:{fileId:string};record:Report};
+type Cell={trial:'original'|'current';stage:Stage;checkId:string;outcome:Check['outcome']|'missing'|'stale';
+  fileId?:string;checkDigest?:string;receiptId?:string;observedAt?:number;observer?:string;
+  diagnostic?:{fileId:string;name:string;contentDigest:string;line:number;message:string}};
+
+function label(value:unknown){
+  if(typeof value!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(value))
+    fail(400,'Use a short identifier for each observer, receipt and check.');
+  return value;
+}
+function diagnostic(input:unknown):Finding|undefined{
+  if(input===undefined)return;
+  if(!isRecord(input))fail(400,'Choose a diagnostic line from the reported patch.');
+  only(input,'fileId line message');
+  const message=textField(input.message,300);
+  if(!Number.isSafeInteger(input.line)||input.line<1||/[\p{Cc}\p{Cf}]/u.test(message)||
+    /-----BEGIN .*PRIVATE KEY-----|\b(?:password|secret|access[_-]?token|api[_-]?key|cookie|authorization)\s*[:=]\s*\S+/iu.test(message))
+    fail(400,'Provide a single diagnostic line without secret values.');
+  return {fileId:id(input.fileId),line:input.line,message};
+}
+export function readCheckReport(text:string):Report{
+  const input=decode(text);
+  only(input,'schemaVersion kind deliveryId revision bundleDigest manifestDigest contentDigest stage observer checks');
+  if(input.schemaVersion!==1||input.kind!=='delivery-checks'||!stages.includes(input.stage)||
+    ![input.bundleDigest,input.manifestDigest,input.contentDigest].every(digestText)||
+    typeof input.revision!=='string'||!/^[1-9][0-9]{0,2}$/.test(input.revision)||
+    !Array.isArray(input.checks)||!input.checks.length||input.checks.length>6)fail(400,'Choose a version 1 delivery check report.');
+  const checks=input.checks.map((row:unknown):Check=>{
+    if(!isRecord(row))fail(400,'Provide a dated result for each reported check.');
+    only(row,'checkId checkDigest outcome receiptId observedAt diagnostic');
+    if(!digestText(row.checkDigest)||!['passed','failed','unavailable'].includes(row.outcome)||!Number.isSafeInteger(row.observedAt)||
+      row.observedAt<1||row.diagnostic!==undefined&&row.outcome!=='failed')fail(400,'Provide the check definition digest and dated result. Attach diagnostics to failures.');
+    return {checkId:label(row.checkId),checkDigest:row.checkDigest,outcome:row.outcome,receiptId:label(row.receiptId),observedAt:row.observedAt,
+      diagnostic:diagnostic(row.diagnostic)};
+  });
+  return {stage:input.stage,observer:label(input.observer),deliveryId:id(input.deliveryId),revision:input.revision,
+    bundleDigest:input.bundleDigest,manifestDigest:input.manifestDigest,contentDigest:input.contentDigest,checks};
+}
+const baselineIdentity=(trial:CheckTrial)=>digest(trial.exact.files.map(f=>[f.fileId,f.name,f.kind,f.revision,f.beforeDigest]));
+export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undefined,inputs:Input[],now:number){
+  const {policy}=current.manifest;
+  const trials=previous?[previous,current]:[current];
+  if(previous&&(previous.sequence>=current.sequence||previous.exact.repository!==current.exact.repository||
+    previous.exact.base!==current.exact.base||previous.exact.head!==current.exact.head||
+    previous.exact.taskRevision!==current.exact.taskRevision||baselineIdentity(previous)!==baselineIdentity(current)||
+    previous.exact.headDigest===current.exact.headDigest))
+    fail(409,'Select an earlier delivery with the same baseline, file revisions and refs, and different proposed bytes.','REPAIR_BASIS');
+  const changes=previous?current.exact.files.flatMap((file,index)=>{
+    const prior=previous.exact.files[index];
+    if(file.afterDigest===prior.afterDigest)return [];
+    if(BigInt(file.draftRevision)<=BigInt(prior.draftRevision))fail(409,'The repair requires newer draft revisions.','REPAIR_BASIS');
+    return [{fileId:file.fileId,name:file.name,fromRevision:prior.draftRevision,toRevision:file.draftRevision,
+      fromDigest:prior.afterDigest,toDigest:file.afterDigest}];
+  }):[];
+  const cells=new Map<string,Cell>(),receipts=new Set<string>();
+  const target=(trial:CheckTrial,stage:Stage)=>({schemaVersion:1,kind:'delivery-checks',deliveryId:trial.manifest.deliveryId,
+    revision:trial.manifest.revision,bundleDigest:trial.exact.bundleDigest,manifestDigest:trial.manifest.manifestDigest,
+    stage,contentDigest:stage==='baseline'?trial.exact.baseDigest:trial.exact.headDigest});
+  const roles=(trial:CheckTrial):Stage[]=>trial===current&&previous?['candidate','withheld','retest']:['baseline','candidate','withheld'];
+  for(const {record,citation} of inputs){
+    const trial=trials.find(item=>item.manifest.deliveryId===record.deliveryId);
+    if(!trial||!roles(trial).includes(record.stage))fail(409,'A selected report belongs to another delivery or verification stage.','CHECK_BASIS');
+    expected(record.revision,trial.manifest.revision);
+    const pin=target(trial,record.stage);
+    if(pin.manifestDigest!==record.manifestDigest||pin.bundleDigest!==record.bundleDigest||pin.contentDigest!==record.contentDigest)
+      fail(409,'A selected report describes different patch bytes or checks.','CHECK_BASIS');
+    const allowed=record.stage==='withheld'?policy.withheld:record.stage==='retest'?[...policy.checks,...policy.withheld]:policy.checks;
+    for(const row of record.checks){
+      const key=[record.deliveryId,record.stage,row.checkId].join('/');
+      if(!allowed.includes(row.checkId)||cells.has(key)||receipts.has(row.receiptId))
+        fail(409,'Supply one distinct receipt for each selected stage and check.','CHECK_CONFLICT');
+      receipts.add(row.receiptId);
+      let anchor:Cell['diagnostic'];
+      if(row.diagnostic){
+        const {fileId,line,message}=row.diagnostic,file=trial.exact.files.find(f=>f.fileId===fileId);
+        if(!file||line>(record.stage==='baseline'?file.before:file.after).split('\n').length)
+          fail(409,'A diagnostic line is outside the exact reported patch.','CHECK_BASIS');
+        anchor={fileId,name:file.name,contentDigest:record.stage==='baseline'?file.beforeDigest:file.afterDigest,line,message};
+      }
+      const stale=row.observedAt<trial.createdAt||row.observedAt<now-7*86400000||row.observedAt>now;
+      cells.set(key,{trial:trial===current?'current':'original',stage:record.stage,checkId:row.checkId,
+        outcome:stale?'stale':row.outcome,fileId:citation.fileId,checkDigest:row.checkDigest,receiptId:row.receiptId,observer:record.observer,
+        observedAt:row.observedAt,...(anchor?{diagnostic:anchor}:{})});
+    }
+  }
+  const rows:Cell[]=[],gaps:string[]=[],definitions=new Map<string,string>();
+  function collect(trial:CheckTrial,stage:Stage,checks:string[]){
+    return checks.map(checkId=>{
+      const cell:Cell=cells.get([trial.manifest.deliveryId,stage,checkId].join('/'))??
+        {trial:trial===current?'current':'original',stage,checkId,outcome:'missing'};
+      rows.push(cell);
+      const name=cell.trial+' '+stage+' '+checkId;
+      if(cell.checkDigest){
+        const prior=definitions.get(checkId);
+        if(prior&&prior!==cell.checkDigest)gaps.push('Supply the same check definition and fixtures for '+name+'.');
+        else definitions.set(checkId,cell.checkDigest);
+      }
+      if(!['passed','failed'].includes(cell.outcome))gaps.push('Supply a current receipt for '+name+'.');
+      else if(cell.outcome==='failed'&&stage!=='baseline'&&trial===current)
+        gaps.push('Inspect the reported failure for '+name+'.');
+      return cell;
+    });
+  }
+  const base=collect(previous??current,'baseline',policy.checks);
+  if(!base.some(r=>r.outcome==='failed'))gaps.push('Supply a baseline check that reproduces the defect.');
+  const priorFailures:Cell[]=[];
+  for(const trial of trials){
+    const candidates=collect(trial,'candidate',policy.checks),withheld=collect(trial,'withheld',policy.withheld);
+    const visible=[...base,...candidates];
+    const authors=new Set(visible.map(r=>r.observer?.toLowerCase()));
+    const visibleDefinitions=new Set(visible.map(r=>r.checkDigest));
+    for(const row of withheld){
+      if(row.observer&&authors.has(row.observer.toLowerCase()))
+        gaps.push('Choose a separate reported observer for '+row.trial+' withheld '+row.checkId+'.');
+      if(row.checkDigest&&visibleDefinitions.has(row.checkDigest))
+        gaps.push('Supply an independent case for '+row.trial+' withheld '+row.checkId+'.');
+    }
+    if(trial===previous)priorFailures.push(...[...candidates,...withheld].filter(r=>r.outcome==='failed'));
+  }
+  if(previous){
+    if(!priorFailures.length)gaps.push('Supply the failed candidate or withheld check that prompted the repair.');
+    if(priorFailures.some(r=>r.observedAt!==undefined&&r.observedAt>current.preparedAt))
+      gaps.push('Supply original failures observed before the repair bundle was prepared.');
+    const retests=collect(current,'retest',priorFailures.map(r=>r.checkId));
+    if([...cells.values()].some(r=>r.stage==='retest'&&!priorFailures.some(f=>f.checkId===r.checkId)))
+      fail(409,'Choose retest receipts for the reported original failures.','CHECK_BASIS');
+    for(const [index,retest] of retests.entries()){
+      const failure=priorFailures[index];
+      if(retest.observedAt!==undefined&&failure.observedAt!==undefined&&retest.observedAt<=failure.observedAt)
+        gaps.push('Supply a retest recorded after the original failure for '+retest.checkId+'.');
+      if(failure.stage==='withheld'&&retest.observer&&rows.some(r=>(r.stage==='baseline'||r.trial==='current'&&r.stage==='candidate')&&
+        r.observer?.toLowerCase()===retest.observer?.toLowerCase()))
+        gaps.push('Choose a separate reported observer for the withheld retest '+retest.checkId+'.');
+    }
+  }
+  return {version:1,mode:'supplied_check_evidence',executionAllowed:false,applicationAllowed:false,effects:[],
+    admission:{decision:'denied',reason:'AGENT-1 execution is disabled.'},
+    status:gaps.length?'blocked':previous?'reported_repair_for_review':'reported_comparison_for_review',
+    observations:rows,gaps,citations:inputs.map(input=>input.citation),
+    repair:{attempts:previous?1:0,limit:1,budgetScope:'this_comparison',changedFiles:changes},
+    reportTargets:trials.flatMap(trial=>roles(trial).map(stage=>({...target(trial,stage),checks:stage==='retest'?
+      priorFailures.map(r=>r.checkId):stage==='withheld'?policy.withheld:policy.checks})))};
+}

@@ -5,11 +5,13 @@ import type {Source} from '../documents/model.ts';
 import {runnerPreparation} from '../isolation/preparation.ts';
 import {snapshotEvidenceId} from '../snapshot-evidence.ts';
 import {sourceWorkspace, unified} from '../source-files.ts';
+import {checkSource} from '../source-checks.ts';
 import {checkoutPreview} from './checkout-preview.ts';
 import {correlateDelivery, readBranchPolicy, readPipeline} from './correlation.ts';
 import {assessCI, assessRelease, readCI, readMetrics, readPolicy, readRelease, type Target} from './evidence.ts';
 import {forgeIntent, readForgeSnapshot, reconcileForge} from './forge.ts';
 import {deliveryManifest} from './manifest.ts';
+import {assessCheckEvidence,readCheckReport} from './check-evidence.ts';
 import {snapshotReversal} from './reversal.ts';
 
 export const deliverySchema = `
@@ -154,6 +156,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const releaseReport=assessRelease(exact,accepted.release?.record,accepted.metrics.map(entry=>entry.record),now);
     return {
       current:!hasStale,
+      sourceChecks:exact.files.map(file=>({fileId:file.fileId,name:file.name,...checkSource(file.name,file.before,file.after)})),
       ci:{...ciReport,policy:accepted.policy?.citation,source:accepted.ci?.citation},
       release:{...releaseReport,source:accepted.release?.citation,metrics:accepted.metrics.map(entry=>entry.citation)},
     };
@@ -168,6 +171,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const reviewDigest=digest(['delivery.review.v1',scope,deliveryId,revision,exact.bundleDigest,ctx.taskRevision,
       draft.plan,draft.critique,draft.pr,assessmentDigest]);
     const findings=[
+      ...evidence.sourceChecks.map(row=>row.name+' · '+row.summary+(row.issues.length?' '+row.issues.join(' '):'')+' No code or tests ran.'),
       ...(draft.plan.checks.length===0?['No verification checks are proposed in the plan.']:[]),
       ...(exact.files.every(file=>file.kind!=='test')?['The bundle contains no changed test snapshot.']:[]),
       ...(evidence.ci.status!=='reported_pass'?['Complete passing CI observations for the required checks are unavailable.']:[]),
@@ -180,7 +184,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       ...common,
       status:!isCurrent?'stale':proof?proof.assessmentDigest===assessmentDigest?'reviewed':'stale':'draft',
       bundle:exact,plan:draft.plan,critique:{...draft.critique,assessment:findings},pr:draft.pr,
-      ci:evidence.ci,release:evidence.release,verification:'supplied_snapshots_only',
+      sourceChecks:evidence.sourceChecks,ci:evidence.ci,release:evidence.release,verification:'supplied_snapshots_only',
       ...(proof?{proof:{...proof,current:isCurrent&&proof.assessmentDigest===assessmentDigest}}:isCurrent?{reviewDigest}:{}),
     };
   }
@@ -229,6 +233,24 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     expected(a.expectedRevision,prior.revision);
     if(reversal)return snapshotReversal(db,op,a,exact,ctx,scope,deliveryId,prior.revision,workspace,currentPatch);
     if(String(ctx.taskRevision)!==exact.taskRevision||exact.files.some(file=>!ctx.sourceAllowed(file.source,true)))stale();
+    if(op==='delivery.assessChecks'){
+      currentPatch();
+      const trial=(key:string,file:Bundle,revision:string)=>{
+        const created=db.prepare('SELECT revision,created_at,rowid FROM adaptive_delivery_events WHERE '+where+
+          ' AND delivery_id=? AND revision IN (1,?) ORDER BY revision').all(...scope,key,Number(revision));
+        if(!created.length)missing();
+        return {exact:file,manifest:deliveryManifest(a,file,scope,key,revision,false),
+          createdAt:Number(created.at(-1)!.created_at),preparedAt:Number(created[0].created_at),sequence:Number(created[0].rowid)};
+      };
+      let previous;
+      if(a.previousDeliveryId!==undefined){
+        const key=id(a.previousDeliveryId),draft=latest(key),file=patch(key,draft);
+        if(file.files.some(row=>!ctx.sourceAllowed(row.source,false)))missing();
+        previous=trial(key,file,draft.revision);
+      }
+      const reports=fileIds(a.evidenceFileIds,0,12).map(fileId=>attachment(fileId,'ci',readCheckReport));
+      return assessCheckEvidence(trial(deliveryId,exact,prior.revision),previous,reports,Date.now());
+    }
     if(op==='delivery.checkoutPreview'||op==='delivery.checkoutVerify'){
       currentPatch();
       return checkoutPreview(a,exact,scope,deliveryId,prior.revision,op==='delivery.checkoutVerify',ctx.checkoutBasis);

@@ -17,7 +17,7 @@ function archive(){
   const lock=json('package-lock.json');
   assert.deepEqual(lock.packages[''].dependencies,json('package.json').dependencies);
   const inputs=['rig','install','package.json','package-lock.json','src','ui/workspace',
-    'scripts/setup.ts','scripts/build-folder.mjs','scripts/web.ts','scripts/private-runtime.ts','scripts/voice.ts','scripts/voice-models.sh',
+    'scripts/setup.ts','scripts/node-runtime.sh','scripts/build-folder.mjs','scripts/web.ts','scripts/private-runtime.ts','scripts/voice.ts','scripts/natural-voice.ts','scripts/voice-models.sh',
     'server/pattern-catalog.ts','fixtures/events.ts','fixtures/mcp.ts','fixtures/lab/seeds.ts','fixtures/lab/services.ts','fixtures/org/people.ts',
     'docs/examples/media-scenario.json','docs/examples/work-scenario.json',
     ...['harbor-incident','harbor-knowledge','harbor-lifecycle','model-scale-2026-12-20',
@@ -38,7 +38,8 @@ function archive(){
       assert.ok(info.isDirectory()||info.isFile(),'Refusing links or special files.');
       assert.doesNotMatch(local,/(^|\/)\.(?:env|git|npmrc|netrc|ssh|aws)(?:$|[./])/);
       if(name==='src'&&local!=='src/folder-helper.c')assert.match(local,info.isDirectory()?/^src(?:\/[\w-]+)*$/:/^src\/(?:[\w-]+\/)*[\w-]+\.(?:ts|mjs)$/);
-      if(name==='ui/workspace'&&info.isFile())assert.match(local,/^ui\/workspace\/[\w-]+\.(?:js|css|html)$/);
+      if(name==='ui/workspace'&&info.isFile()&&local!=='ui/workspace/settings.intake.js')
+        assert.match(local,/^ui\/workspace\/[\w-]+\.(?:js|css|html)$/);
       if(name.startsWith('node_modules/'))assert.ok(!relative(source,path).split(sep).includes('node_modules'));
       return true;
     }});
@@ -117,7 +118,7 @@ async function verify(){
   }
   let project,task;
   await session('/runtime/install',['--local','--no-open','--no-voice'],async(api,origin)=>{
-    for(const path of ['/','/report','/app.js','/views.js','/art.js','/speech.js','/style.css']){
+    for(const path of ['/','/report','/app.js','/views.js','/art.js','/speech.js','/style.css','/settings.html','/settings.intake.js']){
       const r=await fetch(origin+path,{signal:AbortSignal.timeout(3000)});
       assert.equal(r.status,200,path);
       assert.ok((await r.text()).length);

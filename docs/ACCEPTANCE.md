@@ -4,6 +4,33 @@ This log records results for the stated revisions and environments. [Proposed ch
 
 > **Safety note** — The host control at `76a7fa3` can overwrite writable files. Read the [warning](SECURITY.md#host-probe-warning) before running the full suite or isolation gate. Keep agents disabled. Check subsequent fixes and current evidence independently.
 
+## Private engineering workflows
+
+**20 December 2026.** [Recorded development checks](evidence/workspace-reliability.json) · [Input hashes](evidence/completion.sha256). The owner deferred human acceptance and operational pilots. No release decision changed.
+
+- Across the targeted Node batches, 125 distinct test names passed, including the opt-in historical installer upgrade and the separate on-device model check. The first pass exposed a parser mode unavailable on Node 26 and a test request with an extra field. Both were corrected and checked again. TypeScript checking passed. This count spans overlapping development runs.
+- [Joined scenario](../test/goal-integration.test.ts) changed a fictional parcel requirement, traced Go callers, revised a cited design through an anchored comment and suggestion, and preserved the revised document and exact draft through a duplicate incident and restart. The delivery included static findings and no execution receipt. The scenario is a scripted regression.
+- [Provider intake](../test/incident-envelope.test.ts) received three transitions on a single lease, then stopped at the agreed count. Other cases checked late reports, a restart, a changed duplicate, separate bridge labels, immutable evidence and private annotations. The receiver and payloads were fictional.
+- [Installed browser](../scripts/verify-engineering.mjs) exercised both model roles against a loopback gateway, rejected unsupported pairing and credential-shaped input, cancelled during consent review, stopped a sibling request on failure and recovered for a subsequent edit. It checked a three-way merge and separate save, plus the reviewed native feed scope. [Adaptive web](../scripts/verify-browser.mjs) passed eleven checks including project impact, staged research, delivery and overwritten comparison handling.
+- [On-device check](../test/voice-connected.test.ts) used `HARNESS_VOICE_TEST=1 node --test --test-name-pattern='local paired coding' test/voice-connected.test.ts`. The installed Qwen engine returned the requested TypeScript constant change and a separate nonempty bounded review, sequentially. This one case did not grade the advice or exercise physical audio. [Voice commands](../test/voice-work.test.ts) used synthetic inputs for static inspection and a single proposed repair.
+- [Headless Mac checks](../mac/Tests/HarnessMacTests/ReplayTests.swift) verified parameter reuse, isolation of unrelated services, revision eligibility, cancellation of a blocking model CLI and a successful subsequent request. The teaching window probe could not retain foreground and key-window status. Earlier attempts did not establish a successful service selection. The full foreground path remains unverified.
+- The current research caller differs from the frozen F18 input. The default audit rejects that mismatch. The explicit historical audit reproduced the original source and data checks. No scored panel was reused to promote a route.
+
+## Workspace reliability checks
+
+**20 December 2026.** [Check summary](evidence/workspace-reliability.json) · [Current input hashes](evidence/completion.sha256). These are development checks on disposable profiles.
+
+- The grouped Node run passed 131 cases. The opt-in historical migration ran separately and passed. Two additional cases verified that a cancelled startup check fails and that a simulated Mac build child stops with its own launcher. A targeted repeat of the port test is counted once. The updated installer also refused an occupied port, restarted on the same profile, reused a cached Node runtime and kept the launch link out of check output.
+- A compatible loopback chat provider received only complete prior exchanges within the budget. The current question survived an over-budget exchange. An inactive revision and a forged role did not reach the provider. The [mixed-route smoke](../scripts/compare-mixed.mjs) paired nine of nine requests with three bounded load threads. The earlier eight of nine run is still unexplained. This smoke has no quality score and cannot resolve F18.
+- Chromium exercised 21 browser scenarios and a second ten-check adaptive run with overlapping setup. A refused document commit preserved the draft once. A malformed bookmark recovered to Assistant. Cancelling navigation preserved an unsent file import. The staged Mac app reached project and inbox reads and the staged web client resumed the Studio incident. These tests provided no human observations.
+- The Linux arm64 rehearsal initially rejected the Settings intake module name, then revealed a missing natural voice import. After the staging fixes it ran offline with an unprivileged user on Node 24.24.0. Studio saved a checkpoint and a document. Both survived restart with the same project and task IDs. The [fixture](../scripts/verify-linux.mjs) used no host mounts or network and removed its own container.
+
+- [Connected Settings and Assistant](../scripts/verify-engineering.mjs) ran against a loopback gateway. Clearing a stalled chat closed the provider call. The next question succeeded and no earlier text appeared. A provider giving conflicting model identities in a header and body failed without a fallback.
+- [Managed client checks](../test/central-setup.test.ts) passed five cases in the joined TLS run, including a browser-created on-call assignment, a linked transfer, revocation during review and a queued change denied across Mac, Studio and the browser. The [PostgreSQL exercise](../server/check-investigation.ts) passed two investigator exits, takeovers, single cited results, a linked handoff and revocation. The Mac controls compiled. No human walkthrough was scored.
+- The expanded adaptive browser check passed eleven scenarios, including the prior ten. It compared both policy versions and cleared prior results on changed selection. Type checking, the operation inventory and eleven focused operation, Studio and CI checks passed. Counts overlap earlier groups.
+
+**Verdict** Development checks only. Full production qualification, operating permissions, deployment quality, licensing and attended acceptance remain outstanding.
+
 ## Completion cycle evidence
 
 **20 December 2026 · Private and controlled work.** The [completion plan](COMPLETION.md#work-packages) records **19 of 34** verified packages. F18 remains failed. The Codex comparison met the synthetic accuracy floor but exceeded the interactive latency limits and lacks verified deployment identity and price. F25 remains in progress and thirteen packages require outside evidence or prerequisites. The previous 31-item build has a separate [acceptance record](#outstanding-acceptance).
@@ -26,7 +53,7 @@ The [source manifest](evidence/completion.sha256) identifies the integrated work
 
 **Verifier** node scripts/operation-inventory.mjs --check and the private command registry cases
 
-**Observation** The [inventory](evidence/operation-inventory.json) classifies 180 RPCs and records 683 named bindings across seven surfaces. The 1,405 handler lines include indirect controls. Each source pin is reviewed separately from generation.
+**Observation** The [inventory](evidence/operation-inventory.json) classifies 180 RPCs and records 693 named bindings across seven surfaces. The 1,428 handler lines include indirect controls. Each source pin is reviewed separately from generation.
 
 **Negative cases** Unknown RPCs, commands, unreviewed files and changed inputs fail. The check caught new investigation values and the intake cancel action before regeneration.
 
@@ -313,7 +340,9 @@ The [source manifest](evidence/completion.sha256) identifies the integrated work
 
 **Individual requests** The [diagnostic](ENGINEERING_LOOP.md#individual-model-checks) and [receiver test](../test/interactive.test.ts) exercised 660 sequential loopback requests. The deliberately abstaining receiver saw 220 per phase and all 220 reference outputs matched after restoration. Two malformed responses were scored as invalid. The ledger reconciled 1,540 simulated millionths of a dollar. Separate missing-price, excessive-price, replay, refusal and tool-request probes stopped on the first attempt. These are regression and transport checks. No approved deployment, new labels or actual billing were involved. [Current evidence](evidence/interactive-checks.json)
 
-**Offline audit** `node scripts/check-codex-evidence.mjs` checks source and data hashes, grouped totals, latency, the local ranking digest, exact decision digest, reference restoration, refusal to promote and rejection of unexpected output events. Individual model rankings are not retained. Future operational comparisons require a permitted deployment, fresh reviewed cases and measured per-request cost and latency.
+**Route recovery** The [local diagnostic](../scripts/compare-interactive.ts) switched the same disposable profile twice and verified three cold settings reads. Connections stayed inactive until explicitly selected again. All 220 valid baseline outputs matched the restored route across 660 sequential requests to a test double. This proves the controlled settings path only. The diagnostic reuses scored inputs and cannot qualify a model.
+
+**Offline audit** `node scripts/check-codex-evidence.mjs --historical` reads the original research caller as data from Git object `d10c11c`. The normal command still checks the working tree and rejects changed sources. The [historical verifier](../scripts/check-codex-evidence.mjs) checks source and data hashes, grouped totals, latency, the local ranking digest, exact decision digest, reference restoration, refusal to promote and rejection of unexpected output events. Individual model rankings are not retained. Future operational comparisons require a permitted deployment, fresh reviewed cases and measured per-request cost and latency.
 
 **Verdict** Failed
 
@@ -413,6 +442,8 @@ The [source manifest](evidence/completion.sha256) identifies the integrated work
 
 **Verifier** [Packaged installer and recovery checks](evidence/completion-checks.json)
 
+**Additional integration** The [private engineering scenario](#private-engineering-workflows) joined requirement revision, impact, design feedback, a draft, duplicate intake and restart. [Joined handoff checks](#workspace-reliability-checks) exercised a reference tied to the original enrollment and independently authorized readers. A separate integration case preserved a private draft during a team rotation and local restart. Neither exercise ran the entire unfamiliar-task scenario.
+
 **Observation** A staged app verified 69 runtime packages, the lock, notices, local signature, microphone declaration and editor resources. Installer startup, Studio, profile migration, interruption, receipts, backup and restoration were exercised.
 
 **Negative cases** Restored and rotated profiles could not reuse withdrawn evidence or obsolete reviews. Legacy migration and a missing acknowledgement were checked.
@@ -482,6 +513,8 @@ The [source manifest](evidence/completion.sha256) identifies the integrated work
 **Candidate** [20 December local candidate](evidence/completion.sha256) · [F29 scope](../Rig.html#completion/F29)
 
 **Verifier** [Controlled delivery exercise](#f24) and [private Git trial summary](evidence/github-pilot.json)
+
+**Additional integration** The [version 3 policy](ENGINEERING_LOOP.md#compare-a-patch-with-supplied-ci-evidence) compares independent supplied branch observations. The local regression refused a green result for an earlier tested base when the selected bytes and head were unchanged. Missing tested bases, unrelated repositories and stale or future reads could not show full coverage. This adds no live service evidence.
 
 **Observation** An operator created one pull request in an owner-only private GitHub project using fictional code. A local Node test rejected the first revision at the inclusive size boundary and passed after the correction. The operator reported both commit statuses to GitHub. A fresh Rig daemon built two review bundles from the Git blobs and matched the retrieved results to the corresponding heads under a local review rule.
 

@@ -3,6 +3,7 @@
 // decision labels and runtime baseline, not recover individual candidate rankings.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {readResult} from './codex-batch.mjs';
 import {runtimeRank} from '../src/retrieval/runtime-rank.ts';
@@ -14,7 +15,19 @@ const digest=items=>hash(JSON.stringify(items));
 const folder='fixtures/evaluation/codex/';
 const input=name=>json(folder+name+'.json');
 const pins=input('pins'),manifest=input('manifest');
-for(const [path,expected] of Object.entries(pins.sources))assert.equal(hash(read(path)),expected,path);
+const historical=process.argv.length===3&&process.argv[2]==='--historical';
+assert(process.argv.length===2||historical,'Usage: node scripts/check-codex-evidence.mjs [--historical]');
+// Only the private research caller has changed since this comparison. Never
+// import or run historical source. The ranking implementation used below and
+// the other pinned dependencies must still match the bytes under test.
+const preview='d10c11ca29aa33d8fc0d55b01e5a3c852f546f13';
+for(const [path,expected] of Object.entries(pins.sources)){
+  const archived=historical&&path==='src/research.ts';
+  const bytes=archived?execFileSync('git',['cat-file','blob',preview+':src/research.ts'],
+    {cwd:new URL('../',import.meta.url),maxBuffer:1024*1024}):read(path);
+  assert.equal(hash(bytes),expected,path+' changed since the comparison. Previous scores do not qualify this build.');
+}
+if(historical)console.log('Historical comparison only · research caller at '+preview.slice(0,7)+' · current research remains unqualified');
 for(const [file,expected] of Object.entries(manifest))assert.equal(hash(read(folder+file+'.json')),expected,file);
 const totals=['n','correct','abstentions','correctAbstentions','unsupported','invalid'];
 for(const kind of ['evidence','decisions']){

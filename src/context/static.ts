@@ -1,11 +1,14 @@
 import {posix} from 'node:path';
+import {goHttpFacts} from './go-http.ts';
+import {springHttpFacts} from './spring-http.ts';
+import {httpFacts,type RouteFact} from './http.ts';
 import type {Facts,Reference} from './model.ts';
 
 export type Ecosystem='npm'|'go'|'python';
 export type StaticModule={ecosystem:Ecosystem;name:string;line:number;version?:string;requires?:Record<string,string>;
   replaced?:string[];replacementsIncomplete?:boolean};
-export type StaticReference=Reference&{ecosystem?:Ecosystem;dependency?:boolean};
-export type StaticFacts=Omit<Facts,'references'>&{references:StaticReference[];modules?:StaticModule[]};
+export type StaticReference=Reference&{ecosystem?:Ecosystem;dependency?:boolean;method?:string;constructionLine?:number};
+export type StaticFacts=Omit<Facts,'references'>&{references:StaticReference[];modules?:StaticModule[];routes?:RouteFact[]};
 
 const limit=80;
 const npmName=/^(?:@[a-z\d][\w.-]*\/)?[a-z\d][\w.-]*$/i;
@@ -96,7 +99,7 @@ function pythonManifest(lines:string[],file:string):StaticFacts{
 // extension case so a cached file and a cold parse select the same grammar.
 export function staticFactRole(path:string){
   const name=posix.basename(path);
-  return /^(?:go\.mod|package\.json|pyproject\.toml|setup\.cfg)$/i.test(name)?name:path.match(/\.(go|pyi?)$/i)?.[1]??'';
+  return /^(?:go\.mod|package\.json|pyproject\.toml|setup\.cfg)$/i.test(name)?name:path.match(/\.(go|java|kt|pyi?|[cm]?[jt]sx?)$/i)?.[1]??'';
 }
 
 export function extractFacts(text:string,path=''):StaticFacts{
@@ -107,11 +110,22 @@ export function extractFacts(text:string,path=''):StaticFacts{
   const references:StaticReference[]=[];
   const patterns=[['imports',moduleReference],['calls',callReference],['uses',fieldReference]] as const;
   const go=role==='go',python=role==='py'||role==='pyi';
+  const http=python||/^[cm]?[jt]sx?$/.test(role)?httpFacts(lines,python?'python':'js',limit):null;
+  const spring=role==='java'||role==='kt';
+  const protocol=go?goHttpFacts(lines,limit):spring?springHttpFacts(lines.join('\n'),role==='kt',limit):http;
+  const routes=protocol?.routes;
+  const typedCalls=new Map<number,StaticReference[]>();
+  for(const call of protocol?.calls??[]){
+    const group=typedCalls.get(call.line)??[];
+    group.push(call);
+    typedCalls.set(call.line,group);
+  }
   let goBlock=false;
   for(const [index,rawLine] of lines.entries()){
     const line=rawLine.trimStart();
     if(line.startsWith('//')||line.startsWith('#')||line.startsWith('*'))continue;
-    const targets:StaticReference[]=[];
+    const calls=typedCalls.get(index+1)??[];
+    const targets:StaticReference[]=[...calls];
     if(go){
       if(/^import\s*\(\s*(?:\/\/.*)?$/.test(line)){goBlock=true;continue}
       if(goBlock&&/^\)/.test(line)){goBlock=false;continue}
@@ -128,12 +142,16 @@ export function extractFacts(text:string,path=''):StaticFacts{
     }
     for(const [kind,pattern] of patterns){
       if(kind==='imports'&&(python||go))continue;
-      for(const match of line.matchAll(pattern))targets.push({target:match[1],line:index+1,kind,...(kind==='imports'&&{ecosystem:'npm' as const})});
+      for(const match of line.matchAll(pattern)){
+        if(http&&!http.positions[index][match.index])continue;
+        if(kind==='calls'&&calls.some(call=>call.target===match[1]))continue;
+        targets.push({target:match[1],line:index+1,kind,...(kind==='imports'&&{ecosystem:'npm' as const})});
+      }
     }
-    if(references.length+targets.length>limit)return {references:references.concat(targets.slice(0,limit-references.length)),partial:true};
+    if(references.length+targets.length>limit)return {routes,references:references.concat(targets.slice(0,limit-references.length)),partial:true};
     references.push(...targets);
   }
-  return {references,partial:false};
+  return {routes,references,partial:protocol?.partial??false};
 }
 
 export function moduleCandidates(ecosystem:Ecosystem,target:string):string[]{

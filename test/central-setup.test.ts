@@ -123,7 +123,8 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
   const owner={...person(),canCreateProject:true},reader=person(),stranger=person();
   reader.roles={[projectId]:['view']};
   const state=fresh(orgId,ledger.epoch(orgId));
-  const service=teamFixture({ledger,actors:[owner,reader,stranger],store:{async mutate(_org,_epoch,write){return write(state)}}});
+  const intakeBot:Identity={...person(),serviceKind:'fixture-intake'};
+  const service=teamFixture({ledger,actors:[owner,reader,stranger,intakeBot],store:{async mutate(_org,_epoch,write){return write(state)}}});
   const events=[projectId,randomUUID()].map((id,i)=>({projectId:id,eventId:randomUUID(),eventVersion:1,
     type:'project.registered',expectedRevision:'0',sourceTime:new Date().toISOString(),
     payload:{offline:true,shareLabel:i?'Private backlog':'Dispatch'}}));
@@ -467,6 +468,18 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
             reader.roles={[projectId]:['view','admin']};
             reader.teams=[{id:randomUUID(),active:true,roles:{[projectId]:['view']}}];
             reader.visibilityVersion='2';
+            const eventId=randomUUID(),feed=randomUUID(),selector=randomUUID(),artifactId=randomUUID();
+            const permission=(operation:string)=>({...grant(),resource:feed,source:'fixture-event',purpose:'synthetic-triage',operation});
+            const evidence=permission('brief.read');
+            reader.grants!.push(evidence);
+            owner.grants!.push(permission('subscription.enroll'),permission('brief.read'));
+            intakeBot.grants=[permission('event.deliver')];
+            const intake=(actor:Identity,op:string,input:Data)=>service.execute(actor,'projects/'+projectId+'/intake/'+op,
+              {version:2,requestId:randomUUID(),...versions(state,actor),input}) as Promise<Data>;
+            const {leaseId}=await intake(owner,'enroll',{sourceId:feed,selector,deviceId:intakeBot.deviceId,
+              previousLeaseId:null,expiresAt:Date.now()+90000});
+            await intake(intakeBot,'deliver',{sourceId:feed,selector,leaseId,eventId,sequence:1,
+              reading:{artifactId,releaseArtifactId:artifactId,metric:'duration_ms',value:2200,limit:400,observedAt:Date.now()}});
             await open();
             const boardControl=(id:string)=>page.locator('[data-board-act='+id+']').first();
             await boardControl('pattern').click();
@@ -486,18 +499,50 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
             await boardControl('reload').click();
             await boardControl('assign').click();
             await page.locator('dialog [name=title]').fill('Weekend watch');
-            await page.locator('dialog [name=kind]').selectOption('oncall');
+            const kind=page.locator('dialog [name=kind]'),picker=page.locator('dialog [name=intakeEvent]');
+            await kind.selectOption('oncall');
+            assert.equal(await picker.inputValue(),'');
+            await picker.selectOption(feed+'/'+eventId);
+            await kind.selectOption('task');
+            await kind.selectOption('oncall');
+            assert.equal(await picker.inputValue(),'');
+            await picker.selectOption(feed+'/'+eventId);
             await page.locator('dialog [name=ownerId]').selectOption(reader.principalId);
             await page.locator('dialog [type=submit]').click();
+            assert.ok((await page.locator('.boardConfirmation').innerText()).includes(eventId));
             const reviewed=await command('list',{});
             assert.ok(Array.isArray(reviewed.tasks));
             assert.equal(reviewed.tasks.length,1,'Review alone must not change the team board.');
             await boardControl('commit').click();
             await page.getByText(/Change recorded/).waitFor();
+            const assignedView=await command('list',{});
+            const oncall=(assignedView.tasks as Data[]).find(t=>t.title==='Weekend watch')!;
+            assert.deepEqual(oncall.intakeRef,{version:1,sourceId:feed,eventId});
+            await boardControl('reload').click();
+            const transfer=page.locator('[data-board-act=handoff][data-id="'+oncall.taskId+'"]');
+            await transfer.click();
+            assert.equal(await picker.count(),0);
+            await page.locator('dialog [name=ownerId]').selectOption(owner.principalId);
+            await page.locator('dialog [type=submit]').click();
+            assert.ok((await page.locator('.boardConfirmation').innerText()).includes(eventId));
+            await boardControl('commit').click();
+            await page.getByText(/Change recorded/).waitFor();
             const committed=await command('list',{});
+            assert.deepEqual((committed.tasks as Data[]).find(t=>t.taskId===oncall.taskId)?.intakeRef,oncall.intakeRef);
             assert.ok(Array.isArray(committed.tasks));
             assert.equal(committed.tasks.length,2);
-            assert.ok(committed.tasks.some((t:Data)=>t.title==='Weekend watch'&&t.kind==='oncall'&&t.ownerId===reader.principalId));
+            assert.ok(committed.tasks.some((t:Data)=>t.title==='Weekend watch'&&t.kind==='oncall'&&t.ownerId===owner.principalId));
+            await boardControl('reload').click();
+            await item.waitFor();
+            await transfer.click();
+            await page.locator('dialog [name=ownerId]').selectOption(reader.principalId);
+            await page.locator('dialog [type=submit]').click();
+            await boardControl('commit').waitFor();
+            evidence.active=false;
+            await boardControl('commit').waitFor({state:'detached',timeout:8000});
+            assert.ok(!(await page.locator('body').innerText()).includes(eventId));
+            assert.equal((await readBoard()).tasks.find((t:Data)=>t.taskId===oncall.taskId).intakeRef,undefined);
+            assert.deepEqual((await command('list',{})).tasks,committed.tasks);
             await boardControl('reload').click();
             await item.waitFor();
             if(process.env.RIG_JOINED_ACCESS==='1'){

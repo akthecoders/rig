@@ -60,6 +60,7 @@ function makeTrial(dir:string):Trial{
     roles:i%2?{}:{[projectId]:i===0?['view','admin']:['view']},
     grants:[{id:id(),revision:'1',projectId,source:'fixture-event',resource:sourceId,purpose:'synthetic-triage',
       destination:'team-board',active:true,upstream:true,expiresAt,operation}]}));
+  actors[0].grants!.push({...actors[2].grants![0],id:id()});
   const samples=['duration_ms','queue_depth'].map((kind,i)=>{
     const artifactId=id();
     return {orgId,projectId,sourceId,eventId:id(),evidenceRevision:'1',
@@ -154,12 +155,17 @@ async function exercise(trial:Trial,ledger:FixtureLedger){
     if(i){
       assert.equal((await board(2)).intakeBriefs,undefined);
       assert.equal((await report())[0].investigation?.reason,'authorization_ended');
+      assert.equal(((await board(4)).tasks as Data[])[0].intakeRef,undefined);
       break;
     }
 
-    await call(0,'work/handoff',{expectedRevision:(await board(0)).revision,taskId,ownerId:trial.actors[4].principalId});
+    const intakeRef={version:1,sourceId,eventId:sample.eventId};
+    await call(0,'work/handoff',{expectedRevision:(await board(0)).revision,taskId,ownerId:trial.actors[4].principalId,intakeRef});
+    for(const viewer of [2,4])assert.deepEqual(((await board(viewer)).tasks as Data[])[0].intakeRef,intakeRef);
     const priorRoster=trial.actors;
     priorRoster[2].grants![0].active=false;
+    assert.equal(((await board(2)).tasks as Data[])[0].intakeRef,undefined);
+    assert.deepEqual(((await board(4)).tasks as Data[])[0].intakeRef,intakeRef);
     assert.equal((await board(2)).intakeBriefs,undefined);
     assert.equal(((await board(4)).intakeBriefs as Data[]).length,1);
     const latest=await audit(org);

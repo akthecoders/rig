@@ -1,8 +1,6 @@
 #!/bin/sh
 set -eu
 root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-export HARNESS_CLI="$root/src/cli.ts"
-export HARNESS_NODE="$(command -v node)"
 unset RIG_MAC_VOICE RIG_MAC_PRACTICE
 case "$#:${1:-}" in
   0:) ;;
@@ -17,6 +15,22 @@ case "$#:${1:-}" in
     ;;
   *) echo 'Usage: ./rig mac [--voice | --build-only [PRIVATE_DIRECTORY]]' >&2; exit 2 ;;
 esac
+if [ "$(uname -s)" != Darwin ]; then
+  echo 'The native Rig app requires macOS. Run ./install to use the browser workspace.' >&2
+  exit 1
+fi
+. "$root/scripts/node-runtime.sh"
+if ! rig_use_node; then
+  echo 'Run ./install first to prepare Node.js, or put Node.js 24.12 or newer on PATH.' >&2
+  exit 1
+fi
+if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! command -v swift >/dev/null 2>&1; then
+  echo 'The Mac app needs the Apple Swift toolchain. Install the Xcode Command Line Tools, then retry.' >&2
+  exit 1
+fi
+export HARNESS_CLI="$root/src/cli.ts"
+export HARNESS_NODE="$(node -p 'process.execPath')"
+
 launch_rig_bundle(){
   if [ "$1" = --build-only ]; then exit 0; fi
   exec "$app/Contents/MacOS/HarnessMac"
@@ -24,6 +38,15 @@ launch_rig_bundle(){
 # A stable native application identity supports microphone consent and AX.
 # Ad-hoc signing is local only. No signing account or download is involved.
 umask 077
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+build_mac(){
+  if ! swift build --package-path "$root/mac" --product HarnessMac "$@"; then
+    echo 'Could not build the Rig Mac app. Check the Swift toolchain and available disk space, then retry.' >&2
+    return 1
+  fi
+}
 package_bundle(){
   product=$1
   bundle=$2
@@ -33,6 +56,10 @@ package_bundle(){
   cp -R "$product/HarnessMac_HarnessMac.bundle" "$bundle/Contents/Resources/"
   /usr/bin/codesign --force --sign - --timestamp=none "$bundle"
   /usr/bin/codesign --verify --strict "$bundle"
+}
+publish_bundle(){
+  # A destination created by another launch must not become a parent bundle.
+  "$HARNESS_NODE" -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' "$1" "$2" 2>/dev/null
 }
 
 if [ "$#" -eq 2 ]; then
@@ -50,7 +77,7 @@ JS
   mkdir .rig-build
   trap 'rm -rf ./.rig-build' EXIT
   scratch="$(pwd -P)/.rig-build"
-  swift build --package-path "$root/mac" --scratch-path "$scratch/swift" --product HarnessMac
+  build_mac --scratch-path "$scratch/swift"
   package_bundle "$scratch/swift/debug" "$scratch/Rig.app"
   "$HARNESS_NODE" --input-type=module - <<'JS'
 import {readdirSync, renameSync} from 'node:fs';
@@ -63,19 +90,27 @@ renameSync('.rig-build/Rig.app', 'Rig.app');
 JS
   exit 0
 fi
-swift build --package-path "$root/mac" --product HarnessMac
+build_mac
 build="$root/mac/.build"
 product="$build/debug"
 app="$build/Rig.app"
 stage=$(mktemp -d "$build/rig-app.XXXXXXXX")
-trap 'rm -rf "$stage/Rig.app"' EXIT
+cleanup_stage(){
+  if [ -d "$stage/previous.app" ] && ! publish_bundle "$stage/previous.app" "$app"; then
+    echo 'The previous Rig app is preserved in a rig-app directory under mac/.build.' >&2
+  fi
+  rm -rf "$stage/Rig.app"
+  rmdir "$stage" 2>/dev/null || true
+}
+trap cleanup_stage EXIT
 package_bundle "$product" "$stage/Rig.app"
 # The rehearsal must not replace an installed or running bundle.
 if [ "${1:-}" = --voice-practice ]; then
   practice="$HARNESS_HOME/Rig.app"
   [ ! -e "$practice" ] && [ ! -L "$practice" ] || exit 1
-  mv "$stage/Rig.app" "$practice"
-  rmdir "$stage"
+  publish_bundle "$stage/Rig.app" "$practice"
+  cleanup_stage
+  trap - EXIT
   exec "$practice/Contents/MacOS/HarnessMac"
 fi
 if [ -e "$app" ] || [ -L "$app" ]; then
@@ -85,16 +120,17 @@ if [ -e "$app" ] || [ -L "$app" ]; then
     exit 1
   fi
   if diff -qr "$stage/Rig.app" "$app" >/dev/null; then
-    rm -rf "$stage/Rig.app"
-    rmdir "$stage"
+    cleanup_stage
+    trap - EXIT
     launch_rig_bundle "${1:-}"
   fi
   mv "$app" "$stage/previous.app"
 fi
-if ! mv "$stage/Rig.app" "$app"; then
-  if [ -d "$stage/previous.app" ]; then mv "$stage/previous.app" "$app"; fi
+if ! publish_bundle "$stage/Rig.app" "$app"; then
+  echo 'Could not publish the Mac app bundle. Wait for any other Rig build to finish, then retry.' >&2
   exit 1
 fi
 if [ -d "$stage/previous.app" ]; then rm -rf "$stage/previous.app"; fi
-rmdir "$stage"
+cleanup_stage
+trap - EXIT
 launch_rig_bundle "${1:-}"

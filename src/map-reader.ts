@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {isAbsolute} from 'node:path';
 import {realpathSync} from 'node:fs';
+import type {TrackingGrant} from './context/tracked-read.ts';
 import {identity,pinCheckout} from './checkout.ts';
 import {readPinnedHead} from './delivery/basis.ts';
 import {createFolderGrants,type FolderScope} from './folder-grant.ts';
@@ -63,6 +64,8 @@ export function mapReader(){
     if(!s||s.scope.contextId!==a.contextId||s.scope.projectId!==p||s.expires<=performance.now())stale();
     if(!Array.isArray(a.files)||!a.files.length||a.files.length>s.entries.size||new Set(a.files).size!==a.files.length||
       a.files.some((path:unknown)=>typeof path!=='string'||!s.entries.has(path)))fail(400,'Confirm the listed files.');
+    if(a.track!==undefined&&(typeof a.track!=='boolean'||a.track&&s.source.kind!=='repo'))
+      fail(400,'Tracking requires a reviewed Git repository selection.');
     const {scope,grantId,source}=s;
     pending.delete(key);
     let pin:ReturnType<typeof pinCheckout>|undefined;
@@ -79,7 +82,8 @@ export function mapReader(){
       const git=pin?.gitHandle!==undefined&&pin.gitId!==undefined?{fd:pin.gitHandle,identity:pin.gitId}:undefined;
       const instance=git?digest(['context.checkout.v1',scope.projectId,scope.principalId,scope.checkoutGeneration,
         scope.rootIdentity,git.identity]):undefined;
-      if(source.checkout&&instance!==source.checkout.instance)stale();
+      const priorInstance=source.checkout?.instance??source.checkoutFence;
+      if(priorInstance&&instance!==priorInstance)stale();
       const before=git?readPinnedHead(git):undefined;
       const paths=(a.files as string[]).slice().sort();
       const files:{path:string;text:string}[]=[],versions:string[]=[];
@@ -104,7 +108,10 @@ export function mapReader(){
       const gaps=['Selected local files only. Working changes may differ from the commit.'];
       if(s.truncated)gaps.push('Directory listing was bounded.');
       if(skipped)gaps.push(skipped+' selected files omitted by content or size limits.');
-      return {rootIdentity:scope.rootIdentity,checkoutGeneration:scope.checkoutGeneration,checkout,
+      if(a.track&&skipped)fail(400,'Tracking requires every selected file to pass the snapshot limits. Review a smaller selection.');
+      const trackingGrant:TrackingGrant|undefined=a.track&&checkout?{version:1,root:scope.root,rootIdentity:scope.rootIdentity,
+        checkoutGeneration:scope.checkoutGeneration,instance:checkout.instance,paths:files.map(f=>f.path),gaps}:undefined;
+      return {rootIdentity:scope.rootIdentity,checkoutGeneration:scope.checkoutGeneration,checkout,trackingGrant,
         snapshot:{sourceId:source.id,version:source.version,generation:s.generation,files,revision,gaps}};
     }finally{
       pin?.close();

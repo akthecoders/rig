@@ -94,8 +94,8 @@ try{
       ['.disabled(!enabled || model.webGuide.verifiedURL == nil || name.trimmingCharacters(in: .whitespaces).isEmpty)','name.isEmpty ? "waiting" : "save"'],
       ['.toggleStyle(.checkbox)','revised ? "v2" : "v1"'],
       ['Button("Search fixture logs") { manuallyOpen(.logs, query: FixtureLogQuery(service: service, level: level, revised: revised)) }','"query"'],
-      ['prepareReplayStep(selected, position: 0)\n                    }.disabled(!enabled)','"replay"'],
-      ['servicePicker("Replay service").pickerStyle(.segmented).disabled(!enabled)','"parameter"'],
+      ['replayState = FixtureReplay(template: selected)\n                    }.disabled(!enabled)','"replay"'],
+      ['.accessibilityIdentifier("rig.fixture.replay.service.\\(replacement.rawValue)")','(review.service == replacement ? "selected." : "parameter.")+replacement.rawValue'],
       ['Button("Confirm and run this step") { replay(selected, index) }.disabled(!enabled)','"confirm"'],
       ['Button("Save reviewed revision") { saveDrift(drift) }.disabled(!enabled || !stillObserved(drift))','"revise"'],
       ['Button("Keep current template") { resetReplay(); status = "Current template retained." }','"keep"']

@@ -105,6 +105,9 @@ function setSaveState(){
   els.save.disabled=pending||saveUnknown||!dirty;
   els.refresh.disabled=pending;
   els.config.inert=pending;
+  for(const button of $('#route-alternates').querySelectorAll('[data-alternate]')){
+    button.disabled=!canStageAlternate(button.dataset.alternate);
+  }
 }
 
 function accept(settings){
@@ -121,6 +124,7 @@ function accept(settings){
   clearAudio();
   els.diagnosticResult.hidden=true;
   clearSuggestion();
+  renderHistory();
   render();
 }
 
@@ -174,6 +178,85 @@ function renderRoutes(){
 }
 
 function providerSaved(provider){return saved.config.providers.find(p=>p.id===provider.id&&p.kind===provider.kind&&p.url===provider.url);}
+
+const sameAssignment=(a,b)=>a?.provider===b?.provider&&a?.model===b?.model&&a?.voice===b?.voice;
+const observedRoute=a=>a.provider==='builtin'?'On-device · '+a.model:
+  (saved.config.providers.find(p=>p.id===a.provider)?.label??a.provider)+' · '+a.model;
+const outcomes={succeeded:'Completed',failed:'Failed',timed_out:'Timed out'};
+const recommendation=role=>saved?.routeHistory?.recommendations.find(r=>r.role===role);
+
+function canStageAlternate(role){
+  const r=recommendation(role);
+  if(!r||pending||saveUnknown||!sameAssignment(draft.routes[role],saved.config.routes[role])||
+    role==='control'&&(draft.controlFallback!==(saved.config.controlFallback!==false)||
+      !draft.routes.control&&!sameAssignment(draft.routes.chat,saved.config.routes.chat)))return false;
+  return [r.assignment.provider,savedRoute(role)?.provider].every(id=>{
+    if(id==='builtin')return true;
+    const p=draft.providers.find(x=>x.id===id);
+    return !!p&&!!providerSaved(p)&&p.enabled===saved.active.includes(id)&&!p.token&&!p.forget&&
+      Number(draft.timeout)===saved.config.timeout;
+  });
+}
+
+function renderHistory(){
+  const data=saved?.routeHistory;
+  $('#route-history').hidden=!data;
+  const alternatives=$('#route-alternates'),observations=$('#route-observations');
+  alternatives.replaceChildren();observations.replaceChildren();
+  const choices=data?.recommendations??[];
+  $('#diagnostic-alternate').hidden=!choices.some(r=>r.role===els.diagnosticRole.value);
+  $('#assist-alternate').hidden=!choices.some(r=>r.role==='control');
+  for(const r of choices){
+    const label=roles[r.role]?.[0];
+    if(!label)continue;
+    const p=document.createElement('p'),button=document.createElement('button');
+    const reason=r.reason==='unavailable'?'The saved route is unavailable.':r.reason==='timed_out'?
+      'The last request timed out.':'The last request failed.';
+    p.textContent=label+' · '+reason+' '+observedRoute(r.assignment)+' completed '+r.succeeded+' of '+r.count+
+      ' requests for this capability. Last completed '+new Date(r.lastAt).toLocaleString()+'. ';
+    button.type='button';button.className='button secondary';button.dataset.alternate=r.role;
+    button.textContent='Stage alternate for '+label.toLowerCase();button.disabled=!canStageAlternate(r.role);
+    p.append(button);alternatives.append(p);
+  }
+  if(!data?.observations?.length){observations.textContent='No completed attempts in this session window.';return}
+  const list=document.createElement('ul');
+  for(const o of [...data.observations].sort((a,b)=>b.lastAt-a.lastAt)){
+    const item=document.createElement('li');
+    const median=o.medianSuccessMs===null?'':' · Median completed '+o.medianSuccessMs+' ms';
+    item.textContent=(roles[o.role]?.[0]??o.role)+(o.via!==o.role?' via '+o.via:'')+' · '+observedRoute(o.assignment)+
+      (o.assignment.voice?' · '+o.assignment.voice:'')+' · '+o.count+' attempts · '+o.succeeded+' completed · '+o.failed+
+      ' failed ('+o.timedOut+' timed out)'+median+' · Last · '+outcomes[o.lastOutcome]+' in '+o.lastElapsedMs+' ms at '+
+      new Date(o.lastAt).toLocaleString();
+    list.append(item);
+  }
+  observations.append(list);
+}
+
+let historyRequest=0;
+async function refreshHistory(){
+  const revision=saved.revision,sequence=++historyRequest;
+  const next=await api('settings');
+  if(revision!==saved.revision||sequence!==historyRequest)return false;
+  if(next.revision!==revision){
+    delete saved.routeHistory;renderHistory();
+    throw Error('The saved routing settings changed. Refresh Settings before selecting an alternate.');
+  }
+  saved.routeHistory=next.routeHistory;renderHistory();return true;
+}
+$('#refresh-observations').onclick=()=>void refreshHistory().catch(error);
+$('#route-alternates').onclick=async event=>{
+  const role=event.target.closest('[data-alternate]')?.dataset.alternate;
+  if(!role||!canStageAlternate(role))return;
+  const reviewed=recommendation(role).assignment;
+  try{
+    if(!await refreshHistory())return;
+    if(!canStageAlternate(role)||!sameAssignment(reviewed,recommendation(role)?.assignment))
+      throw Error('The available alternate changed. Review the latest observations.');
+    draft.routes[role]={...reviewed};
+    if(role==='control')draft.controlFallback=false;
+    render();notice('Alternate staged. Review and save the routing change.');els.save.focus();
+  }catch(reason){error(reason)}
+};
 function probeAvailable(provider){return !!providerSaved(provider)&&saved.active.includes(provider.id);}
 
 function renderProviders(){
@@ -254,6 +337,7 @@ function routeActive(role){
 
 function renderDiagnostics(){
   const role=els.diagnosticRole.value;
+  $('#diagnostic-alternate').hidden=!recommendation(role);
   const usesFile=sampleFileRoles.includes(role);
   const sampleUnavailable=nativeSettings&&usesFile;
   const supported={image:['image/png,image/jpeg','Choose a PNG or JPEG up to 8 MiB.'],video:['video/mp4','Choose an MP4 up to 8 MiB.'],
@@ -475,6 +559,15 @@ function consentText(next){
     'Enabled providers can receive the following input when you use their assigned capabilities. Connections and tokens expire when this Rig session ends.':
     'Save the changed settings with all additional providers disabled for this session.';
   els.consentSummary.append(paragraph);
+  const effective=(config,role)=>config.routes[role]??(role==='control'&&config.controlFallback!==false?config.routes.chat:null);
+  for(const [role,[label]] of Object.entries(roles)){
+    const before=effective(saved.config,role),after=effective(next.config,role);
+    if(sameAssignment(before,after))continue;
+    const line=document.createElement('p');
+    const dest=after?.provider==='builtin'?'On-device':providers.find(p=>p.id===after?.provider)?.url;
+    line.textContent=label+' → '+(after?after.model+(after.voice?' · '+after.voice:'')+' · '+dest:'Disabled');
+    els.consentSummary.append(line);
+  }
   if(next.active.length){
     const list=document.createElement('ul');
     for(const id of next.active){
@@ -632,6 +725,7 @@ els.diagnostics.onsubmit=async event=>{
     cancelDiagnostic.hidden=true;
     els.diagnosticRole.disabled=false;
     renderDiagnostics();
+    if(revision===saved.revision&&!controller.signal.aborted)void refreshHistory().catch(error);
   }
 };
 
@@ -678,7 +772,10 @@ els.assistant.onsubmit=async event=>{
     const action=await api('assist',{revision,text});
     if(revision===saved.revision)showSuggestion(action);
   }catch(reason){error(reason);}
-  finally{els.ask.disabled=!routeActive('control');}
+  finally{
+    els.ask.disabled=!routeActive('control');
+    if(revision===saved.revision)void refreshHistory().catch(error);
+  }
 };
 
 $('#dismiss-suggestion').onclick=clearSuggestion;

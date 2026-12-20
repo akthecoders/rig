@@ -94,3 +94,172 @@ test('real CLI output reaches only an enrolled loopback incident, with one diagn
   assert.match(journey.stages[1].analysis.text,/2400 milliseconds/);
   assert.ok(!journey.stages[1].reviewToken);
 });
+
+test('PagerDuty v3 and Alertmanager v4 scope projections and real CLI exclude unreviewed content',async()=>{
+  const {providerEvents,providerFeedFormat}=await import('../src/provider-intake.ts');
+  const event={id:'EV01',event_type:'incident.triggered',resource_type:'incident',occurred_at:'2026-12-20T08:00:00.123Z',
+    data:{id:'QINC001',type:'incident',status:'triggered',urgency:'high',service:{id:'PSVC001',type:'service_reference'},
+      title:'private annotation',description:'unshared note',html_url:'https://private.invalid/detail'}};
+  const projected=providerEvents('pagerduty-v3',{event})[0];
+  assert.equal(projected.source,'urn:rig:pagerduty:PSVC001');
+  assert.doesNotMatch(JSON.stringify(projected),/annotation|unshared|private\.invalid|QINC001|EV01/);
+  assert.deepEqual(providerEvents('pagerduty-v3',{event:{...event,data:{...event.data,title:'edited'}}})[0],projected);
+  const run=cli(JSON.stringify({version:1,pagerduty:{serviceId:'PSVC001',webhook:{event}}}));
+  assert.equal(run.status,0,run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout),projected);
+  const resolved=providerEvents('pagerduty-v3',{event:{...event,id:'EV02',event_type:'incident.resolved',data:{...event.data,status:'resolved'}}})[0];
+  assert.notEqual(resolved.id,projected.id);
+  assert.equal(resolved.data.reference,projected.data.reference);
+  assert.throws(()=>providerEvents('pagerduty-v3',{event:{...event,event_type:'incident.resolved'}}));
+  assert.throws(()=>providerFeedFormat('pagerduty-v3'));
+  assert.throws(()=>providerFeedFormat('pagerduty-v3',{purpose:'feature',source:projected.source,type:projected.type}));
+  const group=JSON.parse(raw).alertmanager.webhook;
+  const other={...group.alerts[0],fingerprint:'aaaaaaaaaaaaaaaa'};
+  const projectedAlerts=providerEvents('alertmanager-v4',{...group,alerts:[...group.alerts,other]});
+  assert.equal(projectedAlerts.length,2);
+  assert.doesNotMatch(JSON.stringify(projectedAlerts),/private annotation|delivery_p95|webhook-worker|relay-01/);
+  assert.notEqual(projectedAlerts[0].source,projectedAlerts[1].source);
+  assert.throws(()=>providerEvents('alertmanager-v4',{...group,alerts:[other,other]}));
+  assert.throws(()=>providerEvents('alertmanager-v4',{...group,truncatedAlerts:2}));
+});
+
+test('native provider selection filters unrelated traffic before examining private evidence',async()=>{
+  const {enrolledProviderObservations:select,providerFeedFormat:validate}=await import('../src/provider-intake.ts');
+  const scope={purpose:'incident',source:'urn:rig:pagerduty:PSVC001',type:'incident.triggered'};
+  const lifecycle={source:scope.source,purpose:'incident',types:['incident.acknowledged','incident.resolved','incident.triggered']};
+  assert.equal(validate('pagerduty-v3',lifecycle),'pagerduty-v3');
+  for(const bad of [{...lifecycle,type:scope.type},{...lifecycle,types:['incident.*']},{...lifecycle,types:lifecycle.types.slice(0,2)},
+    {...lifecycle,types:[scope.type,scope.type,scope.type]},{...lifecycle,instance:'not valid'}])assert.throws(()=>validate('pagerduty-v3',bad));
+  assert.throws(()=>validate(undefined,lifecycle));
+  const labeled={...lifecycle,instance:'east'};
+  assert.throws(()=>select('pagerduty-v3',{event:{}},labeled));
+  assert.equal(select('pagerduty-v3',{version:1,instance:'west',webhook:{}},labeled).filtered,1);
+  const selected=(event:Data)=>select('pagerduty-v3',{event},scope);
+  const unrelated={observations:[],filtered:1};
+  assert.deepEqual(selected({resource_type:'pagey',event_type:'pagey.ping'}),unrelated);
+  assert.deepEqual(selected({resource_type:'incident',event_type:'incident.escalated'}),unrelated);
+  const event={resource_type:'incident',event_type:'incident.triggered',occurred_at:'unreadable',
+    data:{type:'incident',service:{type:'service_reference',id:'PSVC002'}}};
+  assert.deepEqual(selected(event),unrelated);
+  event.data.service.id='PSVC001';
+  assert.throws(()=>selected(event));
+  assert.throws(()=>selected({...event,resource_type:'other'}));
+  const webhook=JSON.parse(raw).alertmanager.webhook;
+  const row=webhook.alerts[0];
+  const alerts=()=>select('alertmanager-v4',webhook,{...scope,source:'urn:rig:alertmanager:'+row.fingerprint,type:'alert.firing'});
+  webhook.alerts.push({...row,fingerprint:'aaaa0000bbbb0000',startsAt:'malformed'});
+  assert.equal(alerts().observations.length,1);assert.equal(alerts().filtered,1);
+  webhook.alerts.push({...row,status:'resolved'});
+  assert.throws(alerts);
+});
+
+test('provider receipts survive restart, isolate generic copies and preserve the engineer’s annotations on late reports',async t=>{
+  const {providerEvents}=await import('../src/provider-intake.ts');
+  const dir=mkdtempSync(join(tmpdir(),'rig-incident-history-')),db=join(dir,'private.sqlite');
+  let store=newRegistry(db,'fixture'),dispatch=newWorkspace(store,dir);
+  const projectId=store.add(dir,'Lantern').id;
+  const record=(id:string,status:string,minute:string)=>({event:{id,event_type:'incident.'+status,
+    resource_type:'incident',occurred_at:'2026-12-20T08:'+minute+':00Z',data:{id:'TESTINC',type:'incident',status,
+      service:{id:'PSVC001',type:'service_reference'},description:'never include this'}}});
+  const trigger=record('event01','triggered','05');
+  let body:Data=trigger;
+  const server=createServer((req,res)=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(body)));
+  t.after(()=>{dispatch.close();store.close();server.close();rmSync(dir,{recursive:true,force:true})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const send=(operation:string,input:Data,projectId?:string)=>dispatch({version:2,operation,input,projectId,requestId:randomUUID()});
+  let {contextId}=await send('project.list',{});
+  const call=(operation:string,input:Data={})=>send(operation,{contextId,...input},projectId);
+  const {port}=addr;
+  const types=['incident.triggered','incident.acknowledged','incident.resolved'];
+  async function deliver(payload:typeof trigger,generic=false,instance?:string){
+    const event=providerEvents('pagerduty-v3',payload)[0];
+    body=generic?{version:1,events:[event]}:instance?{version:1,instance,webhook:payload}:payload;
+    const config={url:'http://127.0.0.1:'+port+'/rig/v1/events',interval:5,...(generic?{}:{format:'pagerduty-v3'}),
+      subscription:{source:event.source,...(instance?{types,instance}:{type:event.type}),purpose:'incident',events:1,seconds:8}};
+    await call('feed.start',{config});
+    let status:Data={};
+    for(let i=0;i<150;i++){
+      status=await send('feed.status',{contextId});
+      if(status.enrollment?.duplicates||status.lastError||!status.running)break;
+      await new Promise(resolve=>setTimeout(resolve,15));
+    }
+    await send('feed.stop',{contextId});
+    return status;
+  }
+  assert.equal((await deliver(trigger)).processed,1);
+  const tasks=async()=>(await call('work.list')).items;
+  const [{workItemId,taskId}]=await tasks();
+  const work=()=>call('work.get',{workItemId,taskId});
+  const initial=await work();
+  const {sessionId,providerHistory}=initial.incoming;
+  const {fileId}=providerHistory.observations[0];
+  const key={workItemId,taskId,sessionId,fileId};
+  const base=await call('file.open',key);
+  assert.doesNotMatch(base.base,/never include/);
+  await call('file.saveDraft',{...key,baseDigest:base.baseDigest,expectedRevision:'0',expectedTaskRevision:initial.taskRevision,text:'private note'});
+  const write={...key,baseDigest:base.baseDigest,expectedRevision:base.revision};
+  await assert.rejects(call('file.replace',{...write,text:'changed'}),{status:409});
+  await assert.rejects(call('file.remove',write),{status:409});
+  dispatch.close();store.close();
+  store=newRegistry(db,'fixture');dispatch=newWorkspace(store,dir);
+  contextId=(await send('project.list',{})).contextId;
+  assert.equal((await deliver(trigger)).enrollment.duplicates,1);
+  assert.equal((await deliver(record('event02','resolved','10'))).processed,1);
+  assert.equal((await deliver(record('event03','acknowledged','07'))).processed,1);
+  assert.equal((await tasks()).length,1);
+  assert.equal((await deliver(record('event03','acknowledged','09'))).processed,0);
+  const updated=await work();
+  assert.equal(updated.taskRevision,initial.taskRevision);
+  assert.equal(updated.incoming.sessionId,sessionId);
+  const history=updated.incoming.providerHistory;
+  assert.equal(history.total,3);
+  assert.deepEqual(history.observations.map((o:Data)=>o.transition),['incident.acknowledged','incident.resolved','incident.triggered']);
+  assert.ok(history.observations[0].reportedAt<history.observations[1].reportedAt);
+  assert.equal((await call('file.open',key)).text,'private note');
+  assert.equal((await call('file.open',key)).base,base.base);
+  assert.equal((await deliver(trigger,true)).processed,1);
+  assert.equal((await tasks()).length,2);
+  assert.equal((await work()).incoming.providerHistory.total,3);
+  assert.equal((await deliver(trigger,false,'east')).processed,1);
+  assert.equal((await deliver(trigger,false,'west')).processed,1);
+  assert.equal((await deliver(record('event02','resolved','10'),false,'east')).processed,1);
+  assert.equal((await tasks()).length,4);
+  const histories=await Promise.all((await tasks()).map(async ({workItemId,taskId}:Data)=>
+    (await call('work.get',{workItemId,taskId})).incoming.providerHistory?.total??0));
+  assert.deepEqual(histories.sort(),[0,1,2,3]);
+});
+
+test('a single bounded lifecycle lease receives all reviewed types and stops automatically',{timeout:24000},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'rig-lifecycle-'));
+  const store=newRegistry(join(dir,'intake.sqlite'),'fixture'),dispatch=newWorkspace(store,dir);
+  const projectId=store.add(dir,'Quay').id;
+  const transitions=['triggered','acknowledged','resolved'];
+  let requests=0;
+  const server=createServer((_req,res)=>{
+    const status=transitions[requests++];
+    const event={id:'example-'+requests,event_type:'incident.'+status,resource_type:'incident',
+      occurred_at:'2026-12-20T09:0'+requests+':00Z',data:{type:'incident',id:'OCC1',status,service:{id:'PSVC001',type:'service_reference'}}};
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({version:1,instance:'internal',webhook:{event}}));
+  });
+  t.after(()=>{dispatch.close();store.close();server.close();rmSync(dir,{recursive:true,force:true})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const send=(operation:string,input:Data,projectId?:string)=>dispatch({version:2,operation,input,projectId,requestId:randomUUID()});
+  const {contextId}=await send('project.list',{});
+  const types=transitions.map(s=>'incident.'+s);
+  await send('feed.start',{contextId,config:{url:'http://127.0.0.1:'+addr.port+'/rig/v1/events',interval:5,format:'pagerduty-v3',
+    subscription:{source:'urn:rig:pagerduty:PSVC001',types,purpose:'incident',instance:'internal',events:3,seconds:18}}},projectId);
+  let state:Data;
+  do{
+    await new Promise(resolve=>setTimeout(resolve,100));
+    state=await send('feed.status',{contextId});
+  }while(state.running);
+  assert.equal(requests,3);
+  assert.equal(state.enrollment.admitted,3);
+  const {items}=await send('work.list',{contextId},projectId);
+  assert.equal(items.length,1);
+  const {workItemId,taskId}=items[0];
+  const {incoming}=await send('work.get',{contextId,workItemId,taskId},projectId);
+  assert.deepEqual(incoming.providerHistory.observations.map((v:Data)=>v.transition),types.toReversed());
+});

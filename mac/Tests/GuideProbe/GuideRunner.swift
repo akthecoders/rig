@@ -90,8 +90,10 @@ enum DriverError: Error { case notReady }
         try await model.seed()
         try await model.selectTask(try require(model.assistantTasks.first { $0.str("reference") == "DEV-284" }))
         let session=model.webGuide
+        // Teaching is a foreground-only feature. A nonactivating accessory
+        // panel can lose the key window as soon as the WKWebView renders.
         let panel=NSPanel(contentRect:NSRect(x:0,y:0,width:1080,height:750),
-                          styleMask:[.titled,.nonactivatingPanel],backing:.buffered,defer:false)
+                          styleMask:[.titled,.closable],backing:.buffered,defer:false)
         panel.title="Rig • Local teaching verification"
         panel.isReleasedWhenClosed=false
         panel.hidesOnDeactivate=false
@@ -99,8 +101,8 @@ enum DriverError: Error { case notReady }
         panel.contentView=host
         defer { session.detach();model.guide.revoke();panel.close() }
         panel.center()
-        panel.orderFrontRegardless()
-        panel.makeKey()
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
         model.guide.bindWindow(panel)
         session.attach(localSite:true)
         @MainActor func marker(_ label:String) -> NSView? {
@@ -118,15 +120,22 @@ enum DriverError: Error { case notReady }
                 if model.guide.foreground && !model.busy && ready() { return }
                 try await Task.sleep(for:.milliseconds(50))
             }
-            print("Teaching timeout",label,"foreground",model.guide.foreground,"site",session.failureStage,
-                  "route",session.route?.rawValue ?? "none","outcome",session.outcome ?? "none")
+            print("Teaching timeout",label,"foreground",model.guide.foreground,"active",NSApp.isActive,
+                  "key",panel.isKeyWindow,"visible",panel.occlusionState.contains(.visible),"site",session.failureStage,
+                  "route",session.route?.rawValue ?? "none","outcome",session.outcome ?? "none",
+                  "service",session.logQuery?.service.rawValue ?? "none","finished",marker("replay") != nil,
+                  "pending",marker("confirm") != nil,"navigation",model.guide.status)
             throw DriverError.notReady
         }
         @MainActor func tap(_ label:String) async throws {
             try await wait(label) { marker(label) != nil }
             try await Task.sleep(for:.milliseconds(180))
             let item=try require(marker(label))
-            let p=item.convert(NSPoint(x:item.bounds.midX,y:item.bounds.midY),to:nil)
+            item.scrollToVisible(item.bounds)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for:.milliseconds(120))
+            try require(model.guide.foreground && !item.visibleRect.isEmpty, "Teaching lost its foreground target.")
+            let p=item.convert(NSPoint(x:item.visibleRect.midX,y:item.visibleRect.midY),to:nil)
             for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
                 NSApp.postEvent(try require(NSEvent.mouseEvent(with:type,location:p,modifierFlags:[],
                     timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,
@@ -152,7 +161,8 @@ enum DriverError: Error { case notReady }
         let initial=try await saved()
         try require(initial.str("revision")=="1" && initial.rows("steps").first?.str("expectedOutcome")=="logs.matches.v1")
         try await tap("replay")
-        try await tap("parameter")
+        try await tap("parameter.media")
+        try await wait("selected service") { marker("selected.media") != nil }
         try await tap("confirm")
         try await wait("new service") { marker("replay") != nil && session.logQuery?.service == .media }
         try require(session.outcome == "logs.matches.v1" && session.logQuery?.level == .error)

@@ -1,5 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {expected,fail,missing,only,type Data} from './contracts.ts';
+export {evidenceChoiceSchema,rememberAcceptedEvidence,privateEvidenceSuggestion} from './evidence-interests.ts';
 
 export const preferenceSchema=`CREATE TABLE private_preferences(
  project_id TEXT NOT NULL REFERENCES projects(id),principal TEXT NOT NULL,revision INTEGER NOT NULL,
@@ -72,8 +73,12 @@ export function preference(db:DatabaseSync,p:string,actor:string,op:string,a:Dat
   expected(a.expectedRevision,Number(row?.revision??0));
   let learning=row?.learning===1,style=row?.style??null,expires=row?.expires??null,
     dismissed=row?.dismissed??null,schedule=row?.schedule??null;
-  const erase=()=>db.prepare('DELETE FROM private_choices WHERE '+where).run(...key);
+  const erase=()=>{
+    db.prepare('DELETE FROM private_choices WHERE '+where).run(...key);
+    db.prepare('DELETE FROM private_evidence_reviews WHERE '+where).run(...key);
+  };
   db.prepare('DELETE FROM private_choices WHERE '+where+' AND (observed<=? OR observed>?)').run(...key,now-horizon,now);
+  db.prepare('DELETE FROM private_evidence_reviews WHERE '+where+' AND (observed<=? OR observed>?)').run(...key,now-horizon,now);
   if(op==='preference.configure'){
     if(a.learning!==undefined){
       if(typeof a.learning!=='boolean')fail(400,'Choose whether to learn.');

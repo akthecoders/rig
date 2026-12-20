@@ -32,7 +32,8 @@ export function teamFixture(config:Config){
     running.set(org,job);
   }
   function timed<T>(org:string,epoch:string,write:(state:State,now:number)=>T){
-    return investigator?store.mutateTimed!(org,epoch,write):store.mutate(org,epoch,state=>write(state,clock()));
+    if(store.mutateTimed&&(investigator||!config.clock))return store.mutateTimed(org,epoch,write);
+    return store.mutate(org,epoch,state=>write(state,clock()));
   }
   function lookup(key:string){
     const matches=actors.filter(a=>binding(a)===key&&a.active);
@@ -150,9 +151,9 @@ export function teamFixture(config:Config){
       // is resolved through status, never by issuing another send.
       config.beforeApply?.();
       const item=out.intent;
-      const applied=await store.mutate(org,epoch,state=>{
-        const current=validate(state);sweep(state,clock(),c);
-        if(!recheckDispatch(state,item,c,clock())||
+      const applied=await timed(org,epoch,(state,now)=>{
+        const current=validate(state,now);sweep(state,now,c);
+        if(!recheckDispatch(state,item,c,now)||
           !role(current,item.projectId,'dispatch')||digest(stamped(state,current))!==out.stamp)return false;
         // Only the synchronous, in-process fixture counter belongs here.
         // No await or external call between the last authorization check

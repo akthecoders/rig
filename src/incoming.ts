@@ -7,7 +7,110 @@ import {proposal} from './proposal.ts';
 import {sourceWorkspace} from './source-files.ts';
 import {snapshotEvidenceId} from './snapshot-evidence.ts';
 import {goals} from './goals/index.ts';
+import {proposeBrief} from './goals/brief.ts';
+import {Fault} from './registry.ts';
 import {enrolledEventOrigin,matchesEnrollment,validateInbound,type InboundAdmission} from './incident-feed.ts';
+
+const observedSources=`FROM provider_incident_observations o JOIN incoming_receipts r USING(project_id,event_key)
+  JOIN incoming_inputs i ON i.project_id=o.project_id AND i.file_id=o.file_id
+    AND i.work_item_id=r.work_item_id AND i.task_id=r.task_id
+  JOIN source_entries f ON f.project_id=o.project_id AND f.file_id=o.file_id
+  JOIN root_identity root ON root.project_id=f.project_id AND root.generation=f.generation
+  WHERE r.project_id=? AND r.work_item_id=? AND r.task_id=? AND f.principal_id=?`;
+
+export function providerUpdateAt(db:DatabaseSync,p:string,workItemId:string,taskId:string,principal:string){
+  const row=db.prepare('SELECT max(r.created) AS latest '+observedSources).get(p,workItemId,taskId,principal);
+  return typeof row?.latest==='number'?row.latest:undefined;
+}
+
+type Report={fileId:string;transition:string;reportedAt:string;receivedAt:number};
+
+function assessReports(reports:Report[]){
+  // The adapters normalize to UTC and remove trailing fractional zeros. Drop
+  // the final Z so an exact second sorts before its nanosecond fractions.
+  const time=(row:Report)=>row.reportedAt.slice(0,-1);
+  const newest=reports.reduce((a,b)=>time(b)>time(a)?b:a);
+  function at(when:string|undefined){
+    const types=new Map<string,Report>();
+    // Receipts arrive newest first. Keep the freshest file for each distinct
+    // transition even when multiple provider IDs report the same instant.
+    for(const row of reports)if(row.reportedAt===when&&!types.has(row.transition))types.set(row.transition,row);
+    return types;
+  }
+  const byType=at(newest.reportedAt);
+  const conflictingLatest=byType.size>1,lateArrival=time(reports[0])<time(newest);
+  const previous=reports.reduce<Report|undefined>((prior,row)=>{
+    if(time(row)>=time(newest)||prior&&time(prior)>=time(row))return prior;
+    return row;
+  },undefined);
+  const summary=conflictingLatest?'Provider reports disagree at '+newest.reportedAt+' ('+[...byType.keys()].join(', ')+').':
+    'The provider reported '+newest.transition+' at '+newest.reportedAt+'.';
+  const gaps=['Current service impact, cause and recovery still require telemetry.'];
+  if(lateArrival)gaps.push('The newest receipt describes an earlier event at '+reports[0].reportedAt+'.');
+  const handoff=conflictingLatest?'Compare the conflicting reports and confirm the incident state with fresh telemetry.':
+    newest.transition.endsWith('.resolved')?'Check current symptoms and recovery telemetry before closing the incident.':
+    newest.transition.endsWith('.acknowledged')?'Confirm who is investigating and record the next diagnostic check.':
+    'Review current symptoms, service impact and recent changes before assigning a cause.';
+  const earlier=at(previous?.reportedAt);
+  const priorSummary=!previous?'':earlier.size>1?' Earlier reports disagreed at '+previous.reportedAt+' ('+[...earlier.keys()].join(', ')+').':
+    ' An earlier report recorded '+previous.transition+' at '+previous.reportedAt+'.';
+  const evidence=[reports[0],...byType.values(),...earlier.values()];
+  return {version:1,summary:summary+priorSummary,
+    latestReportedAt:newest.reportedAt,lateArrival,conflictingLatest,gaps,handoff,
+    evidenceFileIds:[...new Set(evidence.map(row=>row.fileId))]};
+}
+
+export function providerHistory(db:DatabaseSync,p:string,ctx:Data){
+  // A task can retain at most 128 visible snapshots. Assess all retained
+  // reports so older receipts with newer provider times remain represented.
+  const reports=db.prepare(`SELECT o.file_id AS fileId,o.transition,o.reported_at AS reportedAt,r.created AS receivedAt
+    ${observedSources} AND r.session_id=? ORDER BY o.rowid DESC`).all(p,ctx.workItemId,ctx.taskId,ctx.principalId,ctx.sessionId) as Report[];
+  if(!reports.length)return;
+  return {total:reports.length,observations:reports.slice(0,12),assessment:assessReports(reports)};
+}
+
+function openIncoming(db:DatabaseSync,p:string,actor:string,e:Data,kind:string){
+  const {workItemId}=createWork(db,p,e.title,kind,e.reference);
+  const {taskId}=work(db,'task.create',p,{workItemId,expectedRevision:'1',target:'checkout',objective:e.title},actor,()=>undefined);
+  const {sessionId}=session(db,p,{workItemId,taskId},actor,true);
+  return {workItemId,taskId,sessionId};
+}
+
+function initialAnalysis(db:DatabaseSync,p:string,e:Data,kind:string,primary:string|undefined,records:Data[],ctx:Data,
+  enrollment?:InboundAdmission){
+  const {sessionId}=ctx;
+  // An enrolled event grants one bounded window on its own supplied inputs.
+  // An event type is descriptive, never an operation or permission.
+  const runtime=goals(db,p,ctx,()=>[]);
+  const ticket=primary?records.find(row=>row.kind===primary):undefined;
+  let proposalFromTicket:ReturnType<typeof proposeBrief>|undefined;
+  if(kind==='feature'&&ticket){
+    try{proposalFromTicket=proposeBrief(ticket)}
+    catch(error){
+      // A heading-only or redacted ticket can still be received and reviewed.
+      if(!(error instanceof Fault&&error.status===400))throw error;
+    }
+  }
+  const sourceIds=records.filter(row=>kind!=='feature'||row.kind!=='ticket').map(r=>r.fileId);
+  const checks=proposalFromTicket?.criteria??[{type:'research',query:e.title}];
+  const created=runtime.handle('goal.open',{outcome:e.title,expectedTaskRevision:ctx.taskRevision,
+    brief:proposalFromTicket?.brief,criteria:checks.map(check=>sourceIds.length?{...check,sourceIds}:check)});
+  // A ticket alone proposes checks. Without companion evidence, leave the
+  // choice of additional snapshots and the first read window to the engineer.
+  if(sourceIds.length){
+    const preview=runtime.handle('goal.preview',{goalId:created.goalId,expectedRevision:created.revision});
+    enrollment?.check();
+    if(preview.previewId)runtime.handle('goal.start',{goalId:created.goalId,expectedRevision:preview.revision,previewId:preview.previewId});
+  }
+  if(ticket){
+    const investigationId=randomUUID(),fileIds=records.map(row=>row.fileId);
+    const sources=records.map(row=>ctx.resolveSource(snapshotEvidenceId(row,sessionId)));
+    const card={schemaVersion:1,cardId:investigationId,purpose:kind,sources,
+      ...proposal(kind,{title:e.title,reference:e.reference,objective:e.title},records),
+      reviewed:records.map(({fileId,revision,baseDigest,draftRevision})=>({fileId,revision,baseDigest,draftRevision}))};
+    recordIncomingAnalysis(db,ctx,{ticketFileId:ticket.fileId,fileIds,investigationId,card});
+  }
+}
 
 // Called under the same transaction that rechecks the original project grant.
 // No server-provided command, path, query, URL or model selection is executed.
@@ -19,16 +122,32 @@ export function deliver(db:DatabaseSync,p:string,actor:string,event:Data,origin:
     enrollment.check();
   }else if(enrollment)fail(403,'The event subscription is unavailable.');
   const e=generic?envelope.data:envelope;
-  const key=digest(generic?['cloudevents.v1',origin,envelope.source,envelope.id]:[origin,envelope.id]),hash=digest(envelope);
+  // Provenance travels alongside a validated native projection inside the feed,
+  // never in caller-controlled CloudEvent data. Bind across reviewed event
+  // types only within the same device, project generation and loopback bridge.
+  const provider=enrollment?.provider;
+  let caseKey:string|undefined, key:string;
+  if(provider){
+    const identity=db.prepare(`SELECT s.profile_id,s.device_id,s.generation AS profile_generation,r.generation AS checkout_generation
+      FROM store_identity s JOIN root_identity r ON r.project_id=? WHERE s.principal_id=?`).get(p,actor);
+    if(!identity||enrollment?.purpose!=='incident')fail(403,'Provider incident scope is unavailable.');
+    const namespace=digest(['provider-incident-scope.v1',p,actor,identity,provider.bridge,provider.format,envelope.source]);
+    caseKey=digest(['provider-occurrence.v1',namespace,provider.occurrence]);
+    key=digest(['provider-event.v1',namespace,envelope.id]);
+  }else{
+    key=digest(generic?['cloudevents.v1',origin,envelope.source,envelope.id]:[origin,envelope.id]);
+  }
+  const hash=provider?digest([caseKey,provider.reportedAt,envelope]):digest(envelope);
   const saved=db.prepare('SELECT body_hash FROM incoming_receipts WHERE project_id=? AND event_key=?').get(p,key);
   if(saved){if(saved.body_hash!==hash)stale();return false}
   const kind=generic?enrollment?.purpose==='incident'||enrollment?.purpose==='feature'?enrollment.purpose:'local':
     e.type==='incident.triggered'?'incident':'feature';
   const primary=kind==='incident'?'pager':kind==='feature'?'ticket':undefined;
   if(primary&&!e.inputs.some((input:Data)=>input.kind===primary))fail(400,'The event is missing its enrolled primary input.');
-  const {workItemId}=createWork(db,p,e.title,kind,e.reference);
-  const {taskId}=work(db,'task.create',p,{workItemId,expectedRevision:'1',target:'checkout',objective:e.title},actor,()=>undefined);
-  const {sessionId}=session(db,p,{workItemId,taskId},actor,true);
+  const existing=caseKey?db.prepare(`SELECT r.work_item_id AS workItemId,r.task_id AS taskId,r.session_id AS sessionId
+    FROM provider_incident_observations o JOIN incoming_receipts r USING(project_id,event_key)
+    WHERE o.project_id=? AND o.case_key=? LIMIT 1`).get(p,caseKey):undefined;
+  const {workItemId,taskId,sessionId}=existing??openIncoming(db,p,actor,e,kind);
   const ctx=context({workItemId,taskId,sessionId}),files=sourceWorkspace(db,p,{...ctx,inbound:true});
   const records:Data[]=e.inputs.map((input:Data,i:number)=>{
     const name='Inbox/'+key.slice(0,20)+'/'+String(i+1)+'-'+input.kind+'.txt';
@@ -36,27 +155,17 @@ export function deliver(db:DatabaseSync,p:string,actor:string,event:Data,origin:
     db.prepare('INSERT INTO incoming_inputs VALUES(?,?,?,?)').run(p,row.fileId,workItemId,taskId);
     return row;
   });
-  // An enrolled event grants one bounded window on its own supplied inputs.
-  // An event type is descriptive, never an operation or permission.
-  const runtime=goals(db,p,ctx,()=>[]);
-  const created=runtime.handle('goal.open',{outcome:e.title,expectedTaskRevision:ctx.taskRevision,
-    criteria:[{type:'research',query:e.title,sourceIds:records.map(r=>r.fileId)}]});
-  const preview=runtime.handle('goal.preview',{goalId:created.goalId,expectedRevision:created.revision});
-  enrollment?.check();
-  if(preview.previewId)runtime.handle('goal.start',{goalId:created.goalId,expectedRevision:preview.revision,previewId:preview.previewId});
-  const ticket=primary?records.find(row=>row.kind===primary):undefined;
-  if(ticket){
-    const investigationId=randomUUID(),fileIds=records.map(row=>row.fileId);
-    const sources=records.map(row=>ctx.resolveSource(snapshotEvidenceId(row,sessionId)));
-    const card={schemaVersion:1,cardId:investigationId,purpose:kind,sources,
-      ...proposal(kind,{title:e.title,reference:e.reference,objective:e.title},records),
-      reviewed:records.map(({fileId,revision,baseDigest,draftRevision})=>({fileId,revision,baseDigest,draftRevision}))};
-    recordIncomingAnalysis(db,ctx,{ticketFileId:ticket.fileId,fileIds,investigationId,card});
-  }
+  if(!existing)initialAnalysis(db,p,e,kind,primary,records,ctx,enrollment);
   enrollment?.check();
   const now=Date.now();
   db.prepare('INSERT INTO incoming_receipts VALUES(?,?,?,?,?,?,?)').run(p,key,hash,workItemId,taskId,sessionId,now);
+  if(provider&&caseKey){
+    db.prepare('INSERT INTO provider_incident_observations(project_id,event_key,case_key,file_id,transition,reported_at) VALUES(?,?,?,?,?,?)')
+      .run(p,key,caseKey,records[0].fileId,envelope.type,provider.reportedAt);
+  }
+  enrollment?.charge?.();
+  const eventKind=existing?'incident.observed':kind==='local'?'goal.received':kind==='incident'?'incident.diagnosed':'task.received';
   db.prepare('INSERT INTO device_events(project_id,kind,subject,revision,created) VALUES(?,?,?,?,?)')
-    .run(p,kind==='local'?'goal.received':kind==='incident'?'incident.diagnosed':'task.received',taskId,'1',now);
+    .run(p,eventKind,taskId,ctx.taskRevision,now);
   return true;
 }

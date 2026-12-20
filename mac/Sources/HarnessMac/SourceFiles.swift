@@ -32,6 +32,57 @@ struct SourceFileSnapshot {
     }
 }
 
+struct SourceFileComparison {
+    struct Checks {
+        enum Status: String { case issues, clear, unavailable }
+
+        let summary: String
+        let issues: [String]
+        let status: Status
+
+        init?(_ row: Record) {
+            let summary = row.str("summary")
+            guard row.int("version") == 1, row["executed"] as? Bool == false, !summary.isEmpty,
+                  let status = Status(rawValue: row.str("status")), let issues = row["issues"] as? [String] else { return nil }
+            self.summary = summary
+            self.issues = issues
+            self.status = status
+        }
+    }
+
+    let patch: String
+    let checks: Checks?
+
+    init?(_ row: Record) {
+        guard let patch = row["diff"] as? String else { return nil }
+        self.patch = patch
+        checks = Checks(row.obj("checks"))
+    }
+}
+
+struct SourceStaticChecksView: View {
+    let checks: SourceFileComparison.Checks
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Local static checks · Advisory").font(.caption.bold())
+            Text(verbatim: checks.summary)
+                .font(.callout).foregroundStyle(checks.status == .issues ? Color.orange : Color.secondary)
+            if !checks.issues.isEmpty {
+                DisclosureGroup("Check details") {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(checks.issues.enumerated()), id: \.offset) { _, issue in
+                                Text(verbatim: issue).textSelection(.enabled)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: 100)
+                }.font(.callout)
+            }
+        }
+    }
+}
+
 @MainActor @Observable
 final class SourceFileState {
     private struct Cursor {
@@ -51,8 +102,18 @@ final class SourceFileState {
     private var location = Location()
     private(set) var entries: [SourceFileEntry] = []
     private(set) var file: SourceFileSnapshot?
-    private(set) var newer: SourceFileSnapshot?
-    private(set) var diff: String?
+    private(set) var newer: SourceFileSnapshot? {
+        didSet { mergeReview = nil }
+    }
+    struct MergeReview {
+        let text, patch: String?
+        let reason: String
+    }
+    private(set) var mergeReview: MergeReview?
+    private var comparisonTask = ""
+    private var comparisonScope: [String] = []
+    private(set) var comparison: SourceFileComparison?
+    var diff: String? { comparison?.patch }
     private(set) var checking = false
     private(set) var needsRecheck = false
     let proposal = EngineeringProposalState()
@@ -87,7 +148,7 @@ final class SourceFileState {
         proposal.reset()
         scope = []
         location = Location()
-        entries = []; file = nil; newer = nil; diff = nil; text = ""
+        entries = []; file = nil; newer = nil; comparison = nil; text = ""
         needsRecheck = false; checking = false
     }
     func clear() {
@@ -121,7 +182,7 @@ final class SourceFileState {
         location.tabs = location.tabs.filter { ids.contains($0) }
         if !ids.contains(selected) {
             location.selected = ""
-            file = nil; text = ""; newer = nil; diff = nil
+            file = nil; text = ""; newer = nil; comparison = nil
         }
         if !selected.isEmpty && !hasPendingChanges {
             let current = try await read(model,id:selected)
@@ -141,7 +202,7 @@ final class SourceFileState {
         if !tabs.contains(selected) { location.tabs.append(selected) }
         if let index = entries.firstIndex(where:{ $0.id == selected }) { entries[index] = snapshot.entry }
         file = snapshot; text = snapshot.text; newer = nil; needsRecheck = false
-        if resetDiff || !sameVersion { diff = nil }
+        if resetDiff || !sameVersion { comparison = nil }
     }
     func open(_ model:RigState,id:String) async throws {
         if id == selected && file != nil { return }
@@ -152,7 +213,7 @@ final class SourceFileState {
         if id == selected {
             try await flush(model)
             if let next = tabs.first(where:{ $0 != id }) { try await open(model,id:next) }
-            else { location.selected = ""; file = nil; diff = nil; text = "" }
+            else { location.selected = ""; file = nil; comparison = nil; text = "" }
         }
         location.tabs.removeAll { $0 == id }
         location.ranges.removeValue(forKey:id)
@@ -218,15 +279,60 @@ final class SourceFileState {
     }
     func review(_ model:RigState) async throws {
         guard let file else { return }
+        let at = scope, taskRevision = model.taskRevision
         let current = try await read(model,id:file.entry.id)
-        diff = nil
+        guard scope == at, selected == file.entry.id, model.taskRevision == taskRevision else { throw unresolved }
+        comparison = nil
+        comparisonTask = taskRevision
+        comparisonScope = at
         newer = current
+    }
+    var canPreviewMerge: Bool {
+        guard let current = newer, current.entry.conflict else { return false }
+        return !dirty && sameBytes(text, current.text)
+    }
+    private func stillComparing(_ current:SourceFileSnapshot, _ model:RigState) -> Bool {
+        let active = [model.context,model.source,model.work.str("workItemId"),model.work.str("taskId"),model.session]
+        guard let latest = newer else { return false }
+        return comparisonScope == scope && scope == active && model.taskRevision == comparisonTask &&
+            selected == current.entry.id && latest.entry.voiceBasis == current.entry.voiceBasis &&
+            latest.entry.baseDigest == current.entry.baseDigest
+    }
+    func previewMerge(_ model:RigState) async throws {
+        guard let current = newer, stillComparing(current,model), canPreviewMerge else { throw unresolved }
+        let entry = current.entry
+        let result = try await model.rpc("file.diff",["fileId":entry.id],scoped:true)
+        let preview = result.obj("rebasePreview")
+        guard stillComparing(current,model), canPreviewMerge, result["conflict"] as? Bool == true,
+              preview.int("version") == 1, preview.str("fileId") == entry.id,
+              preview.str("baseDigest") == entry.baseDigest, preview.str("revision") == entry.revision,
+              preview.str("draftRevision") == entry.draftRevision else { throw unresolved }
+        let reason = preview.str("reason")
+        switch preview.str("status") {
+        case "conflict", "unavailable":
+            mergeReview = MergeReview(text:nil,patch:nil,reason:reason)
+        case "ready":
+            guard let candidate = preview["text"] as? String, let patch = preview["diff"] as? String else { throw unresolved }
+            mergeReview = MergeReview(text:candidate,patch:patch,reason:reason)
+        default: throw unresolved
+        }
+    }
+    func stageMerge(_ model:RigState) async throws {
+        guard let current = newer, let candidate = mergeReview?.text,
+              stillComparing(current,model), canPreviewMerge else { throw unresolved }
+        let latest = try await read(model,id:current.entry.id)
+        guard stillComparing(current,model), canPreviewMerge, latest.entry.conflict,
+              latest.entry.voiceBasis == current.entry.voiceBasis, latest.entry.baseDigest == current.entry.baseDigest,
+              sameBytes(latest.text,current.text) else { throw unresolved }
+        text = candidate
+        selection = NSRange(location:0,length:0)
+        mergeReview = nil
     }
     func keepSaved() {
         if let latest = newer { admit(latest) }
     }
     func saveReviewed(_ model:RigState) async throws {
-        guard let baseline = newer else { return }
+        guard let baseline = newer, stillComparing(baseline,model) else { throw unresolved }
         try await save(model,against:baseline,reviewed:true)
     }
     private var unresolved: RequestError {
@@ -237,7 +343,7 @@ final class SourceFileState {
     }
     private func save(_ model:RigState,against baseline:SourceFileSnapshot,reviewed:Bool) async throws {
         let entry = baseline.entry
-        let submitted = text
+        let submitted = text, savedScope = scope
         var request = mutationFields(entry).plus(["expectedTaskRevision":model.taskRevision,"text":submitted])
         if reviewed && entry.conflict { request["rebase"] = true }
         do {
@@ -247,10 +353,13 @@ final class SourceFileState {
                   current.entry.baseDigest == entry.baseDigest, sameBytes(current.text,submitted) else {
                 throw unresolved
             }
-            let cursor = selection
+            guard scope == savedScope, selected == entry.id else { return }
+            let pending = text, cursor = selection
             admit(current)
+            if !sameBytes(pending,submitted) { text = pending }
             selection = cursor
         } catch {
+            guard scope == savedScope, selected == entry.id else { throw error }
             let code = (error as? RequestError)?.code
             if !(error is CancellationError) && code != "INVALID_REQUEST" && code != "LIMIT_EXCEEDED" {
                 needsRecheck = true
@@ -282,11 +391,11 @@ final class SourceFileState {
         let snapshot = try await read(model,id:id)
         guard !snapshot.entry.conflict, snapshot.entry.revision == item.revision, snapshot.entry.draftRevision == item.draftRevision,
               revision == item.revision, draftRevision == item.draftRevision else { throw unresolved }
-        var patch:String?
+        var inspected: SourceFileComparison?
         if comparison {
             let response = try await model.rpc("file.diff",["fileId":id],scoped:true)
-            guard response.str("manifestDigest") == manifest, let result = response["diff"] as? String else { throw unresolved }
-            patch = result
+            guard response.str("manifestDigest") == manifest, let result = SourceFileComparison(response) else { throw unresolved }
+            inspected = result
         }
         try check()
         guard !checking, !hasPendingChanges else { throw unresolved }
@@ -300,7 +409,7 @@ final class SourceFileState {
         entries = listed
         location.tabs = location.tabs.filter { tab in listed.contains { $0.id == tab } }
         admit(snapshot)
-        diff = patch
+        self.comparison = inspected
     }
 
     func showDiff(_ model:RigState) async throws {
@@ -315,10 +424,10 @@ final class SourceFileState {
         guard let live = file?.entry, selected == item.id, live.revision == item.revision,
               live.draftRevision == item.draftRevision, !hasPendingChanges, newer == nil,
               response.str("manifestDigest") == listing.str("manifestDigest"),
-              let patch = response["diff"] as? String else { throw unresolved }
-        diff = patch
+              let result = SourceFileComparison(response) else { throw unresolved }
+        comparison = result
     }
-    func edit() { diff = nil }
+    func edit() { comparison = nil }
 
     func matchesCodeBasis(_ baseline: SourceFileSnapshot) -> Bool {
         guard let file, selected == baseline.entry.id, !hasPendingChanges, !checking, newer == nil, diff == nil else { return false }
@@ -523,9 +632,10 @@ struct SourceFilesView: View {
                 }
                 if let latest = state.newer {
                     comparison(file,latest)
-                } else if let patch = state.diff {
+                } else if let compared = state.comparison {
+                    if let checks = compared.checks { SourceStaticChecksView(checks: checks) }
                     ScrollView([.horizontal,.vertical]) {
-                        Text(verbatim:patch.isEmpty ? "No saved changes." : patch)
+                        Text(verbatim:compared.patch.isEmpty ? "No saved changes." : compared.patch)
                             .font(.system(.body,design:.monospaced)).textSelection(.enabled)
                             .frame(maxWidth:.infinity,alignment:.leading).padding(10)
                     }.voiceControl(.sourceDiff,basis:file.entry.voiceBasis)
@@ -558,6 +668,17 @@ struct SourceFilesView: View {
                 DisclosureGroup("Current base · revision \(latest.entry.revision)") { comparedText(latest.base) }
                 if latest.entry.hasDraft {
                     DisclosureGroup("Current saved draft · revision \(latest.entry.draftRevision)") { comparedText(latest.text) }
+                }
+                if state.canPreviewMerge {
+                    if let review = state.mergeReview {
+                        Text(verbatim:review.reason).font(.callout)
+                        if let patch = review.patch {
+                            DisclosureGroup("Changes against current base") { comparedText(patch) }
+                            Button("Use combined draft") { model.run { try await state.stageMerge(model) } }
+                        }
+                    } else {
+                        Button("Preview combined changes") { model.run { try await state.previewMerge(model) } }
+                    }
                 }
                 Text("Your wording").font(.caption.bold())
                 PlainSourceEditor(text:$state.text,selection:$state.selection,label:"Your wording").frame(height:125)

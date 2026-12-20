@@ -68,8 +68,12 @@ if(exclusive()){
 await inspectStore(join(stateDir,'registry.sqlite'),{binding:config?.binding,team:!!team});
 const voice=voiceService(localAI,audioOnly);
 const db=newRegistry(join(stateDir,'registry.sqlite'),config?.binding);
-const dispatch=newWorkspace(db,stateDir,team,()=>history.advance(),voice.workModels);
+// Startup recovery can revoke expired grants before the first RPC. The
+// initial continuity check seals these receipts before accepting any client.
+let sealIncoming:(()=>void)|undefined;
+const dispatch=newWorkspace(db,stateDir,team,()=>sealIncoming?.(),voice.workModels);
 const history=continuity(db.db,stateDir);
+sealIncoming=()=>history.advance();
 process.off('uncaughtExceptionMonitor',reportStartup);
 const sync=config?syncWorker(config,db):null;
 const server=createServer(async(req,res)=>{
@@ -143,11 +147,11 @@ const server=createServer(async(req,res)=>{
 });
 server.requestTimeout=5000;
 server.headersTimeout=5000;
-server.on('error',e=>{console.error(e.message);history.close();dispatch.close();db.close();process.exitCode=1;});
+server.on('error',e=>{console.error(e.message);dispatch.close();history.close();db.close();process.exitCode=1;});
 server.listen(socketPath,()=>{chmodSync(socketPath,0o600);console.log('Harness registry ready.');});
 let stopped=false;
 function stop(){if(stopped||!server.listening)return;stopped=true;
   void voice.close();
-  server.close(()=>{history.close();dispatch.close();db.close();try{if(lstatSync(socketPath).isSocket())unlinkSync(socketPath);}catch{}});
+  server.close(()=>{dispatch.close();history.close();db.close();try{if(lstatSync(socketPath).isSocket())unlinkSync(socketPath);}catch{}});
 }
 process.on('SIGTERM',stop);process.on('SIGINT',stop);

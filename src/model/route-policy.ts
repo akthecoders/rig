@@ -1,5 +1,6 @@
 import {fail,only,textField,type Data} from '../contracts.ts';
 import type {Assignment,Provider} from './routes.ts';
+import type {Observation} from './route-history.ts';
 
 export const roleNames=['chat','code','control','transcribe','speak','image','video'] as const;
 export type Role=typeof roleNames[number];
@@ -63,6 +64,33 @@ export function summarizeRoutes(config:PolicyConfig,active:ReadonlySet<string>,b
     providers:config.providers.map(item=>({id:item.id,label:item.label,kind:item.kind,transport:transport(item),active:active.has(item.id)})),
     roles
   };
+}
+
+export function alternateRoutes(config:PolicyConfig,active:ReadonlySet<string>,builtin:boolean,natural:boolean,
+  audioOnly:boolean,observations:Observation[]){
+  const same=(left:Assignment,right:Assignment)=>left.provider===right.provider&&left.model===right.model&&left.voice===right.voice;
+  return roleNames.flatMap(role=>{
+    const current=routeSummary(config,role,active,builtin,natural,audioOnly);
+    const assignment=config.routes[current.via];
+    if(!assignment)return [];
+    const last=observations.find(o=>o.role===role&&o.via===current.via&&same(o.assignment,assignment));
+    if(current.state==='ready'&&(!last||last.lastOutcome==='succeeded'))return [];
+    const choices=observations.filter(o=>{
+      // A control request passed to chat can use a different adapter payload.
+      // Require an actual successful call through the candidate's direct role.
+      if(o.role!==role||o.via!==role||o.lastOutcome!=='succeeded'||same(o.assignment,assignment))return false;
+      const candidate=routeSummary({...config,routes:{...config.routes,[role]:o.assignment}},role,active,builtin,natural,audioOnly);
+      if(candidate.state!=='ready')return false;
+      return candidate.transport==='on-device'||candidate.transport==='loopback'&&current.transport!=='on-device'||
+        candidate.provider===current.provider&&candidate.destination!==null&&candidate.destination===current.destination;
+    });
+    choices.sort((a,b)=>(b.succeeded*a.count-a.succeeded*b.count)||b.succeeded-a.succeeded||
+      b.lastAt-a.lastAt||a.assignment.provider.localeCompare(b.assignment.provider));
+    const choice=choices[0];
+    if(!choice)return [];
+    const reason=current.state!=='ready'?'unavailable':last?.lastOutcome==='timed_out'?'timed_out':'failed';
+    return [{role,reason,assignment:{...choice.assignment},lastAt:choice.lastAt,succeeded:choice.succeeded,count:choice.count}];
+  });
 }
 
 export function readRouteChange(input:Data){

@@ -129,7 +129,7 @@ struct AdaptiveDeliveryView: View {
                 }
             }
             if !["stale","unavailable"].contains(draft.str("status")) {
-                AdaptiveVerificationView(c:c,draft:draft).id(draft.str("deliveryId")+"/"+draft.str("revision"))
+                AdaptiveVerificationView(c:c,draft:draft,files:files,deliveries:list).id(draft.str("deliveryId")+"/"+draft.str("revision"))
                 Panel {
                     Text("Supplied CI and release evidence").font(.headline)
                     ForEach(["ci","release"],id:\.self) { key in
@@ -159,6 +159,7 @@ struct AdaptiveDeliveryView: View {
 private struct AdaptiveVerificationView: View {
     let c:AdaptiveClient
     let draft:Record
+    let files, deliveries:[Record]
     @State private var toolchain = "node"
     @State private var normal = "unit"
     @State private var withheld = "negative-case"
@@ -168,6 +169,9 @@ private struct AdaptiveVerificationView: View {
     @State private var results = [String:String]()
     @State private var attempts = 0
     @State private var simulation:Record = [:]
+    @State private var evidence = Set<String>()
+    @State private var previousDelivery = ""
+    @State private var assessment:Record = [:]
     private var target:Record { ["expectedTaskRevision":c.revision,"deliveryId":draft.str("deliveryId"),"expectedRevision":draft.str("revision")] }
     var body:some View {
         DisclosureGroup("Verification rehearsal") {
@@ -212,12 +216,71 @@ private struct AdaptiveVerificationView: View {
                             let fields:Record = ["policy":manifest.obj("policy"),"manifestDigest":manifest.str("manifestDigest"),"receipts":receipts,"repairAttempts":attempts]
                             simulation = try await c.call("delivery.simulate",target.plus(fields),task:true)
                         } }
-                        Button("Change manifest") { manifest = [:]; simulation = [:]; results = [:]; attempts = 0 }
+                        Button("Change manifest") {
+                            manifest = [:]; simulation = [:]; results = [:]; attempts = 0
+                            assessment = [:]; evidence = []; previousDelivery = ""
+                        }
                     }
                     if !simulation.isEmpty {
                         Text(verbatim:simulation.str("status")).bold()
                         ForEach(simulation["gaps"] as? [String] ?? [],id:\.self) { Text(verbatim:$0) }
                         Text(verbatim:simulation.obj("repair").str("recommendation"))
+                    }
+                    checkEvidence
+                }
+            }
+        }
+    }
+
+    private var checkEvidence: some View {
+        DisclosureGroup("Assess saved check evidence") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Compare supplied CI reports with the exact delivery and manifest. Results are for review.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Picker("Earlier delivery for repair comparison", selection: $previousDelivery) {
+                    Text("Assess this candidate").tag("")
+                    AdaptiveRows(rows: deliveries.filter { $0.str("deliveryId") != draft.str("deliveryId") }) { item in
+                        Text(verbatim: item.obj("pr").str("title", item.str("deliveryId"))).tag(item.str("deliveryId"))
+                    }
+                }.onChange(of: previousDelivery) { assessment = [:] }
+                AdaptiveRows(rows: files.filter { $0.str("kind") == "ci" && $0["hasDraft"] as? Bool == false && $0["conflict"] as? Bool == false }) { file in
+                    let id = file.str("fileId")
+                    Toggle(file.str("name"), isOn: Binding(get: { evidence.contains(id) }, set: { chosen in
+                        if chosen { evidence.insert(id) } else { evidence.remove(id) }
+                        assessment = [:]
+                    })).disabled(evidence.count >= 12 && !evidence.contains(id))
+                }
+                Button("Assess selected reports") { c.perform {
+                    assessment = [:]
+                    var fields:Record = ["policy": manifest.obj("policy"), "evidenceFileIds": evidence.sorted()]
+                    if !previousDelivery.isEmpty { fields["previousDeliveryId"] = previousDelivery }
+                    let result = try await c.call("delivery.assessChecks", target.plus(fields), task:true)
+                    guard result.int("version") == 1, result.str("mode") == "supplied_check_evidence",
+                          result["executionAllowed"] as? Bool == false, result["applicationAllowed"] as? Bool == false else {
+                        throw BridgeError.failed
+                    }
+                    assessment = result
+                } }
+                if !assessment.isEmpty {
+                    Text(verbatim: assessment.str("status").replacingOccurrences(of: "_", with: " ").capitalized).font(.headline)
+                    AdaptiveRows(rows: assessment.rows("observations")) { row in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: [row.str("trial"), row.str("stage"), row.str("checkId"), row.str("outcome")].joined(separator: " · "))
+                            let diagnostic = row.obj("diagnostic")
+                            if !diagnostic.isEmpty {
+                                Text(verbatim: "\(diagnostic.str("name")) line \(diagnostic.int("line")) · \(diagnostic.str("message"))")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    let gaps = assessment["gaps"] as? [String] ?? []
+                    ForEach(gaps.indices, id: \.self) { index in Text(verbatim: gaps[index]).foregroundStyle(.secondary) }
+                    DisclosureGroup("Report targets") {
+                        AdaptiveRows(rows: assessment.rows("reportTargets")) { target in
+                            if let data = try? JSONSerialization.data(withJSONObject: target, options: [.prettyPrinted, .sortedKeys]) {
+                                Text(verbatim: String(decoding: data, as: UTF8.self)).font(.caption.monospaced()).textSelection(.enabled)
+                            }
+                        }
                     }
                 }
             }

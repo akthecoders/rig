@@ -22,7 +22,7 @@ const help=[
   'Journey      /journey   /journey start FILE_ID   /journey submit STAGE JSON   /mcp configured',
   'Private      /do REQUEST   /do help   /capabilities [GROUP]   /clear to end',
   'Assistant    /voice for browser setup   /ask TEXT   /clear to cancel',
-  'Local MCP    /mcp discover /absolute/sources.json   /mcp refresh   /mcp rank TEXT   /mcp rate N yes|no   /mcp clear',
+  'Local MCP    /mcp discover /absolute/sources.json   /mcp refresh   /mcp watch   /mcp unwatch   /mcp rank TEXT   /mcp rate N yes|no   /mcp clear',
   'Navigation   /home   /project N   /brief   /review   /attention   /unseen   /focus [on|off]   /task   /quit',
   'Switch       /work   /work N to resume   /open N for a new session   /build (features)   /page (incidents)   /doc (designs)',
   'Recovery     /pending   /fence REQUEST_ID    (cancel a local edit with unknown outcome)',
@@ -72,7 +72,9 @@ export async function studio(){
   let files:ReturnType<typeof studioFiles>|undefined,journey:ReturnType<typeof studioJourney>|undefined;
   let panel:Awaited<ReturnType<typeof import('../scripts/web.ts').startWeb>>|undefined,panelTimer:ReturnType<typeof setTimeout>|undefined;
   const closePanel=async()=>{clearTimeout(panelTimer);const old=panel;panel=undefined;await old?.close()};
-  const modelCall=async(action:string,body:Data={},revision?:string)=>JSON.parse((await localVoice(action,Buffer.from(JSON.stringify(body)),revision)).toString());
+  const modelSession=new AbortController();
+  modelSession.signal.addEventListener('abort',()=>discovery?.clear(),{once:true});
+  const modelCall=async(action:string,body:Data={},revision?:string)=>JSON.parse((await localVoice(action,Buffer.from(JSON.stringify(body)),revision,modelSession.signal)).toString());
   const shownReminders=new Map<string,string>();
   const shownSuggestions=new Map<string,string>();
   const fileCapability=()=>profile.capabilities?.includes('fileDraft.v1')===true;
@@ -314,9 +316,23 @@ export async function studio(){
     }
     if(available.length&&!draft)showDraftList('checkpoint',scope,checkpoint.checkpointRevision,available);
     else if(available.length>1)say('Use /checkpoint-drafts to choose among drafts in this session.');
+    if(checkpoint.evidenceSuggestion){
+      const hint=checkpoint.evidenceSuggestion;
+      if(hint.expiresAt>Date.now()&&hint.taskRevision===checkpoint.taskRevision)say('Private suggestion',hint.suggestion,hint.reason);
+    }
     if(checkpoint.incoming){
       const match=checkpoint.incoming.sessionId===sessionId;
       say('Prepared for review ·',checkpoint.incoming.summary);
+      const history=checkpoint.incoming.providerHistory;
+      if(match&&history?.assessment){
+        say('Latest provider assessment',history.assessment.summary);
+        say('Handoff',history.assessment.handoff);
+        for(const gap of history.assessment.gaps)say('Still unknown',gap);
+      }
+      if(history?.observations?.length){
+        say('Provider reports ·',history.total,'total · latest receipts first · provider time may be out of order');
+        for(const row of history.observations)say(row.transition,'·',row.reportedAt);
+      }
       say(match?'/journey to review evidence':'Resume the original intake session with /resume '+(checkpoint.sessions.findIndex((s:Data)=>s.sessionId===checkpoint.incoming.sessionId)+1));
     }
     if(policy)say(policy.kind==='incident'?'Unsent update':'Retry policy',policy.payload.text??
@@ -519,7 +535,8 @@ export async function studio(){
       return;
     }
     if(target?.fileId){
-      files??=studioFiles(scoped,async()=>String((await scoped('work.get')).taskRevision),say);
+      files??=studioFiles(scoped,async()=>String((await scoped('work.get')).taskRevision),say,modelCall,
+        ()=>task&&sessionId&&privateProjectFor(task.projectId)?draftScope():undefined);
       doc=edit=thread=inspection=aiDraft=undefined;threads=[];
       positions.delete(sessionId!);
       await files.open(target.fileId,target);
@@ -754,14 +771,15 @@ export async function studio(){
       say('Choose a task, then /mcp discover /absolute/sources.json');
       say('{"version":1,"sources":[{"id":"relay","protocol":"current","fixture":"relay"}]}');
       say('An authorized local source may use "url":"http://127.0.0.1:8123/mcp" instead of fixture.');
-      say('Use /mcp refresh, /mcp rank QUERY, /mcp rate N yes|no, /mcp clear. No tools are called.');
+      say('Use /mcp refresh, /mcp watch, /mcp unwatch, /mcp rank QUERY, /mcp rate N yes|no, /mcp clear.');
       return;
     }
     if(!task)throw Error('Select work first. Use /help to see all commands.');
     if(isFileCommand(cmd)){
       if(task&&sessionId){commandPanel='files';doc=edit=thread=inspection=aiDraft=undefined;threads=[];positions.delete(sessionId)}
       if(!fileCapability())throw Error('This Rig profile does not provide source snapshots.');
-      files??=studioFiles(scoped,async()=>String((await scoped('work.get')).taskRevision),say);
+      files??=studioFiles(scoped,async()=>String((await scoped('work.get')).taskRevision),say,modelCall,
+        ()=>task&&sessionId&&privateProjectFor(task.projectId)?draftScope():undefined);
       return files.command(cmd,arg);
     }
     if(cmd==='/journey'){
@@ -856,6 +874,18 @@ export async function studio(){
           }:undefined);
       }
       if(!discovery)throw Error('Select an authorized manifest with /mcp discover first.');
+      if(arg==='unwatch'){discovery.unwatch();say('Automatic discovery refresh stopped.');return}
+      if(arg==='watch'){
+        discovery.watch(result=>{
+          if(!result){discoveryVersion='';say('Discovery stopped. Reopen the catalog to check current access.');return}
+          const delta=result.drift;
+          if(delta&&(delta.added||delta.changed||delta.removed)){
+            discoveryVersion='';
+            say('Catalog changed ·',delta.added,'added ·',delta.changed,'changed ·',delta.removed,'removed. Use /mcp refresh to review.');
+          }
+        });
+        say('Checking approved source metadata every 30 seconds for this task. Use /mcp unwatch to stop.');return;
+      }
       const result=prefs?await discovery.configured(prefs.config.connectors):words[0]==='discover'&&input?await discovery.discover(input):
         arg==='refresh'?await discovery.refresh():
         words[0]==='rank'?await discovery.rank(input):
@@ -863,10 +893,15 @@ export async function studio(){
       if(!result)throw Error('Use /mcp help for local discovery commands.');
       discoveryVersion=result.version;
       heading('Local MCP  ·  '+result.sources+' source(s)  ·  '+result.entries.length+' capabilities');
+      if(result.drift&&(result.drift.added||result.drift.changed||result.drift.removed)){
+        say(result.drift.added,'added ·',result.drift.changed,'changed ·',result.drift.removed,'removed');
+      }
       print('Metadata only. No tool or skill execution. Votes last for this task session.','muted');
       for(const item of result.entries)say(String(item.index).padStart(2),item.source,item.protocol,'/',item.kind,item.name,
-        '·',item.match,item.helpful===null?'':item.helpful?'· helpful':'· unhelpful');
-      print('/mcp rank QUERY   /mcp rate N yes|no   /mcp refresh   /mcp clear','accent');
+        '·',item.match,item.helpful===null?'':item.helpful?'· helpful':'· unhelpful',
+        item.reasons.length?'· '+item.reasons.join(' · '):'',item.usefulness.useful+item.usefulness.lessUseful?
+          '· topic ratings '+item.usefulness.useful+' useful, '+item.usefulness.lessUseful+' less useful':'');
+      print('/mcp rank QUERY   /mcp rate N yes|no   /mcp refresh   /mcp watch   /mcp unwatch   /mcp clear','accent');
       return;
     }
     const retry=['/try','/design','/check','/delay','/strategy'].includes(cmd);
@@ -1225,7 +1260,8 @@ export async function studio(){
       add('/mcp discover','Absolute path to authorized MCP manifest','');
       if(discoveryVersion){
         add('/mcp rank','Rank local capabilities','');
-        all([['/mcp refresh','Refresh metadata'],['/mcp rate','Number and yes or no'],['/mcp clear','Clear local catalog']]);
+        all([['/mcp refresh','Refresh metadata'],['/mcp watch','Watch for metadata changes'],['/mcp unwatch','Stop automatic updates'],
+          ['/mcp rate','Number and yes or no'],['/mcp clear','Clear local catalog']]);
       }
       add('/blank','New document title','');
       docs.forEach((d,i)=>add('/doc '+(i+1),d.title));
@@ -1298,6 +1334,7 @@ export async function studio(){
   }
   async function run(line:string){
     if(!line)return;
+    if(!/^\/file-model-(?:send|keep) confirm$/.test(line))files?.cancelModel();
     if(!/^\/focus(?:\s|$)/.test(line))lines.length=0;
     if(!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();
     try{await command(line)}
@@ -1313,8 +1350,9 @@ export async function studio(){
     }
   }
   await home();
-  if(rich)try{return await terminal(view,run)}finally{await closePanel()}
+  if(rich)try{return await terminal(view,run)}finally{modelSession.abort();files?.cancelModel();await closePanel()}
   const rl=createInterface({input:process.stdin,output:process.stdout,terminal:!!process.stdin.isTTY,historySize:0,crlfDelay:Infinity});
+  rl.once('SIGINT',()=>{modelSession.abort();files?.cancelModel();rl.close()});
   try{
     const prompt=()=>{if(process.stdin.isTTY)process.stdout.write('  '+plain(task?.reference??'Rig')+' › ')};
     prompt();
@@ -1324,5 +1362,5 @@ export async function studio(){
       await run(line);
       prompt();
     }
-  }finally{await closePanel();rl.close();process.stdin.pause()}
+  }finally{modelSession.abort();files?.cancelModel();await closePanel();rl.close();process.stdin.pause()}
 }

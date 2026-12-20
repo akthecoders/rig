@@ -10,9 +10,11 @@ import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
 import {research,verifyResearchBasis,type ResearchTurn} from './research.ts';
 import {stagedResearch,isStagedResearch,type StagedResearchTurn} from './context/research-stages.ts';
+import {createRepoTracking} from './context/tracking.ts';
+import {incidentLeaseStore} from './incident-lease.ts';
 import {mapReader} from './map-reader.ts';
 import {validPatternCommand} from '../server/pattern-catalog.ts';
-import {deliver} from './incoming.ts';
+import {deliver,providerHistory} from './incoming.ts';
 import {incidentFeed} from './incident-feed.ts';
 import {journey} from './journey.ts';
 import {authorizeReplay,guideTemplate} from './guide-templates.ts';
@@ -30,7 +32,7 @@ import {allowed,changes,localOnly,receipt} from './operations.ts';
 import {digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
 import {createWork,session,transaction,upgrade,work,workList} from './workspace.ts';
 import {documents} from './documents.ts';
-import {preference,rememberPattern} from './preferences.ts';
+import {preference,rememberPattern,privateEvidenceSuggestion,rememberAcceptedEvidence} from './preferences.ts';
 import {listFindings} from './findings.ts';
 import {prepareWork} from './engineering.ts';
 import {flow,grant,remember,reportFor,route,sources} from './assistant.ts';
@@ -195,7 +197,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   }
   function inboundHint(p:string,a:Data,rid:string,result:Data){
     if(!canUseFiles(p))return result;
-    const row=db.prepare('SELECT session_id FROM incoming_receipts WHERE project_id=? AND work_item_id=? AND task_id=?').get(p,a.workItemId,a.taskId);
+    const info=project(p);
+    if(!info.lab&&!info.detached&&info.available&&info.authority==='local'){
+      const suggestion=privateEvidenceSuggestion(db,p,actor,a.workItemId,a.taskId);
+      if(suggestion)result.evidenceSuggestion=suggestion;
+    }
+    const row=db.prepare('SELECT session_id FROM incoming_receipts WHERE project_id=? AND work_item_id=? AND task_id=? ORDER BY rowid LIMIT 1').get(p,a.workItemId,a.taskId);
     if(!row)return result;
     const source=result.sessions.find((s:Data)=>s.sessionId===row.session_id);
     if(!source)return result;
@@ -216,6 +223,19 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(stage?.analysis&&stage.status!=='stale'){
       source.hasResearch=true;
       result.incoming={sessionId:row.session_id,summary:stage.analysis.summary,gaps:stage.analysis.gaps,kind:view.kind};
+      if(context.kind==='feature'){
+        const original=db.prepare(`SELECT goal_id,json_type(body,'$.brief') AS basis FROM adaptive_goal_heads
+          WHERE project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=? ORDER BY rowid LIMIT 1`)
+          .get(p,a.workItemId,a.taskId,row.session_id,context.principalId);
+        if(original?.basis==='object')result.incoming.requirementGoalId=original.goal_id;
+      }
+    }
+    if(context.kind==='incident'){
+      const history=providerHistory(db,p,context);
+      if(history){
+        result.incoming??={sessionId:row.session_id,kind:'incident',summary:'Review the provider observations in Files.',gaps:[]};
+        result.incoming.providerHistory=history;
+      }
     }
     return result;
   }
@@ -294,7 +314,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(op!=='context.import'&&/^(context|graph|impact)\./.test(op)){
       if(op==='context.refresh'&&db.prepare('SELECT 1 FROM adaptive_map_roots WHERE project_id=? AND principal=? AND source_id=?').get(p,mapAuthority(db,p,actor),id(a.sourceId)))
         fail(409,'Use a new folder preview to refresh a pinned source.');
-      return map(p).handle(op,args);
+      if(op==='context.trackStop')return tracking.stop(p,args);
+      const result=map(p).handle(op,args);
+      return op==='context.list'?tracking.describe(p,result):result;
     }
     const ctx=checkSession(p,a,rid);
     if(op==='context.import'){
@@ -326,11 +348,21 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     return missing();
   }
   function incidentAuthority(p:string,contextId:string){
-    resolve(contextId,'context','');active(p);
-    const info=project(p);
-    if(team||info.lab||info.detached||info.authority!=='local'||!info.available)missing();
+    resolve(contextId,'context','');
+    if(team)missing();
+    const info=ownedProject(p);
     return info.checkoutGeneration;
   }
+  function ownedProject(p:string){
+    const actual=db.prepare('SELECT profile_id AS profileId, device_id AS deviceId, principal_id AS principalId, generation FROM store_identity').get();
+    if(!actual||digest(actual)!==digest(owner))missing();
+    return adaptiveProject(p);
+  }
+  const tracking=createRepoTracking(db,actor,ownedProject);
+  const leases=team?undefined:incidentLeaseStore(db,p=>{
+    const info=ownedProject(p);
+    return digest([owner.profileId,owner.deviceId,owner.generation,actor,p,info.checkoutGeneration,info.localRevision]);
+  },onIncoming);
   let watch:{p:string;contextId:string;generation:string}|undefined;
   const feed=incidentFeed((p,contextId,event,origin,enrollment)=>{
     const changed=transaction(db,()=>{
@@ -342,6 +374,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   },(p,contextId)=>{
     try{return !!watch&&watch.p===p&&watch.contextId===contextId&&incidentAuthority(p,contextId)===watch.generation}
     catch{return false}
+  },leases);
+  if(leases)feed.recover((p,remainingMs)=>{
+    const contextId=issue('context','',{},remainingMs);
+    const generation=incidentAuthority(p,contextId);
+    watch={p,contextId,generation};
+    return contextId;
   });
   function internal(op:string,p:string,a:Data,rid:string):Data{
     const context=a.contextId;
@@ -591,6 +629,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(op==='journey.review'&&a.decision==='accept'&&!db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p)){
         const pattern=new Map([['diagnosis','incident.compare-signals'],['evidence','design.compare-contract'],['critique','review.check-callers']]).get(a.stage);
         const selected=(state.stages as Data[]).find(row=>row.stage===a.stage);
+        if(selected)rememberAcceptedEvidence(db,ctx,a.stage,selected);
         const kinds=new Set(selected?.files?.map((f:Data)=>f.kind));
         if(pattern&&(a.stage==='diagnosis'&&kinds.has('metrics')||a.stage==='evidence'&&kinds.has('contract')||
           a.stage==='critique'&&kinds.has('source')))rememberPattern(db,ctx,pattern);
@@ -599,8 +638,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(op.startsWith('guide.template.')){
       if(!canUseFiles(p))missing();
+      if(a.kind==='imported')adaptiveProject(p);
       const entry=guideTemplate(db,op,ctx,a);
-      if(op!=='guide.template.list'&&!db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p)){
+      if(a.kind!=='imported'&&op!=='guide.template.list'&&!db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p)){
         const logs=db.prepare(`SELECT 1 FROM guide_templates t,json_each(t.steps) step
           WHERE t.project_id=? AND t.task_id=? AND t.principal_id=? AND json_extract(step.value,'$.target')='attached.logs'
           LIMIT 1`).get(p,ctx.taskId,ctx.principalId);
@@ -714,7 +754,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       };
       const reviewedId=confirming?current.work?.pending?.proposalId:undefined;
       let executed:string|undefined;
-      const readEpoch=()=>digest([db.prepare('SELECT total_changes() AS changes').get(),db.prepare('PRAGMA data_version').get(),projects,rows]);
+      const readEpoch=()=>digest([db.prepare('SELECT total_changes()-? AS changes').get(leases?.schedulingWrites()??0),db.prepare('PRAGMA data_version').get(),projects,rows]);
       const answer=await drive({readEpoch,session:current,input:a,projectId:p??'',models:selected,rows,projects,check,taskVersion:baseline,signal,
         async execute(operation,fields,write,live){
           if(write&&!confirming)stale();
@@ -811,6 +851,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(op.startsWith('sync.')&&!linking&&op!=='sync.unlink'){
       if(!!p!==['sync.preview','sync.share'].includes(op))missing();
       const result=await sync(op,p,a);
+      if(p&&op==='sync.share'&&shared(p))transaction(db,()=>tracking.clear(p));
       resolve(a.contextId,'context','');
       return result;
     }
@@ -912,9 +953,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         scanSource(p!,contextId,sourceId,version,generation,captured.rootIdentity);
         report=projectContext(db,p!,actor,contextId).refreshLocal(captured.snapshot,captured.checkout);
         db.prepare('INSERT OR IGNORE INTO adaptive_map_roots VALUES(?,?,?,?)').run(p!,mapAuthority(db,p!,actor),sourceId,captured.rootIdentity);
+        tracking.record(p!,sourceId,captured.trackingGrant);
       }
       voiceReceipt?.check();
       const result=report??finishGoal?.()??internal(op,p!,a,rid);
+      if(p&&['project.archive','project.relink','project.delete','sync.link'].includes(op))tracking.clear(p);
       if(Buffer.byteLength(JSON.stringify({version:2,requestId:rid,ok:true,result}))>1048576)
         fail(413,'Result exceeds the maximum size.','RESULT_TOO_LARGE');
       if(mutation){
@@ -1091,5 +1134,5 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       incarnation:p,policyVersion:'1',visibilityVersion:a.expectedRevision,
       validForMs:viewLifetime(a.contextId,started,validForMs)}};
   }
-  return Object.assign(dispatch,{bound,transient,confirmResolution,close(){feed.stop();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
+  return Object.assign(dispatch,{bound,transient,confirmResolution,close(){feed.suspend();tracking.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
 }

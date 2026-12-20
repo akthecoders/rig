@@ -67,6 +67,7 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
         let taskId, title: String
         let kind: TaskKind
         let teamId, ownerId: String?
+        let intakeRef: TeamIntakeReference?
         let updatedAt: Int64
         var id: String { taskId }
     }
@@ -109,6 +110,11 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
         let eventId,sourceId,status:String
         let reason:String?
         var id:String { eventId+"/"+sourceId }
+        var reference: TeamIntakeReference { TeamIntakeReference(version: 1, sourceId: sourceId, eventId: eventId) }
+        var evidence: String {
+            ["Investigation", status, reason].compactMap { $0 }.joined(separator: " · ")
+                .replacingOccurrences(of: "_", with: " ")
+        }
     }
     let intakeInvestigations:[Investigation]?
     struct IntakeBrief:Decodable,Equatable,Identifiable {
@@ -121,8 +127,26 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
         let value,limit:Int
         let gap:Bool
         var id:String { eventId+"/"+sourceId }
+        var reference: TeamIntakeReference { TeamIntakeReference(version: 1, sourceId: sourceId, eventId: eventId) }
+        var outcome: String { "\(metric) · \(status)".replacingOccurrences(of: "_", with: " ") }
+        var observation: String {
+            let time = Date(timeIntervalSince1970: Double(observedAt) / 1000).formatted(date: .abbreviated, time: .standard)
+            return "\(value) observed · \(limit) limit · \(time)"
+        }
     }
     let intakeBriefs:[IntakeBrief]?
+    func intakeEvents(excludingLinked: Bool = false) -> [(reference: TeamIntakeReference, evidence: String)] {
+        var seen = Set(excludingLinked ? tasks.compactMap(\.intakeRef) : [])
+        var choices: [(TeamIntakeReference, String)] = []
+        func add(_ reference: TeamIntakeReference, _ evidence: String) {
+            if reference.valid && seen.insert(reference).inserted {
+                choices.append((reference, evidence))
+            }
+        }
+        for brief in intakeBriefs ?? [] { add(brief.reference, brief.outcome + " · " + brief.observation) }
+        for job in intakeInvestigations ?? [] { add(job.reference, job.evidence) }
+        return choices
+    }
     let patternCatalog: [CatalogEntry]?
     let catalogPatterns: [TeamPatternRow]?
     let procedureSteps: [String:String]?
@@ -137,6 +161,7 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
             (48...57).contains($0) || (97...102).contains($0)
         }) &&
         tasks.count <= 128 && knowledge.count <= 160 && audit.count <= 1024 &&
+        tasks.allSatisfy { task in task.intakeRef.map { task.kind == .oncall && $0.valid } ?? true } &&
         teamIDs(tasks.map(\.id)) && teamIDs(knowledge.map(\.id)) && teamIDs(sources.map(\.id)) &&
         teamIDs(memberIds) && teamIDs(teamIds) && patternProjectionIsValid
     }
@@ -407,12 +432,14 @@ private struct TeamEdit {
     var owner = ""
     var task = ""
     var source = ""
+    var intakeRef: TeamIntakeReference?
 }
 
 private struct TeamChange {
     let action: TeamAction
     let fields: [String:String]
     let details: [(String, String)]
+    var intakeRef: TeamIntakeReference? = nil
 }
 
 @MainActor @Observable
@@ -660,6 +687,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
         let title = edit.title.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
         let text = edit.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let details: [(String, String)]
+        var newReference: TeamIntakeReference?
         switch edit.action {
         case .propose(let replaces):
             guard let task = board.tasks.first(where: { $0.id == edit.task }),
@@ -685,22 +713,37 @@ private final class TeamBoardOverlay: PrivateOverlay {
             if !edit.owner.isEmpty { fields["ownerId"] = edit.owner }
             if !edit.team.isEmpty { fields["teamId"] = edit.team }
             var workTitle = title, kind = edit.kind
+            var existingReference: TeamIntakeReference?
             if case .handoff(let id) = edit.action {
                 guard let task = board.tasks.first(where: { $0.id == id }) else { return nil }
                 workTitle = task.title
                 kind = task.kind
+                existingReference = task.intakeRef
                 fields["taskId"] = task.id
             } else {
                 guard (1...120).contains(title.unicodeScalars.count) else { return nil }
                 fields["title"] = title
                 fields["kind"] = edit.kind.rawValue
             }
-            details = [("Task", workTitle), ("Work type", kind.label), ("Team", edit.team.isEmpty ? "No team" : edit.team),
-                       ("Owner", edit.owner.isEmpty ? "Unassigned" : edit.owner)]
+            var rows = [("Task", workTitle), ("Work type", kind.label), ("Team", edit.team.isEmpty ? "No team" : edit.team),
+                        ("Owner", edit.owner.isEmpty ? "Unassigned" : edit.owner)]
+            if let reference = edit.intakeRef {
+                guard kind == .oncall, existingReference == nil,
+                      let event = board.intakeEvents(excludingLinked: true).first(where: { $0.reference == reference }) else { return nil }
+                newReference = reference
+                rows.append(("Link service event", reference.label))
+                rows.append(("Evidence", event.evidence))
+            } else if let reference = existingReference {
+                rows.append(("Linked service event", reference.label))
+                if let event = board.intakeEvents().first(where: { $0.reference == reference }) {
+                    rows.append(("Evidence", event.evidence))
+                }
+            }
+            details = rows
         case .withdraw, .promote, .pattern, .catalog:
             return nil
         }
-        return TeamChange(action: edit.action, fields: fields, details: details)
+        return TeamChange(action: edit.action, fields: fields, details: details, intakeRef: newReference)
     }
 
     func confirm(_ m: RigState) {
@@ -734,7 +777,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
         var fields = change.fields
         fields["expectedView"] = stamp
         let data = try await Bridge.managedTeamChange(change.action.operation, context: scope.context,
-                                                      project: project, fields: fields)
+                                                      project: project, fields: fields, intakeRef: change.intakeRef)
         struct Receipt: Decodable { let status: String }
         let receipt = try JSONDecoder().decode(TeamReply<Receipt>.self, from: data).result
         guard change.action.accepts(receipt.status) else { throw BridgeError.failed }
@@ -913,8 +956,8 @@ private struct TeamBoardContent: View {
                 GroupBox("Investigations") {
                     VStack(alignment:.leading) {
                         ForEach(jobs.filter { $0.status != "complete" }) { job in
-                            Text(verbatim:[job.eventId, job.status, job.reason].compactMap { $0 }
-                                .joined(separator:" · ").replacingOccurrences(of:"_", with:" "))
+                            Text(verbatim: job.evidence)
+                            Text(verbatim: job.reference.label).font(.caption)
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading)
                 }
@@ -923,8 +966,9 @@ private struct TeamBoardContent: View {
                 GroupBox("Service observations") {
                     VStack(alignment:.leading,spacing:10) {
                         ForEach(briefs) { brief in
-                            Text(verbatim:brief.metric+" · "+brief.status.replacingOccurrences(of:"_",with:" ")).bold()
-                            Text("\(brief.value) observed · \(brief.limit) limit")
+                            Text(verbatim: brief.outcome).bold()
+                            Text(verbatim: brief.observation)
+                            Text(verbatim: brief.reference.label).font(.caption)
                             Text(verbatim:"Observed artifact "+brief.artifactId+" · Release "+brief.releaseArtifactId).font(.caption)
                             ForEach(brief.citations ?? []) { citation in
                                 Text(verbatim:citation.kind+" · "+citation.id+" · revision "+citation.revision).font(.caption)
@@ -942,6 +986,9 @@ private struct TeamBoardContent: View {
                             Text(verbatim: assignment.title).font(.headline)
                             Text(verbatim: "\(assignment.kind.label) · \(assignment.teamId ?? "No team") · \(assignment.ownerId ?? "Unassigned")")
                                 .font(.callout).foregroundStyle(.secondary)
+                            if let reference = assignment.intakeRef {
+                                Text(verbatim: "Linked service event · " + reference.label).font(.caption)
+                            }
                             if board.roles.contains(.admin) {
                                 Button(assignment.kind == .oncall ? "Rotate on call" : "Hand off") {
                                     overlay.start(.handoff(assignment.id), m)
@@ -1097,9 +1144,18 @@ private struct TeamBoardContent: View {
             Picker("Work type", selection: binding(\.kind, .task)) {
                 ForEach(TeamBoardSnapshot.TaskKind.allCases, id: \.self) { Text($0.label).tag($0) }
             }.pickerStyle(.radioGroup)
+            .onChange(of: edit.kind) { if overlay.visible(m) { overlay.edit?.intakeRef = nil } }
             ownership(board)
+            if edit.kind == .oncall { intakePicker(board) }
         case .handoff(let id):
-            if let task = board.tasks.first(where: { $0.id == id }) { Text(verbatim: task.title) }
+            if let task = board.tasks.first(where: { $0.id == id }) {
+                Text(verbatim: task.title)
+                if let reference = task.intakeRef {
+                    Text(verbatim: "Linked service event · " + reference.label).font(.caption)
+                } else if task.kind == .oncall {
+                    intakePicker(board)
+                }
+            }
             ownership(board)
         case .propose(let replaces):
             if let replaces, let prior = board.knowledge.first(where: { $0.id == replaces }) {
@@ -1140,6 +1196,19 @@ private struct TeamBoardContent: View {
             Picker("Owner", selection: binding(\.owner, "")) {
                 Text("Unassigned").tag("")
                 ForEach(board.memberIds, id: \.self) { Text(verbatim: $0).tag($0) }
+            }.pickerStyle(.radioGroup)
+        }
+    }
+
+    @ViewBuilder
+    private func intakePicker(_ board: TeamBoardSnapshot) -> some View {
+        let choices = board.intakeEvents(excludingLinked: true)
+        if !choices.isEmpty {
+            Picker("Service event", selection: binding(\.intakeRef, nil)) {
+                Text("No link").tag(TeamIntakeReference?.none)
+                ForEach(choices, id: \.reference) { choice in
+                    Text(verbatim: choice.evidence + " · " + choice.reference.label).tag(Optional(choice.reference))
+                }
             }.pickerStyle(.radioGroup)
         }
     }

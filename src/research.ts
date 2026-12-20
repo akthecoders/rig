@@ -2,16 +2,18 @@ import type {DatabaseSync} from 'node:sqlite';
 import {digest,fail,missing,stale,textField,type Data} from './contracts.ts';
 import {localSearch} from './local-search.ts';
 import {normalizeResearch as normalize,orderResearchHits,prepareSubject,researchAnchorMatches,researchAnchors,
-  researchPassage,resultLimit,sensitive,snapshotByteLimit,type ResearchAnchor} from './retrieval/runtime-rank.ts';
+  resultLimit,sensitive,snapshotByteLimit,type ResearchAnchor} from './retrieval/runtime-rank.ts';
+import {differences,statement} from './evidence-comparison.ts';
+import {absenceQuestion,followUpFocus,researchPassage} from './research-evidence.ts';
 export {researchAnchors,researchAnchorMatches,researchPassage,type ResearchAnchor};
 
 // Only carry search terms across turns. Re-run visibility and ranking on every turn.
 // The protected board has its own leased, non-printing presentation channel.
 const current=/\b(production|live|now|current(?:ly)?|latest|deployed|today|active|all|none|every|never|anywhere|policy)\b/i;
 type Scope={id:string;name:string;generation:string};
-export type ResearchTurn={filter?:string;words:string[];lookup:string[];anchors:ResearchAnchor[];question:string;mode:string;basis:Scope[];
+export type ResearchTurn={filter?:string;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];question:string;mode:string;basis:Scope[];
   scopeTruncated:boolean;evidenceBasis:Record<string,string>;localBasis:string};
-export type ResearchBasis=Pick<ResearchTurn,'filter'|'lookup'|'anchors'|'scopeTruncated'|'evidenceBasis'|'localBasis'>&{
+export type ResearchBasis=Pick<ResearchTurn,'filter'|'lookup'|'anchors'|'focus'|'scopeTruncated'|'evidenceBasis'|'localBasis'>&{
   basis:Pick<Scope,'id'|'generation'>[]};
 
 export function researchSubject(value:unknown,previousWords?:string[],previousAnchors:ResearchAnchor[]=[]){
@@ -55,17 +57,13 @@ function checkSnapshots(selected:Scope[],reader:ReturnType<typeof snapshotReader
   }
 }
 
-function savedWork(db:DatabaseSync,actor:string,selected:Scope[],lookup:string[],anchors:ResearchAnchor[]){
+function savedWork(db:DatabaseSync,actor:string,selected:Scope[],lookup:string[],anchors:ResearchAnchor[],focus:string[]=[]){
   const results:(Data & {title:string;terms?:number})[]=[];
   let truncated=false;
-  const related=anchors.some(anchor=>anchor.type==='reference')?
-    db.prepare('SELECT reference FROM work_items WHERE project_id=? AND work_item_id=?'):undefined;
   for(const project of selected){
-    const local=localSearch(db,project.id,actor,lookup.join(' '));
+    const local=localSearch(db,project.id,actor,lookup.join(' '),anchors,focus);
     truncated||=local.truncated;
     for(const hit of local.results){
-      if(!anchors.every(anchor=>researchAnchorMatches(anchor,hit.title)||researchAnchorMatches(anchor,hit.excerpt)||
-        anchor.type==='reference'&&researchAnchorMatches(anchor,String(related?.get(project.id,hit.workItemId)?.reference??''))))continue;
       results.push({...hit,projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,tier:'private'});
     }
   }
@@ -75,7 +73,7 @@ function savedWork(db:DatabaseSync,actor:string,selected:Scope[],lookup:string[]
 export function verifyResearchBasis(db:DatabaseSync,actor:string,previous:ResearchBasis,eligible:()=>Scope[],mapped:(projectId:string)=>Data[]){
   const {selected}=select(eligible(),previous,previous.filter);
   checkSnapshots(selected,snapshotReader(mapped),previous);
-  if(savedWork(db,actor,selected,previous.lookup,previous.anchors).basis!==previous.localBasis)stale();
+  if(savedWork(db,actor,selected,previous.lookup,previous.anchors,previous.focus).basis!==previous.localBasis)stale();
 }
 
 export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:string|undefined,
@@ -87,12 +85,14 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   const reader=snapshotReader(mapped);
   checkSnapshots(selected,reader,previous);
   const {question,words,lookup,anchors}=op==='research.widen'?previous!:researchSubject(a.question,previous?.words,previous?.anchors);
+  const absence=absenceQuestion.test(question);
+  const focus=op==='research.widen'?previous?.focus??[]:previous||absence?followUpFocus(question,anchors):[];
   const mode=op==='research.widen'?'context':a.mode??previous?.mode??'auto';
   if(!['auto','private','context'].includes(mode))fail(400,'Choose a research scope.');
-  const {results,basis:localBasis,truncated:localTruncated}=savedWork(db,actor,selected,lookup,anchors);
+  const {results,basis:localBasis,truncated:localTruncated}=savedWork(db,actor,selected,lookup,anchors,focus);
   if(previous){
-    const unchanged=digest([lookup,anchors])===digest([previous.lookup,previous.anchors]);
-    if((unchanged?localBasis:savedWork(db,actor,selected,previous.lookup,previous.anchors).basis)!==previous.localBasis)stale();
+    const unchanged=digest([lookup,anchors,focus])===digest([previous.lookup,previous.anchors,previous.focus??[]]);
+    if((unchanged?localBasis:savedWork(db,actor,selected,previous.lookup,previous.anchors,previous.focus).basis)!==previous.localBasis)stale();
   }
   let truncated=scopeTruncated||localTruncated;
   const checked=['Private saved work'];
@@ -112,7 +112,7 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
         if(bytes>snapshotByteLimit){truncated=true;break}
         if(sensitive(r.name))continue;
         const text=typeof r.read==='function'?r.read():r.text;
-        const match=researchPassage(r.name,text,query,anchors);
+        const match=researchPassage(r.name,text,query,anchors,focus);
         if(!match)continue;
         const hit={projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,title:r.name,kind:r.kind,sourceId:r.id,
           revision:r.revision,excerpt:match.excerpt,line:match.line,tier:'context',terms:match.terms,
@@ -132,12 +132,26 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
     select(eligible(),{basis:selected,scopeTruncated},filter);
     for(const hit of displayed)snapshotChecks.get(hit)?.();
   }
-  const status=!results.length?'unknown':direct&&results.length===1?'match':'partial';
-  const reason=!results.length?'No matching private passage was found in the checked scope.':
-    needLive?'A current or exhaustive claim needs authoritative coverage. These are saved observations.':
-    direct&&results.length===1?'One saved passage matches the search terms. No external lookup was made.':
-    'Check the cited revisions. Matches alone cannot establish a conclusion.';
-  const turnId=save({question,filter,mode,words,lookup,anchors,basis:selected,scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis});
+  const qualified=displayed.some(hit=>/\b(?:not|never|without|cannot|ruled out)\b|n['’]t\b/i.test(hit.excerpt));
+  const competing=differences(displayed.map(hit=>statement(hit.excerpt)));
+  for(const index of competing)displayed[index].compare=true;
+  const singleMatch=direct&&results.length===1&&!truncated&&!absence&&!qualified;
+  const status=!results.length?'unknown':singleMatch?'match':'partial';
+  let reason='Check the cited revisions. Matches alone cannot establish a conclusion.';
+  if(!results.length){
+    reason=truncated?'The bounded search ended without a matching passage. Coverage is incomplete.':
+      anchors.length?'No eligible passage supports the requested subject and qualifiers in the checked scope.':
+      'No matching private passage was found in the checked scope.';
+    if(absence)reason+=' Missing evidence cannot establish absence.';
+  }else if(absence)reason='Saved passages can document individual cases. Verifying absence requires complete coverage of the requested scope.';
+  else if(needLive)reason='A current or exhaustive claim needs authoritative coverage. These are saved observations.';
+  else if(truncated)reason='The search reached a coverage limit. Check the cited revisions or narrow the question.';
+  else if(qualified)reason='A cited passage contains an explicit negation. Read the qualifying clause before treating the match as affirmative evidence.';
+  else if(singleMatch)reason='One saved passage matches the search terms. No external lookup was made.';
+  else if(new Set(displayed.map(hit=>hit.projectId)).size>1)
+    reason='The cited passages come from different projects. Identify the intended project before combining their evidence.';
+  if(competing.length)reason='Compare passages '+competing.map(i=>i+1).join(', ')+'. Their reported values or states differ. Check scope, time and revision before drawing a conclusion. '+reason;
+  const turnId=save({question,filter,mode,words,lookup,anchors,focus,basis:selected,scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis});
   return {turnId,status,reason,checked,truncated,terms:lookup,results:displayed,
     canWiden:checked.length===1,externalReads:0};
 }

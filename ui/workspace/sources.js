@@ -11,32 +11,66 @@ export async function showCatalog({read,popup,current=()=>true}){
       <input name="query" maxlength="200" placeholder="On-call rotation, latency, build failures…" autocomplete="off"></label>
       <div class="actions"><button type="submit" class="primary">Rank capabilities</button>
       <button type="button" id="rescan">Refresh sources</button></div>
-    </form><div id="sourceCount" role="status"></div><div id="sourceList" class="stack"></div>`);
+    </form><label><input type="checkbox" id="sourceWatch"> Refresh every 30 seconds while this catalog is in the foreground</label>
+    <div id="sourceCount" role="status"></div><div id="sourceList" class="stack"></div>`);
   const form=document.querySelector('#sourcesForm'),status=document.querySelector('#sourceCount');
   const panel=form.closest('dialog'),list=document.querySelector('#sourceList');
-  let busy=false,version;
+  const watch=panel.querySelector('#sourceWatch'),lifetime=new AbortController();
+  let busy=false,version,timer,requestController,observing=false;
+  const open=()=>form.isConnected&&panel.open;
+  function stop(){
+    clearTimeout(timer);watch.checked=false;
+    if(observing)requestController?.abort();
+  }
+  function leave(){
+    stop();requestController?.abort();observer.disconnect();lifetime.abort();
+  }
+  function schedule(){
+    clearTimeout(timer);
+    if(watch.checked&&open()&&!document.hidden)
+      timer=setTimeout(()=>void update({operation:'observe',version}),30000);
+  }
+  const observer=new MutationObserver(()=>{if(!open())leave()});
+  observer.observe(panel,{childList:true,attributes:true,attributeFilter:['open']});
+  panel.addEventListener('close',leave,{once:true,signal:lifetime.signal});
+  window.addEventListener('pagehide',leave,{once:true,signal:lifetime.signal});
+  window.addEventListener('blur',stop,{signal:lifetime.signal});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()},{signal:lifetime.signal});
+  watch.onchange=()=>{if(watch.checked)schedule();else stop()};
   const render=data=>{
+    const prior=version,delta=data.drift;
     version=data.version;
-    status.textContent=data.sources+' sources · '+data.entries.length+' capabilities';
+    const change=delta&&(delta.added||delta.changed||delta.removed)?
+      ' · '+delta.added+' added, '+delta.changed+' changed, '+delta.removed+' removed':'';
+    status.textContent=data.sources+' sources · '+data.entries.length+' capabilities · Checked '+new Date().toLocaleTimeString()+change;
+    if(prior===version&&list.childElementCount)return;
     list.innerHTML=data.entries.map(entry=>`<section class="thread">
       <strong>${esc(entry.name)}</strong><br><small>${esc(entry.source)} · ${esc(entry.protocol)} · ${esc(entry.kind)} · ${esc(entry.match)}</small>
+      ${entry.reasons?.length?`<div><small>${entry.reasons.map(esc).join(' · ')}</small></div>`:''}
+      ${entry.usefulness?.useful||entry.usefulness?.lessUseful?`<small>Ratings for this topic in this task · ${esc(entry.usefulness.useful)} useful, ${esc(entry.usefulness.lessUseful)} less useful</small>`:''}
       <div class="actions">${[true,false].map(helpful=>`<button type="button" data-index="${entry.index}" data-help="${helpful}" aria-pressed="${entry.helpful===helpful}" class="${entry.helpful===helpful?'primary':''}">${helpful?'Useful':'Less useful'}</button>`).join('')}</div>
       </section>`).join('');
   };
   async function update(request){
-    if(busy||!panel.open)return;
+    if(!open())return leave();
+    if(busy)return;
+    observing=request.operation==='observe';
+    if(observing&&(!watch.checked||document.hidden||!document.hasFocus())){stop();return}
+    clearTimeout(timer);
     busy=true;
-    form.inert=true;list.replaceChildren();
-    status.textContent='Checking current access and source metadata…';
+    requestController=new AbortController();
+    const {signal}=requestController;
+    form.inert=true;list.inert=true;
+    if(!observing){list.replaceChildren();status.textContent='Checking current access and source metadata…'}
     try{
-      const data=await read(request);
-      if(form.isConnected&&panel.open)render(data);
+      const data=await read(request,signal);
+      if(data&&open()&&!signal.aborted)render(data);
     }catch{
-      if(form.isConnected){
+      if(open()&&!signal.aborted){
         status.textContent='The catalog changed or access is unavailable. Close and reopen discovery.';
-        form.hidden=true;
+        form.hidden=true;watch.parentElement.hidden=true;list.replaceChildren();leave();
       }
-    }finally{busy=false;form.inert=false}
+    }finally{busy=false;observing=false;requestController=undefined;form.inert=false;list.inert=false;schedule()}
   }
   form.onsubmit=event=>{event.preventDefault();void update({operation:'rank',query:form.elements.query.value})};
   form.querySelector('#rescan').onclick=()=>void update({operation:'refresh'});

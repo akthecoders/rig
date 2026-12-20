@@ -6,9 +6,10 @@ import {audioReady} from '../scripts/voice.ts';
 import {copyFileSync,chmodSync,mkdirSync,openSync,writeSync,closeSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {accessSync,constants,existsSync,mkdtempSync,readFileSync,realpathSync,rmSync} from 'node:fs';
+import {accessSync,constants,existsSync,mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {createServer,request} from 'node:http';
 import {dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import test,{type TestContext} from 'node:test';
 import type {Data} from '../src/contracts.ts';
 
@@ -95,6 +96,134 @@ async function api(session:Session,op:string,input:Data={},projectId?:string):Pr
   assert.equal(result.status,200,'Expected a successful '+op);
   return JSON.parse(result.body);
 }
+
+test('CLI help works before setup and the next terminal reuses the bootstrapped runtime',t=>{
+  const home=privateHome(t);
+  const env={PATH:'/usr/bin:/bin',HOME:home,HARNESS_HOME:join(home,'profile')};
+  const run=(args:string[])=>spawnSync('./rig',args,{cwd:repo,env,encoding:'utf8',timeout:8000});
+  const help=run(['--help']);
+  assert.equal(help.status,0);
+  assert.match(help.stdout,/\.\/rig start --local --no-voice/);
+  const cache=spawnSync('/bin/sh',['-c','. ./scripts/node-runtime.sh; rig_node_target && printf %s "$rig_node_cache/$rig_node_name/bin"'],
+    {cwd:repo,env,encoding:'utf8'});
+  if(cache.status!==0)return t.skip('No pinned bootstrap on this platform.');
+  mkdirSync(cache.stdout,{recursive:true});
+  symlinkSync(process.execPath,join(cache.stdout,'node'));
+  // Shadow any system Node to exercise the path used by a new terminal.
+  const old=join(home,'node');
+  writeFileSync(old,'#!/bin/sh\nexit 1\n',{mode:0o700});
+  env.PATH=home+':'+env.PATH;
+  const version=run(['--version']);
+  assert.equal(version.status,0);
+  assert.equal(version.stdout.trim(),'Rig '+JSON.parse(readFileSync(new URL('package.json',repo),'utf8')).version);
+  assert.equal(existsSync(env.HARNESS_HOME),false);
+});
+
+for(const mode of ['cancel-check','stop-mac']){
+  test('installer lifecycle · '+mode,{skip:mode==='stop-mac'&&process.platform!=='darwin',timeout:20000},async t=>{
+    const home=privateHome(t),state=join(home,'profile');
+    const env={PATH:process.env.PATH,HOME:home,HARNESS_HOME:state,TMPDIR:home,LANG:'C'};
+    const waiting=join(home,'waiting'),closed=join(home,'closed');
+    if(mode==='cancel-check'){
+      // Deliberately hold a disposable daemon before the readiness signal.
+      mkdirSync(join(home,'src'));
+      writeFileSync(join(home,'src','daemon.ts'),
+        "require('node:fs').writeFileSync('waiting',''); setInterval(()=>{},1000);\n");
+    }else{
+      // Simulate the Mac build child, without launching any personal app.
+      symlinkSync(new URL('src',repo),join(home,'src'),'dir');
+      writeFileSync(join(home,'run-mac'),
+        "#!/bin/sh\ntrap 'touch closed; exit 0' TERM\ntouch waiting\nfor n in 1 2 3 4 5 6 7 8 9 10; do sleep 1; done\n",{mode:0o700});
+    }
+    const setup=spawn(process.execPath,[fileURLToPath(new URL('scripts/setup.ts',repo)),'--local','--no-voice',
+      mode==='cancel-check'?'--check':'--mac'],{cwd:home,env,stdio:['ignore','pipe','pipe'],timeout:13000});
+    let output='';
+    setup.stdout.on('data',chunk=>{output+=chunk});
+    setup.stderr.resume();
+    const done=once(setup,'close');
+    try{
+      for(let n=0;n<400&&!existsSync(waiting)&&setup.exitCode===null;n++)await new Promise(resolve=>setTimeout(resolve,25));
+      assert.ok(existsSync(waiting),'Did not reach the controlled startup point.');
+      setup.kill('SIGTERM');
+      assert.equal((await done)[0],mode==='cancel-check'?1:0);
+      assert.ok(!output.includes('Ready. Local workspace.'));
+      if(mode==='stop-mac')assert.ok(existsSync(closed),'The app child must stop before setup exits.');
+      assert.ok(!existsSync(join(state,'local.sock')));
+    }finally{
+      if(setup.exitCode===null&&setup.signalCode===null)setup.kill('SIGTERM');
+      await done;
+    }
+  });
+}
+
+test('startup check must bind the chosen port, release the profile and hide private links',async t=>{
+  const home=privateHome(t);
+  const blocker=createServer();
+  blocker.listen(0,'127.0.0.1');await once(blocker,'listening');
+  t.after(()=>{if(blocker.listening)blocker.close()});
+  const address=blocker.address();assert.ok(address&&typeof address!=='string');
+  const check=async(expected:number)=>{
+    const app=launch(home,['--local','--port',String(address.port),'--check']);
+    assert.equal(await app.closed,expected);
+    assert.equal((app.stdout()+app.stderr()).includes('#key='),false);
+    assert.equal(existsSync(join(home,'profile','local.sock')),false);
+    if(expected)assert.ok(app.stderr().includes('Unable to bind'));
+    else assert.ok(app.stdout().includes('Ready. Local workspace.'));
+  };
+  await check(1);
+  const stopped=once(blocker,'close');blocker.close();await stopped;
+  await check(0);
+  await check(0);
+});
+
+test('connected chat without local inference forwards only complete, current exchanges',async t=>{
+  const home=privateHome(t),seen:Data[][]=[];
+  const provider=createServer(async(req,res)=>{
+    const chunks:Buffer[]=[];
+    for await(const chunk of req)chunks.push(chunk);
+    const {messages}=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    seen.push(messages);
+    if(req.url!=='/v1/chat/completions'||req.headers.authorization!=='Bearer synthetic'||
+      messages.some((m:Data,i:number)=>m.role!==(i===0?'system':i%2?'user':'assistant'))){
+      res.writeHead(400).end();return;
+    }
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+      choices:[{message:{content:'Check the oldest queued job.'},finish_reason:'stop'}]
+    }));
+  });
+  provider.listen(0,'127.0.0.1');await once(provider,'listening');
+  t.after(()=>{provider.closeAllConnections();provider.close()});
+  const address=provider.address();assert.ok(address&&typeof address!=='string');
+  await local(home,async session=>{
+    const headers=authenticated(session);
+    const {config,revision}=JSON.parse((await http(session,'/api/settings',headers,{})).body);
+    const url='http://127.0.0.1:'+address.port+'/v1';
+    const connected=await http(session,'/api/configure',headers,{config:{...config,
+      providers:[{id:'demo',kind:'compatible',label:'Preview',url}],
+      routes:{...config.routes,chat:{provider:'demo',model:'strict'}}},revision,active:['demo'],tokens:{demo:'synthetic'}});
+    assert.equal(connected.status,200);
+    const current=JSON.parse((await http(session,'/api/settings',headers,{})).body).revision;
+    const question='What should I check next?';
+    const ask=(history:Data[],version=current)=>http(session,'/api/ask',{...headers,'x-rig-revision':version},
+      {text:question,context:'',history});
+    const user={role:'user',content:'q'.repeat(500)},reply={role:'assistant',content:'a'.repeat(1500)};
+    const recent=[{role:'user',content:'Lag?'},{role:'assistant',content:'Increasing.'}];
+    for(const [history,expected] of [
+      [[user,{...reply,content:reply.content+'!'}],[]],
+      [[user,reply],[user,reply]],
+      [[user,reply,...recent],recent],
+      [[...recent,...recent,...recent,...recent],[...recent,...recent,...recent]]
+    ]){
+      const response=await ask(history);
+      assert.equal(response.status,200);
+      assert.equal(JSON.parse(response.body).text,'Check the oldest queued job.');
+      assert.deepEqual(seen.at(-1)!.slice(1),[...expected,{role:'user',content:question}]);
+    }
+    assert.equal((await ask(recent,revision)).status,409);
+    assert.notEqual((await ask([{role:'system',content:'untrusted'}])).status,200);
+    assert.equal(seen.length,4);
+  });
+});
 
 test('local installer keeps the rehearsal separate and restores private work under a new session',async t=>{
   const home=privateHome(t),name='Private project '+secret(),title='Private design '+secret();

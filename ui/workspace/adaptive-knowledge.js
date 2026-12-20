@@ -11,9 +11,12 @@ function sourcesView(s,t){
       <span class="ad-status">${source.mode==='snapshot'?'Snapshot':'Reference only'}</span></div>
     ${source.reference?`<p class="ad-wrap">${esc(source.reference)}</p>`:''}
     ${source.revision?`<small class="ad-wrap">Revision ${esc(source.revision)}</small>`:''}
+    ${source.tracking?`<p>${source.tracking.status==='waiting'?'Tracking paused until the selected files and Git HEAD can be verified.':'Tracking local Git HEAD and selected files.'}
+      <small>${esc(source.tracking.fileCount)} selected · Last checked ${esc(new Date(source.tracking.checkedAt).toLocaleString())}</small></p>`:''}
     ${t.lineList(source.gaps)}
     <div class="ad-actions">
       ${['folder','repo'].includes(source.kind)?btn('scan-open','Scan local files',{id:source.id}):''}
+      ${source.tracking?btn('tracking-stop','Stop tracking',{id:source.id}):''}
       ${s.hasTask?btn('import-open','Use saved snapshots',{id:source.id}):''}${btn('remove-open','Remove',{id:source.id})}
     </div></article>`).join('');
   const add=`<form class="ad-fields" data-ad-form="source-preview">
@@ -35,6 +38,8 @@ function sourcesView(s,t){
       ${scan.truncated?'<p class="ad-caution">The listing reached its limit. Select files from the available list.</p>':''}
       <div class="ad-checklist" aria-label="Available local files">${scan.files.map(name=>
         `<label><input name="files" type="checkbox" value="${esc(name)}"><span>${esc(name)}</span></label>`).join('')}</div>
+      ${s.source?.kind==='repo'?`<label><input type="checkbox" name="track"> Track this selection on this device</label>
+        <small>While Rig is running, recheck local Git HEAD and these files. Tracking resumes after restart. A new scan replaces the previous selection.</small>`:''}
       <div class="ad-actions">${submit('Acquire selected files')}${btn('sources','Cancel')}</div>
     </form>`:'';
   const edit=s.source&&s.mode==='scan'&&!scan?`<form class="ad-card ad-accent" data-ad-form="scan-preview">
@@ -236,7 +241,7 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
   const choose=()=>s.list.sources.find(source=>source.id===id);
   switch(action){
     case 'load':await load();return;
-    case 'sources':clearMode();return;
+    case 'sources':clearMode();await load();return;
     case 'intake-open':clearMode();s.mode='intake';return;
     case 'intake-import':{
       const file=form.get('file');
@@ -262,9 +267,15 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
     case 'scan-apply':{
       const files=form.getAll('files');
       if(!files.length)throw Error('Select one or more files.');
-      const result=await call('context.scanApply',{previewId:s.scan.previewId,files});
+      const result=await call('context.scanApply',{previewId:s.scan.previewId,files,...(form.get('track')==='on'&&{track:true})});
       clearMode();await load();s.summary=result.stats?`${result.stats.parsed} files parsed · ${result.stats.reused} reused`:'Selected files acquired.';
       return;
+    }
+    case 'tracking-stop':{
+      const source=choose();
+      if(!source?.tracking)throw Error('Refresh project context to see the current tracking status.');
+      await call('context.trackStop',{sourceId:source.id,version:source.version,generation:s.list.generation,trackingId:source.tracking.id});
+      clearMode();await load();s.summary='Tracking stopped.';return;
     }
     case 'import-open':{
       const response=await call('file.list');
@@ -282,7 +293,7 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
       await call('context.remove',{sourceId:s.source.id,version:s.source.version,generation:s.list.generation});
       clearMode();await load();return;
     case 'graph':
-      s.nodes=await neighbors(undefined,'both');s.mode='graph';return;
+      s.mode='graph';await load();return;
     case 'map-mode':s.graphMode=id;return;
     case 'graph-more':{
       const next=await neighbors(undefined,'both',s.nodes.cursor);

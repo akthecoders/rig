@@ -11,14 +11,17 @@ const commands:Record<string,string>={
 };
 export const adaptiveHelp=[
   'Goals        /goals   /goal N   /goal new OUTCOME   /goal preview   /goal run confirm',
+  'Requirement  /goal brief FILE_ID   /goal brief confirm   /proposal-files lists file IDs',
+  'Evidence     /goal compare QUESTION   /goal checks {"outcome":"...","criteria":[...]}   /goal decide N satisfied|disproved REASON',
   'Goal edits   /goal revise OUTCOME   /goal pause   /goal resume   /goal stop confirm',
-  'Goal report  /goal report   /goal save-report confirm',
+  'Goal report  /goal report   /goal design   /goal save-report confirm',
   'Sources      /context-map   /context-map add repo|folder|link|service NAME   /context-map bind confirm',
   'Snapshots    /context-map scan N [ABSOLUTE_ROOT]   /context-map scan-confirm FILE_NUMBER...   /context-map remove N confirm',
   'Task files   /context-map import N ["FILE_ID", ...]   /proposal-files lists file IDs',
   'Map          /graph   /graph N   /graph next   /impact [1–3] [incoming|outgoing|both]',
   'Research     /research QUESTION   /research project QUESTION   /research private QUESTION   /research follow QUESTION',
   'Rehearsal    /deliveries   /delivery N   /delivery manifest POLICY_JSON   /delivery reversal   /delivery simulate RECEIPTS_JSON',
+  'Checks       /delivery assess {"evidenceFileIds":["ID"],"policy":{...}}   Uses the reviewed manifest policy if omitted',
   'Preparation  /delivery runner POLICY_JSON   /delivery runner-reconcile JSON   /delivery correlate JSON',
   'Local undo   /delivery preview-reversal   /delivery review-reversal confirm   /delivery apply-reversal confirm   /delivery reversal-status',
   'More         /research widen   /research stop   /research compare relay|work|media QUESTION   /adaptive [OPERATION [JSON]]'
@@ -39,6 +42,7 @@ function word(text:string){
 }
 
 export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say){
+  let brief:Data|undefined;
   let goals:Data[]=[],goal:Data|undefined,report:Data|undefined;
   let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
   let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
@@ -55,8 +59,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     goal=result;
     say(result.outcome,'·',result.status,'· revision',result.revision,'·',result.goalId);
     if(result.reason)say(result.reason);
-    for(const resultRow of result.results??[]){
-      say(resultRow.status,resultRow.reason);
+    for(const [i,resultRow] of (result.results??[]).entries()){
+      say('Check',i+1,result.criteria[i].query,'·',resultRow.status,resultRow.reason);
       for(const cite of resultRow.evidence??[])say('Evidence',cite.name??cite.sourceId,'· revision',cite.revision,
         cite.line?'· line '+cite.line:'',cite.excerpt??'');
     }
@@ -81,12 +85,33 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     if(/^\d+$/.test(arg))return presentGoal(await call('goal.get',{goalId:itemAt(goals,arg,'a goal number').goalId}));
     const [action,rest]=word(arg);
+    if(action==='brief'){
+      const previous=brief;
+      brief=undefined;
+      if(rest==='confirm'){
+        if(!previous)throw Error('Use /goal brief FILE_ID and review the proposed checks first.');
+        const {outcome,criteria,brief:basis}=previous;
+        return goalResult('goal.open',{outcome,criteria,brief:basis});
+      }
+      const proposal=await call('goal.brief',{fileId:rest});
+      say('Requirement',proposal.name,'· excluded from supporting evidence ·',proposal.outcome);
+      for(const [index,check] of proposal.criteria.entries())say(index+1,check.query);
+      say('Omitted lines',proposal.omitted,'· /goal brief confirm to create a private goal. No other sources will be read until review.');
+      brief=proposal;
+      return;
+    }
+    brief=undefined;
+    if(action==='compare'&&rest)return goalResult('goal.open',{outcome:rest,criteria:[{type:'research',query:rest,crossCheck:true}]});
+    if(action==='checks'&&rest){
+      const {outcome,criteria}=decode(rest);
+      return goalResult('goal.open',{outcome,criteria});
+    }
     if(action==='new'&&rest)return goalResult('goal.open',{outcome:rest});
     if(!goal)throw Error('Use /goals and /goal N, or /goal new OUTCOME.');
     const base={goalId:goal.goalId,expectedRevision:goal.revision};
     if(!action)return presentGoal(await call('goal.get',{goalId:goal.goalId}));
-    if(action==='report'&&!rest){
-      report=await call('goal.report',base);
+    if((action==='report'||action==='design')&&!rest){
+      report=await call('goal.report',{...base,...(action==='design'&&{format:'design'})});
       say(report.title);
       for(const block of report.blocks??[])if(block.text)say(block.text);
       say('Use /goal save-report confirm to save this preview as a private document.');
@@ -99,6 +124,12 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       const saved=await call('document.create',{expectedRevision:'0',previewId,previewDigest});
       say('Saved private document',saved.title??saved.documentId,'· /docs');
       return;
+    }
+    if(action==='decide'){
+      const [index,choice]=word(rest),[verdict,reason]=word(choice);
+      const row=itemAt(goal.results,index,'a check number');
+      if(!['satisfied','disproved'].includes(verdict)||!reason||row.waiting)throw Error('Choose a ready check, verdict and reason.');
+      return goalResult('goal.decide',{...base,criterionId:row.criterionId,reviewToken:goal.reviewToken,verdict,reason});
     }
     if(action==='preview'&&!rest)return goalResult('goal.preview',base);
     if(action==='revise'&&rest)return goalResult('goal.revise',{...base,outcome:rest});
@@ -120,6 +151,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     for(const [i,source] of sources.entries()){
       say(i+1,source.kind,source.name,'·',source.mode,source.revision??'',source.checkedAt?'· checked '+new Date(source.checkedAt).toLocaleString():'',
         '·',source.id);
+      if(source.tracking)say('Auto-refresh',source.tracking.status,'·',source.tracking.fileCount,'files · /context-map stop-tracking '+(i+1)+' confirm');
       if(source.checkout)say('Local HEAD',source.checkout.branch??'detached','·',source.checkout.commit);
       for(const gap of source.gaps??[])say('Coverage',gap);
     }
@@ -150,28 +182,34 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       await call('context.apply',{previewId,generation});
       return showSources();
     }
-    if(action==='scan-confirm'){
+    if(action==='scan-confirm'||action==='track-confirm'){
       if(!scan)throw Error('Use /context-map scan N to review eligible files first.');
       const files=rest.split(/\s+/).map(n=>itemAt(scan!.files.map((path:string)=>({path})),n,'a file number').path);
       if(new Set(files).size!==files.length)throw Error('Choose each file once.');
       const {previewId}=scan;
       scan=undefined;
-      const result=await call('context.scanApply',{previewId,files});
+      const result=await call('context.scanApply',{previewId,files,...(action==='track-confirm'&&{track:true})});
       if(result.recovered)say('Recovered the committed snapshot import.');
       else say('Snapshot',result.source.revision,'·',result.stats.parsed,'parsed ·',result.stats.reused,'reused');
       return showSources();
     }
-    if(['scan','import','remove'].includes(action)){
+    if(['scan','import','remove','stop-tracking'].includes(action)){
       const [n,tail]=word(rest),source=itemAt(sources,n,'a source number');
       const inputs={generation:mapGeneration,sourceId:source.id,version:source.version};
       if(action==='scan'){
         scan=await call('context.scanPreview',{...inputs,...(tail&&{root:tail})});
         say('Review directory',scan.root);
+        if(source.kind==='repo')say('Use /context-map track-confirm FILE_NUMBER... to remember this local directory and refresh only those files while Rig runs, including after restart. A one-time import stops previous tracking.');
         say(scan.limits);
         if(scan.truncated)say('Coverage Directory listing reached its limit.');
         for(const [i,path] of (scan.files as string[]).entries())say(i+1,path);
         say('Use /context-map scan-confirm FILE_NUMBER... to import the selected paths.');
         return;
+      }
+      if(action==='stop-tracking'){
+        if(!source.tracking||tail!=='confirm')throw Error('Review active sources, then use /context-map stop-tracking N confirm.');
+        await call('context.trackStop',{...inputs,trackingId:source.tracking.id});
+        return showSources();
       }
       if(action==='import'){
         const {fileIds}=decode('{"fileIds":'+tail+'}');
@@ -303,6 +341,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(!bundle)return;
       say(bundle.repository,'·',bundle.base,'→',bundle.head);
       for(const file of bundle.files??[])say(file.kind,file.name);
+      for(const finding of delivery.critique?.assessment??[])say('•',finding);
       say('Use /delivery manifest help, /delivery runner help, /delivery correlate help or /delivery preview-reversal.');
       return;
     }
@@ -315,6 +354,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='correlate'&&body==='help'){
       say('Use /delivery correlate {"branchPolicyFileId":"UUID","pipelineFileId":"UUID"}.');
       say('Optional releaseFileId, metricFileIds, forgeFileId and forgeLedgerFileId select separate saved evidence. /proposal-files lists IDs.');
+      say('For independent ref comparison, save a version 3 branch policy snapshot.');
+      say('Collect branchTips.base and branchTips.head after the policy and CI inventory.');
+      say('Each tip has source "branch_ref", provider, accountId, repoId, repository,');
+      say('ref, commit, and observedAt in epoch milliseconds. Record the tested');
+      say('baseCommit on each CI attempt.');
       return;
     }
     if(action==='runner-reconcile'&&body==='help'){
@@ -349,10 +393,24 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         throw Error('Supply only saved evidence IDs. See /delivery correlate help.');
       const result=await call('delivery.correlate',{...base,...input});
       say('Supplied evidence · CI',result.ci.status,'· release',result.release.status,'· forge',result.forge.status);
+      const tips=result.ci.branchTips;
+      if(tips){
+        say('Supplied branch ref observations ·',tips.status.replaceAll('_',' '));
+        say('Base observed',new Date(tips.baseObservedAt).toLocaleString());
+        say('Head observed',new Date(tips.headObservedAt).toLocaleString());
+      }else say(result.schemaVersion===3?'Independent branch ref comparison unavailable for this target.':
+        'This policy supplies no independent branch ref observations.');
       for(const check of result.ci.checks??[])say(check.name,check.status,'·',check.attempts.length,'attempt(s)');
       if(result.release.lineage)say('Release lineage',result.release.lineage.commit,result.release.lineage.build,result.release.lineage.artifact,result.release.lineage.deployment);
       if(result.forge.intent)say('Forge witness identity',JSON.stringify(result.forge.intent));
       for(const part of [result.ci,result.release,result.forge])if(part.reason)say(part.reason);
+      return;
+    }
+    if(action==='assess'&&body){
+      const {policy,evidenceFileIds,previousDeliveryId}=decode(body);
+      const report=await call('delivery.assessChecks',{...base,policy:policy??manifest?.policy,evidenceFileIds,previousDeliveryId});
+      say('Supplied checks only · no execution or checkout approval');
+      say(JSON.stringify(report,null,2));
       return;
     }
     if(action==='preview-reversal'&&!body){
@@ -459,7 +517,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     },
     reset(full=false){
       goals=sources=nodes=deliveries=[];
-      goal=report=mapPreview=scan=selected=graphCursor=undefined;
+      brief=goal=report=mapPreview=scan=selected=graphCursor=undefined;
       delivery=undefined;
       clearDeliveryPreparation();
       mapGeneration=undefined;

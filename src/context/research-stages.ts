@@ -2,6 +2,7 @@ import {digest,fail,isRecord,missing,stale,type Data} from '../contracts.ts';
 import {compareServiceEvidence,controlledEvidenceBasis} from '../controlled-research.ts';
 import {sensitive} from '../local-search.ts';
 import {researchPassage,researchSubject,type ResearchAnchor,type ResearchBasis,type ResearchTurn} from '../research.ts';
+import {followUpFocus} from '../research-evidence.ts';
 import {procedure} from '../../server/pattern-catalog.ts';
 
 const phases=['team','organization','connected'] as const;
@@ -23,7 +24,7 @@ const revision=(value:unknown):value is string=>value==='0'||typeof value==='str
 
 type View={incarnation:string;policyVersion:string;visibilityVersion:string;generation:string};
 type BoardSnapshot={board:Data;view:View;basis:string;until:number;checkedAt:number};
-export type StagedResearchTurn={kind:'staged-research';projectId:string;scope:Stage;words:string[];lookup:string[];anchors:ResearchAnchor[];
+export type StagedResearchTurn={kind:'staged-research';projectId:string;scope:Stage;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];
   boardBasis:string;view:View;privateBasis:ResearchBasis;dataset?:Dataset;connectedBasis?:string};
 export function isStagedResearch(value:unknown):value is StagedResearchTurn{
   return isRecord(value)&&value.kind==='staged-research';
@@ -57,7 +58,7 @@ function rows(value:unknown,max:number):Data[]{
   return value;
 }
 
-function sharedHits(projectId:string,stage:'team'|'organization',board:Data,lookup:string[],anchors:ResearchAnchor[]){
+function sharedHits(projectId:string,stage:'team'|'organization',board:Data,lookup:string[],anchors:ResearchAnchor[],focus:string[]){
   const words=new Set(lookup),hits:Data[]=[];
   const projectName=typeof board.shareLabel==='string'&&board.shareLabel.length<=240&&!sensitive(board.shareLabel)
     ?board.shareLabel:'Shared project';
@@ -67,7 +68,7 @@ function sharedHits(projectId:string,stage:'team'|'organization',board:Data,look
       if(row.status!=='published'||!['fact','runbook','procedure'].includes(row.kind)||!uuid(knowledgeId)||!uuid(sourceId)||
         !counter(sourceRevision)||typeof title!=='string'||title.length>240||typeof text!=='string'||text.length>6000||
         sensitive(title)||sensitive(text))continue;
-      const hit=researchPassage(title,text,words,anchors);
+      const hit=researchPassage(title,text,words,anchors,focus);
       if(hit)hits.push({...hit,projectId,projectName,title,tier:stage,kind:row.kind,sourceId,knowledgeId,
         revision:sourceRevision,boardRevision:board.revision,...(uuid(row.replaces)?{correction:true}:{})});
     }
@@ -80,7 +81,7 @@ function sharedHits(projectId:string,stage:'team'|'organization',board:Data,look
     const canonical=procedure(row.patternId),title=canonical?.label??patternNames.get(row.patternId);
     if(!title||seen.has(row.patternId))continue;
     seen.add(row.patternId);
-    const hit=researchPassage(row.patternId,title,words,anchors);
+    const hit=researchPassage(row.patternId,title,words,anchors,focus);
     if(hit)hits.push({terms:hit.terms,excerpt:title,projectId,projectName,title,tier:stage,kind:'approved pattern',
       sourceId:row.patternId,revision:board.revision});
   }
@@ -121,6 +122,7 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
 
   const nextScope=action==='widen'?approvedScope:prior!.scope;
   const {words,lookup,anchors}=action==='ask'?researchSubject(question,prior!.words,prior!.anchors):previous;
+  const focus=action==='ask'?followUpFocus(question,anchors):previous.focus??[];
   const connectedDataset=nextScope==='connected'?(prior?.dataset??dataset) as Dataset:undefined;
   let result:Data,until=start.until,connectedBasis:string|undefined;
   if(connectedDataset){
@@ -134,7 +136,7 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
     result={...comparison.result,status:comparison.result.results.length?'partial':'unknown',synthetic:true};
   }else{
     if(nextScope==='connected')missing();
-    const hits=sharedHits(projectId,nextScope,start.board,lookup,anchors),results=hits.slice(0,maxResults);
+    const hits=sharedHits(projectId,nextScope,start.board,lookup,anchors,focus),results=hits.slice(0,maxResults);
     const reason=results.some(hit=>hit.correction)?'A published correction matched. Check the cited revision.':
       results.length?'Published evidence matched. Check the cited revisions before reaching a conclusion.':
       'No matching published evidence was visible in this scope.';
@@ -143,7 +145,7 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
   }
   access.checkPrivate(privateBasis);
   const nextStage=phases[phases.indexOf(nextScope)+1];
-  const next:StagedResearchTurn={kind:'staged-research',projectId,scope:nextScope,words,lookup,anchors,privateBasis,
+  const next:StagedResearchTurn={kind:'staged-research',projectId,scope:nextScope,words,lookup,anchors,focus,privateBasis,
     boardBasis:start.basis,view:start.view,dataset:connectedDataset,connectedBasis};
   return {next,result:{...result,checkedAt:start.checkedAt,scope:nextScope,canWiden:!!nextStage,nextScope:nextStage,...lease(until)}};
 }
@@ -152,7 +154,7 @@ function privateSeed(previous:ResearchTurn|StagedResearchTurn):ResearchBasis{
   if(isStagedResearch(previous)||previous.filter!==undefined||!Array.isArray(previous.basis)||
     !Array.isArray(previous.lookup)||!Array.isArray(previous.words)||!Array.isArray(previous.anchors)||
     !isRecord(previous.evidenceBasis)||typeof previous.localBasis!=='string')missing();
-  const {lookup,anchors,scopeTruncated,localBasis,evidenceBasis}=previous;
+  const {lookup,anchors,focus,scopeTruncated,localBasis,evidenceBasis}=previous;
   const basis=previous.basis.map(({id,generation})=>({id,generation}));
-  return {lookup,anchors,scopeTruncated,localBasis,evidenceBasis,basis};
+  return {lookup,anchors,focus,scopeTruncated,localBasis,evidenceBasis,basis};
 }

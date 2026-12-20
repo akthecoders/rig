@@ -62,8 +62,8 @@ const nativePanels=new Set(['overview','checkpoint','documents','sources','files
 const help=[
   'Workspace · Enter focus mode, exit focus mode, list projects, create project named Cedar, open project Cedar, list tasks, resume DEV 284, next tab, what is on screen?',
   'Work · Create a feature called retry policy, create incident named slow delivery, set next step to check the logs, what is blocking me?',
-  'Analysis · Plan how to verify retries, show my plan, revise goal to check the queue, preview goal reads, run goal investigation, save goal report, research retries, investigate this incident, show monitoring status, show test evidence, review delivery.',
-  'Files · List files, read file one, draft code for file one saying handle empty requests, show the diff, save file draft.',
+  'Analysis · Plan how to verify retries, show my plan, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, investigate this incident, show monitoring status, show test evidence, review delivery.',
+  'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
   'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
   'Review · Read the review, repeat, dismiss review. A fresh confirmation applies only the pending private operation. End conversation stops the microphone.'
@@ -204,7 +204,7 @@ async function notes(w:VoiceWork):Promise<VoiceResult|undefined>{
 // revision checks and writes stay outside inference. Generated text is never a turn.
 const readChoices=['list tasks','list projects','list incidents','what is on screen','show my plan','show goals',
   'list documents','list files','show the diff','list comments','show monitoring status','show test evidence',
-  'review delivery','show incident investigation','what is my next step','what is blocking me','what am I working on'];
+  'review delivery','show incident investigation','show tracked repositories','read the incident handoff','what is my next step','what is blocking me','what am I working on'];
 // TTS normally removes punctuation and collapses whitespace. Spell the
 // operators in a private patch before paginating the actual speech.
 function readSource(value:string){

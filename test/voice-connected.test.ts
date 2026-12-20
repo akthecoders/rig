@@ -143,3 +143,47 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
   assert.equal(remote.speakLocal,false);
   assert.equal(ledger.length,4);
 });
+
+if(process.env.HARNESS_VOICE_TEST==='1')test('local paired coding produces a bounded source proposal and separate advice without human audio',{timeout:90000},async t=>{
+  assert.ok(voiceReady(),'Requires the optional pinned on-device runtime.');
+  const dir=mkdtempSync('/private/tmp/rig-local-pair-'),socketPath=join(dir,'local.sock');
+  const child=spawn(process.execPath,[fileURLToPath(new URL('../src/daemon.ts',import.meta.url)),'--voice'],
+    {cwd:dir,stdio:'ignore',env:{HARNESS_HOME:dir,PATH:process.env.PATH,HOME:process.env.HOME}});
+  t.after(async()=>{
+    if(child.exitCode===null&&child.signalCode===null){
+      const done=once(child,'exit');
+      child.kill('SIGTERM');
+      const timer=setTimeout(()=>child.kill('SIGKILL'),5000);
+      try{await done}finally{clearTimeout(timer)}
+    }
+    rmSync(dir,{recursive:true,force:true});
+  });
+  for(let i=0;i<300&&!existsSync(socketPath)&&child.exitCode===null;i++)await delay(40);
+  assert.ok(existsSync(socketPath));
+  function send(route:string,body:Data={}){
+    const bytes=Buffer.from(JSON.stringify(body));
+    return new Promise<Data>((resolve,reject)=>{
+      const req=request({socketPath,agent:false,path:'/v2/voice/'+route,method:'POST',signal:AbortSignal.timeout(65000),
+        headers:{'content-type':'application/json','content-length':bytes.length,...(body.revision?{'x-rig-revision':body.revision}:{})}},res=>{
+        let data='';
+        res.setEncoding('utf8');
+        res.on('data',part=>data+=part);
+        res.on('error',reject);
+        res.on('end',()=>{
+          if(res.statusCode!==200)return reject(Error('Failed local model request for '+route+' ('+res.statusCode+')'));
+          try{resolve(JSON.parse(data))}catch{reject(Error('Malformed reply'))}
+        });
+      });
+      req.on('error',reject);req.end(bytes);
+    });
+  }
+  const status=await send('status');
+  assert.ok(status.code&&status.chat&&status.pairDestination?.includes('Qwen'));
+  const result=await send('code',{revision:status.revision,pairVersion:1,context:'export const limit = 4;\n',
+    text:'Change the value of limit from 4 to 7. Preserve the export and identifier. Return only the full revised TypeScript file.'});
+  assert.ok(typeof result.text==='string'&&/^\s*export const limit\s*=\s*7;?\s*$/.test(result.text),'Unexpected proposed edit.');
+  assert.equal(result.review?.mode,'sequential');
+  assert.equal(result.review?.version,1);
+  assert.ok(result.review.observations?.trim()?.length>10&&result.review.observations.length<=1600);
+  assert.equal((await send('status')).revision,status.revision);
+});

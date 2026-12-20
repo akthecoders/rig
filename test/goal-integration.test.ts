@@ -244,6 +244,9 @@ test('draft to reversal rehearsal, supplied CI and release evidence, no worker o
   const d=await call('delivery.prepare',{...edit,repository,base,head,fileIds:[fileId],
     plan:{summary:'Allow five entries',risks:['Slower reads'],checks:['unit']},critique:{findings:[],openQuestions:[]},
     pr:{title:'Adjust queue size',body:'Permit five objects.',rollback:'Restore three.'}});
+  assert.equal(d.sourceChecks[0].status,'clear');
+  assert.equal(d.sourceChecks[0].executed,false);
+  assert.ok(d.critique.assessment.some((row:string)=>row.includes('queue.ts')&&row.includes('No code or tests ran')));
   const key={...edit,deliveryId:d.deliveryId,expectedRevision:d.revision};
   const policy={toolchain:'node',checks:['unit'],withheld:['negative-case'],maxSteps:6,maxSeconds:30,maxOutputBytes:12000};
   const manifest=await call('delivery.manifest',{...key,policy});
@@ -309,9 +312,49 @@ test('central synthetic event intake binds enrollment, comparison, duplicate, id
   assert.equal((await list()).intakeBriefs[0].status,'reported_above_limit');
   await deliver({...event,eventId:randomUUID(),sequence:2,reading:{...reading,releaseArtifactId:randomUUID()}});
   assert.ok((await list()).intakeBriefs.some((r:Data)=>r.status==='unrelated_artifact'));
+  // Keep the unrelated private task active while the team handles the page.
+  const desk=await pilot(t),note='Check delivery receipts '+randomUUID();
+  const draft=await desk.call('work.saveDraft',{...desk.scope,baseRevision:'0',expectedRevision:'0',patch:{nextStep:note}});
+  const assign={title:'Follow up on the queue',kind:'oncall',ownerId:reader.principalId};
+  const manage=async(op:string,body:Data,identity=admin)=>{
+    const board=await send(identity,prefix+'work/list');
+    return send(identity,prefix+'work/'+op,{expectedRevision:board.revision,...body});
+  };
+  const intakeRef={version:1,sourceId,eventId:event.eventId};
+  // Management and evidence visibility are separate grants.
+  await assert.rejects(manage('assign',{...assign,intakeRef}));
+  await assert.rejects(manage('assign',{...assign,intakeRef},reader));
+  admin.grants!.push({...reader.grants![0],id:randomUUID()});
+  for(const invalid of [{...intakeRef,version:2},{...intakeRef,eventId:randomUUID()},
+    {...intakeRef,sourceId:randomUUID()},{...intakeRef,text:note}]){
+    await assert.rejects(manage('assign',{...assign,intakeRef:invalid}));
+  }
+  await assert.rejects(manage('assign',{...assign,kind:'task',intakeRef}));
+  const assigned=await manage('assign',{...assign,intakeRef});
+  assert.equal(JSON.stringify(assigned).includes(event.eventId),false);
+  const row=async()=> (await list()).tasks.find((x:Data)=>x.taskId===assigned.taskId);
+  assert.deepEqual((await row()).intakeRef,intakeRef);
+  await assert.rejects(manage('assign',{...assign,intakeRef}));
+  const transfer={taskId:assigned.taskId,ownerId:admin.principalId};
+  await assert.rejects(manage('handoff',{...transfer,intakeRef}));
+  await manage('handoff',transfer);
+  assert.equal((await row()).ownerId,admin.principalId);
+  assert.deepEqual((await row()).intakeRef,intakeRef);
+  assert.equal(JSON.stringify(state).includes(note),false);
+  assert.equal(JSON.stringify((await list()).audit).includes(event.eventId),false);
   reader.grants![0].active=false;
+  assert.equal((await row()).intakeRef,undefined);
   assert.equal(Object.hasOwn(await list(),'intakeBriefs'),false);
+  assert.equal(JSON.stringify(await list()).includes(event.eventId),false);
+  await manage('handoff',{taskId:assigned.taskId,ownerId:reader.principalId});
+  assert.equal((await row()).ownerId,reader.principalId);
+  assert.equal((await row()).intakeRef,undefined);
+  await desk.restart();
+  const resumed=await desk.call('session.resume',desk.scope);
+  assert.equal(resumed.checkpoint.drafts[0].draftId,draft.draftId);
+  assert.equal(resumed.checkpoint.drafts[0].body.nextStep,note);
   reader.grants![0].active=true;now+=190000;
+  assert.equal((await row()).intakeRef,undefined);
   await assert.rejects(deliver({...event,eventId:randomUUID(),sequence:3}));
   assert.equal(Object.hasOwn(await list(),'intakeBriefs'),false);
 });
@@ -516,6 +559,52 @@ test('controlled review ledger explains a missing response and a conflicting rep
   const check=(extra:Data={})=>call('delivery.correlate',{...key,branchPolicyFileId,pipelineFileId,...extra});
   const {ci,forge}=await check();
   assert.equal(ci.status,'reported_pass');
+  assert.equal(Object.hasOwn(ci,'branchTips'),false);
+  // A PR snapshot can lag the branch refs while the last head check is green.
+  const observedRef={source:'branch_ref',provider:target.provider,accountId:target.accountId,repoId:target.repoId,repository,observedAt};
+  const branchTips={base:{...observedRef,ref:base,commit:target.baseCommit},head:{...observedRef,ref:head,commit:target.headCommit}};
+  const boundPipeline={...pipeline,attempts:pipeline.attempts.map(row=>({...row,baseCommit:target.baseCommit}))};
+  const boundId=await write('both-commits',boundPipeline,'ci');
+  const withRefs=async (name:string,refs:Data,schemaVersion=3,checks=boundId)=>{
+    const policy=await write('tips-'+name,{schemaVersion,target,requiredChecks:['quorum'],observedAt,branchTips:refs});
+    return check({branchPolicyFileId:policy,pipelineFileId:checks});
+  };
+  const match=await withRefs('fresh',branchTips);
+  assert.equal(match.schemaVersion,3);
+  assert.equal(match.ci.status,'reported_pass');
+  assert.equal(match.ci.branchTips.status,'reported_match');
+  assert.equal(match.forge.submissionAllowed,false);
+  const unbound=await withRefs('head-only',branchTips,3,pipelineFileId);
+  assert.equal(unbound.ci.status,'incomplete');
+  const advancedBase={...target,baseCommit:'f'.repeat(40)};
+  const movedPolicy=await write('advanced-base',{schemaVersion:3,target:advancedBase,requiredChecks:['quorum'],observedAt,
+    branchTips:{...branchTips,base:{...branchTips.base,commit:advancedBase.baseCommit}}});
+  const oldAttempt=await write('old-attempt',{...boundPipeline,target:advancedBase},'ci');
+  const reused=await check({branchPolicyFileId:movedPolicy,pipelineFileId:oldAttempt});
+  assert.equal(reused.ci.branchTips.status,'reported_match');
+  assert.equal(reused.ci.status,'incomplete');
+  assert.equal(reused.ci.coverageComplete,false);
+  for(const side of ['base','head'] as const){
+    for(const [label,changes,expected] of [
+      ['moved',{commit:'c'.repeat(40)},'mismatch'],
+      ['other-repository',{repoId:'foreign'},'mismatch'],
+      ['other-branch',{ref:'other'},'mismatch'],
+      ['before-job',{observedAt:observedAt-1},'incomplete'],
+      ['future',{observedAt:observedAt+3600000},'incomplete']
+    ] as const){
+      const data={...branchTips,[side]:{...branchTips[side],...changes}};
+      const result=await withRefs(side+'-'+label,data);
+      assert.equal(result.ci.status,expected);
+      assert.equal(result.ci.branchTips.status,expected);
+      assert.equal(result.ci.coverageComplete,false);
+      assert.equal(result.forge.submissionAllowed,false);
+      assert.equal(result.applicationAllowed,false);
+      assert.equal(result.executionAllowed,false);
+    }
+  }
+  await assert.rejects(withRefs('missing',{base:branchTips.base}));
+  await assert.rejects(withRefs('mixed-version',branchTips,2));
+  await assert.rejects(withRefs('same-response',{...branchTips,head:{...branchTips.head,source:'pull_request'}}));
   const undated=await write('undated-policy',{target,requiredChecks:['quorum']});
   assert.equal((await check({branchPolicyFileId:undated})).ci.status,'incomplete');
   const hour=3600_000;
@@ -708,4 +797,264 @@ test('research keeps incident identity and environment across follow-ups, and ci
   assert.ok(find('other detail '.repeat(44)+text)?.excerpt.includes('INC-4'));
   const switched=researchSubject('What about INC-42?',next.words,next.anchors);
   assert.deepEqual(switched.anchors.map(a=>a.text),['inc-42']);
+});
+
+test('HTTP graph binds unique endpoints across services and limits impact to three hops',async t=>{
+  const {bind,call}=await pilot(t);
+  const add=async(name:string,path:string,text:string)=>call('context.refresh',{...await bind(name),revision:'1',files:[{path,text}]});
+  await add('gateway','gateway.ts',"await fetch('http://orders/items');");
+  await add('orders','orders.ts',"import express from 'express';\nconst app = express();\napp.get('/setting');\napp.get('/items', handler);\nawait fetch('http://billing/items');");
+  await add('billing','billing.py',"from fastapi import FastAPI\napp = FastAPI()\n@app.get('/items')\ndef bill():\n    return requests.get('http://ledger/items')");
+  await add('audit','audit.js',"await fetch('http://ledger/health');\n// fetch('http://ledger/items');");
+  const code="import express from 'express';\nconst app = express();\napp.get('/items', ledger);\napp.get('/health', live);";
+  const final=await add('ledger','app.js',code);
+  const services=(await call('graph.neighbors',{kind:'service'})).nodes;
+  const roots=(await call('graph.neighbors',{kind:'endpoint'})).nodes;
+  assert.ok(!roots.some((n:Data)=>n.name==='GET /setting'));
+  const gateway=services.find((n:Data)=>n.name==='gateway');
+  const details=await Promise.all(roots.filter((n:Data)=>n.name==='GET /items')
+    .map((n:Data)=>call('graph.detail',{nodeId:n.id})));
+  const item=details.find(d=>d.node.sourceIds.includes(final.source.id))?.node;
+  assert.ok(item,'expected a route node for the selected service');
+  const owner=details.find(d=>d.node.sourceIds.includes(services.find((s:Data)=>s.name==='orders')?.sourceIds?.[0]))?.node??
+    details.map(d=>d.node).find(n=>n.id!==item.id);
+  const downstream=await call('impact.preview',{nodeId:owner.id,direction:'outgoing',depth:3});
+  assert.ok(downstream.paths.length&&downstream.paths.every((path:Data)=>path.originBasis==='owning_service'));
+  const hops=async(nodeId:string,direction:string)=>(await call('impact.preview',{nodeId,direction,depth:3})).paths
+    .map((path:Data)=>[path.service.name,path.hops]);
+  assert.deepEqual(await hops(gateway.id,'outgoing'),[['orders',1],['billing',2],['ledger',3]]);
+  assert.deepEqual(await hops(item.id,'incoming'),[['billing',1],['orders',2],['gateway',3]]);
+  const changed=await call('context.refresh',{sourceId:final.source.id,version:final.source.version,generation:final.generation,
+    revision:'2',files:[{path:'app.js',text:code.replace("get('/items'","post('/items'")}]});
+  assert.equal(changed.stats.parsed,1);
+  const replacement=(await call('graph.neighbors',{kind:'endpoint'})).nodes.find((n:Data)=>n.name==='POST /items');
+  assert.ok(replacement);
+  assert.deepEqual(await hops(replacement.id,'incoming'),[]);
+  await assert.rejects(call('graph.detail',{nodeId:item.id}));
+});
+
+test('planning separates source needs, bounds investigation and keeps explicit scope after revision',async t=>{
+  const {call,file,edit,scope}=await pilot(t);
+  const first=await file('requests.txt','worker retry timeout','logs');
+  const second=await file('aggregate.txt','worker retry overflow','logs');
+  const contract=await file('budget.txt','delivery window 90','contract');
+  await file('noise.txt','queue latency private');
+  const result=await call('goal.open',{...edit,
+    outcome:'Check the logs for "retry; then backoff" and inspect the contract for delivery window and verify the metrics for queue latency',
+    budget:{calls:2,bytes:10000}});
+  assert.deepEqual(result.criteria.map((c:Data)=>c.sourceKind),['logs','contract','metrics']);
+  assert.ok(result.criteria[0].query.includes('retry; then backoff'));
+  assert.equal(result.nodes.length,2);
+  assert.ok(result.nodes.some((n:Data)=>n.sourceId===contract));
+  assert.match(result.results[2].reason,/metrics/);
+  const explicit=[{type:'research',query:'worker',sourceIds:[first,second]}];
+  const named=await call('goal.open',{...edit,criteria:explicit,outcome:'Review worker reports'});
+  const key={...scope,goalId:named.goalId};
+  const revised=await call('goal.revise',{...key,expectedRevision:named.revision,outcome:'Check the contract for budget'});
+  assert.deepEqual(revised.criteria,named.criteria);
+  const plan=await call('goal.preview',{...key,expectedRevision:revised.revision});
+  const done=await call('goal.start',{...key,expectedRevision:plan.revision,previewId:plan.previewId});
+  assert.equal(done.budget.spentCalls,2);
+  assert.equal(done.results[0].status,'unknown');
+  assert.deepEqual(new Set(done.results[0].evidence.map((c:Data)=>c.sourceId)),new Set([first,second]));
+});
+
+test('follow-up research keeps the environment and exact incident, without inheriting the wrong subject',async t=>{
+  const {call,bind}=await pilot(t);
+  await call('context.refresh',{...await bind('cobalt'),revision:'1',files:[
+    {path:'INC-14.md',text:'INC-140 in staging: p95 latency 170 ms\nINC-14 in production: p95 latency 92 ms'},
+    {path:'INC-14 production.md',text:'INC-140 in staging: latency spike'}
+  ]});
+  const ask=(turnId:string,question:string)=>call('research.ask',{turnId,question},true);
+  const search=await call('research.open',{question:'INC-14 latency in production',mode:'context'},true);
+  assert.equal(search.results.length,1);
+  assert.match(JSON.stringify(search.results),/92 ms/);
+  assert.doesNotMatch(JSON.stringify(search.results),/170 ms|INC-140/);
+  const lost=await ask(search.turnId,'What about queue depth?');
+  assert.equal(lost.results.length,0);
+  const again=await ask(lost.turnId,'What about p95?');
+  assert.match(JSON.stringify(again.results),/92 ms/);
+});
+
+test('Studio paired coding consent is bound to the current source, destination and separate save',async t=>{
+  const {studioFiles}=await import('../src/studio-files.ts');
+  const {file,call,scope}=await pilot(t);
+  const fileId=await file('batch.ts','export const batch = 4;');
+  const output:string[]=[],requests:Data[]=[];
+  let revision='v1';
+  const editor=studioFiles((op,input)=>call(op,{...scope,...input}),async()=>'1',
+    (...parts)=>output.push(parts.join(' ')),async(action,body)=>{
+      if(action==='status')return {revision,chat:true,code:true,codeDestination:'Test code',pairDestination:'Test chat'};
+      assert.equal(action,'code');requests.push(body!);
+      return {text:'export const batch = 5;',review:{version:1,mode:'parallel',observations:'Test a batch of five.'}};
+    },()=>'fixture');
+  const read=()=>call('file.open',{...scope,fileId});
+  await editor.command('/files','');
+  await editor.command('/file','1');
+  const preview=()=>editor.command('/file-model','paired "Raise the batch to 5"');
+  await preview();
+  assert.equal(requests.length,0);
+  revision='v2';
+  await assert.rejects(editor.command('/file-model-send','confirm'));
+  assert.equal(requests.length,0);
+  await preview();
+  await editor.command('/file-model-send','confirm');
+  assert.equal(requests[0].context,'export const batch = 4;');
+  assert.equal(requests[0].pairVersion,1);
+  assert.equal((await read()).hasDraft,false);
+  assert.match(output.join('\n'),/Test a batch of five/);
+  await editor.command('/file-model-keep','confirm');
+  assert.equal((await read()).text,'export const batch = 5;');
+  await assert.rejects(editor.command('/file-model-keep','confirm'));
+  assert.equal(requests.length,1);
+});
+
+test('conflict preview combines independent changes on the current base and rejects stale saves',async t=>{
+  const {scope,edit,file,call,restart}=await pilot(t);
+  const fileId=await file('merge.ts','a\r\nb\r\nc\r\n'),key={...scope,fileId};
+  const {baseDigest}=await call('file.open',key);
+  await call('file.saveDraft',{...edit,fileId,baseDigest,expectedRevision:'0',text:'A\r\nb\r\nc\r\n'});
+  await call('file.replace',{...key,baseDigest,expectedRevision:'1',text:'a\r\nb\r\nC\r\n'});
+  await restart();
+  const {rebasePreview:p}=await call('file.diff',key);
+  assert.equal(p.status,'ready');
+  assert.equal(p.fileId,fileId);
+  assert.equal(p.text,'A\r\nb\r\nC\r\n');
+  assert.ok(p.diff.includes('+A')&&!p.diff.includes('-C'));
+  assert.equal((await call('file.open',key)).text,'A\r\nb\r\nc\r\n');
+  const keep={...edit,fileId,baseDigest:p.baseDigest,expectedRevision:p.draftRevision,text:p.text,rebase:true};
+  await call('file.replace',{...key,baseDigest:p.baseDigest,expectedRevision:p.revision,text:'Z\r\nb\r\nC\r\n'});
+  await assert.rejects(call('file.saveDraft',keep),{status:409});
+  const {rebasePreview:later}=await call('file.diff',key);
+  assert.equal(later.status,'conflict');
+  assert.equal(later.text,undefined);
+  await call('file.saveDraft',{...keep,baseDigest:later.baseDigest,text:'AZ\r\nb\r\nC\r\n'});
+  assert.equal((await call('file.diff',key)).rebasePreview,undefined);
+  assert.equal((await call('file.open',key)).text,'AZ\r\nb\r\nC\r\n');
+});
+
+test('source-code requests use mapped code and incident research keeps looking beyond wrong identifiers and environments',async t=>{
+  const {bind,call,scope,edit,file}=await pilot(t);
+  await call('context.refresh',{...await bind('worker'),revision:'1',files:[
+    {path:'src/worker.ts',text:'export function drain() {}'},{path:'notes.md',text:'drain the water'}]});
+  const goal=await call('goal.open',{...edit,outcome:'Check source code for drain'});
+  assert.equal(goal.nodes.length,1);
+  const manual=await call('goal.open',{...edit,outcome:'Restricted scope',criteria:[{type:'research',query:'drain',sourceKind:'source'}]});
+  assert.equal(manual.nodes.length,0);
+  const wrong=await file('a.log','INC-140 latency in staging 170 ms','logs');
+  const right=await file('z.log','INC-14 latency in production 92 ms','logs');
+  const logs=await call('goal.open',{...edit,outcome:'Check logs for INC-14 latency in production'});
+  const key={...scope,goalId:logs.goalId};
+  const plan=await call('goal.preview',{...key,expectedRevision:logs.revision});
+  const done=await call('goal.start',{...key,expectedRevision:plan.revision,previewId:plan.previewId});
+  const ids=done.results[0].evidence.map((e:Data)=>e.sourceId);
+  assert.ok(ids.includes(right));assert.ok(!ids.includes(wrong));
+});
+
+test('Studio compares, stages then confirms a combined draft without silently replacing a changed base',async t=>{
+  const {studioFiles}=await import('../src/studio-files.ts');
+  const {call,scope,file}=await pilot(t);
+  const fileId=await file('merge.ts','a\nb\nc\n');
+  const editor=studioFiles((op,input)=>call(op,{...scope,...input}),async()=>'1',()=>{},async()=>{throw Error()},()=>'fixture');
+  const read=()=>call('file.open',{...scope,fileId});
+  await editor.command('/files','');
+  await editor.command('/file','1');
+  await editor.command('/file-save',JSON.stringify('A\nb\nc\n'));
+  await editor.command('/file-replace',JSON.stringify('a\nb\nC\n'));
+  await editor.command('/file-compare','');
+  await editor.command('/file-rebase','preview');
+  assert.equal((await read()).text,'A\nb\nc\n');
+  await editor.command('/file-rebase','confirm');
+  assert.equal((await read()).text,'A\nb\nC\n');
+  assert.equal((await read()).conflict,false);
+});
+
+test('changed requirement to cross-service design, discussion, incident interruption and review of an exact private draft',async t=>{
+  const {bind,call,scope,edit,file,restart}=await pilot(t);
+  const ticket=await file('notes/packing.txt','Limit the parcel manifest to 8 entries.','ticket');
+  const original=await call('file.open',{...scope,fileId:ticket});
+  await call('file.replace',{...scope,fileId:ticket,baseDigest:original.baseDigest,expectedRevision:'1',text:'Limit the parcel manifest to 12 entries.'});
+  const reader=[
+    'package caller','import n "net/http"','func forward(){',
+    ' req, err := n.NewRequestWithContext(ctx,n.MethodPost,"http://packing/manifest",body)',
+    ' if err != nil { return }',' n.DefaultClient.Do(req)',' n.Get("http://packing/status")','}'].join('\n');
+  const receiver=[
+    'package packing','import h "net/http"','func serve(){',' mux := h.NewServeMux()',
+    ' mux.HandleFunc("POST /manifest", handle)',' mux.HandleFunc("/status", status)','}'].join('\n');
+  const follow=async(name:string,path:string,text:string)=>call('context.refresh',{...await bind(name),revision:'1',files:[{path,text}]});
+  await follow('dispatch','src/send.go',reader);
+  await follow('packing','main.go',receiver);
+  await follow('auditor','audit.js',"fetch('http://packing/status');");
+  const endpoints=(await call('graph.neighbors',{kind:'endpoint'})).nodes;
+  async function impact(name:string){
+    const node=endpoints.find((row:Data)=>row.name===name);
+    assert.ok(node,'Missing '+name);
+    const paths=(await call('impact.preview',{nodeId:node.id,direction:'incoming',depth:3})).paths;
+    return paths.map((p:Data)=>p.service.name).sort();
+  }
+  assert.deepEqual(await impact('POST /manifest'),['dispatch']);
+  assert.deepEqual(await impact('* /status'),['auditor','dispatch']);
+  const outcome='Raise the parcel manifest limit to twelve.';
+  const goal=await call('goal.open',{...edit,outcome,criteria:[{type:'contains',query:'12 entries',sourceIds:[ticket]}]});
+  const run={...scope,goalId:goal.goalId};
+  const window=await call('goal.preview',{...run,expectedRevision:goal.revision});
+  const done=await call('goal.start',{...run,previewId:window.previewId,expectedRevision:window.revision});
+  assert.equal(done.status,'verified');
+  const {previewId,previewDigest}=await call('goal.report',{...run,expectedRevision:done.revision});
+  const {documentId}=await call('document.create',{...scope,previewId,previewDigest,expectedRevision:'0'});
+  const doc={...scope,documentId};
+  const initial=await call('document.get',doc);
+  assert.ok(initial.sourcesCurrent);
+  const first=initial.blocks.find((b:Data)=>b.text===outcome);
+  const {threadId}=await call('thread.create',{...doc,expectedRevision:'1',expectedThreadRevision:'0',
+    anchor:{blockId:first.id,from:0,to:outcome.length,quote:outcome},message:'How does the caller handle a larger manifest?'});
+  const attached={...doc,threadId},replacement=outcome+' Dispatch splits larger manifests before posting to Packing.';
+  const {suggestionId}=await call('suggestion.prepare',{...attached,expectedRevision:'1',expectedThreadRevision:'1',replacement});
+  const ids={...attached,suggestionId};
+  const suggestion=await call('suggestion.get',ids);
+  const decision={...ids,expectedRevision:suggestion.revision,expectedThreadRevision:suggestion.threadRevision,
+    expectedSuggestionRevision:suggestion.suggestionRevision,inspectionToken:suggestion.inspectionToken,
+    proposalDigest:suggestion.proposalDigest,decision:'accept'};
+  assert.equal((await call('suggestion.decide',decision)).revision,'2');
+  const proposed='export const parcelLimit = 12;\n';
+  const fileId=await file('client/limit.ts','export const parcelLimit = 8;\n');
+  const current={...scope,fileId};
+  const {baseDigest}=await call('file.open',current);
+  await call('file.saveDraft',{...edit,fileId,baseDigest,expectedRevision:'0',text:proposed});
+  const event={id:'drill-change-01',type:'incident.triggered',reference:'PACK-07',title:'Queue lag',
+    inputs:[{kind:'pager',text:'Queue lag increased to 95 seconds.'},{kind:'metrics',text:'p95 lag 95 seconds, measured at 06:40 UTC.'}]};
+  assert.ok((await call('trigger.import',{event})).received);
+  await restart();
+  assert.ok((await call('trigger.import',{event})).duplicate);
+  const pages=(await call('work.list')).items.filter((row:Data)=>row.reference==='PACK-07');
+  assert.equal(pages.length,1);
+  const page=pages[0];
+  const summary=await call('work.get',{taskId:page.taskId,workItemId:page.workItemId});
+  assert.equal(summary.incoming.kind,'incident');
+  assert.notEqual(summary.incoming.sessionId,scope.sessionId);
+  const recovered=await call('document.get',doc);
+  assert.ok(recovered.blocks.some((b:Data)=>b.text===replacement));
+  assert.ok(recovered.sourcesCurrent);
+  assert.equal((await call('file.open',current)).text,proposed);
+  assert.ok((await call('file.diff',current)).diff.includes('+export const parcelLimit = 12;'));
+  const proposal=await call('delivery.prepare',{...edit,repository:'packing/dispatch',base:'main',head:'parcel-limit',
+    fileIds:[fileId],plan:{summary:outcome,risks:['Mixed versions'],checks:['boundary']},
+    critique:{findings:[],openQuestions:[]},pr:{title:'Adjust manifest size',body:replacement,rollback:'Restore eight.'}});
+  assert.equal(proposal.sourceChecks[0].status,'clear');
+  assert.equal(proposal.sourceChecks[0].executed,false);
+  assert.equal(proposal.actionMode,'local_review_only');
+  assert.notEqual(proposal.ci.status,'reported_pass');
+});
+
+test('Go transport references require a recognizable client and unchanged request',async()=>{
+  const {goHttpFacts}=await import('../src/context/go-http.ts');
+  const facts=(lines:string[],pkg='net/http')=>goHttpFacts(['package caller','import n "'+pkg+'"','func test(){',...lines,'}'],50);
+  const make='req, err := n.NewRequest("POST","http://packing/manifest",body)';
+  const send='n.DefaultClient.Do(req)';
+  assert.equal(facts([make,send]).calls[0].constructionLine,4);
+  assert.equal(facts([make,send]).calls[0].line,5);
+  for(const rows of [[make],[make,'req.URL = other',send],[make,'req = prior',send],[make,'unknown.Do(req)'],
+    ['// n.Get("http://packing/manifest")'],['n.Get(dst)'],['_ = `n.Get("http://packing/manifest")`']])
+    assert.equal(facts(rows).calls.length,0);
+  assert.equal(facts([make,send],'example.invalid/http').calls.length,0);
 });

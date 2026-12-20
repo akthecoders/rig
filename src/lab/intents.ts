@@ -36,3 +36,34 @@ export function lexicalTerms(text:string){
   const words=normalize(text).match(/[\p{Letter}\p{Number}]+/gu)??[]
   return [...new Set(words.filter(x=>!stop.has(x)))].slice(0,16)
 }
+
+const lookupVerbs=new Set('check compare describe fetch find get inspect list look lookup read retrieve search show summarize view'.split(' '))
+const changeVerbs=new Set(('acknowledge add apply approve archive assign cancel change close create delete deploy disable dismiss edit enable execute '+
+  'grant invite merge modify move patch post publish remove rename reset restart revoke rollback rotate run save send set '+
+  'start stop submit trigger unassign undo update upload write').split(' '))
+const nextAction=new Set(['and','or','then'])
+
+function singular(word:string){
+  if(!/^[a-z]{4,}$/.test(word))return word
+  if(/[^aeiou]ies$/.test(word))return word.slice(0,-3)+'y'
+  if(/(?:ches|shes|sses|xes|zes)$/.test(word))return word.slice(0,-2)
+  if(word.endsWith('s')&&!/(?:ss|us|is)$/.test(word))return word.slice(0,-1)
+  return word
+}
+
+// Names are lexical hints only. Descriptions, annotations and schemas never
+// participate in matching or in deciding whether an effect is permitted.
+export function discoveryTerms(text:string,question=false){
+  const split=text.normalize('NFKC').replace(/(\p{Lu})(\p{Lu}\p{Ll}{2})/gu,'$1 $2')
+  const normalized=normalize(split).replace(/\bpull requests?\b/g,'pr').replace(/\bservice level objectives?\b/g,'slo')
+  const words=normalized.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)??[]
+  const first=words.findIndex(word=>lookupVerbs.has(word)||changeVerbs.has(word))
+  const compound=first>=0&&lookupVerbs.has(words[first])?
+    words.findIndex((word,index)=>index>first&&nextAction.has(words[index-1])&&changeVerbs.has(word)):-1
+  const action=compound>=0?compound:first
+  const isQuestion=question&&/^(?:how|what|when|where|which|who|why|never|avoid|don['’]t|do not)\b/u.test(normalized)
+  const verb=isQuestion?undefined:words[action]
+  const intent=isQuestion?'lookup':verb?(changeVerbs.has(verb)?'change':'lookup'):'unknown'
+  const terms=[...new Set(words.filter((word,index)=>!stop.has(word)&&(isQuestion||index!==first&&index!==action)).map(singular))]
+  return {terms:terms.slice(0,16),verb,intent} as const
+}

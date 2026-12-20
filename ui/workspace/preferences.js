@@ -13,6 +13,12 @@ export function preferenceNotice(state){
   return [state?.reminder?.reason,state?.suggestion?.reason].filter(Boolean).join(' · ');
 }
 
+export function taskEvidenceNotice(state,hint,revision){
+  if(!state?.learning||hint?.version!==1||hint.preferenceRevision!==state.revision||
+    hint.taskRevision!==revision||!Number.isSafeInteger(hint.expiresAt)||hint.expiresAt<=Date.now())return '';
+  return hint.suggestion+' '+hint.reason;
+}
+
 export function preferencePanel(project,state,canApply){
   const saved='Project evidence detail · '+styleName(state.style)+expiry(state.expiresAt);
   const suggestion=state.suggestion&&`<article class="facts"><strong>Suggested preference</strong>
@@ -38,7 +44,7 @@ export function preferenceFields(state){
   const schedule=state.schedule;
   const hour=(name,label,selected)=>`<label>${label}<select name="${name}">
     ${Array.from({length:24},(_,n)=>`<option value="${n}" ${n===selected?'selected':''}>${time(n)}</option>`).join('')}</select></label>`;
-  return `<label class="preferenceChoice"><input type="checkbox" name="learning" ${state.learning?'checked':''}> Learn from my explicit evidence choices</label>
+  return `<label class="preferenceChoice"><input type="checkbox" name="learning" ${state.learning?'checked':''}> Learn from my evidence display choices and accepted reviews. Suggest evidence types I have used in similar tasks during the last 30 days.</label>
     <label class="preferenceChoice"><input type="checkbox" name="patternLearning" ${state.patternLearning?'checked':''}> Count reviewed workflows privately for 30 days. Sharing an abstract pattern requires a separate team decision.</label>
     <label class="preferenceChoice"><input type="checkbox" name="scheduled" ${schedule?'checked':''}> Schedule a briefing reminder</label>
     <fieldset id="preference-schedule" ${schedule?'':'disabled'}><legend>Briefing and quiet hours</legend>

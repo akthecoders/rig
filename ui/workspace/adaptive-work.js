@@ -24,13 +24,20 @@ function goalForm(s,t){
   const draft=s.goalForm;
   return `<form data-ad-form="goal-save" class="ad-section ad-fields">
     <h3>${s.goal?'Revise goal':'Open a goal'}</h3>${area('outcome','Desired outcome',draft.outcome,required)}
+    ${draft.brief?`<p class="ad-card">Requirement · ${esc(draft.name)} · revision ${esc(draft.brief.revision)} · draft ${esc(draft.brief.draftRevision)}.
+      This snapshot is excluded from supporting evidence. Review each proposed check before saving.
+      ${draft.omitted?esc(draft.omitted)+' other lines were omitted.':''}</p>`:''}
     <div class="ad-row"><h4>Acceptance criteria</h4>${btn('goal-add-criterion','Add criterion',{disabled:draft.criteria.length>=6})}</div>
     ${draft.criteria.map((row,i)=>`<fieldset class="ad-card ad-fields"><legend>Criterion ${i+1}</legend>
-      ${select('type'+i,'Type',criterionTypes,row.type)}${area('query'+i,'Question, decision or exact text',row.query,required)}
+      ${select('type'+i,'Type',criterionTypes,row.type)}${area('query'+i,'Question, decision or exact text',row.query,
+        draft.criteria.length===1?'maxlength="2000" placeholder="For research, leave blank to use the desired outcome"':required)}
+      ${i?select('after'+i,'Start after',[['','No prerequisite'],...draft.criteria.slice(0,i).map((_,j)=>[String(j+1),'Check '+(j+1)+' is satisfied'])],String(row.after??'')):''}
+      <label><input type="checkbox" name="compare${i}" ${row.crossCheck?'checked':''}> Research · Look for a second distinct passage</label>
       ${field('kind'+i,'Limit to source kind',row.sourceKind??'','maxlength="60"')}
       ${field('age'+i,'Maximum evidence age in seconds',row.maxAgeSeconds??'','type="number" min="1" max="2592000"')}
       ${s.files?.length?`<details><summary>Choose exact snapshots</summary><div class="ad-checklist">${s.files.map(file=>
         `<label><input type="checkbox" name="source${i}" value="${esc(file.fileId)}" ${row.sourceIds?.includes(file.fileId)?'checked':''}><span>${esc(file.name)}</span></label>`).join('')}</div></details>`:''}
+      ${row.sourceIds?.some(id=>!s.files.some(file=>file.fileId===id))?'<small>Source selections outside this file list are retained.</small>':''}
       ${draft.criteria.length>1?btn('goal-remove-criterion','Remove criterion',{id:i}):''}
     </fieldset>`).join('')}
     ${s.goal?'':`<details class="ad-card"><summary>Read budget</summary><div class="ad-fields">
@@ -43,7 +50,7 @@ function goalForm(s,t){
 function goalDetail(s,t){
   const {esc,btn,area,select,submit}=t;
   const goal=s.goal,budget=goal.budget;
-  const stopped=goal.status==='cancelled',paused=goal.status==='paused',active=!stopped&&!paused;
+  const stopped=goal.status==='cancelled',paused=goal.status==='paused',stale=goal.status==='stale',active=!stopped&&!paused&&!stale;
   const decision=s.goalDecision;
   const report=s.report;
   return `<section class="ad-section"><div class="ad-actions">${btn('goal-list','All goals')}${btn('goal-refresh','Refresh')}</div>
@@ -52,24 +59,34 @@ function goalDetail(s,t){
       <small>${budget.spentCalls} of ${budget.calls} reads · ${budget.spentBytes.toLocaleString()} of ${budget.bytes.toLocaleString()} bytes</small>
       <div class="ad-actions">${active?btn('goal-edit','Revise goal')+btn('goal-pause','Pause'):''}
         ${paused?btn('goal-resume','Resume',{primary:true}):''}${!stopped?btn('goal-stop-prompt','Stop goal'):''}
-        ${btn('goal-report','Prepare report')}</div>
+        ${stale?btn('goal-brief','Review updated requirement',{id:goal.brief.fileId}):stopped?'':btn('goal-report','Prepare report')+btn('goal-design','Draft design')}</div>
     </div>${priorityView(s,t)}
     ${s.stopGoal?`<section class="ad-card"><h3>Stop this goal?</h3><p>Keep the recorded observations and close the goal to further reads.</p>
       <div class="ad-actions">${btn('goal-stop','Stop and keep history',{primary:true})}${btn('goal-stop-cancel','Continue goal')}</div></section>`:''}
     ${report?`<section class="ad-card ad-accent"><h3>${esc(report.title)}</h3>
+      ${report.draftRequest?s.designRoute?`<div class="ad-card"><h4>Review optional model request</h4>
+        <p>Chat · ${esc(s.designRoute.destination)}</p>
+        <p>Only the instruction and passages below will be sent. This can include private source text.</p>
+        <p>${esc(report.draftRequest.text)}</p><pre class="ad-wrap" tabindex="0">${esc(report.draftRequest.context)}</pre>
+        <div class="ad-actions">${btn('goal-design-send','Send displayed request')}${btn('goal-design-dismiss','Keep local draft')}</div></div>`:
+        btn('goal-design-review','Review optional Chat proposal'):''}
       ${report.blocks.map(block=>`<p class="ad-wrap">${esc(block.text)}</p>`).join('')}
       <div class="ad-actions">${btn('goal-report-save','Create private document',{primary:true})}${btn('goal-report-close','Close preview')}</div></section>`:''}
     ${s.document?`<section class="ad-card"><p>Private report saved.</p>${btn('goal-report-open','Open in Documents',{primary:true})}</section>`:''}
     <div class="ad-stack"><h3>Criteria and evidence</h3>
       ${goal.results.map((result,index)=>{
         const criterion=goal.criteria[index];
-        return `<article class="ad-card"><div class="ad-row"><strong>${esc(criterion.query)}</strong><span class="ad-status">${esc(pretty(result.status))}</span></div>
+        return `<article class="ad-card"><div class="ad-row"><strong>Check ${index+1} · ${esc(criterion.query)}</strong><span class="ad-status">${esc(pretty(result.status))}</span></div>
+          ${criterion.after?'<small>Requires check '+esc(criterion.after)+'</small>':''}
+          ${criterion.sourceKind||criterion.sourceIds||criterion.maxAgeSeconds?`<small>${[
+            criterion.sourceKind&&'Source kind · '+criterion.sourceKind,criterion.sourceIds&&'Named snapshots · '+criterion.sourceIds.length,
+            criterion.maxAgeSeconds&&'Maximum age · '+criterion.maxAgeSeconds+' seconds'].filter(Boolean).map(esc).join(' · ')}</small>`:''}
           <p>${esc(result.reason)}</p>
           ${result.evidence.length?`<details><summary>${result.evidence.length} cited ${result.evidence.length===1?'observation':'observations'}</summary>
-            ${result.evidence.map(cite=>`<div class="ad-card"><strong>${esc(cite.name)}</strong>
+            ${result.evidence.map((cite,i)=>`<div class="ad-card"><strong>${i+1} · ${esc(cite.name)}</strong>
               <small>Revision ${esc(cite.revision)}${cite.line?' · line '+esc(cite.line):''} · ${esc(cite.coverage)}</small>
               ${cite.excerpt?`<pre tabindex="0">${esc(cite.excerpt)}</pre>`:''}</div>`).join('')}</details>`:''}
-          ${active&&['human','research'].includes(criterion.type)?btn('goal-decision-open','Record decision',{id:result.criterionId}):''}
+          ${active&&!result.waiting&&['human','research'].includes(criterion.type)?btn('goal-decision-open','Record decision',{id:result.criterionId}):''}
           ${decision===result.criterionId?`<form data-ad-form="goal-decide" class="ad-fields">
             ${select('verdict','Finding',[['satisfied','Satisfied'],['disproved','Disproved']],'satisfied')}
             ${area('reason','Decision reason','','required maxlength="600"')}<div class="ad-actions">${submit('Record decision')}${btn('goal-decision-close','Cancel')}</div></form>`:''}
@@ -252,7 +269,7 @@ function deliveryDetail(s,t){
     <article class="ad-card ad-accent"><div class="ad-row"><h3>${esc(pr.title)}</h3><span class="ad-status">${esc(pretty(record.status))}</span></div>
       <p>${esc(bundle.repository)} · ${esc(bundle.base)} ← ${esc(bundle.head)}</p>
       <small>${bundle.files.length} changed ${bundle.files.length===1?'file':'files'} · Revision ${esc(record.revision)}</small>
-      <div class="ad-actions">${btn('delivery-edit','Edit review')}${record.status!=='stale'?btn('delivery-manifest-open','Verification rehearsal'):''}
+      <div class="ad-actions">${btn('delivery-edit','Edit review')}${record.status!=='stale'?btn('delivery-manifest-open','Check evidence and rehearsal'):''}
       ${record.reviewDigest?btn('delivery-review-open','Record review',{primary:true}):''}</div></article>
     ${s.deliveryReview?`<article class="ad-card"><h3>Record this exact review?</h3>
       <p>This saves a private review receipt for the bundle, evidence and pull request draft below.</p>
@@ -299,6 +316,39 @@ const verificationStages=['baseline','candidate','withheld'];
 const simulatedOutcomes=[['','Missing'],['passed','Reported pass'],['failed','Reported fail'],['unavailable','Unavailable']];
 const manifestRows=policy=>verificationStages.flatMap(stage=>(stage==='withheld'?policy.withheld:policy.checks).map(checkId=>({stage,checkId})));
 
+function deliveryChecks(s,t){
+  const {esc,select,btn,submit}=t,report=s.checkReport;
+  if(!s.checkFiles)return btn('delivery-checks-open','Assess saved check evidence');
+  const choices=s.checkFiles.filter(file=>file.kind==='ci'&&!file.hasDraft&&!file.conflict);
+  return `<section class="ad-card ad-fields"><h4>Check evidence for this patch</h4>
+    <form data-ad-form="delivery-assess-checks" class="ad-fields">
+      ${select('previousDeliveryId','Earlier failed delivery for a repair',[
+        ['','Assess this candidate'],...s.checkDeliveries.filter(d=>d.deliveryId!==s.delivery.deliveryId)
+          .map(d=>[d.deliveryId,d.deliveryId+' · Revision '+d.revision])],s.previousCheckDelivery??'')}
+      <fieldset class="ad-checklist"><legend>Saved CI reports</legend>
+        ${choices.length?choices.map(f=>`<label><input type="checkbox" name="evidenceFileIds" value="${esc(f.fileId)}"
+          ${s.checkIds?.includes(f.fileId)?'checked':''}><span>${esc(f.name)}</span></label>`).join(''):
+          '<p>Import a CI snapshot in Files to add supplied evidence.</p>'}</fieldset>
+      <div class="ad-actions">${submit('Assess selected reports')}${btn('delivery-checks-open','Refresh reports')}</div></form>
+    ${report?`<h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
+      ${t.lineList(report.gaps)}
+      ${report.repair.changedFiles.length?`<h4>Changes since the failed candidate</h4>${t.lineList(report.repair.changedFiles.map(f=>
+        f.name+' · Draft revision '+f.fromRevision+' → '+f.toRevision))}`:''}
+      <ol class="ad-plan">${report.observations.map(row=>`<li><strong>${esc(pretty(row.trial)+' '+row.stage+' · '+row.checkId)}</strong>
+        <small>${esc(pretty(row.outcome))}${row.receiptId?' · '+esc(row.observer)+' · '+esc(row.receiptId):''}</small>
+        ${row.diagnostic?`<p>${esc(row.diagnostic.name)} · Line ${esc(row.diagnostic.line)} · ${esc(row.diagnostic.message)}</p>`:''}</li>`).join('')}</ol>
+      <details><summary>Report format and exact patch digests</summary>
+        <p>Save one JSON report per stage and observer as a CI snapshot in Files. Copy the matching header below. Set observer to a short identifier.
+        Each checks entry needs checkId, checkDigest (the 64-character lowercase digest of the check definition and fixtures),
+        outcome (passed, failed or unavailable), receiptId and observedAt (Unix milliseconds).
+        A failed check can include diagnostic with fileId, line and message. Use a distinct receipt for each observation.
+        Receipts must follow the delivery revision and fall within the last seven days.</p>
+        ${t.lineList(s.delivery.bundle.files.map(f=>f.name+' · '+f.fileId))}
+        ${report.reportTargets.map(({checks,...header})=>`<h4>${esc(header.stage+' · '+header.deliveryId)}</h4>
+          <small>${esc(checks.join(', '))}</small><pre tabindex="0">${esc(JSON.stringify({...header,observer:'',checks:[]},null,2))}</pre>`).join('')}</details>`:''}
+  </section>`;
+}
+
 function deliveryRehearsal(s,t){
   const {esc,field,select,btn,submit}=t;
   const manifest=s.manifest;
@@ -306,8 +356,8 @@ function deliveryRehearsal(s,t){
   if(!manifest){
     const choices=(name,entries)=>entries.map(([key,label])=>
       `<label><input type="checkbox" name="${name}" value="${key}"><span>${label}</span></label>`).join('');
-    return `<form class="ad-card ad-accent ad-fields" data-ad-form="delivery-manifest"><h3>Verification rehearsal</h3>
-      <p>Prepare a bounded manifest and compare supplied rehearsal results.</p>
+    return `<form class="ad-card ad-accent ad-fields" data-ad-form="delivery-manifest"><h3>Verification plan</h3>
+      <p>Choose the checks for this patch to compare saved evidence or rehearse outcomes.</p>
       ${select('toolchain','Toolchain',[['node','Node'],['python','Python'],['swift','Swift']],'node')}
       <fieldset class="ad-checklist"><legend>Baseline and candidate checks</legend>
         ${choices('checks',[['toolchain','Toolchain validation'],['unit','Unit'],['contract','Contract']])}</fieldset>
@@ -318,14 +368,16 @@ function deliveryRehearsal(s,t){
       <div class="ad-actions">${submit('Review manifest')}${btn('delivery-manifest-close','Cancel')}</div>
     </form>`;
   }
-  return `<div class="ad-card ad-accent ad-fields"><div class="ad-row"><div><h3>Verification rehearsal</h3><small>Supplied simulation only</small></div>
+  return `<div class="ad-card ad-accent ad-fields"><div class="ad-row"><div><h3>Verification plan</h3><small>Private offline assessment</small></div>
       <div class="ad-actions">${btn('delivery-manifest-open','Change manifest')}${btn('delivery-manifest-close','Close rehearsal')}</div></div>
     <p>${esc(pretty(manifest.runtime.toolchain))} · ${esc(manifest.runtime.state)} runtime · ${esc(manifest.policy.maxSteps)} steps
       · ${esc(manifest.policy.maxSeconds)} seconds · ${esc(manifest.policy.maxOutputBytes)} bytes</p>
     <small class="ad-wrap">${esc(manifest.manifestDigest)}</small>
     <details class="ad-card"><summary>Exact reversal preview</summary>
       ${manifest.reversal.files.map(file=>`<details><summary>${esc(file.path)}</summary><pre tabindex="0">${esc(file.diff)}</pre></details>`).join('')}</details>
+    ${deliveryChecks(s,t)}
     <form data-ad-form="delivery-simulate" class="ad-fields">
+      <h4>Rehearse simulated outcomes</h4>
       <div class="ad-form-grid">${manifestRows(manifest.policy).map((row,index)=>{
         const previous=simulation?.observations.find(item=>item.stage===row.stage&&item.checkId===row.checkId);
         return select('result'+index,pretty(row.stage)+' · '+pretty(row.checkId),simulatedOutcomes,previous?.outcome??'');
@@ -341,7 +393,10 @@ function deliveryRehearsal(s,t){
 
 export function workView(pane,s,t){
   if(pane==='goals')return s.goalForm?goalForm(s,t):s.goal?goalDetail(s,t):
-    sectionList('Task goals','goal-new',s.items,'goalId','goal',t);
+    sectionList('Task goals','goal-new',s.items,'goalId','goal',t)+
+      '<section class="ad-card ad-fields"><h3>From a requirement</h3>'+
+      (s.briefs?s.briefs.map(f=>t.btn('goal-brief',f.name+' · '+f.kind,{id:f.fileId})).join('')||
+        '<p>Save a ticket, contract or decision in Files to start from its text.</p>':t.btn('goal-brief-list','Choose a saved requirement'))+'</section>';
   if(pane==='skills')return ['procedure','demo'].includes(s.skillMode)?skillForm(s,t):
     s.skill?skillDetail(s,t):sectionList('Private skills','skill-new',s.items,'skillId','skill',t)+
       (s.demonstrations?.length?'<section class="ad-card ad-fields"><h3>From your saved tab demonstrations</h3>'+
@@ -354,14 +409,21 @@ export function workView(pane,s,t){
 function goalDraft(s,form){
   const fields=s.goalForm;
   return {
-    outcome:form.get('outcome'),calls:integer(form.get('calls')),bytes:integer(form.get('bytes')),
+    ...fields,outcome:form.get('outcome'),calls:integer(form.get('calls')),bytes:integer(form.get('bytes')),
     criteria:fields.criteria.map((prior,i)=>{
       const sourceIds=form.getAll('source'+i);
       for(const id of prior.sourceIds??[])if(!s.files.some(file=>file.fileId===id))sourceIds.push(id);
-      return {type:form.get('type'+i),query:form.get('query'+i),sourceKind:form.get('kind'+i)||undefined,
+      return {after:integer(form.get('after'+i)),crossCheck:form.get('type'+i)==='research'&&form.has('compare'+i)?true:undefined,
+        type:form.get('type'+i),query:form.get('query'+i),sourceKind:form.get('kind'+i)||undefined,
         maxAgeSeconds:integer(form.get('age'+i)),sourceIds:sourceIds.length?sourceIds:undefined};
     })
   };
+}
+
+function sameCriteria(left,right){
+  const fields=rows=>rows.map(row=>[row.type,row.query,row.sourceKind??null,row.maxAgeSeconds??null,row.after??null,row.crossCheck??null,
+    row.sourceIds?[...row.sourceIds].sort():null]);
+  return JSON.stringify(fields(left))===JSON.stringify(fields(right));
 }
 
 function guideDraft(current,form,t){
@@ -407,21 +469,38 @@ async function goalAction(s,action,id,form,call,binding){
       if(binding.initialGoalId)return open(binding.initialGoalId);
       s.items=(await call('goal.list')).goals;return;
     case 'goal-list':s.items=(await call('goal.list')).goals;s.goal=s.goalForm=undefined;return;
+    case 'goal-brief-list':
+      s.briefs=(await call('file.list')).files.filter(f=>!f.conflict&&['ticket','decision','contract'].includes(f.kind));return;
+    case 'goal-brief':{
+      const draft=await call('goal.brief',{fileId:id});
+      s.files=(await call('file.list')).files.filter(f=>f.fileId!==id);
+      s.goalForm=draft;s.report=s.document=undefined;return;
+    }
     case 'goal-open':return open(id);
     case 'goal-new':case 'goal-edit':
-      s.files=(await call('file.list')).files;
+      s.files=(await call('file.list')).files.filter(f=>f.fileId!==s.goal?.brief?.fileId);
       s.goalForm={outcome:s.goal?.outcome??'',criteria:s.goal?.criteria??[{type:'research',query:''}]};return;
     case 'goal-edit-cancel':s.goalForm=undefined;return;
     case 'goal-add-criterion':case 'goal-remove-criterion':
       s.goalForm=goalDraft(s,form);
       if(action==='goal-add-criterion')s.goalForm.criteria.push({type:'research',query:''});
-      else s.goalForm.criteria.splice(Number(id),1);
+      else {
+        const removed=Number(id)+1;
+        if(s.goalForm.criteria.some(c=>c.after===removed))throw Error('Remove dependencies on this check first.');
+        s.goalForm.criteria.splice(removed-1,1);
+        for(const row of s.goalForm.criteria)if(row.after>removed)row.after--;
+      }
       return;
     case 'goal-save':{
-      const {outcome,criteria,calls,bytes}=goalDraft(s,form);
-      const selected=criteria.length===1&&!criteria[0].query.trim()&&criteria[0].type==='research'?undefined:criteria;
-      if(s.goal)await manage('goal.revise',{outcome,criteria:selected});
-      else s.goal=await call('goal.open',{expectedTaskRevision:binding.taskRevision,outcome,criteria:selected,budget:{calls,bytes}});
+      const {outcome,criteria,calls,bytes,brief}=goalDraft(s,form);
+      let selected=criteria;
+      if(criteria.length===1&&criteria[0].type==='research'&&!criteria[0].query.trim()){
+        const row=criteria[0];
+        if(row.crossCheck||row.sourceIds||row.sourceKind||row.maxAgeSeconds!==undefined||s.goal)row.query=outcome;
+        else selected=undefined;
+      }
+      if(s.goal)await manage('goal.revise',!brief&&sameCriteria(s.goal.criteria,selected)?{outcome}:{outcome,criteria:selected,brief});
+      else s.goal=await call('goal.open',{expectedTaskRevision:binding.taskRevision,outcome,brief,criteria:selected,budget:{calls,bytes}});
       s.goalForm=undefined;return;
     }
     case 'goal-refresh':return open(s.goal.goalId);
@@ -435,7 +514,35 @@ async function goalAction(s,action,id,form,call,binding){
     case 'goal-decision-open':s.goalDecision=id;return;
     case 'goal-decision-close':s.goalDecision=undefined;return;
     case 'goal-decide':return manage('goal.decide',{...Object.fromEntries(form),criterionId:s.goalDecision,reviewToken:s.goal.reviewToken});
-    case 'goal-report':s.report=await call('goal.report',p());return;
+    case 'goal-design':case 'goal-report':
+      s.designRoute=undefined;
+      s.report=await call('goal.report',{...p(),...(action==='goal-design'&&{format:'design'})});return;
+    case 'goal-design-dismiss':s.designRoute=undefined;return;
+    case 'goal-design-review':{
+      if(!s.report?.draftRequest)throw Error('Prepare a current design draft first.');
+      const status=await binding.providerCall('provider-status');
+      if(!status.chat||!status.revision||!status.designDestination)throw Error('Connect a Chat model in Settings to propose an approach.');
+      s.designRoute={revision:status.revision,destination:status.designDestination,previewId:s.report.previewId};
+      return;
+    }
+    case 'goal-design-send':{
+      const route=s.designRoute,report=s.report;
+      s.designRoute=undefined;
+      const guard=async()=>{
+        if(!route||!report?.draftRequest||!binding.current()||document.hidden||!document.hasFocus()||route.previewId!==report.previewId)
+          throw Error('Reopen the current draft and review the request.');
+        const state=await binding.providerCall('provider-status');
+        const current=await call('goal.get',{goalId:s.goal.goalId});
+        if(!binding.current()||document.hidden||!document.hasFocus()||!state.chat||state.designDestination!==route.destination||
+          state.revision!==route.revision||current.reviewToken!==report.basis||current.status==='stale'||current.status==='cancelled')
+          throw Error('The sources or model have changed. Prepare a fresh draft.');
+      };
+      await guard();
+      const result=await binding.providerCall('ask',report.draftRequest,route.revision);
+      await guard();
+      s.report=await call('goal.report',{...p(),format:'design',advice:{version:1,basis:report.basis,text:result.text}});
+      return;
+    }
     case 'goal-report-close':s.report=undefined;return;
     case 'goal-report-save':{
       const {previewId,previewDigest}=s.report;
@@ -504,7 +611,8 @@ async function skillAction(s,action,id,form,call,t,binding){
 async function deliveryAction(s,action,id,form,call,t,binding){
   const expectedTaskRevision=binding.taskRevision;
   const target=()=>({deliveryId:s.delivery.deliveryId,expectedRevision:s.delivery.revision,expectedTaskRevision});
-  const clearRehearsal=()=>{s.deliveryRehearsal=false;s.manifest=s.simulation=undefined;};
+  const clearRehearsal=()=>{s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
+    s.checkIds=s.previousCheckDelivery=undefined;};
   const open=async deliveryId=>{s.delivery=await call('delivery.get',{deliveryId});s.deliveryReview=s.deliveryEdit=false;clearRehearsal();};
   switch(action){
     case 'load':case 'delivery-list':s.items=(await call('delivery.list')).items;s.delivery=s.deliveryEdit=undefined;clearRehearsal();return;
@@ -536,6 +644,20 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       const withheld=form.getAll('withheld');
       const policy={toolchain,checks,withheld,maxSteps:checks.length*2+withheld.length,maxSeconds:Number(maxSeconds),maxOutputBytes:Number(maxOutputBytes)};
       s.manifest=await call('delivery.manifest',{...target(),policy});return;
+    }
+    case 'delivery-checks-open':{
+      s.checkReport=undefined;
+      const files=(await call('file.list')).files,deliveries=(await call('delivery.list')).items;
+      s.checkFiles=files;s.checkDeliveries=deliveries;
+      s.previousCheckDelivery=undefined;s.checkIds=[];
+      s.checkReport=await call('delivery.assessChecks',{...target(),policy:s.manifest.policy,evidenceFileIds:[]});
+      return;
+    }
+    case 'delivery-assess-checks':{
+      s.checkReport=undefined;s.checkIds=form.getAll('evidenceFileIds');s.previousCheckDelivery=form.get('previousDeliveryId');
+      s.checkReport=await call('delivery.assessChecks',{...target(),policy:s.manifest.policy,evidenceFileIds:s.checkIds,
+        ...(s.previousCheckDelivery?{previousDeliveryId:s.previousCheckDelivery}:{})});
+      return;
     }
     case 'delivery-simulate':{
       const {policy,manifestDigest}=s.manifest;

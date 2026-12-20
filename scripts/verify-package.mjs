@@ -40,7 +40,7 @@ function stageRuntime() {
     'THIRD_PARTY_NOTICES.txt', 'install', 'Install.command', 'Makefile', 'ui/workspace',
     'run-mac', 'mac/Package.swift', 'mac/VoiceUsage.plist', 'mac/Sources', 'mac/Tests',
     'scripts/incident-envelope.ts', 'fixtures/monitoring', 'scripts/walkthrough.ts', 'scripts/walkthrough-evidence.ts', 'scripts/walkthrough-terminal.ts',
-    'scripts/setup.ts', 'scripts/build-folder.mjs', 'scripts/web.ts', 'scripts/private-runtime.ts', 'scripts/voice.ts', 'scripts/voice-models.sh',
+    'scripts/setup.ts', 'scripts/node-runtime.sh', 'scripts/build-folder.mjs', 'scripts/web.ts', 'scripts/private-runtime.ts', 'scripts/voice.ts', 'scripts/voice-models.sh',
     'scripts/natural-voice.ts', 'scripts/kokoro.py', 'scripts/whisper-session.c', 'scripts/waymark.ts', 'fixtures/waymark',
     'docs/previews/voice-heart.wav', 'docs/previews/voice-michael.wav',
     'server/pattern-catalog.ts', 'fixtures/org/people.ts', 'fixtures/events.ts', 'docs/evidence', 'src', 'fixtures/mcp.ts', 'fixtures/lab/mcp.json', 'fixtures/lab/seeds.ts', 'fixtures/lab/services.ts',

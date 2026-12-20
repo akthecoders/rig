@@ -24,15 +24,42 @@ wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.wri
 wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);
 wav.writeUInt32LE(wav.length-44,40);wav.writeInt16LE(1000,50);
 const calls=[];
+const pair=[],failedPair=[];
+let siblingClosed=false;
+let providerEvent;
+const pageEvent={event:{id:'PV983',event_type:'incident.triggered',resource_type:'incident',occurred_at:'2026-12-20T08:00:00Z',
+  data:{type:'incident',id:'PX009',status:'triggered',urgency:'high',title:'fixture-only private note',
+    service:{id:'PSVC001',type:'service_reference'}}}};
+let stallChat=false, pendingClosed=false;
+const pendingStart=Promise.withResolvers();
 let phase='setup',browser,child,closed,errors=0;
 const doubles=createServer(async(req,res)=>{
   const json=body=>{res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(body))};
-  if(req.url==='/rig/v1/events'&&req.method==='GET'&&!req.headers.authorization)return json({version:1,events:sampleEvents});
+  if(req.url==='/rig/v1/events'&&req.method==='GET'&&!req.headers.authorization)return json(providerEvent??{version:1,events:sampleEvents});
   if(req.headers.authorization!=='Bearer '+token||req.method!=='POST'||req.url!=='/gateway/')return res.writeHead(403).end();
   const buffer=[];for await(const part of req)buffer.push(part);
   const {task,version,model,input}=JSON.parse(Buffer.concat(buffer).toString());
   if(version!==1||!input||task!=='probe'&&model!=='fixture')return res.writeHead(400).end();
   calls.push(task);
+  if(['code','chat'].includes(task)&&JSON.stringify(input).includes('Check failed review')){
+    if(task==='code')res.once('close',()=>{siblingClosed=!res.writableEnded});
+    failedPair.push({task,res});
+    if(failedPair.length===2)failedPair.find(row=>row.task==='chat').res.writeHead(503).end();
+    return;
+  }
+  if(['code','chat'].includes(task)&&JSON.stringify(input).includes('Raise the limit to seven')){
+    pair.push({task,input,json});
+    if(pair.length===2){
+      for(const response of pair)response.json({text:response.task==='code'?'export const limit = 7;':'Check six, seven and eight.'});
+    }
+    return;
+  }
+  if(task==='chat'&&stallChat){
+    stallChat=false;
+    res.on('close',()=>{pendingClosed=!res.writableEnded});
+    pendingStart.resolve();
+    return;
+  }
   if(task==='probe')return json({models:['fixture']});
   if(task==='control')return json({text:JSON.stringify({action:'disable',role:'code'})});
   if(task==='speak')return json({data:wav.toString('base64')});
@@ -242,8 +269,54 @@ try{
     const record=await rpc('journey.get',{contextId,taskId,workItemId,sessionId:incoming.sessionId},projectId);
     assert.equal(record.currentStage,'ticket');assert.ok(record.stages.some(s=>s.analysis));
   }
+  phase='enroll and diagnose a raw PagerDuty notification from a private bridge';
+  providerEvent={version:1,instance:'drill',webhook:pageEvent};
+  await page.selectOption(intake('format'),'pagerduty-v3');
+  await page.fill(intake('resource'),'PSVC001');
+  assert.equal(await page.inputValue(intake('notification')),'incident.triggered');
+  await page.selectOption(intake('notification'),'lifecycle');
+  await page.fill(intake('instance'),'drill');
+  await page.fill(intake('events'),'1');
+  await page.click('#intake-form button');
+  const summary=await page.locator('#intake-review[open]').innerText();
+  for(const text of ['PagerDuty webhook v3','urn:rig:pagerduty:PSVC001','incident.triggered','incident.acknowledged','incident.resolved','drill'])
+    assert.ok(summary.includes(text));
+  await page.click('#intake-confirm');
+  for(let i=0;i<40;i++){
+    observed=(await api('intake',{action:'status'})).feed;
+    if(observed.processed===1&&!observed.running)break;
+    await new Promise(r=>setTimeout(r,75));
+  }
+  assert.equal(observed.processed,1);
+  assert.equal(observed.running,false);
+  const reports=await rpc('inbox.list',{contextId},projectId);
+  const pd=reports.items.find(x=>x.reference?.startsWith('PD-'));
+  assert.ok(pd);
+  assert.ok(!JSON.stringify(reports).includes('fixture-only private note'));
+  const pdWork=await rpc('work.get',{contextId,workItemId:pd.workItemId,taskId:pd.taskId},projectId);
+  assert.equal(pdWork.incoming.providerHistory.observations[0].transition,'incident.triggered');
+  const investigation=await rpc('journey.get',{contextId,workItemId:pd.workItemId,taskId:pd.taskId,
+    sessionId:pdWork.incoming.sessionId},projectId);
+  assert.ok(JSON.stringify(investigation).includes('PagerDuty'));
+  assert.ok(!JSON.stringify(investigation).includes('fixture-only private note'));
+  providerEvent=undefined;
   phase='open an incoming page from Assistant';
   await page.goto(origin+'/');
+  phase='clear an unanswered provider turn and reuse the same route';
+  stallChat=true;
+  await page.fill('#query','What is a binary search tree?');
+  await page.click('[data-act=send]');
+  await Promise.race([pendingStart.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('Missing chat request')),4000).unref())]);
+  await page.click('[data-act=clear]');
+  for(let i=0;i<60&&!pendingClosed;i++)await new Promise(r=>setTimeout(r,40));
+  assert.ok(pendingClosed,'Clear must cancel the provider call.');
+  await page.fill('#query','What is a queue?');
+  await page.click('[data-act=send]');
+  await page.locator('.bubble.assistant').filter({hasText:'Processed chat'}).waitFor();
+  assert.equal(await page.locator('.bubble.assistant').count(),1);
+  assert.ok(!(await page.locator('body').innerText()).includes('binary search tree'));
+  await page.click('[data-act=clear]');
+  assert.deepEqual(calls.slice(-2),['chat','chat']);
   phase='review a private command without inference';
   await page.click('[data-act=settings]');
   await page.click('[data-act=private-command]');
@@ -337,11 +410,92 @@ try{
   await page.locator('#studio:not(.ufocus)').waitFor();
   await shortcut('previous tab');
   await page.locator('#update').waitFor({state:'detached'});
-  assert.equal(calls.length,8);
+  assert.equal(calls.length,10);
+  phase='opt into two model roles and review an unsaved file proposal';
+  await doCommand('open file limits.ts');
+  await editor.waitFor();
+  const act=name=>page.locator('[data-file-act="'+name+'"]:visible').first();
+  phase='cancel during the final model route check';
+  await act('model-start').click();
+  await page.locator('[data-model-instruction]').fill('Do not send during cancellation');
+  await act('model-review').click();
+  await act('model-send').waitFor();
+  const checking=Promise.withResolvers(),release=Promise.withResolvers();
+  await page.route('**/api/provider-status',async route=>{
+    checking.resolve();await release.promise;await route.continue();
+  },{times:1});
+  await act('model-send').click();
+  await Promise.race([checking.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('Missing consent check')),3000).unref())]);
+  await act('model-cancel').click();
+  const resumed=page.waitForResponse(origin+'/api/provider-status');
+  release.resolve();await resumed;
+  await page.waitForFunction(()=>!document.querySelector('[data-file-editor]')?.readOnly);
+  assert.equal(calls.length,10);
+  phase='cancel sibling on failed paired review';
+  const route=(await api('provider-status')).revision;
+  const failure={revision:route,text:'Check failed review',context:'let x=1;'};
+  await assert.rejects(api('code',{...failure,pairVersion:2},route));
+  assert.equal(failedPair.length,0);
+  await assert.rejects(api('code',{...failure,pairVersion:1,context:'gh'+'p_'+'a'.repeat(36)},route));
+  assert.equal(failedPair.length,0);
+  await assert.rejects(api('code',{...failure,pairVersion:1},route));
+  for(let i=0;i<50&&!siblingClosed;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.ok(siblingClosed&&failedPair.length===2);
+  phase='paired draft after cancellation';
+  await act('model-start').click();
+  await page.locator('[data-model-instruction]').fill('Raise the limit to seven');
+  const paired=page.locator('[data-file-paired]');
+  assert.ok(!await paired.isChecked());
+  await paired.check();
+  await act('model-review').click();
+  await act('model-send').waitFor();
+  assert.equal(pair.length,0);
+  await act('model-send').click();
+  await page.locator('[data-file-review]').filter({hasText:'Check six, seven and eight.'}).waitFor();
+  assert.equal(pair.length,2);
+  assert.deepEqual(pair.map(row=>row.task).sort(),['chat','code']);
+  for(const {input} of pair){
+    assert.ok(JSON.stringify(input).includes('new limit'));
+    assert.ok(!input.system.includes('new limit'));
+    const payload=JSON.parse(input.text);
+    assert.equal(payload.original??payload.source,'new limit');
+    assert.doesNotMatch(JSON.stringify(input),/fixture-only private note|compare the regions|export const limit|limits\.ts/);
+  }
+  await page.locator('[data-file-model] [data-checks=clear]').waitFor();
+  assert.equal(await editor.inputValue(),'new limit');
+  await act('model-apply').click();
+  await page.waitForFunction(()=>document.querySelector('[data-file-editor]')?.value==='export const limit = 7;');
+  assert.equal(await editor.inputValue(),'export const limit = 7;');
+  assert.equal((await rpc('file.open',{...bound,fileId},projectId)).text,'new limit');
+  assert.equal(calls.length,14);
+  phase='combine independent changes on a moved base';
+  await editor.fill('local\nsecond\nthird\n');
+  await act('save').click();
+  await page.locator('[data-file-version]').filter({hasText:'Draft r2'}).waitFor();
+  const mergeId=(await rpc('file.import',{...bound,kind:'source',name:'merge.ts',text:'first\nsecond\nthird\n'},projectId)).fileId;
+  const mergeKey={...bound,fileId:mergeId};
+  const mergeBase=await rpc('file.open',mergeKey,projectId);
+  await rpc('file.saveDraft',{...mergeKey,baseDigest:mergeBase.baseDigest,expectedRevision:'0',
+    expectedTaskRevision:local.taskRevision,text:'local\nsecond\nthird\n'},projectId);
+  await rpc('file.replace',{...mergeKey,baseDigest:mergeBase.baseDigest,expectedRevision:mergeBase.revision,
+    text:'first\nsecond\nupstream\n'},projectId);
+  await act('refresh').click();
+  await page.locator('[data-file-act="open"]').filter({hasText:'merge.ts'}).first().click();
+  await act('compare').click();
+  await act('use-merge').click();
+  await page.waitForFunction(()=>document.querySelector('[data-file-editor]')?.value==='local\nsecond\nupstream\n');
+  assert.ok((await rpc('file.open',mergeKey,projectId)).conflict);
+  await act('resolve').click();
+  await page.locator('[data-file-version]').filter({hasText:'Base r2 · Draft r2'}).waitFor();
+  const merged=await rpc('file.open',mergeKey,projectId);
+  assert.equal(merged.text,'local\nsecond\nupstream\n');
+  assert.ok(!merged.conflict);
+  assert.equal(calls.length,14);
   assert.equal(errors,0);
-  console.log('Verified no-local-model Settings, fixture MCP, seven gateway routes, draft-only Assistant controls and two automatic reviews, scoped enrollment, cancellation, replay denial and filtering, plus typed navigation, cancelled project creation and a reviewed private draft, exact selection and unified diff without model egress.');
+  console.log('Verified no-local-model Settings, fixture MCP, seven gateway routes, paired coding and independent verification advice, consent and sibling cancellation, reviewed three-way merge, raw scoped pager diagnosis, stalled chat cancellation and recovery, draft-only Assistant controls and two automatic reviews, scoped enrollment, cancellation, replay denial and filtering, plus typed navigation, cancelled project creation and a reviewed private draft, exact selection and unified diff without model egress.');
 }catch(error){
-  console.error('Engineering UI check failed during '+phase+'.',error?.name);process.exitCode=1;
+  const line=error?.stack?.match(/verify-engineering\.mjs:(\d+):/)?.[1]??'unknown';
+  console.error('Engineering UI check failed during '+phase+'.',error?.name,'at line',line);process.exitCode=1;
 }finally{
   await browser?.close();
   if(child&&child.exitCode===null)child.kill('SIGTERM');

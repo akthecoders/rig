@@ -14,8 +14,11 @@ type Investigation={version:1;incarnation:string;revision:string;status:'queued'
   attempt?:Attempt;citations?:Citation[];reason?:'evidence_unavailable'|'evidence_stale'|'attempts_exhausted'|'authorization_ended'};
 type Event={eventId:string;sourceId:string;sequence:number;hash:string;receivedAt:number;leaseId:string;reading?:IntakeReading;
   investigation?:Investigation;gap:boolean};
+export type IntakeRef={version:1;sourceId:string;eventId:string};
+type IntakeAssignmentRef=IntakeRef&{leaseId:string};
+// Legacy board readers can return assignment rows directly, so keep restricted references here.
 export type IntakeState={subscriptions:Record<string,Lease>;events:Event[];watermarks:Record<string,number>;
-  investigationReceipts?:Record<string,string>};
+  investigationReceipts?:Record<string,string>;assignmentRefs?:Record<string,IntakeAssignmentRef>};
 export type InvestigationRef={orgId:string;projectId:string;sourceId:string;eventId:string;evidenceRevision:string};
 export type InvestigationClaim=InvestigationRef&{attemptId:string;receivedAt:number};
 const fresh=():IntakeState=>({subscriptions:{},events:[],watermarks:{}});
@@ -77,6 +80,9 @@ function forget(i:IntakeState,sourceId:string){
     }
   }
 }
+function eventKey({sourceId,eventId,leaseId}:Pick<Event,'sourceId'|'eventId'|'leaseId'>){
+  return [sourceId,eventId,leaseId].join('/');
+}
 export function sweepIntake(s:State,now:number,actors:Identity[]){
   for(const [key,receipt] of Object.entries(s.receipts)){
     if(receipt.value.sourceClass==='fixture-intake'&&receipt.at<=now-hour)delete s.receipts[key];
@@ -87,27 +93,58 @@ export function sweepIntake(s:State,now:number,actors:Identity[]){
     const p=s.projects[id];
     for(const l of Object.values(intake.subscriptions))if(!p||!validLease(s,p,l,actors,now))forget(intake,l.sourceId);
     intake.events=intake.events.filter(e=>e.receivedAt>now-hour);
+    if(intake.assignmentRefs){
+      const current=new Set(intake.events.filter(e=>intake.subscriptions[e.sourceId]?.leaseId===e.leaseId).map(eventKey));
+      for(const [taskId,ref] of Object.entries(intake.assignmentRefs)){
+        if(ref.version!==1||!current.has(eventKey(ref)))delete intake.assignmentRefs[taskId];
+      }
+      if(!Object.keys(intake.assignmentRefs).length)delete intake.assignmentRefs;
+    }
     for(const source of Object.keys(intake.watermarks)){
       if(!intake.subscriptions[source]&&!intake.events.some(e=>e.sourceId===source))delete intake.watermarks[source];
     }
   }
 }
 
+function canReadIntake(a:Identity,p:Project){
+  return !a.serviceKind&&(role(a,p.projectId,'view')||p.admin===a.principalId);
+}
+function eventReadExpiry(s:State,p:Project,a:Identity,i:IntakeState,e:Event,actors:Identity[],now:number){
+  const l=i.subscriptions[e.sourceId];
+  if(!l||l.leaseId!==e.leaseId||now>=e.receivedAt+hour||
+    (e.investigation?e.investigation.incarnation!==s.incarnation:!e.reading))return;
+  const leaseExpiry=validLease(s,p,l,actors,now),permission=grant(a,p,e.sourceId,'brief.read',now);
+  if(leaseExpiry&&permission)return Math.min(permission.expiresAt,leaseExpiry,e.receivedAt+hour);
+}
+
+export function linkIntakeAssignment(s:State,p:Project,a:Identity,taskId:string,input:unknown,actors:Identity[],now:number){
+  fields(input,['version','sourceId','eventId']);
+  const {version,sourceId,eventId}=input;
+  requireThat(version===1&&validId(sourceId)&&validId(eventId));
+  const i=s.boards?.[p.projectId]?.intake;
+  const event=i?.events.find(e=>e.sourceId===sourceId&&e.eventId===eventId);
+  requireThat(isAdmin(a,p)&&canReadIntake(a,p)&&i&&event&&eventReadExpiry(s,p,a,i,event,actors,now),'NOT_AVAILABLE',404);
+  const refs=i.assignmentRefs??={};
+  requireThat(!refs[taskId]&&!Object.values(refs).some(ref=>eventKey(ref)===eventKey(event)),'REVISION_CONFLICT',409);
+  refs[taskId]={version,sourceId,eventId,leaseId:event.leaseId};
+}
+
 export function intakeProjection(s:State,p:Project,a:Identity,actors:Identity[],now:number){
   const briefs:Data[]=[],investigations:Data[]=[];
+  const assignmentRefs=new Map<string,IntakeRef>();
   let expiresAt=a.expiresAt;
   const i=s.boards?.[p.projectId]?.intake;
-  if(!i||a.serviceKind||!role(a,p.projectId,'view')&&p.admin!==a.principalId)return {briefs,investigations,expiresAt};
+  if(!i||!canReadIntake(a,p))return {briefs,investigations,assignmentRefs,expiresAt};
+  const linkedTasks=new Map<string,string>();
+  for(const [taskId,ref] of Object.entries(i.assignmentRefs??{}))if(ref.version===1)linkedTasks.set(eventKey(ref),taskId);
   for(const e of i.events){
-    const l=i.subscriptions[e.sourceId],r=e.reading;
-    if(!l||l.leaseId!==e.leaseId||now>=e.receivedAt+hour)continue;
-    const leaseExpiry=validLease(s,p,l,actors,now);
-    const permission=grant(a,p,e.sourceId,'brief.read',now);
-    if(!leaseExpiry||!permission)continue;
-    expiresAt=Math.min(expiresAt,permission.expiresAt,leaseExpiry,e.receivedAt+hour);
-    const investigation=e.investigation;
+    const eventExpiry=eventReadExpiry(s,p,a,i,e,actors,now);
+    if(!eventExpiry)continue;
+    expiresAt=Math.min(expiresAt,eventExpiry);
+    const taskId=linkedTasks.get(eventKey(e));
+    if(taskId)assignmentRefs.set(taskId,{version:1,sourceId:e.sourceId,eventId:e.eventId});
+    const {reading:r,investigation}=e;
     if(investigation){
-      if(investigation.incarnation!==s.incarnation)continue;
       const attemptExpiry=investigation.attempt?.expiresAt;
       const status=investigation.status==='running'&&attemptExpiry!==undefined&&attemptExpiry<=now?
         investigation.attempts<maxAttempts?'queued':'blocked':investigation.status;
@@ -124,7 +161,7 @@ export function intakeProjection(s:State,p:Project,a:Identity,actors:Identity[],
       basis:investigation?'synthetic_investigation':'synthetic_report',effects:[],
       ...(investigation?{citations:investigation.citations}:{})});
   }
-  return {briefs:briefs.reverse(),investigations:investigations.reverse(),expiresAt};
+  return {briefs:briefs.reverse(),investigations:investigations.reverse(),assignmentRefs,expiresAt};
 }
 function reading(input:unknown,now:number):IntakeReading{
   fields(input,['artifactId','releaseArtifactId','observedAt','metric','value','limit']);

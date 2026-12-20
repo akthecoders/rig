@@ -42,6 +42,14 @@
               <div><h2 id="routing-title">Model routing</h2><p>Assign a provider and model for each capability.</p></div>
             </header>
             <div id="route-fields"></div>
+            <div class="panel-body" id="route-history">
+              <div id="route-alternates"></div>
+              <details><summary>Recent route outcomes</summary>
+                <p>Up to 32 attempts per route from the past 24 hours in this Rig session. A completed attempt returned a response. Latency measures elapsed request time.</p>
+                <div id="route-observations"></div>
+                <button type="button" class="button secondary" id="refresh-observations">Refresh observations</button>
+              </details>
+            </div>
           </section>
           <section class="panel" id="providers" aria-labelledby="providers-title">
             <header class="panel-head">
@@ -75,10 +83,23 @@
             <label>Optional local bridge token<input name="token" type="password" maxlength="256" autocomplete="new-password" aria-describedby="intake-token-help"></label>
             <small id="intake-token-help">For this loopback bridge only. The token leaves the form at review and expires with the feed.</small>
             <label>Poll every (seconds)<input name="interval" type="number" min="5" max="300" value="30" required></label>
-            <label class="intake-checkbox"><input name="enrolled" type="checkbox" aria-controls="intake-enrollment">Match one CloudEvent source and type</label>
+            <label class="intake-checkbox"><input name="enrolled" type="checkbox" aria-controls="intake-enrollment">Subscribe to selected notifications from one source</label>
             <small id="intake-legacy">Without a filter, the bridge can supply any supported local event for up to 15 minutes.</small>
             <fieldset id="intake-enrollment" hidden disabled>
               <legend>Event subscription</legend>
+              <label>Bridge payload<select name="format">
+                <option value="">CloudEvents</option>
+                <option value="pagerduty-v3">PagerDuty webhook v3</option>
+                <option value="alertmanager-v4">Alertmanager webhook v4</option>
+              </select></label>
+              <small id="intake-format-hint">Use a local bridge. Keep provider credentials at the bridge.</small>
+              <label hidden id="intake-service"><span></span><input name="resource" autocomplete="off" spellcheck="false" maxlength="100" disabled required></label>
+              <label hidden id="intake-event">Notification<select name="notification" disabled required></select></label>
+              <label hidden>Optional bridge instance label<input name="instance" autocomplete="off" spellcheck="false" maxlength="32" pattern="[a-z][a-z0-9\-]{0,31}" placeholder="east-lab" disabled>
+                <small>Use the nonsecret label your local bridge includes with each webhook. Different labels keep incident histories separate.</small>
+              </label>
+              <label class="intake-checkbox" hidden><input type="checkbox" name="resume" disabled>Resume this feed if the private daemon restarts</label>
+              <small id="intake-resume-help" hidden>Requires a labeled, token-free bridge. Rig retains the original expiry and remaining event limit.</small>
               <label>CloudEvent source<input name="source" type="text" maxlength="159" placeholder="urn:example:local-pager" autocomplete="off" spellcheck="false" required></label>
               <label>CloudEvent type<input name="type" type="text" maxlength="120" placeholder="com.example.page" autocomplete="off" spellcheck="false" required></label>
               <label>Local work to prepare<select name="purpose">
@@ -88,7 +109,7 @@
               </select></label>
               <label>Maximum new events<input name="events" type="number" min="1" max="1000" value="64" required></label>
               <label>Lease duration (seconds)<input name="seconds" type="number" min="5" max="900" value="900" required></label>
-              <small>Only exact source and type matches are admitted. The subscription stops at the first limit it reaches.</small>
+              <small>Rig accepts the source and notification types listed in your review until the first limit is reached.</small>
             </fieldset>
             <div class="actions"><button type="submit" class="button secondary">Review local feed</button></div>
           </form>
@@ -108,6 +129,7 @@
             <div class="actions"><button class="button secondary" type="submit" id="run-diagnostic">Run sample</button></div>
             <audio controls id="diagnostic-audio" hidden></audio>
             <pre id="diagnostic-result" class="result" role="status" tabindex="0" hidden></pre>
+            <a href="#route-history" id="diagnostic-alternate" hidden>Review an alternate route</a>
           </form>
         </section>
         <section class="panel" id="assistant" aria-labelledby="assistant-title">
@@ -116,6 +138,7 @@
             <p id="assist-target" class="notice"></p>
             <div class="field"><label for="assist-text">Request</label><textarea rows="3" id="assist-text" maxlength="550" placeholder="Choose a model for code"></textarea></div>
             <div class="actions"><button class="button secondary" type="submit" id="ask-assistant">Ask assistant</button></div>
+            <a href="#route-history" id="assist-alternate" hidden>Review an alternate assistant control route</a>
           </form>
           <div id="suggestion" class="suggestion" hidden>
             <p id="suggestion-text" role="status"></p>

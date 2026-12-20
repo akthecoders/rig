@@ -18,6 +18,16 @@ In Studio, use `/checkpoint-drafts` or `/document-drafts` to list competing draf
 
 [Observed behavior and open limits](ACCEPTANCE.md#completion-cycle-evidence) · [Operation inventory](evidence/operation-inventory.json)
 
+### Link an incident to a handoff
+
+On a managed project with an active service enrollment, an administrator with access to the event can choose **On call** and select a source event when assigning work or handing off a previously unlinked assignment. The default leaves it unlinked. Review the event, reading or investigation state and the destination before confirming. A linked event remains attached during rotation. A second assignment cannot claim it. Only viewers with their own current `brief.read` grant see the event, and the original lease must still be active. Choose a non-sensitive assignment title that all project members can see. Private notes stay in the original session.
+
+### Compare a patch with supplied CI evidence
+
+In Delivery review, choose **Correlate evidence** with a decision snapshot and a CI snapshot. Branch policy version 2 contains no independent branch observations. For version 3 keep the same target and required checks, and include `observedAt` and `branchTips` with `base` and `head`. Each observation has `source` set to `branch_ref`, plus `provider`, `accountId`, `repoId`, `repository`, `ref`, `commit` and `observedAt` in epoch milliseconds. Read the refs after collecting both the job inventory and policy. An earlier, future or day-old observation cannot establish the current tips.
+
+In the version 2 pipeline provide the tested `baseCommit` alongside `headCommit` for each required attempt and any build receipt used for lineage. With the version 3 policy, missing or different tested bases leave coverage incomplete, even if the head passed. Changing evidence clears the previous browser result. Rig compares supplied observations only. It does not execute, publish or merge the patch.
+
 ## Waymark organization drill
 
 [Explore the recorded run](previews/waymark.html) · [Results and coverage](ACCEPTANCE.md#waymark-verification) · [Launcher](../scripts/waymark.ts) · [Exercise](../fixtures/waymark/drill.ts)
@@ -127,6 +137,18 @@ On Mac open **Investigate** within a private task. For profile-wide research cho
 
 Use `/goals` and `/goal N` to resume a goal. Use `/goal pause` or `/goal resume` to control it. For explicit fields, `/adaptive goal.open help` lists the accepted arguments. A command displaying an operation name never supplies permission to invoke it.
 
+## Review a private code change
+
+1. In a private project, open a task and import a nonempty source, test or contract snapshot into **Files**. Save your edits first. Model review is limited to 5,400 UTF-16 units of saved text. Check the file for credentials and other private data. The daemon blocks common key formats, but it cannot recognize every secret.
+2. In **Settings** choose a Code route and, optionally, Chat. Choose **Draft with model** on the web or **Draft with AI** on Mac. Describe one change. Request independent checks to have Chat suggest boundary cases and compatibility risks. Inspect the original file, instruction and both destinations before sending. Both roles receive that file and request. Neither receives the other role’s output. The same on-device engine handles its two roles in sequence.
+3. Inspect the proposed diff and advice. Cancelling stops pending provider work where possible. A recipient may already have received the request. If a required role fails, start a new review. Moving a proposal into the graphical editor leaves a separate save step. A changed revision requires another comparison.
+4. In Studio with the file selected, try `/file-model paired "Raise the batch limit to 12"`. Use `/file-model-send confirm` to send the reviewed request. Use `/file-model-keep confirm` only to save the resulting private draft. Omit `paired` for Code alone. Use `/file-model-cancel` to discard the pending review.
+5. If another import moved the base, review the original, current and saved versions. A three-way preview combines independent whole-line edits and preserves terminators. Inspect the patch against the current base before choosing **Use combined draft**, then save the reviewed resolution. In Studio use `/file-compare`, `/file-rebase preview` and `/file-rebase confirm`. Ambiguous repeated lines, competing edits and oversized comparisons require manual resolution.
+
+**What the checks mean.** Rig flags merge markers, newly introduced credential patterns and empty replacements. It checks small JSON inputs for invalid syntax and duplicate names. It uses the Node parser on bounded, erasable TypeScript syntax. An unsupported format or exceeded budget is reported. A clear result says nothing about type correctness or runtime behavior. The delivery critique includes these findings for each file in the exact bundle. No code, project build or test suite runs through this path.
+
+**Spoken review.** In a supported private work session try “Check file one” or “Check the proposed file draft.” For a reported syntax error, “Fix syntax errors” requests one local Code revision. A failed repair retains the earlier proposal. Review the new diff and confirm the private save separately.
+
 ## Map project sources and search
 
 - In **Project knowledge → Add source**, name a repository, folder, service or link. Review the binding before confirming. Each is a context source. The active task keeps a single target. Links and services begin as references. Adding one does not fetch it.
@@ -135,6 +157,8 @@ Use `/goals` and `/goal N` to resume a goal. Use `/goal pause` or `/goal resume`
 - Choose **Map and impact**. Select a node to load details. **Analyze impact** follows incoming, outgoing or both directions up to three service hops. Check the evidence and scope at each hop. The [static reader](../src/context/static.ts) recognizes a bounded set of npm, Go and Python references, declarations and service hints. An inferred edge or supplied observation cannot prove the current production topology.
 - Use **Research across projects** or `/research parcelBudget` from Studio without selecting a project. One clear saved passage can end the lookup. Widen to snapshots or ask a follow-up. Research considers up to 24 eligible private projects, reports truncation and returns up to 16 hits. Turn handles expire after 15 minutes. A current deployment or policy question needs stronger evidence. Protected board search stays in its leased view.
 - **Fictional service comparison** is a separate action. The [comparison](../src/controlled-research.ts) reads fixture records through MCP and direct transports. No account connection or real incident is implied. Studio provides `/context-map`, `/graph`, `/graph N`, `/impact 3 both`, `/research follow QUESTION`, `/research widen` and `/research stop`.
+
+**HTTP impact.** The map recognizes literal routes and calls in selected JavaScript and TypeScript, Python and Go files. Examples include Express handlers, FastAPI decorators and Go `net/http` registrations. A Go request constructor needs evidence of a send by a recognized client. Inspect the cited lines. Incoming paths can match a specific method and path. Outgoing paths from an endpoint describe potential dependencies of the owning service. They do not establish which handler called a dependency. Dynamic URLs, ambiguous destinations and unselected code leave gaps. The next explicit refresh rebuilds facts from older parser versions. Later refreshes reuse unchanged file facts.
 
 ## Research across scopes
 
@@ -246,7 +270,7 @@ In ordinary chat, check the **Chat via** address before attaching a checkpoint. 
 
 The [sequential diagnostic](../scripts/compare-interactive.ts) tests the loopback gateway contract on previously scored fictional cases. Run `node --test test/interactive.test.ts` for a self-contained rehearsal with no account. It starts its own temporary gateway and checks the receiving ledger.
 
-For a separately approved test gateway, prepare a private JSON file like this example. Supply an exact IPv4 loopback URL, two distinct deployment revisions and no credentials. Set the cost ceiling in millionths of a US dollar per request. Use zero for a gateway that reports free local inference.
+For a separately approved test gateway, prepare a private JSON file like this example. Supply an exact IPv4 loopback URL, two distinct model names, two distinct deployment revisions and no credentials. Set the cost ceiling in millionths of a US dollar per request. Use zero for a gateway that reports free local inference.
 
 ```json
 {
@@ -260,7 +284,7 @@ For a separately approved test gateway, prepare a private JSON file like this ex
 ```
 
 1. Inspect `node scripts/compare-interactive.ts --plan < trial.json`. It makes no network requests. Review the endpoint, revisions, cost ceiling and all **660 calls** before proceeding. The comparison uses 120 evidence questions and 100 engineering decisions once each on the reference, candidate and restored reference.
-2. Only with approval for that exact destination and volume, run `node scripts/compare-interactive.ts --run REVIEW_DIGEST < trial.json` using the printed review digest. Any change to the plan or pinned inputs requires a new review. The process creates a fresh, model-free profile for each phase and uses no saved activation or token.
+2. Only with approval for that exact destination and volume, run `node scripts/compare-interactive.ts --run REVIEW_DIGEST < trial.json` using the printed review digest. Any change to the plan or pinned inputs requires a new review. The process switches the baseline, alternative and restored baseline in one disposable profile. It reloads the persisted settings after each switch, checks that no provider reconnected automatically and explicitly activates the approved route. It compares the final configuration with the original and records output agreement separately. No user profile or token is used.
 3. Each response must echo `Rig-Request-Id`, return `Rig-Deployment-Revision`, identify its model via `Rig-Model` or the response body, and include an integer `Rig-Cost-Micro-USD`. The v2 receipt records provider-reported identity and cost, with elapsed time measured locally. The client can reject an excessive cost only after that request. Set any hard spend limit on the gateway.
 4. For an abstention, return `D` on a decision or `{"version":1,"ids":[]}` as the evidence selection text. Other malformed answer text counts as invalid. A structured refusal, tool request, incomplete response, transport failure, mismatched receipt or missing or excessive cost stops the run without a retry or partial score. Check the gateway ledger for the final attempt.
 
@@ -277,6 +301,21 @@ Use the [fictional input](../fixtures/monitoring/relay.json) as the schema examp
 The converter reads one JSON object up to 512 KiB. Select one alert fingerprint from a complete [Alertmanager v4 webhook](https://prometheus.io/docs/alerting/latest/configuration/#webhook_config). Optionally select a single [Prometheus instant vector](https://prometheus.io/docs/prometheus/latest/querying/api/#instant-vectors) series by labels and specify the unit. Use UTC timestamps for the assessment and capture. Measurement time uses Unix seconds. The example yields a firing alert and a 2,400 ms reading. A stale sample, warning, provider error or ambiguous match cannot supply a current number. Reusing a firing occurrence does not create a second incident.
 
 Treat the export as sensitive. Use non-identifying aliases for both sources. The output omits labels, raw fingerprints, URLs, annotations and provider diagnostics. It includes hashes, source aliases, times and the selected observation. A feed bridge must still supply this event in its version 1 events array. Enroll its exact source `urn:rig:alertmanager:relay-pager`, type `rig.monitoring.alert` and purpose `incident`. This offline command performs no network request, enrollment, acknowledgement or remediation.
+
+## Follow provider reports
+
+In a private local profile, open **Settings → Task and page intake**. Select the project and review the bridge address. The bridge handles upstream provider access. Rig polls `GET http://127.0.0.1:PORT/rig/v1/events`. Use one trusted instance per address or configure a distinct label for each instance.
+
+| Bridge payload | Exact source | Notifications available |
+| --- | --- | --- |
+| PagerDuty webhook v3 | One service ID | Triggered, acknowledged and resolved |
+| Alertmanager webhook v4 | One 16-character lowercase hexadecimal fingerprint | Firing and resolved |
+
+The default selects one notification. **Follow lifecycle** includes the listed set for that source. Check each type in the consent dialog. Polling ends when stopped, access is lost, or a limit is reached. The maximum lease is 15 minutes. A bridge should retain and replay an unconfirmed notification using its original identity. Settings accepts one native webhook per poll, distinct from a generic version 1 array of events.
+
+With an instance label, wrap the native webhook as `{"version":1,"instance":"east-lab","webhook":{...}}`. Labels start with a lowercase letter and contain up to 32 lowercase letters, digits or hyphens. They separate scopes on a shared bridge. They do not authenticate tenants. An unlabeled feed expects the raw webhook. The offline `./rig incident-envelope` command also accepts a single PagerDuty export wrapped as `{"version":1,"pagerduty":{"serviceId":"PSVC001","webhook":{...}}}`. Converting to a generic CloudEvent does not grant native lifecycle provenance.
+
+Inspect the initial diagnosis and provider reports on the incident. The newest twelve receipts retain the provider times, even if an acknowledgment arrives after resolution. Late data neither rewrites earlier evidence nor changes task status. The sanitized base is immutable. Private annotations are separate. The local limit of 128 visible snapshots includes these observations. Changing project generation, bridge address or instance starts a separate scope. No acknowledgment, escalation or remediation is sent upstream.
 
 ## Models and tools
 
@@ -303,7 +342,7 @@ The journey suggests the assigned code route for implementation and testing, and
 
 ## Teach a log lookup
 
-In the Mac task window, attach the offline training tab. Under **Teach a fixture workflow**, record a demonstration, choose the media service and error severity, and search fixture logs. Review and name the template. Replay it using a different allowed service, or choose the revised fixture. Confirm each step. A changed expected outcome stops replay. Decide whether to keep the old template or save a reviewed revision. Remove a template to remove its saved versions.
+In the Mac task window, attach the offline training tab. Under **Teach a fixture workflow**, record a demonstration, choose the media service and error severity, and search fixture logs. Review and name the template. Replay it using a different allowed service, or choose the revised fixture. Confirm each step. The chosen service carries over to later steps demonstrated with that same service. Other services retain their own values. A different outcome pauses replay. Review the observation before continuing this replay or keeping the old template. Saving a revision requires a current observation of the demonstrated query. An alternate service cannot silently redefine that expectation. Remove a template to remove its saved versions.
 
 [Teaching](../mac/Sources/HarnessMac/FixtureTeaching.swift) is limited to overview, history and logs in a nonpersistent WebKit tab. Up to four typed steps, twenty templates per task session and twenty versions per template are supported. A reusable service parameter stays within a fixed set. A template remains private to its original session. There is no real-site browsing, cookie collection, screen recording, arbitrary selector replay or cross-session deployment.
 

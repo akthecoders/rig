@@ -1,5 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite';
 import type {Data} from './contracts.ts';
+import {providerUpdateAt} from './incoming.ts';
 import {attention} from './task-context.ts';
 import {sources} from './assistant.ts';
 
@@ -111,7 +112,7 @@ export function briefing(db:DatabaseSync,p:string|undefined,items:Data[],inbox?:
     }
     if(state.conflict)offer('Checkpoint conflict',Number(state.conflictAt));
     if(state.drafts)offer('Unfinished checkpoint',Number(state.updated));
-    if(row.kind==='incident')offer('Incident',0);
+    if(row.kind==='incident')offer('Incident',privateSources?providerUpdateAt(db,projectId,workItemId,taskId,principal)??0:0);
     for(const r of reviews.all(...ids,principal)){
       const docIds=[...ids,r.document_id];
       const links=bodyLinks.all(...docIds,r.head);

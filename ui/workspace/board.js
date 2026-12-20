@@ -33,6 +33,24 @@ function date(value){
   const date=new Date(value);
   return Number.isNaN(date.getTime())?'':date.toLocaleString();
 }
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const intakeKey=entry=>typeof entry?.sourceId==='string'&&typeof entry.eventId==='string'&&
+  uuid.test(entry.sourceId)&&uuid.test(entry.eventId)?`${entry.sourceId}/${entry.eventId}`:undefined;
+const linkedIntakeKeys=board=>new Set(board.tasks.map(task=>intakeKey(task.intakeRef)));
+function intakeEvents(board){
+  const events=new Map();
+  // Prefer the observation to the investigation status for the same event.
+  for(const entry of [...(board.intakeBriefs??[]),...(board.intakeInvestigations??[])]){
+    const key=intakeKey(entry);
+    if(!key||events.has(key)||typeof entry.status!=='string')continue;
+    const status=entry.status.replaceAll('_',' ');
+    const summary=typeof entry.metric==='string'
+      ?`${entry.metric.replaceAll('_',' ')} · ${entry.value} observed · ${date(entry.observedAt)} · ${status}`
+      :['Investigation',status,String(entry.reason??'').replaceAll('_',' ')].filter(Boolean).join(' · ');
+    events.set(key,{sourceId:entry.sourceId,eventId:entry.eventId,summary});
+  }
+  return events;
+}
 
 export class TeamBoard {
   #dialog;
@@ -46,7 +64,8 @@ export class TeamBoard {
   #phase;
   #pending;
   #study;
-  #signature(record){return JSON.stringify([record.shareLabel,record.managedView?.incarnation,record.managedView?.policyVersion,record.managedView?.visibilityVersion,record.principalId,record.roles,record.memberIds,record.teamIds,record.sources,record.patterns,record.patternTeams,record.patternOrganizationReview,record.patternCatalog,record.catalogPatterns,record.procedureSteps])}
+  #signature(record){return JSON.stringify([record.shareLabel,record.managedView?.incarnation,record.managedView?.policyVersion,record.managedView?.visibilityVersion,record.principalId,record.roles,record.memberIds,record.teamIds,record.sources,record.patterns,record.patternTeams,record.patternOrganizationReview,record.patternCatalog,record.catalogPatterns,record.procedureSteps,
+    record.intakeBriefs,record.intakeInvestigations,record.tasks?.map(task=>[task.taskId,task.intakeRef])])}
   #studySignature(view,generation=view.generation){return JSON.stringify([view.incarnation,view.policyVersion,view.visibilityVersion,generation])}
 
   get active(){return this.#dialog?.open===true}
@@ -157,6 +176,7 @@ export class TeamBoard {
     const {tasks,knowledge,sources,roles,principalId,audit}=this.#record;
     const admin=roles.includes('admin'),prepare=roles.includes('prepare'),review=roles.includes('review');
     const visibleSources=new Map([...knowledge,...sources].map(s=>[s.sourceId,s.sourceRevision]));
+    const events=intakeEvents(this.#record);
     this.#phase=undefined;this.#pending=undefined;
     this.#frame(this.#record.shareLabel||'Team board',`<div class="boardBody">
       <div class="boardToolbar"><span class="boardLabel">Shared project</span>
@@ -174,10 +194,15 @@ export class TeamBoard {
           ${b.gap?'<p>A delivery sequence gap limits coverage.</p>':''}</article>`).join('')}</div></section>`:''}
       <div class="boardGrid">
         <section><h3>Assignments</h3><div class="boardRows">
-          ${tasks.map(task=>`<article><strong>${esc(task.title)}</strong>
-            <p>${task.kind==='oncall'?'On call':'Task'} · ${esc(task.teamId||'No team')} · ${esc(task.ownerId||'Unassigned')}</p>
-            <small>${esc(date(task.updatedAt))}</small>${admin?`<div class="actions">${button('handoff','Hand off',task.taskId)}</div>`:''}
-          </article>`).join('')||'<p>No assignments in this project.</p>'}
+          ${tasks.map(task=>{
+            const ref=task.intakeRef,key=intakeKey(ref),event=events.get(key);
+            return `<article><strong>${esc(task.title)}</strong>
+              <p>${task.kind==='oncall'?'On call':'Task'} · ${esc(task.teamId||'No team')} · ${esc(task.ownerId||'Unassigned')}</p>
+              ${key?`<p class="boardText">Source ${esc(ref.sourceId)} · Event ${esc(ref.eventId)}</p>`:''}
+              ${event?`<p>${esc(event.summary)}</p>`:''}
+              <small>${esc(date(task.updatedAt))}</small>${admin?`<div class="actions">${button('handoff','Hand off',task.taskId)}</div>`:''}
+            </article>`;
+          }).join('')||'<p>No assignments in this project.</p>'}
         </div></section>
         <section><h3>Knowledge</h3><div class="boardRows">
           ${knowledge.map(entry=>`<article><strong>${esc(entry.title)}</strong>
@@ -434,6 +459,16 @@ export class TeamBoard {
     let fields='';
     if(id==='assign')fields=field('title','Title')+namedField('kind','Work type',option('task','Task')+option('oncall','On call'))+teams()+members();
     if(id==='handoff'&&task)fields=`<p>${esc(task.title)}</p>`+teams(task.teamId)+members(task.ownerId);
+    if(id==='assign'||id==='handoff'&&task?.kind==='oncall'&&!task.intakeRef){
+      const linked=linkedIntakeKeys(board);
+      const events=[...intakeEvents(board)].filter(([key])=>!linked.has(key));
+      if(events.length)fields+=`<div data-board-intake ${id==='assign'?'hidden':''}>${namedField('intakeEvent','Source event (optional)',
+        option('','Leave unlinked')+events.map(([key,event])=>option(key,
+          `${event.summary} · Event ${event.eventId.slice(0,8)} · Source ${event.sourceId.slice(0,8)}`)).join(''))}</div>`;
+    }
+    if(id==='handoff'&&intakeKey(task?.intakeRef)){
+      fields+=`<p class="boardText">Existing source ${esc(task.intakeRef.sourceId)} · Event ${esc(task.intakeRef.eventId)}</p>`;
+    }
     if(id==='propose'){
       if(!board.tasks.length||!board.sources.length||target&&!knowledge)return;
       fields=namedField('taskId','Task',board.tasks.map(entry=>option(entry.taskId,titleOf(entry))).join(''))
@@ -458,6 +493,16 @@ export class TeamBoard {
     this.#frame(actions[id][0],`<form class="boardBody stack">${fields}<div class="actions"><button type="submit" class="primary">Review change</button>
       ${button('back','Cancel')}</div></form>`);
     const form=this.#dialog.querySelector('form');
+    const picker=form.elements.intakeEvent;
+    if(id==='assign'&&picker){
+      const kind=form.elements.kind, container=form.querySelector('[data-board-intake]');
+      const updatePicker=()=>{
+        picker.disabled=container.hidden=kind.value!=='oncall';
+        if(picker.disabled)picker.value='';
+      };
+      kind.addEventListener('change',updatePicker);
+      updatePicker();
+    }
     if(knowledge){
       form.elements.taskId.value=knowledge.taskId;
       form.elements.kind.value=knowledge.kind;
@@ -499,16 +544,41 @@ export class TeamBoard {
       return this.#patternConfirm({patternId,teamId,level:'personal'},'share');
     }
     if(['assign','handoff'].includes(id)){
+      if(!board.roles.includes('admin'))return;
+      const task=id==='handoff'?board.tasks.find(entry=>entry.taskId===target):undefined;
+      if(id==='handoff'&&!task)return warn('Reload the board to review the current assignment.');
+      const kind=task?.kind??data.get('kind');
+      if(!['task','oncall'].includes(kind))return warn('Choose a work type.');
       const teamId=data.get('teamId'),ownerId=data.get('ownerId');
       if(!teamId&&!ownerId)return warn('Select an owner or a team.');
       if(teamId)input.teamId=teamId;
       if(ownerId)input.ownerId=ownerId;
       if(id==='assign'){
-        input.title=String(data.get('title')).trim();
-        input.kind=String(data.get('kind'));
+        input.title=String(data.get('title')??'').trim();
+        if(!input.title)return warn('Enter a title for the assignment.');
+        input.kind=kind;
       }else input.taskId=target;
-      details=[['Task',input.title||titleOf(board.tasks.find(t=>t.taskId===target))],['Work type',input.kind||board.tasks.find(t=>t.taskId===target).kind],
+      details=[['Task',input.title||titleOf(task)],['Work type',kind==='oncall'?'On call':'Task'],
         ['Team',teamId||'No team'],['Owner',ownerId||'Unassigned']];
+      const selected=data.get('intakeEvent');
+      if(selected&&(kind!=='oncall'||task?.intakeRef))return warn('Only an unlinked on-call assignment can take a source event.');
+      if(kind==='oncall'){
+        const events=intakeEvents(board), event=events.get(selected), existing=task?.intakeRef, existingKey=intakeKey(existing);
+        if(selected&&linkedIntakeKeys(board).has(selected))return warn('This source event is already linked to an assignment.');
+        if(selected&&!event)return warn('Choose a currently visible source event or leave the assignment unlinked.');
+        if(event){
+          input.intakeRef={version:1,sourceId:event.sourceId,eventId:event.eventId};
+          details.push(['Source',event.sourceId],['Source event',event.eventId],['Evidence',event.summary],
+            ['Effect','Link this source event to the on-call assignment.']);
+        }else if(existingKey){
+          details.push(['Existing source',existing.sourceId],['Existing source event',existing.eventId]);
+          const evidence=events.get(existingKey);
+          if(evidence)details.push(['Evidence',evidence.summary]);
+        }else if(id==='assign'||events.size){
+          details.push(['Source event','No new link']);
+        }
+        if(event||existingKey)details.push(['Source event visibility','Requires separate access to the source event.']);
+      }
       audience='Members authorized to view assignments in this shared project';
     }else{
       const source=board.sources.find(entry=>entry.sourceId===data.get('sourceId'));

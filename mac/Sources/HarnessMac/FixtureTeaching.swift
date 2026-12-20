@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private struct FixtureStep: Codable, Equatable {
+struct FixtureStep: Codable, Equatable {
     let target: String
     let expectedOutcome: String
     let service: String?
@@ -17,11 +17,14 @@ private struct FixtureStep: Codable, Equatable {
     }
 
     var route: WebGuideRoute? { GuideTarget(rawValue: target)?.webRoute }
+    var demonstratedService: FixtureLogQuery.Service? {
+        service.flatMap(FixtureLogQuery.Service.init(rawValue:))
+    }
 
     func query(service replacement: FixtureLogQuery.Service?, revised: Bool) -> FixtureLogQuery? {
         guard route == .logs, parameter == "service",
-              let service, let level, let level = FixtureLogQuery.Level(rawValue: level),
-              let defaultService = FixtureLogQuery.Service(rawValue: service) else { return nil }
+              let level, let level = FixtureLogQuery.Level(rawValue: level),
+              let defaultService = demonstratedService else { return nil }
         return FixtureLogQuery(service: replacement ?? defaultService, level: level, revised: revised)
     }
 
@@ -43,7 +46,7 @@ private struct FixtureStep: Codable, Equatable {
     }
 }
 
-private struct FixtureTemplate: Decodable, Identifiable, Equatable {
+struct FixtureTemplate: Decodable, Identifiable, Equatable {
     struct Version: Decodable, Identifiable, Equatable {
         let revision, name: String
         let steps: [FixtureStep]
@@ -54,6 +57,50 @@ private struct FixtureTemplate: Decodable, Identifiable, Equatable {
     let steps: [FixtureStep]
     let history: [Version]
     var id: String { templateId }
+}
+
+struct FixtureReplay: Equatable {
+    let template: FixtureTemplate
+    private(set) var position = 0
+    private(set) var acceptedUnexpectedResult = false
+    private var services: [FixtureLogQuery.Service: FixtureLogQuery.Service] = [:]
+
+    init?(template: FixtureTemplate) {
+        guard !template.steps.isEmpty else { return nil }
+        self.template = template
+    }
+
+    var step: FixtureStep { template.steps[position] }
+    var service: FixtureLogQuery.Service? { step.demonstratedService.map { services[$0] ?? $0 } }
+    var reusesCurrentService: Bool {
+        guard let demonstrated = step.demonstratedService else { return false }
+        return template.steps.dropFirst(position + 1).contains { $0.demonstratedService == demonstrated }
+    }
+
+    func query(revised: Bool) -> FixtureLogQuery? { step.query(service: service, revised: revised) }
+
+    mutating func chooseService(_ replacement: FixtureLogQuery.Service) {
+        guard let demonstrated = step.demonstratedService else { return }
+        services[demonstrated] = replacement == demonstrated ? nil : replacement
+    }
+
+    mutating func advance(acceptingUnexpectedResult: Bool = false) -> Bool {
+        acceptedUnexpectedResult = acceptedUnexpectedResult || acceptingUnexpectedResult
+        guard position + 1 < template.steps.count else { return false }
+        position += 1
+        return true
+    }
+}
+
+struct FixtureReplayObservation: Equatable {
+    let replay: FixtureReplay
+    let observed: FixtureStep
+    let navigationTicket: UUID
+
+    var matchesDemonstratedQuery: Bool {
+        observed.target == replay.step.target && observed.service == replay.step.service &&
+            observed.level == replay.step.level && observed.parameter == replay.step.parameter
+    }
 }
 
 private struct TeachingScope: Equatable {
@@ -77,19 +124,12 @@ struct FixtureTeachingView: View {
     @State private var templates: [FixtureTemplate] = []
     @State private var selectedId = ""
     @State private var proposedRemoval = false
-    @State private var index: Int?
-    @State private var drift: Drift?
+    @State private var replayState: FixtureReplay?
+    @State private var drift: FixtureReplayObservation?
     @State private var status = ""
     @State private var service: FixtureLogQuery.Service = .routing
     @State private var level: FixtureLogQuery.Level = .error
     @State private var revised = false
-
-    private struct Drift: Equatable {
-        let template: FixtureTemplate
-        let position: Int
-        let observed: FixtureStep
-        let navigationTicket: UUID
-    }
 
     private var scope: TeachingScope? { phase == .active ? TeachingScope(model) : nil }
     private var selected: FixtureTemplate? { templates.first { $0.id == selectedId } }
@@ -120,12 +160,16 @@ struct FixtureTeachingView: View {
                 }.disabled(!enabled)
             }
             GroupBox("Teach a fixture workflow") {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        controls
-                        if !status.isEmpty { Text(status).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently) }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
-                }.frame(minHeight: 90, idealHeight: 140, maxHeight: 205)
+                if let review = replayState, let selected, review.template == selected, drift == nil {
+                    replayControls(review, selected)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            controls
+                            if !status.isEmpty { Text(status).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently) }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
+                    }.frame(minHeight: 90, idealHeight: 140, maxHeight: 205)
+                }
             }
             WebGuideView(session: model.webGuide)
         }
@@ -142,7 +186,7 @@ struct FixtureTeachingView: View {
             selectedId = ""
             if let scope { Task { await load(scope) } }
         }
-        .onChange(of: selectedId) { resetReplay() }
+        .onChange(of: selected) { resetReplay() }
         .onChange(of: model.webGuide.committedNavigationTicket) {
             if let drift, drift.navigationTicket != model.webGuide.committedNavigationTicket {
                 resetReplay()
@@ -179,10 +223,16 @@ struct FixtureTeachingView: View {
                 Button("Discard") { reset() }
             }
         } else if let drift {
-            Text("Replay stopped at step \(drift.position + 1).").font(.headline)
-            Text("Expected \(drift.template.steps[drift.position].outcomeLabel). Observed \(drift.observed.outcomeLabel).")
+            Text("Replay stopped at step \(drift.replay.position + 1).").font(.headline)
+            Text(drift.observed.description() + ". Expected \(drift.replay.step.outcomeLabel). Observed \(drift.observed.outcomeLabel).")
             HStack {
-                Button("Save reviewed revision") { saveDrift(drift) }.disabled(!enabled || !stillObserved(drift))
+                if drift.matchesDemonstratedQuery {
+                    Button("Save reviewed revision") { saveDrift(drift) }.disabled(!enabled || !stillObserved(drift))
+                } else {
+                    Button("Review demonstrated service") { reviewDemonstratedService(drift) }
+                        .disabled(!enabled || !stillObserved(drift))
+                }
+                Button("Continue this replay") { acceptObservation(drift) }.disabled(!enabled || !stillObserved(drift))
                 Button("Keep current template") { resetReplay(); status = "Current template retained." }
             }
         } else if proposedRemoval, let selected {
@@ -190,15 +240,6 @@ struct FixtureTeachingView: View {
             HStack {
                 Button("Remove template", role: .destructive) { remove(selected) }.disabled(!enabled)
                 Button("Cancel") { proposedRemoval = false }
-            }
-        } else if let index, let selected, selected.steps.indices.contains(index) {
-            let step = selected.steps[index]
-            Text("Review step \(index + 1) of \(selected.steps.count)").font(.headline)
-            Text(step.description(service: service) + " · Expected result: " + step.outcomeLabel)
-            if step.parameter == "service" { servicePicker("Replay service").pickerStyle(.segmented).disabled(!enabled) }
-            HStack {
-                Button("Confirm and run this step") { replay(selected, index) }.disabled(!enabled)
-                Button("Stop replay") { model.guide.revoke(); resetReplay() }
             }
         } else {
             HStack {
@@ -218,7 +259,8 @@ struct FixtureTeachingView: View {
                 HStack {
                     Button("Review replay") {
                         resetReplay()
-                        prepareReplayStep(selected, position: 0)
+                        status = ""
+                        replayState = FixtureReplay(template: selected)
                     }.disabled(!enabled)
                     Button("Remove…") { proposedRemoval = true }.disabled(!enabled)
                     Button("Reload templates") {
@@ -239,10 +281,57 @@ struct FixtureTeachingView: View {
         }
     }
 
+    private func replayControls(_ review: FixtureReplay, _ selected: FixtureTemplate) -> some View {
+        let index = review.position
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Review step \(index + 1) of \(selected.steps.count)").font(.headline)
+                if review.step.route == .logs {
+                    Text(revised ? "Revised fixture" : "Original fixture").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Text(review.step.description(service: review.service) + " · Expected \(review.step.outcomeLabel)").font(.callout)
+            if let demonstrated = review.step.demonstratedService {
+                HStack(spacing: 6) {
+                    Text("Replay service").font(.caption)
+                    ForEach(FixtureLogQuery.Service.allCases, id: \.rawValue) { replacement in
+                        Button {
+                            chooseReplayService(replacement, for: review)
+                        } label: {
+                            Text(replacement.rawValue.capitalized)
+                                .fontWeight(review.service == replacement ? .semibold : .regular)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(review.service == replacement ? Color.accentColor : nil)
+                        .accessibilityLabel("\(replacement.rawValue.capitalized) replay service")
+                        .accessibilityAddTraits(review.service == replacement ? .isSelected : [])
+                        .accessibilityIdentifier("rig.fixture.replay.service.\(replacement.rawValue)")
+                    }
+                }.disabled(!enabled)
+                if review.reusesCurrentService {
+                    Text("Also applies to later steps demonstrated with \(demonstrated.rawValue).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Button("Confirm and run this step") { replay(selected, index) }.disabled(!enabled)
+                    .accessibilityIdentifier("rig.fixture.replay.confirm")
+                Button("Stop replay") { model.guide.revoke(); resetReplay() }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(4).fixedSize(horizontal: false, vertical: true)
+    }
+
     private func servicePicker(_ label: String) -> some View {
         Picker(label, selection: $service) {
             ForEach(FixtureLogQuery.Service.allCases, id: \.rawValue) { Text($0.rawValue.capitalized).tag($0) }
         }
+    }
+
+    private func chooseReplayService(_ replacement: FixtureLogQuery.Service, for review: FixtureReplay) {
+        guard enabled, drift == nil, replayState == review, selected == review.template else { return }
+        var next = review
+        next.chooseService(replacement)
+        replayState = next
     }
 
     private func stepList(_ steps: [FixtureStep]) -> some View {
@@ -254,7 +343,7 @@ struct FixtureTeachingView: View {
     }
 
     private func resetReplay() {
-        index = nil
+        replayState = nil
         drift = nil
         proposedRemoval = false
     }
@@ -287,41 +376,55 @@ struct FixtureTeachingView: View {
     }
 
     private func replay(_ template: FixtureTemplate, _ position: Int) {
-        guard let current = scope, enabled, model.guide.foreground, index == position,
-              template.steps.indices.contains(position),
-              let target = GuideTarget(rawValue: template.steps[position].target), let route = target.webRoute,
+        guard let current = scope, enabled, model.guide.foreground, drift == nil,
+              let review = replayState, review.position == position, review.template == template, selected == template,
+              let target = GuideTarget(rawValue: review.step.target), let route = target.webRoute,
               model.webGuide.isVisible(route) else { return }
-        let step = template.steps[position]
-        let query = step.query(service: service, revised: revised)
+        let step = review.step
+        let query = review.query(revised: revised)
         guard route != .logs || query != nil else { resetReplay(); status = "The template has an unavailable query."; return }
         model.guide.open(mode: .act, scope: current.guide, additionalTargets: [target], only: target)
         let replay = GuideReplayReference(templateId:template.templateId,revision:template.revision,position:position)
         model.guide.submit(target: target, scope: current.guide, model: model, attached: model.webGuide, query: query,
                            replay:replay,replayCurrent:{
-            scope == current && index == position && selected == template && query == step.query(service:service,revised:revised)
+            scope == current && replayState == review && selected == template && drift == nil &&
+                query == review.query(revised: revised)
         },observed:{ outcome in
-            guard scope == current, index == position, selected == template,
+            guard scope == current, replayState == review, selected == template, drift == nil,
                   let ticket = model.webGuide.committedNavigationTicket, model.webGuide.isVisible(route),
                   model.webGuide.route == route, model.webGuide.logQuery == query, model.webGuide.outcome == outcome else { return }
             if outcome != step.expectedOutcome {
-                index = nil
-                drift = Drift(template: template, position: position, observed: FixtureStep(route: route, query: query, outcome: outcome),
-                              navigationTicket: ticket)
-            } else if position + 1 == template.steps.count {
-                index = nil
-                status = "All reviewed steps matched their expected results."
+                drift = FixtureReplayObservation(replay: review, observed: FixtureStep(route: route, query: query, outcome: outcome),
+                                                 navigationTicket: ticket)
             } else {
-                prepareReplayStep(template, position: position + 1)
+                advanceReplay(review)
             }
         })
     }
 
-    private func prepareReplayStep(_ template: FixtureTemplate, position: Int) {
-        guard template.steps.indices.contains(position) else { return }
-        if let parameter = template.steps[position].service, let original = FixtureLogQuery.Service(rawValue: parameter) {
-            service = original
+    private func advanceReplay(_ completed: FixtureReplay, acceptingUnexpectedResult: Bool = false) {
+        var next = completed
+        if next.advance(acceptingUnexpectedResult: acceptingUnexpectedResult) {
+            drift = nil
+            replayState = next
+        } else {
+            resetReplay()
+            status = next.acceptedUnexpectedResult ? "Replay finished after reviewing unexpected results." :
+                "All reviewed steps matched their expected results."
         }
-        index = position
+    }
+
+    private func acceptObservation(_ change: FixtureReplayObservation) {
+        guard enabled, stillObserved(change) else { return }
+        advanceReplay(change.replay, acceptingUnexpectedResult: true)
+    }
+
+    private func reviewDemonstratedService(_ change: FixtureReplayObservation) {
+        guard enabled, stillObserved(change), let service = change.replay.step.demonstratedService else { return }
+        var review = change.replay
+        review.chooseService(service)
+        drift = nil
+        replayState = review
     }
 
     private func load(_ current: TeachingScope, choosing choice: String? = nil) async {
@@ -345,27 +448,29 @@ struct FixtureTeachingView: View {
         write(current, name: title, steps: steps, replacing: nil)
     }
 
-    private func saveDrift(_ change: Drift) {
-        guard let current = scope, enabled, stillObserved(change) else {
+    private func saveDrift(_ change: FixtureReplayObservation) {
+        guard let current = scope, enabled, change.matchesDemonstratedQuery, stillObserved(change) else {
             resetReplay()
             status = "The observed page changed. Replay the step before saving a revision."
             return
         }
-        var revisedSteps = change.template.steps
-        revisedSteps[change.position] = change.observed
-        write(current, name: change.template.name, steps: revisedSteps, replacing: change.template, effect: change)
+        let template = change.replay.template
+        var revisedSteps = template.steps
+        revisedSteps[change.replay.position] = change.observed
+        write(current, name: template.name, steps: revisedSteps, replacing: template, effect: change)
     }
 
-    private func stillObserved(_ change: Drift) -> Bool {
-        guard let route = change.observed.route, model.guide.foreground,
+    private func stillObserved(_ change: FixtureReplayObservation) -> Bool {
+        guard let route = change.observed.route, drift == change, replayState == change.replay,
+              model.guide.foreground,
               model.webGuide.committedNavigationTicket == change.navigationTicket,
               model.webGuide.isVisible(route), model.webGuide.route == route,
               model.webGuide.outcome == change.observed.expectedOutcome,
-              selected == change.template else { return false }
+              selected == change.replay.template else { return false }
         return change.observed == FixtureStep(route:route,query:model.webGuide.logQuery,outcome:change.observed.expectedOutcome)
     }
 
-    private func write(_ current: TeachingScope, name: String, steps: [FixtureStep], replacing: FixtureTemplate?, effect: Drift? = nil) {
+    private func write(_ current: TeachingScope, name: String, steps: [FixtureStep], replacing: FixtureTemplate?, effect: FixtureReplayObservation? = nil) {
         let recording = captureID
         model.run {
             guard captureID == recording, scope == current, model.guide.foreground, model.webGuide.verifiedURL != nil else { return }

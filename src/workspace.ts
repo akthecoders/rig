@@ -3,12 +3,14 @@ import type {DatabaseSync} from 'node:sqlite';
 import {digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
 import {contextSchema,taskContext,markReviewed,snapshotContext,type ObservedHead} from './task-context.ts';
 import {installCatalog} from './lab/catalog.ts';
-import {preferenceSchema,patternSchema} from './preferences.ts';
+import {preferenceSchema,patternSchema,evidenceChoiceSchema} from './preferences.ts';
 import {templateSchema} from './guide-templates.ts';
 import {journeySchema} from './journey.ts';
 import {fileSchema} from './source-files.ts';
 import {homeSchema} from './home.ts';
 import {installDocuments} from './documents.ts';
+import {repoTrackingSchema} from './context/tracking-schema.ts';
+import {incidentLeaseSchema} from './incident-lease.ts';
 import {goalSchema} from './goals/index.ts';
 import {contextSchema as mapSchema} from './context/index.ts';
 import {skillSchema} from './skills/index.ts';
@@ -66,7 +68,19 @@ deliverySchema,
   PRIMARY KEY(project_id,principal,source_id),
   FOREIGN KEY(project_id,principal,source_id) REFERENCES adaptive_map_sources ON DELETE CASCADE
 ) STRICT;`,
-reversalSchema
+reversalSchema,
+`CREATE TABLE provider_incident_observations(
+  project_id TEXT NOT NULL,event_key TEXT NOT NULL,case_key TEXT NOT NULL,file_id TEXT NOT NULL,
+  transition TEXT NOT NULL,reported_at TEXT NOT NULL,
+  PRIMARY KEY(project_id,event_key),UNIQUE(project_id,file_id),
+  FOREIGN KEY(project_id,event_key) REFERENCES incoming_receipts(project_id,event_key) ON DELETE CASCADE,
+  FOREIGN KEY(project_id,file_id) REFERENCES incoming_inputs(project_id,file_id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX provider_incident_case ON provider_incident_observations(project_id,case_key);
+CREATE INDEX incoming_receipt_task ON incoming_receipts(project_id,work_item_id,task_id,session_id);`,
+repoTrackingSchema,
+incidentLeaseSchema,
+evidenceChoiceSchema
 ];
 export const workspaceSchemaVersion=migrations.length;
 export function transaction<T>(db:DatabaseSync,fn:()=>T):T{

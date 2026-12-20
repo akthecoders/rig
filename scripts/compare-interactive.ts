@@ -54,12 +54,15 @@ function panel(){
 
 export function interactivePlan(input:unknown){
   const config=configuration.parse(input);
-  check(config.baseline.deploymentRevision!==config.candidate.deploymentRevision);
+  // A revision is a response pin, not a model selector on the wire.
+  check(config.baseline.model!==config.candidate.model&&
+    config.baseline.deploymentRevision!==config.candidate.deploymentRevision);
   const {items}=panel();
   const sources=Object.fromEntries(['scripts/compare-interactive.ts','src/model/routes.ts','src/model/transport.ts',
     'src/model/route-policy.ts','src/retrieval/selection.ts','src/retrieval/runtime-rank.ts','src/contracts.ts']
     .map(file=>[file,hash(read(file))]));
   const plan={version:1,regressionOnly:true,autoPromotion:false,config,manifest:reviewed,sources,
+    settingsTrial:'single_disposable_profile_cold_readback',
     phases:['baseline','candidate','restored'] as const,requests:items.length*3,
     maximumDeclaredCostMicroUsd:items.length*3*config.maxCostPerRequestMicroUsd};
   return {...plan,review:digest(plan)};
@@ -87,17 +90,39 @@ export async function interactiveComparison(input:unknown,review:string){
   type Observation={value:string[]|null;ms:number;cost:number};
   const results:Observation[][]=[],seen=new Set<string>();
   let totalCost=0,attempts=0;
-  for(const phase of plan.phases){
-    const dir=mkdtempSync(join(tmpdir(),'rig-interactive-'));
-    const router=modelRoutes(false,dir);
-    try{
+  const dir=mkdtempSync(join(tmpdir(),'rig-interactive-'));
+  const readbacks:string[]=[];
+  let phase:typeof plan.phases[number]='baseline';
+  let router:ReturnType<typeof modelRoutes>|undefined;
+  try{
+    router=modelRoutes(false,dir);
+    const defaults=router.settings().config;
+    function profile(model:string){
+      const assignment={provider:'trial',model};
+      return {...defaults,timeout:config.timeoutSeconds,controlFallback:false,
+        providers:[{id:'trial',kind:'gateway',url:config.endpoint,label:'Explicit local evaluation'}],
+        routes:{...defaults.routes,chat:assignment,code:assignment,control:assignment}};
+    }
+    const baseline=profile(config.baseline.model);
+    for(phase of plan.phases){
       const selected=phase==='candidate'?config.candidate:config.baseline;
       const initial=router.settings();
-      const assignment={provider:'trial',model:selected.model};
-      const saved=router.configure({revision:initial.revision,active:['trial'],config:{
-        ...initial.config,timeout:config.timeoutSeconds,controlFallback:false,
-        providers:[{id:'trial',kind:'gateway',url:config.endpoint,label:'Explicit local evaluation'}],
-        routes:{...initial.config.routes,chat:assignment,code:assignment,control:assignment}}});
+      const requested=phase==='candidate'?profile(selected.model):baseline;
+      const switched=router.configure({revision:initial.revision,active:['trial'],config:requested});
+      check(switched.revision!==initial.revision&&switched.active.length===1);
+      // Read the actual persisted selection back without carrying over the
+      // daemon's connections. Only reactivate the reviewed, exact snapshot.
+      router.close();
+      router=modelRoutes(false,dir);
+      const cold=router.settings();
+      check(!cold.active.length&&!cold.authenticated.length&&digest(cold.config)===digest(switched.config));
+      for(const role of ['chat','code','control'] as const){
+        const slot=cold.config.routes[role];
+        check(slot?.provider==='trial'&&slot.model===selected.model&&!router.enabled(role));
+      }
+      readbacks.push(digest(cold.config));
+      const saved=router.configure({revision:cold.revision,active:['trial'],config:cold.config});
+      check(digest(saved.config)===readbacks.at(-1)&&!saved.authenticated.length);
       const rows:Observation[]=[];
       for(const item of items){
         ++attempts;
@@ -105,7 +130,8 @@ export async function interactiveComparison(input:unknown,review:string){
         const {output,receipt}=await router.runVerified(item.role,item.input,{
           routeRevision:saved.revision,deploymentRevision:selected.deploymentRevision});
         const ms=Math.ceil(performance.now()-start);
-        check(!seen.has(receipt.requestId)&&receipt.role===item.role&&receipt.endpointDigest===digest(config.endpoint));
+        check(!seen.has(receipt.requestId)&&receipt.role===item.role&&receipt.endpointDigest===digest(config.endpoint)
+          &&receipt.routeRevision===saved.revision&&receipt.reportedModel===selected.model);
         seen.add(receipt.requestId);
         const cost=receipt.costMicroUsd;
         if(cost===null||cost>config.maxCostPerRequestMicroUsd)throw Error('Missing or excessive reported cost.');
@@ -116,11 +142,12 @@ export async function interactiveComparison(input:unknown,review:string){
         rows.push({value,cost,ms});
       }
       results.push(rows);
-    }catch{
-      // The unsuccessful attempt may have been billed. Never retry, infer zero cost or publish a partial score.
-      throw Error('Trial stopped at request '+attempts+' in '+phase+'. No retry. Review delivery, identity and cost at the gateway.');
-    }finally{router.close();rmSync(dir,{recursive:true,force:true})}
-  }
+    }
+    check(readbacks.length===3&&readbacks[0]!==readbacks[1]&&readbacks[0]===readbacks[2]);
+  }catch{
+    // A failed attempt may have been billed. Never infer zero cost or retry.
+    throw Error('Trial stopped at request '+attempts+' in '+phase+'. No retry. Review settings, delivery, identity and cost at the gateway.');
+  }finally{router?.close();rmSync(dir,{recursive:true,force:true})}
   check(interactivePlan(input).review===review&&seen.size===plan.requests);
   const truth=answers();
   const reports=results.map((observations,index)=>{
@@ -143,6 +170,7 @@ export async function interactiveComparison(input:unknown,review:string){
   });
   return {version:1,review,synthetic:true,regressionOnly:true,promoted:false,effectChannel:false,
     identityAndCost:'provider_reported',requests:attempts,totalReportedCostMicroUsd:totalCost,
+    settingsTrial:plan.settingsTrial,coldReadbacks:readbacks.length,restoredConfigMatched:true,
     rollbackMatched:results[0].filter((r,i)=>r.value!==null&&digest(r.value)===digest(results[2][i].value)).length,
     reports};
 }

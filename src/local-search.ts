@@ -1,6 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {fail,isRecord,textField,type Data} from './contracts.ts';
-import {sensitive} from './retrieval/runtime-rank.ts';
+import {sensitive,type ResearchAnchor} from './retrieval/runtime-rank.ts';
+import {supportsContext,supportsTopic,topicalTerms} from './research-evidence.ts';
 export {sensitive};
 
 // No secondary index, external service, model prompt or result cache. The
@@ -99,8 +100,9 @@ function fields(content:string,document:boolean):string[]{
     ?[block.text]:[]);
 }
 
-export function localSearch(db:DatabaseSync,projectId:string,actor:string,query:unknown){
+export function localSearch(db:DatabaseSync,projectId:string,actor:string,query:unknown,anchors:ResearchAnchor[]=[],focus:string[]=[]){
   const terms=searchTerms(query);
+  const topics=new Set(focus.length?focus:anchors.length?topicalTerms(new Set(terms),anchors):[]);
   const hits:{score:number;hit:Hit}[]=[];
   let truncated=false;
   if(!terms.length)return {projectId,results:[],truncated};
@@ -114,10 +116,12 @@ export function localSearch(db:DatabaseSync,projectId:string,actor:string,query:
       const body=fields(row.content,docs);
       const text=[row.title,reference,...body];
       if(text.some(sensitive))continue;
+      const labels=[row.title,reference];
       let best:ReturnType<typeof passage>;
       for(const [index,field] of text.entries()){
+        if(index<2&&topics.size)continue;
         const candidate=passage(field,terms,index!==1);
-        if(!candidate)continue;
+        if(!candidate||!supportsTopic(candidate.excerpt,topics)||!supportsContext(anchors,candidate.excerpt,labels))continue;
         if(index<2)candidate.score+=7;
         if(!best||candidate.score>best.score)best=candidate;
       }
@@ -125,11 +129,12 @@ export function localSearch(db:DatabaseSync,projectId:string,actor:string,query:
       // Require evidence in the body as well so context alone cannot inflate a result.
       if(!best&&terms.length>1){
         const context=tokenize(row.title+' '+reference).map(token=>token.word);
-        const remainder=terms.filter(term=>!context.includes(term));
+        const missingTerms=terms.filter(term=>!context.includes(term));
+        const remainder=missingTerms.length?missingTerms:[...topics];
         if(remainder.length>0&&remainder.length<terms.length){
           for(const field of body){
             const candidate=passage(field,remainder,false);
-            if(candidate&&(!best||candidate.score>best.score))best=candidate;
+            if(candidate&&supportsTopic(candidate.excerpt,topics)&&supportsContext(anchors,candidate.excerpt,labels)&&(!best||candidate.score>best.score))best=candidate;
           }
           if(best)best={...best,match:'terms',score:34};
         }

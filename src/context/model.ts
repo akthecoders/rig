@@ -2,7 +2,12 @@ import {sourceText} from '../source-files.ts';
 import {createHash} from 'node:crypto';
 import {fail,isRecord,only,textField,type Data} from '../contracts.ts';
 
-export const recipe='static-context.v3';
+export const recipe='static-context.v7';
+// Only JVM source extraction changed in v7. Preserve unchanged file blobs,
+// snapshot fingerprints and tracking stamps for all other grammars.
+export function sourceRecipe(paths:string[]){
+  return paths.some(path=>/\.(?:java|kt)$/.test(path))?recipe:'static-context.v6';
+}
 export const sourceKinds=['repo','folder','link','service'] as const;
 export const entityKinds=['service','package','symbol','schema','endpoint','topic','deployment','repository','decision','incident','test','file','folder','link','service-source'] as const;
 export const relationKinds=['contains','calls','depends','imports','uses','implements','publishes','subscribes','event','deploys','tests','references'] as const;
@@ -21,7 +26,7 @@ export type DeploymentRevision={repositorySourceId:string;service:string;environ
   artifact:string;commit:string;observedAt:number};
 export type Binding={id:string;kind:SourceKind;name:string;reference:string|null;scope:string|null;version:number;
   revision:string|null;mode:'reference'|'snapshot';checkedAt:number|null;changedAt:number|null;expiresAt:number|null;gaps:string[];
-  checkout?:LocalCheckout;remote?:RemoteRef|null;deployment?:DeploymentRevision|null};
+  checkout?:LocalCheckout;checkoutFence?:string;remote?:RemoteRef|null;deployment?:DeploymentRevision|null};
 export type Entity={key:string;name:string;kind:EntityKind;path:string|null;line:number|null;service:string|null;
   environment:string|null;version:string|null;aliases:string[]};
 export type Relation={from:string;to:string;kind:RelationKind;certainty:Certainty;path:string|null;line:number|null;
@@ -34,9 +39,9 @@ export type Snapshot={binding:Binding;entities:Entity[];relations:Relation[];fil
 export type Citation={id:string;sourceId:string;path:string|null;line:number|null;note:string|null;artifact:string|null};
 export type NodeSummary={id:string;name:string;kind:EntityKind};
 export type Node=NodeSummary&{key:string;environment:string|null;version:string|null;sourceIds:string[];aliases:string[];
-  serviceIds:string[];citations:Citation[]};
+  serviceIds:string[];citations:Citation[];httpRoute?:{method:string;path:string}};
 export type EdgeSummary={id:string;from:string;to:string;kind:RelationKind;certainty:Certainty};
-export type Edge=EdgeSummary&{environment:string|null;propagation:Propagation;change:string|null;citations:Citation[];serviceTransition:boolean};
+export type Edge=EdgeSummary&{environment:string|null;propagation:Propagation;change:string|null;citations:Citation[];serviceTransition:boolean;viaEndpoint?:string};
 export type MapGraph={nodes:Node[];edges:Edge[];unresolved:number;truncated:boolean};
 
 export function choice<const T extends readonly string[]>(value:unknown,choices:T):T[number]{

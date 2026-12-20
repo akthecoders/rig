@@ -42,6 +42,7 @@ struct RigWorkspace: View {
     @State private var preferred = ""
     @State private var bootstrapped = false
     @State private var guiding = false
+    @State private var importedTeaching: WebGuideImportScope?
     @State private var adaptive: AdaptiveClient?
     @State private var adaptiveHost = AdaptiveWindowReference()
     @State private var settings = false
@@ -82,6 +83,7 @@ struct RigWorkspace: View {
 
     private func openVoiceWork() {
         guard !voiceWork.presented else { return }
+        importedTeaching = nil
         dismissNavigation()
         voiceWork.present()
     }
@@ -96,6 +98,7 @@ struct RigWorkspace: View {
     }
 
     private func askRig() {
+        importedTeaching = nil
         if voiceWork.presented { voiceWork.end(close: true) }
         guard m.body.isEmpty else { m.notice = "Finish the document review and return to the workspace to use Ask Rig."; return }
         guard !m.context.isEmpty else { m.notice = "Refresh the inbox to connect Ask Rig to this workspace."; return }
@@ -105,6 +108,7 @@ struct RigWorkspace: View {
     }
 
     private func escapeWorkspace() -> Bool {
+        if importedTeaching != nil { importedTeaching = nil; return true }
         if voiceWork.presented { voiceWork.end(close: true, restoreFocus:true); return true }
         if !m.voice.idle || m.voice.conversing || !m.guide.voice.idle {
             m.voice.cancel()
@@ -511,7 +515,9 @@ struct RigWorkspace: View {
                 } else {
                     HSplitView {
                         Group {
-                            if canAttachFixture && m.webGuide.attachmentID != nil {
+                            if let importedTeaching, importedTeaching == WebGuideImportScope(model: m) {
+                                WebGuideImportedTeaching(model: m, scope: importedTeaching, close: { self.importedTeaching = nil })
+                            } else if canAttachFixture && m.webGuide.attachmentID != nil {
                                 GuidedFixtureTab(model:m)
                             } else {
                                 Desktop(m:m,focus:focus,registerGuide:canGuide && (guiding || companion || voiceWork.presented),enter:enter,create:create)
@@ -668,6 +674,9 @@ struct RigWorkspace: View {
             if m.webGuide.localSite { m.webGuide.detach() }
             dismissNavigation(); m.guide.revoke()
         }
+        .onChange(of: WebGuideImportScope(model: m)) { _, scope in
+            if importedTeaching != scope { importedTeaching = nil }
+        }
         .onChange(of:m.taskRevision) { _,_ in closeAdaptive() }
         .onChange(of:m.taskTab) { _,_ in dismissNavigation(); m.guide.revoke() }
         .onChange(of:focus) { _,value in
@@ -680,7 +689,7 @@ struct RigWorkspace: View {
         .onChange(of:home) { _,value in
             dismissNavigation()
             m.guide.revoke()
-            if value { m.webGuide.detach(); guiding = false }
+            if value { m.webGuide.detach(); guiding = false; importedTeaching = nil }
         }
         .onKeyPress(.escape) {
             escapeWorkspace() ? .handled : .ignored
@@ -797,7 +806,7 @@ struct RigWorkspace: View {
             if Bridge.clientEnvironment["RIG_MAC_PRACTICE"] == "1" {
                 Text("Voice practice").font(.caption.weight(.semibold))
             }
-            if canGuide {
+            if canGuide && importedTeaching == nil {
                 Button(guiding ? "Close Guide & Act" : "Guide & Act", systemImage: "location.viewfinder") {
                     if guiding { dismissNavigation(); m.guide.revoke() }
                     guiding.toggle()
@@ -806,7 +815,7 @@ struct RigWorkspace: View {
                 .help("Guide highlights a control in this window. Act can open one view.")
                 .accessibilityHint(guiding ? "Close guidance and end navigation access" : "Choose whether to highlight a control or open one view")
             }
-            if canAttachFixture {
+            if canAttachFixture && importedTeaching == nil {
                 let attached = m.webGuide.attachmentID != nil
                 Button(attached ? (m.webGuide.localSite ? "Close local site" : "Close offline browser") : "Open offline browser", systemImage: "macwindow") {
                     m.guide.revoke()
@@ -823,6 +832,18 @@ struct RigWorkspace: View {
                             m.webGuide.attach(localSite:true)
                             guiding = true
                         }
+                        if let scope = WebGuideImportScope(model: m) {
+                            Button("Teach from saved pages…") {
+                                guard m.guide.foreground, !m.busy, WebGuideImportScope(model: m) == scope else { return }
+                                dismissNavigation()
+                                m.guide.revoke()
+                                voiceWork.end(close: true)
+                                m.voice.cancel()
+                                guiding = false
+                                companion = false
+                                importedTeaching = scope
+                            }
+                        }
                         Text("Serves three synthetic pages on this Mac while attached.")
                     } label: { Label("Browser options",systemImage:"ellipsis.circle") }
                     .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
@@ -830,7 +851,7 @@ struct RigWorkspace: View {
                 }
             }
             Spacer(minLength: 0)
-            if canGuide {
+            if canGuide && importedTeaching == nil {
                 ViewThatFits(in: .horizontal) {
                     Text(m.webGuide.attachmentID == nil ? "Guide highlights controls. Act opens one view." : (m.webGuide.localSite ? "Local test site · Loopback only" : "Offline sample pages · Overview, history and logs"))
                         .font(.caption).foregroundStyle(.secondary).fixedSize()

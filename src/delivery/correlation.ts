@@ -55,13 +55,29 @@ function target(row: unknown) {
     baseDigest, headDigest, baseCommit, headCommit, protectionRevision: opaque(row.protectionRevision)};
 }
 
+function branchTip(row: unknown) {
+  if (!isRecord(row)) fail(400, 'Provide each independent branch ref observation.');
+  only(row, 'source provider accountId repoId repository ref commit observedAt');
+  if (row.source !== 'branch_ref') fail(400, 'Choose observations collected by reading the branch refs directly.');
+  return {provider: opaque(row.provider), accountId: opaque(row.accountId), repoId: opaque(row.repoId),
+    repository: opaque(row.repository), ref: opaque(row.ref), commit: commit(row.commit), observedAt: date(row.observedAt)};
+}
+
 export function readBranchPolicy(text: string) {
-  const row = versioned(text, 'target requiredChecks observedAt');
+  const row = decode(text);
+  const tipsRequired = row.schemaVersion === 3;
+  if (!tipsRequired && row.schemaVersion !== 2) fail(400, 'Choose a version 2 or 3 branch policy snapshot.');
+  only(row, 'schemaVersion target requiredChecks observedAt' + (tipsRequired ? ' branchTips' : ''));
   if (!Array.isArray(row.requiredChecks) || !row.requiredChecks.length || row.requiredChecks.length > 32)
     fail(400, 'Provide a bounded required-check inventory.');
   const requiredChecks = row.requiredChecks.map(label);
   if (new Set(requiredChecks).size !== requiredChecks.length) fail(400, 'Provide distinct required checks.');
-  return {target: target(row.target), requiredChecks, observedAt: row.observedAt === undefined ? undefined : date(row.observedAt)};
+  const current = target(row.target);
+  if (!tipsRequired) return {target: current, requiredChecks, observedAt: row.observedAt === undefined ? undefined : date(row.observedAt)};
+  if (!isRecord(row.branchTips)) fail(400, 'Provide independent base and head branch ref observations.');
+  only(row.branchTips, 'base head');
+  return {target: current, requiredChecks, observedAt: date(row.observedAt),
+    branchTips: {base: branchTip(row.branchTips.base), head: branchTip(row.branchTips.head)}};
 }
 
 function attempt(value: unknown) {
@@ -82,9 +98,10 @@ export function readPipeline(text: string) {
     return entry(item);
   });
   const attempts = rows(row.attempts, 96).map(item => {
-    only(item, 'jobId name attempt runId headCommit result receipt observedAt');
+    only(item, 'jobId name attempt runId baseCommit headCommit result receipt observedAt');
     if (!states.includes(item.result)) fail(400, 'Provide a supported observed check state.');
     return {...entry(item), runId: opaque(item.runId), headCommit: commit(item.headCommit),
+      ...(item.baseCommit === undefined ? {} : {baseCommit: commit(item.baseCommit)}),
       result: String(item.result), receipt: opaque(item.receipt), observedAt: date(item.observedAt)};
   });
   let build: {id:string; artifact:string; receipt:string} | undefined;
@@ -103,16 +120,49 @@ type Pipeline = ReturnType<typeof readPipeline>;
 type Release = ReturnType<typeof readRelease>;
 type Metrics = ReturnType<typeof readMetrics>;
 
+function correlateBranchTips(policy: BranchPolicy, pipeline: Pipeline, now: number) {
+  if (!policy.branchTips) return;
+  const {base, head} = policy.branchTips, current = policy.target;
+  const evidence = {origin, source: 'branch_ref', baseObservedAt: base.observedAt, headObservedAt: head.observedAt};
+  if (base.ref !== current.base || head.ref !== current.head || [base, head].some(tip =>
+    tip.provider !== current.provider || tip.accountId !== current.accountId ||
+    tip.repoId !== current.repoId || tip.repository !== current.repository)) {
+    return {...evidence, status: 'mismatch', reason: 'The supplied branch refs identify a different review destination.'};
+  }
+  // A branch read made before the policy or job inventory cannot check whether
+  // those snapshots still describe the two branch tips.
+  const earliest = Math.max(now - day, policy.observedAt ?? 0, pipeline.observedAt);
+  if ([base, head].some(tip => tip.observedAt < earliest || tip.observedAt > now)) {
+    return {...evidence, status: 'incomplete', reason: 'Read both branch refs again after collecting the policy and job inventory.'};
+  }
+  if (base.commit !== current.baseCommit || head.commit !== current.headCommit) {
+    return {...evidence, status: 'mismatch', reason: 'The supplied branch tips differ from the policy and pipeline commits.'};
+  }
+  return {...evidence, status: 'reported_match'};
+}
+
 function correlateCI(exact: PatchTarget, policy: BranchPolicy, pipeline: Pipeline, now: number): Data {
   const current = policy.target;
-  const common = {origin, target: current, coverageComplete: false};
   if (current.repository !== exact.repository || current.base !== exact.base || current.head !== exact.head ||
       current.baseDigest !== exact.baseDigest || current.headDigest !== exact.headDigest || digest(current) !== digest(pipeline.target)) {
-    return {...common, status: 'mismatch', reason: 'The policy, pipeline or patch identifies a different review target.'};
+    return {origin, target: current, coverageComplete: false, status: 'mismatch',
+      reason: 'The policy, pipeline or patch identifies a different review target.'};
+  }
+  const branchTips = correlateBranchTips(policy, pipeline, now);
+  const common = {origin, target: current, coverageComplete: false, ...(branchTips ? {branchTips} : {})};
+  if (branchTips && 'reason' in branchTips) {
+    return {...common, status: branchTips.status, reason: branchTips.reason};
   }
   if (!pipeline.complete || pipeline.observedAt > now || pipeline.observedAt < now - day ||
       policy.observedAt === undefined || policy.observedAt > now || policy.observedAt < now - day) {
     return {...common, status: 'incomplete', reason: 'Current complete branch policy and job inventory coverage is unavailable.'};
+  }
+  // A green head-only result can predate a base branch move. Also bind
+  // any attempt that could supply release lineage, even if not required.
+  if (pipeline.attempts.some(row => row.baseCommit !== undefined
+    ? row.baseCommit !== current.baseCommit
+    : branchTips && (policy.requiredChecks.includes(row.name) || row.receipt === pipeline.build?.receipt))) {
+    return {...common, status: 'incomplete', reason: 'The tested base commit is unconfirmed or differs from the current base.'};
   }
   const key = (row: {jobId:string; attempt:number}) => row.jobId+'#'+row.attempt;
   const inventory = new Map(pipeline.inventory.map(row => [key(row), row]));
@@ -163,6 +213,6 @@ export function correlateDelivery(exact: PatchTarget, policy: BranchPolicy, pipe
         lineage: {commit: target.headCommit, build: build.id, artifact: build.artifact, deployment: release.candidate.deployment}};
     }
   }
-  return {schemaVersion: 2, verification: 'supplied_snapshots_only', bundleDigest: exact.bundleDigest,
+  return {schemaVersion: policy.branchTips ? 3 : 2, verification: 'supplied_snapshots_only', bundleDigest: exact.bundleDigest,
     ci, release: result, applicationAllowed: false, executionAllowed: false, effects: []};
 }

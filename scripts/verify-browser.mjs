@@ -62,6 +62,8 @@ async function ready(child,closed){
 
 async function run(browser,{origin,key}){
   let blocked=0,errors=0;
+  // Only the exact intercepted write in the recovery check may fail.
+  const syntheticRejections=new WeakSet();
   async function freshPage(){
     const context=await browser.newContext({viewport:desktop,serviceWorkers:'block',permissions:[]});
     await context.route('**/*',route=>{
@@ -73,7 +75,7 @@ async function run(browser,{origin,key}){
     const page=await context.newPage();
     page.setDefaultTimeout(6500);
     page.on('pageerror',()=>errors++);
-    page.on('response',res=>{if(res.status()>=400)errors++});
+    page.on('response',res=>{if(res.status()>=400&&!syntheticRejections.has(res.request()))errors++});
     return page;
   }
   const page=await freshPage();
@@ -382,6 +384,49 @@ async function run(browser,{origin,key}){
     await ad('close').click();
     await modal.waitFor({state:'hidden'});
     passed();
+    phase='adaptive branch evidence and superseded comparisons';
+    const observedAt=Date.now(),{baseDigest,headDigest}=delivery.bundle;
+    const originRef={provider:'quartz',accountId:'lab',repoId:'core',repository:'waves/core'};
+    const target={...originRef,pullRequestId:'PR-4',base:'main',head:'parcel/change',baseDigest,headDigest,
+      baseCommit:'a'.repeat(40),headCommit:'b'.repeat(40),protectionRevision:'2'};
+    const observation={...originRef,observedAt,source:'branch_ref'};
+    const branchTips={base:{...observation,ref:target.base,commit:target.baseCommit},
+      head:{...observation,ref:target.head,commit:target.headCommit}};
+    const policy={schemaVersion:2,target,observedAt,requiredChecks:['unit']};
+    const job={jobId:'test',name:'unit',attempt:1};
+    const pipeline={schemaVersion:2,target,observedAt,complete:true,inventory:[job],attempts:[
+      {...job,observedAt,receipt:'pass-1',runId:'test-1',baseCommit:target.baseCommit,headCommit:target.headCommit,result:'passed'}]};
+    await page.locator('[data-act=tab][data-i=files]').filter({hasText:'Open Files'}).click();
+    for(const [kind,name,snapshot] of [['decision','policy.json',policy],['decision','observations.json',{...policy,schemaVersion:3,branchTips}],
+        ['ci','inventory.json',pipeline]]){
+      await page.locator('[data-file-act=import]:visible').first().click();
+      const text=JSON.stringify(snapshot);
+      await form.locator('[name=name]').fill(name);
+      await form.locator('[name=kind]').selectOption(kind);
+      await form.locator('[name=text]').fill(text);
+      await submitted('file.import',()=>form.locator('[type=submit]').click());
+      await page.waitForFunction(text=>document.querySelector('[data-file-editor]')?.value===text,text);
+    }
+    await page.locator('[data-act=tab][data-i=plan]').click();
+    await submitted('goal.list',()=>action('adaptive-goals').click());
+    await pane('delivery');
+    await click('delivery-open','delivery.get');
+    await click('prep-mode','file.list','evidence');
+    const oldPolicy=field('branchPolicyFileId'),inventory=field('pipelineFileId');
+    const resultCards=page.locator('[data-evidence-result]');
+    await oldPolicy.selectOption({label:'policy.json'});
+    await inventory.selectOption({label:'inventory.json'});
+    ensure((await save('prep-correlate','delivery.correlate')).schemaVersion===2);
+    await visible(resultCards.getByText(/no independent branch ref observations/));
+    await oldPolicy.selectOption({label:'observations.json'});
+    ensure(await resultCards.count()===0);
+    ensure((await save('prep-correlate','delivery.correlate')).ci.status==='reported_pass');
+    await visible(resultCards.getByText(/Supplied branch ref observations/));
+    await inventory.selectOption('');
+    ensure(await resultCards.count()===0);
+    await ad('close').click();
+    await modal.waitFor({state:'hidden'});
+    passed();
     return;
   }
 
@@ -402,9 +447,28 @@ async function run(browser,{origin,key}){
   const doc=await dialogSave('document.create','Create');
   ensure(doc.documentId);
   await page.locator('#paragraph').fill(passage);
+  // Reject the first commit before dispatch. No actual write is replayed.
+  phase='draft survives a refused document revision';
+  let drafts=0,rejections=0;
+  const rejectCommit=async route=>{
+    const req=route.request();
+    const op=req.postDataJSON()?.op;
+    if(op==='document.saveDraft')drafts++;
+    if(op!=='document.save'||rejections)return route.fallback();
+    syntheticRejections.add(req);
+    rejections++;
+    return route.fulfill({status:409,json:{error:'Review the staged draft and retry.'}});
+  };
+  await page.route(origin+'/api/workspace',rejectCommit);
+  await action('save-doc').click();
+  await visible(page.getByText('Review the staged draft and retry.',{exact:true}));
+  ensure(await page.locator('#paragraph').inputValue()==='');
   const saved=await submitted('document.save',()=>action('save-doc').click());
+  await page.unroute(origin+'/api/workspace',rejectCommit);
+  ensure(drafts===1&&rejections===1);
   ensure(saved.documentId===doc.documentId&&Number(saved.revision)===Number(doc.revision)+1);
   await page.waitForFunction(text=>Array.from(document.querySelectorAll('[data-block]')).some(el=>el.value===text),passage);
+  ensure(await page.locator('[data-block]').evaluateAll((nodes,text)=>nodes.filter(n=>n.value===text).length,passage)===1);
   await layout(page,phone,'#paragraph');
   await page.setViewportSize(desktop);
   passed();
@@ -454,6 +518,16 @@ async function run(browser,{origin,key}){
   await page.reload();
   await visible(page.getByText(answer,{exact:true}).first());
   ensure(new URL(page.url()).hash===savedRoute&&await paragraph.inputValue()===passage);
+  phase='recover an unusable workspace bookmark without losing saved work';
+  await page.evaluate(()=>history.replaceState(null,'','#workspace/%ZZ'));
+  await page.reload();
+  await visible(page.getByText(/This workspace link could not be opened/));
+  ensure(new URL(page.url()).hash==='#assistant');
+  await visible(action('workspace'));
+  await page.evaluate(hash=>history.replaceState(null,'',hash),savedRoute);
+  await page.reload();
+  await visible(page.getByText(answer,{exact:true}).first());
+  ensure(await paragraph.inputValue()===passage);
   await action('back-doc').click();
   await page.locator('[data-act=tab][data-i=checkpoint]').click();
   await visible(page.locator('[name=nextStep]'));
@@ -548,6 +622,24 @@ async function run(browser,{origin,key}){
   await page.locator('[data-act=tab][data-i=files]').click();
   const fileAction=id=>page.locator('[data-file-act="'+id+'"]:visible').first();
   const source=page.locator('[data-file-editor]');
+  await fileAction('import').click();
+  const unsent=page.locator('form.fileForm');
+  await unsent.locator('[name=name]').fill('review/pending.txt');
+  await unsent.locator('[name=text]').fill('Unsubmitted private text');
+  for(const [name,accept] of [['checkpoint',false],['save',false],['checkpoint',true]]){
+    const choice=page.waitForEvent('dialog').then(async dialog=>{
+      const expected=dialog.type()==='confirm'&&dialog.message().includes('snapshot form');
+      if(accept&&expected)await dialog.accept();else await dialog.dismiss();
+      ensure(expected);
+    });
+    await Promise.all([choice,action(name).click()]);
+    if(!accept){
+      ensure(await unsent.locator('[name=name]').inputValue()==='review/pending.txt');
+      ensure(await unsent.locator('[name=text]').inputValue()==='Unsubmitted private text');
+    }
+  }
+  await visible(page.locator('[name=nextStep]'));
+  await page.locator('[data-act=tab][data-i=files]').click();
   for(const [kind,name,text] of [
     ['ticket','work/parcel.txt','Accept notifyParcel() payloads up to 9 MB'],
     ['contract','api/notify.txt','Maximum payload 3 MiB'],

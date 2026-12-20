@@ -12,7 +12,7 @@ import {listen,providers} from '../../fixtures/lab/services.ts'
 import {datasets,seed,sourceFor} from '../../fixtures/lab/seeds.ts'
 import {mcpClient} from './broker.ts'
 import {toolTopics} from './catalog.ts'
-import {lexicalTerms,relatedKinds} from './intents.ts'
+import {discoveryTerms,relatedKinds} from './intents.ts'
 
 const fields={
   id:z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
@@ -29,6 +29,9 @@ const endpoint=z.union([
 const schema=z.strictObject({version:z.literal(1),sources:z.array(endpoint).min(1).max(8)})
 type Endpoint=z.infer<typeof endpoint>
 const digest=(data:unknown)=>createHash('sha256').update(JSON.stringify(data)).digest('hex')
+const metadataStamp=(data:unknown)=>createHash('sha256').update(JSON.stringify(data,(_key,value)=>
+  value&&typeof value==='object'&&!Array.isArray(value)?
+    Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value)).digest('hex')
 const methods=new Set(['server/discover','initialize','notifications/initialized','tools/list',
   'prompts/list','resources/list','resources/templates/list','skills/list'])
 const fail=():never=>{throw Error('Discovery incomplete. Check the selected source and protocol. No results retained.')}
@@ -126,7 +129,7 @@ function restricted(wire:Wire,budget:Budget):Wire{
   }}
 }
 
-type Item={source:string,protocol:string,kind:string,name:string,stamp:string,terms:string[]}
+type Item={source:string,protocol:string,kind:string,name:string,identity:string,stamp:string,fixture:boolean}
 async function enumerate(entry:Endpoint,budget:Budget){
   const wire='url' in entry?loopback(entry.url):
     await listen(providers(seed(entry.fixture,{relay:'journey',media:'reuse',work:'me'}[entry.fixture])).handle)
@@ -137,20 +140,21 @@ async function enumerate(entry:Endpoint,budget:Budget){
       const caps=client.getServerCapabilities()
       if(!caps)return fail()
       const skills=new SkillsClient(client)
-      const authority=digest([entry,client.getServerVersion(),caps])
+      const authority=metadataStamp([entry,client.getServerVersion(),caps])
       const seen=new Set<string>()
       const collect=(kind:string,rows:Data[])=>{
         for(const row of rows){
           const meta=kind==='skill'?row.frontmatter:row
           const name=meta?.name
-          const id=digest([kind,row.uri??row.uriTemplate??name])
-          if(seen.has(id)||items.length>=256||typeof name!=='string'||!name.trim()||name.length>160)return fail()
+          const identity=kind==='resource'||kind==='skill'?row.uri:kind==='template'?row.uriTemplate:name
+          if(typeof identity!=='string'||!identity||items.length>=256||typeof name!=='string'||!name.trim()||name.length>160)return fail()
+          const id=digest([kind,identity])
+          if(seen.has(id))return fail()
           seen.add(id)
           // Only bounded names are displayed. URIs, schemas, descriptions and
-          // instructions are never returned to the user, a model or a tool.
-          const terms=lexicalTerms(name+' '+(typeof meta.description==='string'?meta.description.slice(0,600):''))
+          // instructions are neither ranked nor returned to a user or model.
           items.push({source:entry.id,protocol:entry.protocol,kind,name:name.replace(/[^\p{L}\p{N} ._-]/gu,'?'),
-            stamp:digest([authority,kind,row]),terms})
+            identity:digest([entry.id,id]),stamp:metadataStamp([authority,kind,row]),fixture:'fixture' in entry})
         }
       }
       // Read validated SDK pages explicitly. A provider repeating a cursor is
@@ -188,26 +192,63 @@ async function enumerate(entry:Endpoint,budget:Budget){
 
 type Match='exact'|'related'|'other'
 export type DiscoveryResult={
-  version:string,sources:number,
-  entries:{index:number,source:string,protocol:string,kind:string,name:string,match:Match,helpful:boolean|null}[]
+  version:string,sources:number,drift:{added:number,removed:number,changed:number}|null,
+  entries:{index:number,source:string,protocol:string,kind:string,name:string,match:Match,reasons:string[],helpful:boolean|null,
+    usefulness:{useful:number,lessUseful:number}}[]
 }
 
-function rank(items:Item[],phrase:string,votes:Map<string,boolean>){
-  const query=phrase.toLowerCase().trim(),words=lexicalTerms(query)
-  const sources=new Set(relatedKinds(phrase).map(sourceFor))
-  const vote=(id:string)=>votes.has(id)?votes.get(id)?1:-1:0
+const normalizedName=(name:string)=>name.normalize('NFKC').toLowerCase().trim()
+function prepareQuery(phrase:string,salt:string){
+  const identity=(value:string)=>digest([salt,value])
+  const {terms,verb,intent}=discoveryTerms(phrase,true)
+  return {salt,exact:identity(normalizedName(phrase)),topic:digest([salt,intent,[...terms].sort()]),words:new Set(terms.map(identity)),
+    verb:verb===undefined?undefined:identity(verb),intent,sources:new Set(relatedKinds(phrase).map(sourceFor))}
+}
+
+type Observation={stamp:string,topic:string,query:string,helpful:boolean}
+function rank(items:Item[],query:ReturnType<typeof prepareQuery>,votes:Map<string,Observation>){
+  const identity=(value:string)=>digest([query.salt,value])
+  const feedback=new Map<string,{helpful:boolean|null,useful:number,lessUseful:number}>()
+  for(const v of votes.values()){
+    if(v.topic!==query.topic)continue
+    const stats=feedback.get(v.stamp)??{helpful:null,useful:0,lessUseful:0}
+    if(v.query===query.exact)stats.helpful=v.helpful
+    if(v.helpful)stats.useful++;else stats.lessUseful++
+    feedback.set(v.stamp,stats)
+  }
   return items.map(item=>{
-    const name=item.name.toLowerCase()
-    const direct=new Set(lexicalTerms(item.source+' '+item.name))
-    const topic=toolTopics(name)
-    const terms=new Set([...item.terms,...topic.words])
-    const exact=query===name||query===item.source+'.'+name
-    const score=exact?1000:words.reduce((sum,w)=>sum+(direct.has(w)?3:terms.has(w)?1:0),0)+
-      (topic.source&&sources.has(topic.source)?3:0)
-    const match:Match=exact?'exact':score?'related':'other'
-    return {...item,score,match}
-  }).sort((a,b)=>b.score-a.score||vote(b.stamp)-vote(a.stamp)||a.source.localeCompare(b.source,'en')||
-    a.kind.localeCompare(b.kind,'en')||a.name.localeCompare(b.name,'en'))
+    const name=normalizedName(item.name)
+    const exact=query.exact===identity(name)||query.exact===identity(item.source+'.'+name)
+    const profile=discoveryTerms(item.name)
+    const intent=['tool','skill'].includes(item.kind)?profile.intent:'unknown'
+    const remaining=new Set(query.words)
+    const overlap=(terms:string[])=>terms.filter(term=>remaining.delete(identity(term))).length
+    const nameMatches=overlap(profile.terms)
+    const sourceMatches=overlap(discoveryTerms(item.source).terms)
+    const topic=item.fixture&&item.kind==='tool'?toolTopics(name):undefined
+    const fixtureMatch=overlap(topic?.words??[])>0||topic?.source!==undefined&&query.sources.has(topic.source)
+    const actionMatch=intent!=='unknown'&&profile.verb!==undefined&&query.verb===identity(profile.verb)
+    const relevance=nameMatches*3+sourceMatches*2+Number(fixtureMatch)*3
+    const related=relevance>0||query.words.size===0&&actionMatch
+    const match:Match=exact?'exact':related?'related':'other'
+    const opposite=related&&intent!=='unknown'&&query.intent!=='unknown'&&intent!==query.intent
+    const score=relevance+Number(related&&actionMatch)*2+Number(related&&intent!=='unknown'&&intent===query.intent)
+    const reasons:string[]=[]
+    if(exact)reasons.push('Exact advertised name')
+    else if(related){
+      if(nameMatches)reasons.push('Search terms match the advertised name')
+      if(sourceMatches)reasons.push('Search terms match the source label')
+      if(fixtureMatch)reasons.push('Matches a known fixture topic')
+      if(actionMatch)reasons.push('The requested action appears in the name')
+    }
+    if(intent==='lookup')reasons.push('Name suggests a lookup')
+    if(intent==='change')reasons.push('Name suggests a change')
+    const {helpful,useful,lessUseful}=feedback.get(item.stamp)??{helpful:null,useful:0,lessUseful:0}
+    if(useful+lessUseful>0)reasons.push('Rated in this task for this search topic')
+    return {...item,score,match,order:exact?3:related?opposite?1:2:0,reasons,helpful,
+      usefulness:{useful,lessUseful},preference:useful-lessUseful}
+  }).sort((a,b)=>b.order-a.order||b.score-a.score||b.preference-a.preference||a.source.localeCompare(b.source,'en')||
+    a.kind.localeCompare(b.kind,'en')||a.name.localeCompare(b.name,'en')||a.stamp.localeCompare(b.stamp,'en'))
 }
 
 type Rating={version:string,index:number,helpful:boolean}
@@ -240,14 +281,22 @@ export function createTaskDiscovery({contextId,projectId,workItemId,taskId,sessi
 }
 export function createDiscovery(checkAccess:(signal:AbortSignal)=>Promise<void>=async()=>{}){
   let approved:ReturnType<typeof readManifest>|undefined
-  let query='',version='',shown:string[]=[],epoch=0,busy=false
-  const votes=new Map<string,boolean>()
+  let query:ReturnType<typeof prepareQuery>|undefined
+  let version='',shown:string[]=[],epoch=0,busy=false,salt=randomUUID()
+  let previous:Map<string,string>|undefined
+  const votes=new Map<string,Observation>()
+  let watchTimer:ReturnType<typeof setTimeout>|undefined,watchEpoch=0
+  let watchCancel:AbortController|undefined,lastFailure=-1
+  let observation:Promise<DiscoveryResult>|undefined
+  function unwatch(){clearTimeout(watchTimer);watchTimer=undefined;watchCancel?.abort();watchCancel=undefined;watchEpoch++}
   let controller:AbortController|undefined
   function clear(){
     controller?.abort()
-    approved=undefined;query='';version='';shown=[];votes.clear();epoch++
+    unwatch()
+    approved=undefined;query=undefined;version='';shown=[];previous=undefined;votes.clear();salt=randomUUID();epoch++;lastFailure=-1
   }
-  async function run(phrase?:string,rating?:Rating,file?:string,expected?:string,cancel?:AbortSignal):Promise<DiscoveryResult>{
+  async function run(phrase?:string,rating?:Rating,file?:string,expected?:string,cancel?:AbortSignal,background=false):Promise<DiscoveryResult>{
+    if(!background&&observation)await observation.catch(()=>{})
     cancel?.throwIfAborted()
     if(busy)throw Error('A local MCP discovery is already running.')
     if(file!==undefined){
@@ -291,21 +340,74 @@ export function createDiscovery(checkAccess:(signal:AbortSignal)=>Promise<void>=
         await current()
       }
       const live=new Set(items.map(i=>i.stamp))
-      for(const old of votes.keys())if(!live.has(old))votes.delete(old)
+      for(const [key,old] of votes)if(!live.has(old.stamp))votes.delete(key)
+      query=phrase===undefined?query??prepareQuery('',salt):prepareQuery(phrase,salt)
       if(rating){
-        const id=shown[rating.index-1]
-        if(!live.has(id))throw Error()
-        votes.set(id,rating.helpful)
+        const stamp=shown[rating.index-1]
+        if(!live.has(stamp))throw Error()
+        const key=digest([stamp,query.exact])
+        votes.delete(key)
+        if(votes.size>=512)votes.delete(votes.keys().next().value!)
+        votes.set(key,{stamp,topic:query.topic,query:query.exact,helpful:rating.helpful})
       }
-      query=phrase??query
+      // Refresh and feedback can re-rank newer names without retaining the
+      // raw query or sending it to a connector.
       const ranked=rank(items,query,votes)
+      const next=new Map(items.map(i=>[i.identity,i.stamp]))
+      const drift=previous?{added:0,removed:0,changed:0}:null
+      if(previous&&drift){
+        for(const [id,stamp] of next){
+          if(!previous.has(id))drift.added++
+          else if(previous.get(id)!==stamp)drift.changed++
+        }
+        for(const id of previous.keys())if(!next.has(id))drift.removed++
+      }
+      previous=next
       shown=ranked.map(i=>i.stamp)
-      version=randomUUID()
-      return {version,sources:manifest.sources.length,entries:ranked.map(({source,protocol,kind,name,match,stamp},i)=>({
-        index:i+1,source,protocol,kind,name,match,helpful:votes.get(stamp)??null
+      if(!version||phrase!==undefined||rating||drift?.added||drift?.removed||drift?.changed)version=randomUUID()
+      return {version,sources:manifest.sources.length,drift,entries:ranked.map(({source,protocol,kind,name,match,helpful,usefulness,reasons},i)=>({
+        index:i+1,source,protocol,kind,name,match,reasons,helpful,usefulness
       }))}
-    }catch{clear();if(accessLost)throw accessLost;return fail()}
+    }catch{
+      if(scope===epoch&&(accessLost||!background||!cancel?.aborted)){clear();lastFailure=scope}
+      if(accessLost)throw accessLost
+      return fail()
+    }
     finally{busy=false;controller=undefined}
+  }
+  async function observe(expected:string,cancel?:AbortSignal){
+    if(!version||version!==expected)throw Error('Select the latest discovery results.')
+    if(busy)throw Error('A local MCP discovery is already running.')
+    const request=run(undefined,undefined,undefined,undefined,cancel,true)
+    observation=request
+    try{return await request}finally{if(observation===request)observation=undefined}
+  }
+  // Studio drives this only for the active task. Browser polling belongs to
+  // the visible dialog, so a closed tab cannot leave a server-side poller.
+  function watch(notify:(result:DiscoveryResult|null)=>void){
+    if(!approved||!version)throw Error('Discover the current capabilities first.')
+    unwatch()
+    const generation=watchEpoch,scope=epoch
+    function schedule(){
+      watchTimer=setTimeout(async()=>{
+        if(generation!==watchEpoch)return
+        if(!busy){
+          const current=new AbortController()
+          watchCancel=current
+          try{
+            const result=await observe(version,current.signal)
+            if(generation===watchEpoch)notify(result)
+          }catch{
+            // run clears the session on failure. Never revive it or display
+            // old metadata after the user changed tasks or stopped watching.
+            if(lastFailure===scope&&watchEpoch===generation+1&&!approved)notify(null)
+            return
+          }finally{if(watchCancel===current)watchCancel=undefined}
+        }
+        if(generation===watchEpoch)schedule()
+      },30000).unref()
+    }
+    schedule()
   }
   return {
     configured:(sources:unknown[],cancel?:AbortSignal)=>{
@@ -319,6 +421,6 @@ export function createDiscovery(checkAccess:(signal:AbortSignal)=>Promise<void>=
     refresh:(cancel?:AbortSignal)=>run(undefined,undefined,undefined,undefined,cancel),
     rank:(query:string,cancel?:AbortSignal)=>run(query,undefined,undefined,undefined,cancel),
     rate:(version:string,index:number,helpful:boolean,cancel?:AbortSignal)=>run(undefined,{version,index,helpful},undefined,undefined,cancel),
-    clear
+    observe,watch,unwatch,clear
   }
 }

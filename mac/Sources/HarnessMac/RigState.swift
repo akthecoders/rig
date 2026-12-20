@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import Darwin
 
 enum WorkspaceSwitch: String, Equatable {
     case project, tab, nextTab, previousTab
@@ -20,6 +21,31 @@ extension Dictionary where Key == String, Value == Any {
     func plus(_ extra: Record) -> Record { merging(extra) { _, new in new } }
 }
 
+// Only the private model CLI is interruptible. Register launch and cancellation
+// under one lock so leaving the view cannot race a late launch. Pipe I/O and
+// waiting for exit always happen outside the lock, on the worker.
+private final class ModelCLIInvocation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var child: Process?
+    private var cancelled = false
+
+    func launch(_ process: Process) throws {
+        try lock.withLock {
+            guard !cancelled else { throw CancellationError() }
+            try process.run()
+            child = process
+        }
+    }
+
+    func stop() {
+        lock.withLock {
+            cancelled = true
+            if let child, child.isRunning { child.terminate() }
+            child = nil
+        }
+    }
+}
+
 extension Bridge {
     @TaskLocal static var clientEnvironment = ProcessInfo.processInfo.environment
 
@@ -29,8 +55,8 @@ extension Bridge {
             throw BridgeError.failed
         }
         let env = clientEnvironment
-        if voice != nil { try Task.checkCancellation() }
-        let io = Task.detached(priority: .userInitiated) {
+        let invocation = voice == nil ? nil : ModelCLIInvocation()
+        let perform: @Sendable () throws -> Data = {
             guard let source = env["HARNESS_CLI"], source.hasPrefix("/"),
                   let node = env["HARNESS_NODE"], node.hasPrefix("/") else { throw BridgeError.setup }
             let process = Process(), stdin = Pipe(), stdout = Pipe()
@@ -40,10 +66,21 @@ extension Bridge {
             process.standardInput = stdin
             process.standardOutput = stdout
             process.standardError = FileHandle.nullDevice
-            if voice != nil { try Task.checkCancellation() }
-            try process.run()
-            defer { if process.isRunning { process.terminate() } }
-            if voice != nil { try Task.checkCancellation() }
+            if let invocation {
+                // A cancelled child can close stdin during a large audio write.
+                guard fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw BridgeError.failed }
+                try invocation.launch(process)
+            } else {
+                try process.run()
+            }
+            defer {
+                if let invocation {
+                    invocation.stop()
+                    process.waitUntilExit()
+                } else if process.isRunning {
+                    process.terminate()
+                }
+            }
             try stdin.fileHandleForWriting.write(contentsOf: input)
             try stdin.fileHandleForWriting.close()
             var data = Data()
@@ -55,10 +92,20 @@ extension Bridge {
             guard !data.isEmpty, voice == nil || process.terminationStatus == 0 else { throw BridgeError.failed }
             return data
         }
-        guard voice != nil else { return try await io.value }
-        let data = try await withTaskCancellationHandler { try await io.value } onCancel: { io.cancel() }
-        try Task.checkCancellation()
-        return data
+        guard let invocation else { return try await Task.detached(priority: .userInitiated, operation: perform).value }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            do {
+                let data = try await Task.detached(priority: .userInitiated, operation: perform).value
+                try Task.checkCancellation()
+                return data
+            } catch {
+                try Task.checkCancellation()
+                throw error
+            }
+        } onCancel: {
+            invocation.stop()
+        }
     }
 }
 

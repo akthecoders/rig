@@ -1,6 +1,7 @@
 import {spawn,spawnSync,type ChildProcess} from 'node:child_process';
+import {get} from 'node:http';
 import {homedir} from 'node:os';
-import {join} from 'node:path';
+import {isAbsolute,join} from 'node:path';
 import {createInterface} from 'node:readline/promises';
 import {Writable} from 'node:stream';
 import {teamClient} from '../src/teams/client.ts';
@@ -57,6 +58,8 @@ async function main(){
   if(manifest)(await import('../src/lab/manifest.ts')).manifestStamp(manifest);
   if(mac&&(process.platform!=='darwin'||!open||check))throw Error('Use --mac on macOS without --no-open or --check.');
   if(local&&remote)throw Error('Choose either --local or --central.');
+  if(process.env.HARNESS_HOME!==undefined&&!isAbsolute(process.env.HARNESS_HOME))
+    throw Error('Set HARNESS_HOME to an absolute path to a private profile, or unset it to use the default.');
   console.log('\nRig   /   Engineering workspace\n');
   if(!local&&!remote&&interactive&&!check){
     const choice=await prompt('1  Run locally on this computer\n2  Connect to an existing Rig server\nChoose [1]  ');
@@ -109,39 +112,81 @@ async function main(){
   for(const k of ['HOME','PATH','LANG','TMPDIR','HARNESS_HOME','NODE_EXTRA_CA_CERTS'])
     if(process.env[k])env[k]=process.env[k];
   const daemon=spawn(process.execPath,['src/daemon.ts',...(voice?[voiceMode!]:[]),...(central?['--central-stdin']:[])],{env,stdio:'pipe'});
-  let app:Awaited<ReturnType<typeof import('./web.ts').startWeb>>|undefined,stopped=false;
-  const stop=async()=>{
-    if(stopped)return;
-    stopped=true;
+  const daemonClosed=new Promise<void>(resolve=>daemon.once('close',()=>resolve()));
+  let app:Awaited<ReturnType<typeof import('./web.ts').startWeb>>|undefined,stopping:Promise<void>|undefined,running=false,checked=false;
+  let desktop:ChildProcess|undefined,desktopClosed:Promise<void>|undefined,interrupted=false;
+  const stop=()=>stopping??=(async()=>{
+    // Only the native app launched by this installer owns this process group.
+    // Include an unfinished Swift build so it cannot open a window after Stop.
+    if(desktop?.pid&&desktop.exitCode===null&&desktop.signalCode===null){
+      try{process.kill(-desktop.pid,'SIGTERM')}catch{desktop.kill('SIGTERM')}
+    }
     daemon.kill('SIGTERM');
-    await app?.close();
-  };
-  for(const sig of ['SIGINT','SIGTERM','SIGHUP'] as const)process.once(sig,()=>void stop());
+    await Promise.all([app?.close(),daemonClosed,desktopClosed]);
+  })();
+  for(const sig of ['SIGINT','SIGTERM','SIGHUP'] as const)process.once(sig,()=>{
+    interrupted=true;
+    void stop();
+  });
   daemon.stdin.on('error',()=>{});
   try{
     daemon.stdin.end(central?JSON.stringify(central):'');
-    try{await ready(daemon)}catch(error){if(stopped)return;throw error}
-    if(stopped)return;
+    try{await ready(daemon)}catch(error){if(stopping)return;throw error}
+    if(stopping)return;
     daemon.once('exit',()=>{
-      if(!stopped){console.error('The workspace daemon exited.');process.exitCode=1;void stop()}
+      if(!stopping){console.error('The workspace daemon exited.');process.exitCode=1;void stop()}
     });
     const {invoke}=await import('../src/client.ts');
     const {contextId}=await invoke('project.list');
     if(central)await invoke('sync.start',{contextId});
-    if(check||stopped){if(!stopped)console.log('Ready. '+(central?'Central':'Local')+' workspace'+(voiceMode==='--audio-only'?' with local speech available':voice?' with local AI available':'')+'.');return}
+    if(stopping)return;
     const {startWeb}=await import('./web.ts');
+    if(stopping)return;
     app=await startWeb({central:!!central,voice:!!voice,port,stop,manifest});
-    if(stopped){await app.close();return}
+    if(stopping){await app.close();return}
+    await verifyWeb(app.link);
+    if(stopping)return;
+    if(check){checked=true;return}
     console.log('Rig is running. Keep this terminal open. Press Ctrl+C to stop.\nPrivate workspace link (keep on this device)\n'+app.link+'\n');
     if(mac){
-      const desktop=spawn('./run-mac',voice?['--voice']:[],{env,stdio:['ignore','inherit','inherit']});
+      desktop=spawn('./run-mac',voice?['--voice']:[],{env,detached:true,stdio:['ignore','inherit','inherit']});
+      desktopClosed=new Promise<void>(resolve=>desktop!.once('close',()=>resolve()));
       desktop.once('error',()=>console.error('The Mac app could not start. The private browser link remains available.'));
-      desktop.once('exit',code=>{if(code&&!stopped)console.error('The Mac app exited. The browser is still available.')});
+      desktop.once('exit',(code,signal)=>{if((code||signal)&&!stopping)console.error('The Mac app exited. The browser is still available.')});
     }else if(open){
       const browser=spawn(process.platform==='darwin'?'open':'xdg-open',[app.link],{stdio:'ignore'});
-      browser.on('error',()=>console.log('Open the private link above in your browser.'));
+      const suggestBrowser=()=>{if(!stopping)console.log('Open the private link above in your browser.')};
+      browser.once('error',suggestBrowser);
+      browser.once('exit',(code,signal)=>{if(code||signal)suggestBrowser()});
+      browser.unref();
     }
-  }finally{if(!app)await stop()}
+    running=true;
+  }catch(error){if(!stopping)throw error}
+  finally{
+    if(!running)await stop();
+    if(check&&interrupted)throw Error('Startup check interrupted before verification completed.');
+    if(checked){
+      if(daemon.exitCode!==0)throw Error('The workspace started, but the daemon did not shut down cleanly.');
+      console.log('Ready. '+(central?'Central':'Local')+' workspace'+(voiceMode==='--audio-only'?' with local speech available':voice?' with local AI available':'')+'.');
+    }
+  }
+}
+async function verifyWeb(link:string){
+  // Read representative startup resources through the actual loopback server.
+  // Resolving these routes discards the fragment containing the session key.
+  for(const route of ['/','/app.js','/style.css']){
+    try{
+      await new Promise<void>((resolve,reject)=>{
+        get(new URL(route,link),{agent:false,signal:AbortSignal.timeout(5000)},response=>{
+          response.once('error',reject);
+          response.once('end',()=>response.statusCode===200?resolve():reject(Error('Workspace asset unavailable.')));
+          response.resume();
+        }).once('error',reject);
+      });
+    }catch{
+      throw Error('Could not load the local browser workspace. Check that you extracted the complete Rig archive, then retry.');
+    }
+  }
 }
 const startupHelp:Record<string,string>={
   SCHEMA:'Rig could not verify the stored schema or migration checksums. Keep the profile and backups offline. Check the matching Rig version before attempting recovery on a copy.',

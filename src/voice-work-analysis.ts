@@ -64,15 +64,15 @@ function goalStatus(result:Data):VoiceResult{
   };
 }
 
-async function createGoal(w:VoiceWork,part:string):Promise<VoiceResult>{
+async function createGoal(w:VoiceWork,part:string,crossCheck=false):Promise<VoiceResult>{
   if(!w.focus.taskId)return needsTask;
   const outcome=utterance(w,part);
   if(!outcome||outcome.length>400||sensitive(outcome))
     return {summary:'State a short goal without credentials, URLs, or private paths.'};
   const task=await w.call('work.get');
-  const criteria=researchCriteria(outcome);
-  const input={expectedTaskRevision:task.taskRevision,outcome,criteria};
-  return w.review('Create a private goal',criteria.map((c,i)=>'Check '+(i+1)+'. '+c.query).join('\n')+
+  const criteria=researchCriteria(outcome).map(c=>crossCheck?{...c,crossCheck:true}:c);
+  const input={expectedTaskRevision:task.taskRevision,outcome,...(crossCheck&&{criteria})};
+  return w.review('Create a private goal',criteria.map((c,i)=>'Check '+(i+1)+'. '+c.query+(crossCheck?' Compare distinct passages.':'')).join('\n')+
     '. Rig will propose reads of saved evidence. You can review those reads before starting them.',
     [w.projectId,w.focus,'goal.open',input,task.checkpointRevision],async()=>{
       const result=await w.call('goal.open',input);
@@ -118,6 +118,23 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
   w.state.analysisGoalId=goalId;
   if(action==='show'||action==='plan')return goalStatus(current);
   const input={goalId,expectedRevision:current.revision};
+  if(action==='decide'){
+    const choice=/^mark (?:goal )?check (\w+) (?:as )?(satisfied|disproved) because (.+)$/u.exec(w.command);
+    if(!choice)return {summary:'Name the check number, verdict and a short reason.'};
+    const row=choose(current.results,choice[1],'criterionId'),reason=utterance(w,choice[3]);
+    if(!row||row.waiting||['cancelled','paused'].includes(current.status))return {summary:'Choose a ready check in an active goal.'};
+    const ordinal=current.results.indexOf(row);
+    const criterion=current.criteria[ordinal];
+    if(!['human','research'].includes(criterion.type))return {summary:'An exact text check is decided from snapshot evidence.'};
+    if(!reason||reason.length>400||sensitive(reason)||sensitive(criterion.query)||sensitive(current.outcome))
+      return {summary:'Use Work plan for this decision or give a short reason without credentials or paths.'};
+    const payload={...input,criterionId:row.criterionId,verdict:choice[2],reason,reviewToken:current.reviewToken};
+    const evidence=rows(row.evidence).map(e=>label(e,'name','Private snapshot')+(e.line?' at line '+e.line:' without a match'));
+    return w.review('Mark check '+(ordinal+1)+' '+choice[2],
+      [current.outcome,criterion.query,display(row.reason,500),...evidence,'Your reason: '+reason,
+        'This records your private judgment on this evidence. It does not approve execution or publication.'].join('\n'),
+      [w.projectId,w.focus,'goal.decide',payload],async()=>({...goalStatus(await w.call('goal.decide',payload)),refresh:true}));
+  }
   if(action==='revise'){
     const outcome=utterance(w,w.command.replace(/^(?:revise|change|update) (?:the )?(?:goal|plan) to /,''));
     if(!outcome||outcome.length>400||sensitive(outcome))return {summary:'Describe a revised goal without credentials or paths.'};
@@ -135,10 +152,11 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
       (policy.maxAgeSeconds?' Keep the freshness limit of '+policy.maxAgeSeconds+' seconds.':''),[current.reviewToken,next],
       async()=>({...goalStatus(await w.call('goal.revise',next)),refresh:true}));
   }
-  if(action==='report'||action==='saveReport'){
-    const report=await w.call('goal.report',input);
+  if(['report','saveReport','design','saveDesign'].includes(action)){
+    const design=action==='design'||action==='saveDesign';
+    const report=await w.call('goal.report',{...input,...(design&&{format:'design'})});
     const contents=report.blocks.map((b:Data)=>b.text).join('\n');
-    if(action==='report')return {summary:report.title+'. '+words(current.status)+'. Review the proposed report before saving.',detail:contents};
+    if(action==='report'||action==='design')return {summary:report.title+'. '+words(current.status)+'. Review the proposed report before saving.',detail:contents};
     return w.review('Save private investigation report',report.title+'\n'+contents,
       [current.reviewToken,report.previewDigest,report.sources],async()=>{
         const saved=await w.call('document.create',{expectedRevision:'0',previewId:report.previewId,previewDigest:report.previewDigest});
@@ -389,6 +407,36 @@ async function impact(w:VoiceWork,part:string):Promise<VoiceResult>{
 
 export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   const cmd=w.command;
+  if(/^(?:read|show|summari[sz]e|give me) (?:the )?(?:latest )?(?:incident handoff|provider assessment|incident updates?)$/u.test(cmd)){
+    if(!w.focus.taskId)return needsTask;
+    const source=(await w.call('work.get')).incoming;
+    const assessment=source?.sessionId===w.focus.sessionId&&source.providerHistory?.assessment;
+    if(!assessment)return {summary:'No provider assessment in this task session. Open the incident intake session.'};
+    return {summary:display(assessment.summary,400)||'Review the latest reports in the incident.',
+      detail:lines([display(assessment.handoff,600),...assessment.gaps.map((gap:string)=>display(gap))])};
+  }
+  const track=/^(?:stop tracking|stop refreshing) (?:repository|repo|source) (.+)$/u.exec(cmd);
+  if(track||/^(?:show|list|review) (?:my |the )?(?:tracked repositories|tracked sources|repository tracking)$/u.test(cmd)){
+    if(!w.projectId)return {summary:'Choose a private project first.'};
+    const map=await w.project('context.list');
+    const sources=rows(map.sources).filter(source=>source.tracking);
+    if(!sources.length)return {summary:'No repository selections are being tracked for this project.'};
+    if(!track){
+      const descriptions=sources.map(source=>label(source,'name','Private source')+' · '+source.tracking.fileCount+' files · '+source.tracking.status);
+      return {summary:descriptions.slice(0,3).join('. '),detail:lines(descriptions)};
+    }
+    const matches=sources.filter(source=>source.name.toLowerCase()===track[1]&&display(source.name)===source.name);
+    if(matches.length!==1)return {summary:'Use a unique tracked name or stop tracking from the source map.'};
+    const source=matches[0],request={sourceId:source.id,version:source.version,generation:map.generation,trackingId:source.tracking.id};
+    return w.review('Stop tracking '+source.name,'Stop auto-refresh for '+source.tracking.fileCount+' selected files and keep the last available private snapshot.',
+      [w.projectId,'context.trackStop',request],async()=>{
+        await w.project('context.trackStop',request);
+        return {summary:'Stopped tracking '+source.name+'.',refresh:true};
+      });
+  }
+  if(/^mark (?:goal )?check /u.test(cmd))return goal(w,'decide');
+  const compare=/^(?:cross[- ]?check|compare evidence (?:for|about)) (.+)$/u.exec(cmd);
+  if(compare)return createGoal(w,compare[1],true);
   const create=/^(?:plan (?:how to|to)|(?:make|draft|prepare|create) (?:a )?plan (?:to|for)|(?:create|set|add) (?:a )?goal to) (.+)$/u.exec(cmd);
   if(create)return createGoal(w,create[1]);
   if(/^(?:show (?:me )?(?:my |the )?plan|what(?:'s| is) (?:my |the )plan)$/u.test(cmd))return goal(w,'plan');
@@ -397,6 +445,8 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(readGoal)return goal(w,'show',readGoal[1]);
   if(/^preview (?:the )?goal (?:reads|investigation)$/u.test(cmd))return goal(w,'preview');
   if(/^(?:revise|change|update) (?:the )?(?:goal|plan) to .+$/u.test(cmd))return goal(w,'revise');
+  if(/^(?:show|preview|prepare|draft|read) (?:the |a )?design (?:document|draft) (?:from|for) (?:this|the) goal$/u.test(cmd))return goal(w,'design');
+  if(/^save (?:the |a )?design (?:document|draft) (?:from|for) (?:this|the) goal$/u.test(cmd))return goal(w,'saveDesign');
   if(/^(?:show|preview|read) (?:the )?(?:goal|investigation) report$/u.test(cmd))return goal(w,'report');
   if(/^save (?:the )?(?:goal|investigation) report$/u.test(cmd))return goal(w,'saveReport');
   const changeGoal=/^(run|pause|resume|stop) (?:the )?goal(?: investigation| reads)?$/u.exec(cmd);

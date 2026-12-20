@@ -9,9 +9,10 @@ struct CodeDraftBasis: Identifiable {
 
     @MainActor init?(model: RigState, state: SourceFileState) {
         guard model.selected, let snapshot = state.file, ["source", "test", "contract"].contains(snapshot.entry.kind),
-              !snapshot.text.isEmpty, snapshot.text.utf16.count <= 5400, state.matchesCodeBasis(snapshot),
+              !snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, snapshot.text.utf16.count <= 5400, state.matchesCodeBasis(snapshot),
               let project = model.projects.first(where: { $0.str("id") == model.source }),
-              project.str("authority") == "local", project["available"] as? Bool == true else { return nil }
+              project.str("authority") == "local", project["available"] as? Bool == true,
+              project["detached"] as? Bool != true, project["lab"] as? Bool != true else { return nil }
         self.snapshot = snapshot
         scope = Self.currentScope(model)
         taskRevision = model.taskRevision
@@ -36,15 +37,16 @@ struct CodeDraftBasis: Identifiable {
         guard current(model, state) else { throw stale }
     }
 
-    @MainActor func preview(_ candidate: String, _ model: RigState) async throws -> String {
+    @MainActor func preview(_ candidate: String, _ model: RigState) async throws -> SourceFileComparison {
         let file = snapshot.entry
         let fields: Record = ["fileId": file.id, "baseDigest": file.baseDigest, "expectedRevision": file.draftRevision, "text": candidate]
         let response = try await model.rpc("file.previewEdit", fields, scoped: true)
         guard response.str("fileId") == file.id, response.str("baseDigest") == file.baseDigest,
-              response.str("draftRevision") == file.draftRevision, let diff = response["diff"] as? String, !diff.isEmpty else {
+              response.str("draftRevision") == file.draftRevision,
+              let comparison = SourceFileComparison(response), !comparison.patch.isEmpty else {
             throw RequestError(code: "CODE_DRAFT", reason: "The draft returned no valid changes to review.")
         }
-        return diff
+        return comparison
     }
 }
 
@@ -55,8 +57,13 @@ struct SourceCodeDraftView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var provider: Provider?
+    @State private var pairReview = false
     @State private var instructions = ""
     @State private var proposal: Proposal?
+    @State private var followUp: FollowUp?
+    @State private var feedback = ""
+    @State private var referenceOptions: [SourceFileEntry] = []
+    @State private var references: [SourceFileSnapshot] = []
     @State private var busy = false
     @State private var issue = ""
     @State private var request: Task<Void, Never>?
@@ -64,6 +71,8 @@ struct SourceCodeDraftView: View {
 
     private struct Provider: Equatable {
         let revision, destination: String
+        let pairDestination: String?
+
         static func current() async throws -> Provider {
             let data = try await Bridge.transport(Data("{}".utf8), voice: "status")
             guard let reply = try JSONSerialization.jsonObject(with: data) as? Record, reply["code"] as? Bool == true else {
@@ -74,16 +83,72 @@ struct SourceCodeDraftView: View {
             guard UUID(uuidString: revision)?.uuidString.lowercased() == revision, !destination.isEmpty else {
                 throw BridgeError.failed
             }
-            return Provider(revision: revision, destination: destination)
+            let pairDestination = reply.str("pairDestination")
+            return Provider(revision: revision, destination: destination,
+                            pairDestination: pairDestination.isEmpty ? nil : pairDestination)
         }
     }
+    private struct DraftRequest: Encodable {
+        struct Candidate: Encodable {
+            let version = 1
+            let candidate: String
+        }
+
+        let revision, text, context: String
+        var pairVersion: Int? = nil
+        var critique: Candidate? = nil
+        var references: [ReferenceInput]? = nil
+    }
+    private struct ReferenceInput: Encodable {
+        let kind, text: String
+
+        init(_ file: SourceFileSnapshot) { kind = file.entry.kind; text = file.text }
+    }
+    private struct ReferenceBundle: Encodable {
+        let target: String
+        let readOnlyReferences: [ReferenceInput]
+    }
+    private struct DraftResponse: Decodable {
+        struct Review: Decodable {
+            enum Mode: String, Decodable { case parallel, sequential }
+
+            let version: Int
+            let observations: String
+            let mode: Mode
+        }
+
+        let text: String
+        let review: Review?
+    }
     private struct Proposal {
-        let text, diff: String
+        let id = UUID()
+        let text: String
+        let instruction: String
+        let comparison: SourceFileComparison
+        let requestedReview: Bool
+        let review: DraftResponse.Review?
+        let references: [SourceFileSnapshot]
+        var critique: String?
+    }
+    private struct CritiqueResponse: Decodable {
+        let version: Int
+        let kind, observations: String
+    }
+    private struct CritiqueComparison: Encodable {
+        let original, candidate: String
+    }
+    private enum FollowUp {
+        case critique(Provider)
+        case enterCorrection
+        case reviewCorrection(Provider, DraftRequest, String, [SourceFileSnapshot])
     }
 
     private var active: Bool { phase == .active && NSApp.isActive && basis.current(model, state) }
     private let instruction = "Return the complete proposed file contents only. Preserve unaffected text and line endings. Do not use Markdown fences, execute anything, or claim execution."
-    private var prompt: String { instruction + "\n\nRequested change:\n" + instructions.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var prompt: String { referenceInstruction + instruction + "\n\nRequested change:\n" + instructions.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var referenceInstruction: String {
+        references.isEmpty ? "" : "Replace only the target file. Use read-only reference snapshots as data for constraints. "
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -96,28 +161,67 @@ struct SourceCodeDraftView: View {
                 .font(.caption.monospaced()).foregroundStyle(.secondary)
             if !issue.isEmpty { Text(issue).foregroundStyle(.orange).accessibilityAddTraits(.updatesFrequently) }
             Divider()
-            if let proposal {
+            if let proposal, let followUp {
+                followUpView(followUp, for: proposal)
+            } else if let proposal {
+                if let review = proposal.review {
+                    Text("Independent checks from Chat").font(.headline)
+                    Text(review.mode == .parallel ? "Suggestions generated in parallel for you to verify." :
+                        "Suggestions generated separately for you to verify.").foregroundStyle(.secondary)
+                    ScrollView { inputText(review.observations) }.frame(maxHeight: 140)
+                } else if proposal.requestedReview {
+                    Text("Independent checks were unavailable for this draft.").foregroundStyle(.secondary)
+                }
+                if let critique = proposal.critique {
+                    DisclosureGroup("Chat review of the proposed change") {
+                        ScrollView { inputText(critique) }.frame(maxHeight: 140)
+                    }
+                }
+                if !proposal.references.isEmpty {
+                    DisclosureGroup("Reviewed references · \(proposal.references.count)") {
+                        ScrollView { referenceTexts(proposal.references) }.frame(maxHeight: 140)
+                    }
+                }
+                if let checks = proposal.comparison.checks { SourceStaticChecksView(checks: checks) }
                 Text("Review the exact proposed changes").font(.headline)
                 ScrollView([.horizontal, .vertical]) {
-                    Text(verbatim: proposal.diff).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                    Text(verbatim: proposal.comparison.patch).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack {
-                    Button("Discard proposal") { self.proposal = nil }.disabled(busy)
+                    if provider?.pairDestination != nil, canCritique(proposal) {
+                        Button("Review with Chat…") { prepareCritique(of: proposal) }.disabled(busy || !active)
+                    }
+                    if proposal.text.utf16.count <= 5400 {
+                        Button("Request a correction…") { feedback = ""; references = []; followUp = .enterCorrection }.disabled(busy || !active)
+                    }
+                }
+                HStack {
+                    Button("Discard proposal") { self.proposal = nil; pairReview = false; feedback = "" }.disabled(busy)
                     Spacer()
                     Button("Use as unsaved edit") { apply(proposal) }.buttonStyle(.borderedProminent).disabled(busy || !active)
                 }
             } else if let provider {
-                Text(verbatim: "Destination: \(provider.destination)").font(.headline)
-                Text("Rig sends the request and this file’s saved text. Review both before sending.")
+                Text(verbatim: "Code · \(provider.destination)").font(.headline)
+                if let pairDestination = provider.pairDestination {
+                    Toggle("Ask Chat for independent checks", isOn: $pairReview).disabled(busy)
+                    if pairReview {
+                        Text(verbatim: "Chat · \(pairDestination)").font(.headline)
+                    }
+                }
+                Text(pairReview ?
+                     "Rig sends the request, target and selected references to both routes. Chat suggests checks based on these inputs." :
+                     "Rig sends the request, target and any selected references to Code. Review the exact inputs before sending.")
                     .foregroundStyle(.secondary)
                 TextField("Requested change", text: $instructions, axis: .vertical).lineLimit(3...6).disabled(busy)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
+                        referencePicker(for: basis.snapshot.text)
                         Text("Exact request").font(.headline)
                         inputText(prompt)
                         Text("Exact source text").font(.headline)
                         inputText(basis.snapshot.text)
+                        referenceTexts(references)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack {
@@ -139,6 +243,89 @@ struct SourceCodeDraftView: View {
         .onChange(of: phase) { _, value in if value != .active { cancel() } }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in cancel() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in cancel() }
+    }
+
+    @ViewBuilder private func followUpView(_ followUp: FollowUp, for proposal: Proposal) -> some View {
+        switch followUp {
+        case .critique(let reviewed):
+            Text("Review what Chat will receive").font(.headline)
+            Text(verbatim: reviewed.pairDestination ?? "").font(.callout)
+            Text("Chat will receive the instruction, original file and proposed text for advisory review.").foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    reviewText("Exact instruction", proposal.instruction)
+                    reviewText("Original file", basis.snapshot.text)
+                    reviewText("Proposed text", proposal.text)
+                }
+            }
+            HStack {
+                Button("Back to diff", action: dismissFollowUp).disabled(busy)
+                Spacer()
+                Button("Send for Chat review") { critique(proposal, with: reviewed) }
+                    .buttonStyle(.borderedProminent).disabled(busy || !active)
+            }
+        case .enterCorrection:
+            Text("Request a correction to this proposal").font(.headline)
+            TextField("Describe the correction in your own words", text: $feedback, axis: .vertical)
+                .lineLimit(3...7).disabled(busy)
+            ScrollView { referencePicker(for: proposal.text) }
+            Spacer()
+            HStack {
+                Button("Back to diff", action: dismissFollowUp).disabled(busy)
+                Spacer()
+                Button("Review correction") { prepareCorrection(to: proposal) }.buttonStyle(.borderedProminent)
+                    .disabled(busy || !active || feedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        case .reviewCorrection(let reviewed, let fields, let correction, let reviewedReferences):
+            Text("Review what Code will receive").font(.headline)
+            Text(verbatim: reviewed.destination).font(.callout)
+            Text("Code will receive your correction, the previous proposal and any selected references.").foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    reviewText("Exact request", fields.text)
+                    reviewText("Previous proposal", fields.context)
+                    referenceTexts(reviewedReferences)
+                }
+            }
+            HStack {
+                Button("Back to diff", action: dismissFollowUp).disabled(busy)
+                Spacer()
+                Button("Send reviewed correction") {
+                    sendCorrection(fields, correction: correction, to: reviewed, replacing: proposal, references: reviewedReferences)
+                }
+                    .buttonStyle(.borderedProminent).disabled(busy || !active)
+            }
+        }
+    }
+
+    private func referencePicker(for target: String) -> some View {
+        DisclosureGroup("Read-only references · \(references.count) of 4") {
+            VStack(alignment: .leading, spacing: 6) {
+                if referenceOptions.isEmpty { Text("No eligible reference snapshots.").foregroundStyle(.secondary) }
+                ForEach(referenceOptions) { entry in
+                    let picked = references.contains { $0.entry.id == entry.id }
+                    Toggle("\(entry.name) · \(entry.kind)", isOn: Binding(get: { picked }, set: { checked in
+                        if checked { selectReference(entry, for: target) }
+                        else { references.removeAll { $0.entry.id == entry.id } }
+                    })).disabled(busy || !active || !picked && references.count >= 4)
+                }
+                Button("Refresh available references") { run { id in try await loadReferenceOptions(id: id) } }
+                    .disabled(busy || !active)
+            }.padding(.vertical, 5)
+        }
+    }
+
+    @ViewBuilder private func referenceTexts(_ files: [SourceFileSnapshot]) -> some View {
+        ForEach(files, id: \.entry.id) { file in
+            reviewText("Reference · \(file.entry.name) · \(file.entry.kind)", file.text)
+        }
+    }
+
+    private func reviewText(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.headline)
+            inputText(text)
+        }
     }
 
     private func inputText(_ text: String) -> some View {
@@ -171,6 +358,7 @@ struct SourceCodeDraftView: View {
             let current = try await Provider.current()
             try eligible(id)
             provider = current
+            try await loadReferenceOptions(id: id)
         }
     }
 
@@ -179,7 +367,12 @@ struct SourceCodeDraftView: View {
         request?.cancel()
         request = nil
         proposal = nil
+        followUp = nil
+        feedback = ""
+        referenceOptions = []
+        references = []
         provider = nil
+        pairReview = false
         instructions = ""
         busy = false
         issue = "This review closed when the window lost focus. Reopen it from Files."
@@ -187,33 +380,221 @@ struct SourceCodeDraftView: View {
 
     private func generate(_ reviewed: Provider) {
         let approvedPrompt = prompt
+        let paired = pairReview
+        let reviewedReferences = references
+        guard (!paired || reviewed.pairDestination != nil), fitsReferences(reviewedReferences, target: basis.snapshot.text) else { return }
         run { id in
+            try await verifyReferences(reviewedReferences, id: id)
             try await basis.verify(model, state)
             let current = try await Provider.current()
             try eligible(id)
             guard current == reviewed else {
                 provider = current
+                pairReview = false
                 throw RequestError(code: "CODE_DRAFT", reason: "The provider changed. Review the destination before sending.")
             }
-            let request = try JSONEncoder().encode(["revision": reviewed.revision, "text": approvedPrompt, "context": basis.snapshot.text])
-            let text = try await NativeVoice.text("code", request, revision: reviewed.revision)
+            let request = DraftRequest(revision: reviewed.revision, text: approvedPrompt, context: basis.snapshot.text,
+                                       pairVersion: paired ? 1 : nil, references: referenceInputs(reviewedReferences))
+            let data = try await Bridge.transport(JSONEncoder().encode(request), voice: "code", revision: reviewed.revision)
             try eligible(id)
-            guard text.utf16.count <= 12000, !text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("```") else {
+            let response = try JSONDecoder().decode(DraftResponse.self, from: data)
+            let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !response.text.isEmpty, response.text.utf16.count <= 12000, !text.hasPrefix("```") else {
                 throw RequestError(code: "CODE_DRAFT", reason: "The model returned formatting or too much text. Request a complete plain-text file.")
             }
+            let review = paired ? response.review : nil
+            guard !paired || review != nil else {
+                throw RequestError(code: "CODE_DRAFT", reason: "The requested independent review is missing.")
+            }
+            if let review {
+                guard review.version == 1, !review.observations.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      review.observations.utf16.count <= 1600 else {
+                    throw RequestError(code: "CODE_DRAFT", reason: "The independent review returned an invalid response.")
+                }
+            }
             try await basis.verify(model, state)
-            let diff = try await basis.preview(text, model)
+            try await verifyReferences(reviewedReferences, id: id)
+            let comparison = try await basis.preview(response.text, model)
             try eligible(id)
-            proposal = Proposal(text: text, diff: diff)
+            proposal = Proposal(text: response.text, instruction: instructions.trimmingCharacters(in: .whitespacesAndNewlines),
+                                comparison: comparison, requestedReview: paired, review: review, references: reviewedReferences)
+            references = []
+        }
+    }
+
+    private func dismissFollowUp() {
+        followUp = nil
+        feedback = ""
+        references = []
+    }
+
+    private func canCritique(_ candidate: Proposal) -> Bool {
+        fitsJSONBudget(CritiqueComparison(original: basis.snapshot.text, candidate: candidate.text))
+    }
+
+    private func fitsJSONBudget(_ value: some Encodable) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let data = try? encoder.encode(value), let json = String(data: data, encoding: .utf8) else { return false }
+        return json.utf16.count <= 6000
+    }
+
+    private func referenceInputs(_ files: [SourceFileSnapshot]) -> [ReferenceInput]? {
+        files.isEmpty ? nil : files.map(ReferenceInput.init)
+    }
+
+    private func fitsReferences(_ files: [SourceFileSnapshot], target: String) -> Bool {
+        guard let inputs = referenceInputs(files) else { return true }
+        return files.count <= 4 && fitsJSONBudget(ReferenceBundle(target: target, readOnlyReferences: inputs))
+    }
+
+    private func loadReferenceOptions(id: UUID) async throws {
+        try eligible(id)
+        let list = try await model.rpc("file.list", scoped: true)
+        try eligible(id)
+        referenceOptions = list.rows("files").compactMap(SourceFileEntry.init).filter {
+            $0.id != basis.snapshot.entry.id && !$0.conflict && ["test", "source", "ticket", "contract", "decision"].contains($0.kind)
+        }
+    }
+
+    private func readReference(_ entry: SourceFileEntry, id: UUID) async throws -> SourceFileSnapshot {
+        try eligible(id)
+        let row = try await model.rpc("file.open", ["fileId": entry.id], scoped: true)
+        try eligible(id)
+        let current = try SourceFileSnapshot(row)
+        guard !current.entry.conflict, current.entry.id == entry.id, current.entry.name == entry.name,
+              current.entry.kind == entry.kind, current.entry.baseDigest == entry.baseDigest,
+              current.entry.revision == entry.revision, current.entry.draftRevision == entry.draftRevision,
+              !current.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw RequestError(code: "STALE_REVISION", reason: "A reference is empty or changed. Refresh the list and review the reference again.")
+        }
+        return current
+    }
+
+    private func selectReference(_ entry: SourceFileEntry, for target: String) {
+        guard references.count < 4, !references.contains(where: { $0.entry.id == entry.id }) else { return }
+        run { id in
+            let current = try await readReference(entry, id: id)
+            let selected = references + [current]
+            guard fitsReferences(selected, target: target) else {
+                throw RequestError(code: "CODE_DRAFT", reason: "The target and references exceed 6,000 characters together. Choose fewer or shorter references.")
+            }
+            references = selected
+        }
+    }
+
+    private func verifyReferences(_ files: [SourceFileSnapshot], id: UUID) async throws {
+        for saved in files {
+            let current = try await readReference(saved.entry, id: id)
+            guard current.text.utf8.elementsEqual(saved.text.utf8) else {
+                throw RequestError(code: "STALE_REVISION", reason: "A saved reference changed. Review a new source selection.")
+            }
+        }
+    }
+
+    private func prepareCritique(of candidate: Proposal) {
+        guard canCritique(candidate) else { return }
+        run { id in
+            try await basis.verify(model, state)
+            let reviewed = try await Provider.current()
+            try eligible(id)
+            guard proposal?.id == candidate.id else { throw CancellationError() }
+            provider = reviewed
+            guard reviewed.pairDestination != nil else {
+                throw RequestError(code: "CODE_DRAFT", reason: "Enable the Chat route in Rig Settings to review a proposal.")
+            }
+            followUp = .critique(reviewed)
+        }
+    }
+
+    private func critique(_ candidate: Proposal, with reviewed: Provider) {
+        guard reviewed.pairDestination != nil, canCritique(candidate) else { return }
+        let fields = DraftRequest(revision: reviewed.revision, text: candidate.instruction, context: basis.snapshot.text,
+                                  critique: .init(candidate: candidate.text))
+        run { id in
+            try await verifyFollowUp(candidate, with: reviewed, id: id)
+            let data = try await Bridge.transport(JSONEncoder().encode(fields), voice: "code", revision: reviewed.revision)
+            try eligible(id)
+            let reply = try JSONDecoder().decode(CritiqueResponse.self, from: data)
+            guard reply.version == 1, reply.kind == "candidate_review", reply.observations.utf16.count <= 1600,
+                  !reply.observations.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw RequestError(code: "CODE_DRAFT", reason: "Chat did not return a usable review.")
+            }
+            try await verifyFollowUp(candidate, with: reviewed, id: id)
+            proposal?.critique = reply.observations
+            dismissFollowUp()
+        }
+    }
+
+    private func prepareCorrection(to candidate: Proposal) {
+        let correction = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = referenceInstruction + instruction + "\n\nCorrect the previous proposal as requested below.\n" + correction
+        let reviewedReferences = references
+        guard !correction.isEmpty, request.utf16.count <= 1000, candidate.text.utf16.count <= 5400 else {
+            issue = "Enter a shorter correction to review this proposal."
+            return
+        }
+        run { id in
+            guard fitsReferences(reviewedReferences, target: candidate.text) else { throw BridgeError.failed }
+            try await basis.verify(model, state)
+            try await verifyReferences(reviewedReferences, id: id)
+            let reviewed = try await Provider.current()
+            try eligible(id)
+            guard proposal?.id == candidate.id else { throw CancellationError() }
+            provider = reviewed
+            let fields = DraftRequest(revision: reviewed.revision, text: request, context: candidate.text,
+                                      references: referenceInputs(reviewedReferences))
+            followUp = .reviewCorrection(reviewed, fields, correction, reviewedReferences)
+        }
+    }
+
+    private func sendCorrection(_ fields: DraftRequest, correction: String, to reviewed: Provider, replacing candidate: Proposal,
+                                references reviewedReferences: [SourceFileSnapshot]) {
+        guard fitsReferences(reviewedReferences, target: fields.context) else { return }
+        run { id in
+            try await verifyReferences(reviewedReferences, id: id)
+            try await verifyFollowUp(candidate, with: reviewed, id: id)
+            let data = try await Bridge.transport(JSONEncoder().encode(fields), voice: "code", revision: reviewed.revision)
+            try eligible(id)
+            let reply = try JSONDecoder().decode(DraftResponse.self, from: data)
+            guard !reply.text.isEmpty, reply.text.utf16.count <= 12000, !reply.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("```") else {
+                throw RequestError(code: "CODE_DRAFT", reason: "Code did not return a complete plain-text file.")
+            }
+            try await verifyFollowUp(candidate, with: reviewed, id: id)
+            try await verifyReferences(reviewedReferences, id: id)
+            if reply.text.utf8.elementsEqual(candidate.text.utf8) {
+                dismissFollowUp()
+                issue = "Code returned the same proposal."
+                return
+            }
+            let comparison = try await basis.preview(reply.text, model)
+            try eligible(id)
+            proposal = Proposal(text: reply.text, instruction: correction, comparison: comparison, requestedReview: false,
+                                review: nil, references: reviewedReferences)
+            dismissFollowUp()
+        }
+    }
+
+    private func verifyFollowUp(_ candidate: Proposal, with reviewed: Provider, id: UUID) async throws {
+        try await basis.verify(model, state)
+        let current = try await Provider.current()
+        try eligible(id)
+        guard proposal?.id == candidate.id else { throw CancellationError() }
+        guard current == reviewed else {
+            provider = current
+            dismissFollowUp()
+            throw RequestError(code: "CODE_DRAFT", reason: "The model route changed. Review the current destination.")
         }
     }
 
     private func apply(_ reviewed: Proposal) {
         run { id in
             try await basis.verify(model, state)
-            let diff = try await basis.preview(reviewed.text, model)
+            try await verifyReferences(reviewed.references, id: id)
+            let comparison = try await basis.preview(reviewed.text, model)
             try eligible(id)
-            guard diff.utf8.elementsEqual(reviewed.diff.utf8), state.applyCodeDraft(reviewed.text, baseline: basis.snapshot) else {
+            guard comparison.patch.utf8.elementsEqual(reviewed.comparison.patch.utf8),
+                  state.applyCodeDraft(reviewed.text, baseline: basis.snapshot) else {
                 throw RequestError(code: "STALE_REVISION", reason: "The proposed change is stale. Reopen the draft from the current file.")
             }
             cancel()

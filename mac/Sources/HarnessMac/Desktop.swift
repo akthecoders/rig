@@ -129,6 +129,129 @@ private struct TaskActivityContent: View {
     }
 }
 
+private struct IncidentIntake: View {
+    private struct Observation: Identifiable {
+        let id, transition, reportedAt: String
+        let receivedAt: Date
+
+        init?(_ row: Record) {
+            let fileId = row.str("fileId"), transition = row.str("transition"), reportedAt = row.str("reportedAt")
+            guard !fileId.isEmpty, !transition.isEmpty, !reportedAt.isEmpty,
+                  let receivedAt = row["receivedAt"] as? Int, receivedAt >= 0 else { return nil }
+            id = fileId
+            self.transition = transition
+            self.reportedAt = reportedAt
+            self.receivedAt = Date(timeIntervalSince1970: Double(receivedAt) / 1000)
+        }
+    }
+
+    private let summary: String
+    private let assessment: Record
+    private let hasDiagnosis: Bool
+    private let gaps: [String]
+    private let observations: [Observation]
+    private let total: Int
+
+    @MainActor init?(_ model: RigState) {
+        let checkpoint = model.checkpoint
+        let incoming = checkpoint.obj("incoming")
+        guard model.selected, model.isIncident, !model.context.isEmpty,
+              let project = model.projects.first(where: { $0.str("id") == model.source }),
+              project.str("authority") == "local", project["available"] as? Bool == true,
+              project["lab"] as? Bool == false, project["detached"] as? Bool == false,
+              checkpoint.str("workItemId") == model.work.str("workItemId"),
+              checkpoint.str("taskId") == model.work.str("taskId"),
+              incoming.str("kind") == "incident", incoming.str("sessionId") == model.session,
+              let gaps = incoming["gaps"] as? [String], !incoming.str("summary").isEmpty else { return nil }
+        let history = incoming.obj("providerHistory")
+        assessment = history.obj("assessment")
+        summary = incoming.str("summary")
+        hasDiagnosis = checkpoint.rows("sessions").contains { $0.str("sessionId") == model.session && $0["hasResearch"] as? Bool == true }
+        self.gaps = gaps
+        observations = history.rows("observations").compactMap(Observation.init)
+        total = history.int("total")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(hasDiagnosis ? "Initial diagnosis" : "Incident intake").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(verbatim: summary).textSelection(.enabled)
+            Text("Prepared from incoming records · Review required").font(.caption).foregroundStyle(.secondary)
+            if !gaps.isEmpty {
+                DisclosureGroup("Evidence gaps · \(gaps.count)") {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(gaps.indices, id: \.self) { index in Text(verbatim: gaps[index]) }
+                    }.textSelection(.enabled).padding(.vertical, 4)
+                }
+            }
+            if !assessment.isEmpty {
+                Text("Latest provider assessment").font(.headline)
+                Text(verbatim: assessment.str("summary")).textSelection(.enabled)
+                Text(verbatim: "Handoff · " + assessment.str("handoff")).textSelection(.enabled)
+                ForEach(assessment["gaps"] as? [String] ?? [], id: \.self) { Text(verbatim: $0).font(.caption) }
+            }
+            if !observations.isEmpty {
+                DisclosureGroup("Provider reports · \(total)") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Newest receipt first. A later receipt can describe an earlier event.")
+                        if observations.count < total { Text("Showing \(observations.count) of \(total) reports.") }
+                        ForEach(observations) { item in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(verbatim: item.transition).fontWeight(.semibold)
+                                Text(verbatim: "Reported \(item.reportedAt)")
+                                Text(verbatim: "Received \(item.receivedAt.formatted(.iso8601))")
+                            }.accessibilityElement(children: .combine)
+                        }
+                    }.font(.callout).textSelection(.enabled).padding(.vertical, 4)
+                }.accessibilityIdentifier("rig.incident.providerHistory")
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .privacySensitive().accessibilityIdentifier("rig.incident.intake")
+    }
+}
+
+private struct TaskEvidenceSuggestion: View {
+    let model: RigState
+    let scope: PersonalPresentationScope
+    let preferenceRevision, suggestion, reason: String
+    let expiry: Date
+
+    @MainActor init?(_ model: RigState) {
+        let suggestion = model.checkpoint.obj("evidenceSuggestion")
+        guard let scope = PersonalPresentationScope(model),
+              model.checkpoint.str("workItemId") == model.work.str("workItemId"), model.checkpoint.str("taskId") == scope.task,
+              suggestion.int("version") == 1, suggestion.str("taskRevision") == scope.taskRevision,
+              !suggestion.str("preferenceRevision").isEmpty, !suggestion.str("suggestion").isEmpty, !suggestion.str("reason").isEmpty,
+              let milliseconds = suggestion["expiresAt"] as? Double, milliseconds.isFinite else { return nil }
+        let expiry = Date(timeIntervalSince1970: milliseconds / 1000)
+        guard expiry > .now else { return nil }
+        self.model = model
+        self.scope = scope
+        self.expiry = expiry
+        preferenceRevision = suggestion.str("preferenceRevision")
+        self.suggestion = suggestion.str("suggestion")
+        reason = suggestion.str("reason")
+    }
+
+    var body: some View {
+        TimelineView(.explicit([Date.now, expiry])) { timeline in
+            if timeline.date < expiry, let preference = model.sourceFiles.presentation.current(model),
+               preference.learning, preference.revision == preferenceRevision {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Private evidence suggestion").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text(verbatim: suggestion)
+                    Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
+                }.privacySensitive().accessibilityIdentifier("rig.checkpoint.evidenceSuggestion")
+            }
+        }.task(id: scope) {
+            while !Task.isCancelled && PersonalPresentationScope(model) == scope && Date.now < expiry {
+                await model.sourceFiles.presentation.refresh(model)
+                do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            }
+        }
+    }
+}
+
 struct WorkScreen: View {
     @Bindable var m: RigState
     let registerGuide: Bool
@@ -220,6 +343,11 @@ struct WorkScreen: View {
             },verify:{ tab == id })
     }
     @ViewBuilder private var checkpoint: some View {
+        if let intake = IncidentIntake(m) {
+            intake
+            Divider()
+        }
+        if let suggestion = TaskEvidenceSuggestion(m) { suggestion }
         HStack {
             Label("Checkpoint \(m.checkpoint.str("checkpointRevision","0"))",systemImage:"bookmark").font(.headline)
             Spacer()

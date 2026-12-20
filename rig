@@ -3,6 +3,36 @@ set -eu
 root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 case "${1:-}" in
   start|setup) shift; exec "$root/install" "$@" ;;
+  -h|--help|help)
+    cat <<'HELP'
+Rig · Local engineering workspace
+
+  ./rig start                        Start the interactive installer
+  ./rig start --local --no-voice     Start without built-in models
+  ./rig start --local --check        Check local startup and stop
+  ./rig start --help                 Show startup and central server options
+  ./rig --version                    Print the installed Rig version
+
+With a running workspace, open a second terminal in the same checkout.
+
+  ./rig studio                       Work in the terminal
+  ./rig projects                     Browse registered projects
+  ./rig list                         List projects as JSON
+  ./rig add <folder> [name]          Register a local project
+  ./rig get <project-id>             Read the current project record
+  ./rig isolation                    Read the worker gate status
+
+Keep the launch link private. Stop the workspace with Ctrl+C in its terminal.
+HELP
+    exit 0 ;;
+esac
+. "$root/scripts/node-runtime.sh"
+if ! rig_use_node; then
+  echo 'Rig needs Node 24.12 or newer. Run ./rig start to set up the local runtime.' >&2
+  exit 1
+fi
+case "${1:-}" in
+  --version|-v) exec node -e 'console.log("Rig " + require(process.argv[1]).version)' "$root/package.json" ;;
   daemon) shift; exec node "$root/src/daemon.ts" "$@" ;;
   incident-envelope) shift; exec node "$root/scripts/incident-envelope.ts" "$@" ;;
   mac) shift; exec "$root/run-mac" "$@" ;;

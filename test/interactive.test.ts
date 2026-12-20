@@ -16,6 +16,7 @@ test('interactive comparison requires a reviewed, explicit loopback destination 
   }
   assert.throws(()=>interactivePlan({...profile,token:'fictional'}));
   assert.throws(()=>interactivePlan({...profile,candidate:profile.baseline}));
+  assert.throws(()=>interactivePlan({...profile,candidate:{...profile.candidate,model:profile.baseline.model}}));
   assert.throws(()=>interactivePlan({...profile,candidate:{...profile.candidate,deploymentRevision:'_invalid'}}));
   const plan=interactivePlan(profile);
   assert.equal(plan.requests,660);
@@ -23,7 +24,7 @@ test('interactive comparison requires a reviewed, explicit loopback destination 
   await assert.rejects(interactiveComparison({...profile,timeoutSeconds:9},plan.review),/Inspect/);
 });
 
-test('sequential model trial checks the receiving ledger, malformed answers, billing and fresh reference restoration',async t=>{
+test('sequential model trial checks the receiving ledger, malformed answers, billing and in-place reference restoration',async t=>{
   const seen=new Set<string>(),tasks:string[]=[];
   let fault='',cost=0,active=0,maxActive=0;
   const server=createServer(async(req,res)=>{
@@ -80,6 +81,9 @@ test('sequential model trial checks the receiving ledger, malformed answers, bil
   assert.equal(seen.size,660);
   assert.equal(cost,1540);
   assert.equal(report.totalReportedCostMicroUsd,cost);
+  assert.equal(report.settingsTrial,'single_disposable_profile_cold_readback');
+  assert.equal(report.coldReadbacks,3);
+  assert.equal(report.restoredConfigMatched,true);
   assert.equal(report.rollbackMatched,220);
   assert.equal(report.promoted,false);
   assert.equal(report.regressionOnly,true);

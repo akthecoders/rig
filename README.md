@@ -14,6 +14,8 @@ Rig is a local-first engineering workspace for picking up interrupted work and k
 
 **Local engineering build.** [Try a new goal](docs/ENGINEERING_LOOP.md#try-an-unfamiliar-goal), inspect [a cited result](docs/previews/adaptive-goal.png) or [explore the project map](docs/previews/adaptive-map.png). These captures use fictional inputs in the installed web client. You can start with an empty private project and no model. [See what was tested](docs/ACCEPTANCE.md#adaptive-build-verification).
 
+**Working on a change?** Use the [project map](docs/ENGINEERING_LOOP.md#map-project-sources-and-search) to trace callers. In Files, [review a model draft](docs/ENGINEERING_LOOP.md#review-a-private-code-change), optionally request independent test suggestions and compare a changed base. A [local incident bridge](docs/ENGINEERING_LOOP.md#follow-provider-reports) can attach follow-up reports while you work. [See the checks and limits](docs/ACCEPTANCE.md#private-engineering-workflows).
+
 **Current engineering workflows.** [Walk through a fictional PRD and page](docs/ENGINEERING_LOOP.md#try-a-new-assignment-and-an-interrupting-page), [configure models and tools](docs/ENGINEERING_LOOP.md#models-and-tools) or [review how an individual pattern reaches a team](docs/ENGINEERING_LOOP.md#who-learns-what). The [new checks](docs/ACCEPTANCE.md#engineering-work-and-private-learning) cover local and synthetic use.
 
 **Adaptive work.** In a private task, open **Work plan → Goals** to review proposed reads, check evidence and save an editable report. Add permitted sources in **Project knowledge**, then follow relationships up to three service hops. **Research across projects** works without selecting a task. [Private skills and delivery review](docs/ENGINEERING_LOOP.md#teach-a-procedure-and-review-a-change) stop before a checkout write, PR or deployment. See the [delivery board](docs/ADAPTIVE_EXECUTION.md#delivery-board) for limits. The [offline map](docs/previews/knowledge-map.html) and [planning diagram](Rig.html#architecture/adapt) remain design examples.
@@ -28,6 +30,8 @@ Rig is a local-first engineering workspace for picking up interrupted work and k
 Use fictional data only. Closing the browser leaves the exercise running. Choose **Rig menu → Stop Rig** in either Waymark tab or press Ctrl+C in its terminal to discard this run.
 
 ## Start Rig
+
+Use `./rig --help` for commands and `./rig --version` for the source version. Neither opens a profile. Run `./install --local --no-voice --check` to check local startup and stop the temporary processes. See [remaining engineering work](docs/FEATURE_STATUS.md#remaining-engineering-work) for what still requires development or live verification.
 
 From this checkout run one command, or double-click **Install.command** on a Mac.
 

@@ -6,7 +6,8 @@ import {stateDir} from '../config.ts';
 import {decode,digest,fail,isRecord,only,stale,textField,type Data} from '../contracts.ts';
 import {connectorManifest,createDiscovery} from '../lab/manifest.ts';
 import {contact,type ResponseObserver} from './transport.ts';
-import {effectiveRole,localRoleAvailable,readRouteChange,roleNames,routeSummary,summarizeRoutes,type Role} from './route-policy.ts';
+import {alternateRoutes,effectiveRole,localRoleAvailable,readRouteChange,roleNames,routeSummary,summarizeRoutes,type Role} from './route-policy.ts';
+import {routeHistory} from './route-history.ts';
 
 const identifier=z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).refine(v=>!['builtin','constructor','prototype'].includes(v));
 const name=z.string().trim().min(1).max(160).regex(/^[^\p{Cc}\p{Cf}]+$/u);
@@ -103,10 +104,15 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
   }
   // No automatic reconnection, including after restore. Tokens live only in this daemon.
   let connections=new Map<string,string>(),lifetime=new AbortController();
+  const history=routeHistory();
   const currentConnections=()=>new Set(connections.keys());
   const routeState=()=>({revision,...summarizeRoutes(config,currentConnections(),builtin,natural,audioOnly),lastChange});
-  const settings=()=>({version:1,revision,builtin,natural,audioOnly,localRoles:[...localRoles],config,active:[...connections.keys()],
-    authenticated:[...connections].filter(([,token])=>token).map(([id])=>id),routing:routeState()});
+  const settings=()=>{
+    const observations=history.observations();
+    return {version:1,revision,builtin,natural,audioOnly,localRoles:[...localRoles],config,active:[...connections.keys()],
+      authenticated:[...connections].filter(([,token])=>token).map(([id])=>id),routing:routeState(),
+      routeHistory:{version:1,observations,recommendations:alternateRoutes(config,currentConnections(),builtin,natural,audioOnly,observations)}};
+  };
   const enabled=(role:Role)=>{
     const via=effectiveRole(config,role),r=config.routes[via];
     return !!r&&(r.provider==='builtin'?localRoles.includes(via)&&(r.model!=='Kokoro'||natural):connections.has(r.provider));
@@ -161,6 +167,11 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       renameSync(tmp,path);
     }finally{try{unlinkSync(tmp)}catch{}}
     lifetime.abort();lifetime=new AbortController();
+    for(const old of config.providers){
+      const dest=next.providers.find(p=>p.id===old.id);
+      if(!dest||!nextConnections.has(old.id)||dest.url!==old.url||dest.kind!==old.kind||
+        connections.get(old.id)!==nextConnections.get(old.id)||config.timeout!==next.timeout)history.forget(old.id);
+    }
     config=next;connections.clear();connections=nextConnections;revision=randomUUID();lastChange=receipt;
     return settings();
   }
@@ -196,11 +207,11 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       return {...routeState(),summary:preview.summary,changed:true};
     }
   };
-  async function send(id:string,role:Role|'probe',input:Data,r?:Assignment,request?:AbortSignal,observe?:ResponseObserver){
+  async function send(id:string,role:Role|'probe',input:Data,r?:Assignment,request?:AbortSignal,observe?:ResponseObserver,deadline?:AbortSignal){
     const p=config.providers.find(p=>p.id===id),token=connections.get(id);
     if(!p||token===undefined)throw Error();
     const current=revision;
-    const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(config.timeout*1000),...(request?[request]:[])]);
+    const signal=AbortSignal.any([lifetime.signal,deadline??AbortSignal.timeout(config.timeout*1000),...(request?[request]:[])]);
     signal.throwIfAborted();
     const output=await contact(p,role,input,token,signal,r,observe);
     if(current!==revision||signal.aborted)throw Error();
@@ -211,10 +222,19 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     const assignment=config.routes[via],current=revision;
     signal?.throwIfAborted();
     if(!enabled(role)||!assignment)throw Error();
-    const result=assignment.provider==='builtin'?await local():await send(assignment.provider,via,input,assignment,signal);
-    if(current!==revision)throw Error();
-    signal?.throwIfAborted();
-    return result;
+    const started=performance.now(),authority=lifetime.signal;
+    const deadline=assignment.provider==='builtin'?undefined:AbortSignal.timeout(config.timeout*1000);
+    try{
+      const result=assignment.provider==='builtin'?await local():await send(assignment.provider,via,input,assignment,signal,undefined,deadline);
+      if(current!==revision||authority.aborted)throw Error();
+      signal?.throwIfAborted();
+      history.record(role,via,assignment,'succeeded',started);
+      return result;
+    }catch(error){
+      if(current===revision&&!authority.aborted&&!signal?.aborted)
+        history.record(role,via,assignment,deadline?.aborted?'timed_out':'failed',started);
+      throw error;
+    }
   }
   // Controlled evidence callers must select an active, explicit loopback
   // assignment. The revision is checked on the same response as the output.
@@ -288,5 +308,5 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       return action;
     },
     probe(q:Data,signal?:AbortSignal){only(q,'revision provider');check(q);return send(identifier.parse(q.provider),'probe',{},undefined,signal)},
-    close(){lifetime.abort();connections.clear()}};
+    close(){lifetime.abort();connections.clear();history.clear()}};
 }

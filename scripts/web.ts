@@ -9,6 +9,7 @@ import {stateDir} from '../src/config.ts';
 import {decode,isRecord,only,textField,type Data} from '../src/contracts.ts';
 import {createTaskDiscovery,manifestStamp} from '../src/lab/manifest.ts';
 import {localVoice} from '../src/voice-client.ts';
+import {providerFeedFormat} from '../src/provider-intake.ts';
 import {teams,people,tasks} from '../fixtures/org/people.ts';
 
 const staticFiles=new Map(Object.entries({
@@ -100,6 +101,7 @@ function browserCatalog(path:string){
     const {reader}=current;
     if(operation==='rank'&&typeof query.query==='string')return reader.rank(query.query,signal);
     if(operation==='rate')return reader.rate(query.version,query.index,query.helpful,signal);
+    if(operation==='observe')return reader.observe(query.version,signal);
     if(operation==='refresh')return reader.refresh(signal);
     throw Error('Unknown discovery operation.');
   };
@@ -107,24 +109,31 @@ function browserCatalog(path:string){
 
 function intakeConfig(input:unknown){
   if(!isRecord(input))throw Error('Enter the local event bridge settings.');
-  only(input,'url interval subscription');
+  only(input,'url interval subscription format resume');
   const {url,interval,subscription}=input;
   const address=typeof url==='string'?/^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/rig\/v1\/events$/u.exec(url):null;
   if(!address||Number(address[1])>65535)throw Error('Enter the IPv4 loopback event bridge address and port.');
   const bounded=(value:unknown,min:number,max:number):value is number=>
     typeof value==='number'&&Number.isSafeInteger(value)&&value>=min&&value<=max;
   if(!bounded(interval,5,300))throw Error('Choose a polling interval from 5 to 300 seconds.');
-  if(subscription===undefined)return {url:url as string,interval};
+  if(subscription===undefined){
+    if(input.format!==undefined||input.resume!==undefined)throw Error('A provider format or restart recovery requires a scoped subscription.');
+    return {url:url as string,interval};
+  }
   if(!isRecord(subscription))throw Error('Enter the enrolled event scope.');
-  only(subscription,'source type purpose events seconds');
-  const {source,type,purpose,events,seconds}=subscription;
+  only(subscription,'source type types instance purpose events seconds');
+  const {source,type,types,instance,purpose,events,seconds}=subscription;
   if(typeof source!=='string'||!/^(?:urn:|\/)[a-zA-Z0-9.:/_-]{1,155}$/u.test(source)||
-     typeof type!=='string'||!/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/u.test(type))
+     type!==undefined&&(typeof type!=='string'||!/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/u.test(type)))
     throw Error('Enter an exact CloudEvent source and type.');
   if(purpose!=='goal'&&purpose!=='incident'&&purpose!=='feature')throw Error('Choose a local work purpose.');
   if(!bounded(events,1,1000)||!bounded(seconds,5,900))
     throw Error('Choose 1 to 1000 events and a lease of 5 to 900 seconds.');
-  return {url:url as string,interval,subscription:{source,type,purpose,events,seconds}};
+  const scope={source,...(types===undefined?{}:{types}),...(type===undefined?{}:{type}),
+    ...(instance===undefined?{}:{instance}),purpose};
+  const format=providerFeedFormat(input.format,scope);
+  if(input.resume!==undefined&&(input.resume!==true||!format||!scope.instance))throw Error('Choose a labeled provider feed for restart recovery.');
+  return {url:url as string,interval,...(format?{format}:{}),...(input.resume===true?{resume:true}:{}),subscription:{...scope,events,seconds}};
 }
 
 export async function startWeb({central,voice,port,stop,manifest,settingsOnly=false}:{settingsOnly?:boolean;manifest?:string;central:boolean;voice:boolean;port:number;stop:()=>Promise<void>}){
@@ -213,6 +222,7 @@ export async function startWeb({central,voice,port,stop,manifest,settingsOnly=fa
           if(performance.now()>=review.expires||!project||intakeBinding(account,project)!==review.binding)
             throw Error('The event feed review expired or the private project changed.');
           const {token}=q;
+          if(token!==undefined&&'resume' in review.config&&review.config.resume)throw Error('Restart recovery requires a token-free bridge.');
           if(token!==undefined&&(typeof token!=='string'||!/^[a-zA-Z0-9._~+/=-]{1,256}$/u.test(token)))
             throw Error('Enter a valid local bridge token.');
           await invoke('feed.start',{contextId,checkoutGeneration:project.checkoutGeneration,expectedRevision:project.localRevision,
@@ -299,6 +309,7 @@ function configuredCatalog(){
     if(!active||active.key!==key)throw Error('Refresh the configured connectors.');
     if(operation==='rank')return active.reader.rank(textField(query.query,200,true),signal);
     if(operation==='rate')return active.reader.rate(query.version,query.index,query.helpful,signal);
+    if(operation==='observe')return active.reader.observe(query.version,signal);
     if(operation==='refresh')return active.reader.refresh(signal);
     throw Error('Unknown discovery operation.');
   };

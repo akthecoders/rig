@@ -1,6 +1,16 @@
 import Foundation
 import Darwin
 
+struct TeamIntakeReference: Decodable, Hashable {
+    let version: Int
+    let sourceId, eventId: String
+
+    var valid: Bool {
+        version == 1 && [sourceId, eventId].allSatisfy { UUID(uuidString: $0)?.uuidString.lowercased() == $0 }
+    }
+    var label: String { "Event \(eventId) · Source \(sourceId)" }
+}
+
 extension Bridge {
     private enum PrivateRoute: String {
         case metric = "lab.transientMetric"
@@ -57,16 +67,25 @@ extension Bridge {
         try await managedTeamRequest(.teamBoard, context: context, project: project)
     }
 
-    static func managedTeamChange(_ operation: String, context: String, project: String, fields: [String:String]) async throws -> Data {
+    static func managedTeamChange(_ operation: String, context: String, project: String, fields: [String:String],
+                                  intakeRef: TeamIntakeReference? = nil) async throws -> Data {
         guard let route = PrivateRoute(rawValue: operation), [.assign, .handoff, .propose, .promote, .withdraw, .pattern].contains(route) else {
             throw BridgeError.failed
         }
-        return try await managedTeamRequest(route, context: context, project: project, fields: fields)
+        if let intakeRef {
+            guard intakeRef.valid, route == .handoff || route == .assign && fields["kind"] == "oncall" else {
+                throw BridgeError.failed
+            }
+        }
+        return try await managedTeamRequest(route, context: context, project: project, fields: fields, intakeRef: intakeRef)
     }
 
     private static func managedTeamRequest(_ route: PrivateRoute, context: String, project: String? = nil,
-                                           fields: [String:String] = [:]) async throws -> Data {
-        var input = fields
+                                           fields: [String:String] = [:], intakeRef: TeamIntakeReference? = nil) async throws -> Data {
+        var input: Record = fields
+        if let intakeRef {
+            input["intakeRef"] = ["version": intakeRef.version, "sourceId": intakeRef.sourceId, "eventId": intakeRef.eventId] as Record
+        }
         input["contextId"] = context
         var query: Record = ["operation": route.rawValue, "input": input]
         if let project { query["projectId"] = project }

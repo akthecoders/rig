@@ -74,3 +74,25 @@ if(process.env.HARNESS_VOICE_TEST==='1')test('Samantha → Whisper → local gro
     assert.doesNotMatch(edit.text,/add a sentence|keep both byte counts/i);
   }finally{await voice.close()}
 });
+
+test('built-in source and verification roles keep exact text separate and reject incomplete results',async()=>{
+  const {answer,prompt}=await import('../scripts/voice.ts');
+  const source='   const key = "<sample>";\r\n'.repeat(180);
+  const instruction='Keep formatting';
+  const code=prompt(instruction,[],source,false,'','code');
+  const review=prompt(instruction,[],source,false,'','review');
+  assert.deepEqual(JSON.parse(code.messages[1].content),{source,instruction});
+  assert.deepEqual(JSON.parse(review.messages[1].content),{original:source,request:instruction});
+  assert.notEqual(code.messages[0].content,review.messages[0].content);
+  assert.ok(code.max_tokens>review.max_tokens);
+  const choice={finish_reason:'stop',message:{content:source}};
+  assert.equal(answer({choices:[choice]},'code'),source);
+  for(const mode of ['code','review'] as const){
+    const finished={finish_reason:'stop',message:{content:'  fixture\n'}};
+    assert.equal(answer({choices:[finished]},mode),'  fixture\n');
+    for(const reason of ['length',undefined,'tool_calls'])assert.throws(()=>answer({choices:[{...finished,finish_reason:reason}]},mode));
+    assert.throws(()=>answer({choices:[finished,finished]},mode));
+    assert.throws(()=>answer({truncated:true,choices:[finished]},mode));
+    assert.throws(()=>answer({choices:[{...finished,message:{content:'code',refusal:'stopped'}}]},mode));
+  }
+});

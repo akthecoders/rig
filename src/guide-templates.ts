@@ -27,7 +27,9 @@ const filter='project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND
 const services=new Set(['routing','media','identity']);
 const levels=new Set(['error','warning','info']);
 const outcomes=new Set(['logs.matches.v1','logs.empty.v1','logs.matches.v2','logs.empty.v2']);
-const invalid=()=>fail(400,'Invalid fixture navigation template.');
+const importedRoles=new Set(['heading','section','link','button']);
+type TemplateKind='fixture'|'imported';
+const invalid=()=>fail(400,'Invalid navigation template.');
 const supportedName=(value:unknown)=>{
   const name=textField(value,80);
   if(name!==name.trim()||name!==name.normalize('NFC')||!/^[\p{L}\p{N}][\p{L}\p{N}\p{M} _.-]*$/u.test(name))invalid();
@@ -51,9 +53,26 @@ function validatedSteps(value:unknown){
   });
 }
 
-function version(row:Data){
+function importedSteps(value:unknown){
+  if(!Array.isArray(value)||value.length<1||value.length>8)return invalid();
+  return value.map((step:unknown)=>{
+    if(!isRecord(step))return invalid();
+    only(step,'pageId role fingerprint');
+    const {pageId,role,fingerprint}=step;
+    if(typeof pageId!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(pageId)||!importedRoles.has(role)||
+       typeof fingerprint!=='string'||!/^[0-9a-f]{64}$/.test(fingerprint))return invalid();
+    return {pageId,role,fingerprint};
+  });
+}
+
+function version(row:Data,kind:TemplateKind){
+  const stored=JSON.parse(String(row.steps));
+  if(kind==='imported'){
+    if(!isRecord(stored)||stored.kind!=='imported'||stored.version!==1)return invalid();
+    return {revision:String(row.revision),name:supportedName(row.name),steps:importedSteps(stored.steps)};
+  }
   return {revision:String(row.revision),name:supportedName(row.name),
-    steps:validatedSteps(JSON.parse(String(row.steps)))};
+    steps:validatedSteps(stored)};
 }
 
 export function authorizeReplay(db:DatabaseSync,ctx:Data,replay:unknown,target:string){
@@ -65,56 +84,63 @@ export function authorizeReplay(db:DatabaseSync,ctx:Data,replay:unknown,target:s
     .get(ctx.projectId,ctx.workItemId,ctx.taskId,ctx.sessionId,ctx.principalId,id(templateId));
   if(!row)return missing();
   expected(revision,String(row.revision));
-  if(validatedSteps(JSON.parse(String(row.steps)))[position]?.target!==target)return missing();
+  const steps=JSON.parse(String(row.steps));
+  if(!Array.isArray(steps)||validatedSteps(steps)[position]?.target!==target)return missing();
 }
 
-function projectTemplate(db:DatabaseSync,row:Data){
+function projectTemplate(db:DatabaseSync,row:Data,kind:TemplateKind){
   const templateId=id(row.template_id);
   const history=db.prepare('SELECT revision,name,steps FROM guide_template_history WHERE template_id=? ORDER BY revision DESC')
-    .all(templateId).map(version);
-  return {templateId,...version(row),history};
+    .all(templateId).map(row=>version(row,kind));
+  return {templateId,...version(row,kind),history};
 }
 
 // The caller has already verified the local actor, current project access
-// and the exact task session. Templates contain only approved fixture controls.
+// and the exact task session. Imported templates identify passive outline
+// highlights and are never an input to a navigation authorization.
 export function guideTemplate(db:DatabaseSync,op:string,ctx:Data,a:Data):Data {
   const scope=[id(ctx.projectId),id(ctx.workItemId),id(ctx.taskId),id(ctx.sessionId),id(ctx.principalId)];
+  const kind=a.kind===undefined?'fixture':a.kind;
+  if(kind!=='fixture'&&kind!=='imported')return invalid();
+  const selectedKind=filter+(kind==='fixture'?" AND json_type(steps)='array'":
+    " AND json_type(steps)='object' AND json_extract(steps,'$.kind')='imported'");
   if(op==='guide.template.list'){
-    const rows=db.prepare(`SELECT template_id,revision,name,steps FROM guide_templates WHERE ${filter}
+    const rows=db.prepare(`SELECT template_id,revision,name,steps FROM guide_templates WHERE ${selectedKind}
       ORDER BY name,template_id LIMIT 20`).all(...scope);
-    return {templates:rows.map(row=>projectTemplate(db,row))};
+    return {templates:rows.map(row=>projectTemplate(db,row,kind))};
   }
   if(!['guide.template.save','guide.template.remove'].includes(op))return missing();
   expected(a.expectedTaskRevision,ctx.taskRevision);
   if(op==='guide.template.remove'){
     const templateId=id(a.templateId);
-    const row=db.prepare(`SELECT revision FROM guide_templates WHERE ${filter} AND template_id=?`).get(...scope,templateId);
+    const row=db.prepare(`SELECT revision FROM guide_templates WHERE ${selectedKind} AND template_id=?`).get(...scope,templateId);
     if(!row)return missing();
     expected(a.expectedRevision,String(row.revision));
-    db.prepare(`DELETE FROM guide_templates WHERE ${filter} AND template_id=?`).run(...scope,templateId);
+    db.prepare(`DELETE FROM guide_templates WHERE ${selectedKind} AND template_id=?`).run(...scope,templateId);
     return {templateId,removed:true};
   }
   const name=supportedName(a.name);
-  const steps=JSON.stringify(validatedSteps(a.steps));
+  const checked=kind==='imported'?importedSteps(a.steps):validatedSteps(a.steps);
+  const steps=JSON.stringify(kind==='imported'?{version:1,kind,steps:checked}:checked);
   if(a.templateId===undefined){
     if(a.expectedRevision!==undefined)return invalid();
-    const count=Number(db.prepare(`SELECT count(*) AS count FROM guide_templates WHERE ${filter}`).get(...scope)?.count);
-    if(count>=20)fail(413,'This session already has 20 fixture navigation templates.');
+    const count=Number(db.prepare(`SELECT count(*) AS count FROM guide_templates WHERE ${selectedKind}`).get(...scope)?.count);
+    if(count>=20)fail(413,'This session already has 20 navigation templates of this kind.');
     const templateId=randomUUID();
     db.prepare('INSERT INTO guide_templates VALUES(?,?,?,?,?,?,1,?,?)').run(templateId,...scope,name,steps);
-    return {templateId,revision:'1',name,steps:JSON.parse(steps),history:[]};
+    return {templateId,revision:'1',name,steps:checked,history:[]};
   }
 
   const templateId=id(a.templateId);
-  const row=db.prepare(`SELECT template_id,revision,name,steps FROM guide_templates WHERE ${filter} AND template_id=?`)
+  const row=db.prepare(`SELECT template_id,revision,name,steps FROM guide_templates WHERE ${selectedKind} AND template_id=?`)
     .get(...scope,templateId);
   if(!row)return missing();
   expected(a.expectedRevision,String(row.revision));
   if(Number(row.revision)>=20)fail(413,'This template already has 20 reviewed versions.');
   const revision=Number(row.revision)+1;
-  const changed=db.prepare(`UPDATE guide_templates SET revision=?,name=?,steps=? WHERE ${filter} AND template_id=? AND revision=?`)
+  const changed=db.prepare(`UPDATE guide_templates SET revision=?,name=?,steps=? WHERE ${selectedKind} AND template_id=? AND revision=?`)
     .run(revision,name,steps,...scope,templateId,Number(row.revision));
   if(changed.changes!==1)fail(409,'Template changed. Reload before saving.','STALE_REVISION');
   db.prepare('INSERT INTO guide_template_history VALUES(?,?,?,?)').run(templateId,Number(row.revision),String(row.name),String(row.steps));
-  return projectTemplate(db,{template_id:templateId,revision,name,steps});
+  return projectTemplate(db,{template_id:templateId,revision,name,steps},kind);
 }

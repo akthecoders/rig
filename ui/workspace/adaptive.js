@@ -49,6 +49,21 @@ function revisionView(s){
     </div>`).join('')}</details>`;
 }
 
+function evidenceInput(form){
+  const {branchPolicyFileId,pipelineFileId,releaseFileId,forgeFileId,forgeLedgerFileId}=Object.fromEntries(form);
+  return {branchPolicyFileId,pipelineFileId,releaseFileId:releaseFileId||undefined,
+    forgeFileId:forgeFileId||undefined,forgeLedgerFileId:forgeLedgerFileId||undefined,metricFileIds:form.getAll('metricFileIds')};
+}
+
+function branchReadbackView(output){
+  const tips=output.ci.branchTips;
+  if(!tips)return output.schemaVersion===3
+    ?'<p>Independent branch ref comparison unavailable for this target.</p>'
+    :'<p>This policy supplies no independent branch ref observations.</p>';
+  return `<p>Supplied branch ref observations · ${esc(phrase(tips.status))}</p>
+    <p>Base observed ${esc(new Date(tips.baseObservedAt).toLocaleString())} · Head observed ${esc(new Date(tips.headObservedAt).toLocaleString())}</p>`;
+}
+
 function evidenceForm(s){
   const {select,submit}=tool,form=s.prepEvidenceInput??{};
   const choices=(kind,optional)=>[...(optional?[['','Choose if available']]:[['','Choose a snapshot']]),
@@ -56,7 +71,12 @@ function evidenceForm(s){
   const metrics=s.prepFiles.filter(row=>row.kind==='metrics');
   const output=s.prepCorrelation;
   return `<form class="ad-card ad-fields" data-ad-form="prep-correlate">
-    <h3>Correlate saved evidence</h3><p>Choose the policy and job inventory for this exact branch and patch.</p>
+    <h3>Correlate saved evidence</h3><p>Choose the policy and CI inventory for this exact branch and patch.</p>
+    <details><summary>Independent branch ref evidence</summary>
+      <p>Set <code>schemaVersion</code> to 3 in the branch policy snapshot and include <code>branchTips.base</code> and <code>branchTips.head</code>. Collect the ref observations after the policy and CI inventory.</p>
+      <p>Each tip supplies <code>source</code> set to <code>branch_ref</code>, <code>provider</code>, <code>accountId</code>, <code>repoId</code>, <code>repository</code>, <code>ref</code>, <code>commit</code>, and <code>observedAt</code> in epoch milliseconds.</p>
+      <p>In the CI inventory, record each attempt’s tested base as its <code>baseCommit</code>.</p>
+    </details>
     ${select('branchPolicyFileId','Branch policy',choices('decision'),form.branchPolicyFileId)}
     ${select('pipelineFileId','CI inventory',choices('ci'),form.pipelineFileId)}
     ${select('releaseFileId','Release record',choices('release',true),form.releaseFileId)}
@@ -66,9 +86,10 @@ function evidenceForm(s){
       ${metrics.map(row=>`<label><input type="checkbox" name="metricFileIds" value="${esc(row.fileId)}"
         ${form.metricFileIds?.includes(row.fileId)?'checked':''}><span>${esc(row.name)}</span></label>`).join('')}</fieldset>`:''}
     <div class="ad-actions">${submit('Compare evidence')}</div>
-  </form>${output?`<div class="ad-cards">
+  </form>${output?`<div class="ad-cards" data-evidence-result>
     ${[['CI',output.ci],['Release',output.release],['Forge',output.forge]].map(([name,row])=>`<article class="ad-card">
       <div class="ad-row"><strong>${name}</strong><span class="ad-status">${esc(phrase(row.status))}</span></div>
+      ${name==='CI'?branchReadbackView(output):''}
       ${row.reason?`<p>${esc(row.reason)}</p>`:''}
       ${row.checks?.length?tool.lineList(row.checks.map(check=>check.name+' · '+phrase(check.status)+' · '+check.attempts.length+' attempts')):''}
       ${row.lineage?`<details><summary>Exact lineage</summary><pre tabindex="0">${esc(tool.json(row.lineage))}</pre></details>`:''}
@@ -142,13 +163,14 @@ async function preparationAction(s,action,id,form,call,binding){
     s.prepRunnerObservation=raw;return;
   }
   if(action==='prep-correlate'){
-    const {branchPolicyFileId,pipelineFileId,releaseFileId,forgeFileId,forgeLedgerFileId}=Object.fromEntries(form);
-    if(!branchPolicyFileId||!pipelineFileId)throw Error('Choose the branch policy and CI inventory snapshots.');
-    const metricFileIds=form.getAll('metricFileIds');
-    if(metricFileIds.length>3)throw Error('Choose up to three metrics snapshots.');
-    const options={branchPolicyFileId,pipelineFileId,releaseFileId:releaseFileId||undefined,
-      forgeFileId:forgeFileId||undefined,forgeLedgerFileId:forgeLedgerFileId||undefined,metricFileIds};
-    s.prepCorrelation=await call('delivery.correlate',{...base,...options});s.prepEvidenceInput=options;return;
+    const options=s.prepEvidenceInput=evidenceInput(form);
+    if(!options.branchPolicyFileId||!options.pipelineFileId)throw Error('Choose the branch policy and CI inventory snapshots.');
+    if(options.metricFileIds.length>3)throw Error('Choose up to three metrics snapshots.');
+    try{
+      const result=await call('delivery.correlate',{...base,...options});
+      if(s.prepEvidenceInput===options)s.prepCorrelation=result;
+    }catch(error){if(error.accessLost||s.prepEvidenceInput===options)throw error}
+    return;
   }
   if(action==='prep-reversal-open'){
     if(s.prepApplying)throw Error('Check the receipt for the previous confirmation first.');
@@ -218,6 +240,14 @@ export class AdaptiveWorkspace {
       const operation=form.getAttribute('data-ad-form');
       if(operation)void this.#run(operation,'',new FormData(form));
     });
+    dialog.addEventListener('change',event=>{
+      const form=event.target.closest('[data-ad-form="prep-correlate"]');
+      if(!form)return;
+      this.#state.prepEvidenceInput=evidenceInput(new FormData(form));
+      this.#clearEvidenceResult();
+      this.#message=undefined;
+      this.#banner();
+    });
     dialog.showModal();
     this.#switch(pane);
   }
@@ -281,6 +311,11 @@ export class AdaptiveWorkspace {
     banner.textContent=this.#busy?'Working…':this.#message||'';
     banner.classList.toggle('ad-fault',!!this.#message&&!this.#busy);
     this.#dialog.querySelector('.ad-body').setAttribute('aria-busy',String(this.#busy));
+  }
+
+  #clearEvidenceResult(){
+    delete this.#state.prepCorrelation;
+    this.#dialog.querySelector('[data-evidence-result]')?.remove();
   }
 
   #cancelResearchLease(){
@@ -347,6 +382,7 @@ export class AdaptiveWorkspace {
     if(this.#busy||!this.#dialog)return;
     if(!this.#binding.current()){this.close();return}
     const sequence=this.#sequence,binding=this.#binding,pane=this.#pane;
+    if(pane==='delivery'&&(action==='prep-correlate'||action==='prep-mode'&&id==='evidence'))this.#clearEvidenceResult();
     this.#busy=true;this.#message=undefined;this.#banner();
     const start=performance.now(),wall=Date.now();
     const privateSearch=pane==='research'&&(action==='research-ask'||action==='research-widen');

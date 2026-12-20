@@ -211,7 +211,10 @@
 .fileModelPatch {min-width:0}
 .fileConflict {display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:10px 12px;color:var(--risk)}
 .fileBases {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:10px 12px}
-.fileBases h3 {font-size:12px;margin-bottom:6px}
+.fileMerge {padding:0 12px 12px;min-width:0}
+.fileMerge .filePatch {max-height:16rem;overflow:auto;margin:8px 0}
+.fileMerge p,.fileMerge small {color:var(--muted)}
+.fileMerge h3,.fileBases h3 {font-size:12px;margin-bottom:6px}
 .fileBases pre {max-height:225px;background:var(--paper);font:12px/1.55 var(--mono);overflow:auto;white-space:pre}
 .fileStatus {min-height:20px;margin-top:7px}
 .fileVisuallyHidden {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -224,3 +227,16 @@
   .fileBases {grid-template-columns:minmax(0,1fr)}
   #studio #files [data-file-editor] {min-height:230px}
 }
+
+.fileChecks {
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;
+  padding:10px 14px;color:var(--muted);font-size:13px;overflow-wrap:anywhere;
+  border-inline-start:3px solid var(--ac)
+}
+.fileChecks ul {flex-basis:100%;margin:0;padding-inline-start:18px}
+.fileChecks[data-checks=issues] {border-color:var(--risk)}
+.fileChecks[data-checks=issues] strong {color:var(--risk)}
+.fileModel .filePair {display:flex;align-items:flex-start;gap:9px;cursor:pointer}
+.fileModel .filePair input {width:auto;margin-top:3px}
+.filePair small {color:var(--muted);overflow-wrap:anywhere}
+.fileModel [data-file-review] .folderText {white-space:pre-wrap;overflow-wrap:anywhere}

@@ -1,3 +1,6 @@
+import {differences,statement,type Statement} from '../evidence-comparison.ts';
+import {researchAnchors} from '../retrieval/runtime-rank.ts';
+import {criterionWords,researchPassage,researchWords,topicalTerms} from '../research-evidence.ts';
 import {digest, fail, isRecord, only, textField, type Data} from '../contracts.ts';
 
 export type Criterion = {
@@ -6,9 +9,11 @@ export type Criterion = {
   sourceIds?:string[];
   sourceKind?:string;
   maxAgeSeconds?:number;
+  after?:number;
+  crossCheck?:true;
 };
 export type Source = {id:string;name:string;kind:string;revision:string;bytes:number;complete?:boolean;read:()=>string};
-export type Observation = {sourceId:string;revision:string;criterionId:string;observedAt:number;line:number;column:number};
+export type Observation = {sourceId:string;revision:string;criterionId:string;observedAt:number;line:number;column:number;qualified?:1|2;spanLength?:number;requires?:string;statement?:Statement};
 export type Budget = {calls:number;bytes:number;spentCalls:number;spentBytes:number};
 export type Verdict = 'satisfied'|'disproved'|'unknown';
 export const criterionId = (c:Criterion) => digest(c);
@@ -28,22 +33,66 @@ function ids(v:unknown,max:number){
   if(new Set(entries).size!==entries.length)fail(400,'Repeated source reference.');
   return entries;
 }
-// Decompose only explicitly separated intentions. Quoted data and code may
-// contain sequencing words. A clause proposes evidence checks, never effects.
+// Source kinds are literal selectors in the engineer's instruction. A noun
+// mentioned elsewhere (for example "a test for logs") is never a scope grant.
+const kindAliases=new Map<string,string>([
+  ['log','logs'],['logs','logs'],['metric','metrics'],['metrics','metrics'],
+  ['contract','contract'],['contracts','contract'],['test','test'],['tests','test'],
+  ['ticket','ticket'],['tickets','ticket'],['source','source'],['source code','source'],
+  ['ci','ci'],['release','release'],['releases','release'],['pager','pager'],
+  ['directory','directory'],['decision','decision'],['decisions','decision']
+]);
+function researchClause(clause:string):Criterion{
+  const selected=/^(?:check|inspect|read|review|search|verify)\s+(?:the\s+)?([a-z]+(?: code)?)\s+for\s+([\s\S]+)$/iu.exec(clause);
+  if(selected){
+    const sourceKind=kindAliases.get(selected[1].toLowerCase());
+    if(sourceKind)return {type:'research',query:selected[2].trim(),sourceKind};
+  }
+  return {type:'research',query:clause};
+}
+
+function researchClauses(outcome:string):string[]{
+  // Mask quoted text without changing UTF-16 offsets so a semicolon or an
+  // action phrase inside a literal cannot split it. Unclosed quotes stay whole.
+  const masked=outcome.replace(/"(?:\\[\s\S]|[^"\\])*"|“[^”]*”|(`+)[\s\S]*?\1(?!`)|(?<![\p{L}\p{N}])'(?:\\[\s\S]|[^'\\])*'/gu,
+    literal=>'#'.repeat(literal.length));
+  if(/["“”`]|(?<![\p{L}\p{N}])'/u.test(masked))return [outcome];
+  const separator=/\s*(?:;|\n)\s*|,?\s+(?:and then|then|after that)\s+|,?\s+(?:and(?: also)?|also)\s+(?=(?:check|verify|inspect|compare|trace|find|review|read|search|identify)\b)/giu;
+  let start=0;
+  const clauses:string[]=[];
+  for(const match of masked.matchAll(separator)){
+    clauses.push(outcome.slice(start,match.index).trim());
+    start=match.index+match[0].length;
+  }
+  clauses.push(outcome.slice(start).trim());
+  return clauses.length<=6&&clauses.every(c=>c.length>=3)?clauses:[outcome];
+}
 export function researchCriteria(outcome:string):Criterion[]{
+  const rows=researchClauses(outcome).map(researchClause);
+  return [...new Map(rows.map(row=>[criterionId(row),row])).values()];
+}
+
+// Older heads inferred automatic criteria by comparing with this exact v1
+// projection. Never discard an old source selector, age bound or custom query.
+export function legacyAutomaticCriteria(outcome:string,stored:Criterion[]){
   const clauses=/["`“”]/u.test(outcome)?[outcome]:outcome.split(/(?:\s*(?:;|\n)\s*|,?\s+(?:and then|then|after that|also check)\s+)/iu);
   const distinct=[...new Set(clauses.map(c=>c.trim()).filter(Boolean))];
   const queries=distinct.length>=2&&distinct.length<=6&&distinct.every(c=>c.length>=3)?distinct:[outcome];
-  return queries.map(query=>({type:'research',query}));
+  return digest(stored)===digest(queries.map(query=>({type:'research',query})));
 }
 export function criteria(input:unknown,outcome:string):Criterion[]{
   if(input===undefined)return researchCriteria(outcome);
   if(!Array.isArray(input)||!input.length||input.length>6)fail(400,'Choose one to six observable criteria.');
-  const parsed=input.map((row:unknown):Criterion=>{
+  const parsed=input.map((row:unknown,index:number):Criterion=>{
     if(!isRecord(row))fail(400,'Expected a typed criterion.');
-    only(row,'type query sourceKind sourceIds maxAgeSeconds');
+    only(row,'type query sourceKind sourceIds maxAgeSeconds after crossCheck');
     if(!['contains','absent','human','research'].includes(row.type))fail(400,'Unknown goal criterion.');
     const criterion:Criterion={type:row.type,query:textField(row.query,2000)};
+    if(row.after!==undefined)criterion.after=integer(row.after,1,index);
+    if(row.crossCheck!==undefined){
+      if(row.crossCheck!==true||criterion.type!=='research')fail(400,'Compare passages only for a research check.');
+      criterion.crossCheck=true;
+    }
     if(row.sourceIds!==undefined)criterion.sourceIds=ids(row.sourceIds,24).sort();
     if(row.sourceKind!==undefined)criterion.sourceKind=textField(row.sourceKind,60);
     if(row.maxAgeSeconds!==undefined)criterion.maxAgeSeconds=integer(row.maxAgeSeconds,1,86400*30);
@@ -66,16 +115,33 @@ function matches(query:Set<string>,text:string){
   for(const word of terms(text))if(query.has(word))count++;
   return count;
 }
-export function observe(c:Criterion,s:Source,body:string,now:number):Observation{
+// Mapped snapshots retain their catalog kind. Only the automatic natural
+// language selector can include mapped code by its file extension.
+export function selectedSource(c:Criterion,s:Source,automatic=false){
+  if(c.sourceIds&&!c.sourceIds.includes(s.id))return false;
+  if(!c.sourceKind||c.sourceKind===s.kind)return true;
+  return automatic&&c.type==='research'&&c.sourceKind==='source'&&s.kind==='file'&&
+    /\.(?:[cm]?[jt]sx?|pyi?|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|rb|php|scala|sh)$/i.test(s.name);
+}
+
+export function observe(c:Criterion,s:Omit<Source,'read'>,body:string,now:number):Observation{
+  const hit=findEvidence(c,s,body,now);
+  if(hit.line&&c.type==='research'){
+    const line=body.split(/\r\n|\n|\r/)[hit.line-1];
+    const report=statement(line.slice(hit.column-1,hit.column-1+(hit.spanLength??270)));
+    if(report)hit.statement=report;
+  }
+  return hit;
+}
+function findEvidence(c:Criterion,s:Omit<Source,'read'>,body:string,now:number):Observation{
   let line=0,column=0;
   if(c.type==='research'){
-    const query=terms(c.query);
-    let best=0;
+    const anchors=researchAnchors(c.query);
     const lines=body.split(/\r\n|\n|\r/);
-    for(let i=0;i<lines.length;i++){
-      const score=matches(query,lines[i]);
-      if(score>best){best=score;line=i+1;column=1;}
-    }
+    const hit=researchPassage(s.name,body,criterionWords(c.query),anchors);
+    const position=hit?lines[hit.line-1].indexOf(hit.excerpt):-1;
+    return {sourceId:s.id,revision:s.revision,criterionId:criterionId(c),observedAt:now,qualified:2,
+      line:hit&&position>=0?hit.line:0,column:position+1,...(hit&&position>=0&&{spanLength:hit.excerpt.length})};
   }else{
     const at=body.indexOf(c.query);
     if(at>=0){
@@ -86,21 +152,44 @@ export function observe(c:Criterion,s:Source,body:string,now:number):Observation
   return {sourceId:s.id,revision:s.revision,criterionId:criterionId(c),observedAt:now,line,column};
 }
 
-export function assess(criteria:Criterion[],sources:Source[],observations:Observation[],now:number){
+export function assess(criteria:Criterion[],sources:Source[],observations:Observation[],now:number,automatic=false){
   return criteria.map(c=>{
     const key=criterionId(c);
-    const eligible=sources.filter(s=>(!c.sourceIds||c.sourceIds.includes(s.id))&&(!c.sourceKind||s.kind===c.sourceKind));
-    const current=observations.filter(o=>o.criterionId===key&&eligible.some(s=>s.id===o.sourceId&&s.revision===o.revision)
+    const eligible=sources.filter(s=>selectedSource(c,s,automatic));
+    const searchable=c.type!=='research'||researchAnchors(c.query).length>0||topicalTerms(criterionWords(c.query),[]).length>0;
+    const current=observations.filter(o=>o.criterionId===key&&(c.type!=='research'||o.qualified===2)&&eligible.some(s=>s.id===o.sourceId&&s.revision===o.revision)
       &&o.observedAt<=now&&(!c.maxAgeSeconds||now-o.observedAt<c.maxAgeSeconds*1000));
-    const pending=eligible.filter(s=>!current.some(o=>o.sourceId===s.id));
+    const pending=searchable?eligible.filter(s=>!current.some(o=>o.sourceId===s.id)):[];
     const matched=current.filter(o=>o.line>0);
+    const kinds=new Map(eligible.map(s=>[s.id,s.kind]));
+    const scopeOpen=c.type==='research'&&!c.sourceKind&&!c.sourceIds;
+    if(scopeOpen){
+      const originals=new Set(matched.filter(o=>kinds.get(o.sourceId)!=='ticket'&&o.statement).map(o=>o.statement!.passage));
+      const copy=(o:Observation)=>Number(kinds.get(o.sourceId)==='ticket'&&!!o.statement&&originals.has(o.statement.passage));
+      matched.sort((a,b)=>copy(a)-copy(b));
+    }
+    const conflicts=differences(matched.map(o=>o.statement));
+    const distinct=new Set(matched.flatMap(o=>o.statement?[o.statement.passage]:[])).size;
     const complete=!!c.sourceIds&&current.length===c.sourceIds.length&&eligible.every(s=>s.complete!==false);
     let status:Verdict='unknown';
     let reason='Review the missing snapshot evidence.';
     if(c.type==='human'){
       reason='This criterion requires a decision by the engineer.';
     }else if(c.type==='research'){
-      reason=matched.length?'Review the cited lines to decide the outcome.':'No relevant lines have been observed.';
+      const unavailable=(c.sourceIds?.length??eligible.length)-eligible.length;
+      const coverage=current.length+' of '+(c.sourceIds?.length??eligible.length)+' '+
+        (c.sourceIds?'named':c.sourceKind?c.sourceKind:'available')+' snapshots checked.';
+      if(!searchable){
+        reason='Name a subject for this research check, or use an exact-text criterion for literal wording.';
+      }else if(!eligible.length&&!c.sourceIds){
+        reason=c.sourceKind?'No available snapshot has the requested kind '+c.sourceKind+'.':'No snapshots are available in the current scope.';
+      }else{
+        reason=coverage+' '+(matched.length?'Review the cited lines to decide the outcome.':'No relevant lines have been observed.');
+        if(c.crossCheck)reason+=' '+distinct+' distinct comparable passages. '+(distinct<2?'A second distinct account is missing.':'Check whether these sources are independent.');
+        if(conflicts.length)reason+=' Reported values or states differ in citations '+conflicts.map(i=>i+1).join(', ')+'. Compare time, revision and scope before deciding.';
+        if(unavailable>0)reason+=' Unavailable named snapshots: '+unavailable+'.';
+        if(current.some(o=>eligible.some(s=>s.id===o.sourceId&&s.complete===false)))reason+=' Some checked snapshots contain partial evidence.';
+      }
     }else if(matched.length){
       status=c.type==='contains'?'satisfied':'disproved';
       reason='An authorized snapshot contains the exact text.';
@@ -112,40 +201,75 @@ export function assess(criteria:Criterion[],sources:Source[],observations:Observ
     }
     const evidence=(matched.length?matched:current).slice(0,24).map(o=>{
       const s=eligible.find(s=>s.id===o.sourceId)!;
-      return {sourceId:o.sourceId,name:s.name,revision:o.revision,line:o.line,column:o.column,observedAt:o.observedAt,
+      return {sourceId:o.sourceId,name:s.name,revision:o.revision,line:o.line,column:o.column,observedAt:o.observedAt,...(o.spanLength!==undefined&&{spanLength:o.spanLength}),
         classification:'observed',coverage:s.complete===false?'partial private snapshot':'current private snapshot',verifier:'snapshot.text.v1'};
     });
-    return {criterion:c,key,status,reason,evidence,pending,matched:matched.length};
+    return {criterion:c,key,status,reason,evidence,pending,matched:matched.length,distinct,conflicts,kinds:eligible.filter(s=>matched.some(m=>s.id===m.sourceId)).map(s=>s.kind),
+      ticketOnly:scopeOpen&&matched.length>0&&matched.every(o=>kinds.get(o.sourceId)==='ticket')&&pending.some(s=>s.kind!=='ticket'),
+      requires:undefined as string|undefined,waiting:false};
   });
 }
 
-export function plan(rows:ReturnType<typeof assess>,budget:Budget,priority:string[]){
-  const candidates=new Map<string,{source:Source;keys:string[];score:number}>();
+type Assessment=ReturnType<typeof assess>[number];
+
+export function needsRead(row:Assessment){
+  return !row.waiting&&row.status==='unknown'&&row.criterion.type!=='human'&&row.pending.length>0&&
+    (row.criterion.type!=='research'||!row.matched||row.ticketOnly||!!row.criterion.sourceIds||!!row.criterion.crossCheck&&row.distinct<2);
+}
+
+type ReadNode={nodeId:string;sourceId:string;name:string;kind:string;revision:string;criteria:string[];capability:string;
+  destination:string;effect:string;prerequisites:string[];bytes:number;reason:string};
+export function plan(rows:Assessment[],budget:Budget,priority:string[]){
+  type Candidate={source:Source;needs:{key:string;ordinal:number;score:number}[];score:number};
+  const candidates=new Map<string,Candidate>();
   if(!rows.some(r=>r.status==='disproved')){
-    for(const r of rows){
-      if(r.status!=='unknown'||r.criterion.type==='human'||(r.criterion.type==='research'&&r.matched))continue;
-      const q=terms(r.criterion.query);
+    rows.forEach((r,index)=>{
+      if(!needsRead(r))return;
+      const research=r.criterion.type==='research';
+      const q=research?new Set(topicalTerms(criterionWords(r.criterion.query),[])):terms(r.criterion.query);
       for(const s of r.pending){
         if(s.bytes>maximum.observation||s.bytes>budget.bytes-budget.spentBytes)continue;
-        const candidate=candidates.get(s.id)??{source:s,keys:[],score:0};
-        candidate.keys.push(r.key);
-        candidate.score+=1+matches(q,s.name+' '+s.kind)+(r.criterion.sourceIds?2:0);
+        const candidate:Candidate=candidates.get(s.id)??{source:s,needs:[],score:0};
+        const label=s.name+' '+s.kind;
+        const overlap=research?[...researchWords(label)].filter(word=>q.has(word)).length:matches(q,label);
+        const score=1+overlap+(r.criterion.sourceIds?2:0);
+        candidate.needs.push({key:r.key,ordinal:index+1,score});
+        candidate.score+=score;
         candidates.set(s.id,candidate);
       }
-    }
+    });
   }
   if(priority.some(id=>!candidates.has(id)))fail(400,'The proposed source is outside the unresolved criteria or budget.');
   const rank=(id:string)=>{const index=priority.indexOf(id);return index<0?Number.MAX_SAFE_INTEGER:index;};
-  const ranked=[...candidates.values()].sort((a,b)=>rank(a.source.id)-rank(b.source.id)||b.score-a.score||a.source.name.localeCompare(b.source.name,'en')||a.source.id.localeCompare(b.source.id,'en'));
-  const nodes=[];
+  const selected=new Map<string,number>();
+  const gain=(row:Candidate)=>row.needs.reduce((sum,n)=>sum+Math.max(0,n.score-(selected.get(n.key)??0)),0);
+  const nodes:ReadNode[]=[];
   let remaining=budget.bytes-budget.spentBytes;
-  for(const row of ranked){
-    if(nodes.length>=Math.min(maximum.nodes,budget.calls-budget.spentCalls))break;
-    if(row.source.bytes>remaining)continue;
+  while(nodes.length<Math.min(maximum.nodes,budget.calls-budget.spentCalls)){
+    // An explicit order wins. Otherwise prefer new coverage of distinct
+    // criteria before another equally relevant snapshot for the same need.
+    const eligible=[...candidates.values()].filter(row=>row.source.bytes<=remaining);
+    const variety=(candidate:Candidate)=>candidate.needs.some(({ordinal})=>{
+      const r=rows[ordinal-1];
+      return r.criterion.crossCheck&&!nodes.some(n=>n.criteria.includes(r.key)&&n.kind===candidate.source.kind)&&
+        !r.kinds.includes(candidate.source.kind);
+    })?1:0;
+    const ticketCopy=(candidate:Candidate)=>Number(candidate.source.kind==='ticket'&&candidate.needs.every(({ordinal})=>{
+      const c=rows[ordinal-1].criterion;return c.type==='research'&&!c.sourceIds&&!c.sourceKind;
+    }));
+    const row=eligible.sort((a,b)=>rank(a.source.id)-rank(b.source.id)||gain(b)-gain(a)||variety(b)-variety(a)||b.score-a.score||ticketCopy(a)-ticketCopy(b)||
+      a.source.name.localeCompare(b.source.name,'en')||a.source.id.localeCompare(b.source.id,'en'))[0];
+    if(!row)break;
+    candidates.delete(row.source.id);
     remaining-=row.source.bytes;
-    nodes.push({nodeId:digest([row.source.id,row.source.revision,row.keys]),sourceId:row.source.id,name:row.source.name,
-      revision:row.source.revision,criteria:row.keys,capability:'snapshot.read.v1',destination:'local',effect:'read',
-      prerequisites:[],bytes:row.source.bytes,reason:'Read the current snapshot for the unresolved criteria.'});
+    for(const n of row.needs)selected.set(n.key,Math.max(selected.get(n.key)??0,n.score));
+    const keys=row.needs.map(n=>n.key),checks=row.needs.map(n=>n.ordinal).join(', ');
+    nodes.push({nodeId:digest([row.source.id,row.source.revision,keys]),sourceId:row.source.id,name:row.source.name,kind:row.source.kind,
+      revision:row.source.revision,criteria:keys,capability:'snapshot.read.v1',destination:'local',effect:'read',
+      prerequisites:[...new Set(row.needs.flatMap(({ordinal})=>{
+        const after=rows[ordinal-1].criterion.after;
+        return after?[rows[after-1].key]:[];
+      }))],bytes:row.source.bytes,reason:'Read this '+row.source.kind+' snapshot for '+(keys.length===1?'check ':'checks ')+checks+'.'});
   }
   return nodes;
 }

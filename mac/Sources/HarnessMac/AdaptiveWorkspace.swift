@@ -197,18 +197,33 @@ struct AdaptiveRows<Content: View>: View {
 }
 
 struct AdaptiveGoalsView: View {
+    private struct RequirementReview {
+        let name, outcome: String
+        let brief: Record
+        let criteria: [Record]
+        let omitted: Int
+        let replacing: (id: String, revision: String)?
+    }
+
     let c: AdaptiveClient
     @State private var saved = [Record]()
     @State private var goal: Record = [:]
     @State private var files = [Record]()
     @State private var outcome = ""
     @State private var check = "research"
+    @State private var comparePassages = false
     @State private var query = ""
     @State private var file = ""
     @State private var decisionNote = ""
     @State private var editing = false
     @State private var confirmStop = false
     @State private var report: Record = [:]
+    @State private var requirementFile = ""
+    @State private var requirementReview: RequirementReview?
+
+    private var requirements: [Record] {
+        files.filter { ["ticket", "contract", "decision"].contains($0.str("kind")) && $0["conflict"] as? Bool == false }
+    }
 
     private func load() async throws {
         report = [:]
@@ -224,9 +239,80 @@ struct AdaptiveGoalsView: View {
             try await load()
         }
     }
+
+    private func newGoal(from fileId: String = "") {
+        goal = [:]; outcome = ""; query = ""; check = "research"; file = ""; comparePassages = false
+        editing = false; report = [:]; decisionNote = ""; requirementReview = nil
+        requirementFile = requirements.contains(where: { $0.str("fileId") == fileId }) ? fileId : ""
+    }
+
+    private func previewRequirement(_ fileId: String, replacing: Bool = false) {
+        guard requirements.contains(where: { $0.str("fileId") == fileId }) else { return }
+        let selected: (id: String, revision: String)? = replacing ? (goal.str("goalId"), goal.str("revision")) : nil
+        guard !replacing || goal.str("status") == "stale" && goal.obj("brief").str("fileId") == fileId else { return }
+        c.perform {
+            requirementReview = nil
+            let result = try await c.call("goal.brief", ["fileId": fileId], task: true)
+            let brief = result.obj("brief"), criteria = result.rows("criteria")
+            guard result.int("version") == 1, brief.str("fileId") == fileId, !brief.str("revision").isEmpty, !brief.str("draftRevision").isEmpty,
+                  !brief.str("baseDigest").isEmpty, !result.str("name").isEmpty, !result.str("outcome").isEmpty,
+                  !criteria.isEmpty, criteria.allSatisfy({ criterion in
+                      criterion.str("type") == "research" && criterion["crossCheck"] as? Bool == true && !criterion.str("query").isEmpty
+                  }) else { throw BridgeError.failed }
+            requirementReview = RequirementReview(name: result.str("name"), outcome: result.str("outcome"),
+                brief: brief, criteria: criteria, omitted: result.int("omitted"), replacing: selected)
+        }
+    }
+
+    private func confirmRequirement(_ review: RequirementReview) {
+        c.perform {
+            var fields: Record = ["brief": review.brief, "outcome": review.outcome, "criteria": review.criteria]
+            if let replacing = review.replacing {
+                guard goal.str("goalId") == replacing.id, goal.str("revision") == replacing.revision,
+                      goal.str("status") == "stale" else { throw BridgeError.failed }
+                fields = fields.plus(["goalId": replacing.id, "expectedRevision": replacing.revision])
+                goal = try await c.call("goal.revise", fields, task: true)
+            } else {
+                guard goal.isEmpty, requirementFile == review.brief.str("fileId") else { throw BridgeError.failed }
+                goal = try await c.call("goal.open", fields.plus(["expectedTaskRevision": c.revision]), task: true)
+            }
+            requirementReview = nil
+            try await load()
+        }
+    }
+
+    private func requirementPanel(_ review: RequirementReview) -> some View {
+        Panel {
+            Text(review.replacing == nil ? "Review requirement and proposed checks" : "Review updated requirement and checks").font(.headline)
+            Text(verbatim: "\(review.name) · Snapshot \(review.brief.str("revision")) · Draft \(review.brief.str("draftRevision"))")
+                .font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: review.outcome).textSelection(.enabled)
+            if review.replacing != nil {
+                let current = goal.rows("criteria")
+                DisclosureGroup("Current checks · \(current.count)") {
+                    AdaptiveRows(rows: current) { criterion in Text(verbatim: criterion.str("query")) }
+                }
+                Text("Saving replaces these \(current.count) current checks with the \(review.criteria.count) proposed checks below.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            AdaptiveRows(rows: review.criteria) { criterion in
+                Label(criterion.str("query"), systemImage: "magnifyingglass").textSelection(.enabled)
+            }
+            Text("Each check looks for supporting passages outside the requirement snapshot.").font(.callout).foregroundStyle(.secondary)
+            if review.omitted > 0 {
+                Text("Additional requirement points to review · \(review.omitted)").font(.callout).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button(review.replacing == nil ? "Open reviewed goal" : "Revise with reviewed checks") { confirmRequirement(review) }
+                    .buttonStyle(.borderedProminent)
+                Button("Cancel") { requirementReview = nil }
+            }
+        }
+    }
     private var custom: Record {
         var criterion: Record = ["type":check,"query":query.isEmpty ? outcome : query]
         if !file.isEmpty { criterion["sourceIds"] = [file] }
+        else if check == "research" && comparePassages { criterion["crossCheck"] = true }
         return ["outcome":outcome,"criteria":[criterion]]
     }
     var body: some View {
@@ -234,15 +320,31 @@ struct AdaptiveGoalsView: View {
             Menu("Saved goals") {
                 AdaptiveRows(rows:saved) { g in
                     Button(g.str("outcome")+" · "+g.str("status")) {
-                        c.perform { goal = try await c.call("goal.get",["goalId":g.str("goalId")],task:true); editing = false; decisionNote = ""; report = [:] }
+                        c.perform {
+                            requirementReview = nil
+                            goal = try await c.call("goal.get",["goalId":g.str("goalId")],task:true)
+                            editing = false; decisionNote = ""; report = [:]
+                        }
                     }
                 }
             }.disabled(saved.isEmpty)
-            Button("New goal",systemImage:"plus") { goal = [:]; outcome = ""; query = ""; check = "research"; file = ""; editing = false; report = [:] }
+            Button("New goal",systemImage:"plus") { newGoal() }
             Spacer()
-            Button("Refresh",systemImage:"arrow.clockwise") { c.perform { try await load() } }
+            Button("Refresh",systemImage:"arrow.clockwise") { c.perform { requirementReview = nil; try await load() } }
         }
-        if goal.isEmpty || editing {
+        if let requirementReview {
+            requirementPanel(requirementReview)
+        } else if goal.isEmpty || editing {
+            if !editing, !requirements.isEmpty {
+                Panel {
+                    Text("Start from a requirement snapshot").font(.headline)
+                    Picker("Requirement", selection: $requirementFile) {
+                        Text("Choose a saved requirement").tag("")
+                        AdaptiveRows(rows: requirements) { source in Text(verbatim: source.str("name")).tag(source.str("fileId")) }
+                    }
+                    Button("Review suggested checks") { previewRequirement(requirementFile) }.disabled(requirementFile.isEmpty)
+                }
+            }
             Panel {
                 Text(editing ? "Revise outcome and criteria" : "What outcome do you need?").font(.headline)
                 TextField("Desired outcome",text:$outcome,axis:.vertical).lineLimit(2...6)
@@ -251,6 +353,7 @@ struct AdaptiveGoalsView: View {
                     Text("Excludes exact text").tag("absent"); Text("Human decision").tag("human")
                 }
                 TextField("Text or review question",text:$query)
+                if check == "research" && file.isEmpty { Toggle("Look for a second distinct passage", isOn:$comparePassages) }
                 Picker("Source coverage",selection:$file) {
                     Text("Available snapshots").tag("")
                     AdaptiveRows(rows:files) { f in Text(verbatim:f.str("name")).tag(f.str("fileId")) }
@@ -276,7 +379,13 @@ struct AdaptiveGoalsView: View {
                 let status = goal.str("status")
                 if status != "cancelled" {
                     HStack {
-                        if status == "paused" { Button("Resume") { mutate("resume") } }
+                        if status == "stale" {
+                            let previous = goal.obj("brief").str("fileId")
+                            if requirements.contains(where: { $0.str("fileId") == previous }) {
+                                Button("Review updated requirement") { previewRequirement(previous, replacing: true) }
+                            }
+                            Button("Start a new goal") { newGoal(from: previous) }
+                        } else if status == "paused" { Button("Resume") { mutate("resume") } }
                         else {
                             if !goal.str("previewId").isEmpty {
                                 Button("Run reviewed reads") { mutate("start",["previewId":goal.str("previewId")]) }.buttonStyle(.borderedProminent)
@@ -287,15 +396,22 @@ struct AdaptiveGoalsView: View {
                                 outcome = goal.str("outcome")
                                 let criterion = goal.rows("criteria").first ?? [:]
                                 check = criterion.str("type","research"); query = criterion.str("query")
+                                comparePassages = criterion["crossCheck"] as? Bool == true
                                 file = (criterion["sourceIds"] as? [String])?.first ?? ""; editing = true
-                            }.disabled(goal.rows("criteria").count != 1 || (goal.rows("criteria").first?["sourceIds"] as? [String] ?? []).count > 1 || goal.rows("criteria").first?["sourceKind"] != nil || goal.rows("criteria").first?["maxAgeSeconds"] != nil)
+                            }.disabled(!goal.obj("brief").isEmpty || goal.rows("criteria").count != 1 || (goal.rows("criteria").first?["sourceIds"] as? [String] ?? []).count > 1 || goal.rows("criteria").first?["sourceKind"] != nil || goal.rows("criteria").first?["maxAgeSeconds"] != nil)
                             Button("Pause") { mutate("pause") }
                         }
                         Button("Stop",role:.destructive) { confirmStop = true }
                     }
                 }
             }
-            if !goal.rows("nodes").isEmpty {
+            if !goal.obj("brief").isEmpty, !goal.rows("criteria").isEmpty {
+                Panel {
+                    Text("Reviewed requirement checks").font(.headline)
+                    AdaptiveRows(rows: goal.rows("criteria")) { criterion in Text(verbatim: criterion.str("query")) }
+                }
+            }
+            if goal.str("status") != "stale", !goal.rows("nodes").isEmpty {
                 Panel {
                     Text("Proposed reads").font(.headline)
                     AdaptiveRows(rows:goal.rows("nodes")) { n in
@@ -303,23 +419,26 @@ struct AdaptiveGoalsView: View {
                     }
                 }
             }
-            AdaptiveRows(rows:goal.rows("results")) { row in
-                Panel {
-                    let index = goal.rows("results").firstIndex { $0.str("criterionId") == row.str("criterionId") } ?? 0
-                    let criterion = goal.rows("criteria")[index]
-                    Text(verbatim:criterion.str("query")).font(.headline)
-                    Text(verbatim:row.str("status").capitalized+" · "+row.str("reason"))
-                    AdaptiveRows(rows:row.rows("evidence")) { e in
-                        Text(verbatim:e.str("name")+" · "+e.str("revision")+(e.int("line")>0 ? " · Line \(e.int("line"))" : "")).font(.caption.bold())
-                        if !e.str("excerpt").isEmpty { Text(verbatim:e.str("excerpt")).font(.body.monospaced()).textSelection(.enabled) }
-                    }
-                    if ["human","research"].contains(criterion.str("type")) && !["paused","cancelled"].contains(goal.str("status")) {
-                        TextField("Reason for your decision",text:$decisionNote,axis:.vertical)
-                        HStack {
-                            ForEach(["satisfied","disproved"],id:\.self) { verdict in
-                                Button("Mark "+verdict) { mutate("decide",["criterionId":row.str("criterionId"),"reviewToken":goal.str("reviewToken"),"verdict":verdict,"reason":decisionNote]) }
-                            }
-                        }.disabled(decisionNote.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            ForEach(Array(goal.rows("results").enumerated()), id: \.offset) { index, row in
+                let criteria = goal.rows("criteria")
+                if goal.str("status") != "stale", criteria.indices.contains(index) {
+                    let criterion = criteria[index]
+                    Panel {
+                        Text(verbatim:"Check \(index+1) · "+criterion.str("query")).font(.headline)
+                        if criterion.int("after") > 0 { Text("Requires check \(criterion.int("after"))").font(.caption) }
+                        Text(verbatim:row.str("status").capitalized+" · "+row.str("reason"))
+                        AdaptiveRows(rows:row.rows("evidence")) { e in
+                            Text(verbatim:e.str("name")+" · "+e.str("revision")+(e.int("line")>0 ? " · Line \(e.int("line"))" : "")).font(.caption.bold())
+                            if !e.str("excerpt").isEmpty { Text(verbatim:e.str("excerpt")).font(.body.monospaced()).textSelection(.enabled) }
+                        }
+                        if row["waiting"] as? Bool != true && ["human","research"].contains(criterion.str("type")) && !["paused","cancelled"].contains(goal.str("status")) {
+                            TextField("Reason for your decision",text:$decisionNote,axis:.vertical)
+                            HStack {
+                                ForEach(["satisfied","disproved"],id:\.self) { verdict in
+                                    Button("Mark "+verdict) { mutate("decide",["criterionId":row.str("criterionId"),"reviewToken":goal.str("reviewToken"),"verdict":verdict,"reason":decisionNote]) }
+                                }
+                            }.disabled(decisionNote.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        }
                     }
                 }
             }
@@ -327,6 +446,9 @@ struct AdaptiveGoalsView: View {
                 Text("Goal report").font(.headline)
                 Button("Preview report") { c.perform {
                     report = try await c.call("goal.report",["goalId":goal.str("goalId"),"expectedRevision":goal.str("revision")],task:true)
+                } }
+                Button("Preview design document") { c.perform {
+                    report = try await c.call("goal.report",["goalId":goal.str("goalId"),"expectedRevision":goal.str("revision"),"format":"design"],task:true)
                 } }
                 if !report.isEmpty {
                     Text(verbatim:report.str("title")).bold()
@@ -339,7 +461,7 @@ struct AdaptiveGoalsView: View {
                         c.message = "Saved private document "+String(created.str("documentId").prefix(8))+" in this task."
                     } }.buttonStyle(.borderedProminent)
                 }
-            }
+            }.disabled(goal.str("status") == "stale")
             DisclosureGroup("Plan history") {
                 AdaptiveRows(rows:goal.rows("history")) { event in
                     Text("Revision "+event.str("revision")+" · "+event.str("operation")+" · "+String((event["added"] as? [String])?.count ?? 0)+" added")

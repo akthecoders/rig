@@ -16,6 +16,36 @@ export function bindIntake(api){
   const enabled=form.elements.namedItem('enrolled');
   const project=form.elements.namedItem('project');
   const bridgeToken=form.elements.namedItem('token');
+  const field=name=>form.elements.namedItem(name);
+  const formats={
+    'pagerduty-v3':{label:'PagerDuty webhook v3',prefix:'urn:rig:pagerduty:',resource:'PagerDuty service ID',sample:'PSVC001',
+      types:['incident.triggered','incident.acknowledged','incident.resolved']},
+    'alertmanager-v4':{label:'Alertmanager webhook v4',prefix:'urn:rig:alertmanager:',resource:'Alert fingerprint',sample:'0123456789abcdef',
+      types:['alert.firing','alert.resolved']}
+  };
+  function setFormat(){
+    const selected=formats[field('format').value];
+    for(const key of ['resource','notification','instance','resume','source','type']){
+      const el=field(key);
+      el.closest('label').hidden=el.disabled=['source','type'].includes(key)?!!selected:!selected;
+    }
+    field('resume').checked=false;
+    field('instance').required=false;
+    document.querySelector('#intake-resume-help').hidden=!selected;
+    field('purpose').disabled=!!selected;
+    if(selected){
+      field('purpose').value='incident';
+      document.querySelector('#intake-service span').textContent=selected.resource;
+      field('resource').value='';
+      field('instance').value='';
+      field('resource').placeholder=selected.sample;
+      field('notification').replaceChildren(...selected.types.map(type=>new Option(type,type)),
+        new Option('Follow lifecycle ('+selected.types.join(', ')+')','lifecycle'));
+    }
+  }
+  field('format').onchange=setFormat;
+  field('resume').onchange=()=>{field('instance').required=field('resume').checked;};
+  setFormat();
   let pending=false;
 
   function showEnrollment(){
@@ -46,6 +76,8 @@ export function bindIntake(api){
       parts.push(duplicates+' duplicate deliveries',filtered+' out-of-scope deliveries');
       if(feed.running)parts.push(remainingSeconds+' seconds left');
     }
+    if(feed.recovery)parts.push(feed.recovery.recovered?'Resumed after daemon restart':'Restart recovery enabled',
+      feed.recovery.remainingEvents+' admissions left');
     if(feed.lastError)parts.push(feed.lastError);
     status.textContent=parts.join(' · ')+'. Refresh the inbox to open new work.';
   }
@@ -62,11 +94,14 @@ export function bindIntake(api){
       ['Private project',projectName],
       ['Loopback bridge',url],
       ['Poll interval',interval+' seconds'],
-      ['Exact CloudEvent source',subscription.source],
-      ['Exact CloudEvent type',subscription.type],
+      ['Bridge payload',formats[config.format]?.label??'CloudEvents'],
+      ['Exact event source',subscription.source],
+      [subscription.types?'Exact event types':'Exact event type',subscription.types?.join(', ')??subscription.type],
+      ...(subscription.instance?[['Bridge instance',subscription.instance]]:[]),
       ['Private work',purposes[subscription.purpose]],
       ['Event limit',subscription.events+' new events'],
       ['Lease duration',subscription.seconds+' seconds'],
+      ...(config.resume?[['Restart recovery','Resume polling during this lease with the remaining event limit. Stop local feed revokes it.']]:[]),
       ['Bridge access',hasToken?'Token for this feed only':'No token supplied']
     ];
     details.replaceChildren(...fields.flatMap(([name,value])=>{
@@ -96,10 +131,22 @@ export function bindIntake(api){
       const fields=new FormData(form);
       try{
         const config={url:fields.get('url').trim(),interval:Number(fields.get('interval'))};
-        if(enabled.checked)config.subscription={
-          source:fields.get('source').trim(),type:fields.get('type').trim(),purpose:fields.get('purpose'),
-          events:Number(fields.get('events')),seconds:Number(fields.get('seconds'))
-        };
+        if(enabled.checked){
+          const format=fields.get('format'),provider=formats[format];
+          if(provider)config.format=format;
+          if(provider&&fields.has('resume')){
+            if(token||!fields.get('instance').trim())throw Error('Use a labeled, token-free bridge for restart recovery.');
+            config.resume=true;
+          }
+          config.subscription={
+            source:provider?provider.prefix+fields.get('resource').trim():fields.get('source').trim(),
+            ...(provider&&fields.get('notification')==='lifecycle'?{types:[...provider.types]}:
+              {type:provider?fields.get('notification'):fields.get('type').trim()}),
+            ...(provider&&fields.get('instance').trim()?{instance:fields.get('instance').trim()}:{}),
+            purpose:provider?'incident':fields.get('purpose'),
+            events:Number(fields.get('events')),seconds:Number(fields.get('seconds'))
+          };
+        }
         const review=await api('intake',{action:'preview',projectId:fields.get('project'),config});
         if(review.unavailable)return render(review);
         if(document.hidden||!await confirmReview(review,!!token)||document.hidden){

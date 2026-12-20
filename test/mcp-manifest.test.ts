@@ -80,6 +80,13 @@ test('Explicit loopback MCP endpoint paginates live names, scopes feedback and w
   assert.ok(!fresh.entries.some(x=>x.name==='get_build'))
   names.push('get_build')
   assert.equal((await discovery.refresh()).entries.find(x=>x.name==='get_build')?.helpful,null)
+  names=['setSLOBurnRates','listSLOBurnRates','fetchPullRequest']
+  await discovery.refresh()
+  const lookup=await discovery.rank('show slo burn rates')
+  assert.equal(lookup.entries[0].name,'listSLOBurnRates')
+  assert.ok(lookup.entries[0].reasons.includes('Name suggests a lookup'))
+  assert.equal((await discovery.rank('set slo burn rates')).entries[0].name,'setSLOBurnRates')
+  assert.equal((await discovery.rank('fetchPullRequest')).entries[0].name,'fetchPullRequest')
   fault=true
   await assert.rejects(discovery.refresh(),/incomplete/)
   await assert.rejects(discovery.rank('build'),/manifest/)

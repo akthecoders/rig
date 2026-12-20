@@ -3,7 +3,7 @@ import type {DatabaseSync} from 'node:sqlite';
 import {canonical,fail,id,missing,only,stale,textField,type Data} from '../contracts.ts';
 import {impactPath,inspectImpact} from '../impact/index.ts';
 import {
-  choice,directions,edgeSummary,hash,mapId,nodeSummary,numberField,opaqueId,optText,pathField,recipe,relationKinds,snapshotInput,
+  choice,directions,edgeSummary,hash,mapId,nodeSummary,numberField,opaqueId,optText,pathField,recipe,sourceRecipe,relationKinds,snapshotInput,
   sourceKinds,type Binding,type Citation,type Edge,type Entity,type Facts,type LocalCheckout,type MappedFile,type Node,type NodeSummary,type Relation,type Snapshot
 } from './model.ts';
 import {buildGraph} from './graph.ts';
@@ -40,7 +40,22 @@ export function mapAuthority(db:DatabaseSync,p:string,actor:string){
   return actor+'@'+String(generation);
 }
 export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='local'){
-  const principal=mapAuthority(db,p,actor);
+  return mapForAuthority(db,p,mapAuthority(db,p,actor),contextId);
+}
+
+// A confirmed authority change may have already advanced the checkout epoch.
+// Withdraw only evidence covered by this actor's own stored tracking grants.
+export function withdrawTrackedProject(db:DatabaseSync,p:string,actor:string,grantId?:string){
+  const rows=db.prepare('SELECT principal,source_id FROM adaptive_map_tracking WHERE project_id=? AND owner=?'+
+    (grantId?' AND grant_id=?':'')).all(p,actor,...(grantId?[grantId]:[]));
+  const byAuthority=new Map<string,string[]>();
+  for(const row of rows){
+    const key=String(row.principal),ids=byAuthority.get(key)??[];
+    ids.push(String(row.source_id));byAuthority.set(key,ids);
+  }
+  for(const [principal,ids] of byAuthority)mapForAuthority(db,p,principal,'local').invalidateTracked(ids);
+}
+function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:string){
   const scoped=[p,principal];
   const readGeneration=()=>Number(db.prepare('SELECT generation FROM adaptive_map_heads WHERE '+keyWhere).get(...scoped)?.generation??0);
   function pin(candidate:unknown,current:number,required=false){
@@ -233,15 +248,19 @@ export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='
     let remainingRows=800, adjacencyLimited=false;
     const impactResult=inspectImpact({origins:origins.slice(0,20),direction,depth,change,node,
       edges(id,direction,limit){
+        // For a route's callers the first leg must actually use that route.
+        // Later legs follow the callers' service dependencies as usual.
+        const endpoint=selected.httpRoute&&
+          direction==='incoming'&&selected.serviceIds.includes(id)?selected.id:null;
         const key=direction+':'+id;
         const saved=adjacency.get(key);
         if(saved)return saved;
         if(remainingRows===0){adjacencyLimited=true;return []}
         const side=direction==='incoming'?'to_id':'from_id',environmentClause=effectiveEnvironment?' AND (environment=? OR environment IS NULL)':'';
         const rows=db.prepare(`SELECT body FROM adaptive_map_edges WHERE ${keyWhere} AND service_transition=1
-          AND ${side}=?${environmentClause}
+          AND ${side}=?${environmentClause}${endpoint?" AND json_extract(body,'$.viaEndpoint')=?":''}
           ORDER BY (json_extract(body,'$.change')=?) DESC,id LIMIT ?`).all(...scoped,id,...(effectiveEnvironment?[effectiveEnvironment]:[]),
-          change,Math.min(limit,remainingRows+1));
+          ...(endpoint?[endpoint]:[]),change,Math.min(limit,remainingRows+1));
         if(rows.length>remainingRows)adjacencyLimited=true;
         const edges=rows.slice(0,remainingRows).map(r=>JSON.parse(String(r.body)) as Edge);
         remainingRows-=edges.length;
@@ -257,14 +276,27 @@ export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='
     const head=db.prepare('SELECT unresolved,truncated FROM adaptive_map_heads WHERE '+keyWhere).get(...scoped);
     const sourceGaps=[...sources.values()].flatMap(source=>source.gaps.slice(0,3).map(gap=>({sourceId:source.id,gap}))).slice(0,20);
     const referenceSources=[...sources.values()].filter(b=>b.mode==='reference').map(b=>b.id);
-    const paths=impactResult.paths.slice(offset,offset+limit)
-      .map(({path,classification})=>impactPath(path,classification,cite=>evidenceFor(cite,sources,false,now)));
+    const paths=impactResult.paths.slice(offset,offset+limit).map(({path,classification})=>{
+      const ownerLevel=!!selected.httpRoute&&path.direction==='outgoing';
+      const verdict=ownerLevel&&classification!=='unknown'?'potential impact':classification;
+      const result=impactPath(path,verdict,cite=>evidenceFor(cite,sources,false,now));
+      if(!selected.httpRoute)return result;
+      return {...result,originBasis:ownerLevel?'owning_service':'matched_route_caller'};
+    });
+    let reason='Reachability is limited to relationships found in these snapshots.';
+    if(!origins.length)reason='No permitted service ownership was established for this entity.';
+    else if(selected.httpRoute){
+      const descriptions=[];
+      if(direction!=='outgoing')descriptions.push('Incoming paths start with callers matched to this route.');
+      if(direction!=='incoming')descriptions.push('Outgoing paths show dependencies of the owning service. Linking them to this handler requires further evidence.');
+      reason=descriptions.join(' ');
+    }
     return {generation,node:nodeSummary(selected),change,baseline,candidate,depth,direction,environment:effectiveEnvironment,paths,
       coverage:{basis:'authorized local snapshots',serviceCount:impactResult.services,relationshipsChecked:impactResult.relationships,
         unresolved:Number(head?.unresolved??0),sourceGaps,staleSources,referenceSources,
         truncated:origins.length>20||impactResult.truncated||adjacencyLimited||head?.truncated===1,
         status:origins.length===0?'unknown':'partial',
-        reason:origins.length===0?'No permitted service ownership was established for this entity.':'Reachability is limited to relationships found in these snapshots.'},
+        reason},
       cursor:offset+limit<impactResult.paths.length?makeCursor(generation,query,offset+limit):null};
   }
 
@@ -298,7 +330,7 @@ export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='
     const published=publish(generation);
     return {generation:published.generation,source};
   }
-  function refresh(a:Data,generation:number,checkout?:LocalCheckout){
+  function refresh(a:Data,generation:number,checkout?:LocalCheckout,recordCheck=true){
     only(a,'sourceId version generation revision files entities relations gaps expiresAt remote deployment');
     pin(a.generation,generation,true);
     const sourceId=id(a.sourceId),row=sourceRow(sourceId),current=bindingOf(row);
@@ -309,7 +341,9 @@ export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='
     const supplied=a.files!==undefined||a.entities!==undefined||a.relations!==undefined;
     const source:Binding={...current,checkedAt:now,expiresAt};
     if(checkout){
-      if(current.kind!=='repo'||current.checkout&&current.checkout.instance!==checkout.instance)stale();
+      const instance=current.checkout?.instance??current.checkoutFence;
+      if(current.kind!=='repo'||instance&&instance!==checkout.instance)stale();
+      delete source.checkoutFence;
       source.checkout=checkout;
     }
     if(a.remote!==undefined||a.deployment!==undefined){
@@ -330,8 +364,9 @@ export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='
         source.changedAt=now;
       }
       const fingerprint=clearFingerprint&&gapsChanged?',fingerprint=NULL':'';
-      db.prepare('UPDATE adaptive_map_sources SET binding=?'+fingerprint+' WHERE '+keyWhere+' AND id=?')
-        .run(JSON.stringify(source),...scoped,sourceId);
+      if(recordCheck||source.version!==current.version)
+        db.prepare('UPDATE adaptive_map_sources SET binding=?'+fingerprint+' WHERE '+keyWhere+' AND id=?')
+          .run(JSON.stringify(source),...scoped,sourceId);
       if(source.version!==current.version)({generation,invalidated}=publish(generation));
       return {generation,source,stats:{parsed,reused,invalidated}};
     };
@@ -350,7 +385,7 @@ export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='
     // A user can report an observation. Only an independently checked
     // adapter may promote it to an observed incompatibility or a safe stop.
     for(const relation of input.relations)if(relation.certainty==='observed')relation.certainty='declared';
-    const fingerprint=hash(recipe,revision,supplied,input);
+    const fingerprint=hash(sourceRecipe(input.files.map(f=>f.path)),revision,supplied,input);
     if(fingerprint===row.fingerprint){
       return saveMetadata(input.files.length);
     }
@@ -365,7 +400,7 @@ export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='
     const putFile=db.prepare(`INSERT INTO adaptive_map_files VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(project_id,principal,source_id,path)
       DO UPDATE SET blob_id=excluded.blob_id,language=excluded.language,service=excluded.service`);
     for(const file of input.files){
-      const blobId=hash(recipe,file.language,staticFactRole(file.path),file.text);
+      const blobId=hash(sourceRecipe([file.path]),file.language,staticFactRole(file.path),file.text);
       const prior=previous.get(file.path);
       remaining.delete(file.path);
       if(prior&&prior.blob_id===blobId&&prior.language===file.language&&prior.service===file.service){reused++;continue}
@@ -471,5 +506,23 @@ export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='
     return {id:evidenceId,name:String(file.path),sourceId:source.id,kind:'file',text,
       revision:hash(source.revision,file.id),bytes:Buffer.byteLength(text),partial:source.gaps.length!==0};
   }
-  return {handle,evidence,read,refreshLocal(a:Data,checkout?:LocalCheckout){return refresh(a,readGeneration(),checkout);}};
+  function invalidateTracked(ids:string[]){
+    let changed=false;
+    for(const sourceId of ids){
+      const current=bindingOf(sourceRow(sourceId));
+      if(current.mode==='reference'&&current.revision===null)continue;
+      const source:Binding={...current,mode:'reference',revision:null,checkedAt:null,changedAt:Date.now(),
+        checkout:undefined,checkoutFence:current.checkout?.instance??current.checkoutFence,version:current.version+1,
+        gaps:['The tracked repository selection could not be verified. Its mapped evidence was withdrawn.']};
+      db.prepare("UPDATE adaptive_map_sources SET binding=?,fingerprint=NULL,entities='[]',relations='[]' WHERE "+keyWhere+' AND id=?')
+        .run(JSON.stringify(source),...scoped,sourceId);
+      db.prepare('DELETE FROM adaptive_map_blobs WHERE '+keyWhere+' AND source_id=?').run(...scoped,sourceId);
+      changed=true;
+    }
+    if(changed){
+      db.prepare('DELETE FROM adaptive_map_generations WHERE '+keyWhere).run(...scoped);
+      publish(readGeneration());
+    }
+  }
+  return {handle,evidence,read,invalidateTracked,refreshLocal(a:Data,checkout?:LocalCheckout,recordCheck=true){return refresh(a,readGeneration(),checkout,recordCheck);}};
 }

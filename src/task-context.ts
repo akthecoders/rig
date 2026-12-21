@@ -91,7 +91,7 @@ function priorReceipts(raw:unknown,scope:string){
 // Only a currently visible private receipt may contribute. A native
 // observation has one exact snapshot. An ordinary delivery creates a new
 // task with its own set of incoming files. Never inspect file contents.
-export function intakeAttention(db:DatabaseSync,ids:Keys,principal:string,sessionId?:string){
+function intakeState(db:DatabaseSync,ids:Keys,principal:string,sessionId?:string){
   // The task-level inbox and an unscoped work.get navigate to the first
   // intake session. A different session can review the shared checkpoint
   // but must never receive or acknowledge that session's review challenge.
@@ -122,14 +122,28 @@ export function intakeAttention(db:DatabaseSync,ids:Keys,principal:string,sessio
   const seen=db.prepare('SELECT token FROM task_intake_seen WHERE '+clause+' AND principal=?').get(...ids,principal);
   const scope=digest(['intake.seen.v2',ids,principal,rows[0].generation]);
   const prior=priorReceipts(seen?.token,scope);
-  const current=new Set(rows.map(row=>digest([scope,row.session_id,row.event_key,row.body_hash])));
-  const unreviewed=seen?.token!==legacy&&[...current].some(ref=>!prior.has(ref));
+  const current=rows.map(row=>digest([scope,row.session_id,row.event_key,row.body_hash]));
+  const unread=new Set<string>();
+  if(seen?.token!==legacy)rows.forEach((row,i)=>{
+    if(!prior.has(current[i]))unread.add(String(row.file_id));
+  });
   // Marking a new update must not erase an earlier seen marker during
   // partial access. Bind the review challenge to visible inputs only.
   const refs=[...new Set([...current,...prior])].slice(0,128);
   const token=JSON.stringify({version:2,scope,refs});
-  return {token,proof:digest([legacy,rows]),unreviewed,
-    at:Math.max(...rows.map(row=>Number(row.created)))};
+  return {unread,attention:{token,proof:digest([legacy,rows]),unreviewed:unread.size>0,
+    at:Math.max(...rows.map(row=>Number(row.created)))}};
+}
+
+export function intakeAttention(db:DatabaseSync,ids:Keys,principal:string,sessionId?:string){
+  return intakeState(db,ids,principal,sessionId)?.attention;
+}
+
+// A private briefing can compare membership without receiving the review
+// challenge. Until an explicit work.review, every read sees the same set.
+export function unreadIntakeFiles(db:DatabaseSync,ids:Keys,principal:string,sessionId:string){
+  const state=intakeState(db,ids,principal,sessionId);
+  if(state?.unread.size)return {unread:state.unread,proof:state.attention.proof};
 }
 
 export function attention(db:DatabaseSync,ids:Keys,revision:number,principal:string,canUseIntake=false,sessionId?:string){

@@ -98,6 +98,7 @@ export function home(state){
       ${button('inbox',`${ic('brief',18)}<span class="aWide">Inbox</span>${count?`<b class="aCount">${count}</b>`:''}`,'aQuiet','','Inbox · '+inboxText)}
       ${icon('history','hist','Recent requests','aQuiet aHistory')}${button('workspace',`<span>Workspace</span>${ic('next',15)}`,'aQuiet aGo')}
     </div></header>
+    <aside data-incident-updates hidden aria-label="Incident updates"></aside>
     <div class="aDesk ${right.length?'aPinned':''} ${answered?'aAnswered':''}">
       ${layout==='command'?`<aside class="aRail aLeft" aria-label="Work and decisions">${panel('reviews',tasks)}${panel('activity',tasks)}</aside>`:''}
       <section class="aDeskMain" aria-label="Rig Assistant">
@@ -137,6 +138,7 @@ export function workFrame({project,task,tab,tabs,night,focus,main,side,caption,n
       <div class="ucommands uf">${icon('all','search','Search work (⌘K)')}${icon('theme',night?'sun':'moon','Change theme','ui optional')}
         ${button('task',ic('plus',16)+'<span>New work</span>','ub ucreate','','New work')}${icon('settings','menu','Rig menu')}</div>
     </header>
+    <aside data-incident-updates hidden aria-label="Incident updates"></aside>
     ${notice?`<div class="notice">${esc(notice)}</div>`:''}
     <div class="ufield">
       <section class="ucenter">

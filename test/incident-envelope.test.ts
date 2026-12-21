@@ -195,6 +195,19 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const work=()=>call('work.get',{workItemId,taskId});
   const initial=await work();
   const {sessionId,providerHistory,investigation}=initial.incoming;
+  const pending=()=>call('incident.updates');
+  const inventory=await pending();
+  assert.equal(inventory.unavailable,0);assert.equal(inventory.omitted,0);
+  assert.equal(inventory.updates.length,1);
+  assert.equal(inventory.updates[0].sessionId,sessionId);
+  assert.equal(inventory.updates[0].unread,1);
+  assert.deepEqual(inventory.updates[0].changes[0].fileIds,[providerHistory.observations[0].fileId]);
+  assert.equal((await pending()).basis,inventory.basis);
+  assert.doesNotMatch(JSON.stringify(inventory),/never include|reviewToken|caseKey/);
+  await assert.rejects(call('incident.updates',{sessionId}),{status:400});
+  await assert.rejects(send('incident.updates',{contextId}));
+  const otherProject=store.add(mkdtempSync(join(dir,'other-')),'Other private customer').id;
+  assert.deepEqual((await send('incident.updates',{contextId},otherProject)).updates,[]);
   assert.equal(investigation.total,1);
   assert.equal(investigation.timeline[0].state,'latest');
   assert.ok(investigation.nextChecks.length);
@@ -215,6 +228,7 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   await assert.rejects(call('work.review',{...alternateKey,reviewToken:initial.reviewToken}),{status:409});
   assert.ok(await unseen());
   await seen(initial.reviewToken);
+  assert.deepEqual((await pending()).updates,[]);
   assert.equal(await unseen(),false);
   const {fileId}=providerHistory.observations[0];
   const key={workItemId,taskId,sessionId,fileId};
@@ -232,11 +246,27 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.equal((await work()).incoming.investigation.basis,investigation.basis);
   assert.equal(await unseen(),false);
   assert.equal((await deliver(record('event02','resolved','10'))).processed,1);
+  const resolution=await pending();
+  assert.equal(resolution.updates[0].unread,1);
+  assert.equal(resolution.updates[0].changes[0].change,'compared');
+  assert.match(resolution.updates[0].changes[0].summary,/triggered.+resolved/);
+  assert.equal(resolution.updates[0].changes[0].fileIds.length,2);
+  assert.doesNotMatch(JSON.stringify(resolution),/private note/);
   const resolved=await work();
   assert.ok(resolved.unreviewed&&await unseen());
   assert.notEqual(resolved.reviewToken,initial.reviewToken);
   await assert.rejects(seen(initial.reviewToken),{status:409});
   assert.equal((await deliver(record('event03','acknowledged','07'))).processed,1);
+  const late=(await pending()).updates[0];
+  assert.equal(late.unread,2);
+  assert.equal(late.changes[0].change,'late');
+  const withdraw=store.db.prepare('UPDATE source_entries SET generation=generation+? WHERE file_id=?');
+  withdraw.run(1,fileId);
+  const withheldUpdate=await pending();
+  assert.equal(withheldUpdate.unavailable,1);
+  assert.deepEqual(withheldUpdate.updates,[]);
+  withdraw.run(-1,fileId);
+  assert.deepEqual((await pending()).updates[0],late);
   await assert.rejects(seen(resolved.reviewToken),{status:409});
   assert.equal(await unseen(),true);
   assert.equal((await tasks()).length,1);
@@ -245,6 +275,7 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.equal(updated.taskRevision,initial.taskRevision);
   assert.equal(updated.incoming.sessionId,sessionId);
   await seen(updated.reviewToken);
+  assert.deepEqual((await pending()).updates,[]);
   assert.equal(await unseen(),false);
   assert.equal((await work()).unreviewed,false);
   const history=updated.incoming.providerHistory;
@@ -367,6 +398,11 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.equal((await observe(metric('conflict',1,2))).processed,1);
   const disagreement=(await inspect()).investigation;
   assert.equal(disagreement.status,'conflict');
+  const update=(await pending()).updates.find((item:Data)=>item.taskId===south.taskId);
+  assert.equal(update.status,'conflict');
+  assert.equal(update.changes[0].change,'conflict');
+  assert.equal(update.changes[0].fileIds.length,2);
+  assert.match(update.nextChecks[0].summary,/conflicting originals/);
   assert.ok(disagreement.timeline.some((row:Data)=>row.conflict&&row.fileIds.length===2&&!/12 from/.test(row.summary)));
   const spoken=await compare('what changed in this incident');
   assert.match(spoken.detail,/Private incident review/);
@@ -389,6 +425,8 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const northSession=(await call('work.get',{workItemId:north.workItemId,taskId:north.taskId})).incoming.sessionId;
   assert.equal((await call('goal.list',{workItemId:north.workItemId,taskId:north.taskId,sessionId:northSession})).intakePlan,undefined);
   assert.equal(future.assessment.latestReportedAt,undefined);
+  assert.ok((await pending()).updates.find((row:Data)=>row.taskId===north.taskId).changes
+    .some((item:Data)=>item.change==='excluded'&&item.freshness==='future'));
   assert.match(future.assessment.handoff,/clock/);
   assert.doesNotMatch(JSON.stringify(future.assessment),/latest provider transition|before closing/);
   assert.equal(future.assessment.telemetry.timeline.length,1);
@@ -403,6 +441,26 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.ok(current.assessment.evidenceFileIds.includes(future.observations[0].fileId));
   assert.equal((await deliver(skew,false,'north',metric('newer',1))).enrollment.duplicates,2);
   assert.equal((await readNorth()).total,2);
+
+  // An unread overflow must remain discoverable. Explicitly reviewing the top
+  // session brings the prior ninth candidate back, never a different project.
+  const before=await pending();
+  const count=before.updates.length+before.unavailable+before.omitted;
+  for(let i=1;i<=9;i++)assert.equal((await deliver(record('extra0'+i,'triggered','12'),false,'relay'+i)).processed,1);
+  const full=await pending();
+  assert.equal(full.updates.length,8);
+  assert.equal(full.unavailable,0);
+  assert.equal(full.omitted,count+1);
+  assert.equal(new Set(full.updates.map((row:Data)=>row.taskId)).size,8);
+  const [top]=full.updates;
+  const detail=await call('work.get',{workItemId:top.workItemId,taskId:top.taskId,sessionId:top.sessionId});
+  await call('work.review',{workItemId:top.workItemId,taskId:top.taskId,sessionId:top.sessionId,reviewToken:detail.reviewToken});
+  const filled=await pending();
+  assert.equal(filled.omitted,count);
+  assert.equal(filled.updates.length,8);
+  assert.deepEqual(filled.updates.slice(0,7).map((row:Data)=>row.taskId),full.updates.slice(1).map((row:Data)=>row.taskId));
+  assert.ok(!full.updates.some((row:Data)=>row.taskId===filled.updates[7].taskId));
+  assert.deepEqual((await send('incident.updates',{contextId},otherProject)).updates,[]);
 });
 
 test('a single bounded lifecycle lease receives all reviewed types and stops automatically',{timeout:24000},async t=>{

@@ -561,6 +561,9 @@ struct RigWorkspace: View {
                     }.padding(.horizontal, 28).padding(.vertical, 8).background(.thinMaterial)
                 }
                 if home {
+                    if !m.activeProject.isEmpty && !voiceWork.presented && !commands.presented && !guiding && !settings {
+                        IncidentNotifications(model:m)
+                    }
                     AssistantScreen(m:m, paused:paused || reduced || phase != .active, search:$search,
                                     create:create, enter:enter, browse:showWorkspace,
                                     openProject:{ openProject($0,reviewed:false) },layout:layout,configure:openSettings)
@@ -572,8 +575,13 @@ struct RigWorkspace: View {
                             } else if canAttachFixture && m.webGuide.attachmentID != nil {
                                 GuidedFixtureTab(model:m)
                             } else {
-                                Desktop(m:m,focus:focus,registerGuide:canGuide && (guiding || companion || voiceWork.presented || commands.presented),enter:enter,create:create)
-                                    .disabled(m.runningAction)
+                                VStack(spacing:0) {
+                                    if !voiceWork.presented && !commands.presented && !guiding {
+                                        IncidentNotifications(model:m)
+                                    }
+                                    Desktop(m:m,focus:focus,registerGuide:canGuide && (guiding || companion || voiceWork.presented || commands.presented),enter:enter,create:create)
+                                        .disabled(m.runningAction)
+                                }
                             }
                         }.frame(minWidth:companion ? 500 : nil)
                         if companion {

@@ -1,5 +1,6 @@
 import {ic,rmark,mountOrb} from './art.js';
 import {esc,home,workFrame,reportFrame,taskLabel,taskTitle,icon,button,item,chart,bindChart,bindIncidentTrend,retryPlot,reviewFrame,workItem,assistantInput,assistantLayouts,assistantPanels,canReadReply} from './views.js';
+import {showIncidentUpdates} from './incident-updates.js';
 import {mountObservation} from './observations.js';
 import {renderReport} from './reports.js';
 import {createSpeech,isEndRequest} from './speech.js';
@@ -256,7 +257,27 @@ function popup(title,body){
   sheet.innerHTML=`<div class="stack"><div class="row"><h2 id="sheet-title">${esc(title)}</h2>${icon('close','close','Close')}</div>${body}</div>`;
   if(!sheet.open)sheet.showModal();
 }
+let stopIncidentUpdates;
+function incidentIndicator(){
+  const host=view.querySelector('[data-incident-updates]');
+  const chosen=()=>screen==='workspace'?project:displayProject();
+  const source=chosen(),profile=account.profileId,contextId=account.contextId,where=screen;
+  if(!host||mode.central||!supportsAdaptive('incidentUpdates.v1')||!adaptiveProject(source))return;
+  const projectId=source.id;
+  stopIncidentUpdates=showIncidentUpdates(host,{
+    project:projectId,
+    current:()=>where===screen&&profile===account.profileId&&contextId===account.contextId&&
+      chosen()?.id===projectId&&chosen().localRevision===source.localRevision&&
+      chosen().checkoutGeneration===source.checkoutGeneration&&adaptiveProject(chosen()),
+    visible:()=>!view.inert&&!commandActive&&!conversation&&!recording&&!transcribing&&!document.querySelector('dialog[open]'),
+    request:signal=>api('workspace',{op:'incident.updates',projectId,input:{contextId}},undefined,signal),
+    title:entry=>(task&&entry.taskId===task.taskId&&entry.sessionId===sessionId?'This session':
+      [...rows,...inbox].find(item=>item.taskId===entry.taskId&&item.projectId===projectId)?.reference)
+  });
+}
+
 function setScreen(page){
+  stopIncidentUpdates?.();stopIncidentUpdates=undefined;
   const previous=screen;
   if(previous!==page)adaptive.close(false);
   screen=page;
@@ -870,6 +891,7 @@ function workspace(){
       project?'Choose a task or start a new piece of work.':'Create a local project to start working.';
     view.innerHTML=workFrame({project,task,tab,tabs,night,focus,caption,notice,main:content(),side:sidebar()});
     displayTaskEvidence();
+    incidentIndicator();
     bindMetricWindow();
     bindChart(series,windowSize);
     bindIncidentTrend(view.querySelector('[data-incident-trend]'),checkpoint?.incoming?.providerHistory?.assessment?.telemetry,incidentSelection);
@@ -1159,6 +1181,7 @@ function assistant(){
   if(screen==='workspace'&&askPanel){mountAssistantPanel();return}
   setScreen('assistant');editing=false;editorTarget=undefined;
   view.innerHTML=home(assistantState());
+  incidentIndicator();
   mountOrb(visual);
   bindAssistant();
 }

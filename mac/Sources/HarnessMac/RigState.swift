@@ -342,7 +342,7 @@ final class RigState {
             }
         }
         let cancellable = ["goal.options","goal.resourcePreview","context.revisionPreview","research.select","research.answer","research.resources","research.resourceRead",
-                           "research.directReview","research.directRead","incident.metricReview","incident.metricRead",
+                           "research.directReview","research.directRead","incident.metricReview","incident.metricRead","incident.updates",
                            "delivery.pullReview","delivery.pullRead",
                            "assistant.drive","assistant.command","delivery.changeSuggest","delivery.repairSuggest"]
         let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) :

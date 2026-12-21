@@ -3,6 +3,7 @@ import {adaptiveChanges,adaptiveFields} from './adaptive-operations.ts';
 // interrupt on disconnect. Write receipts keep their own recovery protocol.
 export function cancellableTimeout(operation:string){
   switch(operation){
+    case 'incident.updates':return 4600;
     case 'incident.metricReview':case 'incident.metricRead':case 'delivery.pullReview':case 'delivery.pullRead':return 8500;
     case 'delivery.changeSuggest':case 'delivery.repairSuggest':return 68_000;
     case 'assistant.drive':case 'research.select':case 'research.answer':
@@ -24,7 +25,7 @@ export const scope='workItemId taskId sessionId';
 const pullSelection=scope+' deliveryId expectedRevision expectedTaskRevision proofId branchPolicyFileId pipelineFileId';
 export const allowed:Record<string,string>={...adaptiveFields,
   'delivery.pullReview':pullSelection+' port','delivery.pullRead':pullSelection+' pullToken',
-  'incident.metricReview':scope+' basis target','incident.metricRead':scope+' basis metricToken',
+  'incident.updates':'','incident.metricReview':scope+' basis target','incident.metricRead':scope+' basis metricToken',
   'feed.status':'','feed.start':'config checkoutGeneration expectedRevision','feed.stop':'',
   'folder.prompt':scope,'folder.grant':scope+' consentId','folder.revoke':scope+' grantId',
   'folder.list':scope+' grantId directoryId','folder.preview':scope+' grantId entryId',

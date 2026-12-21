@@ -631,6 +631,7 @@ export async function studio(){
       if(adaptiveProject()&&['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
         adaptiveHelp.forEach(s=>say(s));
       else if(adaptiveEnabled('research.v1'))say('Research     /research QUESTION   /research follow QUESTION   /research sources [FILTER]   /adaptive');
+      if(adaptiveEnabled('incidentUpdates.v1'))say('Project      /updates   Unread incidents and their sources');
       if(adaptiveEnabled('deliveryReadback.v1')||adaptiveEnabled('incidentMetrics.v1'))observationHelp.forEach(s=>say(s));
       help.forEach(s=>say(s));
       if(task?.kind==='incident')say('Incident     /message TEXT   (private, unsent)');
@@ -1082,6 +1083,27 @@ export async function studio(){
       if(!draft)throw Error('No checkpoint draft in this session.');
       await scoped('work.save',{draftId:draft.draftId,draftRevision:draft.revision,expectedRevision:checkpoint.checkpointRevision});return refresh();
     }
+    if(cmd==='/updates'){
+      if(arg)throw Error('Use /updates without arguments for the current private project.');
+      const selected=privateProjectFor();
+      if(!selected||!adaptiveEnabled('incidentUpdates.v1'))throw Error('Select a private project first.');
+      const start=performance.now(),report=await ask('incident.updates',{},selected.id);
+      if(report.version!==1||report.projectId!==privateProjectFor()?.id||!Array.isArray(report.updates)||
+        !Number.isInteger(report.validForMs)||report.validForMs<1||report.validForMs>5000||
+        performance.now()-start>=report.validForMs||Date.now()<report.asOf||Date.now()>=report.asOf+report.validForMs)
+        throw Error('This incident summary expired. Request a fresh review.');
+      heading('Incident updates · '+new Date(report.asOf).toISOString());
+      say(report.updates.length,'verified unread incidents ·',report.unavailable,'unavailable ·',report.omitted,'more intakes');
+      for(const entry of report.updates){
+        say(entry.taskId===task?.taskId&&entry.sessionId===sessionId?'This session':'Task '+entry.taskId.slice(0,8),
+          '·',entry.status,'·',entry.unread,'of',entry.total,'snapshots unread');
+        for(const note of entry.changes)say('Change ·',note.summary,'· Sources',note.fileIds.join(', '));
+        if(entry.omittedChanges)say(entry.omittedChanges,'more changes in the original session.');
+        for(const note of entry.nextChecks)say('Check ·',note.summary,'· Sources',note.fileIds.join(', '));
+      }
+      say('Saved evidence at the stated time. No reviews were recorded. Use /updates to check again.');
+      return;
+    }
     if(cmd==='/incident'){
       if(arg&&arg!=='timeline')throw Error('Use /incident or /incident timeline.');
       if(task?.kind!=='incident'||!privateProjectFor())throw Error('Open a private incident intake session first.');
@@ -1392,6 +1414,7 @@ export async function studio(){
         add('/goals','List goals for this session');
         add('/goal new','Create a goal with an outcome','');
       }
+      if(adaptiveProject()&&adaptiveEnabled('incidentUpdates.v1'))add('/updates','Inspect unread changes across private incidents');
       if(adaptiveProject()&&(adaptiveEnabled('deliveryReadback.v1')||adaptiveEnabled('incidentMetrics.v1')))
         add('/observe help','Review a metric window or pull request through a local relay');
       if(adaptiveProject()&&adaptiveEnabled('delivery.v1'))add('/deliveries','Review delivery bundles and rehearsal policies');

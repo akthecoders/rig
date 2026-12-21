@@ -42,6 +42,13 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     const plot=page.locator('[data-trend-plot]'),details=page.locator('[data-trend-reading]');
     const series=page.locator('[data-trend-series]');
     await plot.waitFor();
+    const notice=page.locator('[data-incident-updates]'),toggle=notice.locator('[data-action=incident-details]');
+    await toggle.waitFor();
+    assert.match(await toggle.innerText(),/1 unread incident/);
+    await toggle.click();
+    await notice.locator('article').waitFor();
+    assert.match(await notice.innerText(),/6 of 6 snapshots unread/);
+    assert.equal((await call('work.get',{workItemId,taskId})).unreviewed,true);
     const review=page.locator('[data-incident-review]');
     await review.locator('summary').click();
     assert.equal(await review.locator('ol li').count(),6);
@@ -59,6 +66,18 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     await plot.press('ArrowLeft');
     assert.match(await details.innerText(),/910/);
     await page.locator('#unote').fill('Keep this unsent note.');
+    // A different incident arrives while the editor is focused. The
+    // notification renews independently, without an inbox refresh.
+    await call('trigger.import',{event:{id:'extra-incident',type:'incident.triggered',reference:'QUEUE-25',title:'Second service alarm',
+      inputs:[{kind:'pager',text:'No title or notes from a different task in the indicator.'}]}});
+    await notice.getByText(/2 unread incidents/).waitFor({timeout:8000});
+    assert.equal(await page.locator('#unote').evaluate(node=>document.activeElement===node),true);
+    assert.equal(await page.locator('#unote').inputValue(),'Keep this unsent note.');
+    assert.equal(await notice.locator('article').count(),0);
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    assert.equal(await notice.innerText(),'');
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await notice.getByText(/2 unread incidents/).waitFor();
     const load=page.waitForResponse(r=>r.url()===origin+'/api/workspace'&&r.request().postDataJSON().op==='work.get');
     await page.locator('[data-act=incident-refresh]').click();
     assert.ok((await load).ok());
@@ -74,9 +93,10 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     const terminal=spawn('./rig',['studio'],{env,timeout:15000,cwd:new URL('../',import.meta.url)});
     let output='';
     terminal.stdout.on('data',chunk=>output+=chunk);terminal.stderr.resume();
-    terminal.stdin.end('/work\n/work '+(index+1)+'\n/incident timeline\n/do what changed in this incident\n/signals latency 60\n/do read this chart\n/quit\n');
+    terminal.stdin.end('/work\n/work '+(index+1)+'\n/updates\n/incident timeline\n/do what changed in this incident\n/signals latency 60\n/do read this chart\n/quit\n');
     const [code]=await once(terminal,'close');
     assert.equal(code,0);
+    assert.match(output,/2 verified unread incidents/);
     assert.match(output,/Private incident review/);
     assert.match(output,/6 saved inputs/);
     assert.match(output,/910 from 450 samples/);

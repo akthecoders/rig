@@ -23,7 +23,7 @@ test('Ollama and compatible APIs pin their assignments, discard credentials, ref
     assert.equal(body.stream,false);
     if(path==='/api/chat'){
       assert.equal(body.model,'device');
-      return json({message:{content:'device reply'}});
+      return json({done:true,message:{content:'device reply'}});
     }
     assert.equal(path,'/v1/chat/completions');
     assert.equal(body.model,'company');
@@ -138,7 +138,7 @@ test('controlled route receipts bind an explicit local model to its same-respons
     if(header)res.setHeader('Rig-Model',header);
     if(req.url==='/v1/audio/speech')res.writeHead(200,{'content-type':'audio/wav'}).end(wav);
     else res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({
-      model:alias,choices:[{message:{content:'private output'}}],...metadata}));
+      model:alias,choices:[{finish_reason:'stop',message:{content:'private output'}}],...metadata}));
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>{router.close();server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true})});
@@ -165,10 +165,13 @@ test('controlled route receipts bind an explicit local model to its same-respons
   cost=undefined;
   for(metadata of [
     {refusal:'No'},{function_call:{name:'send'}},{tool_calls:[{name:'run'}]},
-    {choices:[{message:{content:'answer',refusal:'No'}}]},
+    {choices:[{finish_reason:'stop',message:{content:'answer',refusal:'No'}}]},
+    {choices:[{message:{content:'missing finish'}}]},
+    {choices:[{finish_reason:'stop',message:{role:'system',content:'unexpected'}}]},
+    {status:'failed'},{truncated:'true'},
     {choices:[{message:{content:'partial'},finish_reason:'length'}]},
-    {choices:[{message:{content:'partial'},truncated:true}]},{status:'incomplete'},
-    {choices:[{message:{content:'a'}},{message:{content:'b'}}]}
+    {choices:[{finish_reason:'stop',message:{content:'partial'},truncated:true}]},{status:'incomplete'},
+    {choices:[{finish_reason:'stop',message:{content:'a'}},{finish_reason:'stop',message:{content:'b'}}]}
   ])await assert.rejects(run());
   metadata={};
   assert.doesNotMatch(JSON.stringify(receipt),/private|127\.0\.0\.1|token-only/);

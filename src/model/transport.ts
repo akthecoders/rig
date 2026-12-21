@@ -21,9 +21,38 @@ async function read(response:Response,max:number,availability=false){
 }
 const answer=(text:unknown,role:Role|'probe')=>{
   const v=textField(text,role==='code'||role==='video'||role==='image'?12000:role==='transcribe'?4000:1600);
-  if(/<tool_call|<think|<\||[\u202a-\u202e\u2066-\u2069]/i.test(v))throw Error();
+  if(/<\/?(?:tool_call|think)|<\||[\u202a-\u202e\u2066-\u2069]/i.test(v))throw Error();
   return {text:v};
 };
+
+// All requests are non-streaming. A prefix is not a usable answer, even for
+// a read-only question. The gateway and audio APIs have no chat envelope.
+export function requireCompletion(result:Data,format:'compatible'|'ollama'|'plain'){
+  if(!isRecord(result)||result.error)throw Error('Invalid provider reply.');
+  let choice:Data|undefined,message:Data|undefined;
+  if(format==='compatible'){
+    if(!Array.isArray(result.choices)||result.choices.length!==1||!isRecord(result.choices[0])||
+      result.choices[0].finish_reason!=='stop')throw Error('Expected one completed reply.');
+    choice=result.choices[0];
+  }
+  if(format==='ollama'&&result.done!==true)throw Error('Incomplete provider reply.');
+  if(format!=='plain'){
+    const reply=choice?choice.message:result.message;
+    if(!isRecord(reply)||reply.role!==undefined&&reply.role!=='assistant')throw Error('Expected an assistant reply.');
+    message=reply;
+  }
+  for(const item of [result,choice,message]){
+    if(!item)continue;
+    if(item.function_call!=null||item.refusal||item.tool_calls!=null&&
+      (!Array.isArray(item.tool_calls)||item.tool_calls.length))throw Error('Unexpected provider action or refusal.');
+    if(item.truncated!=null&&item.truncated!==false||item.done!=null&&item.done!==true||
+      item.status!=null&&!['complete','completed','success','ok','done','succeeded'].includes(item.status)||
+      item.done_reason!=null&&item.done_reason!=='stop'||item.finish_reason!=null&&item.finish_reason!=='stop')
+      throw Error('Incomplete provider reply.');
+  }
+  return message;
+}
+
 // Local monotonic marks for one attempt only. No provider-reported timing.
 export type TransportTiming={sent?:number;headers?:number;body?:number};
 export type ResponseObserver = {
@@ -172,30 +201,15 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
     return audio;
   }
   const result=decodeProvider(new TextDecoder('utf8',{fatal:true}).decode(bytes));
-  if(result.error)throw Error();
+  let message:Data|undefined;
   if(role!=='probe'){
     // A deployment alias can differ from the requested name, but both
     // same-response identity fields must agree about the model that replied.
     const reportedModel=res.headers.get('Rig-Model');
     if(reportedModel!==null&&result.model!==undefined&&reportedModel!==result.model)
       throw new ProviderIdentityError('Conflicting provider model identity.');
-    // Never treat a refusal, tool request or partial answer as usable text.
-    const choice=!gateway&&!ollama?result.choices?.[0]:undefined;
-    const message=ollama?result.message:choice?.message;
-    for(const item of [result,choice,message]){
-      if(!item)continue;
-      if(item.function_call||item.refusal||item.tool_calls!=null&&
-        (!Array.isArray(item.tool_calls)||item.tool_calls.length))throw Error('Unexpected provider action or refusal.');
-      if(item.truncated===true||item.status==='incomplete'||item.finish_reason!=null&&item.finish_reason!=='stop')
-        throw Error('Incomplete provider reply.');
-    }
-    if(ollama&&(result.done===false||result.done_reason!=null&&result.done_reason!=='stop'))
-      throw Error('Incomplete provider reply.');
-    if(role==='code'&&!gateway&&(ollama?result.done!==true:choice?.finish_reason!=='stop'))
-      throw Error('Unconfirmed code completion.');
-    if(choice&&(result.choices.length!==1||!Array.isArray(result.choices)))
-      throw Error('Ambiguous provider reply.');
-  }
+    message=requireCompletion(result,gateway||role==='speak'||role==='transcribe'?'plain':ollama?'ollama':'compatible');
+  }else if(result.error)throw Error();
   observe?.accept(res.headers,result.model);
   if(role==='probe'){
     const list=ollama||gateway?result.models:result.data;
@@ -208,6 +222,5 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
     return wav(Buffer.from(result.data,'base64'));
   }
   if(role==='transcribe'||gateway)return answer(result.text,role);
-  const message=ollama?result.message:result.choices?.[0]?.message;
   return answer(message?.content,role);
 }

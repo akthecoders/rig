@@ -92,7 +92,7 @@ export const reviewedClientSources:Readonly<Record<string,string>>={
   'src/studio-terminal.ts':'54d91de1ddcdfadf024dcf62e1ebed66378abc4bff47939b0f48d4002a88f26a',
   'src/studio.ts':'c0fec543d58ddb8e4d41ab89e9f8cfa7dabf432439ae256f7c9ce5a39c319e53',
   'src/voice-client.ts':'8405f62e61c6f12d6e22d984ea860f5799147410a1a431e8c87e5f0e761180d6',
-  'src/voice-service.ts':'6b90b0596c207564e16d3dbc9dc7799446533e445491a9f9fcc4623f4dd9c71e',
+  'src/voice-service.ts':'123ac0c61da311cd5529a80f7f4180c78d8e30ec10793bf6cc56d5129d176d92',
   'ui/documents/index.html':'0369fa00644db256dd663df24d3cf23b0e6e27d1f5f74cd1ae7bc7d085517040',
   'ui/documents/review.js':'6bde10e6c782a47c6458dec87deb5855d148747f0e3814a4f11339a1c45ea369',
   'ui/workspace/adaptive-change.js':'6f1126e205d2bfd538e7c6f6e4ac6b746b4779aae8e7876f5f02465d9d776156',

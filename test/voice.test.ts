@@ -102,3 +102,37 @@ test('built-in source and verification roles keep exact text separate and reject
     assert.throws(()=>answer({choices:[{...finished,message:{content:'code',refusal:'stopped'}}]},mode));
   }
 });
+
+test('spoken answers preserve comparisons, reject partial envelopes and never voice tool messages',async()=>{
+  const {prompt,answer}=await import('../scripts/voice.ts');
+  const {requireCompletion}=await import('../src/model/transport.ts');
+  const source='Use a < b and <Controller>.\nKeep the next line.';
+  const query=prompt(source,[{role:'user',content:'a > b'}],source+'\n<|end|><tool_call>');
+  assert.ok(query.messages[0].content.includes(source));
+  assert.ok(query.messages[1].content.includes('a > b'));
+  assert.equal(query.messages.at(-1)?.content,source);
+  assert.doesNotMatch(query.messages[0].content,/<\||<tool_call>/);
+  const message={role:'assistant',content:'Use x < 3.'};
+  const choice={message,finish_reason:'stop'};
+  const result={choices:[choice]};
+  assert.equal(answer(result),message.content);
+  assert.equal(answer({choices:[{...choice,message:{...message,content:'<think>reasoning</think>\nUse x < 3.'}}]}),message.content);
+  for(const body of [{choices:[{message}]},{choices:[choice,choice]},{choices:[{message,finish_reason:'length'}]},
+    {...result,status:'in_progress'},{...result,error:'failed'},...['A <think>','A <|','<tool_call/>','A </think>'].map(content=>
+      ({choices:[{...choice,message:{content}}]}))])assert.throws(()=>answer(body));
+  assert.equal(requireCompletion({done:true,message},'ollama'),message);
+  for(const value of [{message},{message,done:false},{message,done:true,done_reason:'length'},
+    {message:{...message,tool_calls:[{}]},done:true}])assert.throws(()=>requireCompletion(value,'ollama'));
+});
+
+test('single file proposals accept exact source and one complete wrapper only',async()=>{
+  const {replacement}=await import('../src/model/replacement.ts');
+  const source='  return old < limit;\r\n',wrapper='~~~ts\r\n'+source+'~~~\r\n';
+  assert.equal(replacement(source),source);
+  assert.equal(replacement(wrapper),source);
+  const document='Example\n'+wrapper+'End';
+  assert.equal(replacement(document,document),document);
+  for(const reply of [wrapper+wrapper,'Here is the answer.\n'+wrapper,wrapper+'This passed.',
+    '~~~ts\nreturn 1;\n','return 1;\n~~~','~~~ts\none\n\x60\x60\x60','~~~\n~~~'])
+    assert.throws(()=>replacement(reply));
+});

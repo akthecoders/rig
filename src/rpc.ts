@@ -4,6 +4,7 @@ import {capabilities,classify} from './action-registry.ts';
 import {compareFiles,recoveryPatch} from './delivery/compare-files.ts';
 import {checkoutBasis} from './delivery/basis.ts';
 import {reviewCheckout} from './delivery/checkout-review.ts';
+import {replacement} from './model/replacement.ts';
 import {drive,type WorkModels} from './voice-work.ts';
 import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
 import {goalReport} from './goals/report.ts';
@@ -1442,11 +1443,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
           });
         check();
         if(diagnostic){
-          const lines=answer.text.match(/[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+$/g)??[];
-          const start=lines[0]?.match(/^(\x60{3,}|~{3,})[\w.+-]*[ \t]*(?:\r\n|[\r\n])$/);
-          const end=lines.at(-1)?.match(/^(\x60{3,}|~{3,})[ \t]*(?:\r\n|[\r\n])?$/);
-          const text=start&&end?.[1]===start[1]?lines.slice(1,-1).join(''):answer.text;
-          if(!text.trim()||sensitiveModelInput(text))fail(400,'The model returned an unusable replacement.');
+          const text=replacement(answer.text);
           const preview=adaptive('delivery.repairPreview',p!,{...a,text},rid);
           return {...preview,text,...(answer.usedFallback&&{usedFallback:true})};
         }

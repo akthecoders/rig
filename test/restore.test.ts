@@ -4,7 +4,8 @@ import {randomUUID} from 'node:crypto';
 import {chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {backup} from 'node:sqlite';
+import {backup,DatabaseSync} from 'node:sqlite';
+import {projectContext} from '../src/context/index.ts';
 import {grant, remember} from '../src/assistant.ts';
 import type {Data} from '../src/contracts.ts';
 import {newRegistry} from '../src/registry.ts';
@@ -224,7 +225,8 @@ test('loss of the working profile needs a surviving independent seal and a match
 test('rotation keeps private source bytes but cannot restore learning consent, observations or a briefing schedule',async t=>{
   const area=privateArea(t),source=area('source'),witness=area('witness'),candidate=area('restored');
   writeFileSync(store(source),'',{mode:0o600,flag:'wx'});
-  const registry=newRegistry(store(source)),project=registry.add(area('checkout'),'Pine').id;
+  const root=area('checkout');
+  const registry=newRegistry(store(source)),project=registry.add(root,'Pine').id;
   const live=await session(registry,source,witness);
   const call=(op:string,body:Data={})=>live.call(project,op,body);
   const {workItemId}=await call('work.create',{title:'Archive export',reference:'EXP-203',kind:'feature'});
@@ -244,11 +246,51 @@ test('rotation keeps private source bytes but cannot restore learning consent, o
   assert.equal(registry.db.prepare('SELECT count(*) n FROM private_patterns').get()?.n,1);
   await call('preference.observe',{...scope,style:'compact',expectedRevision:settings.revision,expectedTaskRevision:'1'});
   assert.equal(registry.db.prepare('SELECT count(*) n FROM private_choices').get()?.n,1);
+  // This is an offline candidate. No poller or external destination is started.
+  const actor=String(registry.db.prepare('SELECT principal_id FROM store_identity').get()!.principal_id);
+  const bind=async(name:string,kind:string)=>{
+    const {previewId}=await call('context.preview',{kind,name});
+    const {generation,source}=await call('context.apply',{previewId});
+    return {sourceId:source.id,version:source.version,generation};
+  };
+  const evidence=(id:string)=>String(registry.db.prepare('SELECT evidence_id FROM adaptive_map_files WHERE project_id=? AND source_id=?')
+    .get(project,id)?.evidence_id);
+  const manual=await bind('Checklist','folder');
+  await call('context.refresh',{...manual,revision:'saved',files:[{path:'check.md',text:'Manual checklist'}]});
+  const saved=evidence(manual.sourceId);
+  assert.equal(projectContext(registry.db,project,actor).read(saved)?.text,'Manual checklist');
+  let grant:string|undefined;
+  if(live.owner.capabilities.includes('folder.v1')){
+    mkdirSync(join(root,'.git','refs','heads'),{recursive:true});
+    writeFileSync(join(root,'.git','HEAD'),'ref: refs/heads/main\n');
+    writeFileSync(join(root,'.git','refs','heads','main'),'1'.repeat(40)+'\n');
+    writeFileSync(join(root,'main.ts'),'export const live = 1;');
+    const track=await bind('Live','repo');
+    const {previewId,files}=await call('context.scanPreview',track);
+    await call('context.scanApply',{previewId,files,track:true});
+    grant=evidence(track.sourceId);
+    assert.equal(projectContext(registry.db,project,actor).read(grant)?.text,'export const live = 1;');
+  }
+  const now=Date.now(),holder=randomUUID();
+  registry.db.prepare("INSERT INTO private_monitoring_lease VALUES (1,?,?,?,'{}',?,?,?,10,0,0,?)")
+    .run(holder,project,'offline-candidate',now,0,now+60000,now+5000);
   live.close();
   copyFileSync(store(source),store(candidate));
   copyFileSync(seal(witness),seal(candidate));
   const next=newRegistry(store(candidate));
+  const before=next.db.prepare('SELECT generation FROM store_identity').get();
+  assert.throws(()=>rotateRestoredStore(next.db,witness));
+  assert.deepEqual(next.db.prepare('SELECT generation FROM store_identity').get(),before);
   rotateRestoredStore(next.db,candidate);
+  const last=next.db.prepare('SELECT rowid,operation,hash FROM local_receipts ORDER BY rowid DESC LIMIT 1').get()!;
+  assert.equal(last.operation,'monitoring.revoked');
+  assert.equal(last.hash,holder);
+  const journal=new DatabaseSync(seal(candidate),{readOnly:true});
+  try{assert.equal(journal.prepare('SELECT high FROM seal').get()?.high,last.rowid)}finally{journal.close()}
+  for(const table of ['private_monitoring_lease','adaptive_map_tracking','private_pattern_reviews'])
+    assert.equal(next.db.prepare('SELECT count(*) n FROM '+table).get()?.n,0);
+  if(grant)assert.equal(projectContext(next.db,project,actor).read(grant),null);
+  assert.equal(projectContext(next.db,project,actor).read(saved)?.text,'Manual checklist');
   const restored=await session(next,candidate,candidate);
   t.after(()=>restored.close());
   assert.equal((await restored.call(project,'file.open',file)).text,text);

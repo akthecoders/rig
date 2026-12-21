@@ -60,16 +60,18 @@ export function resumeRunnerCheckpoint(workspace:Workspace,scope:string[],input:
   // Coalesce only exact repeated observations. Contradictory receipts must
   // still reach the ordinary conflict and attempt checks.
   const observations=[...new Map([...base.observations,...added].map(row=>[digest(row),row])).values()];
+  const legacyCommit=version===1&&base.observations.some((row:Data)=>row.kind==='effectCommitted');
+  if(legacyCommit&&input.handoff!==undefined)
+    fail(409,'A v1 commitment cannot accept a v2 handoff. Start a separate comparison.','LEGACY_CHECKPOINT');
   // The manifest normalizes check order and revalidates any supplied
   // policy against the original packet digest.
-  const result=reconcile({...base,policy:input.policy===undefined?base.policy:input.policy,observations,
+  const result=reconcile({...base,policy:input.policy===undefined?base.policy:input.policy,observations,handoff:input.handoff,
     evidenceFileIds:[...new Set([...base.evidenceFileIds,...extra.map(id)])]},2);
   // Compare the exact saved bytes after normalization. Repeated receipts
   // and reordered IDs do not count as additions. Expiry cannot cause a
   // migration or issue a new checkpoint for unchanged inputs.
   const extended=result.observations.length>base.observations.length||
     result.evidenceFileIds.length>base.evidenceFileIds.length;
-  const legacyCommit=version===1&&base.observations.some((row:Data)=>row.kind==='effectCommitted');
   if(extended){
     if(legacyCommit)
       fail(409,'A v1 commitment cannot take new evidence or observations. Reopen it unchanged or start a separate comparison.','LEGACY_CHECKPOINT');

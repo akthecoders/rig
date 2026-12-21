@@ -4,6 +4,12 @@ import {randomUUID} from 'node:crypto';
 import {mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {writeFileSync,copyFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {newRegistry} from '../src/registry.ts';
+import {upgrade} from '../src/workspace.ts';
+import {continuity,inspectStore} from '../src/storage.ts';
+import {teamRegistrationWitness} from '../src/teams/registration-witness.ts';
 import {type Identity,type Data} from '../server/team-access.ts';
 import {FixtureLedger} from '../server/ledger.ts';
 import {fresh,versions,type Store} from '../server/team-state.ts';
@@ -197,4 +203,90 @@ test('losing access while an assignment waits in the device queue prevents dispa
   assert.equal(calls.mock.calls.filter(c=>String(c.arguments[0]).endsWith('/work/assign')).length,0);
   assert.ok(!x.scan().includes('Private rehearsal'));
   assert.ok(!Object.keys(x.state.boards?.[x.projectId]?.tasks??{}).length);
+});
+
+test('a team journal with the correct identity cannot forget a registration or roll back a confirmed fence', async t=>{
+  for(const mode of ['installed','fenced','seal-failure'] as const){
+    const x=setup(t);
+    const dir=mkdtempSync(join(realpathSync(tmpdir()),'rig-journal-copy-'));
+    const registryPath=join(dir,'registry.sqlite'),path=join(dir,'team.sqlite');
+    writeFileSync(registryPath,'',{mode:0o600,flag:'wx'});
+    const registry=newRegistry(registryPath);
+    const owner=upgrade(registry.db),history=continuity(registry.db,dir);
+    const markers=()=>registry.db.prepare("SELECT rowid,* FROM local_receipts WHERE principal='internal.team.registration' ORDER BY rowid").all();
+    const sequence=()=>markers().map(m=>String(m.operation).split('.').at(-1));
+    let failSeal=false,submitted=0;
+    const current=()=>new DatabaseSync(join(dir,'continuity.sqlite'),{readOnly:true});
+    const options={...x.config,path,localProfileId:owner.profileId,installationId:owner.deviceId,
+      registrationWitness:teamRegistrationWitness(registry.db,()=>{
+        if(failSeal)throw Error('no space');
+        history.advance();
+      }),
+      client:{...x.client,async call(verb:string,args:Data={},id?:string){
+        if(verb==='sync/push'){
+          submitted++;
+          assert.deepEqual(sequence(),['pending']);
+          const seal=current();
+          try{assert.equal(seal.prepare('SELECT high FROM seal').get()?.high,markers().at(-1)?.rowid)}
+          finally{seal.close()}
+        }
+        return x.client.call(verb,args,id);
+      }}};
+    let device=openTeamDevice(options);
+    t.after(()=>{device.close();history.close();registry.close();rmSync(dir,{recursive:true,force:true})});
+    registry.db.prepare("INSERT INTO sync_meta VALUES('team.journal.v1',?)").run(device.journalId);
+    device.verifyRegistrations();
+    const prior=join(dir,'before.sqlite'),after=join(dir,'after.sqlite');
+    device.close();
+    copyFileSync(path,prior);
+    device=openTeamDevice(options);
+    device.verifyRegistrations();
+    const {previewId}=await device.preview({projectId:x.projectId,contextId:x.contextId,expectedRevision:'1',shareLabel:'Delicate label'});
+    if(mode==='seal-failure'){
+      failSeal=true;
+      await assert.rejects(device.confirm(previewId,x.contextId),{code:'CONTINUITY'});
+      assert.equal(device.isBound(x.projectId),true);
+      assert.equal(submitted,0);
+      failSeal=false;
+      device.close();device=openTeamDevice(options);
+      device.verifyRegistrations();
+      assert.equal(device.isBound(x.projectId),true);
+      assert.equal(submitted,0);
+      continue;
+    }
+    if(mode==='installed'){
+      assert.equal((await device.confirm(previewId,x.contextId)).status,'installed');
+      assert.deepEqual(sequence(),['pending','accepted','installed']);
+    }else{
+      x.before('sync/push');
+      await assert.rejects(device.confirm(previewId,x.contextId),/OUTCOME_UNKNOWN/);
+      const event=String(device.pending()[0].eventId);
+      device.close();copyFileSync(path,prior);
+      // A change to the sidecar alone cannot release an unresolved project.
+      const journal=new DatabaseSync(path);
+      journal.exec("UPDATE journal SET phase='fenced'");journal.close();
+      await assert.rejects(inspectStore(registryPath,{team:true}),{code:'CONTINUITY'});
+      copyFileSync(prior,path);
+      device=openTeamDevice(options);device.verifyRegistrations();
+      assert.equal((await device.recover(event,true)).status,'fenced');
+      assert.deepEqual(sequence(),['pending','unresolved','fence-confirmed','fenced']);
+    }
+    assert.ok(!JSON.stringify(markers()).includes(x.projectId));
+    assert.doesNotMatch(JSON.stringify(markers()),/Delicate label/);
+    device.close();
+    await inspectStore(registryPath,{team:true});
+    copyFileSync(path,after);copyFileSync(prior,path);
+    await assert.rejects(inspectStore(registryPath,{team:true}),{code:'CONTINUITY'});
+    device=openTeamDevice(options);
+    assert.throws(()=>device.verifyRegistrations(),{code:'CONTINUITY'});
+    assert.ok(device.isBound(x.projectId));
+    device.close();copyFileSync(after,path);
+    device=openTeamDevice(options);device.verifyRegistrations();
+    assert.equal(device.isBound(x.projectId),mode==='installed');
+    const other=new DatabaseSync(path);
+    other.exec("UPDATE device SET cursor='unexpected'");other.close();
+    assert.ok(device.isBound(randomUUID()));
+    await assert.rejects(device.refresh(),/CONTINUITY/);
+    assert.equal(submitted,1);
+  }
 });

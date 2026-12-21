@@ -439,6 +439,7 @@ private struct AdaptiveVerificationView: View {
     @State private var toolchain = "node"
     @State private var normal = "unit"
     @State private var withheld = "negative-case"
+    @State private var maxSteps = 3
     @State private var seconds = 60
     @State private var kb = 16
     @State private var manifest:Record = [:]
@@ -490,16 +491,20 @@ private struct AdaptiveVerificationView: View {
                         Picker("Independent case",selection:$withheld) {
                             ForEach(["negative-case","independent-unit","independent-contract"],id:\.self) { Text($0).tag($0) }
                         }
+                        Stepper("Step limit   \(maxSteps)",value:$maxSteps,in:3...12)
+                        Text("The minimum is 3 steps for baseline, candidate and independent checks. Choose 4 or more to allow both the candidate and independent case to fail. A repair repeats both checks and retests each failure.")
+                            .font(.callout).foregroundStyle(.secondary)
                         Stepper("Time budget   \(seconds)s",value:$seconds,in:1...180)
                         Stepper("Output budget   \(kb) KiB",value:$kb,in:1...64)
                         Button("Preview verification manifest") { c.perform {
                             let policy:Record = ["toolchain":toolchain,"checks":[normal],"withheld":[withheld],
-                                                 "maxSteps":3,"maxSeconds":seconds,"maxOutputBytes":kb*1024]
+                                                 "maxSteps":maxSteps,"maxSeconds":seconds,"maxOutputBytes":kb*1024]
                             manifest = try await c.call("delivery.manifest",target.plus(["policy":policy]),task:true)
                         } }
                     }
                 } else {
                     Text("Supplied simulation · "+manifest.obj("runtime").str("state")+" runtime").font(.headline)
+                    Text("Step limit   \(manifest.obj("policy").int("maxSteps"))").font(.callout)
                     Text(verbatim:manifest.str("manifestDigest")).textSelection(.enabled).font(.caption.monospaced())
                     AdaptiveRows(rows:manifest.obj("reversal").rows("files")) { file in
                         DisclosureGroup("Reversal · "+file.str("path")) { Text(verbatim:file.str("diff")).textSelection(.enabled) }
@@ -525,7 +530,7 @@ private struct AdaptiveVerificationView: View {
                         if draft.obj("repair").isEmpty {
                             Button("Change manifest") {
                                 manifest = [:]; simulation = [:]; results = [:]; attempts = 0
-                                assessment = [:]; evidence = []; previousDelivery = ""; evidenceNotice = ""
+                                assessment = [:]; evidence = []; previousDelivery = ""; evidenceNotice = ""; reviewingPin = ""
                             }
                         }
                     }
@@ -614,7 +619,13 @@ private struct AdaptiveVerificationView: View {
                 if !assessment.isEmpty {
                     Text(verbatim: assessment.str("status").replacingOccurrences(of: "_", with: " ").capitalized).font(.headline)
                     let allowed = assessment.str("evidenceBlock").isEmpty
+                    let limit = manifest.obj("policy").int("maxSteps")
+                    let steps = assessment.int("repairSteps")
                     if !allowed { RunnerEvidenceBlock(reason:assessment.str("evidenceBlock")) }
+                    if allowed, steps > limit {
+                        Text("With these failures, a repair needs at least \(steps) steps. The limit is \(limit). Change the manifest and supply fresh reports for a new comparison.")
+                            .font(.callout)
+                    }
                     AdaptiveRows(rows: assessment.rows("observations")) { row in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(verbatim: [row.str("trial"), row.str("stage"), row.str("checkId"), row.str("outcome")].joined(separator: " · "))
@@ -622,7 +633,7 @@ private struct AdaptiveVerificationView: View {
                             if !diagnostic.isEmpty {
                                 Text(verbatim: "\(diagnostic.str("name")) line \(diagnostic.int("line")) · \(diagnostic.str("message"))")
                                     .font(.callout).foregroundStyle(.secondary)
-                                if allowed, previousDelivery.isEmpty, draft.obj("repair").isEmpty, row.str("outcome") == "failed",
+                                if allowed, steps <= limit, previousDelivery.isEmpty, draft.obj("repair").isEmpty, row.str("outcome") == "failed",
                                    ["candidate","withheld"].contains(row.str("stage")) {
                                     AdaptiveRepairView(c:c, fields:target.plus(["policy":manifest.obj("policy"),
                                         "evidenceFileIds":evidence.sorted(), "receiptId":row.str("receiptId"),
@@ -1133,8 +1144,22 @@ private struct RunnerRecommendationView: View {
     }
 }
 
+// Leave parsing, including duplicate-key checks, to the daemon. Swift's
+// canonical string equality is insufficient for an exact pasted record.
+struct SuppliedRunnerHandoff {
+    static let limit = 4096
+    let text: String
+    var withinLimit: Bool { text.utf8.count <= Self.limit }
+    var fields: Record { text.isEmpty ? [:] : ["handoffText":text] }
+    func matches(_ input: Record) -> Bool {
+        if text.isEmpty { return input["handoffText"] == nil }
+        guard withinLimit, let supplied = input["handoffText"] as? String else { return false }
+        return supplied.utf8.elementsEqual(text.utf8)
+    }
+}
+
 // Retain the exact record until the daemon has verified a separately
-// confirmed save. The daemon parses JSON once and checks duplicate keys.
+// confirmed save.
 private struct SuppliedAttemptView: View {
     private struct Review: Identifiable {
         let id = UUID()
@@ -1152,6 +1177,7 @@ private struct SuppliedAttemptView: View {
     @State private var packet: Record = [:]
     @State private var review: Review?
     @State private var record = ""
+    @State private var handoffText = ""
     @State private var savedID = ""
     @State private var checkpoint = ""
     @State private var extraReports = ""
@@ -1162,16 +1188,41 @@ private struct SuppliedAttemptView: View {
 
     private var fields: Record { target.plus(["policy":policy, "evidenceFileIds":evidence]) }
     private var resumed: Bool { !checkpoint.isEmpty && !packet.isEmpty }
+    private var legacyCommit: Bool {
+        resumed && packet["legacyCheckpoint"] as? Bool == true &&
+            packet.rows("observations").contains { $0.str("kind") == "effectCommitted" }
+    }
+    private var handoff: SuppliedRunnerHandoff { SuppliedRunnerHandoff(text:handoffText) }
     private var request: Record {
         let base = resumed ? target.plus(["policy":packet.obj("policy"),
             "evidenceFileIds":extraReports.split(whereSeparator:\.isWhitespace).map(String.init)]) : fields
         let input = resumed ? "{\"checkpointFileId\":\"\(checkpoint)\",\"observations\":\(record)}" : record
-        return base.plus(["packetDigest":packet.str("packetDigest"),"record":input])
+        return base.plus(["packetDigest":packet.str("packetDigest"),"record":input]).plus(handoff.fields)
+    }
+
+    private var canReconcile: Bool {
+        !record.isEmpty && !packet.isEmpty && !legacyCommit && handoff.withinLimit &&
+            request.str("record").utf16.count <= 24000 && extraReports.utf16.count <= 1024
+    }
+
+    private func matchesInput(_ input: Record) -> Bool {
+        guard canReconcile, handoff.matches(input) else { return false }
+        let current = request
+        return current.str("record").utf8.elementsEqual(input.str("record").utf8) &&
+            current.str("packetDigest") == input.str("packetDigest") &&
+            (current["evidenceFileIds"] as? [String]) == (input["evidenceFileIds"] as? [String])
+    }
+
+    private func invalidateReview() {
+        review = nil
+        comparison = nil
+        acknowledged = nil
     }
 
     private func reset(_ id: String) {
         checkpoint = id.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-        packet = [:]; review = nil; savedID = ""; record = ""; extraReports = ""; acknowledged = nil; comparison = nil
+        invalidateReview()
+        packet = [:]; savedID = ""; record = ""; handoffText = ""; extraReports = ""
     }
 
     private func inspect(_ result: Record, input: Record) throws -> Review {
@@ -1206,12 +1257,14 @@ private struct SuppliedAttemptView: View {
     }
 
     private func reconcile() {
+        guard canReconcile else { return }
         let input = request
         c.perform {
-            review = nil; savedID = ""; comparison = nil
+            guard matchesInput(input) else { return }
+            invalidateReview()
+            savedID = ""
             let result = try await c.call("delivery.runnerReconcile",input,task:true)
-            guard request.str("record").utf8.elementsEqual(input.str("record").utf8),
-                  (request["evidenceFileIds"] as? [String]) == (input["evidenceFileIds"] as? [String]),
+            guard matchesInput(input),
                   result.str("packetDigest") == packet.str("packetDigest") else { throw BridgeError.failed }
             review = try inspect(result,input:input)
         }
@@ -1229,7 +1282,7 @@ private struct SuppliedAttemptView: View {
     }
 
     private func save(_ approved: Review) {
-        guard !savePending, approved.result["checkpointUnchanged"] as? Bool != true,
+        guard !savePending, matchesInput(approved.input), approved.result["checkpointUnchanged"] as? Bool != true,
               approved.result.int("resultVersion") == 2, review?.id == approved.id else { return }
         let digest = approved.result.str("checkpointDigest")
         var input = approved.input.plus(["checkpointDigest":digest])
@@ -1241,7 +1294,7 @@ private struct SuppliedAttemptView: View {
         default: return
         }
         c.perform {
-            guard review?.id == approved.id else { throw BridgeError.failed }
+            guard review?.id == approved.id, matchesInput(approved.input) else { throw BridgeError.failed }
             review = nil; acknowledged = nil
             savePending = true
             historyChanged()
@@ -1260,8 +1313,19 @@ private struct SuppliedAttemptView: View {
         let history = result.obj("attemptHistory")
         let status = history.str("status")
         Text(verbatim:result.obj("next").str("message")).bold()
+        if result.obj("next").str("action") == "review_budget", result.obj("next").int("repairSteps") > 0 {
+            Text("This repair needs \(result.obj("next").int("repairSteps")) steps. The original limit is \(result.obj("policy").int("maxSteps")). A new comparison needs fresh reports.")
+                .font(.callout)
+        }
         Text(verbatim:result.obj("attempt").str("attemptId")).textSelection(.enabled)
         Text(verbatim:"Supplied observations · \(result.rows("observations").count)  •  \(result.str("resultStatus"))")
+        if let supplied = reviewed.input["handoffText"] as? String {
+            DisclosureGroup("Review the supplied producer handoff") {
+                Text(verbatim:supplied).font(.caption.monospaced()).textSelection(.enabled)
+            }
+            Text("A matching digest checks consistency with the supplied reports. It cannot prove that checks ran or identify who produced the result.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
         Text(verbatim:"Attempt history · \(status) · \(history.int("checkpointCount")) accessible checkpoints")
         if status != "consistent" {
             RunnerEvidenceBlock(reason:status)
@@ -1337,7 +1401,25 @@ private struct SuppliedAttemptView: View {
     }
 
     private var hasInput: Bool {
-        !extraReports.isEmpty || (!record.isEmpty && !(resumed && record == "[]"))
+        !handoffText.isEmpty || !extraReports.isEmpty || (!record.isEmpty && !(resumed && record == "[]"))
+    }
+
+    private var producerHandoff: some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text("Producer handoff (optional)").font(.headline)
+            Text("Paste the complete JSON output of ./rig producer-result --handoff for this same attempt. Keep the attempt or resumed checkpoint above. Rig compares supplied results only. It runs no checks and cannot authenticate the producer.")
+                .font(.callout).foregroundStyle(.secondary)
+            TextField("Producer handoff JSON",
+                      text:Binding(get:{ handoffText },set:{ invalidateReview(); handoffText = $0 }),axis:.vertical)
+                .font(.body.monospaced()).textFieldStyle(.roundedBorder).lineLimit(2...7)
+                .autocorrectionDisabled().accessibilityIdentifier("rig.delivery.runnerHandoff")
+            if !handoff.withinLimit {
+                Text("Handoff exceeds 4,096 UTF-8 bytes. Paste a single complete handoff.").foregroundStyle(.orange)
+            }
+            if !handoffText.isEmpty {
+                Button("Clear handoff") { invalidateReview(); handoffText = "" }
+            }
+        }
     }
 
     private func preparePacket() {
@@ -1369,8 +1451,8 @@ private struct SuppliedAttemptView: View {
                     Text("Inspect saved records alongside your input. Clear the input before switching checkpoints or preparing a new packet.")
                         .font(.callout).foregroundStyle(.secondary)
                     Button("Clear supplied input",role:.destructive) {
-                        review = nil; acknowledged = nil
-                        extraReports = ""; record = resumed ? "[]" : ""
+                        invalidateReview()
+                        extraReports = ""; handoffText = ""; record = resumed ? "[]" : ""
                     }
                 }
                 TextField("Checkpoint file ID", text:Binding(get:{ checkpoint }, set:{ reset($0) }))
@@ -1394,24 +1476,29 @@ private struct SuppliedAttemptView: View {
                     if !packet.obj("producerPacket").isEmpty,
                        let data = try? JSONSerialization.data(withJSONObject:packet.obj("producerPacket"),options:[.prettyPrinted,.sortedKeys]) {
                         DisclosureGroup("Portable check packet · v2") {
-                            Text("Use ./rig producer-result to compare supplied reports offline. This packet grants no execution authority.")
+                            Text("For ./rig producer-result --handoff, supply a version 2 JSON bundle with this producerPacket, attempt, completedAt, reports and a receipt containing observerId and receiptId. This packet grants no execution authority.")
                             Text(verbatim:String(decoding:data,as:UTF8.self)).font(.caption.monospaced()).textSelection(.enabled)
                         }
                     }
-                    if resumed {
-                        Text("Add observations to this checkpoint as a JSON array. Leave [] to add only reports.")
-                        TextField("Additional saved report IDs, separated by spaces",
-                                  text:Binding(get:{ extraReports },set:{ review = nil; extraReports = $0 }))
-                            .textFieldStyle(.roundedBorder)
+                    if legacyCommit {
+                        Text("This version 1 checkpoint already includes a commitment. Start a separate comparison to use a producer handoff.")
                     } else {
-                        Text("Paste an attempt and observations as JSON.")
+                        if resumed {
+                            Text("Add observations to this checkpoint as a JSON array. Leave [] to add only reports or a producer handoff.")
+                            TextField("Additional saved report IDs, separated by spaces",
+                                      text:Binding(get:{ extraReports },set:{ invalidateReview(); extraReports = $0 }))
+                                .textFieldStyle(.roundedBorder)
+                        } else {
+                            Text("Paste a JSON object containing the original attempt and observations. With a handoff, observations may be an empty array.")
+                        }
+                        TextField(resumed ? "Additional observations" : "Supplied attempt and observations",
+                                  text:Binding(get:{ record },set:{ invalidateReview(); record = $0 }),axis:.vertical)
+                            .textFieldStyle(.roundedBorder).lineLimit(2...10)
+                        producerHandoff
+                        Button("Reconcile supplied observations") { reconcile() }
+                            .accessibilityIdentifier("rig.delivery.runnerReconcile")
+                            .disabled(!canReconcile)
                     }
-                    TextField(resumed ? "Additional observations" : "Supplied attempt and observations",
-                              text:Binding(get:{ record },set:{ review = nil; record = $0 }),axis:.vertical)
-                        .textFieldStyle(.roundedBorder).lineLimit(2...10)
-                    Button("Reconcile supplied observations") { reconcile() }
-                        .accessibilityIdentifier("rig.delivery.runnerReconcile")
-                        .disabled(record.isEmpty || request.str("record").utf16.count > 24000 || extraReports.utf16.count > 1024)
                     if let review { confirmation(review) }
                 }
             }

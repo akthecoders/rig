@@ -28,6 +28,15 @@ struct WebGuideImportedTeaching: View {
         let procedure: SavedProcedure?
         var replacement: WebGuideImportedObservation?
     }
+    @MainActor private struct SpokenReview {
+        let voice = NativeVoice()
+        let operation, page: UUID
+        let pages: [UUID]
+        let selected: String
+        let origin: SavedProcedure?
+        let steps: [WebGuideImportedAnchor]
+        let position: Int?
+    }
 
     let model: RigState
     let scope: WebGuideImportScope
@@ -58,10 +67,15 @@ struct WebGuideImportedTeaching: View {
     @State private var remap: Remap?
     @State private var selection: UUID?
     @State private var status = ""
+    @State private var spoken: SpokenReview?
 
     private var authorized: Bool { WebGuideImportScope(model: model) == scope }
     private var foreground: Bool { authorized && phase == .active && model.guide.foreground && !model.busy }
-    private var available: Bool { foreground && selection == nil && !checking }
+    private var available: Bool { foreground && selection == nil && !checking && spoken == nil }
+    private var canOrient: Bool {
+        foreground && selection == nil && !checking && pendingPages.isEmpty && !recording && !reviewing &&
+            !removing && remap == nil && page != nil && canvas.ready && !canvas.unavailable
+    }
     private var page: WebGuideImportedPage? { pages.first(where: { $0.id == pageID }) }
     private var saved: SavedProcedure? { templates.first(where: { $0.id == selectedTemplate }) }
     private var lesson: [WebGuideImportedAnchor] { replayOrigin?.steps ?? localLesson }
@@ -78,12 +92,22 @@ struct WebGuideImportedTeaching: View {
             HStack {
                 Label("Teach from saved pages", systemImage: "doc.viewfinder").font(.headline)
                 Spacer()
+                if spoken == nil, !pages.isEmpty {
+                    Button("Local voice…") { openVoice() }
+                        .disabled(!canOrient).accessibilityIdentifier("rig.imported.voice")
+                }
                 Button(pages.isEmpty ? "Choose local pages…" : "Import pages or revisions…") { choosePages() }
                     .disabled(!available || recording || reviewing || removing || remap != nil || !pendingPages.isEmpty)
                 Button("Close", action: finish).keyboardShortcut(.cancelAction)
             }
-            Text("Browse a read-only copy of selected local HTML. Click visible headings and controls to teach which targets to highlight.")
-                .font(.callout).foregroundStyle(.secondary)
+            if let spoken {
+                ImportedPageVoice(voice:spoken.voice,replaying:spoken.position != nil,current:{ isCurrent(spoken) },
+                    respond:{ await respond($0,to:spoken) },close:{ closeVoice(spoken) })
+                    .id(ObjectIdentifier(spoken.voice))
+            } else {
+                Text("Browse a read-only copy of selected local HTML. Click visible headings and controls to teach which targets to highlight.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if authorized {
                 if !pendingPages.isEmpty {
                     importReview
@@ -92,9 +116,9 @@ struct WebGuideImportedTeaching: View {
                     teachingControls
                     Spacer()
                 } else {
-                    teachingControls
+                    teachingControls.disabled(spoken != nil)
                     Divider()
-                    outline
+                    outline.allowsHitTesting(spoken == nil)
                 }
             }
             if !status.isEmpty { Text(status).font(.callout).accessibilityAddTraits(.updatesFrequently) }
@@ -110,12 +134,60 @@ struct WebGuideImportedTeaching: View {
         }
         .background(PrivateWindow(onDeactivate: { if selection == nil { finish() } }).accessibilityHidden(true))
         .onChange(of: authorized) { _, current in if !current { finish() } }
+        .onChange(of: canOrient) { _, enabled in if !enabled, let spoken { closeVoice(spoken) } }
         .onChange(of: phase) { _, current in if current != .active { finish() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in finish() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in finish() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in finish() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in finish() }
         .onDisappear { clear() }
+    }
+
+    private func openVoice() {
+        guard canOrient, spoken == nil, let page, canvas.isShowing(page) else { return }
+        status = ""
+        spoken = SpokenReview(operation:operation,page:page.presentation,pages:pages.map(\.presentation),
+                              selected:selectedTemplate,origin:replayOrigin,steps:lesson,position:replayPosition)
+    }
+
+    private func isCurrent(_ review: SpokenReview) -> Bool {
+        guard let page, canvas.isShowing(page) else { return false }
+        return canOrient && spoken?.voice === review.voice && operation == review.operation &&
+            page.presentation == review.page && pages.map(\.presentation) == review.pages &&
+            selectedTemplate == review.selected && replayOrigin == review.origin &&
+            lesson == review.steps && replayPosition == review.position
+    }
+
+    private func closeVoice(_ review: SpokenReview) {
+        review.voice.cancel()
+        if spoken?.voice === review.voice { spoken = nil }
+    }
+
+    private func respond(_ command: ImportedPageCommand, to review: SpokenReview) async -> ImportedPageAnswer? {
+        guard isCurrent(review), let page, let number = review.pages.firstIndex(of:review.page) else { return nil }
+        if command == .location { return .location(number + 1, pages.count, page.targets.count) }
+        guard let index = review.position, review.steps.indices.contains(index) else { return .noReplay }
+        if command == .stopReplay {
+            closeVoice(review)
+            endReplay()
+            status = "Replay stopped."
+            return nil
+        }
+        let step = review.steps[index]
+        if command == .highlight, !observedDrift, step.resolve(in:pages) != nil,
+           let targetPage = pages.first(where:{ $0.id == step.pageID }) {
+            closeVoice(review)
+            await run(step,at:index,presentation:targetPage.presentation)
+            return nil
+        }
+        if let origin = review.origin {
+            guard await currentOrigin(origin,at:index,ticket:review.operation,permitted:{ isCurrent(review) }) else {
+                closeVoice(review)
+                return nil
+            }
+        }
+        guard isCurrent(review), let row = fit.rows.first(where:{ $0.id == index && $0.step == step }) else { return nil }
+        return .step(index + 1,review.steps.count,step.role,row.state)
     }
 
     private var importHelp: some View {
@@ -481,9 +553,9 @@ struct WebGuideImportedTeaching: View {
         observedDrift = replayPosition.map { !lesson.indices.contains($0) || lesson[$0].resolve(in: pages) == nil } ?? false
     }
 
-    private func currentOrigin(_ origin: SavedProcedure, at index: Int, ticket: UUID) async -> Bool {
+    private func currentOrigin(_ origin: SavedProcedure, at index: Int, ticket: UUID, permitted: () -> Bool = { true }) async -> Bool {
         let current = try? await readTemplates()
-        guard !Task.isCancelled, foreground, operation == ticket, replayPosition == index,
+        guard !Task.isCancelled, permitted(), foreground, operation == ticket, replayPosition == index,
               replayOrigin == origin else { return false }
         guard let current, saved == origin, current.contains(origin) else {
             endReplay()
@@ -677,6 +749,7 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func clear() {
+        if let spoken { closeVoice(spoken) }
         operation = UUID()
         listing = UUID()
         checking = false

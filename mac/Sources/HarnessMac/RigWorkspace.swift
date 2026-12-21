@@ -61,7 +61,8 @@ struct WorkChoice: View {
             HStack(alignment:.top,spacing:10) {
                 WorkGlyph(kind:item.str("kind"))
                 VStack(alignment:.leading,spacing:4) {
-                    Text(item.str("title")).fontWeight(.semibold).foregroundStyle(active ? accent : Color.primary).lineLimit(2)
+                    Text(item.taskDisplayTitle).fontWeight(.semibold).foregroundStyle(active ? accent : Color.primary)
+                        .lineLimit(2).truncationMode(item.int("taskNumber") > 0 ? .middle : .tail)
                     Text([item.str("projectName"),lab ? "Lab" : "",item.str("reference")].filter{ !$0.isEmpty }.joined(separator:" · "))
                         .font(.caption).foregroundStyle(.secondary)
                     let reason = item.str("reason")

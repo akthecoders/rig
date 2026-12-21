@@ -26,7 +26,8 @@ type Lesson = {
   title:string; intent:string; applicability:{taskKinds:string[]; requires:string[]; excludes:string[]};
   parameters:Parameter[]; steps:Step[]; demonstration:Input; expiresAt?:number;
 };
-type Origin = {taskId:string; taskRevision:string; sessionId:string; recordedAt:number};
+type Origin = {taskId:string; taskRevision:string; sessionId:string; recordedAt:number;
+  demonstration?:{templateId:string;revision:string;adapted:boolean}};
 type Version = {revision:string; lesson:Lesson; origin:Origin; reason?:string};
 type Status = 'ready'|'inactive'|'paused';
 type ReviewCase = {kind:'fresh'|'negative'|'drift'; input:Input; expected:Status};
@@ -169,7 +170,7 @@ function lesson(value:unknown):Lesson {
     controls.set(step.control,step);
   }
   const {expiresAt}=value;
-  if(expiresAt!==undefined&&(!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()))fail(400,'Choose a future review expiry.');
+  if(expiresAt!==undefined&&(!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()||!Number.isFinite(new Date(expiresAt).getTime())))fail(400,'Choose a future review expiry.');
   const candidate={title:privateText(value.title,120),intent:privateText(value.intent,600),applicability,parameters,steps,
     demonstration:input(value.demonstration),...(expiresAt!==undefined&&{expiresAt})};
   if(assess(candidate,candidate.demonstration).status!=='ready')fail(400,'The demonstration must satisfy the proposed skill.');
@@ -281,6 +282,37 @@ export function skills(db:DatabaseSync,p:string,ctx:Data) {
       .run(...scope,skillId,Number(state.revision),action,Date.now(),body);
     return view(skillId,state);
   }
+  function fromTemplates(){
+    // Offer an editable starting point from an intentionally saved, same-
+    // session demonstration. No browser handles or authority are transferred.
+    return guideTemplate(db,'guide.template.list',ctx,{}).templates.map((template:Data)=>{
+      const controls:Data={},values:Data={},observedOutcomes:Data={},parameters:Data[]=[];
+      const services=new Map<string,string>();
+      const steps=template.steps.map((step:Data,index:number)=>{
+        const control=step.target+'.step'+(index+1),parameterNames:string[]=[];
+        if(step.parameter==='service'){
+          // A choice changes every occurrence of that demonstrated service,
+          // without coupling it to an independently selected second service.
+          let name=services.get(step.service);
+          if(!name){
+            name='service'+(index+1);
+            services.set(step.service,name);
+            parameters.push({name,type:'choice',choices:['routing','media','identity']});
+            values[name]=step.service;
+          }
+          parameterNames.push(name);
+        }
+        controls[control]='guide.v1';
+        observedOutcomes[control]=step.expectedOutcome;
+        return {control,controlRevision:'guide.v1',expectedOutcome:step.expectedOutcome,action:'read',
+          parameterNames,instruction:step.parameter?'Check '+step.level+' logs for the selected service.':'Inspect '+step.target+'.'};
+      });
+      return {templateId:template.templateId,revision:template.revision,lesson:{title:template.name,
+        intent:'Review the observed outcome of the attached demonstration.',parameters,steps,
+        applicability:{taskKinds:[ctx.kind],requires:['attached.fixture'],excludes:[]},
+        demonstration:{taskKind:ctx.kind,facts:['attached.fixture'],controls,values,observedOutcomes}}};
+    });
+  }
   function handle(op:string,a:Data):Data {
     if(op==='skill.list'){
       const items=skillHeads(db,p,ctx.principalId).map(({skillId,state})=>{
@@ -289,30 +321,10 @@ export function skills(db:DatabaseSync,p:string,ctx:Data) {
         const active=activeRevision&&state.review?.revision===activeRevision?
           (activeRevision===candidate.revision?candidate:row(skillId,activeRevision).candidate):undefined;
         return {skillId,revision,withdrawn,activeRevision:active?.revision??null,candidateRevision:candidate.revision,
-          title:candidate.lesson.title,...(active&&{activeTitle:active.lesson.title})};
+          title:candidate.lesson.title,...(active&&{activeTitle:active.lesson.title}),
+          ...(active?.lesson.expiresAt!==undefined&&{activeExpiresAt:active.lesson.expiresAt})};
       });
-      // Offer an editable starting point from an intentionally saved, same-
-      // session demonstration. No browser handles or authority are transferred.
-      const demonstrations=guideTemplate(db,'guide.template.list',ctx,{}).templates.map((template:Data)=>{
-        const controls:Data={},values:Data={},observedOutcomes:Data={},parameters:Data[]=[];
-        const steps=template.steps.map((step:Data,index:number)=>{
-          const control=step.target+'.step'+(index+1),parameterNames:string[]=[];
-          if(step.parameter==='service'){
-            const name='service'+(index+1);
-            parameters.push({name,type:'choice',choices:['routing','media','identity']});
-            parameterNames.push(name);
-            values[name]=step.service;
-          }
-          controls[control]='guide.v1';
-          observedOutcomes[control]=step.expectedOutcome;
-          return {control,controlRevision:'guide.v1',expectedOutcome:step.expectedOutcome,action:'read',
-            parameterNames,instruction:step.parameter?'Check '+step.level+' logs for the selected service.':'Inspect '+step.target+'.'};
-        });
-        return {templateId:template.templateId,revision:template.revision,lesson:{title:template.name,
-          intent:'Review the observed outcome of the attached demonstration.',parameters,steps,
-          applicability:{taskKinds:[ctx.kind],requires:['attached.fixture'],excludes:[]},
-          demonstration:{taskKind:ctx.kind,facts:['attached.fixture'],controls,values,observedOutcomes}}};
-      });
+      const demonstrations=fromTemplates();
       return {schemaVersion:1,items,demonstrations};
     }
     if(op==='skill.teach'){
@@ -320,8 +332,20 @@ export function skills(db:DatabaseSync,p:string,ctx:Data) {
       const count=db.prepare('SELECT count(*) AS n FROM adaptive_skill_events WHERE project_id=? AND principal_id=? AND revision=1')
         .get(...scope)?.n;
       if(Number(count)>=64)fail(413,'Private skill limit reached.');
-      const revision='1';
-      return save(randomUUID(),{revision,candidate:{revision,lesson:lesson(a.lesson),origin:origin()},activeRevision:null,
+      const revision='1',source=origin();
+      let proposed=a.lesson;
+      if(a.demonstration!==undefined){
+        only(a.demonstration,'templateId revision adapt');
+        const {templateId,revision:version,adapt}=a.demonstration;
+        if(adapt!==undefined&&adapt!==true)fail(400,'Invalid demonstration option.');
+        const current=fromTemplates().find((item:Data)=>item.templateId===id(templateId));
+        if(!current||version!==current.revision)stale();
+        if(proposed===undefined)proposed=current.lesson;
+        const adapted=digest(current.lesson)!==digest(proposed);
+        if(adapted&&!adapt)stale();
+        source.demonstration={templateId,revision:version,adapted};
+      }
+      return save(randomUUID(),{revision,candidate:{revision,lesson:lesson(proposed),origin:source},activeRevision:null,
         withdrawn:false},'taught');
     }
     const skillId=id(a.skillId);
@@ -338,7 +362,7 @@ export function skills(db:DatabaseSync,p:string,ctx:Data) {
       if(example.taskKind!==ctx.kind)fail(409,'Select the actual work type of this task.');
       const outcome=assess(lesson,example);
       return {schemaVersion:1,skillId,revision:state.activeRevision,taskId:ctx.taskId,taskRevision:ctx.taskRevision,
-        mode:'guidance_only',...outcome,...(outcome.status==='ready'&&{
+        mode:'guidance_only',...(lesson.expiresAt!==undefined&&{expiresAt:lesson.expiresAt}),...outcome,...(outcome.status==='ready'&&{
           steps:lesson.steps.map(({parameterNames,...step})=>({...step,
             parameters:Object.fromEntries(parameterNames.map(name=>[name,example.values[name]]))})),
         })};

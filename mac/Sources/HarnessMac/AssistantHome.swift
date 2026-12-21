@@ -177,7 +177,7 @@ struct AssistantScreen: View {
                         .accessibilityAddTraits(.isHeader)
                         .padding(.top,8).padding(.bottom,compact ? 15 : 24)
                     if compact && m.selected {
-                        Label(m.work.str("title"),systemImage:"bookmark").foregroundStyle(.secondary)
+                        Label(m.work.taskDisplayTitle,systemImage:"bookmark").foregroundStyle(.secondary)
                             .lineLimit(2).multilineTextAlignment(.center).padding(.bottom,12)
                     }
                     composer.frame(maxWidth:760).disabled(m.runningAction || m.voice.conversing)
@@ -257,7 +257,7 @@ struct AssistantScreen: View {
         .sheet(isPresented:Binding(get:{ !preview.isEmpty },set:{ if !$0 { preview = [:] } })) {
             VStack(alignment:.leading,spacing:14) {
                 Label(preview.str("projectName"),systemImage:"folder").foregroundStyle(.secondary)
-                Text(preview.str("title")).font(.title2.bold())
+                Text(preview.taskDisplayTitle).font(.title2.bold())
                 let details = [preview.str("reference"),preview.str("kind").capitalized,preview.str("reason")].filter { !$0.isEmpty }
                 if !details.isEmpty { Text(details.joined(separator:" · ")).foregroundStyle(.secondary) }
                 HStack {
@@ -454,8 +454,8 @@ struct AssistantScreen: View {
         @Bindable var voice = m.voice
         if voice.canChat && m.canAttachCheckpoint {
             Toggle("Include checkpoint",isOn:$voice.includeCheckpoint)
-                .help(!voice.chatDestination.isEmpty ? "Send the saved checkpoint for \(m.work.str("title")) to \(voice.chatDestination)" :
-                    "Attach the saved checkpoint for \(m.work.str("title"))")
+                .help(!voice.chatDestination.isEmpty ? "Send the saved checkpoint for \(m.work.taskDisplayTitle) to \(voice.chatDestination)" :
+                    "Attach the saved checkpoint for \(m.work.taskDisplayTitle)")
                 .disabled(voice.conversing || m.runningAction)
         }
         if voice.canSpeak {
@@ -483,7 +483,7 @@ struct AssistantScreen: View {
                 if !tasks.isEmpty {
                     Divider()
                     ForEach(Array(tasks.enumerated()),id:\.offset) { _, item in
-                        Button(item.str("projectName")+" · "+item.str("title")) {
+                        Button(item.str("projectName")+" · "+item.taskDisplayTitle) {
                             m.clearPrompt()
                             m.question = "Open " + item.str("taskId")
                             search.wrappedValue = true
@@ -554,7 +554,7 @@ struct AssistantScreen: View {
                 ForEach(Array(tasks.prefix(3).enumerated()),id:\.offset) { _, item in
                     Button { previewTask(item) } label: {
                         WorkGlyph(kind:item.str("kind"))
-                    }.buttonStyle(.plain).accessibilityLabel(item.str("title")).help(item.str("projectName")+" · "+item.str("title"))
+                    }.buttonStyle(.plain).accessibilityLabel(item.taskDisplayTitle).help(item.str("projectName")+" · "+item.taskDisplayTitle)
                 }
                 Button("Inbox",systemImage:"tray",action:browse)
             }

@@ -4,7 +4,7 @@ import {digest, fail, id, missing, stale, type Data} from '../contracts.ts';
 import {Fault} from '../registry.ts';
 import {sourceWorkspace, unified} from '../source-files.ts';
 import {verifyPatch, type PatchTarget} from './patch.ts';
-import {reversalOrder} from './continuity.ts';
+import {reversalLifetime as reviewLifetime,reversalOrder,reversalReceipt} from './continuity.ts';
 
 export const reversalSchema = `
 CREATE TABLE adaptive_delivery_reversals (
@@ -18,7 +18,6 @@ CREATE TABLE adaptive_delivery_reversals (
 ) STRICT;`;
 
 const where = 'project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=? AND delivery_id=?';
-const reviewLifetime = 10 * 60_000;
 function reviewStatus(row:Data,now=Date.now()){
   if(row.receipt)return 'reversed';
   const {reviewed_at:start,expires_at:end}=row;
@@ -62,7 +61,7 @@ export function snapshotReversal(
   const report = (row: Data, status = reviewStatus(row)) =>
     ({...common, reviewId: row.review_id, previewDigest: row.preview_digest,
       reviewedAt: row.reviewed_at, reviewedBy: ctx.principalId, expiresAt: row.expires_at, status,
-      ...(row.receipt && {receipt: JSON.parse(String(row.receipt))})});
+      ...(row.receipt && {receipt: reversalReceipt(row,exact.files)})});
   const read = (reviewId: string) => {
     const row = db.prepare('SELECT * FROM adaptive_delivery_reversals WHERE '+where+' AND review_id=?')
       .get(...bindings, reviewId);

@@ -6,8 +6,9 @@ const mark=kind=>`<span class="umark ${symbol(kind)}">${ic(symbol(kind),18)}</sp
 export const button=(id,html,cls='ubare',i='',title='')=>`<button type="button" data-act="${id}" data-i="${esc(i)}" class="${cls}" ${title?`title="${esc(title)}" aria-label="${esc(title)}"`:''}>${html}</button>`;
 export const icon=(id,glyph,title,cls='ui')=>button(id,ic(glyph),cls,'',title);
 export const item=(act,glyph,label,detail='',i='')=>button(act,`${ic(glyph,19)}<span>${esc(label)}${detail?`<small>${esc(detail)}</small>`:''}</span>${ic('right',15)}`,'menuItem',i);
+export const taskTitle=t=>t?.taskNumber?t.title+' · Task '+t.taskNumber:t?.title;
 export const taskLabel=t=>[t.projectName,t.reference||t.taskId?.slice(0,8),t.reason&&t.reason!=='Available'?t.reason:types[t.kind]?.[0]].filter(Boolean).join(' · ');
-export const workItem=(t,i,act='open',cls='aTask')=>button(act,`${mark(t.kind)}<span class="aMeta"><strong>${esc(t.title)}</strong><small>${esc(taskLabel(t))}</small></span>${ic('right',15)}`,cls,i);
+export const workItem=(t,i,act='open',cls='aTask')=>button(act,`${mark(t.kind)}<span class="aMeta"><strong>${esc(taskTitle(t))}</strong><small>${esc(taskLabel(t))}</small></span>${ic('right',15)}`,cls,i);
 const shortcut=(action,glyph,title,label)=>button(action,`<span class="umark ${glyph}">${ic(glyph,18)}</span><span class="aMeta"><strong>${title}</strong><small>${label}</small></span>${ic('right',15)}`,'aTask');
 const projectScope=label=>button('scope',`${ic('folder',16)}<span class="truncate">${esc(label)}</span>${ic('fold',13)}`,'ubare projectScope','','Switch project');
 const brand=`${rmark} Rig`;
@@ -42,7 +43,7 @@ export function assistantInput({chat,result,mode,task,attach,savedContext,paper,
     ${result?`<section class="stack">${result.request?`<div class="bubble user"><small>You</small>${esc(result.request)}</div>`:''}<h2>${esc(result.summary)}</h2>${result.choices.map((t,i)=>workItem(t,i,'choose','aOption')).join('')}
     ${result.cta?button(result.cta.id,esc(result.cta.label),'aWorkspace'):''}</section>`:''}</div>`:''}
     <div class="aPromptArea${handsFree?' aConversing':''}">
-      ${task?`<div class="scopeHint">${ic(symbol(task.kind),15)} <span class="truncate">${esc(task.title)}</span> ${mode.chat?`<label><input type="checkbox" id="attach" ${attach?'checked':''}> Include checkpoint</label>`:''}</div>`:''}
+      ${task?`<div class="scopeHint">${ic(symbol(task.kind),15)} <span class="truncate">${esc(taskTitle(task))}</span> ${mode.chat?`<label><input type="checkbox" id="attach" ${attach?'checked':''}> Include checkpoint</label>`:''}</div>`:''}
       ${mode.chat&&attach&&savedContext?`<details class="attachedCheckpoint">
         <summary>Included saved checkpoint · revision ${esc(savedContext.revision)}</summary>
         <small>Only these saved values are attached. Drafts stay on this device.</small>
@@ -81,8 +82,8 @@ export function home(state){
   const important=rowsFor(tasks,needsAttention,Infinity),count=important.length;
   const inboxText=count?`${count} ${count===1?'task':'tasks'} need${count===1?'s':''} attention`:'Inbox is clear';
   const nodes=tasks.slice(0,4).map((task,i)=>button('preview',`<span class="aMedal">${ic(symbol(task.kind),20)}</span>
-    <span class="aNodeCopy"><span>${esc(task.reference||types[task.kind]?.[0]||'Task')}</span><strong>${esc(task.title)}</strong></span>`,
-    'aNode '+(i%2?'east':'west')+' '+(types[task.kind]?task.kind:'local'),i,task.title+' · '+taskLabel(task))).join('');
+    <span class="aNodeCopy"><span>${esc(task.reference||types[task.kind]?.[0]||'Task')}</span><strong>${esc(taskTitle(task))}</strong></span>`,
+    'aNode '+(i%2?'east':'west')+' '+(types[task.kind]?task.kind:'local'),i,taskTitle(task)+' · '+taskLabel(task))).join('');
   const tabs=Object.entries(assistantLayouts).map(([id,[label,glyph]])=>
     `<button type="button" data-act="layout" data-i="${id}" aria-pressed="${layout===id}">${ic(glyph,15)}${label}</button>`).join('');
   const empty=tasks.length?'':`<div class="aSuggestions aStart">${nav(projectName?'task':'project','plus',projectName?'New task':'Create a project')}${mode.central?nav('directory','web','Shared projects'):nav('relay','build','Explore Relay')}</div>`;
@@ -147,7 +148,7 @@ export function workFrame({project,task,tab,tabs,night,focus,main,side,caption,n
               <div class="uwhere"><span class="truncate">${project?.lab?'Fictional lab':'Private'}</span>
                 ${task?icon('sessions','clock','Sessions')+icon('ask-side','spark','Ask Rig beside work'):''}${icon('focus',focus?'collapse':'focus',focus?'Leave focus mode':'Focus mode')}</div>
             </div>
-            <h1>${esc(task?.title||project?.name||'My work')}</h1>
+            <h1>${esc(taskTitle(task)||project?.name||'My work')}</h1>
             <div class="usub">${esc(caption)}</div>
           </div>
           <div class="utabs">${tabs.map(([id,title,glyph])=>button('tab',ic(glyph,15)+esc(title),tab===id?'on':'',id)).join('')}</div>
@@ -250,7 +251,7 @@ export function reviewFrame({paper,project,task,night,focus,bodyMode,blocks,thre
   return `<div id="studio" class="reviewShell ${night?'unight':''} ${focus?'ufocus':''}">
     <header class="readerHead uf ubetween">
       <div class="uf">${icon('back-doc','back','All documents')}${button('assistant',brand,'urig','','Rig Assistant')}
-        <span class="trail truncate">/　${esc(project.name)}　/　${esc(task.reference||task.title)}</span></div>
+        <span class="trail truncate">/　${esc(project.name)}　/　${esc(task.taskNumber?taskTitle(task):task.reference||task.title)}</span></div>
       <div class="uf">${button('body-mode',ic(edit?'eye':'pen',16)+(edit?'Read':'Editor'),'ubare')}
         ${button('comment-selected',ic('comment',16)+' Comment','ub mainact')}
         ${button('threads',ic('list',16)+' Threads · '+count,'ub')}${icon('ask-side','spark','Ask Rig beside work')}${icon('focus',focus?'collapse':'focus',focus?'Leave focus mode':'Focus mode')}</div>

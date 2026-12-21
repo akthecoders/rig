@@ -158,6 +158,13 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
             !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty
     }
 
+    func isShowing(_ page: WebGuideImportedPage) -> Bool {
+        guard ready, !unavailable, let web, let operation, operation.committed,
+              operation.page.id == page.id, operation.page.presentation == page.presentation,
+              web.url == page.address else { return false }
+        return isPresented(web)
+    }
+
     private func invalidateHighlight() {
         highlightID = nil
         observation = nil

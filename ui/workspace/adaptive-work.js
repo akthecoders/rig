@@ -207,9 +207,13 @@ function goalDetail(s,t){
   </section>`;
 }
 
+function expiryDate(expiresAt){
+  return expiresAt&&expiresAt<=8640000000000000?new Date(expiresAt).toISOString().split('T')[0]:'';
+}
+
 function skillProcedure(s,t){
   const {field,area,select,btn,submit}=t,form=s.skillForm;
-  const expires=form.expiresAt?new Date(form.expiresAt).toISOString().slice(0,10):'';
+  const expires=expiryDate(form.expiresAt);
   return `<form data-ad-form="skill-procedure" class="ad-section ad-fields">
     <h3>${s.skill?'Propose a correction':'Teach a private skill'}</h3>
     ${field('title','Title',form.title,'required maxlength="120"')}${area('intent','What does this procedure accomplish?',form.intent,'required maxlength="600"')}
@@ -270,7 +274,8 @@ function skillForm(s,t){
   if(s.skillMode==='procedure')return skillProcedure(s,t);
   const {btn,submit}=t;
   return `<form class="ad-section ad-fields" data-ad-form="skill-save">
-    <h3>Record the demonstrated inputs</h3><p>Use values from the completed task and the control revisions you observed.</p>
+    <h3>Record the demonstrated inputs</h3>
+    ${s.templateSource?'<p>Based on your saved demonstration, revision '+t.esc(s.templateSource.revision)+'. If the recording changes, reopen it before saving. The draft only provides guidance after review.</p>':''}<p>Use values from the completed task and the control revisions you observed.</p>
     <datalist id="ad-task-kinds">${s.skillForm.applicability.taskKinds.map(kind=>`<option value="${t.esc(kind)}"></option>`).join('')}</datalist>
     ${inputFields(s.skillForm,s.skillDemo??seedInput(s.skillForm),'demo',t)}
     <div class="ad-actions">${submit('Save skill draft')}${btn('skill-back-procedure','Back to procedure')}</div>
@@ -285,6 +290,14 @@ function skillDetail(s,t){
   const approved=skill.activeRevision===skill.candidate.revision;
   const active=approved?skill.candidate:skill.previous?.revision===skill.activeRevision?skill.previous:undefined;
   const activeLesson=active?.lesson;
+  const deadline=(role,lesson)=>{
+    const at=lesson?.expiresAt;
+    if(at===undefined)return '';
+    const date=expiryDate(at)?new Date(at).toUTCString():at+' ms since epoch';
+    return `<p data-skill-expiry="${role}" data-at="${esc(at)}" role="status">
+      ${role==='active'?'Active review':'Candidate'} expiry · ${esc(date)}
+      <strong hidden>Expired. Propose a correction with a future expiry and review the new revision.</strong></p>`;
+  };
   const cases=[
     ['fresh','Fresh task','Change a parameter or apply the same steps in a different eligible context.',
       {...candidate.demonstration},true],
@@ -296,8 +309,11 @@ function skillDetail(s,t){
     <div class="ad-actions">${btn('skill-list','All skills')}${btn('skill-refresh','Refresh')}</div>
     <article class="ad-card ad-accent"><div class="ad-row"><h3>${esc(candidate.title)}</h3>
       <span class="ad-status">${approved?'Approved':active?'Correction pending review':'Review pending'}</span></div>
-      <p>${esc(candidate.intent)}</p><small>Candidate revision ${esc(skill.candidate.revision)}${skill.activeRevision?' · Active revision '+esc(skill.activeRevision):''}</small>
+      <p>${esc(candidate.intent)}</p>
+      ${skill.candidate.origin?.demonstration?'<p>'+(skill.candidate.origin.demonstration.adapted?'Adapted':'Copied')+' from demonstration revision '+esc(skill.candidate.origin.demonstration.revision)+'</p>':''}
+      <small>Candidate revision ${esc(skill.candidate.revision)}${skill.activeRevision?' · Active revision '+esc(skill.activeRevision):''}</small>
       ${!approved&&active?'<small>Trying this skill uses the active version of '+esc(active.lesson.title)+'.</small>':''}
+      ${approved?'':deadline('candidate',candidate)}${deadline('active',activeLesson)}
       ${skill.candidate.reason?`<p>${esc(skill.candidate.reason)}</p>`:''}
       <div class="ad-actions">${skill.reviewDigest?btn('skill-review-open','Review skill',{primary:true}):''}
         ${active?btn('skill-use-open',approved?'Try in this task':'Try active revision '+active.revision,{primary:approved}):''}
@@ -322,7 +338,7 @@ function skillDetail(s,t){
       <datalist id="ad-task-kinds">${activeLesson.applicability.taskKinds.map(kind=>`<option value="${esc(kind)}"></option>`).join('')}</datalist>
       ${inputFields(activeLesson,{taskKind:s.taskKind},'use',t,{fixedKind:true})}
       <div class="ad-actions">${submit('Check and show steps')}${btn('skill-edit-cancel','Cancel')}</div></form>`:''}
-    ${active&&s.skillResult?.skillId===skill.skillId&&s.skillResult.revision===active.revision?`<section class="ad-card"><h3>${esc(pretty(s.skillResult.status))}</h3>${t.lineList(s.skillResult.reasons)}
+    ${active&&s.skillResult?.skillId===skill.skillId&&s.skillResult.revision===active.revision?`<section class="ad-card" data-skill-result><h3>${esc(pretty(s.skillResult.status))}</h3>${t.lineList(s.skillResult.reasons)}
       ${s.skillResult.steps?`<p>Guidance for the supplied observations.</p><ol class="ad-plan">${s.skillResult.steps.map(step=>
         `<li><strong>${esc(step.instruction)}</strong><small>${esc(step.expectedOutcome)}</small>
           ${Object.keys(step.parameters).length?`<p>${esc(Object.entries(step.parameters).map(([key,val])=>key+' = '+val).join(' · '))}</p>`:''}</li>`).join('')}</ol>`:''}</section>`:''}
@@ -531,6 +547,7 @@ function deliveryChecks(s,t){
   const {esc,select,btn,submit}=t,report=s.checkReport;
   if(!s.checkFiles&&!report?.runner)return btn('delivery-checks-open','Assess saved check evidence');
   const pin=s.delivery.repair;
+  const overBudget=report?.repairSteps>s.manifest.policy.maxSteps;
   const choices=(s.checkFiles??[]).filter(file=>file.kind==='ci'&&!file.hasDraft&&!file.conflict);
   const available=new Set(choices.map(file=>file.fileId));
   for(const fileId of s.checkIds??[]){
@@ -555,6 +572,8 @@ function deliveryChecks(s,t){
     ${report?`<div data-check-report tabindex="-1"><h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
       ${!report.runner&&!report.evidenceBlock&&testReportFormats[s.manifest.policy.toolchain]?btn('tap-start','Import '+testReportFormats[s.manifest.policy.toolchain]+(['swift','jvm'].includes(s.manifest.policy.toolchain)?'':' or JUnit XML')):''}
       ${t.lineList(report.gaps)}
+      ${overBudget?`<p>With these failures, a repair needs at least ${esc(report.repairSteps)} steps.
+        The limit is ${esc(s.manifest.policy.maxSteps)}. Change the manifest and supply fresh reports for a new comparison.</p>`:''}
       ${!report.evidenceBlock&&report.checkReview&&s.delivery.reviewDigest?(s.checkedPin===report.checkReview.pin?`<article class="ad-card">
         <h4>Record the private review with these reports?</h4>
         <p>${esc(s.delivery.bundle.repository)} · Revision ${esc(s.delivery.revision)} · ${report.observations.length} supplied observations. Any change or expiry invalidates this review.</p>
@@ -565,7 +584,7 @@ function deliveryChecks(s,t){
       <ol class="ad-plan">${report.observations.map(row=>`<li><strong>${esc(pretty(row.trial)+' '+row.stage+' · '+row.checkId)}</strong>
         <small>${esc(pretty(row.outcome))}${row.receiptId?' · '+esc(row.observer)+' · '+esc(row.receiptId):''}</small>
         ${row.diagnostic?`<p>${esc(row.diagnostic.name)} · Line ${esc(row.diagnostic.line)} · ${esc(row.diagnostic.message)}</p>`:''}
-        ${!report.evidenceBlock&&(!report.runner||report.runner.next.repairs?.some(r=>r.receiptId===row.receiptId))&&
+        ${!overBudget&&!report.evidenceBlock&&(!report.runner||report.runner.next.repairs?.some(r=>r.receiptId===row.receiptId))&&
           row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage)&&!s.previousCheckDelivery&&!s.delivery.repair?
           btn('delivery-repair-open','Prepare repair',{id:row.receiptId}):''}</li>`).join('')}</ol>
       <details><summary>Report format and exact patch digests</summary>
@@ -585,17 +604,25 @@ function deliveryRehearsal(s,t){
   const manifest=s.manifest;
   const simulation=s.simulation;
   if(!manifest){
-    const choices=(name,entries)=>entries.map(([key,label])=>
-      `<label><input type="checkbox" name="${name}" value="${key}"><span>${label}</span></label>`).join('');
+    const draft=s.manifestDraft;
+    const choices=(name,entries)=>entries.map(([key,label])=>{
+      const selected=draft?.[name].some(id=>key==='toolchain'?['build','typecheck'].includes(id):id===key);
+      return `<label><input type="checkbox" name="${name}" value="${key}" ${selected?'checked':''}><span>${label}</span></label>`;
+    }).join('');
     return `<form class="ad-card ad-accent ad-fields" data-ad-form="delivery-manifest"><h3>Verification plan</h3>
       <p>Choose the checks for this patch to compare saved evidence or rehearse outcomes.</p>
-      ${select('toolchain','Toolchain',[['node','Node'],['go','Go'],['python','Python'],['swift','Swift'],['jvm','JVM']],'node')}
+      ${select('toolchain','Toolchain',[['node','Node'],['go','Go'],['python','Python'],['swift','Swift'],['jvm','JVM']],draft?.toolchain??'node')}
       <fieldset class="ad-checklist"><legend>Baseline and candidate checks</legend>
         ${choices('checks',[['toolchain','Toolchain validation'],['unit','Unit'],['contract','Contract']])}</fieldset>
       <fieldset class="ad-checklist"><legend>Independent cases</legend>
         ${choices('withheld',[['independent-unit','Independent unit'],['independent-contract','Independent contract'],['negative-case','Negative case']])}</fieldset>
-      <div class="ad-form-grid">${field('maxSeconds','Time limit in seconds','60','type="number" min="1" max="180" required')}
-        ${field('maxOutputBytes','Output budget in bytes','16384','type="number" min="1024" max="65536" required')}</div>
+      <p id="ad-step-help">Leave the step limit blank to use the minimum. Each check takes two steps, one for the baseline and one for the candidate.
+        Each independent case costs one. A repair repeats the candidate and independent checks and retests every failure.
+        With one check and one independent case, the minimum is 3. Choose 4 to cover both failing.</p>
+      <div class="ad-form-grid">
+        ${field('maxSteps','Step limit (up to 12)',draft?.maxSteps??'','type="number" min="3" max="12" step="1" placeholder="Minimum" aria-describedby="ad-step-help"')}
+        ${field('maxSeconds','Time limit in seconds',draft?.maxSeconds??'60','type="number" min="1" max="180" required')}
+        ${field('maxOutputBytes','Output budget in bytes',draft?.maxOutputBytes??'16384','type="number" min="1024" max="65536" required')}</div>
       <div class="ad-actions">${submit('Review manifest')}${btn('delivery-manifest-close','Cancel')}</div>
     </form>`;
   }
@@ -660,9 +687,10 @@ function sameCriteria(left,right){
 }
 
 function guideDraft(current,form,t){
+  const expires=form.get('expires');
   return {
     ...current,title:form.get('title'),intent:form.get('intent'),reason:form.get('reason')??undefined,
-    expiresAt:form.get('expires')?Date.parse(form.get('expires')+'T00:00:00Z'):undefined,
+    expiresAt:expires===expiryDate(current.expiresAt)?current.expiresAt:expires?Date.parse(expires+'T00:00:00Z'):undefined,
     applicability:{taskKinds:list(form.get('kinds'),t),requires:list(form.get('requires'),t),excludes:list(form.get('excludes'),t)},
     parameters:current.parameters.map((_,i)=>{
       const type=form.get('parameter-type'+i),name=form.get('parameter-name'+i);
@@ -859,18 +887,21 @@ async function skillAction(s,action,id,form,call,t,binding){
   switch(action){
     case 'load':case 'skill-list':{
       const list=await call('skill.list');
-      s.items=list.items;s.demonstrations=list.demonstrations;s.skill=s.skillMode=undefined;return;
+      s.items=list.items;s.demonstrations=list.demonstrations;s.skill=s.skillMode=s.templateSource=undefined;return;
     }
-    case 'skill-demonstration':
+    case 'skill-demonstration':{
+      const {templateId,revision,lesson}=s.demonstrations[Number(id)];
       s.skill=undefined;s.skillMode='procedure';
-      s.skillForm=structuredClone(s.demonstrations[Number(id)].lesson);
+      s.templateSource={templateId,revision,adapt:true};
+      s.skillForm=structuredClone(lesson);
       s.skillDemo=s.skillForm.demonstration;return;
+    }
     case 'skill-open':return open(id);
     case 'skill-refresh':return open(s.skill.skillId);
     case 'skill-new':
-      s.skill=undefined;s.skillMode='procedure';s.skillDemo=undefined;
+      s.skill=s.templateSource=undefined;s.skillMode='procedure';s.skillDemo=undefined;
       s.skillForm={title:'',intent:'',applicability:{taskKinds:[],requires:[],excludes:[]},parameters:[],steps:[skillStep()]};return;
-    case 'skill-correct':s.skillMode='procedure';s.skillForm=structuredClone(s.skill.candidate.lesson);
+    case 'skill-correct':s.templateSource=undefined;s.skillMode='procedure';s.skillForm=structuredClone(s.skill.candidate.lesson);
       s.skillDemo=s.skillForm.demonstration;return;
     case 'skill-add-parameter':case 'skill-remove-parameter':case 'skill-add-step':case 'skill-remove-step':
       s.skillForm=guideDraft(s.skillForm,form,t);
@@ -885,7 +916,7 @@ async function skillAction(s,action,id,form,call,t,binding){
     case 'skill-save':{
       const {reason,...procedure}=s.skillForm;
       const lesson={...procedure,demonstration:guideInput(procedure,form,'demo',t)};
-      s.skill=s.skill?await call('skill.correct',{...target(),lesson,reason}):await call('skill.teach',{expectedTaskRevision,lesson});
+      s.skill=s.skill?await call('skill.correct',{...target(),lesson,reason}):await call('skill.teach',{expectedTaskRevision,lesson,...(s.templateSource&&{demonstration:s.templateSource})});
       s.skillMode=undefined;return;
     }
     case 'skill-review-open':s.skillMode='review';return;
@@ -900,7 +931,10 @@ async function skillAction(s,action,id,form,call,t,binding){
       const {activeRevision,skillId,candidate,previous}=s.skill;
       const lesson=(activeRevision===candidate.revision?candidate:previous).lesson;
       const input={...guideInput(lesson,form,'use',t),taskKind:binding.taskKind};
-      s.skillResult=await call('skill.use',{skillId,revision:activeRevision,expectedTaskRevision,input});
+      const result=await call('skill.use',{skillId,revision:activeRevision,expectedTaskRevision,input});
+      if(result.mode!=='guidance_only'||result.skillId!==skillId||result.revision!==activeRevision||
+        result.taskRevision!==expectedTaskRevision)throw Error('Refresh the skill to check the current review.');
+      s.skillResult=result;
       s.skillMode=undefined;return;
     }
     case 'skill-withdraw-open':s.skillMode='withdraw';return;
@@ -914,7 +948,7 @@ async function deliveryAction(s,action,id,form,call,t,binding){
   if(action.startsWith('change-'))return changeAction(s,action,form,call,binding);
   if(action.startsWith('tap-'))return tapAction(s,action,form,call,target);
   const clearRehearsal=()=>{s.checkedPin=s.match=s.portable=s.selectedChanges=s.change=s.tap=s.repair=undefined;s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
-    s.checkIds=s.previousCheckDelivery=undefined;};
+    s.checkIds=s.previousCheckDelivery=s.manifestDraft=undefined;};
   const open=async deliveryId=>{s.delivery=await call('delivery.get',{deliveryId});s.deliveryReview=s.deliveryEdit=false;clearRehearsal();};
   switch(action){
     case 'load':case 'delivery-list':{
@@ -1010,9 +1044,11 @@ async function deliveryAction(s,action,id,form,call,t,binding){
     case 'delivery-review-close':s.deliveryReview=false;return;
     case 'delivery-review':
       s.delivery=await call('delivery.review',{...target(),reviewDigest:s.delivery.reviewDigest});s.deliveryReview=false;clearRehearsal();return;
-    case 'delivery-manifest-open':
+    case 'delivery-manifest-open':{
       if(s.delivery.repair)return deliveryAction(s,'delivery-retest',id,form,call,t,binding);
-      clearRehearsal();s.deliveryRehearsal=true;return;
+      const draft=s.manifest?.policy;
+      clearRehearsal();s.manifestDraft=draft;s.deliveryRehearsal=true;return;
+    }
     case 'delivery-manifest-close':clearRehearsal();return;
     case 'delivery-runner-assess':{
       const opened=s.prepReconciled,input=s.prepRunnerInput,base=target();
@@ -1045,8 +1081,13 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       const {toolchain,maxSeconds,maxOutputBytes}=Object.fromEntries(form);
       const checks=form.getAll('checks').map(check=>check==='toolchain'?['go','swift','jvm'].includes(toolchain)?'build':'typecheck':check);
       const withheld=form.getAll('withheld');
-      const policy={toolchain,checks,withheld,maxSteps:checks.length*2+withheld.length,maxSeconds:Number(maxSeconds),maxOutputBytes:Number(maxOutputBytes)};
-      s.manifest=await call('delivery.manifest',{...target(),policy});return;
+      if(!checks.length||!withheld.length)throw Error('Select at least one baseline and candidate check and one independent case.');
+      const minimum=checks.length*2+withheld.length;
+      const maxSteps=Number(form.get('maxSteps')||minimum);
+      if(!Number.isSafeInteger(maxSteps)||maxSteps<minimum||maxSteps>12)
+        throw Error(`These checks need at least ${minimum} steps. Enter a whole number from ${minimum} to 12 or leave the limit blank.`);
+      const policy={toolchain,checks,withheld,maxSteps,maxSeconds:Number(maxSeconds),maxOutputBytes:Number(maxOutputBytes)};
+      s.manifest=await call('delivery.manifest',{...target(),policy});s.manifestDraft=undefined;return;
     }
     case 'delivery-checks-open':
     case 'delivery-assess-checks':{

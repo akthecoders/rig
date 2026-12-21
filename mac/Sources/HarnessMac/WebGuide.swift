@@ -139,6 +139,25 @@ final class WebGuideSession {
     fileprivate private(set) var unavailable = false
     private(set) var failureStage = ""
     @ObservationIgnored var onInvalidation: (@MainActor () -> Void)?
+    @ObservationIgnored private var recorder: (id: UUID, append: @MainActor (WebGuidePage, String) -> Void)?
+    var recordingID: UUID? { recorder?.id }
+
+    func startRecording(_ id: UUID, append: @escaping @MainActor (WebGuidePage, String) -> Void) {
+        recorder = (id, append)
+    }
+
+    func stopRecording(_ id: UUID) {
+        if recordingID == id { recorder = nil }
+    }
+
+    // A click or confirmed Act can finish after review, discard, or the
+    // beginning of a new recording. Only its original recorder may see it.
+    func record(_ id: UUID?, route: WebGuideRoute, query: FixtureLogQuery?) {
+        guard let id, let recorder, recorder.id == id, let page = presentedPage,
+              page.route == route, page.query == query, route != .logs || query != nil,
+              let outcome else { return }
+        recorder.append(page, outcome)
+    }
 
     private(set) var localSite = false
     private var site: LocalGuideSite?
@@ -380,6 +399,7 @@ final class WebGuideSession {
 
     private func invalidate(failed: Bool) {
         guard attachmentID != nil else { return }
+        recorder = nil
         if failed {
             if let pending=load {
                 failureStage = pending.committed ? "finish" : pending.responseAccepted ? "commit" :

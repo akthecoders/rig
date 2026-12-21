@@ -75,10 +75,26 @@ export function snapshotContext(db:DatabaseSync,ids:Keys,revision:number,head?:H
     .run(...ids,revision,head?JSON.stringify(head):null,active.length?JSON.stringify(active):null);
 }
 
+// Store only opaque receipt fingerprints. A previously seen receipt must
+// not become new merely because a different receipt has been withdrawn.
+function priorReceipts(raw:unknown,scope:string){
+  const empty=new Set<string>();
+  if(typeof raw!=='string'||raw.length>9000||!raw.startsWith('{'))return empty;
+  try{
+    const marker=JSON.parse(raw);
+    if(marker?.version===2&&marker.scope===scope&&Array.isArray(marker.refs)&&marker.refs.length<=128&&
+      marker.refs.every((ref:unknown)=>typeof ref==='string'&&/^[a-f0-9]{64}$/.test(ref)))return new Set<string>(marker.refs);
+  }catch{/* A malformed marker cannot suppress a new observation. */}
+  return empty;
+}
+
 // Only a currently visible private receipt may contribute. A native
 // observation has one exact snapshot. An ordinary delivery creates a new
 // task with its own set of incoming files. Never inspect file contents.
-export function intakeAttention(db:DatabaseSync,ids:Keys,principal:string){
+export function intakeAttention(db:DatabaseSync,ids:Keys,principal:string,sessionId?:string){
+  // The task-level inbox and an unscoped work.get navigate to the first
+  // intake session. A different session can review the shared checkpoint
+  // but must never receive or acknowledge that session's review challenge.
   const rows=db.prepare(`SELECT r.event_key,r.body_hash,r.session_id,r.created,
       f.file_id,f.base_digest,f.revision,f.generation,owner.generation AS profileGeneration
     FROM incoming_receipts r
@@ -88,40 +104,54 @@ export function intakeAttention(db:DatabaseSync,ids:Keys,principal:string){
     JOIN root_identity root ON root.project_id=r.project_id
     LEFT JOIN provider_incident_observations o ON o.project_id=r.project_id AND o.event_key=r.event_key
     JOIN incoming_inputs i ON i.project_id=r.project_id AND i.work_item_id=r.work_item_id AND i.task_id=r.task_id
-      AND (o.file_id IS NULL OR i.file_id=o.file_id)
+      AND (i.file_id=o.file_id OR o.file_id IS NULL AND NOT EXISTS(
+        SELECT 1 FROM incoming_receipts other WHERE other.project_id=r.project_id
+          AND other.work_item_id=r.work_item_id AND other.task_id=r.task_id AND other.event_key<>r.event_key))
     JOIN source_entries f ON f.project_id=i.project_id AND f.file_id=i.file_id
       AND f.principal_id=s.principal_id AND f.generation=root.generation
     WHERE r.project_id=? AND r.work_item_id=? AND r.task_id=? AND s.principal_id=?
-    ORDER BY r.event_key,f.file_id LIMIT 129`).all(...ids,principal);
+      AND r.session_id=(SELECT session_id FROM incoming_receipts
+        WHERE project_id=? AND work_item_id=? AND task_id=? ORDER BY rowid LIMIT 1)
+      AND (? IS NULL OR r.session_id=?)
+    ORDER BY r.event_key,f.file_id LIMIT 129`).all(...ids,principal,...ids,sessionId??null,sessionId??null);
   if(!rows.length||rows.length>128)return;
   // Receipt identity, not a clock or a reported state, detects updates.
   // Two admissions can share a millisecond. A late report is still new.
   const receipts=new Set(rows.map(row=>row.event_key));
-  const token=digest(['intake.seen.v1',ids,principal,rows[0].generation,[...receipts]]);
+  const legacy=digest(['intake.seen.v1',ids,principal,rows[0].generation,[...receipts]]);
   const seen=db.prepare('SELECT token FROM task_intake_seen WHERE '+clause+' AND principal=?').get(...ids,principal);
-  return {token,proof:digest([token,rows]),unreviewed:seen?.token!==token,
+  const scope=digest(['intake.seen.v2',ids,principal,rows[0].generation]);
+  const prior=priorReceipts(seen?.token,scope);
+  const current=new Set(rows.map(row=>digest([scope,row.session_id,row.event_key,row.body_hash])));
+  const unreviewed=seen?.token!==legacy&&[...current].some(ref=>!prior.has(ref));
+  // Marking a new update must not erase an earlier seen marker during
+  // partial access. Bind the review challenge to visible inputs only.
+  const refs=[...new Set([...current,...prior])].slice(0,128);
+  const token=JSON.stringify({version:2,scope,refs});
+  return {token,proof:digest([legacy,rows]),unreviewed,
     at:Math.max(...rows.map(row=>Number(row.created)))};
 }
 
-export function attention(db:DatabaseSync,ids:Keys,revision:number,principal:string,canUseIntake=false){
+export function attention(db:DatabaseSync,ids:Keys,revision:number,principal:string,canUseIntake=false,sessionId?:string){
   const active=signals(db,ids);
   const checkpointToken=digest([1,ids,principal,revision,active]);
   const last=db.prepare('SELECT token FROM task_seen WHERE '+clause+' AND principal=?').get(...ids,principal);
   const checkpointPending=(revision>0||active.length>0)&&last?.token!==checkpointToken;
-  const intake=canUseIntake?intakeAttention(db,ids,principal):undefined;
+  const intake=canUseIntake?intakeAttention(db,ids,principal,sessionId):undefined;
   const reviewToken=intake?digest(['task.review.v2',checkpointToken,intake.proof]):checkpointToken;
   return {active,reviewToken,checkpointToken,checkpointPending,intake,unreviewed:checkpointPending||!!intake?.unreviewed};
 }
-export function markReviewed(db:DatabaseSync,ids:Keys,revision:number,principal:string,token:unknown,canUseIntake=false){
-  const current=attention(db,ids,revision,principal,canUseIntake);
+export function markReviewed(db:DatabaseSync,ids:Keys,revision:number,principal:string,token:unknown,canUseIntake:boolean,sessionId:string){
+  if(typeof sessionId!=='string'||!sessionId)stale();
+  const current=attention(db,ids,revision,principal,canUseIntake,sessionId);
   if(!current.unreviewed||current.reviewToken!==token)stale();
   db.prepare('INSERT OR REPLACE INTO task_seen VALUES(?,?,?,?,?)').run(...ids,principal,current.checkpointToken);
   if(current.intake)db.prepare('INSERT OR REPLACE INTO task_intake_seen VALUES(?,?,?,?,?)').run(...ids,principal,current.intake.token);
   return {taskId:ids[2],revision:String(revision)};
 }
 
-export function taskContext(db:DatabaseSync,ids:Keys,revision:number,principal:string,head?:Head,canUseIntake=false){
-  const {active,reviewToken,unreviewed,intake}=attention(db,ids,revision,principal,canUseIntake);
+export function taskContext(db:DatabaseSync,ids:Keys,revision:number,principal:string,head?:Head,canUseIntake=false,sessionId?:string){
+  const {active,reviewToken,unreviewed,intake}=attention(db,ids,revision,principal,canUseIntake,sessionId);
   const saved=db.prepare('SELECT checkout,signals FROM checkpoint_context WHERE '+clause+' AND revision=?').get(...ids,revision);
   const lines:string[]=[];
   if(intake?.unreviewed)lines.push('New assignment or observation. Review the incoming evidence.');

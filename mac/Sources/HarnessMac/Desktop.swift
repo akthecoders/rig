@@ -294,9 +294,72 @@ private struct TaskSuggestions: View {
     }
 }
 
+private struct RelatedTaskSheet: View {
+    @Bindable var m: RigState
+    let scope: RelatedTaskScope
+    @Environment(\.dismiss) private var dismiss
+    @State private var host = AdaptiveWindowReference()
+    @State private var generation = UUID()
+    @State private var objective = ""
+    @State private var attempted = false
+    @State private var submitted = false
+
+    private func create() {
+        let token = generation, text = objective
+        guard !submitted, !m.busy, scope == RelatedTaskScope(m) else { return }
+        attempted = true
+        m.run {
+            try await m.addRelatedTask(scope,objective:text,admit:{
+                guard generation == token, text == objective, NSApp.isActive,
+                      let window = host.window, window.isKeyWindow, window.isVisible,
+                      window.occlusionState.contains(.visible), window.attachedSheet == nil else {
+                    throw CancellationError()
+                }
+            },submitting:{ submitted = true })
+        }
+    }
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("Add related task").font(.title2.bold())
+            Text(verbatim:scope.name + " · " + scope.title).font(.headline)
+            Text("Create a separate task under this work item. Rig saves pending drafts in the original session. The new task starts without copies of your drafts or documents. No checkout files change.")
+                .foregroundStyle(.secondary)
+            TextField("New task objective",text:$objective,axis:.vertical)
+                .lineLimit(3...7).textFieldStyle(.roundedBorder)
+                .disabled(m.busy || submitted)
+            if submitted && !m.busy {
+                Text("A request was sent. Refresh the task list and check for the new task before creating another one.")
+            } else if !submitted && scope != RelatedTaskScope(m) {
+                Text("The task changed. Close and review the current task first.")
+            } else if objective.unicodeScalars.count > 2000 {
+                Text("Keep the objective to 2,000 characters or fewer.")
+            }
+            if attempted && !m.notice.isEmpty { Text(verbatim:m.notice).foregroundStyle(.secondary) }
+            HStack {
+                Button(submitted ? "Close" : "Cancel",role:.cancel) { dismiss() }
+                    .disabled(m.runningAction)
+                Spacer()
+                if m.runningAction { ProgressView().controlSize(.small) }
+                Button("Create and open task",action:create)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(m.busy || submitted || scope != RelatedTaskScope(m) ||
+                              objective.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
+                              objective.unicodeScalars.count > 2000)
+                    .accessibilityIdentifier("rig.task.addRelated")
+            }
+        }
+        .padding(24).frame(width:480)
+        .interactiveDismissDisabled(m.runningAction)
+        .background(PrivateWindow(onWindow:{ host.window = $0 },onDeactivate:{ generation = UUID() }).accessibilityHidden(true))
+        .onDisappear { generation = UUID() }
+    }
+}
+
 struct WorkScreen: View {
     @Bindable var m: RigState
     let registerGuide: Bool
+    @State private var related: RelatedTaskScope?
     private var tab: String {
         get { m.taskTab }
         nonmutating set { m.taskTab = newValue }
@@ -310,12 +373,23 @@ struct WorkScreen: View {
             VStack(spacing:20) {
                 VStack(alignment:.leading,spacing:16) {
                     header
-                    Text(m.work.str("title")).font(.system(size:30,weight:.bold)).tracking(-0.8)
+                    Text(m.work.taskDisplayTitle).font(.system(size:30,weight:.bold)).tracking(-0.8)
                         .accessibilityAddTraits(.isHeader).textSelection(.enabled)
                     let objective = m.checkpoint.obj("checkpoint").str("objective")
                     let overview = tab == "overview" && m.relayTask && m.isFeature ? m.lab.str("summary",objective) : objective
                     if !overview.isEmpty && overview != m.work.str("title") {
                         Text(overview).font(.system(size:15)).textSelection(.enabled).foregroundStyle(.secondary)
+                    }
+                    if let scope = RelatedTaskScope(m) {
+                        Button("Add related task",systemImage:"plus") {
+                            guard scope == RelatedTaskScope(m), m.guide.foreground, !m.busy else { return }
+                            guard m.pendingTitle.isEmpty, m.question.isEmpty, !m.pendingDiscussion,
+                                  m.webGuide.attachmentID == nil else {
+                                m.notice = "Finish unsent messages or titles and close the attached browser first."
+                                return
+                            }
+                            related = scope
+                        }.disabled(m.busy)
                     }
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:7) {
@@ -347,6 +421,7 @@ struct WorkScreen: View {
                 if !showCheckpoint { nextStep }
             }.frame(maxWidth:870).padding(.vertical,14).padding(.horizontal,6).frame(maxWidth:.infinity)
         }
+        .sheet(item:$related) { scope in RelatedTaskSheet(m:m,scope:scope) }
     }
     private var header: some View {
         HStack(spacing:10) {

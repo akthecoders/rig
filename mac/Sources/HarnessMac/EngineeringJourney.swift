@@ -131,7 +131,7 @@ struct EngineeringJourneyView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Engineering journey", systemImage: "point.topleft.down.to.point.bottomright.curvepath").font(.title2.bold())
-                    Text(verbatim: m.work.str("title")).foregroundStyle(.secondary)
+                    Text(verbatim: m.work.taskDisplayTitle).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }

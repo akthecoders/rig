@@ -145,7 +145,7 @@ struct EngineeringProposalView: View {
                 VStack(alignment:.leading,spacing:5) {
                     Label(model.work.str("projectName"),systemImage:"folder").foregroundStyle(.secondary)
                     Text("Engineering investigation").font(.title2.bold())
-                    Text(model.work.str("title")).foregroundStyle(.secondary)
+                    Text(model.work.taskDisplayTitle).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if PersonalPresentationScope(model) != nil {

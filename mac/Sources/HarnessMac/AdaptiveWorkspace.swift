@@ -153,7 +153,7 @@ struct AdaptiveWorkspace: View {
             HStack {
                 VStack(alignment:.leading) {
                     Label(page.rawValue,systemImage:page.icon).font(.title2.bold())
-                    Text(verbatim:client.current ? (client.work ? client.title+" · "+client.model.work.str("title") : client.title) : "")
+                    Text(verbatim:client.current ? (client.work ? client.title+" · "+client.model.work.taskDisplayTitle : client.title) : "")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()

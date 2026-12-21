@@ -19,6 +19,10 @@ extension Dictionary where Key == String, Value == Any {
     func rows(_ key: String) -> [Record] { self[key] as? [Record] ?? [] }
     func int(_ key: String) -> Int { self[key] as? Int ?? 0 }
     func plus(_ extra: Record) -> Record { merging(extra) { _, new in new } }
+    var taskDisplayTitle: String {
+        let number = int("taskNumber")
+        return number > 0 ? str("title") + " · Task \(number)" : str("title")
+    }
 }
 
 // Model requests and goal option reads can be interrupted. Keep RPC writes
@@ -129,6 +133,52 @@ private struct ChatProject: Equatable {
         grant = info.str("grantRevision")
         revision = info.str("localRevision")
         lab = fixture
+    }
+}
+
+struct RelatedTaskScope: Identifiable, Equatable {
+    let id, context, profile, filter, project, name, workItem, task, taskRevision, tab: String
+    let title, revision: String
+    private let authority: ChatProject
+
+    @MainActor init?(_ m: RigState) {
+        guard m.selected, !m.context.isEmpty, !m.profileID.isEmpty,
+              m.activeProject.isEmpty || m.activeProject == m.source,
+              let row = privatePresentationProject(m.projects,id:m.source),
+              let authority = ChatProject(row), !authority.checkout.isEmpty,
+              !m.work.str("workItemId").isEmpty, !m.work.str("taskId").isEmpty,
+              !m.work.str("workRevision").isEmpty else { return nil }
+        id = m.session
+        context = m.context
+        profile = m.profileID
+        filter = m.activeProject
+        project = m.source
+        name = row.str("name")
+        workItem = m.work.str("workItemId")
+        task = m.work.str("taskId")
+        taskRevision = m.taskRevision
+        tab = m.taskTab
+        title = m.work.taskDisplayTitle
+        revision = m.work.str("workRevision")
+        self.authority = authority
+    }
+
+    func matchesProject(_ row: Record) -> Bool {
+        row.str("name") == name && ChatProject(row) == authority
+    }
+
+    func input(_ objective: String) -> Record {
+        ["workItemId":workItem,"objective":objective,"expectedRevision":revision,"target":"checkout",
+         "relatedTo":["taskId":task,"sessionId":id,"checkoutGeneration":authority.checkout]]
+    }
+
+    @MainActor func matchesSelection(_ m: RigState) -> Bool {
+        guard let now = Self(m) else { return false }
+        // Creating a sibling advances the work revision and gives a
+        // formerly unnumbered source task its own display number.
+        return now.id == id && now.context == context && now.profile == profile && now.filter == filter &&
+            now.authority == authority && now.name == name && now.workItem == workItem &&
+            now.task == task && now.taskRevision == taskRevision && now.tab == tab
     }
 }
 
@@ -440,6 +490,15 @@ final class RigState {
         hasResolutionView = protectedView
         inboxState = filter
         items = rows
+        // Siblings can be added in another window. Keep the selected
+        // session's own checkpoint and draft revisions unchanged.
+        if selected, let row = rows.first(where: {
+            $0.str("projectId") == source && $0.str("workItemId") == work.str("workItemId") &&
+                $0.str("taskId") == work.str("taskId")
+        }), !row.str("workRevision").isEmpty {
+            work["workRevision"] = row["workRevision"]
+            work["taskNumber"] = row["taskNumber"]
+        }
     }
     func markUpdatesSeen(_ token: String) async throws {
         guard !token.isEmpty, checkpoint.str("reviewToken") == token else { return }
@@ -747,15 +806,75 @@ final class RigState {
     }
 
     func selectTask(_ item: Record, explicitStart: Bool = true, preferExisting: Bool = false) async throws {
+        if let rows = try await openOrOfferSessions(item,explicitStart:explicitStart,preferExisting:preferExisting) {
+            sessionChoices = rows
+            choiceTask = item
+        }
+    }
+
+    func addRelatedTask(_ scope: RelatedTaskScope, objective: String, admit: () throws -> Void,
+                        submitting: () -> Void) async throws {
+        func check() throws {
+            try Task.checkCancellation()
+            try admit()
+            guard scope.matchesSelection(self) else { throw CancellationError() }
+            guard pendingTitle.isEmpty, question.isEmpty, !pendingDiscussion,
+                  !dirtyNote, !dirtyFlow, !sourceFiles.hasPendingChanges, body.isEmpty,
+                  webGuide.attachmentID == nil else {
+                throw RequestError(code:"DRAFT_PENDING",reason:"Finish open edits and unsent messages and close the attached browser first.")
+            }
+        }
+        func verifyProject() async throws {
+            let fresh = try await rpc("project.get",project:scope.project)
+            try check()
+            guard scope.matchesProject(fresh) else {
+                throw RequestError(code:"STALE",reason:"The project changed. Refresh and reopen the task.")
+            }
+        }
+        try admit()
+        guard scope == RelatedTaskScope(self), !objective.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              objective.unicodeScalars.count <= 2000 else { throw CancellationError() }
+        try await leave()
+        try check()
+        try await verifyProject()
+        guard scope == RelatedTaskScope(self) else {
+            throw RequestError(code:"STALE",reason:"The task changed. Close and review the current task.")
+        }
+        submitting()
+        let created = try await rpc("task.create",scope.input(objective),project:scope.project)
+        try check()
+        let newID = created.str("taskId")
+        guard created.str("workItemId") == scope.workItem, UUID(uuidString:newID) != nil,
+              newID != scope.task else { throw BridgeError.failed }
+        try await inbox(state:"all")
+        try check()
+        guard let row = items.first(where: {
+            $0.str("projectId") == scope.project && $0.str("workItemId") == scope.workItem &&
+                $0.str("taskId") == newID && $0.int("taskNumber") > 1
+        }) else { throw BridgeError.failed }
+        try await verifyProject()
+        try await open(row,admit:check)
+    }
+
+    // Only the GUI presents a sheet. The command panels retain the exact
+    // alternatives without changing the active window, task or session.
+    func openOrOfferSessions(_ item: Record, explicitStart: Bool, preferExisting: Bool,
+                             admit: () throws -> Void = {}) async throws -> [Record]? {
+        try Task.checkCancellation()
+        try admit()
         if let id = recentSessions[sessionKey(item)] {
-            try await open(item,resume:id)
-            return
+            try await open(item,resume:id,admit:admit)
+            return nil
         }
         let generation = epoch, key = sessionKey(item)
         try await leave()
+        try Task.checkCancellation()
+        try admit()
         guard generation == epoch, key == sessionKey(item) else { throw CancellationError() }
         let scope: Record = ["workItemId":item.str("workItemId"),"taskId":item.str("taskId")]
         let result = try await rpc("work.get",scope,project:item.str("projectId"))
+        try Task.checkCancellation()
+        try admit()
         guard generation == epoch, key == sessionKey(item) else { throw CancellationError() }
         guard let rows = result["sessions"] as? [Record],
               result.str("workItemId") == scope.str("workItemId"), result.str("taskId") == scope.str("taskId")
@@ -766,23 +885,29 @@ final class RigState {
         }
         let requiresChoice = requireFreshChoice.contains(taskKey(item))
         switch available.count {
-        case _ where explicitStart && (available.isEmpty || (requiresChoice && !preferExisting)): try await open(item)
-        case 1 where !requiresChoice: try await open(item,resume:available[0].str("sessionId"))
-        default: choiceTask = item; sessionChoices = available
+        case _ where explicitStart && (available.isEmpty || (requiresChoice && !preferExisting)): try await open(item,admit:admit)
+        case 1 where !requiresChoice: try await open(item,resume:available[0].str("sessionId"),admit:admit)
+        default: return available
         }
+        return nil
     }
 
-    func open(_ item: Record, resume id: String? = nil, intake: Record? = nil) async throws {
+    func open(_ item: Record, resume id: String? = nil, intake: Record? = nil,
+              admit: () throws -> Void = {}) async throws {
         if let intake {
             guard let id, !id.isEmpty, intake.obj("incoming").str("sessionId") == id else { throw BridgeError.failed }
         }
         try await backgroundSave?.value
+        try Task.checkCancellation()
+        try admit()
         epoch += 1
         let generation = epoch, key = sessionKey(item), project = item.str("projectId")
         let oldTab = taskTab
         let sameSession = id == session && key == sessionKey(work)
         let rememberedNote = sameSession ? draft.str("draftId") : ""
         try await leave()
+        try Task.checkCancellation()
+        try admit()
         guard epoch == generation, sessionKey(item) == key else { throw CancellationError() }
         let input: Record = ["workItemId":item.str("workItemId"), "taskId":item.str("taskId")]
         let opened: Record, latest: Record, flows: [Record], listing: Record
@@ -815,6 +940,7 @@ final class RigState {
         }
         let rows = try await documentPages(listing, scope:input.plus(["sessionId":opened.str("sessionId")]), project:project)
         try Task.checkCancellation()
+        try admit()
         guard epoch == generation, sessionKey(item) == key else { throw CancellationError() }
         // Publish only after every authorized page is available. A failed
         // resume leaves the previous selection and its drafts intact.

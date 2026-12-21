@@ -366,7 +366,16 @@ test('delivery voice reviews describe the linked repositories and invalidate whe
   const earlier=await prepare(root,'writer',{});
   const reviewed=await rpc('delivery.review',{...root,deliveryId:earlier.deliveryId,expectedTaskRevision:'1',
     expectedRevision:earlier.revision,reviewDigest:earlier.reviewDigest});
-  const {taskId}=await rpc('task.create',{workItemId,expectedRevision:'2',target:'checkout',objective:'Review count'});
+  const proposalTask=await say('Add a related task named Review count.');
+  assert.match(proposalTask.detail,/Inventory.*Review count/);
+  assert.equal((await rpc('work.list')).items.length,1);
+  const assigned=await confirm(proposalTask);
+  assert.equal(assigned.selectTask.workItemId,workItemId);
+  const {taskId}=assigned.selectTask;
+  assert.notEqual(taskId,root.taskId);
+  const choice=await say('Show related tasks.');
+  assert.match(choice.summary,/Task 1.*Task 2/);
+  assert.doesNotMatch(choice.summary,/Review count/);
   const {sessionId}=await rpc('session.open',{workItemId,taskId});
   view.focus={workItemId,taskId,sessionId};
   const child=await prepare(view.focus,'reader',{requirementFileId:ticket,afterDeliveryId:earlier.deliveryId,afterProofId:reviewed.proof.proofId});

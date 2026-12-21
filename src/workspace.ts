@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
+import {receiptResolutionSchema} from './receipt-resolution.ts';
 import {contextSchema,intakeSeenSchema,taskContext,markReviewed,snapshotContext,type ObservedHead} from './task-context.ts';
 import {installCatalog} from './lab/catalog.ts';
 import {preferenceSchema,patternSchema,evidenceChoiceSchema,patternReviewSchema} from './preferences.ts';
@@ -93,7 +94,8 @@ goalResourceSchema,
 documentGoalSchema,
 runnerHistorySchema,
 patternReviewSchema,
-intakeSeenSchema
+intakeSeenSchema,
+receiptResolutionSchema
 ];
 export const workspaceSchemaVersion=migrations.length;
 export function transaction<T>(db:DatabaseSync,fn:()=>T):T{
@@ -106,11 +108,28 @@ export function validateSchema(db:DatabaseSync) {
     throw Object.assign(Error('Unrecognized or partial Rig schema. No migration applied.'),{code:'SCHEMA'});
   return prior;
 }
+// The verifier replays just these definitions in a scratch database.
+// Data repair, generation and ledger writes only occur in upgrade().
+export function installWorkspaceVersion(db:DatabaseSync,index:number){
+  if(!Number.isSafeInteger(index)||index<0||index>=migrations.length)throw Error('Invalid workspace version');
+  if(index===4)installDocuments(db);else if(index===5)installCatalog(db);else db.exec(migrations[index]);
+}
+export const workspaceLedgerSchema='CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,checksum TEXT,applied_at INTEGER,minimum_writer INTEGER) STRICT';
+export function installWorkspaceGuards(db:DatabaseSync){
+  // Older binaries do not register the writer function. Reject their writes,
+  // including automatic registration in old project/outbox paths.
+  for(const table of ['projects','sync_outbox','evidence_policy','project_knowledge','approvals','sync_meta','sync_links','sync_projects']){
+    for(const op of ['INSERT','UPDATE','DELETE']){
+      db.exec('CREATE TRIGGER IF NOT EXISTS guard_'+table+'_'+op+' BEFORE '+op+' ON '+table+
+        " WHEN rig_writer()<>2 BEGIN SELECT RAISE(ABORT,'Unsupported writer'); END;");
+    }
+  }
+}
 export function upgrade(db:DatabaseSync) {
-  db.exec('CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,checksum TEXT,applied_at INTEGER,minimum_writer INTEGER) STRICT');
+  db.exec(workspaceLedgerSchema);
   const prior=validateSchema(db);
   for(let i=prior.length;i<migrations.length;i++)transaction(db,()=>{
-    if(i===4)installDocuments(db);else if(i===5)installCatalog(db);else db.exec(migrations[i]);
+    installWorkspaceVersion(db,i);
     if(migrations[i]===runnerHistorySchema)backfillRunnerHistory(db);
     if(i===0)db.prepare('INSERT INTO store_identity VALUES(?,?,?,?)').run(randomUUID(),randomUUID(),randomUUID(),randomUUID());
     if(i===1){
@@ -126,25 +145,29 @@ export function upgrade(db:DatabaseSync) {
     if(db.prepare('PRAGMA foreign_key_check').get())throw Error('Foreign key violation');
     db.prepare('INSERT INTO schema_migrations VALUES(?,?,?,2)').run(i+1,digest(migrations[i]),Date.now());
   });
-  // Older binaries do not register the writer function. Reject their writes,
-  // including automatic registration in old project/outbox paths.
-  for(const table of ['projects','sync_outbox','evidence_policy','project_knowledge','approvals','sync_meta','sync_links','sync_projects']){
-    for(const op of ['INSERT','UPDATE','DELETE']){
-      db.exec('CREATE TRIGGER IF NOT EXISTS guard_'+table+'_'+op+' BEFORE '+op+' ON '+table+
-        " WHEN rig_writer()<>2 BEGIN SELECT RAISE(ABORT,'Unsupported writer'); END;");
-    }
-  }
+  installWorkspaceGuards(db);
   if(db.prepare('PRAGMA quick_check').get()?.quick_check!=='ok')throw Error('Workspace integrity check failed');
   return db.prepare('SELECT profile_id AS profileId, device_id AS deviceId, principal_id AS principalId, generation FROM store_identity').get() as Record<string,string>;
 }
 export function workList(db:DatabaseSync,p?:string){
-  return db.prepare(`SELECT w.project_id AS projectId,p.name AS projectName,w.work_item_id AS workItemId,t.task_id AS taskId,
+  const rows=db.prepare(`SELECT w.project_id AS projectId,p.name AS projectName,w.work_item_id AS workItemId,t.task_id AS taskId,
   w.title,w.kind,w.reference,CAST(w.revision AS TEXT) AS workRevision,CAST(t.revision AS TEXT) AS taskRevision,CAST(t.head AS TEXT) AS checkpointRevision,
   (SELECT count(*) FROM drafts d WHERE d.task_id=t.task_id AND d.project_id=w.project_id AND d.work_item_id=w.work_item_id AND d.state='open'
     AND EXISTS(SELECT 1 FROM sessions s JOIN store_identity u ON s.principal_id=u.principal_id
       WHERE s.project_id=d.project_id AND s.work_item_id=d.work_item_id AND s.task_id=d.task_id AND s.session_id=d.session_id)) AS draftCount
   FROM work_items w JOIN projects p ON p.id=w.project_id LEFT JOIN tasks t USING(project_id,work_item_id)
   WHERE p.archived=0 ${p?'AND p.id=?':''} ORDER BY w.rowid,t.rowid`).all(...(p?[p]:[])) as Data[];
+  // Tasks append within a work item. Archive and deletion operate on the
+  // whole project. Number siblings before filtering, ranking or paging so
+  // their labels stay stable without exposing checkpoint objectives.
+  let first=0;
+  for(let i=1;i<rows.length;i++){
+    const row=rows[i],parent=rows[first];
+    if(row.projectId!==parent.projectId||row.workItemId!==parent.workItemId){first=i;continue}
+    parent.taskNumber=1;
+    row.taskNumber=i-first+1;
+  }
+  return rows;
 }
 export function createWork(db:DatabaseSync,p:string,title:string,kind:string,reference?:string){
   if(!['feature','incident','design','local'].includes(kind))fail(400,'Unknown work type.');
@@ -204,10 +227,10 @@ export function work(db:DatabaseSync,op:string,p:string,a:Data,principal:string,
       sessionId:d.session_id,draftId:d.draft_id,revision:String(d.revision),baseRevision:String(d.base),...compare(d,head),conflict:d.base!==task.head
     }));
     return {taskId:a.taskId,workItemId:a.workItemId,taskRevision:String(task.revision),checkpointRevision:String(task.head),checkpoint:head,sessions,drafts,
-      ...taskContext(db,keys,Number(task.head),principal,observed(),canUseIntake)};
+      ...taskContext(db,keys,Number(task.head),principal,observed(),canUseIntake,a.sessionId)};
   }
   session(db,p,a,principal);
-  if(op==='work.review')return markReviewed(db,keys,Number(task.head),principal,a.reviewToken,canUseIntake);
+  if(op==='work.review')return markReviewed(db,keys,Number(task.head),principal,a.reviewToken,canUseIntake,a.sessionId);
   const dkey=[...keys,a.sessionId,a.draftId===undefined&&op==='work.saveDraft'?randomUUID():id(a.draftId)];
   const query=where+' AND session_id=? AND draft_id=?';
   const d=db.prepare('SELECT * FROM drafts WHERE '+query).get(...dkey);

@@ -187,6 +187,7 @@ final class NativeGuideSession {
         }
         let expectedAttachment = attached?.attachmentID
         let expectedPage = attached?.presentedPage
+        let recording = replay == nil && submitted.mode == .act ? attached?.recordingID : nil
         let id = UUID()
         requestID = id
         requestTask = Task { [weak self,weak model] in
@@ -205,7 +206,12 @@ final class NativeGuideSession {
             },stillCurrent:{
                 GuideScope(model:model) == scope && !model.busy && model.webGuide.attachmentID == expectedAttachment &&
                     (replayCurrent?() ?? true)
-            },attached:attached,query:query,observed:observed)
+            },attached:attached,query:query,observed:{ outcome in
+                if let recording, let route = target.webRoute {
+                    attached?.record(recording, route:route, query:query)
+                }
+                observed?(outcome)
+            })
         }
     }
     func request(target:GuideTarget,scope:GuideScope,

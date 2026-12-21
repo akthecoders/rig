@@ -5,7 +5,7 @@ const change=edit+'fileIds requirementFileId instruction design focus';
 const tap=edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId selection raw';
 const repairBasis=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest runner';
 const repair=repairBasis+' text';
-const runner=edit+'deliveryId expectedRevision policy packetDigest attempt observations evidenceFileIds checkpointFileId record';
+const runner=edit+'deliveryId expectedRevision policy packetDigest attempt observations evidenceFileIds checkpointFileId record handoff handoffText';
 const goal=scope+'goalId expectedRevision';
 const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
 export const adaptiveFields:Record<string,string>={
@@ -26,7 +26,7 @@ export const adaptiveFields:Record<string,string>={
   'graph.neighbors':'nodeId generation direction kind environment limit cursor','graph.detail':'nodeId edgeId generation',
   'impact.preview':impact,'impact.start':impact,'impact.get':'runId generation cursor','impact.cancel':'runId generation',
   'research.compare':'question dataset','research.open':'question mode','research.ask':'turnId question mode','research.widen':'turnId','research.check':'turnId','research.review':'turnId purpose','research.cancel':'turnId previewId','research.answer':'turnId previewId previewDigest','research.select':'turnId previewId previewDigest','research.stop':'turnId',
-  'skill.list':scope,'skill.get':scope+'skillId','skill.teach':edit+'lesson',
+  'skill.list':scope,'skill.get':scope+'skillId','skill.teach':edit+'lesson demonstration',
   'skill.correct':edit+'skillId expectedRevision lesson reason','skill.review':edit+'skillId expectedRevision reviewDigest cases',
   'skill.use':edit+'skillId revision input','skill.withdraw':edit+'skillId expectedRevision',
   'delivery.designList':scope,'delivery.designRead':scope+'documentId documentRevision',

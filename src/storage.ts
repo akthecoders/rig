@@ -1,4 +1,4 @@
-import {closeSync,openSync,lstatSync,existsSync,linkSync,unlinkSync,fsyncSync,readdirSync} from 'node:fs';
+import {closeSync,openSync,lstatSync,existsSync,linkSync,unlinkSync,fsyncSync,readdirSync,realpathSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync,backup} from 'node:sqlite';
@@ -6,6 +6,9 @@ import {socketPath,stateDir} from './config.ts';
 import {digest} from './contracts.ts';
 import {validateSchema,workspaceSchemaVersion} from './workspace.ts';
 import {checkRegistryCompatibility} from './registry.ts';
+import {checkWorkspaceObjects,storeIdentity} from './store-schema.ts';
+import {withdrawTrackedProject} from './context/index.ts';
+import {hasRegistrationWitness,verifyTeamRegistrations} from './teams/registration-witness.ts';
 
 type StartupCode='SCHEMA'|'BACKUP_EXISTS'|'BACKUP_FAILED'|'PROFILE_MODE'|'CONTINUITY'|'STORE_INVALID'|'STORE_BUSY';
 const recovery=(code:StartupCode,message:string)=>Object.assign(Error(message),{code});
@@ -78,6 +81,28 @@ async function saveUpgradeCopy(db:DatabaseSync,snapshot:string,tables:string[]){
 function hasRecoveryFiles(dir:string){
   return readdirSync(dir).some(name=>/^(?:(?:continuity|team)\.sqlite(?:-wal|-shm|-journal)?|before-(?:v2|schema-\d+-to-\d+)\.sqlite(?:[.-].*)?|pending-[\da-f-]+\.json)$/.test(name));
 }
+function checkTeamJournal(db:DatabaseSync,dir:string,teamMode?:boolean){
+  const pin=db.prepare("SELECT value FROM sync_meta WHERE key='team.journal.v1'").get();
+  if(!pin&&hasRegistrationWitness(db))throw incomplete();
+  const path=join(dir,'team.sqlite'),exists=checkFile(path),companions=sidecars.map(s=>checkFile(path+s));
+  if(!exists){
+    if(pin||companions.includes(true))throw recovery('CONTINUITY','Team journal missing. Keep the profile offline.');
+    return;
+  }
+  if(teamMode===false)throw recovery('PROFILE_MODE','Use the team configuration for this profile.');
+  // On initial startup, creation of the device journal can precede the
+  // first pin. Restoration must never pair an unbound journal with a copy.
+  if(!pin&&teamMode===true)return;
+  const journal=new DatabaseSync(path,{readOnly:true});
+  try{
+    journal.exec('BEGIN');
+    if(!pin||journal.prepare('PRAGMA quick_check').get()?.quick_check!=='ok')throw incomplete();
+    // Only a restore candidate under the exclusive registry transaction
+    // may backfill receipts here. Ordinary startup preflight is read-only.
+    verifyTeamRegistrations(db,journal,String(pin.value),teamMode===undefined);
+  }catch{throw recovery('CONTINUITY','Team journal changed. Keep the profile offline.')}
+  finally{journal.close()}
+}
 export async function inspectStore(path:string,mode?:{binding?:string;team?:boolean}){
   const companions=sidecars.map(s=>checkFile(path+s));
   if(!checkFile(path)){
@@ -91,6 +116,7 @@ export async function inspectStore(path:string,mode?:{binding?:string;team?:bool
     if(db.prepare('PRAGMA quick_check').get()?.quick_check!=='ok'||db.prepare('PRAGMA foreign_key_check').get())throw recovery('STORE_INVALID','Corrupt store.');
     const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(r=>String(r.name));
     const version=tables.includes('schema_migrations')?validateSchema(db).length:undefined;
+    if(version!==undefined)checkWorkspaceObjects(db,version);
     if(version===undefined&&(tables.includes('store_identity')||tables.includes('documents')))throw recovery('SCHEMA','Incomplete store.');
     if(!tables.includes('projects')){
       if(tables.length)throw recovery('SCHEMA','Unknown registry layout.');
@@ -108,10 +134,7 @@ export async function inspectStore(path:string,mode?:{binding?:string;team?:bool
     checkRegistryCompatibility(db,mode);
     if(mode){
       inspectReceiptWitness(db,dirname(path),version);
-      const pinned=db.prepare("SELECT 1 FROM sync_meta WHERE key='team.journal.v1'").get();
-      const team=checkFile(join(dirname(path),'team.sqlite'));
-      if(pinned&&!team)throw recovery('CONTINUITY','Team journal missing. Keep the profile offline.');
-      if(team&&!mode.team)throw recovery('PROFILE_MODE','Use the team configuration for this profile.');
+      checkTeamJournal(db,dirname(path),!!mode.team);
     }
     if(version!==undefined){
       if(version<workspaceSchemaVersion)await saveUpgradeCopy(db,join(dirname(path),'before-schema-'+version+'-to-'+workspaceSchemaVersion+'.sqlite'),tables);
@@ -127,10 +150,17 @@ export async function inspectStore(path:string,mode?:{binding?:string;team?:bool
 }
 
 const incomplete=()=>recovery('CONTINUITY','The receipt history is incomplete. Keep the profile offline for reconciliation.');
+const sealSchema='CREATE TABLE seal(id INTEGER PRIMARY KEY,binding TEXT,high INTEGER,stamp TEXT) STRICT';
+function readSeal(journal:DatabaseSync){
+  const schema=journal.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 2").all();
+  if(schema.length!==1||schema[0].type!=='table'||schema[0].name!=='seal'||schema[0].sql!==sealSchema)throw incomplete();
+  const rows=journal.prepare('SELECT * FROM seal LIMIT 2').all();
+  if(rows.length!==1||rows[0].id!==1||!Number.isSafeInteger(rows[0].high)||Number(rows[0].high)<0)throw incomplete();
+  return rows[0];
+}
 function receiptPrefix(db:DatabaseSync,prior:Record<string,unknown>|undefined,exists:boolean){
-  const store=db.prepare('SELECT * FROM store_identity').get();
+  const store=storeIdentity(db);
   const rows=db.prepare('SELECT rowid,* FROM local_receipts WHERE rowid>? ORDER BY rowid');
-  if(!store)throw incomplete();
   const binding=digest(store);
   if(!prior&&(exists||rows.get(0))||prior&&binding!==prior.binding)throw incomplete();
   let high=0,stamp=digest(['receipt-chain',1]);
@@ -148,7 +178,7 @@ function receiptPrefix(db:DatabaseSync,prior:Record<string,unknown>|undefined,ex
     }
     if(high!==end||stamp!==prior.stamp)throw incomplete();
   }
-  return {binding,verified:high,advance(){
+  return {binding,advance(){
     for(const row of rows.iterate(high))absorb(row);
     return {high,stamp};
   }};
@@ -164,7 +194,7 @@ function inspectReceiptWitness(db:DatabaseSync,dir:string,version:number|undefin
   if(!version)return;
   const journal=exists?new DatabaseSync(path,{readOnly:true}):undefined;
   try{
-    const prior=journal?.prepare('SELECT * FROM seal WHERE id=1').get();
+    const prior=journal?readSeal(journal):undefined;
     receiptPrefix(db,prior,exists).advance();
   }catch{throw incomplete()}finally{journal?.close()}
 }
@@ -175,22 +205,29 @@ function inspectReceiptWitness(db:DatabaseSync,dir:string,version:number|undefin
 export function continuity(db:DatabaseSync,dir:string){
   const path=join(dir,'continuity.sqlite');
   const exists=checkFile(path);
+  const companions=sidecars.map(s=>checkFile(path+s));
+  if(!exists&&companions.includes(true))throw incomplete();
   if(!exists)closeSync(openSync(path,'wx',0o600));
   const journal=new DatabaseSync(path);
   let closed=false;
   function close(){if(!closed){journal.close();closed=true}}
   try{
-    journal.exec('PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS seal(id INTEGER PRIMARY KEY,binding TEXT,high INTEGER,stamp TEXT) STRICT');
-    const prior=journal.prepare('SELECT * FROM seal WHERE id=1').get();
+    journal.exec('PRAGMA synchronous=FULL');
+    if(!exists)journal.exec(sealSchema);
+    const prior=exists?readSeal(journal):undefined;
     const history=receiptPrefix(db,prior,exists);
-    const seal=journal.prepare('INSERT OR REPLACE INTO seal VALUES(1,?,?,?)');
-    let saved=prior?history.verified:-1;
+    const seal=journal.prepare('UPDATE seal SET high=?,stamp=? WHERE id=1 AND binding=? AND high=? AND stamp=?');
+    let saved=prior;
     function advance(){
       if(closed)throw incomplete();
       try{
+        if(db.isTransaction||digest(storeIdentity(db))!==history.binding)throw incomplete();
         const {high,stamp}=history.advance();
-        if(saved===high)return;
-        seal.run(history.binding,high,stamp);saved=high;
+        if(saved?.high===high)return;
+        if(saved){
+          if(seal.run(high,stamp,history.binding,saved.high,saved.stamp).changes!==1)throw incomplete();
+        }else journal.prepare('INSERT INTO seal VALUES(1,?,?,?)').run(history.binding,high,stamp);
+        saved={high,stamp};
       }catch(error){close();throw error}
     }
     advance();
@@ -207,29 +244,59 @@ export function continuity(db:DatabaseSync,dir:string){
 export function rotateRestoredStore(db:DatabaseSync,dir:string){
   const file=join(dir,'continuity.sqlite');
   if(!checkFile(file))throw Error('An independent seal is required.');
-  validateSchema(db);
-  if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').get())throw Error('Corrupt restore candidate.');
-  const proof=continuity(db,dir);proof.close();
-  const journal=new DatabaseSync(file),next=randomUUID();
+  for(const suffix of sidecars)checkFile(file+suffix);
+  // A surviving witness can be in a separate directory during ordinary
+  // operation. Cutover may only change the pair in the offline candidate.
+  const registry=join(dir,'registry.sqlite'),home=lstatSync(dir);
+  const location=db.prepare('PRAGMA database_list').all().find(row=>row.name==='main')?.file;
+  if(db.isTransaction||!home.isDirectory()||home.uid!==process.getuid?.()||(home.mode&0o077)||
+    typeof location!=='string'||!location||realpathSync(location)!==realpathSync(registry))throw incomplete();
+  const candidate=lstatSync(registry);
+  if(!candidate.isFile()||candidate.nlink!==1||candidate.uid!==home.uid)throw incomplete();
+  const writer=join(dir,'writer.sqlite');
+  const lock=checkFile(writer)?new DatabaseSync(writer):undefined;
+  let journal:DatabaseSync|undefined;
   try{
-    const before=digest(db.prepare('SELECT * FROM store_identity').get());
-    if(journal.prepare('SELECT binding FROM seal WHERE id=1').get()?.binding!==before)throw Error('Unverified candidate.');
-    db.exec('BEGIN EXCLUSIVE');
-    try{
-      db.exec('DELETE FROM evidence_policy');
-      // A restored copy has no ongoing permission to read folders or poll a bridge.
-      for(const table of ['adaptive_map_tracking','private_monitoring_lease','private_evidence_reviews','private_step_events','private_step_hidden','private_step_consent'])
-        if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table))db.exec('DELETE FROM '+table);
-      if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='private_preferences'").get()){
-        if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='pattern_consent'").get())
-          db.exec('DELETE FROM private_patterns; DELETE FROM pattern_consent;');
-        db.exec('DELETE FROM private_choices; DELETE FROM private_preferences;');
-      }
-      if(db.prepare('UPDATE store_identity SET generation=?').run(next).changes!==1)throw Error('Profile mismatch.');
-      db.exec('COMMIT');
-    }catch(e){db.exec('ROLLBACK');throw e}
-    const binding=digest(db.prepare('SELECT * FROM store_identity').get());
-    if(journal.prepare('UPDATE seal SET binding=? WHERE id=1 AND binding=?').run(binding,before).changes!==1)throw Error('Refuse cutover.');
+    if(lock)try{lock.exec('BEGIN EXCLUSIVE')}catch{throw recovery('STORE_BUSY','A daemon already owns this store.')}
+    db.exec('PRAGMA foreign_keys=ON; BEGIN EXCLUSIVE');
+    if(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys!==1)throw incomplete();
+    const version=validateSchema(db).length;
+    if(!version)throw incomplete();
+    checkWorkspaceObjects(db,version);
+    if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').get())
+      throw Error('Corrupt restore candidate.');
+    journal=new DatabaseSync(file);
+    journal.exec('PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
+    const prior=readSeal(journal),history=receiptPrefix(db,prior,true);
+    history.advance();
+    checkTeamJournal(db,dir);
+    const tables=new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row=>row.name));
+    // These selections depended on a continuing read grant. Invalidate
+    // their citations before dropping the grants, without opening a folder
+    // or touching independent snapshots, drafts or manual selections.
+    if(tables.has('adaptive_map_tracking')){
+      const grants=db.prepare('SELECT DISTINCT project_id,owner FROM adaptive_map_tracking').all();
+      for(const grant of grants)withdrawTrackedProject(db,String(grant.project_id),String(grant.owner));
+    }
+    const reset=['evidence_policy','adaptive_map_tracking','adaptive_map_previews','adaptive_map_impacts',
+      'private_monitoring_lease','lab_catalog','private_evidence_reviews','private_step_events',
+      'private_step_hidden','private_step_consent','private_pattern_reviews','private_patterns',
+      'pattern_consent','private_choices','private_preferences'];
+    for(const table of reset)if(tables.has(table))db.exec('DELETE FROM '+table);
+    for(const table of reset)if(tables.has(table)&&db.prepare('SELECT 1 FROM '+table+' LIMIT 1').get())throw incomplete();
+    const next=randomUUID();
+    if(db.prepare('UPDATE store_identity SET generation=?').run(next).changes!==1||db.prepare('PRAGMA foreign_key_check').get())
+      throw incomplete();
+    // Lease revocation can append a receipt. Bind the complete resulting
+    // prefix in the same witness update as the new confirmation generation.
+    const binding=digest(storeIdentity(db)),{high,stamp}=history.advance();
+    if(journal.prepare('UPDATE seal SET binding=?,high=?,stamp=? WHERE id=1 AND binding=? AND high=? AND stamp=?')
+      .run(binding,high,stamp,history.binding,prior.high,prior.stamp).changes!==1)throw incomplete();
+    db.exec('COMMIT');
+    journal.exec('COMMIT');
     return next;
-  }finally{journal.close()}
+  }finally{
+    try{if(db.isTransaction)db.exec('ROLLBACK')}
+    finally{try{journal?.close()}finally{lock?.close()}}
+  }
 }

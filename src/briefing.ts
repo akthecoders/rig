@@ -49,7 +49,9 @@ export function briefing(db:DatabaseSync,p:string|undefined,items:Data[],inbox?:
     JOIN sessions s USING(${keys},session_id)
     LEFT JOIN root_identity g USING(project_id)
     WHERE d.project_id=? AND d.work_item_id=? AND d.task_id=? AND d.content IS NOT NULL
-      AND f.principal_id=? AND s.principal_id=f.principal_id AND f.generation=COALESCE(g.generation,0)`);
+      AND f.principal_id=? AND s.principal_id=f.principal_id AND f.generation=COALESCE(g.generation,0)
+      AND NOT EXISTS(SELECT 1 FROM incoming_inputs i WHERE i.project_id=f.project_id AND i.file_id=f.file_id
+        AND (i.work_item_id<>d.work_item_id OR i.task_id<>d.task_id))`);
   const blocked=db.prepare(`SELECT length(trim(json_extract(body,'$.blocker'))) AS n,saved_at
     FROM checkpoints JOIN sessions USING(${keys},session_id) WHERE ${task} AND revision=? AND principal_id=?`);
   const schedule=db.prepare('SELECT schedule FROM private_preferences WHERE project_id=? AND principal=?');

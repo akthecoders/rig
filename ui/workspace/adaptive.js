@@ -121,6 +121,7 @@ function runnerResultView(s){
     (next.action==='review_checks'&&next.review?.checkReview?.runner||next.action==='review_repair'&&next.repairs?.length);
   return `<div data-runner-result tabindex="-1"><h4>Supplied rehearsal · ${esc(phrase(resultStatus))}</h4>
     <p role="status">${esc(next.message)}</p>
+    ${next.action==='review_budget'&&next.repairSteps?`<p>A new comparison needs at least ${esc(next.repairSteps)} steps. Select a new limit and collect fresh reports.</p>`:''}
     <small>${esc(phrase(result.reportedStatus))} · ${esc(history?.checkpointCount??0)} readable checkpoints at comparison</small>
     ${lineList(history?.reasons?.map(phrase))}
     ${legacyCheckpoint?'<p>Legacy checkpoint · read-only comparison.</p>':''}
@@ -174,6 +175,9 @@ function preparationView(s){
         <form class="ad-fields" data-ad-form="prep-runner-reconcile">
           <p>Supply an attempt and its observations, or resume from a private checkpoint ID. New observations can be added to a checkpoint.</p>
           ${area('observations','Supplied records as JSON',s.prepRunnerObservation??'','required maxlength="24000" placeholder=\'{"checkpointFileId":"…"}\'')}
+          ${packet.legacyCheckpoint?'<p>A legacy commitment needs a separate comparison for new results.</p>':`
+            ${area('handoff','Result handoff (optional)',s.prepHandoff??'','maxlength="4096" placeholder="Paste the complete output of ./rig producer-result --handoff"')}
+            <small>Use the same attempt or checkpoint. Rig compares the supplied result with your selected reports. A match does not verify who ran a check.</small>`}
           <div class="ad-actions">${submit('Reconcile supplied observations')}</div>
         </form>${runnerResultView(s)}
           ${s.prepSaved?`<div data-saved-result><p class="ad-wrap" data-runner-saved>Saved checkpoint · ${esc(s.prepSaved)}</p>
@@ -193,7 +197,7 @@ function preparationView(s){
 }
 
 function clearPreparation(s){
-  for(const key of ['prepMode','prepFiles','prepEvidenceInput','prepCorrelation','prepPacket','prepRunnerPolicy','prepRunnerObservation',
+  for(const key of ['prepMode','prepFiles','prepEvidenceInput','prepCorrelation','prepPacket','prepRunnerPolicy','prepRunnerObservation','prepHandoff',
     'prepCheckpoints','prepRunnerInput','prepConflict','prepSibling','prepReconciled','prepSaved','prepReversal','prepReview','prepApplying'])delete s[key];
 }
 
@@ -237,7 +241,7 @@ async function preparationAction(s,action,id,form,call,binding){
       const policy=record.repair?.policy??s.manifest?.policy??defaultRunnerPolicy;
       const index=await call('delivery.runnerPacket',{...base,policy});
       s.prepCheckpoints=index.runnerCheckpoints??[];
-      s.prepPacket=s.prepReconciled=s.prepSaved=s.prepRunnerInput=s.prepRunnerObservation=s.prepConflict=undefined;
+      s.prepPacket=s.prepReconciled=s.prepSaved=s.prepRunnerInput=s.prepRunnerObservation=s.prepHandoff=s.prepConflict=undefined;
       s.prepRunnerPolicy=policy;
     }
     s.prepMode=id;return;
@@ -250,6 +254,7 @@ async function preparationAction(s,action,id,form,call,binding){
     const input={...base,checkpointFileId};
     const result=await call('delivery.runnerReconcile',input);
     runnerResult(s,input,result);
+    s.prepHandoff=undefined;
     s.prepRunnerObservation=JSON.stringify({checkpointFileId},null,2);
     s.prepRunnerPolicy=result.policy;
     s.prepPacket=result;
@@ -257,6 +262,7 @@ async function preparationAction(s,action,id,form,call,binding){
   }
   if(action==='prep-runner'){
     s.prepPacket=s.prepReconciled=s.prepSaved=s.prepRunnerInput=s.prepConflict=undefined;
+    s.prepHandoff=s.prepRunnerObservation=undefined;
     const policy=tool.parse(form.get('policy'),'the verification policy');
     const ids=String(form.get('evidenceFileIds')??'').split(/\s+/).filter(Boolean);
     s.prepPacket=await call('delivery.runnerPacket',{...base,policy,evidenceFileIds:ids.length?ids:undefined});
@@ -266,9 +272,11 @@ async function preparationAction(s,action,id,form,call,binding){
   if(action==='prep-runner-reconcile'){
     s.prepReconciled=s.prepSaved=s.prepRunnerInput=s.prepConflict=undefined;
     s.prepRunnerObservation=form.get('observations');
+    s.prepHandoff=form.get('handoff')??'';
+    if(new TextEncoder().encode(s.prepHandoff).length>4096)throw Error('The result handoff exceeds 4096 bytes.');
     const packet=s.prepPacket;
     const input={...base,policy:s.prepRunnerPolicy,packetDigest:packet.packetDigest,
-      evidenceFileIds:packet.evidenceFileIds,record:s.prepRunnerObservation};
+      evidenceFileIds:packet.evidenceFileIds,record:s.prepRunnerObservation,...(s.prepHandoff&&{handoffText:s.prepHandoff})};
     runnerResult(s,input,await call('delivery.runnerReconcile',input));
     return;
   }
@@ -298,7 +306,7 @@ async function preparationAction(s,action,id,form,call,binding){
     s.prepReconciled=s.prepRunnerInput=s.prepConflict=undefined;
     if(!reviewed?.checkpointDigest||s.prepSaved||reviewed.checkpointUnchanged||reviewed.legacyCheckpoint||!packet||
       input?.deliveryId!==deliveryId||input.expectedRevision!==revision||reviewed.packetDigest!==packet.packetDigest||
-      reviewed.conflictDigest!==conflictDigest||reviewed.resultStatus==='history_unavailable'||
+      input.handoffText!==(s.prepHandoff||undefined)||reviewed.conflictDigest!==conflictDigest||reviewed.resultStatus==='history_unavailable'||
       reviewed.attemptHistory?.status!==(conflictDigest?'conflict':'consistent')||
       (reviewed.resultStatus==='conflict')!==!!conflictDigest)
       throw Error('Review the current supplied records first.');
@@ -307,6 +315,7 @@ async function preparationAction(s,action,id,form,call,binding){
     if(saved.status!=='saved'||saved.checkpointDigest!==reviewed.checkpointDigest||!saved.fileId)
       throw Error('Check project Files before trying another save.');
     s.prepSaved=saved.fileId;
+    s.prepHandoff=undefined;
     s.prepRunnerObservation=JSON.stringify({checkpointFileId:saved.fileId},null,2);
     s.prepReconciled=reviewed;
     s.prepRunnerInput={...base,checkpointFileId:saved.fileId};
@@ -358,6 +367,7 @@ export class AdaptiveWorkspace {
   #researchExpiry;
   #researchRenewal;
   #goalExpiry;
+  #skillExpiry;
   #providerController;
 
   get active(){return this.#dialog?.open===true}
@@ -379,6 +389,9 @@ export class AdaptiveWorkspace {
       <div class="ad-body" tabindex="-1"></div>`;
     this.#dialog=dialog;
     document.body.append(dialog);
+    document.addEventListener('visibilitychange',()=>{
+      if(!document.hidden&&this.#pane==='skills')this.#checkSkillExpiry();
+    },{signal});
     dialog.addEventListener('cancel',event=>{event.preventDefault();this.close()});
     dialog.addEventListener('click',event=>{
       const button=event.target.closest('[data-ad-action]');
@@ -439,6 +452,7 @@ export class AdaptiveWorkspace {
     if(!this.#dialog)return;
     this.#cancelResearchLease();
     clearTimeout(this.#goalExpiry);
+    clearTimeout(this.#skillExpiry);
     this.#sequence++;
     this.#providerController?.abort();
     this.#selectionController?.abort();
@@ -453,6 +467,7 @@ export class AdaptiveWorkspace {
     if(this.#busy||!this.#binding?.panes.includes(pane))return;
     this.#cancelResearchLease();
     clearTimeout(this.#goalExpiry);
+    clearTimeout(this.#skillExpiry);
     this.#pane=pane;
     this.#state={};
     this.#message=undefined;
@@ -475,6 +490,7 @@ export class AdaptiveWorkspace {
     const body=dialog.querySelector('.ad-body');
     body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:workView)(pane,state,tool)+
       (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
+    if(pane==='skills')this.#checkSkillExpiry();
     if(pane==='goals'&&state.goalOptions){
       const options=state.goalOptions;
       this.#goalExpiry=setTimeout(()=>{
@@ -521,6 +537,34 @@ export class AdaptiveWorkspace {
   #clearEvidenceResult(){
     delete this.#state.prepCorrelation;
     this.#dialog.querySelector('[data-evidence-result]')?.remove();
+  }
+
+  #checkSkillExpiry(){
+    clearTimeout(this.#skillExpiry);
+    if(this.#pane!=='skills')return;
+    const dialog=this.#dialog,now=Date.now();
+    let next=Infinity;
+    // An older approval and its proposed replacement expire independently.
+    // Leave any unrelated review or correction form intact.
+    for(const note of dialog.querySelectorAll('[data-skill-expiry]')){
+      const at=Number(note.dataset.at);
+      if(at>now){next=Math.min(next,at);continue}
+      const active=note.dataset.skillExpiry==='active';
+      const mode=active?'use':'review';
+      const form=dialog.querySelector(`[data-ad-form="skill-${mode}"]`);
+      const button=dialog.querySelector(`[data-ad-action="skill-${mode}-open"]`);
+      const focused=form?.contains(document.activeElement)||button===document.activeElement;
+      if(active){
+        delete this.#state.skillResult;
+        dialog.querySelector('[data-skill-result]')?.remove();
+      }
+      if(this.#state.skillMode===mode)delete this.#state.skillMode;
+      form?.remove();button?.remove();
+      note.querySelector('strong').hidden=false;
+      delete note.dataset.skillExpiry;
+      if(focused)dialog.querySelector('[data-ad-action="skill-correct"]')?.focus();
+    }
+    if(next<Infinity)this.#skillExpiry=setTimeout(()=>this.#checkSkillExpiry(),Math.min(next-now,86400000));
   }
 
   #removeGoalOptions(){
@@ -601,12 +645,16 @@ export class AdaptiveWorkspace {
     const filter=pane==='goals'&&this.#dialog.querySelector('[name=resourceFilter]');
     const query=filter?.value;
     if(pane==='goals'&&this.#state.goalOptions)this.#removeGoalOptions();
+    if(pane==='skills'){
+      delete this.#state.skillResult;
+      this.#dialog.querySelector('[data-skill-result]')?.remove();
+    }
     if(pane==='delivery'&&(action==='prep-correlate'||action==='prep-mode'&&id==='evidence'))this.#clearEvidenceResult();
     if(pane==='delivery'&&['delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action)){
       delete this.#state.checkReport;
       this.#dialog.querySelector('[data-check-report]')?.remove();
     }
-    const freeze=pane==='context'&&action==='revision-preview'||pane==='delivery'&&['change-design-list','change-design-read','change-open','change-focus-open','change-unfocus','change-preview','change-model','tap-preview',
+    const freeze=pane==='context'&&action==='revision-preview'||pane==='skills'&&['skill-use','skill-review'].includes(action)||pane==='delivery'&&['change-design-list','change-design-read','change-open','change-focus-open','change-unfocus','change-preview','change-model','tap-preview',
       'delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model','prep-runner','prep-runner-resume','prep-runner-reconcile'].includes(action);
     const fields=filter&&!catalogRead?[filter]:action.startsWith('prep-runner')||action==='delivery-runner-assess'?
       [...this.#dialog.querySelectorAll('[data-ad-form^=prep-runner] textarea')]:freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
@@ -672,7 +720,7 @@ export class AdaptiveWorkspace {
             throw Error('Evidence could not be verified.');
           requireCurrent();
         }
-        if(pane==='delivery'&&(state.delivery!==previous||action==='delivery-runner-assess'))clearPreparation(state);
+        if(pane==='delivery'&&(state.delivery!==previous||action==='delivery-runner-assess'||action==='delivery-manifest'&&state.prepMode==='runner'))clearPreparation(state);
       }
       if(privateSearch&&state.research?.turnId&&state.research.results?.length)this.#leaseResearch(state.research.turnId,start,wall);
       repaint=true;

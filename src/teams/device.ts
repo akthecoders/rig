@@ -5,6 +5,7 @@ import {dirname,isAbsolute} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import type {teamClient} from './client.ts';
 import {teamOrigin} from './endpoint.ts';
+import {checkJournalSchema,journalSchema,type RegistrationWitness} from './registration-witness.ts';
 
 type Client=Pick<ReturnType<typeof teamClient>,'open'|'call'>;
 type Session=Awaited<ReturnType<Client['open']>>;
@@ -13,6 +14,7 @@ type Settings={
   project:(projectId:string)=>{revision:string;archived:boolean}|undefined;
   activeContext?:(contextId:string)=>boolean;
   clock?:()=>number;
+  registrationWitness?:RegistrationWitness;
 };
 type Share={projectId:string;expectedRevision:string;shareLabel:string;offline?:boolean;contextId:string};
 type ResolutionKey={projectId:string;actionId:string;revision:string};
@@ -43,7 +45,7 @@ function resolutionStatus(r:Record<string,unknown>,view:Scope,key:ResolutionKey,
       ['actionId','taskId','state','revision','proof','incarnation','visibilityVersion','policyVersion'].includes(k)));
   return {taskId:r.taskId,...(r.proof===undefined?{}:{proof:resolutionProof(r.proof)})};
 }
-function privateStore(path:string){
+function privateStore(path:string,witness?:RegistrationWitness){
   if(path!==':memory:'){
     const home=dirname(path),d=lstatSync(home);
     must(isAbsolute(path)&&realpathSync(home)===home&&d.isDirectory()&&d.uid===process.getuid?.()&&!(d.mode&0o077),'UNSAFE_DEVICE_PATH');
@@ -54,19 +56,12 @@ function privateStore(path:string){
     }finally{closeSync(fd);}
   }
   const db=new DatabaseSync(path);
-  db.exec(`PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA busy_timeout=250;
-    CREATE TABLE IF NOT EXISTS journal_identity(id INTEGER PRIMARY KEY CHECK(id=1),ref TEXT NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS device(id INTEGER PRIMARY KEY CHECK(id=1),localRef TEXT NOT NULL,destinationRef TEXT,
-      generation TEXT,cursor TEXT,scope TEXT) STRICT;
-    CREATE TABLE IF NOT EXISTS journal(eventId TEXT PRIMARY KEY,requestId TEXT NOT NULL UNIQUE,projectId TEXT NOT NULL,
-      sourceRevision TEXT NOT NULL,epoch TEXT NOT NULL,phase TEXT NOT NULL CHECK(phase IN ('pending','unresolved','accepted','installed','fenced')),
-      revision TEXT,updated INTEGER NOT NULL) STRICT;
-    CREATE UNIQUE INDEX IF NOT EXISTS one_destination ON journal(projectId) WHERE phase<>'fenced';
-    CREATE TABLE IF NOT EXISTS projection(generation TEXT NOT NULL,projectId TEXT NOT NULL,revision TEXT NOT NULL,shareLabel TEXT NOT NULL,
-      PRIMARY KEY(generation,projectId)) STRICT;
-    CREATE TABLE IF NOT EXISTS companion(projectId TEXT PRIMARY KEY,eventId TEXT NOT NULL UNIQUE REFERENCES journal(eventId),
-      sourceRevision TEXT NOT NULL,sharedRevision TEXT NOT NULL) STRICT;`);
-  return db;
+  try{
+    if(witness?.pinned())checkJournalSchema(db);
+    db.exec('PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA busy_timeout=250;');
+    db.exec(journalSchema);
+    return db;
+  }catch(error){db.close();throw error}
 }
 
 /** Dedicated private metadata store. The parent daemon must use isBound() as a
@@ -75,7 +70,7 @@ export function openTeamDevice(settings:Settings){
   const {path,client,localProfileId,installationId,project}=settings;
   const origin=teamOrigin(settings.origin,settings.central);
   must(localProfileId&&installationId);
-  const now=settings.clock??Date.now,db=privateStore(path);
+  const witness=settings.registrationWitness,now=settings.clock??Date.now,db=privateStore(path,witness);
   const localRef=hash(origin,localProfileId,installationId);
   const meta=()=>db.prepare('SELECT * FROM device WHERE id=1').get()!;
   db.prepare('INSERT OR IGNORE INTO device(id,localRef) VALUES(1,?)').run(localRef);
@@ -89,8 +84,33 @@ export function openTeamDevice(settings:Settings){
     catch(error){db.exec('ROLLBACK');throw error;}
   }
   let closed=false,wrongProfile=false,tail=Promise.resolve(),refreshing:Promise<ReturnType<typeof historical>>|undefined;
+  // If a write or its independent seal fails, keep all projects fenced
+  // until the complete journal is reconciled again. Never retry a push.
+  let ready=!witness;
+  // Only this connection may write the device store. A different writer
+  // invalidates the startup check, including during a remote round trip.
+  const version=witness?db.prepare('PRAGMA data_version'):undefined;
+  const generationAtOpen=version?.get()?.data_version;
+  function current(){
+    if(witness&&(!generationAtOpen||version?.get()?.data_version!==generationAtOpen))ready=false;
+    return ready;
+  }
+  function verifyRegistrations(){
+    must(!closed,'DEVICE_CLOSED');
+    ready=false;
+    witness?.verify(db,journalId);
+    ready=true;
+    must(current(),'CONTINUITY');
+  }
+  function record(id:string,confirmFence=false){
+    must(current(),'CONTINUITY');
+    ready=false;
+    witness?.record(db,journalId,id,confirmFence);
+    ready=true;
+    must(current(),'CONTINUITY');
+  }
   function serial<T>(fn:()=>Promise<T>){
-    const result=tail.then(()=>{must(!closed,'DEVICE_CLOSED');return fn();});
+    const result=tail.then(()=>{must(!closed,'DEVICE_CLOSED');must(current(),'CONTINUITY');return fn();});
     tail=result.then(()=>{},()=>{});
     return result;
   }
@@ -105,6 +125,7 @@ export function openTeamDevice(settings:Settings){
       throw error;
     }
     must(!closed,'DEVICE_CLOSED');
+    must(current(),'CONTINUITY');
     must([a.orgId,a.principalId,a.deviceId,a.incarnation].every(uuid)&&counter(a.visibilityVersion)&&counter(a.policyVersion),'INVALID_BINDING');
     const destination=hash(origin,a.orgId,a.principalId,a.deviceId);
     db.prepare('UPDATE device SET destinationRef=? WHERE id=1 AND destinationRef IS NULL').run(destination);
@@ -114,7 +135,7 @@ export function openTeamDevice(settings:Settings){
     return a;
   }
   const previews=new Map<string,{input:Share;session:Session;until:number}>();
-  const isBound=(id:string)=>!!db.prepare("SELECT 1 FROM journal WHERE projectId=? AND phase<>'fenced'").get(id);
+  const isBound=(id:string)=>!ready||!!db.prepare("SELECT 1 FROM journal WHERE projectId=? AND phase<>'fenced'").get(id)||!current();
   function verify(input:Share){
     must(uuid(input.projectId)&&counter(input.expectedRevision)&&label(input.shareLabel)&&
       (input.offline===undefined||typeof input.offline==='boolean')&&input.contextId);
@@ -141,8 +162,10 @@ export function openTeamDevice(settings:Settings){
     must(!wrongProfile,'PROFILE_MISMATCH');
     return db.prepare("SELECT eventId,requestId,projectId,phase FROM journal WHERE phase NOT IN ('installed','fenced') ORDER BY updated").all();
   };
-  function unresolved(id:string):never{
-    if(!closed)db.prepare("UPDATE journal SET phase='unresolved',updated=? WHERE eventId=? AND phase='pending'").run(now(),id);
+  function unresolved(id:string,error:unknown):never{
+    if(!closed&&!current())throw error;
+    if(!closed&&db.prepare("UPDATE journal SET phase='unresolved',updated=? WHERE eventId=? AND phase='pending'").run(now(),id).changes)
+      record(id);
     throw new Error('OUTCOME_UNKNOWN');
   }
   function settle(id:string,result:unknown){
@@ -150,18 +173,22 @@ export function openTeamDevice(settings:Settings){
     const outcome=result as {eventId:string;status:string;revision?:string},j=row(id);
     must(j&&outcome?.eventId===id,'OUTCOME_UNKNOWN');
     if(outcome.status==='fenced'&&['pending','unresolved'].includes(j.phase)){
+      record(id,true);
       db.prepare("UPDATE journal SET phase='fenced',updated=? WHERE eventId=? AND phase IN ('pending','unresolved')").run(now(),id);
+      record(id);
       return {eventId:id,status:'fenced'};
     }
     must(outcome.status==='accepted'&&outcome.revision==='1'&&(!j.revision||j.revision===outcome.revision),'OUTCOME_UNKNOWN');
     const revision=outcome.revision;
     db.prepare("UPDATE journal SET phase='accepted',revision=?,updated=? WHERE eventId=? AND phase IN ('pending','unresolved')").run(revision,now(),id);
+    record(id);
     tx(()=>{
       const p=project(j.projectId);
       must(p&&!p.archived&&p.revision===j.sourceRevision&&row(id)?.phase==='accepted','COMPANION_CONFLICT');
       db.prepare('INSERT INTO companion VALUES(?,?,?,?)').run(j.projectId,id,j.sourceRevision,revision);
       db.prepare("UPDATE journal SET phase='installed',updated=? WHERE eventId=?").run(now(),id);
     });
+    record(id);
     return {eventId:id,status:'installed',revision};
   }
   function confirm(previewId:string,contextId:string,expectedProject?:string){
@@ -176,6 +203,7 @@ export function openTeamDevice(settings:Settings){
         db.prepare("INSERT INTO journal VALUES(?,?,?,?,?,'pending',NULL,?)")
           .run(eventId,requestId,projectId,expectedRevision,session.incarnation,now());
       });
+      record(eventId);
       const event={eventVersion:1,eventId,projectId,expectedRevision:'0',type:'project.registered',
         sourceTime:new Date(now()).toISOString(),payload:{shareLabel,offline:offline===true}};
       try{
@@ -183,7 +211,7 @@ export function openTeamDevice(settings:Settings){
         must(Array.isArray(result.receipts)&&result.receipts.length===1&&sameScope(result as Session,session),'OUTCOME_UNKNOWN');
         must(sameScope(await open(),session)&&(!settings.activeContext||settings.activeContext(contextId)),'OUTCOME_UNKNOWN');
         return settle(eventId,result.receipts[0]);
-      }catch{return unresolved(eventId);}
+      }catch(error){return unresolved(eventId,error);}
     });
   }
   function recover(eventId:string,cancel=false){
@@ -196,7 +224,7 @@ export function openTeamDevice(settings:Settings){
         const outcome=await client.call(cancel?'sync/fenceRegistration':'sync/receipt',{eventId,projectId:j.projectId});
         must(sameScope(outcome as Session,a)&&sameScope(await open(),a),'OUTCOME_UNKNOWN');
         return settle(eventId,outcome);
-      }catch{return unresolved(eventId);}
+      }catch(error){return unresolved(eventId,error);}
     });
   }
   const historical=()=>{
@@ -461,6 +489,6 @@ export function openTeamDevice(settings:Settings){
       return {...checked,principalId:after.principalId,validForMs:remaining,incarnation,policyVersion,visibilityVersion};
     });
   }
-  return {board,directory,preview,confirm,recover,pending,isBound,refresh,historical,lifecycle,journalId,installed,status,resolutions,resolutionDetail,resolveCase,
+  return {board,directory,preview,confirm,recover,pending,isBound,refresh,historical,lifecycle,journalId,verifyRegistrations,installed,status,resolutions,resolutionDetail,resolveCase,
     close(){if(!closed){closed=true;previews.clear();boardViews.clear();db.close();}}};
 }

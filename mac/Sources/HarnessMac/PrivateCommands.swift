@@ -8,10 +8,7 @@ final class PrivateCommandSession {
     var model: RigState { host.model }
     var sameLocation: Bool { location == host.location }
     func scopeName(workspace:Bool) -> String {
-        let taskVisible = model.selected && (workspace || !model.body.isEmpty)
-        let project = taskVisible ? model.source : model.activeProject
-        let name = model.projects.first { $0.str("id") == project }?.str("name") ?? "All private projects"
-        return taskVisible ? name + " · " + model.work.str("title") : name
+        host.scopeName(workspace:workspace)
     }
     private(set) var presented = false
     private(set) var stream = UUID().uuidString.lowercased()

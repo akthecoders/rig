@@ -27,6 +27,7 @@ const help=[
   'Switch       /work   /work N to resume   /open N for a new session   /build (features)   /page (incidents)   /doc (designs)',
   'Recovery     /pending   /fence REQUEST_ID    (cancel a local edit with unknown outcome)',
   'Work         /projects   /new PROJECT_NUMBER local|feature|design|incident TITLE   /resume N',
+  'Related      /related OBJECTIVE   Create and open a private task under the current work item',
   'Checkpoint   /note TEXT   /blocker TEXT   /save   /refresh   /drafts',
   'Drafts       /checkpoint-drafts [N]   /document-drafts [N]',
   'Context      /objective TEXT   /tried TEXT   /unresolved TEXT   /compare   /rebase draft|latest   /reviewed',
@@ -86,6 +87,7 @@ export async function studio(){
   const labProject=(id:string)=>profile.projects.find((p:Data)=>p.id===id&&p.lab);
   const projectLabel=(id:string,name:string)=>profile.projects.some((p:Data)=>p.id!==id&&p.name===name)
     ?name+' · '+id.slice(0,8):name;
+  const workLabel=(row:Data)=>row.title+(row.taskNumber?' · Task '+row.taskNumber:'');
   const relay=()=>task&&labProject(task.projectId)?.enabled&&
     ((task.kind==='feature'&&task.reference==='DEV-284')||(task.kind==='incident'&&task.reference==='INC-42'));
   const scripted=()=>relay()&&task?.kind==='feature'&&doc?.blocks.some((b:Data)=>b.type==='retry')&&
@@ -237,7 +239,7 @@ export async function studio(){
       for(const [i,t] of items.entries()){
         const status=!t.taskId?'no task':visits.has(key(t))?'resume':t.draftCount?t.draftCount+' draft(s)':'';
         print(' '+String(i+1).padStart(2)+'  '+(t.kind==='incident'?'● ':'· ')+projectLabel(t.projectId,t.projectName)+
-          (labProject(t.projectId)?' · lab':'')+' / '+(t.reference||t.kind)+'   '+t.title+
+          (labProject(t.projectId)?' · lab':'')+' / '+(t.reference||t.kind)+'   '+workLabel(t)+
           (status?'  · '+status:''),t.kind==='incident'?'warn':'normal');
         if(t.reason)print('       '+t.reason,'muted');
       }
@@ -250,7 +252,7 @@ export async function studio(){
       }
       return;
     }
-    items.forEach((t,i)=>say(String(i+1).padStart(2),t.kind==='incident'?'●':'·',projectLabel(t.projectId,t.projectName)+(labProject(t.projectId)?' · lab':''),'/',t.reference||t.kind,' ',t.title,
+    items.forEach((t,i)=>say(String(i+1).padStart(2),t.kind==='incident'?'●':'·',projectLabel(t.projectId,t.projectName)+(labProject(t.projectId)?' · lab':''),'/',t.reference||t.kind,' ',workLabel(t),
       t.reason?' · '+t.reason:t.draftCount?' · '+t.draftCount+' draft(s)':'',t.taskId?'':' · no task'));
     say(items.length?'Use /work N to resume or /open N to start a new session.':'Use /home for all tasks or /projects to create work.');
   }
@@ -311,7 +313,7 @@ export async function studio(){
     delete draftLists.checkpoint;
     if(draft)selectedDrafts.set(scope,draft.draftId);
     policy=drafts.find(d=>d.sessionId===sessionId&&!d.stale);
-    if(!rich)heading(task!.projectName+'    /    '+(task!.reference??task!.kind)+'    /    '+task!.title);
+    if(!rich)heading(task!.projectName+'    /    '+(task!.reference??task!.kind)+'    /    '+workLabel(task!));
     const current=checkpoint.checkpoint;
     if(rich)print(current.objective===task!.title?'Checkpoint '+checkpoint.checkpointRevision+'  ·  '+task!.kind:current.objective,'muted');
     else say('Checkpoint',checkpoint.checkpointRevision,' · ',current.objective);
@@ -388,7 +390,7 @@ export async function studio(){
   function listSessions(t:Data,work:Data,flows:Data[]=[]){
     const sessions=work.sessions as Data[];
     sessionChoices={task:t,sessions};
-    heading('Sessions · '+projectLabel(t.projectId,t.projectName)+' / '+t.title);
+    heading('Sessions · '+projectLabel(t.projectId,t.projectName)+' / '+workLabel(t));
     sessions.forEach((s,i)=>{
       const drafts=work.drafts.filter((entry:Data)=>entry.sessionId===s.sessionId);
       const proposals=flows.filter(entry=>entry.sessionId===s.sessionId);
@@ -772,6 +774,29 @@ export async function studio(){
       projectId=undefined;focused=false;screenTitle='Projects';
       profile.projects.forEach((p:Data,i:number)=>say(i+1,projectLabel(p.id,p.name),p.lab?'· fictional':''));
       say('Use /project N to open a workspace or /new N feature TITLE to create work.');return;
+    }
+    if(cmd==='/related'){
+      const known=privateProjectFor();
+      if(!task||!sessionId||!known||known.id!==task.projectId||!task.workRevision)
+        throw Error('Open a private task with /work N first.');
+      if(!arg)throw Error('Use /related OBJECTIVE to add a task under '+workLabel(task)+'.');
+      const fresh=await ask('project.get',{},known.id);
+      if(!fresh.available||fresh.detached||fresh.lab||fresh.authority!=='local'||
+          ['id','checkoutGeneration','localRevision'].some(field=>known[field]!==fresh[field]))
+        throw Error('Project access changed. Refresh your projects.');
+      const {workItemId,workRevision}=task;
+      const relatedTo={taskId:task.taskId,sessionId,checkoutGeneration:fresh.checkoutGeneration};
+      const created=await ask('task.create',{workItemId,expectedRevision:workRevision,objective:arg,target:'checkout',relatedTo},known.id);
+      // Resolve the returned task ID only. A lost response is reconciled by
+      // the client receipt path, never by creating another task.
+      const {items}=await pages(a=>ask('work.list',a,known.id),'items');
+      const related=items.find((row:Data)=>row.projectId===known.id&&row.workItemId===workItemId&&row.taskId===created.taskId);
+      if(!related||!related.taskNumber)throw Error('Check /work for the newly created task before continuing.');
+      projectId=known.id;
+      list(items);
+      await open(related);
+      say('Added a related task. Use /work to return to the original session.');
+      return;
     }
     if(cmd==='/new'){
       const project=profile.projects[n];
@@ -1285,6 +1310,7 @@ export async function studio(){
         add('/goal new','Create a goal with an outcome','');
       }
       if(adaptiveProject()&&adaptiveEnabled('delivery.v1'))add('/deliveries','Review delivery bundles and rehearsal policies');
+      if(privateProjectFor())add('/related','Add a related task under this work item','');
       if(fileCapability()){
         if(files)actions.push(...files.actions());
         else add('/files','List source snapshots');
@@ -1379,7 +1405,7 @@ export async function studio(){
     });
     sessionChoices?.sessions.forEach((s,i)=>add('/resume '+(i+1),'Recover '+new Date(s.opened).toLocaleString()+' · '+s.sessionId.slice(0,8)));
     for(const [i,t] of choices.entries()){
-      if(t.taskId)add('/work '+(i+1),projectLabel(t.projectId,t.projectName)+' / '+(t.reference||t.kind)+' · '+t.title);
+      if(t.taskId)add('/work '+(i+1),projectLabel(t.projectId,t.projectName)+' / '+(t.reference||t.kind)+' · '+workLabel(t));
     }
     const project=profile.projects.find((p:Data)=>p.id===projectId);
     return {
@@ -1388,7 +1414,7 @@ export async function studio(){
       identity:task?[task.kind[0].toUpperCase()+task.kind.slice(1),task.reference||task.taskId.slice(0,8),doc?.title].filter(Boolean).join(' · '):
         profile.projects.length+(profile.projects.length===1?' project':' projects')+'  ·  '+choices.length+(choices.length===1?' choice':' choices'),
       status:task&&labProject(task.projectId)?'Fictional lab':'Local daemon',
-      kind:task?.kind??'',title:task?.title??screenTitle,
+      kind:task?.kind??'',title:task?workLabel(task):screenTitle,
       revision:task?'r'+checkpoint.checkpointRevision+' · session '+sessionId?.slice(0,8)+(draft?' · draft v'+draft.revision:'')+(edit?' · doc draft v'+edit.revision:''):'Local session'
     };
   }

@@ -1,10 +1,21 @@
-import {digest,type Data} from '../contracts.ts';
+import {digest,fail,type Data} from '../contracts.ts';
 import {runnerPreparation} from '../isolation/preparation.ts';
 import {lateOriginalReport,repairSteps,type assessCheckEvidence,type CheckTrial} from './check-evidence.ts';
-import {portableResultRow,suppliedResultDigest} from './producer-result.ts';
+import {handoffObservation,portableResultRow,suppliedResultDigest} from './producer-result.ts';
 
 type Origin={previousDeliveryId:string;previousRevision:string;assessmentDigest:string};
 type Report=ReturnType<typeof assessCheckEvidence>;
+
+function withHandoff(input:Data){
+  if(input.handoff===undefined)return input;
+  const {handoff,observations=[],...rest}=input;
+  if(!Array.isArray(observations)||observations.length>16)fail(400,'Provide a bounded set of supplied rehearsal observations.');
+  const row=handoffObservation(handoff,input.attempt,input.packetDigest);
+  // Reopening a checkpoint with the same receipt must not create a new
+  // observation, even when the checkpoint is full. Keep conflicting rows.
+  const key=digest(row);
+  return {...rest,observations:observations.some(entry=>digest(entry)===key)?observations:[...observations,row]};
+}
 
 // The attempt ledger describes only what its observers supplied. A claimed
 // result cannot stand in for a baseline, an independent check or a retest.
@@ -16,7 +27,7 @@ export function runnerDecision(
   const retest=report.reportTargets.find(target=>target.stage==='retest')?.checks??[];
   const recipe=origin&&{previousDeliveryId:origin.previousDeliveryId,previousRevision:origin.previousRevision,
     assessmentDigest:origin.assessmentDigest,retest};
-  const packet=runnerPreparation(input,current.manifest,current.exact,scope,deliveryId,revision,reconcile,recipe);
+  const packet=runnerPreparation(reconcile?withHandoff(input):input,current.manifest,current.exact,scope,deliveryId,revision,reconcile,recipe);
   const active=report.observations.filter(row=>row.trial==='current');
   const producerPacket={schemaVersion:2,packetDigest:packet.packetDigest,deliveryId,revision,manifestDigest,
     bundleDigest:packet.bundleDigest,createdAt:current.createdAt,toolchain:policy.toolchain,

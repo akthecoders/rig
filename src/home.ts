@@ -46,8 +46,13 @@ export function sessionHints(db:DatabaseSync,project:string,a:Data,work:Data,all
       ...links.all(...keys,d.document_id,d.session_id,d.draft_id)];
     if(refs.every(r=>allowed(JSON.parse(String(r.source_json)))))has.add(d.session_id);
   }
-  if(files)for(const f of db.prepare(`SELECT session_id FROM source_drafts JOIN source_entries USING(project_id,file_id)
-    WHERE ${task} AND source_drafts.content IS NOT NULL AND generation=COALESCE((SELECT generation FROM root_identity WHERE project_id=?),0)`).all(...keys,project))has.add(f.session_id);
+  if(files)for(const f of db.prepare(`SELECT d.session_id FROM source_drafts d JOIN source_entries f USING(project_id,file_id)
+    JOIN sessions s USING(project_id,work_item_id,task_id,session_id)
+    JOIN store_identity owner ON owner.principal_id=s.principal_id
+    WHERE d.project_id=? AND d.work_item_id=? AND d.task_id=? AND d.content IS NOT NULL
+      AND f.principal_id=s.principal_id AND f.generation=COALESCE((SELECT generation FROM root_identity WHERE project_id=?),0)
+      AND NOT EXISTS(SELECT 1 FROM incoming_inputs i WHERE i.project_id=f.project_id AND i.file_id=f.file_id
+        AND (i.work_item_id<>d.work_item_id OR i.task_id<>d.task_id))`).all(...keys,project))has.add(f.session_id);
   for(const s of work.sessions)s.hasDraft=has.has(s.sessionId);
   return work;
 }

@@ -9,7 +9,7 @@ import {artifacts} from './voice-work-artifacts.ts';
 import {pinLabel,type ReviewedEndpoint} from './model/identity.ts';
 import {expiredCorrection} from './voice-work-change.ts';
 import {analysis} from './voice-work-analysis.ts';
-import {assignmentLabel,ordinal,projectLabel,taskLabel,workLists} from './voice-work-lists.ts';
+import {assignmentLabel,ordinal,projectLabel,taskLabel,taskTitle,workLists} from './voice-work-lists.ts';
 
 export type VoiceResult={
   summary:string;detail?:string;workChatAnswer?:true;workCodeAnswer?:true;
@@ -83,7 +83,7 @@ const nativePanels=new Set(['overview','checkpoint','documents','sources','files
 const help=[
   'Workspace · Enter focus mode, exit focus mode, list projects, read more projects, next projects, create project named Cedar, open project Cedar, list tasks, read task five, next tasks, previous tasks, resume DEV 284, next tab, what is on screen?',
   'Assignments · List assignments, next assignments, previous assignments, open assignment one, review my assignment, show assignment plan, preview assignment reads, run assignment investigation or review incident follow-up. This uses the original intake session and separately reviewed local reads.',
-  'Work · Create a feature called retry policy, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
+  'Work · Create a feature called retry policy, add a related task named update the reader, list related tasks, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
   'Analysis · Plan how to verify retries, show my plan, show goal options, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show test evidence, review delivery, show delivery order, show requirement proof, show pending checks, what is next for this delivery, show delivery diff, record private review for delivery one.',
   'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
   'Code · List files, next files, list files matching a name, check files one and two. In Work by voice, draft code for files one and two saying raise the retry limit. Review the coordinated diff before a separate private save. TypeScript requires clear types and syntax. Try show type errors or fix type errors. Classic JavaScript gets syntax checks only. Python, Go, Swift, Rust and Java proposals need manual review in Files. Each Code request requires review. Connected Code also needs session consent.',
@@ -147,7 +147,7 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
     return {summary:help.find(line=>line.toLowerCase().includes(topic))??help[0],detail:help.join('\n\n')};
   }
   if(/^(?:what (?:is|do you see|can you see) on (?:my |the )?screen|what(?:'s| is) (?:open|visible|on (?:my |the )?screen)|where am i|what am i looking at|describe (?:this|the|my) (?:screen|view)|what can you see)$/.test(c)){
-    const location=[input.workspace?'Workspace':'Assistant home',current?.name??'All private projects',active?.reference,active?.title,active&&input.workspace?label(input.panel):''].filter(Boolean);
+    const location=[input.workspace?'Workspace':'Assistant home',current?.name??'All private projects',active?.reference,active&&taskTitle(active),active&&input.workspace?label(input.panel):''].filter(Boolean);
     if(w.screen)return inspectScreen(w,w.screen,location);
     return {summary:location.join('. ')+'. '+(active&&input.workspace?'Available tabs. '+tabs.map(label).join(', ')+'.':'Say list projects or list tasks.'),detail:'Rig workspace state only\n'+location.join('\n')};
   }
@@ -200,6 +200,23 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
       return {summary:'Created '+name+'. Say create task named, followed by a title.',selectProject:fresh.id,reloadProjects:true,workspace:true};
     });
   }
+  const related=/^(?:add|create|start|make) (?:a )?(?:new )?related task(?: (?:named|called|titled|for|to))?(?: (.+))?$/u.exec(c);
+  if(related||/^(?:list|show|read)(?: me)? (?:the |my )?related tasks$/u.test(c)){
+    if(!active||!input.workspace||!current?.available||current.detached||current.lab||current.authority!=='local')
+      return {summary:'Open the original task in a private workspace first.'};
+    if(!related)return lists.begin('task',rows.filter(row=>row.projectId===p&&row.workItemId===active.workItemId));
+    const title=related[1]&&payload(w.text,related[1]);
+    if(!title||title.length>160)return {summary:'Say add a related task named, followed by a short objective.'};
+    const expectedRevision=active.workRevision;
+    const details='Add a task under the same work item as '+taskLabel(active)+'. The objective is '+title+
+      '. Existing sessions and drafts stay in their original tasks.';
+    return w.review('Add a related private task',details,{op:'voice.newTask',projectId:p,...w.focus,title,expectedRevision},async()=>{
+      const created=await w.call('voice.newTask',{title,expectedRevision});
+      if(created.workItemId!==active.workItemId||created.taskId===active.taskId)stale();
+      return {summary:'Related task created. Say list related tasks to return to the original work.',
+        selectTask:{projectId:p,workItemId:active.workItemId,taskId:id(created.taskId)},workspace:true};
+    });
+  }
   const newTask=/^(?:create|start|make|add|open (?:a |an )?new) (?:a |an )?(?:new )?(task|feature|incident|design|work item|review)(?: (?:named|called|titled|for|to))?(?: (.+))?$/.exec(c);
   if(newTask){
     if(!current)return {summary:'Select a private project before creating work.'};
@@ -226,7 +243,7 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
       namedTab?tabs.find(t=>label(t).toLowerCase()===namedTab[1]||namedTab[1]==='overview'&&t==='overview')??
         (reported&&namedTab[1]==='overview'?tabs[0]:reported&&namedTab[1]==='incident'?'signals':undefined):
       reported?nav:nav==='checkpoint'&&!relay?'overview':nav==='signals'&&relay&&active.kind==='incident'?'overview':nav;
-    if(key&&tabs.includes(key))return {summary:label(key)+' for '+active.title+'.',tab:key,workspace:true,...(key==='documents'&&w.screen?.document?{display:{kind:'closeDocument'}}:{})};
+    if(key&&tabs.includes(key))return {summary:label(key)+' for '+taskTitle(active)+'.',tab:key,workspace:true,...(key==='documents'&&w.screen?.document?{display:{kind:'closeDocument'}}:{})};
     return {summary:'Available tabs. '+tabs.map(label).join(', ')+'.'};
   }
   // An explicit project command always wins. Bare navigation belongs

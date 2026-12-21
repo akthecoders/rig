@@ -199,6 +199,16 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const seen=(reviewToken:string)=>call('work.review',{workItemId,taskId,sessionId,reviewToken});
   assert.equal(initial.checkpointRevision,'0');
   assert.ok(initial.unreviewed&&await unseen());
+  const alternate=await call('session.open',{workItemId,taskId});
+  const alternateKey={workItemId,taskId,sessionId:alternate.sessionId};
+  const other=await call('work.get',alternateKey);
+  assert.equal(other.incoming.sessionId,sessionId);
+  assert.equal(other.incoming.providerHistory,undefined);
+  assert.equal(other.incoming.goalId,undefined);
+  assert.equal(other.unreviewed,false);
+  assert.notEqual(other.reviewToken,initial.reviewToken);
+  await assert.rejects(call('work.review',{...alternateKey,reviewToken:initial.reviewToken}),{status:409});
+  assert.ok(await unseen());
   await seen(initial.reviewToken);
   assert.equal(await unseen(),false);
   const {fileId}=providerHistory.observations[0];
@@ -233,6 +243,16 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.equal((await work()).unreviewed,false);
   const history=updated.incoming.providerHistory;
   assert.equal(history.total,3);
+  // A temporary withdrawal of one already reviewed source cannot make its
+  // visible siblings new or be acknowledged via a different session.
+  const fileKey=history.observations[1].fileId;
+  const original=store.db.prepare('SELECT generation FROM source_entries WHERE file_id=?').get(fileKey)!;
+  const setGeneration=store.db.prepare('UPDATE source_entries SET generation=? WHERE file_id=?');
+  assert.equal(setGeneration.run(Number(original.generation)+1,fileKey).changes,1);
+  assert.equal((await work()).unreviewed,false);
+  assert.equal(await unseen(),false);
+  assert.equal(setGeneration.run(original.generation,fileKey).changes,1);
+  assert.equal(await unseen(),false);
   assert.deepEqual(history.observations.map((o:Data)=>o.transition),['incident.acknowledged','incident.resolved','incident.triggered']);
   assert.ok(history.observations[0].reportedAt<history.observations[1].reportedAt);
   assert.equal((await call('file.open',key)).text,'private note');

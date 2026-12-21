@@ -205,10 +205,10 @@ struct FixtureTeachingView: View {
         if teaching {
             HStack {
                 Label("Recording fixture actions", systemImage: "record.circle").foregroundStyle(.red)
-                Button("Review demonstration") { teaching = false; reviewing = true }.disabled(steps.isEmpty)
+                Button("Review demonstration") { reviewRecording() }.disabled(steps.isEmpty || !enabled || model.webGuide.verifiedURL == nil)
                 Button("Discard") { reset() }
             }
-            Text("Open Overview or History, or search Logs with a service and severity. Up to four completed steps are recorded.")
+            Text("Open Overview or History manually or with Act. For Logs, choose a service and severity and search. Up to four completed steps are recorded.")
                 .foregroundStyle(.secondary)
             stepList(steps)
         } else if reviewing {
@@ -243,10 +243,8 @@ struct FixtureTeachingView: View {
             }
         } else {
             HStack {
-                Button("Record a demonstration") {
-                    reset()
-                    teaching = true
-                }.disabled(!enabled || model.webGuide.verifiedURL == nil)
+                Button("Record a demonstration") { startRecording() }
+                    .disabled(!enabled || model.webGuide.verifiedURL == nil)
                 if !templates.isEmpty {
                     Picker("Saved templates", selection: $selectedId) {
                         Text("Select a template").tag("")
@@ -349,6 +347,7 @@ struct FixtureTeachingView: View {
     }
 
     private func reset() {
+        model.webGuide.stopRecording(captureID)
         teaching = false
         captureID = UUID()
         reviewing = false
@@ -358,20 +357,38 @@ struct FixtureTeachingView: View {
         resetReplay()
     }
 
+    private func startRecording() {
+        guard let current = scope, enabled, model.guide.foreground, model.webGuide.presentedPage != nil else { return }
+        reset()
+        let recording = captureID
+        teaching = true
+        model.webGuide.startRecording(recording) { page, outcome in
+            guard teaching, captureID == recording, scope == current, model.guide.foreground,
+                  page.attachment == current.attachment, model.webGuide.presentedPage == page,
+                  steps.count < 4 else { return }
+            steps.append(FixtureStep(route:page.route,query:page.query,outcome:outcome))
+            if steps.count == 4 { reviewRecording() }
+        }
+    }
+
+    private func reviewRecording() {
+        guard teaching, !steps.isEmpty else { return }
+        model.webGuide.stopRecording(captureID)
+        teaching = false
+        reviewing = true
+    }
+
     private func manuallyOpen(_ route: WebGuideRoute, query: FixtureLogQuery? = nil) {
         guard let current = scope, enabled, model.guide.foreground, model.webGuide.isVisible(route) else { return }
         model.guide.revoke()
         resetReplay()
-        let capture = teaching && (route != .logs || query != nil)
-        let recording = captureID
+        let recording = teaching ? captureID : nil
         Task {
             let opened = await model.webGuide.activate(route, query: query, permitted: {
                 model.guide.foreground && TeachingScope(model) == current && !model.busy
             })
-            guard opened, capture, teaching, captureID == recording, scope == current, steps.count < 4,
-                  let outcome = model.webGuide.outcome else { return }
-            steps.append(FixtureStep(route: route, query: query, outcome: outcome))
-            if steps.count == 4 { teaching = false; reviewing = true }
+            guard opened, scope == current else { return }
+            model.webGuide.record(recording,route:route,query:query)
         }
     }
 

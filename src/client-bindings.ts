@@ -69,6 +69,12 @@ rig.delivery.reviewRepair = delivery.repairPreview
 rig.delivery.sendRepair = @provider delivery.repairSuggest
 rig.delivery.checkReview = delivery.review
 rig.delivery.runner = delivery.runnerPacket
+rig.delivery.runnerHandoff = @form
+rig.task.addRelated = project.get task.create inbox.list session.open work.get flow.list document.list
+rig.skills.fixture.select = @form
+rig.skills.fixture.copy = skill.list skill.teach
+rig.skills.fixture.approve = skill.review skill.list
+rig.skills.correct = skill.correct skill.list
 rig.delivery.runnerReconcile rig.delivery.runnerResume = delivery.runnerReconcile
 rig.delivery.runnerSave = delivery.runnerSave
 rig.delivery.runnerHistory = delivery.runnerReconcile
@@ -99,6 +105,9 @@ rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide
 rig.fixture.replay.service.\(replacement.rawValue) = @form
 rig.incident.intake rig.incident.providerHistory rig.imported.page = @view
 rig.imported.recheck = guide.template.list
+rig.imported.voice = @view
+rig.imported.voice.record rig.imported.voice.finish = @playback guide.template.list
+rig.imported.voice.stop = @playback
 rig.workspace.askRig rig.workspace.switchReview rig.workspace.workByVoice rig.webGuide.route.\(route.rawValue) = @view
 `);
 group('Web',`
@@ -122,6 +131,7 @@ private-run = assistant.command assistant.commandConfirm @provider
 settings providers = @view @provider
 project = project.add
 feature task incident design = project.add work.create task.create
+related-task = task.create project.list work.list session.open session.resume work.get
 directory = @managed
 launch-project project-open scope-set = project.list inbox.list home.save
 relay = lab.seed
@@ -316,7 +326,7 @@ post = thread.create thread.reattach
 save = document.saveDraft document.save
 `);
 group('adaptive-knowledge.js','load = context.list graph.neighbors');
-group('adaptive.js','review_checks review_repair = @value');
+group('adaptive.js','review_checks review_repair review_budget = @value');
 group('adaptive-work.js',`
 load = goal.list goal.get delivery.list skill.list
 review_checks = @value
@@ -367,6 +377,7 @@ group('Studio',`
 /attention /home /unseen /build /page /work /review = inbox.list work.list
 /projects /project = project.list
 /new = work.create task.create
+/related = project.get task.create work.list session.open work.get flow.list
 /task = work.get
 /open /resume = session.open session.resume
 /brief = assistant.brief
@@ -495,6 +506,7 @@ const componentPolicies=[
   ['AdaptiveWorkspace.swift GoalCriteriaEditor.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Review goals, selected MCP text, context sources, skills and deliveries','selected project, work session, reviewed local resource or provider input','reopen the selected item and reconcile its revision'],
   ['AssistantHome.swift PrivateCommands.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
+  ['ImportedPageVoice.swift','Orient or highlight a matching step on a saved page','one local recording, current document ticket and reviewed steps','stop recording or replay and inspect the highlighted control'],
   ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected local HTML in the current private task','reopen the page and verify the saved procedure revision'],
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
   ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],

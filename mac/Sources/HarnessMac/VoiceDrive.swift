@@ -79,26 +79,31 @@ extension RigState {
         }
         let project = taskVisible ? source : activeProject
         let binding = [stream, revision, workChat?.approval ?? "", workCode?.approval ?? "",
-                       initialContext, project, originalTask, panel, String(workspace)]
+                       initialContext, project, originalTask, panel, String(workspace), originalProject,
+                       source, taskKeys.str("workItemId"), taskKeys.str("taskId"), taskRevision]
         let choices = typed?.choices ?? pendingVoiceSessions
         if let typed { typed.choices = [] } else { pendingVoiceSessions = [] }
-        if !choices.isEmpty, choices.first?["binding"] as? [String] == binding {
+        if !choices.isEmpty {
             let command = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
             if command.count == 3, ["open","resume","select"].contains(command[0]), command[1] == "session" {
                 let numbers = ["one","two","three","four","five","six","seven","eight","nine","ten"]
                 let number = numbers.firstIndex(of:command[2]).map { $0+1 } ?? Int(command[2]) ?? 0
-                guard number > 0 && number <= choices.count else { return ["summary":"Refresh the session choices by asking to resume that task again."] }
+                guard choices.first?["binding"] as? [String] == binding,
+                      choices.first?["view"] as? VoiceScreenObservation == initialScreen,
+                      number > 0 && number <= choices.count else { return ["summary":"Refresh the session choices by asking to resume that task again."] }
                 let choice = choices[number-1]
                 let item = choice.obj("item")
                 let previous = choice.obj("destination")
                 _ = try await verifyProject(item.str("projectId"),against:previous)
                 try check()
-                try await open(item,resume:choice.str("sessionId"))
+                try await open(item,resume:choice.str("sessionId"),admit:{ try check() })
                 _ = try await verifyProject(item.str("projectId"),against:previous)
                 try check(false)
-                guard session == choice.str("sessionId"), source == item.str("projectId") else { throw CancellationError() }
+                guard session == choice.str("sessionId"), source == item.str("projectId"),
+                      work.str("workItemId") == item.str("workItemId"), work.str("taskId") == item.str("taskId")
+                else { throw CancellationError() }
                 activeProject = source
-                return ["summary":"Resumed session \(number) for "+item.str("title")+".","workspace":true]
+                return ["summary":"Resumed session \(number) for "+item.taskDisplayTitle+".","workspace":true]
             }
         }
         var fields:Record = ["stream":stream,"panel":taskVisible ? panel : "overview","workspace":workspace]
@@ -196,6 +201,7 @@ extension RigState {
             }) else { throw BridgeError.failed }
             let destination = try await verifyProject(id)
             try check()
+            var offered: [Record]?
             if requested["sessionId"] != nil {
                 let intakeID = requested.str("sessionId")
                 guard !intakeID.isEmpty, destination["lab"] as? Bool == false else { throw BridgeError.failed }
@@ -207,22 +213,29 @@ extension RigState {
                       intake.str("taskId") == item.str("taskId"), intake.str("workItemId") == item.str("workItemId") else {
                     throw RequestError(code:"STALE_REVISION",reason:"The original intake session changed. List assignments again.")
                 }
-                try await open(item,resume:intakeID,intake:intake)
+                try await open(item,resume:intakeID,intake:intake,admit:{ try check() })
             } else {
-                try await selectTask(item,preferExisting:true)
+                offered = try await openOrOfferSessions(item,explicitStart:true,preferExisting:true,admit:{ try check() })
             }
             _ = try await verifyProject(id,against:destination)
-            try check(false)
-            if !sessionChoices.isEmpty {
-                let choices = Array(sessionChoices.prefix(10))
-                let sessions:[Record] = choices.map { ["binding":binding,"item":item,"destination":destination,"sessionId":$0.str("sessionId")] }
+            try check(offered != nil)
+            if let offered {
+                let choices = Array(offered.prefix(10))
+                guard !choices.isEmpty else { throw BridgeError.failed }
+                var basis:Record = ["binding":binding,"item":item,"destination":destination]
+                if let initialScreen { basis["view"] = initialScreen }
+                let sessions = choices.map { basis.plus(["sessionId":$0.str("sessionId")]) }
                 if let typed { typed.choices = sessions } else { pendingVoiceSessions = sessions }
                 let detail = choices.enumerated().map { index, row in
-                    "Session \(index+1)" + (row["incomingAssignment"] as? Bool == true ? " · original assignment" : "") +
+                    let opened = (row["opened"] as? Double).map {
+                        " · " + Date(timeIntervalSince1970:$0/1000).formatted(date:.abbreviated,time:.standard)
+                    } ?? ""
+                    return "Session \(index+1)" + opened + (row["incomingAssignment"] as? Bool == true ? " · original assignment" : "") +
                         (row["hasDraft"] as? Bool == true ? " · local draft" : "")
                 }.joined(separator:"\n")
-                dismissSessionChoices()
-                return ["summary":"Choose one of \(choices.count) recent sessions, newest first. Say resume session one, or another number.","detail":detail]
+                let action = typed == nil ? "Say" : "Type"
+                return ["summary":"Choose one of \(choices.count) recent sessions, newest first. \(action) resume session one, or another number.",
+                        "detail":item.str("projectName") + " · " + item.taskDisplayTitle + "\n" + detail]
             }
             guard selected, source == id, work.str("taskId") == requested.str("taskId") else { throw BridgeError.failed }
             activeProject = id

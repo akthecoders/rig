@@ -35,6 +35,7 @@ export const adaptiveHelp=[
   'Draft set    /delivery change-open help   /delivery change-preview JSON   /delivery change-save confirm',
   'Test receipt  /delivery tap-preview help   /delivery tap-preview JSON   /delivery tap-save confirm   /delivery cancel-preview',
   'Preparation  /delivery runner POLICY_JSON   /delivery runner-reconcile JSON   /delivery runner-save confirm',
+  'Check result /delivery runner-resume FILE_ID   /delivery runner-handoff JSON',
   'Check review /delivery runner-assess   /delivery runner-save conflict confirm',
   'Recovery     /delivery runner-resume FILE_ID   /delivery patch remaining   /delivery patch undo-partial   /delivery correlate JSON',
   'Local undo   /delivery preview-reversal   /delivery review-reversal confirm   /delivery apply-reversal confirm   /delivery reversal-status',
@@ -76,6 +77,12 @@ function itemAt(rows:Data[],value:string,description:string){
   const item=rows[Number(value)-1];
   if(!/^[1-9]\d*$/.test(value)||!item)throw Error('Choose '+description+' from the displayed list.');
   return item;
+}
+function validUntil(expiresAt:unknown){
+  if(typeof expiresAt!=='number')return '';
+  const instant=new Date(expiresAt).toJSON();
+  return !instant?'Invalid review date. Renew before reuse.':
+    (expiresAt<=Date.now()?'Review expired ':'Review expires ')+instant;
 }
 function word(text:string){
   const space=text.search(/\s/);
@@ -177,6 +184,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       throw Error('The goal or MCP sources changed. Refresh with /goal and use /goal options again.');
     const offer=!compare&&catalog.sources.length&&typeof catalog.token==='string'&&catalog.token;
     say('Options for open checks · MCP catalog',catalog.status);
+    say('This comparison is valid until',new Date(expiresAt).toISOString());
     if(catalog.sources.length)say('MCP sources ·',catalog.sources.map(visible).join(', '));
     if(offer)say('Use /goal connectors next to request metadata from these sources and compare names locally. Goal text stays in Rig.');
     say('Suggestions run no tools, grant no access and add no evidence.');
@@ -1075,6 +1083,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     if(action==='runner-reconcile'&&body==='help'){
       say('After /delivery runner POLICY_JSON, supply an attempt object and observations array from the inert rehearsal.');
+      say('For a selected attempt or checkpoint, paste ./rig producer-result --handoff output after /delivery runner-handoff.');
       say('See /adaptive delivery.runnerReconcile help for the supported arguments.');
       return;
     }
@@ -1163,13 +1172,17 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Review supplied observations with /delivery runner-reconcile JSON.');
       return;
     }
-    if((action==='runner-reconcile'||action==='runner-resume')&&body){
+    if((action==='runner-reconcile'||action==='runner-resume'||action==='runner-handoff')&&body){
       pendingRunner=checkReview=failureBasis=repair=undefined;
       const resume=action==='runner-resume';
       if(!runner&&!resume)throw Error('Prepare the exact packet with /delivery runner POLICY_JSON.');
-      const input=resume?{checkpointFileId:body}:decodeIntegerRecord(body);
-      if(Object.keys(input).some(key=>!['attempt','observations','evidenceFileIds','checkpointFileId'].includes(key)))
-        throw Error('Supply an attempt and observations or a checkpointFileId, with optional evidenceFileIds.');
+      const supplied=action==='runner-handoff';
+      if(supplied&&(!runner?.attempt||runner.deliveryId!==base.deliveryId||runner.revision!==base.expectedRevision))
+        throw Error('Select an attempt or resume its private checkpoint first.');
+      const input:Data=resume?{checkpointFileId:body}:supplied?
+        {attempt:runner!.attempt,observations:runner!.observations,handoffText:body}:decodeIntegerRecord(body);
+      if(Object.keys(input).some(key=>!['attempt','observations','evidenceFileIds','checkpointFileId','handoff','handoffText'].includes(key)))
+        throw Error('Supply an attempt and observations or a checkpointFileId, with optional evidenceFileIds and handoff.');
       const fields={...base,...(!resume&&{policy:runner!.policy,packetDigest:runner!.packetDigest,
         evidenceFileIds:runner!.evidenceFileIds,checkpointFileId:runner!.checkpointFileId}),...input};
       const result=await call('delivery.runnerReconcile',fields);
@@ -1177,6 +1190,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Attempt',result.attempt.attemptId,'· epoch',result.attempt.epoch,'·',result.observations.length,'observations.');
       for(const key of ['policy','packetDigest','attempt','evidenceFileIds','observations'])
         say(key,visible(JSON.stringify(result[key])));
+      if(!result.legacyCheckpoint)say('Paste a supplied result with /delivery runner-handoff JSON. A match cannot establish who ran a check.');
       if(result.legacyCheckpoint)say('Legacy checkpoint · read-only. Use a new packet for a new commitment.');
       if(result.checkpointUnchanged)say('The supplied records are already saved.');
       const history=result.attemptHistory;
@@ -1399,14 +1413,19 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         say('Private skill',row.skillId,'· record revision',row.revision);
         if(row.withdrawn){say('Withdrawn');continue}
         if(row.activeRevision)say('Approved · Active revision',row.activeRevision,visible(row.activeTitle??'Title unavailable'));
+        if(row.activeExpiresAt!==undefined)say(validUntil(row.activeExpiresAt));
         if(row.candidateRevision!==row.activeRevision)say(row.activeRevision?'Correction pending review':'Review pending',
           '· Candidate revision',row.candidateRevision,visible(row.title));
       }
       if(!result.demonstrations?.length)return;
       say('Saved demonstration templates');
       for(const line of JSON.stringify(result.demonstrations,null,2).split('\n'))say(line);
+      say('Copy a saved demonstration as a draft with /adaptive skill.teach and its expectedTaskRevision and demonstration {templateId,revision}. Approval is separate.');
       return;
     }
+    if(operation==='skill.use'&&result.expiresAt!==undefined)say(validUntil(result.expiresAt));
+    if(operation==='skill.get'&&result.candidate?.lesson?.expiresAt!==undefined)
+      say('Candidate ·',validUntil(result.candidate.lesson.expiresAt));
     for(const line of JSON.stringify(result,null,2).split('\n'))say(line);
   }
   return {

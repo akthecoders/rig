@@ -32,6 +32,13 @@ final class VoiceWorkspaceSession {
     @ObservationIgnored private var replyLocation:[String] = []
     @ObservationIgnored private var sessionLocation:[String] = []
     @ObservationIgnored private var replyWorkspace = false
+    func scopeName(workspace:Bool) -> String {
+        guard !model.profileID.isEmpty else { return "This Rig window" }
+        let taskVisible = model.selected && (workspace || !model.body.isEmpty)
+        let project = taskVisible ? model.source : model.activeProject
+        let name = model.projects.first { $0.str("id") == project }?.str("name") ?? "All private projects"
+        return taskVisible ? name + " · " + model.work.taskDisplayTitle : name
+    }
     var location:[String] {
         let project = model.projects.first { $0.str("id") == (model.selected ? model.source : model.activeProject) }
         var scope = [model.profileID,model.context,model.activeProject,model.source,model.session,model.taskTab,
@@ -211,10 +218,10 @@ final class VoiceWorkspaceSession {
     nonisolated static func isListRead(_ text:String) -> Bool {
         let command = replayCommand(text)
         let lists = "(?:projects|tasks|work|features|incidents|alerts|pages|designs)"
-        let ask = "(?:list|show|show me|what are|read|find)"
-        return command.range(of:"^"+ask+" (?:my |all |the |open |available )?"+lists+"$",options:.regularExpression) != nil ||
-            command.range(of:"^(?:"+ask+" )?(?:the )?(?:next|previous|more)(?: page of)? "+lists+"$",options:.regularExpression) != nil ||
-            command.range(of:#"^read (?:project|task) (?:number )?(?:[1-9][0-9]?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)$"#,options:.regularExpression) != nil
+        return command.range(of:#"^(?:list|show|show me|what are|read) (?:all |the |my |available )?projects$"#,options:.regularExpression) != nil ||
+            command.range(of:#"^(?:list|show|show me|read|find|what are) (?:my |all |the |open )?(?:tasks|work|features|incidents|alerts|pages|designs)$"#,options:.regularExpression) != nil ||
+            command.range(of:"^(?:(?:list|show|read)(?: me)? )?(?:the )?(?:next|previous|more)(?: page of)? "+lists+"$",options:.regularExpression) != nil ||
+            command.range(of:#"^(?:read|describe)(?: me)? (?:the )?(?:project|task|incident|feature|design) (?:number )?(?:[1-9]|1[0-9]|20|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)$"#,options:.regularExpression) != nil
     }
 
     // Accept only plain answers. A permit, proposal, model answer or UI
@@ -639,9 +646,8 @@ struct VoiceWorkspace: View {
                     .font(.title2).foregroundStyle(.tint).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Work by voice").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                    Text(session.model.profileID.isEmpty ? "This Rig window" :
-                            session.model.projects.first(where: { $0.str("id") == session.model.activeProject })?.str("name") ?? "This Rig window")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(verbatim:session.scopeName(workspace:workspace()))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
                 }
                 Spacer()
                 Button(active || session.stage == .paused ? "End conversation" : "Close") {

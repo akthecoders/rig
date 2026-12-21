@@ -1,5 +1,5 @@
 import {ic,rmark,mountOrb} from './art.js';
-import {esc,home,workFrame,reportFrame,taskLabel,icon,button,item,chart,bindChart,retryPlot,reviewFrame,workItem,assistantInput,assistantLayouts,assistantPanels,canReadReply} from './views.js';
+import {esc,home,workFrame,reportFrame,taskLabel,taskTitle,icon,button,item,chart,bindChart,retryPlot,reviewFrame,workItem,assistantInput,assistantLayouts,assistantPanels,canReadReply} from './views.js';
 import {renderReport} from './reports.js';
 import {createSpeech,isEndRequest} from './speech.js';
 import {FileWorkspace} from './files.js';
@@ -397,7 +397,7 @@ async function openTask(t,chosenSession,after,intakeCheck){
 }
 function chooseSession(t,sessions,after){
   sessionChoice={task:t,sessions,after};
-  popup('Choose a session',`<p>${esc(t.title)} · ${esc(taskLabel(t))}</p><div class="dialoglist">${sessions.map((session,i)=>
+  popup('Choose a session',`<p>${esc(taskTitle(t))} · ${esc(taskLabel(t))}</p><div class="dialoglist">${sessions.map((session,i)=>
     item('session-select','clock',session.sessionId===sessionId&&validIds(t,task)?'Current session':'Session '+session.sessionId.slice(0,8),
       new Date(session.opened).toLocaleString()+(session.hasDraft?' · Saved draft':''),i)).join('')}
     ${item('session-new','plus','Start a new session','Create an independent working session')}</div>`);
@@ -429,7 +429,7 @@ async function taskCard(t){
   };
   const choices=state.sessions.length>1?`<label>Session<select id="preview-session"><option value="">Choose a session</option>
     ${state.sessions.map(session=>`<option value="${esc(session.sessionId)}" ${previewSession===session.sessionId?'selected':''}>Session ${esc(session.sessionId.slice(0,8))}${session.hasDraft?' · Saved draft':''}</option>`).join('')}</select></label>`:'';
-  popup(t.title,`<p class="hint">${esc(taskLabel(t))} · Checkpoint ${esc(state.checkpointRevision)}</p>
+  popup(taskTitle(t),`<p class="hint">${esc(taskLabel(t))} · Checkpoint ${esc(state.checkpointRevision)}</p>
     <div id="preview-detail" class="stack">${details()}</div>${choices}
     <div class="actions">${btn('preview-open','Open in Workspace','primary')}${btn('preview-attach','Ask about this task')}</div>`);
   if($('#preview-session'))$('#preview-session').onchange=e=>{
@@ -463,6 +463,29 @@ function newTask(kind='feature',title=''){
   const pick=sheet.querySelector('select');
   pick.onchange=()=>{$('#newSpace').hidden=!!pick.value;$('#newSpace input').required=!pick.value};
   pick.onchange();
+}
+const canAddRelated=()=>screen==='workspace'&&adaptiveProject(project)&&task?.projectId===project.id&&!!sessionId&&!!task.workRevision;
+function newRelatedTask(){
+  if(!canAddRelated())throw Error('Open a private task first.');
+  const {workItemId,taskId,workRevision}=task;
+  const {id:projectId,checkoutGeneration}=project;
+  const context=account.contextId,relatedTo={taskId,sessionId,checkoutGeneration};
+  let submitted=false;
+  modal('Add related task',`<p>Under <strong>${esc(taskTitle(task))}</strong> in ${esc(project.name)}. The new task starts with its own session and drafts.</p>
+    <label>Task objective<input name="objective" required maxlength="160" autofocus></label>`,'Create related task',async({objective})=>{
+    if(!objective.trim())throw Error('Give the task an objective.');
+    if(submitted)throw Error('Refresh the workspace and check the task list before making another request.');
+    if(!canAddRelated()||account.contextId!==context||project.id!==projectId||project.checkoutGeneration!==checkoutGeneration||
+       task.taskId!==taskId||task.workItemId!==workItemId||task.workRevision!==workRevision||sessionId!==relatedTo.sessionId)
+      throw Error('The original task changed. Refresh and reopen it before continuing.');
+    submitted=true;
+    const result=await rpc('task.create',{workItemId,expectedRevision:workRevision,objective,target:'checkout',relatedTo},projectId);
+    await load(projectId);
+    const created=rows.find(t=>t.projectId===projectId&&t.workItemId===workItemId&&t.taskId===result.taskId);
+    if(!created||created.taskId===taskId||!adaptiveProject(project)||project.checkoutGeneration!==checkoutGeneration)
+      throw Error('Refresh the workspace and check the new task before continuing.');
+    await enter(created);
+  });
 }
 async function addTask(item){
   const result=await rpc('task.create',{workItemId:item.workItemId,objective:item.title,expectedRevision:item.workRevision,
@@ -905,13 +928,14 @@ function sidebar(section){
   if(section==='sources')return sources||'<p>No linked sources in this task.</p>';
   return `${activity}${sources}
     <h3 class="ukicker">Workspace</h3>
-    ${chips.map(t=>item('select',t.kind==='incident'?'page':t.kind==='feature'?'build':'doc',t.title,t.reference||t.kind,rows.indexOf(t))).join('')}
+    ${canAddRelated()?item('related-task','plus','Add related task','Same work item, separate session'):''}
+    ${chips.map(t=>item('select',t.kind==='incident'?'page':t.kind==='feature'?'build':'doc',taskTitle(t),t.reference||t.kind,rows.indexOf(t))).join('')}
     ${item('all','stack','All work')}${item('assistant','wave','Assistant')}${mode.central?item('directory','web','Shared projects'):''}`;
 }
 function content(){
   if(!task){
     const knowledge=canMap(project)?`<div class="actions">${btn('adaptive-context','Project knowledge','primary')}</div>`:'';
-    if(rows.length)return `<div class="stack">${knowledge}${rows.map((t,i)=>item('select',t.kind==='incident'?'page':'stack',t.title,t.taskId?t.kind:'Finish creating task',i)).join('')}</div>`;
+    if(rows.length)return `<div class="stack">${knowledge}${rows.map((t,i)=>item('select',t.kind==='incident'?'page':'stack',taskTitle(t),t.taskId?t.kind:'Finish creating task',i)).join('')}</div>`;
     return `<div class="empty"><span class="placeholderMark">${ic('stack',27)}</span>
       <h2>${project?'Start your first task':'Keep engineering work in one place'}</h2>
       <p>Save a checkpoint, investigate an incident or write and review a design.</p><div class="actions">
@@ -1430,6 +1454,7 @@ function menu(){
   ${item('panels','sliders','Personal panels')}${item('companion','web','Companion')}
   ${supportsPreferences(displayProject()||project)?item('preferences','pin','Personal preferences','Private project settings'):''}
   ${item('project','plus','New project')}
+  ${canAddRelated()?item('related-task','plus','Add related task',taskTitle(task)):''}
   ${item('all','search','Find work','⌘K or Ctrl+K')}
   ${supportsAdaptive('research.v1')?item('adaptive-research','search','Research across projects','Search private work and mapped snapshots'):''}
   ${canMap(displayProject()||project)?item('adaptive-context','stack','Project knowledge','Review sources and change impact'):''}
@@ -1450,8 +1475,8 @@ function findWork(action='jump-task',kind){
   const search=$('#search');
   search.oninput=()=>{
     const needle=search.value.trim().toLowerCase();
-    $('#choices').innerHTML=searchItems.map((t,i)=>[t.title,taskLabel(t),t.taskId].join(' ').toLowerCase().includes(needle)?
-      item(action,t.kind==='incident'?'page':t.kind==='feature'?'build':'doc',t.title,taskLabel(t),i):'').join('')||'<p>No matching work.</p>';
+    $('#choices').innerHTML=searchItems.map((t,i)=>[taskTitle(t),taskLabel(t),t.taskId].join(' ').toLowerCase().includes(needle)?
+      item(action,t.kind==='incident'?'page':t.kind==='feature'?'build':'doc',taskTitle(t),taskLabel(t),i):'').join('')||'<p>No matching work.</p>';
   };
   search.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){const choices=$('#choices').querySelectorAll('button');if(choices.length===1)choices[0].click()}};
   search.oninput();
@@ -1758,6 +1783,7 @@ async function action(id,i){
       document.body.innerHTML='<main class="stopped"><h1>Rig stopped</h1><p>Run ./install to reopen your work.</p></main>';return;
     case 'assistant':case 'workspace':case 'harbor':case 'checks':return navigate(id);
     case 'project':return newProject();
+    case 'related-task':return newRelatedTask();
     case 'task':case 'incident':case 'design':case 'feature':return newTask(id==='task'?'feature':id);
     case 'relay':return modal('Open the Relay lab',
       '<p>Load a separate fictional project with a retry-policy exercise and an incident. Read local test services through the Rig broker. No company systems are contacted.</p>',
@@ -2087,7 +2113,7 @@ async function handle(b){
   if(conversation)return;
   if(thinking&&!['silence','clear','ask-side'].includes(b.dataset.act)){note('Wait for the answer or clear the chat.');return}
   const id=b.dataset.act;
-  const replacesQuestion=['private-command','private-run','open-hit','workspace','project','task','incident','design','feature','relay','scope-set',
+  const replacesQuestion=['private-command','private-run','open-hit','workspace','project','task','related-task','incident','design','feature','relay','scope-set',
     'open','jump-task','choose','recall','clear','project-open','preview-open','session-select','session-new'];
   if(assistantActive()&&query.trim()&&replacesQuestion.includes(id)&&
     !confirm('Continue and discard the unsent question?'))return;

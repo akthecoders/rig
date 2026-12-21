@@ -108,3 +108,25 @@ test('ambiguous JSON is rejected before dispatch',()=>{
     assert.throws(()=>decode(input));
   assert.equal(decode('{"x":"café 😀"}').x,'café 😀');
 });
+
+test('startup rejects missing, changed and unexpected schema objects and ambiguous identities without repairing the evidence',async t=>{
+  const dir=mkdtempSync('/tmp/rig-objects-');
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  for(const [index,change] of [
+    'DROP TRIGGER monitoring_lease_revoked',
+    'DROP TABLE private_step_hidden',
+    'CREATE TRIGGER extra_trigger BEFORE INSERT ON tasks BEGIN SELECT 1; END',
+    "INSERT INTO store_identity SELECT '00000000-0000-4000-8000-000000000000',device_id,principal_id,generation FROM store_identity",
+    'DROP TRIGGER receipt_resolution_v1; CREATE TRIGGER receipt_resolution_v1 BEFORE INSERT ON local_receipts BEGIN SELECT 1; END'
+  ].entries()){
+    const file=join(dir,'candidate-'+index+'.sqlite'),store=newRegistry(file);
+    upgrade(store.db);
+    store.db.exec(change);
+    const read=(db:DatabaseSync)=>db.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY type,name').all();
+    const changed=read(store.db);
+    store.close();chmodSync(file,0o600);
+    await assert.rejects(inspectStore(file),{code:'SCHEMA'});
+    const db=new DatabaseSync(file,{readOnly:true});
+    try{assert.deepEqual(read(db),changed)}finally{db.close()}
+  }
+});

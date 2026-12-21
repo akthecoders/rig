@@ -113,6 +113,7 @@ extension Launcher {
             session.voice.applyStatus(status)
             try require(!session.voice.admitsWorkChat(chat) && !session.voice.admitsWorkCode(code))
             try require(!session.voice.conversing && !session.voice.microphoneOn)
+            try await checkRelatedTasks(model, fileID:source.str("fileId"))
             print("Synthetic Chat and Code offers stayed distinct, expired on a route change and could not be approved without a foreground window. No UI or audio session ran.")
             return
         }
@@ -228,6 +229,82 @@ extension Launcher {
         try await tap("close")
         try require(!session.presented && !session.voice.microphoneOn && !session.voice.conversing)
         print("Native voice checkboxes kept Chat and Code consent separate and cleared both on a synthetic route change. No audio session ran.")
+    }
+
+    private func checkRelatedTasks(_ model:RigState, fileID:String) async throws {
+        let scope = try require(RelatedTaskScope(model))
+        let target: Record = ["workItemId":scope.workItem, "taskId":scope.task]
+        let prior = try await model.rpc("file.open", ["fileId":fileID], scoped:true)
+        var sent = false
+        do {
+            try await model.addRelatedTask(scope, objective:"Do not submit", admit:{ throw CancellationError() }, submitting:{ sent = true })
+            throw BridgeError.failed
+        } catch is CancellationError {}
+        try require(!sent && model.session == scope.id)
+        try await model.addRelatedTask(scope, objective:"Verify the reader", admit:{}, submitting:{ sent = true })
+        try require(sent && model.session != scope.id && model.work.str("taskId") != scope.task)
+        try require(model.work.str("workItemId") == scope.workItem && model.work.int("taskNumber") == 2)
+        try require(model.work.taskDisplayTitle.contains("Task 2") && model.draft.isEmpty)
+        try require(model.checkpoint.obj("checkpoint").str("objective") == "Verify the reader")
+        let details = try await model.rpc("file.open", ["fileId":fileID], scoped:true)
+        try require(details.str("draftRevision") == "0" && details.str("text") != prior.str("text"))
+        let first = try require(model.items.first { $0.str("taskId") == scope.task })
+        try await model.selectTask(first)
+        let retained = try await model.rpc("file.open", ["fileId":fileID], scoped:true)
+        try require(model.session == scope.id && retained.str("draftRevision") == "1" && retained.str("text") == prior.str("text"))
+        let other = try await model.rpc("session.open",target,project:scope.project)
+        let fresh = RigState()
+        try await fresh.refresh()
+        fresh.activeProject = scope.project
+        try await fresh.inbox(state:"all")
+        let item = try require(fresh.items.first { $0.str("taskId") == scope.task })
+        let offered = try await fresh.openOrOfferSessions(item,explicitStart:true,preferExisting:true)
+        let rows = try require(offered)
+        try require(rows.count == 2 && rows.contains { $0.str("sessionId") == scope.id })
+        try require(fresh.choiceTask.isEmpty && fresh.sessionChoices.isEmpty)
+        try await fresh.selectTask(item)
+        try require(fresh.sessionChoices.count == 2 && fresh.choiceTask.str("taskId") == scope.task)
+        try await fresh.open(item,resume:other.str("sessionId"))
+        try require(fresh.session == other.str("sessionId") && fresh.choiceTask.isEmpty)
+        try await fresh.open(item,resume:scope.id)
+        try require(fresh.session == scope.id)
+        try await checkDemonstration(fresh)
+        print("Native bridge kept sibling drafts separate. Session selection offered the exact IDs without opening a command sheet.")
+    }
+
+    private func checkDemonstration(_ model:RigState) async throws {
+        let steps:[Record] = ["warning","error"].map { level in
+            ["target":"attached.logs","expectedOutcome":"logs.matches.v1","parameter":"service","service":"routing","level":level]
+        }
+        let edit: Record = ["expectedTaskRevision":model.taskRevision]
+        let saved = try await model.rpc("guide.template.save",edit.plus(["steps":steps,"name":"Check local findings"]),scoped:true)
+        let list = try await model.rpc("skill.list",scoped:true)
+        let copy = try require(list.rows("demonstrations").first { $0.str("templateId") == saved.str("templateId") })
+        let lesson = copy.obj("lesson"), prepared = try require(FixtureSkillLesson(lesson))
+        let ref: Record = ["templateId":saved.str("templateId"),"revision":saved.str("revision")]
+        let created = try await model.rpc("skill.teach",edit.plus(["demonstration":ref,"lesson":lesson]),scoped:true)
+        try require(prepared.parameters.count == 1 && created.str("activeRevision").isEmpty)
+        let cases = try require(prepared.cases(choices:["service1":"media"],fact:"",excluded:"design",
+                                              control:"attached.logs.step2",changed:"guide.v2"))
+        let base = edit.plus(["skillId":created.str("skillId")])
+        let active = try await model.rpc("skill.review",base.plus(["expectedRevision":created.str("revision"),
+            "reviewDigest":created.str("reviewDigest"),"cases":cases]),scoped:true)
+        let use = base.plus(["revision":active.str("activeRevision")])
+        let result = try await model.rpc("skill.use",use.plus(["input":cases[0].obj("input")]),scoped:true)
+        try require(result.str("status") == "ready" && result.str("mode") == "guidance_only")
+        try require(result.rows("steps").map { $0.obj("parameters").str("service1") } == ["media","media"])
+        let changed = try await model.rpc("skill.use",use.plus(["input":cases[2].obj("input")]),scoped:true)
+        try require(changed.str("status") == "paused" && changed.rows("steps").isEmpty)
+        var draft = SkillCorrection(lesson)
+        draft.steps[1].revision = "guide.v2"
+        try require(draft.candidate() == nil)
+        draft.steps[1].observed = "guide.v2"
+        let candidate = try require(draft.candidate())
+        let corrected = try await model.rpc("skill.correct",base.plus(["expectedRevision":active.str("revision"),
+            "lesson":candidate,"reason":"Observed revised controls"]),scoped:true)
+        try require(corrected.str("activeRevision") == active.str("activeRevision"))
+        try require(corrected.obj("candidate").str("revision") != active.str("activeRevision"))
+        print("Native bridge copied an exact lesson, exercised its shared parameter, paused on drift and preserved the previous approval.")
     }
 
     private func checkDeliveryBridge(_ model:RigState, fileID:String, documentID:String,

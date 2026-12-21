@@ -312,7 +312,7 @@ struct RigWorkspace: View {
                     HStack {
                         Picker("Task", selection: $switchChoice) {
                             Text("Select a task").tag("")
-                            ForEach(tasks.map { ($0.str("taskId"), $0.str("title"), $0.str("projectName")) }, id: \.0) { id, title, name in
+                            ForEach(tasks.map { ($0.str("taskId"), $0.taskDisplayTitle, $0.str("projectName")) }, id: \.0) { id, title, name in
                                 Text(name + " · " + title).tag(id)
                             }
                         }.frame(maxWidth: 420)
@@ -801,7 +801,7 @@ struct RigWorkspace: View {
     private var sessionPicker: some View {
         VStack(alignment:.leading,spacing:14) {
             Label(m.choiceTask.str("projectName"),systemImage:"folder").foregroundStyle(.secondary)
-            Text(m.choiceTask.str("title")).font(.title2.bold())
+            Text(m.choiceTask.taskDisplayTitle).font(.title2.bold())
             if !m.sessionChoices.isEmpty {
                 Text("Choose a session to resume").font(.headline)
                 ScrollView {
@@ -933,7 +933,14 @@ struct RigWorkspace: View {
             Menu {
                 Picker("Project scope",selection:Binding(get:{ m.activeProject },set:{ id in
                     guard id != m.activeProject, !m.busy else { return }
-                    if id.isEmpty { m.activeProject = ""; return }
+                    if id.isEmpty {
+                        guard m.pendingTitle.isEmpty, m.question.isEmpty else {
+                            m.notice = "Finish the unsent title or Assistant message before changing project scope."
+                            return
+                        }
+                        m.activeProject = ""
+                        return
+                    }
                     if let project = availableProjects.first(where:{ $0.str("id") == id }) {
                         openProject(project,reviewed:false,enterWorkspace:false)
                     }

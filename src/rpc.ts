@@ -1,3 +1,4 @@
+import {localReceiptStore} from './receipt-resolution.ts';
 import {providerBasis} from './provider-review.ts';
 import {capabilities,classify} from './action-registry.ts';
 import {compareFiles,recoveryPatch} from './delivery/compare-files.ts';
@@ -31,6 +32,7 @@ import {createFolderGrants} from './folder-grant.ts';
 import {sourceWorkspace} from './source-files.ts';
 import {layout,saveLayout,sessionHints} from './home.ts';
 import {randomUUID} from 'node:crypto';
+import {teamRegistrationWitness,hasRegistrationWitness} from './teams/registration-witness.ts';
 import {openTeamDevice,type ResolutionDetail} from './teams/device.ts';
 import {teamClient} from './teams/client.ts';
 import type {TeamSettings} from './teams/endpoint.ts';
@@ -84,9 +86,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   }
   const sidecar=join(realpathSync(stateDir),'team.sqlite');
   const pinned=db.prepare("SELECT value FROM sync_meta WHERE key='team.journal.v1'").get();
-  if(pinned&&!existsSync(sidecar))throw Error('Team journal missing. Keep the profile offline for reconciliation.');
+  if(pinned&&!existsSync(sidecar)||!pinned&&hasRegistrationWitness(db))
+    throw Object.assign(Error('Team journal missing. Keep the profile offline for reconciliation.'),{code:'CONTINUITY'});
   if(!team&&existsSync(sidecar))throw Error('Use the team fixture configuration for this profile.');
   const device=team?openTeamDevice({
+    registrationWitness:teamRegistrationWitness(db,onIncoming),
     path:sidecar,origin:team.origin,central:team.central,client:teamClient(team),localProfileId:owner.profileId,installationId:owner.deviceId,
     project(projectId){
       const r=db.prepare('SELECT revision,archived FROM projects WHERE id=?').get(projectId);
@@ -98,7 +102,10 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(pinned&&pinned.value!==device.journalId){
       device.close();throw Error('Team journal changed. Keep the profile offline for reconciliation.');
     }
-    if(!pinned)db.prepare("INSERT INTO sync_meta VALUES('team.journal.v1',?)").run(device.journalId);
+    try{
+      if(!pinned)db.prepare("INSERT INTO sync_meta VALUES('team.journal.v1',?)").run(device.journalId);
+      device.verifyRegistrations();
+    }catch(error){device.close();throw error}
   }
   const linked=(p:string)=>!!device&&!!db.prepare('SELECT 1 FROM sync_links WHERE id=?').get(p);
   const bound=(p:string)=>!!device&&(device.isBound(p)||linked(p));
@@ -172,7 +179,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     db.prepare('DELETE FROM projects WHERE id=?').run(p);
     return {projectId:p,deleted:true};
   }
-  const status=(key:string)=>db.prepare('SELECT * FROM local_receipts WHERE principal=? AND request_id=?').get(actor,id(key));
+  const {status,settle}=localReceiptStore(db,actor);
   function recover(p:string|undefined,a:Data,fence:boolean){
     const prior=status(a.originalRequestId);
     if(fence&&(!p||!localOnly(a.originalOperation)||a.generation!==owner.generation||a.deviceId!==owner.deviceId))stale();
@@ -182,14 +189,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         const readback=workModels?.settings?.status();
         if(!readback?.lastChange?.proof||prior.hash!=='settings:'+digest(readback.lastChange.proof))return {status:'unresolved'};
         const result={revision:readback.revision};
-        db.prepare('UPDATE local_receipts SET hash=?,result=? WHERE principal=? AND request_id=? AND hash=?')
-          .run(digest(readback.lastChange.proof),JSON.stringify(result),actor,a.originalRequestId,prior.hash);
+        settle(a.originalRequestId,prior.hash,digest(readback.lastChange.proof),result);
         return {status:'committed',operation:prior.operation,receipt:result};
       }
       if(String(prior.hash).startsWith('reserved:')){
         if(!fence)return {status:'unresolved'};
-        db.prepare("UPDATE local_receipts SET hash='cancelled' WHERE principal=? AND request_id=? AND hash=?")
-          .run(actor,a.originalRequestId,prior.hash);
+        settle(a.originalRequestId,prior.hash,'cancelled',{});
         return {status:'cancelled',operation:prior.operation,receipt:{}};
       }
       return {status:prior.hash==='cancelled'?'cancelled':'committed',operation:prior.operation,receipt:JSON.parse(String(prior.result))};
@@ -219,6 +224,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(!source)return result;
     source.incomingAssignment=true;
     const context=checkSession(p,{...a,sessionId:row.session_id},rid);
+    if(a.sessionId!==undefined&&a.sessionId!==row.session_id){
+      // Another session can navigate back, but cannot review this intake.
+      result.incoming={sessionId:row.session_id,kind:context.kind,
+        summary:'Resume the intake session to review its observations.',gaps:[]};
+      return result;
+    }
     // The first goal and the receipt belong to the same intake transaction.
     // Preserve this scoped association independently of later journey edits.
     const original=db.prepare(`SELECT goal_id,json_type(body,'$.brief') AS basis FROM adaptive_goal_heads
@@ -646,11 +657,18 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         principalId:actor,root:local.root,rootIdentity:String(root.identity),checkoutGeneration:String(root.generation)},
         {fd:gitHandle,identity:String(git.identity)},folders);
     }
-    if((op==='delivery.runnerReconcile'||op==='delivery.runnerSave')&&a.record!==undefined){
-      const {record,...base}=a;
-      const supplied=decodeIntegerRecord(textField(record,24000));
-      only(supplied,'attempt observations checkpointFileId');
-      if(['attempt','observations','checkpointFileId'].some(k=>Object.hasOwn(base,k)))fail(400,'Use one source for the attempt and observations.');
+    if(op==='delivery.runnerReconcile'||op==='delivery.runnerSave'){
+      const {record,handoffText,...base}=a;
+      const supplied=record===undefined?{}:decodeIntegerRecord(textField(record,24000));
+      only(supplied,'attempt observations checkpointFileId handoff');
+      if(record!==undefined&&['attempt','observations','checkpointFileId'].some(k=>Object.hasOwn(base,k)))
+        fail(400,'Use one source for the attempt and observations.');
+      if([base.handoff,supplied.handoff,handoffText].filter(value=>value!==undefined).length>1)
+        fail(400,'Provide the supplied handoff once.');
+      if(handoffText!==undefined){
+        if(Buffer.byteLength(textField(handoffText,4096))>4096)fail(400,'The handoff exceeds 4096 bytes.');
+        base.handoff=decodeIntegerRecord(handoffText);
+      }
       return delivery(db,p,ctx).handle(op,{...base,...supplied});
     }
     if(op.startsWith('delivery.'))return delivery(db,p,ctx).handle(op,a);
@@ -895,6 +913,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(op.startsWith('work.')||op==='task.create'||op==='session.open'){
       if(op==='work.get'&&a.sessionId!==undefined)session(db,p,a,actor);
+      if(op==='task.create'&&a.relatedTo!==undefined){
+        only(a.relatedTo,'taskId sessionId checkoutGeneration');
+        const {taskId,sessionId,checkoutGeneration}=a.relatedTo;
+        const parent=checkSession(p,{workItemId:a.workItemId,taskId,sessionId,contextId:a.contextId},rid);
+        if(adaptiveProject(p).checkoutGeneration!==checkoutGeneration||parent.target!=='checkout'||a.target!=='checkout')stale();
+      }
       const eligible=(op==='work.get'||op==='work.review')&&currentPrivateProject(p);
       const result=work(db,op,p,a,actor,registry.lastHead,eligible);
       return op==='work.get'?inboundHint(p,a,rid,sessionHints(db,p,a,result,sources(db,p,()=>canUseFiles(p)).sourceAllowed,canUseFiles(p)),eligible):result;
@@ -1115,8 +1139,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
             appliedSetting=true;
             const readback=models.settings.status();
             if(readback.lastChange?.proof!==fields.proof)stale();
-            db.prepare('UPDATE local_receipts SET hash=?,result=? WHERE principal=? AND request_id=? AND hash=?')
-              .run(digest(fields.proof),JSON.stringify({revision:readback.revision}),actor,rid,hash);
+            settle(rid,hash,digest(fields.proof),{revision:readback.revision});
             return updated;
           }
           if(operation==='voice.newTask'||operation==='voice.newProject'){
@@ -1128,7 +1151,15 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
                 const name=textField(fields.name,120);
                 if(db.prepare('SELECT 1 FROM projects WHERE archived=0 AND lower(name)=lower(?)').get(name))stale();
                 result=project(registry.add(mkdtempSync(join(stateDir,'workspace-')),name).id);
+              }else if(fields.workItemId!==undefined){
+                only(fields,'title expectedRevision workItemId taskId sessionId');
+                if(!p||!a.focus||['workItemId','taskId','sessionId'].some(key=>a.focus[key]!==fields[key]))stale();
+                adaptiveProject(p);
+                if(checkSession(p,{...a.focus,contextId:a.contextId},rid).target!=='checkout')stale();
+                result=work(db,'task.create',p,{workItemId:fields.workItemId,expectedRevision:fields.expectedRevision,
+                  objective:fields.title,target:'checkout'},actor);
               }else{
+                only(fields,'title kind');
                 if(!p)missing();
                 const item=createWork(db,p,fields.title,fields.kind);
                 result=work(db,'task.create',p,{...item,expectedRevision:'1',objective:fields.title,target:project(p).lab?'fixture':'checkout'},actor);
@@ -1215,6 +1246,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     let reservation:string|undefined;
     function existing():Data|undefined{
       const old=status(rid);
+      if(reservation&&!old)stale();
       if(!old)return;
       if(reservation&&old.hash===reservation)return;
       if(old.hash!==hash||old.operation!==op||old.project_id!==(p??null))fail(409,'This request ID is already reserved.','REQUEST_CONFLICT');
@@ -1323,12 +1355,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         return admitted;
       });
       try{await run.read(check)}catch(e){
-        db.prepare("UPDATE local_receipts SET hash='cancelled' WHERE principal=? AND request_id=? AND hash=?").run(actor,rid,reservation!);
+        if(status(rid)?.hash===reservation)settle(rid,reservation!,'cancelled',{});
         throw e;
       }
       finishGoal=()=>{
         check();
-        if(db.prepare('DELETE FROM local_receipts WHERE principal=? AND request_id=? AND hash=?').run(actor,rid,reservation!).changes!==1)stale();
         return run.finish();
       };
     }
@@ -1402,7 +1433,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(Buffer.byteLength(JSON.stringify({version:2,requestId:rid,ok:true,result}))>1048576)
         fail(413,'Result exceeds the maximum size.','RESULT_TOO_LARGE');
       if(mutation){
-        db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(actor,rid,p??null,voiceReceipt?.operation??op,hash,JSON.stringify(receipt(result,op)),Date.now());
+        const saved=receipt(result,op);
+        if(reservation)settle(rid,reservation,hash,saved);
+        else db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(actor,rid,p??null,voiceReceipt?.operation??op,hash,JSON.stringify(saved),Date.now());
         db.prepare('INSERT INTO device_events(project_id,kind,subject,revision,created) VALUES(?,?,?,?,?)').run(
           p??result.projectId??result.id??null,op,result.documentId??a.documentId??result.taskId??a.taskId??null,result.revision??null,Date.now());
       }

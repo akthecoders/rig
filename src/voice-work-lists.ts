@@ -16,8 +16,10 @@ const itemKind=(word:string)=>/^(?:incidents?|alerts?|pages)$/.test(word)?'incid
 const kindOf=(word:string):Kind=>word.startsWith('project')?'project':word.startsWith('assignment')?'assignment':'task';
 const safe=(v:unknown)=>typeof v==='string'&&!sensitive(v)?v.replace(/\s+/gu,' ').trim():'';
 export const projectLabel=(project:Data)=>safe(project.name)||'Private project';
-export const taskLabel=(task:Data)=>(safe(task.title)||'Private task')+' in '+(safe(task.projectName)||'private project');
-const listedTask=(task:Data,fallback:string)=>[safe(task.reference),safe(task.title)||fallback,safe(task.projectName)].filter(Boolean).join(' · ');
+export const taskTitle=(task:Data,fallback='Private task')=>(safe(task.title)||fallback)+
+  (task.taskNumber?' · Task '+task.taskNumber:'');
+export const taskLabel=(task:Data)=>taskTitle(task)+' in '+(safe(task.projectName)||'private project');
+const listedTask=(task:Data,fallback:string)=>[safe(task.reference),taskTitle(task,fallback),safe(task.projectName)].filter(Boolean).join(' · ');
 export const assignmentLabel=(task:Data)=>listedTask(task,'Private assignment');
 const label=(kind:Kind,item:Data)=>kind==='project'?projectLabel(item):kind==='assignment'?assignmentLabel(item)+' · '+item.kind:listedTask(item,'Private task');
 
@@ -67,7 +69,8 @@ export function workLists(state:Data,projects:Data[],rows:Data[],projectId:strin
     const more=[...(start+size<selected.length?['next '+noun]:[]),...(start?['previous '+noun]:[])];
     const range=more.length?'Showing '+(start+1)+'–'+(start+page.length)+' of '+selected.length+'. ':'';
     const heading=kind==='assignment'?'Incoming assignments':kind==='project'?'Projects':filter==='incident'?'Incident tasks':'Tasks';
-    const open=' Say open '+kind+' followed by '+(kind==='project'?'the name or ':'')+(more.length?'its number on this page.':'its number.');
+    const open=' Say open '+kind+' followed by '+(kind==='project'?'the name or ':'')+
+      (page.some(row=>row.taskNumber)?'the list number at the start of the entry.':more.length?'its number on this page.':'its number.');
     return {summary:heading+'. '+range+heard.join('. ')+'.'+open+
       (order.spoken<page.length?' Say read more '+noun+' to continue.':'')+
       (more.length?' Say '+more.join(' or ')+' to change pages.':''),

@@ -400,3 +400,29 @@ test('reported web and Studio panels follow visible order and reject stale or fo
   assert.doesNotMatch((await request('repeat')).summary,/first/);
   await assert.rejects(request('read selection'),{code:'STALE_REVISION'});
 });
+
+test('a related task requires the exact parent work revision and a fresh confirmation',async t=>{
+  const {rpc,focus,view,request,apply,restart}=await setup(t);
+  const parent=await rpc('work.get',focus);
+  const add='Add a related task named Update the reader';
+  const proposal=await request(add);
+  assert.match(proposal.review,/^Confirm /);
+  const {permit}=await request(proposal.review);
+  assert.ok(permit);
+  await rpc('task.create',{workItemId:focus.workItemId,expectedRevision:'2',target:'checkout',objective:'Concurrent review'});
+  await assert.rejects(rpc('assistant.commandConfirm',{...view,permit}),{status:409});
+  assert.equal((await rpc('work.list')).items.length,2);
+  const result=await apply(await request(add));
+  const next=result.selectTask;
+  assert.equal(next.workItemId,focus.workItemId);
+  assert.notEqual(next.taskId,focus.taskId);
+  assert.match((await request('list related tasks')).summary,/task 3/i);
+  await restart();
+  const sibling=await rpc('work.get',{taskId:next.taskId,workItemId:next.workItemId});
+  assert.equal(sibling.checkpoint.objective,'Update the reader');
+  assert.equal(sibling.drafts.length,0);
+  assert.deepEqual((await rpc('work.get',focus)).checkpoint,parent.checkpoint);
+  const tasks=(await rpc('work.list')).items;
+  assert.equal(tasks.length,3);
+  assert.doesNotMatch(JSON.stringify(tasks),/Update the reader|Concurrent review/);
+});

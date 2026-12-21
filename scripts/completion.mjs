@@ -3,7 +3,18 @@ import {readFileSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
 
 const args=process.argv.slice(2);
-assert(args.length===0||args.length===1&&args[0]==='--require-complete','Usage: node scripts/completion.mjs [--require-complete]');
+assert(args.length===0||args.length===1&&['--require-complete','--operations'].includes(args[0]),
+  'Usage: node scripts/completion.mjs [--require-complete | --operations]');
+if(args[0]==='--operations'){
+  // Query the same registry the daemon uses. Do not consult or infer acceptance from counts.
+  const {inventory}=await import('../src/action-registry.ts');
+  const current=inventory();
+  console.log(current.length+' registered operations in the current source · grouped by effect');
+  for(const [effect,rows] of Object.entries(Object.groupBy(current,row=>row.effect)))
+    console.log(effect+' ('+rows.length+')  '+rows.map(row=>row.operation).join('  '));
+  console.log('Registration does not establish permission, client support, runtime behavior or production readiness.');
+  process.exit(0);
+}
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const plan=read('docs/COMPLETION.md');
 const log=read('docs/ACCEPTANCE.md');
@@ -40,11 +51,13 @@ for(const line of records){
 assert(board.size>=34,'Original completion packages are missing.');
 const rows=[...board.values()];
 const open=rows.filter(row=>row.state!=='Verified');
-console.log('Rig completion plan · '+(board.size-open.length)+'/'+board.size+' verified · '+open.length+' remaining');
+console.log('Recorded verification decisions · '+(board.size-open.length)+'/'+board.size+' verified · '+open.length+' remaining');
+console.log('Source: docs/COMPLETION.md and matching verdicts in docs/ACCEPTANCE.md. These are evidence decisions, not a measure of code completion.');
+console.log('Run node scripts/completion.mjs --operations to inspect the current source registry independently.');
 for(const scope of scopes){
   const group=rows.filter(row=>row.scope===scope);
   const gaps=group.filter(row=>row.state!=='Verified');
-  console.log('\n'+scope+' · '+gaps.length+' of '+group.length+' open');
+  console.log('\n'+scope+' · '+(group.length-gaps.length)+' of '+group.length+' verified · '+gaps.length+' open');
   for(const row of gaps){
     const condition=row.waiting.length?'after '+row.waiting.join(', '):scope==='Build'?'ready to work':'needs '+scope.toLowerCase()+' evidence';
     console.log('  '+row.id+'  '+row.owner.padEnd(4)+'  '+row.name+'  ['+row.state+' · '+condition+']');

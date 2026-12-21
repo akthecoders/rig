@@ -5,6 +5,8 @@ import {mkdtempSync,rmSync,mkdirSync,writeFileSync,symlinkSync,realpathSync} fro
 import {join} from 'node:path';
 import {readFileSync,chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
+import {produce} from '../scripts/producer-result.ts';
+import {continuity} from '../src/storage.ts';
 import {digest} from '../src/contracts.ts';
 import {snapshotEvidenceId} from '../src/snapshot-evidence.ts';
 import {projectContext,withdrawTrackedProject} from '../src/context/index.ts';
@@ -23,19 +25,21 @@ import {fresh,versions} from '../server/team-state.ts';
 import {FixtureLedger} from '../server/ledger.ts';
 import type {Identity} from '../server/team-access.ts';
 
-async function pilot(t:TestContext,models?:import('../src/voice-work.ts').WorkModels){
+async function pilot(t:TestContext,models?:import('../src/voice-work.ts').WorkModels,seal=false){
   const dir=realpathSync(mkdtempSync('/tmp/rig-goal-'));
   const root=join(dir,'tree');
   mkdirSync(root);
   let store=newRegistry(join(dir,'store.sqlite'),'fixture'),dispatch=newWorkspace(store,dir,undefined,undefined,models);
+  let witness=seal?continuity(store.db,dir):undefined;
   const p=store.add(root,'Cloud reader').id;
-  t.after(()=>{dispatch.close();store.close();rmSync(dir,{recursive:true,force:true})});
+  t.after(()=>{witness?.close();dispatch.close();store.close();rmSync(dir,{recursive:true,force:true})});
   let account=await dispatch({version:2,operation:'project.list',requestId:randomUUID(),input:{}});
   const call=(operation:string,args:Data={},profile=false,requestId:string=randomUUID())=>dispatch({
     version:2,operation,requestId,projectId:profile?undefined:p,input:{...args,contextId:account.contextId}});
   const restart=async()=>{
-    dispatch.close();store.close();
+    witness?.close();dispatch.close();store.close();
     store=newRegistry(join(dir,'store.sqlite'),'fixture');dispatch=newWorkspace(store,dir,undefined,undefined,models);
+    witness=seal?continuity(store.db,dir):undefined;
     account=await dispatch({version:2,operation:'project.list',requestId:randomUUID(),input:{}});
   };
   const {workItemId}=await call('work.create',{title:'Prove a delivery assumption',kind:'feature'});
@@ -48,7 +52,7 @@ async function pilot(t:TestContext,models?:import('../src/voice-work.ts').WorkMo
     const {generation,source}=await call('context.apply',{previewId});
     return {sourceId:source.id,generation,version:source.version};
   }
-  return {call,scope,edit,file,restart,account,p,root,bind,dir,db:()=>store.db,
+  return {call,scope,edit,file,restart,account,p,root,bind,dir,db:()=>store.db,advance:()=>witness!.advance(),
     facts:()=>store.db.prepare('SELECT f.path,f.language,b.facts FROM adaptive_map_files f JOIN adaptive_map_blobs b ON b.project_id=f.project_id AND b.principal=f.principal AND b.source_id=f.source_id AND b.id=f.blob_id ORDER BY f.path').all(),
     enableHead:()=>store.evidencePolicy(p,store.get(p).revision,'read_git_revision',true)};
 }
@@ -1926,7 +1930,17 @@ test('linked repository reviews invalidate descendants and reverse private draft
   await assert.rejects(parent.prepare({requirementFileId,requirementRevision:'99'}),{status:409});
   const first=await parent.prepare({requirementFileId,requirementRevision:'1'});
   const {workItemId}=scope;
-  const {taskId}=await call('task.create',{workItemId,expectedRevision:'2',target:'checkout',objective:'Read the label'});
+  const relatedTo={taskId:scope.taskId,sessionId:scope.sessionId,checkoutGeneration:(await call('project.get')).checkoutGeneration};
+  const add={workItemId,expectedRevision:'2',target:'checkout',objective:'Read the label',relatedTo};
+  await assert.rejects(call('task.create',{...add,relatedTo:{...relatedTo,sessionId:randomUUID()}}),{status:404});
+  await assert.rejects(call('task.create',{...add,relatedTo:{...relatedTo,checkoutGeneration:'stale'}}),{status:409});
+  const {taskId}=await call('task.create',add);
+  await assert.rejects(call('task.create',add),{status:409});
+  const tasks=(await call('work.list')).items.filter((r:Data)=>r.workItemId===workItemId);
+  assert.equal(tasks.length,2);
+  assert.equal(tasks.find((r:Data)=>r.taskId===taskId).taskNumber,2);
+  assert.equal(tasks.find((r:Data)=>r.taskId===scope.taskId).taskNumber,1);
+  assert.doesNotMatch(JSON.stringify(tasks),/Read the label/);
   const {sessionId}=await call('session.open',{workItemId,taskId});
   const childScope={workItemId,taskId,sessionId};
   const child=await setup(childScope,'reader');
@@ -1942,6 +1956,9 @@ test('linked repository reviews invalidate descendants and reverse private draft
   const second=await child.prepare({...link,afterProofId:reviewed.proof.proofId});
   assert.equal(second.bundle.after.proofId,reviewed.proof.proofId);
   const b=ref(second,childScope);
+  const blocked=await call('delivery.get',{...scope,deliveryId:first.deliveryId});
+  assert.equal(blocked.canPreviewReversal,false);
+  assert.match(JSON.stringify(blocked.critique.assessment),/downstream/i);
   // An independent review using the same draft must not allow a cycle.
   const sibling=await child.prepare();
   const other=await call('delivery.review',{...ref(sibling,childScope),reviewDigest:sibling.reviewDigest});
@@ -2922,14 +2939,43 @@ test('CI comparisons bind complete JUnit coverage, independent case sets and att
 
   const base={...key,policy,packetDigest,attempt,evidenceFileIds:files};
   const complete={...base,observations:matched.observations};
+  const completedAt=matched.observations[0].observedAt;
+  const reports=await Promise.all(files.map(async fileId=>JSON.parse((await call('file.open',{...scope,fileId})).text)));
+  const bundle={schemaVersion:2,producerPacket:packet.producerPacket,attempt,completedAt,reports,
+    receipt:{observerId:'bridge',receiptId:'commit'}};
+  const handoff=produce(JSON.stringify(bundle),true);
+  const handoffText=JSON.stringify(handoff)+'\n';
+  assert.ok(!/private failure|caseVisible|caseHidden|checks|reports/.test(handoffText));
+  const projected=await call('delivery.runnerReconcile',{...base,handoffText});
+  assert.equal(projected.resultStatus,'matched');
+  assert.equal(projected.checkpointDigest,matched.checkpointDigest);
+  assert.deepEqual(projected.observations,matched.observations);
+  const {attempt:unused,...withoutAttempt}=base;
+  const record=JSON.stringify({attempt});
+  assert.equal((await call('delivery.runnerReconcile',{...withoutAttempt,record,handoffText})).resultStatus,'matched');
+  await assert.rejects(call('delivery.runnerReconcile',{...withoutAttempt,record:JSON.stringify({attempt,handoff}),handoffText}),{status:400});
+  await assert.rejects(call('delivery.runnerReconcile',{...base,handoffText:handoffText.replace('{','{"epoch":1,')}),{status:400});
+  await assert.rejects(call('delivery.runnerReconcile',{...base,handoffText:'界'.repeat(2000)}),{status:400});
+  await assert.rejects(call('delivery.runnerReconcile',{...base,handoff:{...handoff,completedAt:completedAt+1}}),{status:409});
+  await assert.rejects(call('delivery.runnerReconcile',{...base,handoff,attempt:{...attempt,attemptId:randomUUID()}}),{status:409});
+  const foreign=structuredClone(bundle);
+  foreign.reports[0].checks[0].receiptId='another-result';
+  const mismatch=produce(JSON.stringify(foreign),true);
+  assert.equal((await call('delivery.runnerReconcile',{...base,handoff:mismatch})).resultStatus,'mismatch');
+  assert.throws(()=>produce(JSON.stringify({...bundle,receipt:{observerId:'unknown source',receiptId:'x'}}),true));
+  assert.throws(()=>produce(JSON.stringify({...bundle,reports:reports.slice(1)}),true));
   const absent={...base,observations:[{...observation,receiptId:'other',kind:'noEffectFinal',
     fenceDigest:digest('closed'),observedAt:Date.now()}]};
   const oldReview=matched.next.review;
   assert.ok(oldReview.checkReview.runner);
   const sibling=await call('delivery.runnerReconcile',absent);
   assert.equal(sibling.attemptHistory.status,'consistent');
-  const first=await call('delivery.runnerSave',{...complete,checkpointDigest:matched.checkpointDigest});
+  const first=await call('delivery.runnerSave',{...base,handoffText,checkpointDigest:matched.checkpointDigest});
   await restart();
+  const replay=await call('delivery.runnerReconcile',{...key,checkpointFileId:first.fileId,handoffText});
+  assert.equal(replay.checkpointUnchanged,true);
+  assert.equal(replay.observations.length,1);
+  assert.equal(replay.executionAllowed,false);
   const list=(await call('delivery.runnerPacket',{...key,policy})).runnerCheckpoints;
   assert.deepEqual(list.map((c:Data)=>c.fileId),[first.fileId]);
   const current=await call('delivery.runnerReconcile',complete);
@@ -3188,4 +3234,208 @@ test('an omitted failure cannot be laundered by a new receipt for the same runne
   assert.equal(readCheckReport(raw).stage,'candidate');
   assert.throws(()=>readCheckReport(raw.replace('"schemaVersion":1','"schemaVersion":1.00000000000000001')));
   assert.equal((await call('delivery.get',{...scope,deliveryId:key.deliveryId})).status,'draft');
+});
+
+test('sealing an in-flight investigation preserves its reservation across another write, cancellation and restart', async t=>{
+  for(const cancel of [false,true]){
+    const {call,scope,file,edit,db,restart,advance}=await pilot(t,undefined,true);
+    const source=await file('notes.md','The retention period is 24 days.');
+    const criteria=[{type:'contains',query:'24 days',sourceIds:[source]}];
+    const goal=await call('goal.open',{...edit,criteria,outcome:'Check retention'});
+    const key={...scope,goalId:goal.goalId};
+    const plan=await call('goal.preview',{...key,expectedRevision:goal.revision});
+    const input={...key,expectedRevision:plan.revision,previewId:plan.previewId};
+    const rid=randomUUID();
+    const read=()=>call('request.status',{originalRequestId:rid});
+    const reservation=()=>db().prepare('SELECT rowid,* FROM local_receipts WHERE request_id=?').get(rid);
+    const pending=call('goal.start',input,false,rid);
+    const outcome=cancel?assert.rejects(pending,{status:409}):pending;
+    const saved=reservation();
+    assert.match(String(saved?.hash),/^reserved:/);
+    assert.equal((await read()).status,'unresolved');
+    advance();
+    await call('work.create',{title:'Handle unrelated input',kind:'feature'});
+    advance();
+    const {device_id,generation}=db().prepare('SELECT * FROM store_identity').get()!;
+    if(cancel){
+      const fenced=await call('request.fenceLocal',{originalRequestId:rid,originalOperation:'goal.start',deviceId:device_id,generation});
+      assert.equal(fenced.status,'cancelled');
+      advance();
+    }
+    await outcome;
+    advance();
+    assert.deepEqual(reservation(),saved);
+    await restart();
+    const receipt=await read();
+    assert.equal(receipt.operation,'goal.start');
+    assert.equal(receipt.status,cancel?'cancelled':'committed');
+    const retry=call('goal.start',input,false,rid);
+    if(cancel)await assert.rejects(retry,{status:409});
+    else assert.equal((await retry).recovered,true);
+    await assert.rejects(call('goal.start',{...input,previewId:randomUUID()},false,rid),{status:409});
+    await assert.rejects(call('request.status',{originalRequestId:'resolution:v1:'+rid}),{status:400});
+    const terminal=db().prepare('SELECT rowid,* FROM local_receipts WHERE request_id=?').get('resolution:v1:'+rid)!;
+    assert.ok(Number(terminal.rowid)>Number(saved!.rowid)+1);
+    assert.throws(()=>db().prepare('INSERT OR REPLACE INTO local_receipts SELECT * FROM local_receipts WHERE rowid=?').run(terminal.rowid),
+      /Unmatched receipt resolution/);
+    assert.doesNotMatch(String(terminal.result),/24 days|retention|notes\.md/);
+    await restart();
+    assert.deepEqual(await read(),receipt);
+  }
+});
+
+test('a recovered settings confirmation appends proof once, only after exact settings readback',async t=>{
+  const proof=randomUUID(),rid=randomUUID();
+  let currentProof=randomUUID();
+  const {db,call,p,restart,advance}=await pilot(t,{
+    available:()=>false,generate:async()=>assert.fail('No inference expected'),
+    settings:{status:()=>({revision:'3',lastChange:{proof:currentProof}}),
+      apply:()=>assert.fail('Do not retry'),preview:()=>assert.fail('No new proposal')}
+  },true);
+  const owner=db().prepare('SELECT principal_id FROM store_identity').get()!;
+  const hash='settings:'+digest(proof);
+  db().prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)')
+    .run(owner.principal_id,rid,p,'assistant.commandConfirm',hash,'{}',Date.now());
+  const read=()=>call('request.status',{originalRequestId:rid});
+  advance();
+  await restart();
+  assert.equal((await read()).status,'unresolved');
+  currentProof=proof;
+  const receipt={status:'committed',operation:'assistant.commandConfirm',receipt:{revision:'3'}};
+  assert.deepEqual(await read(),receipt);
+  advance();
+  currentProof=randomUUID();
+  await restart();
+  assert.deepEqual(await read(),receipt);
+  const rows=db().prepare('SELECT hash,result FROM local_receipts WHERE request_id IN (?,?) ORDER BY rowid').all(rid,'resolution:v1:'+rid);
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].hash,hash);
+  assert.ok(!JSON.stringify(rows).includes(proof));
+});
+
+test('a copied demonstration checks the session and revision and shares repeated choices only',async t=>{
+  const {call,scope,edit,restart}=await pilot(t);
+  const steps=[['routing','error'],['routing','warning'],['identity','warning']].map(([service,level])=>
+    ({target:'attached.logs',parameter:'service',service,level,expectedOutcome:'logs.matches.v1'}));
+  const name='Compare alerts';
+  const {templateId,revision}=await call('guide.template.save',{...edit,name,steps});
+  const example=(await call('skill.list',scope)).demonstrations[0].lesson;
+  assert.deepEqual(example.parameters.map((row:Data)=>row.name),['service1','service3']);
+  assert.deepEqual(example.steps.map((row:Data)=>row.parameterNames),[['service1'],['service1'],['service3']]);
+  const demonstration={templateId,revision};
+  const modified={...example,title:'Check another service'};
+  await assert.rejects(call('skill.teach',{...edit,demonstration,lesson:modified}),{status:409});
+  const alternate=await call('session.open',{workItemId:scope.workItemId,taskId:scope.taskId});
+  await assert.rejects(call('skill.teach',{...edit,sessionId:alternate.sessionId,demonstration}),{status:409});
+  const taught=await call('skill.teach',{...edit,demonstration,lesson:example});
+  assert.equal(taught.activeRevision,null);
+  assert.equal(taught.candidate.origin.demonstration.adapted,false);
+  const key={...edit,skillId:taught.skillId};
+  const original=example.demonstration;
+  const input={...original,values:{...original.values,service1:'media'}};
+  const cases=[{kind:'fresh',expected:'ready',input},{kind:'negative',expected:'inactive',input:{...original,taskKind:'design'}},
+    {kind:'drift',expected:'paused',input:{...original,controls:{...original.controls,'attached.logs.step2':'guide.v2'}}}];
+  const active=await call('skill.review',{...key,expectedRevision:taught.revision,reviewDigest:taught.reviewDigest,cases});
+  await restart();
+  const result=await call('skill.use',{...key,revision:active.activeRevision,input});
+  assert.equal(result.mode,'guidance_only');
+  assert.deepEqual(result.steps.map((row:Data)=>row.parameters),[{service1:'media'},{service1:'media'},{service3:'identity'}]);
+  const next=await call('guide.template.save',{...edit,name,templateId,expectedRevision:revision,steps:steps.slice(0,2)});
+  const adapted={...edit,demonstration:{...demonstration,adapt:true},lesson:modified};
+  await assert.rejects(call('skill.teach',adapted),{status:409});
+  const copy=await call('skill.teach',{...adapted,demonstration:{...adapted.demonstration,revision:next.revision}});
+  assert.equal(copy.activeRevision,null);
+  assert.equal(copy.candidate.origin.demonstration.adapted,true);
+  await call('guide.template.remove',{...edit,templateId,expectedRevision:next.revision});
+  await assert.rejects(call('skill.teach',{...edit,demonstration:{templateId,revision:next.revision}}),{status:409});
+});
+
+test('a review with two non-baseline failures states its repair minimum and requires new reports for a larger budget',async t=>{
+  const {call,fileId,key}=await candidate(t);
+  const compile=async(maxSteps:number)=>{
+    const policy={toolchain:'jvm',checks:['unit'],withheld:['negative-case'],maxSteps,maxSeconds:60,maxOutputBytes:16384};
+    const evidenceFileIds:string[]=[];
+    for(const stage of ['baseline','candidate','withheld']){
+      const checkId=stage==='withheld'?'negative-case':'unit';
+      const raw='<testsuite name="Cart" tests="1" failures="1" errors="0"><testcase name="'+checkId+'"><failure>failure</failure></testcase></testsuite>';
+      const selection={stage,checkId,format:'junit-xml',checkDigest:digest(checkId),receiptId:stage+'-'+maxSteps,
+        observer:stage==='withheld'?'critic':'worker',observedAt:Date.now(),...(stage!=='baseline'&&{diagnostic:{fileId,line:1,message:'Check the count.'}})};
+      const input={...key,policy,selection,raw};
+      const {previewDigest}=await call('delivery.tapPreview',input);
+      evidenceFileIds.push((await call('delivery.tapSave',{...input,previewDigest})).fileId);
+    }
+    const request={...key,policy,evidenceFileIds};
+    const report=await call('delivery.assessChecks',request);
+    assert.equal(report.repairSteps,4);
+    assert.equal(report.status,'blocked');
+    return {...request,assessmentDigest:report.assessmentDigest,receiptId:'candidate-'+maxSteps,text:'let replicas=4;'};
+  };
+  const few=await compile(3);
+  await assert.rejects(call('delivery.repairPreview',few),{code:'REPAIR_BUDGET'});
+  await assert.rejects(call('delivery.assessChecks',{...key,policy:{...few.policy,maxSteps:4},evidenceFileIds:few.evidenceFileIds}),{status:409});
+  const enough=await compile(4);
+  assert.ok((await call('delivery.repairPreview',enough)).previewDigest);
+  await assert.rejects(call('delivery.repairPreview',few),{code:'REPAIR_BUDGET'});
+});
+
+test('three linked repositories retain the last valid predecessor and require intact reversal evidence after restart',async t=>{
+  const {call,scope,db,restart}=await pilot(t);
+  const {workItemId}=scope;
+  async function another(expectedRevision:string){
+    const {taskId}=await call('task.create',{workItemId,expectedRevision,target:'checkout',objective:'Inspect a dependency'});
+    const {sessionId}=await call('session.open',{workItemId,taskId});
+    return {workItemId,taskId,sessionId};
+  }
+  async function prepare(target:Data,name:string,prior?:Data){
+    const edit={...target,expectedTaskRevision:'1'};
+    const {fileId}=await call('file.import',{...target,name:name+'.ts',kind:'source',text:'const depth=1;'});
+    const {baseDigest}=await call('file.open',{...target,fileId});
+    const draft={...edit,fileId,baseDigest};
+    await call('file.saveDraft',{...draft,expectedRevision:'0',text:'const depth=2;'});
+    async function save(){
+      const record=await call('delivery.prepare',{...edit,fileIds:[fileId],repository:'tools/'+name,base:'main',head:'new-depth',
+        plan:{summary:'Increase depth',risks:[],checks:['unit'],...(prior&&{afterDeliveryId:prior.key.deliveryId,afterProofId:prior.proof.proofId})},
+        critique:{findings:[],openQuestions:[]},pr:{title:'Change depth',body:'Two levels.',rollback:'Restore depth.'}});
+      const args={...edit,deliveryId:record.deliveryId,expectedRevision:record.revision};
+      const reviewed=await call('delivery.review',{...args,reviewDigest:record.reviewDigest});
+      return {proof:reviewed.proof,key:{...args,expectedRevision:reviewed.revision}};
+    }
+    return {...await save(),save,draft};
+  }
+  const a=await prepare(scope,'writer');
+  const reverse=async({key}:Data)=>{
+    const {previewDigest}=await call('delivery.reversalPreview',key);
+    const {reviewId}=await call('delivery.reversalReview',{...key,previewDigest});
+    return (await call('delivery.reversalApply',{...key,reviewId})).receipt;
+  };
+  const reader=await another('2');
+  const predecessors=async()=>(await call('delivery.list',reader)).predecessors.map((r:Data)=>r.deliveryId);
+  const clock=t.mock.method(Date,'now',()=>a.proof.reviewedAt-1);
+  try{
+    const old=await call('delivery.get',{...scope,deliveryId:a.key.deliveryId});
+    assert.equal(old.status,'stale');
+    assert.equal(old.proof.current,false);
+    assert.deepEqual(old.links.order,[]);
+    assert.deepEqual(await predecessors(),[]);
+  }finally{clock.mock.restore()}
+  const unrelated=await prepare(scope,'obsolete');
+  for(let index=1;index<8;index++)await unrelated.save();
+  await call('file.saveDraft',{...unrelated.draft,expectedRevision:'1',text:'const depth=10;'});
+  assert.deepEqual(await predecessors(),[a.key.deliveryId]);
+  const earlier=await call('delivery.reversalPreview',a.key);
+  const b=await prepare(reader,'reader',a);
+  const c=await prepare(await another('3'),'display',b);
+  await assert.rejects(call('delivery.reversalPreview',a.key),{code:'REVERSAL_ORDER'});
+  await assert.rejects(call('delivery.reversalPreview',b.key),{code:'REVERSAL_ORDER'});
+  await reverse(c);
+  const receipt=await reverse(b);
+  await restart();
+  const latest=await call('delivery.reversalPreview',a.key);
+  assert.equal(latest.downstream.reversed,2);
+  assert.notEqual(latest.previewDigest,earlier.previewDigest);
+  await assert.rejects(call('delivery.reversalReview',{...a.key,previewDigest:earlier.previewDigest}),{status:409});
+  const damage=db().prepare('UPDATE adaptive_delivery_reversals SET receipt=? WHERE review_id=?');
+  assert.equal(damage.run(JSON.stringify({...receipt,files:[]}),receipt.reviewId).changes,1);
+  await assert.rejects(call('delivery.reversalPreview',a.key),{code:'REVERSAL_ORDER'});
+  assert.equal((await call('file.open',{...scope,fileId:a.draft.fileId})).text,'const depth=2;');
 });

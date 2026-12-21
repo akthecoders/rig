@@ -270,6 +270,96 @@ async function beginRehearsal(target){
   };
 }
 
+// Pass one intact producer response between the installed CLI, web client
+// and Studio. Only the reviewed Daylist fixtures above run outside Rig.
+async function handoffExercise(){
+  const {scope,edit,fileIds}=await assignment();
+  for(const [i,fileId] of fileIds.entries()){
+    const {baseDigest}=await call('file.open',{...scope,fileId});
+    await call('file.saveDraft',{...edit,fileId,baseDigest,expectedRevision:'0',text:first[i]});
+  }
+  const proposal=await call('delivery.prepare',{...edit,repository:'fictional/daylist',base:'main',head:'feature/clear',fileIds,
+    plan:{summary:'Keep other lists',risks:[],checks:['Visible and independent']},critique:{findings:[],openQuestions:[]},
+    pr:{title:'Clear completed tasks',body:'Compare the selected list.',rollback:'Restore the previous handlers.'}});
+  const request={...edit,deliveryId:proposal.deliveryId,expectedRevision:proposal.revision,
+    policy:{toolchain:'node',checks:['unit'],withheld:['negative-case'],maxSteps:6,maxSeconds:60,maxOutputBytes:65536},evidenceFileIds:[]};
+  const {producerPacket,packetDigest}=await call('delivery.runnerPacket',request);
+  const reports=[],attempt={attemptId:randomUUID(),epoch:1,requestedAt:Date.now(),state:'unknown'};
+  producerReports.set(request,{packet:producerPacket,reports});
+  await record(request,fileIds[0],'baseline','baseline',2);
+  await record(request,fileIds[0],'candidate','candidate',0);
+  await record(request,fileIds[0],'candidate','withheld',2);
+  const input={...request,attempt,packetDigest,observations:[]};
+  const comparison=await call('delivery.runnerReconcile',input);
+  const waiting=await call('delivery.runnerSave',{...input,checkpointDigest:comparison.checkpointDigest});
+  const completedAt=Date.now(),receipt={observerId:'outside',receiptId:'daylist-observation'};
+  const bundle={schemaVersion:2,producerPacket,attempt,reports,completedAt,receipt};
+  function fromProducer(payload){
+    const child=spawnSync(fileURLToPath(new URL('../rig',import.meta.url)),['producer-result','--handoff'],{
+      input:JSON.stringify(payload),encoding:'utf8',env,cwd:home,timeout:8000});
+    assert.ifError(child.error);
+    return child;
+  }
+  const incomplete=fromProducer({...bundle,reports:reports.slice(1)});
+  assert.equal(incomplete.status,1);
+  assert.equal(incomplete.stdout,'');
+  const generated=fromProducer(bundle);
+  assert.equal(generated.status,0,generated.stderr);
+  const response=generated.stdout.trim();
+  assert.doesNotMatch(response,/fixture-independent|daylist\/|\.js|TAP|checks|diagnostic/);
+  const {page,errors}=await openBrowser();
+  await page.goto(origin+'/#key='+key);
+  await page.locator('[data-act=workspace]').first().waitFor();
+  await page.goto(origin+'/#workspace/'+[projectId,scope.workItemId,scope.taskId,scope.sessionId].join('/')+'?tab=plan');
+  await page.locator('[data-act=adaptive-delivery]').first().click();
+  const act=name=>page.locator('[data-ad-action="'+name+'"]').first().click();
+  await act('delivery-open');
+  await act('prep-mode');
+  await act('prep-runner-pick');
+  const form=page.locator('[data-ad-form=prep-runner-reconcile]');
+  const paste=form.locator('[name=handoff]'),save=page.locator('[data-ad-action=prep-runner-save]');
+  const compare=async text=>{
+    await paste.fill(text);
+    const result=page.waitForResponse(r=>r.url()===origin+'/api/workspace'&&r.request().postDataJSON()?.op==='delivery.runnerReconcile');
+    await form.locator('[type=submit]').click();
+    return result;
+  };
+  assert.ok(!(await compare(response.replace('{','{"epoch":1,'))).ok());
+  assert.equal(await save.count(),0);
+  const reviewed=await compare(response);
+  assert.ok(reviewed.ok());
+  const verified=await reviewed.json();
+  assert.equal(verified.resultStatus,'matched');
+  assert.equal(verified.next.action,'review_repair');
+  assert.equal(verified.executionAllowed,false);
+  await save.waitFor();
+  await paste.fill(response+' ');
+  assert.equal(await save.count(),0);
+  await compare(response);
+  await save.click();
+  const savedFileId=(await page.locator('[data-runner-saved]').innerText()).split(' · ').at(-1);
+  assert.notEqual(savedFileId,waiting.fileId);
+  const recordFile=await call('file.open',{...scope,fileId:savedFileId});
+  const saved=JSON.parse(recordFile.text);
+  assert.equal(saved.observations.length,1);
+  assert.equal(saved.observations[0].observedAt,completedAt);
+  assert.equal(saved.observations[0].receiptId,receipt.receiptId);
+  assert.equal(saved.observations[0].resultDigest,JSON.parse(response).resultDigest);
+  const terminal=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+  let output='';
+  terminal.stdout.on('data',chunk=>output+=chunk);
+  terminal.stderr.resume();
+  terminal.stdin.end(['/work','/work 1','/deliveries','/delivery 1','/delivery runner-resume '+savedFileId,
+    '/delivery runner-handoff '+response,'/quit',''].join('\n'));
+  const [exit]=await once(terminal,'close');
+  assert.equal(exit,0);
+  assert.ok(!output.split('\n').some(line=>/^  !/.test(line)),'Studio rejected the pasted handoff.');
+  assert.equal(output.split('The supplied records are already saved.').length-1,2);
+  assert.ok(output.includes('Evidence matched')&&output.includes('daylist-observation'));
+  assert.deepEqual(errors,[]);
+  console.log('Daylist · Intact handoff from the standalone producer matched in Chrome. Studio rechecked identical receipt bytes without creating another observation. Repair evidence only.');
+}
+
 async function exercise(){
   const assignmentData=await assignment();
   const {scope,fileIds}=assignmentData;
@@ -1017,9 +1107,9 @@ async function linkExercise(){
   const root=mkdtempSync(join(home,'review-'));
   ({id:projectId}=await call('project.add',{name:'Daylist',root}));
   const {workItemId}=await call('work.create',{kind:'feature',title:'Share list labels'});
-  async function changes(name,expectedRevision){
-    const {taskId}=await call('task.create',{workItemId,expectedRevision,target:'checkout',objective:name+' labels'});
-    const {sessionId}=await call('session.open',{workItemId,taskId});
+  async function changes(name,expectedRevision,selected){
+    const {taskId}=selected??await call('task.create',{workItemId,expectedRevision,target:'checkout',objective:name+' labels'});
+    const {sessionId}=selected??await call('session.open',{workItemId,taskId});
     const scope={workItemId,taskId,sessionId};
     const {fileId}=await call('file.import',{...scope,name:name+'.js',kind:'source',text:'const labels=false;'});
     const {baseDigest}=await call('file.open',{...scope,fileId});
@@ -1033,7 +1123,23 @@ async function linkExercise(){
     critique:{findings:[],openQuestions:[]},pr:{title:'Save labels',body:'Write optional labels.',rollback:'Restore original.'}});
   const reviewed=await call('delivery.review',{...writer.scope,expectedTaskRevision:'1',deliveryId:first.deliveryId,
     expectedRevision:first.revision,reviewDigest:first.reviewDigest});
-  const {scope,fileId}=await changes('read','2');
+  const {page,errors}=await openBrowser();
+  await page.goto(origin+'/#key='+key);
+  await page.locator('[data-act=workspace]').first().waitFor();
+  const link=target=>origin+'/#workspace/'+[projectId,workItemId,target.taskId,target.sessionId].join('/')+'?tab=plan';
+  await page.goto(link(writer.scope));
+  await page.locator('[data-act=related-task]').first().click();
+  await page.getByLabel('Task objective').fill('read labels');
+  await page.getByRole('button',{name:'Create related task'}).click();
+  await page.getByRole('heading',{name:'Share list labels · Task 2'}).waitFor();
+  const child=(await call('work.list')).items.find(row=>row.workItemId===workItemId&&row.taskNumber===2);
+  const details=await call('work.get',{workItemId,taskId:child.taskId});
+  assert.equal(details.checkpoint.objective,'read labels');
+  assert.equal(details.sessions.length,1);
+  assert.equal(details.drafts.length,0);
+  assert.notEqual(details.sessions[0].sessionId,writer.scope.sessionId);
+  assert.equal((await call('file.open',{...writer.scope,fileId:writer.fileId})).text,'const labels=true;');
+  const {scope,fileId}=await changes('read','2',{taskId:child.taskId,sessionId:details.sessions[0].sessionId});
   const {fileId:second}=await call('file.import',{...scope,name:'style.js',kind:'source',text:'const styled=false;'});
   const {baseDigest}=await call('file.open',{...scope,fileId:second});
   await call('file.saveDraft',{...scope,fileId:second,baseDigest,expectedTaskRevision:'1',expectedRevision:'0',text:'const styled=true;'});
@@ -1041,10 +1147,7 @@ async function linkExercise(){
   // writes to this disposable folder. Both clients must export the other file.
   writeFileSync(join(root,'read.js'),'const labels=true;');
   writeFileSync(join(root,'style.js'),'const styled=false;');
-  const {page,errors}=await openBrowser();
-  const route=origin+'/#workspace/'+[projectId,workItemId,scope.taskId,scope.sessionId].join('/')+'?tab=plan';
-  await page.goto(origin+'/#key='+key);
-  await page.locator('[data-act=workspace]').first().waitFor();
+  const route=link(scope);
   await page.goto(route);
   await page.locator('[data-act=adaptive-delivery]').first().click();
   await page.locator('[data-ad-action=delivery-new]').click();
@@ -1106,9 +1209,12 @@ async function linkExercise(){
   let output='';
   terminal.stdout.on('data',chunk=>output+=chunk);
   terminal.stderr.resume();
-  terminal.stdin.end('/work\n/work '+(index+1)+'\n/deliveries\n/delivery 1\n/delivery patch\n/delivery patch bytes confirm\n/delivery compare\n/delivery compare confirm\n/delivery patch remaining\n/delivery patch bytes confirm\n/quit\n');
+  terminal.stdin.end('/work\n/work '+(index+1)+'\n/deliveries\n/delivery 1\n/delivery patch\n/delivery patch bytes confirm\n/delivery compare\n/delivery compare confirm\n/delivery patch remaining\n/delivery patch bytes confirm\n/related Verify the reader\n/work\n/quit\n');
   const [exit]=await once(terminal,'close');
   assert.equal(exit,0);
+  const third=(await call('work.list')).items.find(row=>row.workItemId===workItemId&&row.taskNumber===3);
+  assert.ok(third?.taskId,'Studio should create a third task under the same work item.');
+  assert.equal((await call('work.get',{workItemId,taskId:third.taskId})).checkpoint.objective,'Verify the reader');
   assert.ok(output.includes(patch.toString('base64')),'Studio patch bytes differ from the Chrome download.');
   assert.ok(output.includes(partial.toString('base64')),'Studio partial patch differs from Chrome.');
   assert.equal(readFileSync(join(root,'read.js'),'utf8'),'const labels=true;');
@@ -1366,10 +1472,10 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--learning','--sources','--routing','--review','--audio-review'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--learning','--sources','--routing','--review','--audio-review'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --sources, --routing, --review, --audio-review, --learning, --links, --types, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --sources, --routing, --review, --audio-review, --learning, --links, --types, --handoff, --guidance, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
@@ -1391,6 +1497,11 @@ try{
   else if(modes[0]==='--research')await evidenceExercise();
   else if(modes[0]==='--types')await typeExercise();
   else if(modes[0]==='--links')await linkExercise();
+  else if(modes[0]==='--handoff')await handoffExercise();
+  else if(modes[0]==='--guidance'){
+    const {verifyPrivateGuidance}=await import('./verify-private-guidance.mjs');
+    await verifyPrivateGuidance({assignment,call,project:()=>projectId,origin,key,openBrowser,env});
+  }
   else if(modes[0]==='--learning')await learningExercise();
   else if(modes[0]==='--continuity')await continuityExercise();
   else if(modes.length)await browserExercise(route);

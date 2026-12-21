@@ -4,6 +4,28 @@ This log records results for the stated revisions and environments. [Proposed ch
 
 > **Safety note** — The host control at `76a7fa3` can overwrite writable files. Read the [warning](SECURITY.md#host-probe-warning) before running the full suite or isolation gate. Keep agents disabled. Check subsequent fixes and current evidence independently.
 
+## Controlled task checks · 21 December 2026
+
+The integration lead reviewed local main `336ac34` and `bc4d9f5`. The following [task checks](../Rig-tasks.html#plan) used disposable profiles, local service doubles and fixed examples. These results apply to the tested paths only. The lead ran targeted checks in batches and `npm run typecheck`. No full-suite run was required.
+
+| Check | What the exercise established |
+| --- | --- |
+| F01.3 | Reviewed the 45 changed client files against the previous inventory, including dynamic navigation, scoped actions and review bindings. `node scripts/operation-inventory.mjs --check` matched 238 operations across seven surfaces. |
+| F09.6 | [Playbook cases](../test/voice-work.test.ts) exercised independent tasks in different orders, a skipped step, reopening and a stopped run after template deletion. [Goal cases](../test/goal-integration.test.ts) reopened changed evidence after a restart. Unrelated steps remained intact. |
+| F12.4 | [Catalog cases](../test/mcp-manifest.test.ts) challenged pagination, duplicates, limits and cursors. Contradictory records stayed hidden across aliases until a newer matching revision arrived. Chrome and Studio read a selected issue and document from the controlled relay. Cancellation and rate limits produced no extra send. |
+| F13.6 | `verify-browser.mjs --screens` compared the selected chart with the rendered page at two widths. Revocation removed the chart. [Mac checks](../scripts/verify-guide.mjs) with `--panel-layout` and `--active-screen` exercised the edited text, diff, masked dialog, pending wording, attached thread and chart. Resize, focus and selection changes removed stale references. |
+| F14.6 | Private command and voice tests covered expiry, interrupted consent, stop, switched work and lost focus. Chrome and Studio retired choices after intervening navigation and refused old confirmations. Simulated audio and a visible Mac window establish no microphone, speaker or participant verdict. |
+| F15.6 | Swift `ImportedRecoveryTests`, `verify-guide-page.mjs` and browser guidance cases covered changed, repeated, ambiguous and missing controls, cancellation, stale outcomes and two targets mapping to one control. The page was local. |
+| F19.5 | [Receipt cases](../test/goal-integration.test.ts) preserved legacy evidence and rejected missing cleanup, conflicting observations, reused runtime IDs and superseded repair evidence after restart. Chrome and Studio reconciled the same supplied records, including supplemental and disputed results. Swift `PrivateWorkflowTests` exercised the corresponding parser and guidance. No receipt started a worker. |
+| F24.4 | Supplied rollout comparisons covered healthy, degraded, conflicting, insufficient, stale and mismatched reports. A conflicting ledger could not establish a rollout. |
+| F28.4, F28.14 | Paired client checks covered bound incident updates, a changed service, legacy response shape, exact decimal readings, gaps, boundary samples, an empty interval and confirmed zero log events. Incomplete evidence withheld direction. |
+| F29.3 | A controlled relay changed branch policy and base revision. Nested branches, ambiguous restrictions, incorrect counts, stale approvals and replay were checked. No remote change was submitted. |
+| F30.7 | Controlled connection checks covered successful reopens, skew, interruption, denial, identity and envelope mismatches. Chrome hid delayed results after timeout or loss of focus. The Mac display state rejected expired or dismissed reports. These are client observations only. |
+
+The [installed client exercise](../scripts/verify-todo.mjs) used separate runs for `--records`, `--commands`, `--audio-review`, `--guidance`, `--handoff`, `--signals`, `--observations`, `--recovery` and `--review`. Fixed fixture files supplied check results. No generated code ran. A fictional connected drafting session exposed a lost follow-up subject, an ambiguous rewrite and a review that exceeded the combined size limit. Replaying the private example through a deterministic provider preserved the full proposed change across save and reopen. Code remained a private draft. Reviews interrupted after a confirmed save retained its identifier without retrying.
+
+F18.6 stays open. Historical comparison validation, import checks and synthetic reconciliation cannot establish a new model score. One independent comparison remains among the thirteen prerequisites of F25.1. The 19/34 package decisions, human observations, worker permissions, checkout authority, pilots and release decisions are unchanged.
+
 ## Review and recovery · 21 December 2026
 
 Local main after `0c08109`. These targeted checks used private test profiles and fictional inputs. Earlier checks in the batch covered their respective changes. The integration lead ran the builds, selected tests, packaging and tracker checks.

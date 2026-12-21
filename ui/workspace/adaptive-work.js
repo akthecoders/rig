@@ -1,6 +1,7 @@
 import {changeView,changeAction,tapView,tapAction,testReportFormats} from './adaptive-change.js';
 import {updateBytes} from './files.js';
 import {priorityView,priorityAction} from './adaptive-priority.js';
+import {readbackMatches,readbackTitle,comparisonLine} from './checkout-readback.js';
 
 const criterionTypes=[['research','Research question'],['human','Engineer decision'],['contains','Exact text present'],['absent','Exact text absent']];
 const checkStatus=value=>({reported_passed:'Passed',reported_failed:'Failed',reported_pending:'Pending',reported_cancelled:'Cancelled'})[value]??pretty(value);
@@ -459,24 +460,27 @@ function reversalHistory(record,t){
 export function gitView(s,{esc,btn}){
   const review=s.gitReview;
   if(!review||review.record!==s.delivery)return '';
-  const {root,paths,report,expiresAt}=review;
+  const {root,paths,report,expiresAt,readback}=review;
   const safe=text=>esc(text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,c=>
     c==='\n'||c==='\t'?c:c.split('').map(unit=>'\\u'+unit.charCodeAt(0).toString(16).padStart(4,'0')).join('')));
   const exact=text=>safe(JSON.stringify(text));
   const {cleanliness,target,status}=report??{};
   const state=row=>esc((row.status==='verified_clean'?'Matches Git':row.status==='dirty'?'Differs from Git':'Git status unknown')+
     (row.reason?' · '+pretty(row.reason):''));
-  const title=!report?'Review a local Git read':status==='blocked'?'Comparison blocked':
+  const title=readback?(report?readbackTitle(report.readback):'Compare on-disk files with the reviewed proposal'):
+    !report?'Review a local Git read':status==='blocked'?'Comparison blocked':
     status==='preview'?'Selected files match the imported base':'Same selected basis observed again';
   return `<section class="ad-card" tabindex="-1" aria-label="Local Git comparison">
     <div class="ad-row"><h4>${title}</h4>${btn('delivery-git-close','Dismiss')}</div>
     <p class="ad-wrap">Root · <code>${exact(root)}</code></p>
     ${report?`<p class="ad-wrap">Observed HEAD · ${target.observedBranch===null?'Detached':target.observedBranch===undefined?'Branch unknown':exact(target.observedBranch)} · <code>${esc(target.observedCommit)}</code></p>
       <p>Selected paths · ${state(cleanliness)}${cleanliness.status==='verified_clean'?'. Selected bytes and executable modes match the Git index and HEAD.':''}</p>
-      ${status==='blocked'?`<p>Conflict · ${esc(pretty(report.reason))}. Review the affected paths before preparing another patch.</p>`:''}`:''}
-    <ul>${paths.map((path,i)=>`<li class="ad-wrap"><code>${exact(path)}</code>${report?' · '+state(cleanliness.paths[i]):''}${report?.paths?.includes(path)?' · <strong>Conflict</strong>':''}</li>`).join('')}</ul>
+      ${status==='blocked'?`<p>Reason · ${esc(pretty(report.reason))}. Review the affected paths before preparing another patch.</p>`:''}`:''}
+    <ul>${paths.map((path,i)=>`<li class="ad-wrap"><code>${exact(path)}</code>${report?' · '+state(cleanliness.paths[i]):''}${report?.paths?.includes(path)?' · <strong>Conflict</strong>':''}
+      ${report&&readback?`<br>${esc(comparisonLine(report.files[i]))}`:''}</li>`).join('')}</ul>
+    ${readback?`<p>${status==='basis_rechecked'?'Same selected files and Git evidence observed again. ':''}A match cannot establish who made a change or whether it was approved.</p>`:''}
     <p>Only these paths are covered. Other paths and Git filters are unchecked. Rig makes no changes and runs no tests.</p>
-    ${report?.files?`<details><summary>Proposed patch and reverse diff</summary>
+    ${report?.files&&!readback?`<details><summary>Proposed patch and reverse diff</summary>
       ${report.files.map(file=>`<h4 class="ad-wrap">${exact(file.path)}</h4>
         <pre class="ad-patch" tabindex="0">${safe(file.diff)}</pre>
         <h4>Reverse</h4><pre class="ad-patch" tabindex="0">${safe(file.reversalDiff)}</pre>`).join('')}</details>`:''}
@@ -505,7 +509,7 @@ function deliveryDetail(s,t){
     ${proof?.current&&record.status==='reviewed'?`<article class="ad-card" data-patch-panel>
       <h3>Git patch</h3>
       <p>Review the private code and paths before saving a copy. A patch includes surrounding lines. Rig leaves your checkout untouched.</p>
-      <div class="ad-actions">${btn('delivery-patch-forward','Preview patch')}${btn('delivery-patch-reverse','Preview reverse patch')}${btn('delivery-compare-files','Compare project files')}${btn('delivery-git-open','Compare with Git')}</div>
+      <div class="ad-actions">${btn('delivery-patch-forward','Preview patch')}${btn('delivery-patch-reverse','Preview reverse patch')}${btn('delivery-compare-files','Compare project files')}${btn('delivery-git-open','Compare with Git')}${btn('delivery-git-readback','Compare with proposal')}</div>
       <div data-git-checkout>${gitView(s,t)}</div>
       ${s.match?.consentId?`<h4>Read these files once?</h4><p class="ad-wrap">${esc(s.match.root)}</p>${lineList(s.match.paths)}
         <p>Rig compares the contents on this device. Permission expires in one minute.</p>
@@ -1005,13 +1009,14 @@ async function gitAction(s,action,call,target,binding){
   const record=s.delivery,prior=s.gitReview;
   delete s.gitReview;
   if(action==='delivery-git-close')return;
-  const open=action==='delivery-git-open',verify=action==='delivery-git-recheck';
+  const open=action==='delivery-git-open'||action==='delivery-git-readback',verify=action==='delivery-git-recheck';
+  const readback=open?action==='delivery-git-readback':prior?.readback;
   const current=()=>binding.current()&&s.delivery===record&&record?.status==='reviewed'&&record.proof?.current&&
     record.proof.bundleDigest===record.bundle?.bundleDigest&&!document.hidden&&document.hasFocus();
   if(!current()||!record.bundle?.files?.length||!open&&(!prior||prior.record!==record||prior.expiresAt<=Date.now()||
     !(verify?prior.report?.status==='preview'&&prior.report.verifyId:action==='delivery-git-confirm'&&prior.consentId)))
     throw Error('Reopen the current delivery and review the Git read first.');
-  const base={...target(),proofId:record.proof.proofId,selection:'reviewed'};
+  const base={...target(),proofId:record.proof.proofId,selection:readback?'readback':'reviewed'};
   const request=s.gitRequest={};
   try{
     const result=verify?await call('delivery.checkoutVerify',{...base,readGit:true,verifyId:prior.report.verifyId,previewDigest:prior.report.previewDigest}):
@@ -1022,12 +1027,13 @@ async function gitAction(s,action,call,target,binding){
     if(open){
       const {root,paths,consentId}=result;
       if(result.version!==1||result.status!=='consent'||typeof consentId!=='string'||!consentId||typeof root!=='string'||!root||
+        (readback?result.mode!=='checkout_readback_only'||expiresAt>Date.now()+60000:result.mode!==undefined)||
         JSON.stringify(paths)!==JSON.stringify(record.bundle.files.map(file=>file.name)))throw Error('Could not verify the requested paths.');
-      s.gitReview={record,root,paths,expiresAt,consentId};
+      s.gitReview={record,root,paths,expiresAt,consentId,readback};
     }else{
-      if(!gitReportMatches(result,record,verify?prior.report:undefined))
+      if(readback?!readbackMatches(result,record,prior.expiresAt,prior.report):!gitReportMatches(result,record,verify?prior.report:undefined))
         throw Error('Could not verify this comparison against the current review. Refresh the delivery.');
-      s.gitReview={record,root:prior.root,paths:prior.paths,expiresAt,report:result};
+      s.gitReview={record,root:prior.root,paths:prior.paths,expiresAt,report:result,readback};
     }
   }finally{
     if(s.gitRequest===request)delete s.gitRequest;

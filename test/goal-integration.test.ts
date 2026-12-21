@@ -3441,7 +3441,7 @@ test('three linked repositories retain the last valid predecessor and require in
 });
 
 test('a one-use checkout review reads the approved names only and never creates a standing Git grant',async t=>{
-  const {root,dir,enableHead,name,before,call,key,account,d,restart,db}=await candidate(t);
+  const {root,dir,enableHead,name,before,after,call,key,account,d,restart,db}=await candidate(t);
   if(!account.capabilities.includes('folder.v1'))return t.skip('Needs native descriptor support.');
   const env={PATH:process.env.PATH,HOME:dir,LANG:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',
     GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'writer@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'writer@example.invalid'};
@@ -3476,6 +3476,59 @@ test('a one-use checkout review reads the approved names only and never creates 
   assert.equal(confirmed.applicationAllowed,false);
   assert.equal((await verify(confirmed)).status,'basis_rechecked');
   await assert.rejects(verify(confirmed));
+  const readBasis={...basis,selection:'readback'};
+  const compareAsk=()=>call('delivery.checkoutPreview',readBasis);
+  const readOnce=(consentId:string)=>call('delivery.checkoutPreview',{...readBasis,readGit:true,consentId});
+  const compare=async()=>{
+    const asked=await compareAsk();
+    assert.equal(asked.mode,'checkout_readback_only');
+    const report=await readOnce(asked.consentId);
+    assert.equal(report.expiresAt,asked.expiresAt);
+    assert.equal(report.mode,'checkout_readback_only');
+    assert.equal(report.executionAllowed,false);
+    assert.equal(report.applicationAllowed,false);
+    assert.deepEqual(report.effects,[]);
+    assert.doesNotMatch(JSON.stringify(report),/let replicas|preserve local edits|local\.txt/);
+    return report;
+  };
+  const compareAgain=({previewDigest,verifyId}:Data)=>call('delivery.checkoutVerify',{...readBasis,previewDigest,verifyId,readGit:true});
+  await assert.rejects(observe((await compareAsk()).consentId));
+  await assert.rejects(readOnce((await ask()).consentId));
+  const zero=await compare();
+  assert.equal(zero.readback,'still_base');
+  assert.equal(zero.files[0].head,'base');
+  await assert.rejects(verify(zero));
+  await assert.rejects(compareAgain(zero));
+  const clean=await compare();
+  writeFileSync(path,after);
+  await assert.rejects(compareAgain(clean));
+  const proposed=await compare();
+  assert.equal(proposed.readback,'already_proposed');
+  assert.equal(proposed.files[0].content,'proposed');
+  assert.equal(proposed.files[0].head,'base');
+  assert.equal(proposed.files[0].mode,'same');
+  assert.equal(proposed.files[0].index,'matches_head');
+  assert.equal(proposed.cleanliness.status,'dirty');
+  writeFileSync(unrelated,'preserve local edits');
+  const agreed=await compareAgain(proposed);
+  assert.equal(agreed.status,'basis_rechecked');
+  assert.equal(agreed.expiresAt,proposed.expiresAt);
+  await assert.rejects(compareAgain(proposed));
+  const beforeMode=await compare();
+  chmodSync(path,0o755);
+  await assert.rejects(compareAgain(beforeMode));
+  const mode=await compare();
+  assert.equal(mode.readback,'conflict');
+  assert.equal(mode.files[0].mode,'changed');
+  chmodSync(path,0o644);
+  git('add','--',name);
+  const staged=await compare();
+  assert.equal(staged.readback,'conflict');
+  assert.equal(staged.status,'blocked');
+  assert.equal(staged.files[0].index,'conflict');
+  assert.equal(staged.verifyId,undefined);
+  git('restore','--staged','--',name);
+  writeFileSync(path,before);
   const stale=await observe((await ask()).consentId);
   const {renameSync,linkSync}=await import('node:fs');
   renameSync(path,path+'.old');writeFileSync(path,before);
@@ -3484,6 +3537,9 @@ test('a one-use checkout review reads the approved names only and never creates 
   const changed=await observe((await ask()).consentId);
   assert.equal(changed.status,'blocked');
   assert.equal(changed.verifyId,undefined);
+  const conflict=await compare();
+  assert.equal(conflict.readback,'conflict');
+  assert.equal(conflict.files[0].content,'different');
   assert.equal(readFileSync(path,'utf8'),'let replicas=2;');
   writeFileSync(path,before);
   const tampered=await ask();

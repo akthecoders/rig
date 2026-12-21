@@ -3,6 +3,7 @@ import {unified} from '../source-files.ts';
 import type {GitCleanliness} from './git-selection.ts';
 import {isGitObjectId} from './git-index.ts';
 import {checkoutPaths, digestText, verifyPatch, type PatchTarget} from './patch.ts';
+import {selectedReadback} from './checkout-readback.ts';
 
 type Selection = {fileId: string; previewId: string; version: string};
 export type CheckoutBasis = {
@@ -26,6 +27,8 @@ export function checkoutPreview(
 ): Data {
   verifyPatch(exact, scope);
   checkoutPaths(exact.files);
+  const readback = a.selection === 'readback';
+  if (readback && (a.readGit !== true || a.expectedRevision !== revision || !a.proofId)) stale();
   if (!observe) fail(503, 'A current authorized checkout observation is unavailable.', 'CHECKOUT_UNAVAILABLE');
   const grantId = id(a.grantId);
   const required = exact.files.map(({fileId, name}) => ({fileId, name}));
@@ -79,6 +82,24 @@ export function checkoutPreview(
     observedBranch: basis.branch, headEvidenceDigest: basis.headVersion};
   const common = {schemaVersion: 1, deliveryId, revision, bundleDigest: exact.bundleDigest, target, provenance, cleanliness,
     mode: 'checkout_preview_only', coverage: 'selected_paths', applicationAllowed: false, effects: []};
+  if (readback) {
+    if (basis.provenance !== 'authorized_checkout' || !digestText(basis.headVersion)) stale();
+    const {complete, ...comparison} = selectedReadback(exact, observed, cleanliness);
+    const report = {...common, mode:'checkout_readback_only', executionAllowed:false, ...comparison,
+      notes:['Only the selected paths were compared. Other files and Git filters were not checked.',
+        'Mode compares the executable bit with the current Git tree and index.',
+        'Matching content does not establish who changed it, when, or how.']};
+    if (!complete) {
+      if (verified) stale();
+      return {...report, status:'blocked', reason:'incomplete_selected_git_evidence'};
+    }
+    if (!digestText(cleanliness.indexEvidenceDigest) || !digestText(cleanliness.evidenceDigest) ||
+        !isGitObjectId(cleanliness.tree) || cleanliness.tree.length !== basis.head.length) stale();
+    const previewDigest = digest(['delivery.checkout-readback.v1', scope, deliveryId, revision, exact.taskRevision,
+      id(a.proofId), exact.bundleDigest, target, provenance, grantId, inputs, cleanliness, comparison]);
+    if (verified && a.previewDigest !== previewDigest) stale();
+    return {...report, status:verified?'basis_rechecked':'preview', previewDigest};
+  }
   if (dirty.length||gitDirty.length) {
     if (verified) stale();
     return {...common, status: 'blocked', reason: dirty.length?'selected_path_differs_from_imported_base':'selected_path_differs_from_head_or_index',

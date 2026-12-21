@@ -1,3 +1,4 @@
+import {readbackMatches,readbackTitle,comparisonLine} from '../ui/workspace/checkout-readback.js';
 import {adaptiveFields} from './adaptive-operations.ts';
 import {pinLabel} from './model/identity.ts';
 import {directSourceTarget,type DirectSuggestion} from './direct/catalog.ts';
@@ -42,6 +43,7 @@ export const adaptiveHelp=[
   'Check result /delivery runner-resume FILE_ID   /delivery runner-handoff JSON',
   'Check review /delivery runner-assess   /delivery runner-save conflict confirm',
   'Recovery     /delivery runner-resume FILE_ID   /delivery patch remaining   /delivery patch undo-partial   /delivery correlate JSON',
+  'Proposal     /delivery readback   /delivery readback confirm   /delivery readback-recheck confirm',
   'Git read     /delivery git   /delivery git confirm   /delivery git-recheck confirm   /delivery cancel-preview',
   'Local undo   /delivery preview-reversal   /delivery review-reversal confirm   /delivery apply-reversal confirm   /delivery reversal-status',
   'More         /research widen   /research stop   /research compare relay|work|media QUESTION   /adaptive [OPERATION [JSON]]'
@@ -59,7 +61,7 @@ type ResearchCatalog={turn:ResearchTurn;project?:string;filter?:string;expiresAt
 type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>;passages:string[];
   answering:boolean;model:string;fallbackModel?:string};
 type ConnectorReview={projectId:string;goalId:string;revision:string;reviewToken:string;expiresAt:number;sources:string[];token:string;resourceFilter?:string};
-type GitReview={record:Data;projectId:string;root:string;paths:string[];expiresAt:number;
+type GitReview={record:Data;readback?:boolean;comparison?:Data;projectId:string;root:string;paths:string[];expiresAt:number;
   consentId?:string;verifyId?:string;previewDigest?:string;observation?:string};
 const gitOperations=new Set(['delivery.checkoutPreview','delivery.checkoutVerify']);
 const shortlistOperations=new Set(['research.review','research.cancel','research.select','research.answer']);
@@ -1176,35 +1178,47 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   }
   async function gitCheckout(record:Data,arg:string,review?:GitReview){
     const projectId=project(),epoch=reviewEpoch,{bundle,proof,deliveryId,revision}=record;
-    const open=arg==='git',verify=arg==='git-recheck confirm';
+    const readback=arg.startsWith('readback'),mode=readback?'readback':'git';
+    const open=arg===mode,verify=arg===mode+'-recheck confirm';
     if(!projectId||record.status!=='reviewed'||!proof?.current||!bundle?.files?.length||proof.bundleDigest!==bundle.bundleDigest)
       throw Error('Choose a current, privately reviewed delivery first.');
     if(!open&&(!review||review.projectId!==projectId||review.record!==record||review.expiresAt<=Date.now()||
-      !(verify?review.verifyId&&review.previewDigest:arg==='git confirm'&&review.consentId)))
-      throw Error('Use /delivery git and review the read scope. Each confirmation must be the next command.');
-    const base={deliveryId,expectedRevision:revision,proofId:proof.proofId,selection:'reviewed'};
+      review.readback!==readback||!(verify?review.verifyId&&review.previewDigest:arg===mode+' confirm'&&review.consentId)))
+      throw Error('Use /delivery git or /delivery readback and review the read scope. Each confirmation must be the next command.');
+    const base={deliveryId,expectedRevision:revision,proofId:proof.proofId,selection:readback?'readback':'reviewed'};
     const result=verify?await call('delivery.checkoutVerify',{...base,readGit:true,previewDigest:review!.previewDigest,verifyId:review!.verifyId}):
       await call('delivery.checkoutPreview',open?base:{...base,readGit:true,consentId:review!.consentId});
     const {expiresAt,status}=result;
     if(projectId!==project()||delivery!==record||epoch!==reviewEpoch||!Number.isSafeInteger(expiresAt)||
       expiresAt<=Date.now()||!new Date(expiresAt).toJSON())
-      throw Error('Git review changed or expired. Use /delivery git again.');
+      throw Error('Git review changed or expired. Reopen the comparison.');
     function invite(next:GitReview){
+      if(readback)say('Compare the selected files with the base and reviewed proposal. A match cannot establish who made the change.');
       say('Allow one local read of these files and modes, Git HEAD and refs, index, commit trees and selected blobs?');
       say('Root',visible(next.root));
       for(const path of next.paths)say('Path',visible(path));
       say('Other paths and filters are unchecked. No checkout writes or tests.',validUntil(next.expiresAt));
-      say('Next command only ·',next.consentId?'/delivery git confirm':'/delivery git-recheck confirm','or /delivery cancel-preview');
+      say('Next command only ·','/delivery '+mode+(next.consentId?' confirm':'-recheck confirm'),'or /delivery cancel-preview');
       pendingGit=next;
     }
     if(open){
       const {root,paths,consentId}=result;
       if(result.version!==1||status!=='consent'||typeof root!=='string'||!root||typeof consentId!=='string'||!consentId||
         JSON.stringify(paths)!==JSON.stringify(bundle.files.map((file:Data)=>file.name)))throw Error('Could not verify the requested paths.');
-      return invite({record,projectId,root,paths,expiresAt,consentId});
+      if(readback?result.mode!=='checkout_readback_only'||expiresAt>Date.now()+60000:result.mode!==undefined)throw Error('Unexpected comparison scope.');
+      return invite({record,projectId,root,paths,expiresAt,consentId,readback});
     }
     const {target,cleanliness,files,paths,previewDigest,verifyId}=result;
     const invalid=()=>Error('Could not verify the comparison against this delivery. Reopen it with /delivery N.');
+    if(readback){
+      if(!review||!readbackMatches(result,record,review.expiresAt,review.comparison))throw invalid();
+      say(readbackTitle(result.readback),'· Observed HEAD',target.observedCommit);
+      for(const file of files)say(visible(file.path),'·',comparisonLine(file));
+      say('Selected paths only. A match is not proof of application. No changes or tests.');
+      if(status==='blocked')return say('Incomplete Git evidence. Reopen /delivery readback before checking again.');
+      if(verify)return say('Same selected files and Git evidence observed again.');
+      return invite({record,projectId,root:review.root,paths:review.paths,expiresAt,verifyId,previewDigest,readback,comparison:result});
+    }
     if(!review||result.schemaVersion!==1||result.deliveryId!==deliveryId||result.revision!==revision||
       result.bundleDigest!==bundle.bundleDigest||result.provenance!=='authorized_checkout'||result.mode!=='checkout_preview_only'||
       result.coverage!=='selected_paths'||result.applicationAllowed!==false||!Array.isArray(result.effects)||result.effects.length||
@@ -1240,7 +1254,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }else if(verify)say('Same selected basis observed again.');
     else{
       say('Selected files match the imported base.');
-      invite({record,projectId,root:review.root,paths:review.paths,expiresAt,verifyId,previewDigest,observation:digest([target,cleanliness])});
+      invite({record,projectId,root:review.root,paths:review.paths,expiresAt,verifyId,previewDigest,readback,observation:digest([target,cleanliness])});
     }
     if(verify||status==='blocked')say('Other paths and Git filters were unchecked. Rig made no changes and ran no tests.');
     for(const file of files??[]){
@@ -1296,7 +1310,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         }
       }
       if(delivery.proof?.current)say('Use /delivery patch or /delivery patch reverse to inspect a private Git patch. /delivery compare previews a one-time folder read.');
-      if(delivery.proof?.current)say('Use /delivery git to review a one-time local Git comparison.');
+      if(delivery.proof?.current)say('Use /delivery git to check the base or /delivery readback to compare with the reviewed proposal.');
       say('Use /delivery manifest help, /delivery runner help, /delivery correlate help or /delivery preview-reversal.');
       return;
     }
@@ -1336,7 +1350,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if(!delivery)throw Error('Use /deliveries and /delivery N first.');
-    if(action==='git'||action==='git-recheck')return gitCheckout(delivery,arg,git);
+    if(['git','git-recheck','readback','readback-recheck'].includes(action))return gitCheckout(delivery,arg,git);
     const base={deliveryId:delivery.deliveryId,expectedRevision:delivery.revision};
     if(action==='compare'){
       const consentId=body==='confirm'?fileConsent:undefined;

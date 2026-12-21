@@ -14,7 +14,7 @@ import {teams,people,tasks} from '../fixtures/org/people.ts';
 
 const staticFiles=new Map(Object.entries({
   '/adaptive-change.js':'adaptive-change.js','/adaptive-priority.js':'adaptive-priority.js','/adaptive.js':'adaptive.js','/adaptive-knowledge.js':'adaptive-knowledge.js','/adaptive-work.js':'adaptive-work.js','/adaptive.css':'adaptive.css',
-  '/team.html':'index.html','/observations.js':'observations.js','/incident-updates.js':'incident-updates.js',
+  '/checkout-readback.js':'checkout-readback.js','/team.html':'index.html','/observations.js':'observations.js','/incident-updates.js':'incident-updates.js',
   '/journey.js':'journey.js','/journey.css':'journey.css',
   '/settings.intake.js':'settings.intake.js','/settings.html':'settings.html','/settings.js':'settings.js','/settings.css':'settings.css',
   '/preferences.js':'preferences.js','/board.js':'board.js','/board.css':'board.css','/engineering.js':'engineering.js','/files.js':'files.js','/files.css':'files.css','/':'index.html','/app.js':'app.js','/style.css':'style.css','/reports.js':'reports.js',

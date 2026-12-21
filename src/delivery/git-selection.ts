@@ -17,6 +17,19 @@ export type GitCleanliness = {
 const maxIndex = 4*1024*1024;
 const maxFile = 96*1024;
 
+// This evidence belongs to the exact in-process observation. Keep the blob
+// commitment off the wire, including for ordinary clean-base previews.
+const compared = new WeakMap<PathCleanliness,{commitment:string;mode:'same'|'changed'}>();
+const commitment = (bytes:Buffer|string) => createHash('sha256').update(bytes).digest('hex');
+
+export function compareObservedGit(row:PathCleanliness, base:string, proposed:string) {
+  const observed = compared.get(row);
+  if (!observed) return;
+  const head = observed.commitment===commitment(base)?'base':
+    observed.commitment===commitment(proposed)?'proposed':'different';
+  return {head,mode:observed.mode} as const;
+}
+
 export function verifyGitSelection(reader: SafeReader, gitFd: number, rootFd: number, head: string,
   files: readonly {name: string; text: string}[]) {
   let tree: string | undefined, indexEvidenceDigest: string | undefined;
@@ -65,9 +78,10 @@ export function verifyGitSelection(reader: SafeReader, gitFd: number, rootFd: nu
         if (!live.bytes.equals(Buffer.from(text))) stale();
         const liveMode=(live.mode&0o100n)?gitModes.executable:gitModes.regular;
         evidence.push({path,oid:tracked.oid,mode:liveMode,version:live.version});
-        if (!live.bytes.equals(committed)||liveMode!==mode)
-          return {path,status:'dirty',reason:'worktree_bytes_or_mode_differ_from_head'};
-        return {path,status:'verified_clean'};
+        const row:PathCleanliness = !live.bytes.equals(committed)||liveMode!==mode ?
+          {path,status:'dirty',reason:'worktree_bytes_or_mode_differ_from_head'} : {path,status:'verified_clean'};
+        compared.set(row,{commitment:commitment(committed),mode:liveMode===mode?'same':'changed'});
+        return row;
       } catch (error) {
         if (error instanceof UnverifiedGit) return {path,status:'unknown',reason:error.message};
         throw error;

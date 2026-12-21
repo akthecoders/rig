@@ -385,6 +385,7 @@ export class AdaptiveWorkspace {
   #directExpiry;
   #directController;
   #gitExpiry;
+  #gitTrigger;
   #goalExpiry;
   #skillExpiry;
   #providerController;
@@ -692,8 +693,7 @@ export class AdaptiveWorkspace {
       delete this.#state.gitRequest;
     }
     const slot=this.#dialog?.querySelector('[data-git-checkout]');
-    if(slot?.contains(document.activeElement)&&document.hasFocus())
-      this.#dialog.querySelector('[data-ad-action="delivery-git-open"]')?.focus({preventScroll:true});
+    if(slot?.contains(document.activeElement)&&document.hasFocus())this.#gitTrigger?.focus({preventScroll:true});
     slot?.replaceChildren();
   }
 
@@ -702,7 +702,7 @@ export class AdaptiveWorkspace {
     const slot=this.#dialog.querySelector('[data-git-checkout]');
     if(!slot||!review||review.record!==state.delivery||review.expiresAt<=Date.now()){
       this.#clearGit();
-      this.#dialog.querySelector('[data-ad-action="delivery-git-open"]')?.focus({preventScroll:true});
+      this.#gitTrigger?.focus({preventScroll:true});
       return;
     }
     slot.innerHTML=gitView(state,tool);
@@ -819,6 +819,8 @@ export class AdaptiveWorkspace {
     if(!this.#binding.current()){this.close();return}
     const sequence=this.#sequence,binding=this.#binding,pane=this.#pane;
     const git=pane==='delivery'&&action.startsWith('delivery-git-');
+    if(git&&['delivery-git-open','delivery-git-readback'].includes(action))
+      this.#gitTrigger=this.#dialog.querySelector('[data-ad-action="'+action+'"]');
     if(git){
       clearTimeout(this.#gitExpiry);
       this.#dialog.querySelector('[data-git-checkout]')?.replaceChildren();

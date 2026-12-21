@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='a727f92841fdace67d95300342fdafb40aabdebc';
+export const revision='e343c28f86096af30eee952b273b853dcd804747';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -77,9 +77,9 @@ export const register=[
     'Updates are based on enrolled evidence. Private monitoring requires an active feed. Provider coverage and real service recovery are tracked under F28 and F30.',
     'src/incident-feed.ts src/incident-signals.ts src/incident-trends.ts src/incoming.ts src/investigation-intake.ts src/investigation-timeline.ts src/investigation-updates.ts src/task-context.ts ui/workspace/incident-updates.js mac/Sources/HarnessMac/IncidentNotifications.swift src/investigations.ts server/team-investigation.ts mac/Sources/HarnessMac/IncidentReview.swift'),
   row('F18',reason,'Answer quality and latency','partial',
-    'Cancel superseded questions, reject mismatched model headers early and measure time to headers, response transfer and validation separately.',
+    'Cancel superseded questions, reject incomplete agent replies and mixed code blocks, and preserve comparisons and line breaks in speech prompts. Measure provider and validation time separately.',
     'Interactive latency missed its target. Improve the path, then independently verify model identity, cost and fresh outcomes.',
-    'src/retrieval/ src/model/transport.ts src/model/route-history.ts src/model/routes.ts src/research-answer.ts scripts/compare-interactive.ts scripts/interactive-panel.ts'),
+    'src/retrieval/ src/model/transport.ts src/model/replacement.ts scripts/voice.ts src/voice-service.ts src/model/route-history.ts src/model/routes.ts src/research-answer.ts scripts/compare-interactive.ts scripts/interactive-panel.ts'),
   row('F19',delivery,'Execution preparation','built',
     'Prepare denied runner packets, inspect check budgets and reconcile a separately supplied receipt.',
     'The packet cannot execute. A worker and real project tests are F21 and F22.',

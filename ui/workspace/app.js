@@ -1261,13 +1261,10 @@ async function ask(explicit){
   speech.silence();
   const revision=checkpoint?.checkpointRevision;
   const context=!!(attach&&task&&sessionId);
-  const attachmentBasis=context?JSON.stringify([jobKey(),revision,project.grantRevision]):undefined;
-  const previous=chat.slice(-6),privateHistory=previous.some(turn=>turn.privateAnswer);
-  // A checkpoint answer is itself private. Do not include it in history
-  // after detaching, switching tasks or changing checkpoint revision.
-  const includeHistory=!privateHistory||previous.every(row=>!row.privateAnswer||
-    attachmentBasis&&row.attachmentBasis===attachmentBasis||mode.talkLocal&&!row.attachmentBasis);
-  const history=includeHistory?previous.map(({role,content})=>({role,content})):[];
+  const focusBasis=()=>task&&project&&sessionId&&JSON.stringify([account.contextId,scope,jobKey(),
+    checkpoint?.taskRevision,checkpoint?.checkpointRevision,project.localRevision,project.grantRevision,
+    askPanel?tab:null,speechRevision]);
+  const initial=focusBasis();
   const current=run,turn=conversation,audio=audioEpoch;
   async function narrate(message,privateAnswer){
     if(audio!==audioEpoch||speechRevision!==mode.revision||!foreground())return;
@@ -1322,21 +1319,33 @@ async function ask(explicit){
         await narrate((result.summary+' '+titles).trim(),route.contextual||result.choices.length>0);
       }
     }else{
+      const workspace=mode.talkLocal&&request.focus&&!context?route.workspace:undefined;
+      const attachmentBasis=initial&&(context||workspace)?JSON.stringify([context?'checkpoint':'workspace',initial]):undefined;
+      const previous=chat.slice(-6),privateHistory=previous.some(turn=>turn.privateAnswer);
+      // Never carry an unbound private answer into a later question, even on
+      // device. Preserve the user and assistant turns together or omit both.
+      const includeHistory=previous.every(row=>row.role!=='assistant'||row.speechRevision===speechRevision&&
+        (!row.privateAnswer||attachmentBasis&&row.attachmentBasis===attachmentBasis));
+      const history=includeHistory?previous.map(({role,content})=>({role,content})):[];
       chat.push({role:'user',content:text});assistant();
       async function checkRevision(){
-        if(!context&&!(mode.talkLocal&&request.focus&&route.workspace))return;
-        const now=await rpc('project.get',{},project.id);
+        if(!context&&!workspace)return;
+        const changed=()=>!initial||initial!==focusBasis()||speechRevision!==mode.revision;
+        if(changed()||!route.turnId||!request.focus)throw Error('The workspace changed. Ask again.');
+        const snapshot=await scoped('assistant.focus',{turnId:route.turnId});
         if(current!==run)return;
-        if(now.id!==project.id||!now.available||now.authority!==project.authority||
+        const now=snapshot.project;
+        if(changed()||snapshot.version!==1||!now||now.id!==project.id||!now.available||now.detached||
+          now.authority!=='local'||now.authority!==project.authority||now.localRevision!==project.localRevision||
           now.checkoutGeneration!==project.checkoutGeneration||now.lab!==project.lab||
           now.lab&&(!now.enabled||now.grantRevision!==project.grantRevision))
           throw Object.assign(Error('Project access changed.'),{accessLost:true});
-        if((await scoped('work.get')).checkpointRevision!==revision)
+        if(snapshot.workItemId!==task.workItemId||snapshot.taskId!==task.taskId||snapshot.sessionId!==sessionId||
+          snapshot.taskRevision!==checkpoint.taskRevision||snapshot.checkpointRevision!==revision)
           throw Error('The checkpoint changed. Reopen the task and ask again.');
       }
       await checkRevision();
       if(current!==run)return;
-      const workspace=mode.talkLocal&&request.focus&&!context?route.workspace:undefined;
       const controller=new AbortController();
       questionRequest=controller;
       let r;

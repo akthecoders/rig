@@ -32,7 +32,7 @@ const permitted=new Set(['incident.logReview','incident.logRead','delivery.actio
   'file.list','file.open','file.previewEdit','file.diff','file.import','file.replace','file.remove','file.saveDraft','file.discardDraft',
   'home.save','session.resume','work.discardDraft','work.rebaseDraft','flow.get','flow.discardDraft',
   'document.getDraft','document.discardDraft','document.history','project.get','knowledge.local','work.list','work.get','work.create','task.create','session.open','work.saveDraft','work.save',
-  'work.review','assistant.select','assistant.reviewSource','flow.list','flow.saveDraft','flow.simulate','assistant.preview',
+  'work.review','assistant.focus','assistant.select','assistant.reviewSource','flow.list','flow.saveDraft','flow.simulate','assistant.preview',
   'document.create','document.list','document.get','document.saveDraft','document.save',
   'thread.list','thread.get','thread.create','thread.reply','thread.resolve','thread.reopen','suggestion.prepare','suggestion.get','suggestion.decide']);
 async function rpc(q:Data,central:boolean,signal?:AbortSignal){

@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
-import {digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
+import {decode,digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
 import {receiptResolutionSchema} from './receipt-resolution.ts';
 import {contextSchema,intakeSeenSchema,taskContext,markReviewed,snapshotContext,type ObservedHead} from './task-context.ts';
 import {installCatalog} from './lab/catalog.ts';
@@ -189,6 +189,57 @@ export function session(db:DatabaseSync,p:string,a:Data,principal:string,open=fa
   return {sessionId:sid,taskRevision:String(task.revision),checkpointRevision:String(task.head)};
 }
 const fields='objective failedApproaches blocker nextStep unresolved';
+// The caller also checks the live context, project availability and device
+// binding on every use. Read the selected session and saved head together.
+function assistantHead(db:DatabaseSync,p:string,a:Data,principal:string,includeFacts:boolean){
+  const workItemId=id(a.workItemId),taskId=id(a.taskId),sessionId=id(a.sessionId);
+  if(a.projectId!==undefined&&a.projectId!==p)stale();
+  // Only the internal attachment path projects text. Exclude drafts, legacy
+  // notes and any other checkpoint metadata before leaving SQLite.
+  const facts=includeFacts?`,w.title,CASE WHEN t.head=0 THEN t.objective END AS initial,
+    CASE WHEN t.head>0 AND author.session_id IS NOT NULL AND json_valid(c.body) THEN (
+      SELECT json_group_object(f.key,CASE WHEN f.type='text' THEN f.value END)
+      FROM json_each(c.body) f WHERE f.key IN ('objective','nextStep','blocker','unresolved','failedApproaches')
+    ) END AS saved`:'';
+  const row=db.prepare(`SELECT CAST(t.revision AS TEXT) AS taskRevision,CAST(t.head AS TEXT) AS checkpointRevision,
+      CASE WHEN t.head=0 THEN 1 WHEN t.head>0 AND author.session_id IS NOT NULL THEN json_valid(c.body) END AS readable${facts}
+    FROM tasks t JOIN projects p ON p.id=t.project_id AND p.archived=0
+    JOIN work_items w USING(project_id,work_item_id)
+    JOIN sessions selected USING(project_id,work_item_id,task_id)
+    JOIN store_identity owner ON owner.principal_id=selected.principal_id
+    LEFT JOIN checkpoints c ON c.project_id=t.project_id AND c.work_item_id=t.work_item_id
+      AND c.task_id=t.task_id AND c.revision=t.head
+    LEFT JOIN sessions author ON author.project_id=c.project_id AND author.work_item_id=c.work_item_id
+      AND author.task_id=c.task_id AND author.session_id=c.session_id AND author.principal_id=selected.principal_id
+    WHERE t.project_id=? AND t.work_item_id=? AND t.task_id=? AND selected.session_id=? AND selected.principal_id=?
+      AND t.revision>0
+      AND p.root<>('detached:'||p.id)
+      AND NOT EXISTS(SELECT 1 FROM explicit_shares WHERE project_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM sync_links WHERE id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM lab_projects WHERE project_id=p.id AND enabled<>1)`)
+    .get(p,workItemId,taskId,sessionId,principal);
+  if(!row)missing();
+  const {taskRevision,checkpointRevision}=row;
+  if(!row.readable||typeof taskRevision!=='string'||typeof checkpointRevision!=='string')stale();
+  return {row,workItemId,taskId,current:{sessionId,taskRevision,checkpointRevision}};
+}
+export function assistantFocus(db:DatabaseSync,p:string,a:Data,principal:string){
+  const {workItemId,taskId,current}=assistantHead(db,p,a,principal,false);
+  return {workItemId,taskId,...current};
+}
+export function assistantCheckpoint(db:DatabaseSync,p:string,a:Data,principal:string){
+  const {row,current}=assistantHead(db,p,a,principal,true);
+  let saved:Data;
+  if(current.checkpointRevision==='0'){
+    saved={objective:row.initial,nextStep:'',blocker:'',unresolved:'',failedApproaches:''};
+  }else{
+    if(typeof row.saved!=='string')stale();
+    saved=decode(row.saved);
+  }
+  const {objective,nextStep,blocker,unresolved,failedApproaches}=saved;
+  if(typeof row.title!=='string'||fields.split(' ').some(key=>typeof saved[key]!=='string'))stale();
+  return {current,values:{title:row.title,objective,nextStep,blocker,unresolved,failedApproaches}};
+}
 export function work(db:DatabaseSync,op:string,p:string,a:Data,principal:string,lastHead?:ObservedHead,canUseIntake=false):Data{
   if(op==='work.create')return createWork(db,p,a.title,a.kind??'feature',a.reference);
   if(op==='task.create'){

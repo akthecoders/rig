@@ -48,7 +48,7 @@ import {join} from 'node:path';
 import type {newRegistry} from './registry.ts';
 import {allowed,changes,localOnly,receipt} from './operations.ts';
 import {decodeIntegerRecord,digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
-import {createWork,session,transaction,upgrade,work,workList} from './workspace.ts';
+import {assistantCheckpoint,assistantFocus,createWork,session,transaction,upgrade,work,workList} from './workspace.ts';
 import {documents} from './documents.ts';
 import {expireSteps,rememberStep,nextStepSuggestion} from './next-step.ts';
 import {preference,rememberPattern,privateEvidenceSuggestion,rememberAcceptedEvidence,type ReviewLookup} from './preferences.ts';
@@ -780,9 +780,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const info=ownedProject(p);
     return info.checkoutGeneration;
   }
-  function ownedProject(p:string){
+  function requireOwner(){
     const actual=db.prepare('SELECT profile_id AS profileId, device_id AS deviceId, principal_id AS principalId, generation FROM store_identity').get();
     if(!actual||digest(actual)!==digest(owner))missing();
+  }
+  function ownedProject(p:string){
+    requireOwner();
     return adaptiveProject(p);
   }
   function currentPrivateProject(p:string){
@@ -991,9 +994,24 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const turnId=issue('turn',context,{scope:p??null,focus:focusProof,attachment,choices:shown.map(digest),
         ordered:shown.map(row=>({key:key(row),proof:proof(row)}))});
       const selected=focus&&current.get(key(focus));
-      const workspace=selected&&info(selected.projectId).authority==='local'&&info(selected.projectId).available?
+      const workspace=selected&&privateAccess(selected.projectId)?
         workspaceLabel(selected,panel):undefined;
       return {...result,summary:brief?.summary??result.summary,choices,turnId,...(workspace?{workspace}:{})};
+    }
+    if(op==='assistant.focus'){
+      // One round trip checks the actual question binding, without including
+      // notes, task or project names, other sessions, drafts or model input.
+      requireOwner();
+      const turn=resolve(a.turnId,'turn',context),scope=turn.attachment?.scope;
+      if(!scope||scope.projectId!==p||scope.taskId!==a.taskId||scope.sessionId!==a.sessionId||
+        scope.workItemId!==a.workItemId)stale();
+      const info=project(p);
+      if(!info.available||info.detached||info.authority!=='local'||info.lab&&!info.enabled)missing();
+      const {workItemId,taskId,...current}=assistantFocus(db,p,a,actor);
+      if(digest([scope,current,info])!==turn.focus)stale();
+      const {id,localRevision,available,lab,enabled,grantRevision,checkoutGeneration,detached,authority}=info;
+      return {version:1,workItemId,taskId,...current,
+        project:{id,localRevision,available,lab,enabled,grantRevision,checkoutGeneration,detached,authority}};
     }
     if(op==='assistant.select'){
       const turn=resolve(a.turnId,'turn',context);
@@ -1213,8 +1231,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         }
       }else{
         if(a.projectRevision!==undefined||a.checkoutGeneration!==undefined||a.focus!==undefined)missing();
-        const actual=db.prepare('SELECT profile_id AS profileId, device_id AS deviceId, principal_id AS principalId, generation FROM store_identity').get();
-        if(!actual||digest(actual)!==digest(owner))missing();
+        requireOwner();
       }
       return panelGuide(a,!!p,!!a.focus);
     }
@@ -1803,14 +1820,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       resolve(contextId,'context','');
       if(resolve(turnId,'turn',contextId)!==turn)stale();
       active(p);
-      const info=project(p),current=session(db,p,scope,actor);
+      requireOwner();
+      const info=project(p),{current,values}=assistantCheckpoint(db,p,scope,actor);
       if(info.authority!=='local'||!info.available||info.detached||info.lab&&!info.enabled||
           digest([scope,current,info])!==turn.focus)stale();
       expected(input.checkpointRevision,current.checkpointRevision);
-      const title=db.prepare('SELECT title FROM work_items WHERE project_id=? AND work_item_id=?').get(p,scope.workItemId)?.title;
-      const {checkpoint}=work(db,'work.get',p,scope,actor);
-      const {objective,nextStep,blocker,unresolved,failedApproaches}=checkpoint;
-      const values={title,objective,nextStep,blocker,unresolved,failedApproaches};
       if(Object.values(values).some(value=>typeof value!=='string'||sensitiveModelInput(value)))
         fail(400,'Review sensitive text before sharing this checkpoint.');
       return textField(JSON.stringify(values),6000);

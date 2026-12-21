@@ -1515,10 +1515,10 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--observations','--signals','--learning','--records','--sources','--routing','--review','--audio-review'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--observations','--signals','--learning','--records','--sources','--routing','--review','--audio-review','--focus'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --audio-review, --learning, --links, --types, --handoff, --guidance, --observations, --signals, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --audio-review, --focus, --learning, --links, --types, --handoff, --guidance, --observations, --signals, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
@@ -1538,6 +1538,11 @@ try{
   else if(modes[0]==='--sources'){
     const {verifySources}=await import('./verify-sources.mjs');
     await verifySources({env,origin,key,call,assignment,project:()=>projectId,settingsApi,openBrowser});
+  }
+  else if(modes[0]==='--focus'){
+    const {verifyFocusedQuestions}=await import('./verify-focus.mjs');
+    const {scope}=await assignment();
+    await verifyFocusedQuestions({scope,projectId,origin,key,call,openBrowser,localCodeRoute});
   }
   else if(modes[0]==='--routing')await routingExercise();
   else if(modes[0]==='--audio-review'){

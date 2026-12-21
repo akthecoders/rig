@@ -184,7 +184,8 @@ struct RelatedTaskScope: Identifiable, Equatable {
 
 private struct ChatFocus: Equatable {
     let project: ChatProject
-    let context, profile, scope, workItem, task, session, taskRevision, checkpointRevision: String
+    let context, profile, scope, workItem, task, session, taskRevision, checkpointRevision, panel: String
+    let attachment, page: UUID?
 
     func matches(_ snapshot: Record) -> Bool {
         snapshot.str("workItemId") == workItem && snapshot.str("taskId") == task &&
@@ -344,7 +345,7 @@ final class RigState {
         let cancellable = ["goal.options","goal.resourcePreview","context.revisionPreview","research.select","research.answer","research.resources","research.resourceRead",
                            "research.directReview","research.directRead","incident.metricReview","incident.metricRead","incident.updates",
                            "incident.logReview","incident.logRead","delivery.pullReview","delivery.pullRead","delivery.actionsReview","delivery.actionsRead",
-                           "assistant.drive","assistant.command","assistant.panelGuide","delivery.changeSuggest","delivery.repairSuggest"]
+                           "assistant.drive","assistant.command","assistant.focus","assistant.panelGuide","delivery.changeSuggest","delivery.repairSuggest"]
         let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) :
             Bridge.transport(encoded, cancellableRead: cancellable.contains(operation)))
         guard generation == epoch, operation == "project.list" || fields.str("contextId") == context else { throw CancellationError() }
@@ -545,7 +546,8 @@ final class RigState {
               !checkpoint.str("checkpointRevision").isEmpty, !checkpoint.str("taskRevision").isEmpty else { return nil }
         let focus = ChatFocus(project:project, context:context, profile:profileID, scope:activeProject,
                               workItem:work.str("workItemId"), task:work.str("taskId"), session:session,
-                              taskRevision:checkpoint.str("taskRevision"), checkpointRevision:checkpoint.str("checkpointRevision"))
+                              taskRevision:checkpoint.str("taskRevision"), checkpointRevision:checkpoint.str("checkpointRevision"),
+                              panel:taskTab, attachment:webGuide.attachmentID, page:webGuide.presentedPage?.ticket)
         return focus.matches(checkpoint) ? focus : nil
     }
     var canAttachCheckpoint: Bool { chatFocus != nil }
@@ -633,46 +635,43 @@ final class RigState {
         privateAnswer = response["contextual"] as? Bool == true || !choices.isEmpty
         inference = false
         func validateAttachment(_ focus: ChatFocus) async throws {
-            let info = try await rpc("project.get",project:focus.project.id)
+            let fresh: Record
+            do {
+                fresh = try await rpc("assistant.focus",["turnId":response.str("turnId")],scoped:true)
+            } catch {
+                guard current() else { throw CancellationError() }
+                forgetHistory()
+                invalidateCheckpointSharing()
+                throw error
+            }
             guard current() else { throw CancellationError() }
-            guard ChatProject(info) == focus.project else {
+            guard fresh.int("version") == 1, ChatProject(fresh.obj("project")) == focus.project else {
                 clear()
                 throw RequestError(code:"ACCESS_DENIED",reason:"Project access changed. Refresh your workspace.")
             }
-        }
-        func verifiedCheckpoint(_ focus: ChatFocus) async throws -> Record? {
-            let fresh = try await rpc("work.get",scoped:true)
-            guard current() else { throw CancellationError() }
-            guard focus.matches(fresh) else {
-                // An ordinary on-device question can continue without earlier turns.
-                if !attached { forgetHistory(); return nil }
+            guard fresh.str("workItemId") == focus.workItem, fresh.str("taskId") == focus.task,
+                  fresh.str("sessionId") == focus.session, fresh.str("taskRevision") == focus.taskRevision,
+                  fresh.str("checkpointRevision") == focus.checkpointRevision else {
+                forgetHistory()
                 invalidateCheckpointSharing()
                 throw RequestError(code:"STALE",reason:"The checkpoint changed. Reopen this session to review it before asking again.")
             }
-            return fresh
         }
         if voice.canChat && ["question","general"].contains(response.str("chat")) &&
             (attached || response.str("status") == "unavailable") {
             let workspace = !attached && voice.talkLocal && focus != nil ? response.str("workspace") : ""
             let bound = attached || !workspace.isEmpty
-            var nextScope: ChatHistoryScope? = bound ? expectedScope : (privateAnswer ? nil : .plain)
+            let nextScope: ChatHistoryScope? = bound ? expectedScope : (privateAnswer ? nil : .plain)
             // A private answer without a current binding is never reusable.
-            var history = nextScope != nil && historyScope == nextScope && turnRevision == modelRevision ? turns : []
+            let history = nextScope != nil && historyScope == nextScope && turnRevision == modelRevision ? turns : []
             let usesPrivateFacts = bound || privateAnswer
             var input: Record = ["text":text,"context":""]
             if bound, let focus {
                 try await validateAttachment(focus)
                 if attached {
-                    guard let fresh = try await verifiedCheckpoint(focus), !response.str("turnId").isEmpty else {
-                        throw BridgeError.failed
-                    }
                     input["checkpoint"] = ["contextId":context,"turnId":response.str("turnId"),
-                                           "checkpointRevision":fresh.str("checkpointRevision")]
+                                           "checkpointRevision":focus.checkpointRevision]
                 } else {
-                    if !history.isEmpty, try await verifiedCheckpoint(focus) == nil {
-                        history = []
-                        nextScope = nil
-                    }
                     input["workspace"] = workspace
                 }
             }
@@ -697,15 +696,11 @@ final class RigState {
                 if modelRevision != voice.revision { modelRouteChanged() }
                 else if attached, let focus, current() {
                     try await validateAttachment(focus)
-                    _ = try await verifiedCheckpoint(focus)
                 }
                 throw error
             }
             guard current() else { return }
             if bound, let focus {
-                if attached || !history.isEmpty, try await verifiedCheckpoint(focus) == nil {
-                    throw RequestError(code:"STALE",reason:"The workspace changed. Ask again without the previous turns.")
-                }
                 try await validateAttachment(focus)
             }
             guard current() else { return }

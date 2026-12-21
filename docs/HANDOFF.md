@@ -2,13 +2,13 @@
 
 ## Start here
 
-**21 December 2026 · Source handoff on `main`.** The current reviewed engineering commit is `bdafaa5`. Documentation and tracker commits can follow it. The owner wrapped this batch and authorized a single reviewed source push to `akthecoders/rig` on `main`. Product release and all outstanding decisions remain deferred. Check the local and remote tips before reporting synchronization. This record grants no future push.
+**22 December 2026 · Local engineering handoff, product revision `d5ce47d` on `main`.** The task ledger and documentation can be committed after this product revision. The owner approved onboarding, private tool discovery, the earlier fictional demo and controlled development. They want to use the integrated product before giving further feedback. Keep human acceptance, independent qualification, company pilots, release and any new push separate. The previous source push ended at `725e398`.
 
-[Execution plan](../Rig-tasks.html#plan) · [What works](FEATURE_STATUS.md) · [Latest checks](ACCEPTANCE.md#handoff-verification) · [How to exercise it](ENGINEERING_LOOP.md) · [Architecture and design](DESIGN.md)
+[Task plan](../Rig-tasks.html#plan) · [Using the build](CONTROLLED_OPERATION.md) · [Current capabilities](FEATURE_STATUS.md) · [Evidence](ACCEPTANCE.md#handoff-verification) · [Design](DESIGN.md)
 
 ### First five minutes
 
-Read [AGENTS.md](../AGENTS.md), [README](../README.md), the [design index](DESIGN.md) and the latest [acceptance entry](ACCEPTANCE.md#handoff-verification). From the repository root inspect the working tree before writing anything.
+Read [AGENTS.md](../AGENTS.md), [README](../README.md), [the design record](DESIGN.md) and [the latest verification](ACCEPTANCE.md#handoff-verification). Preserve concurrent work and inspect relevant changes before editing.
 
 ```sh
 git status --short --branch
@@ -16,38 +16,42 @@ git log -5 --oneline
 git diff --stat
 git diff --cached --stat
 git ls-files --others --exclude-standard
-node scripts/tasks.mjs
+node scripts/tasks.mjs --coding
 node scripts/tasks.mjs --needs
+node scripts/tasks.mjs --guarded
 node scripts/tasks.mjs F18.6
 node scripts/tasks.mjs F25.1
+node scripts/progress.mjs --check --pending
 ```
 
-The ledger records **81 of 103 development tasks implemented**. All **22 open** development tasks are blocked. There are **46 further open checks and decisions**. The 16 K01/K02 onboarding and discovery proposals are outside the approved development count. The latest work improved already implemented paths. No new independent or human verdict was recorded. For a coarser source review, `node scripts/progress.mjs --pending` groups the development tasks into 27 areas. Nineteen have their scoped implementation, five are partial and three lack the core product path. Seven other areas track decisions. The 19/34 package board and 27/31 synthetic results are historical acceptance scopes. Use `node scripts/tasks.mjs --open` for all current work. Treat a source drift warning as a reason to compare the changed files with the recorded review.
+At the reviewed source, **95 of 117 development tasks are built, 22 have guarded implementations and zero lack an implementation**. The 22 remain open. Another 46 checks or decisions are open across the 177-row ledger. Run the commands again on a changed tree. The old [19 of 34](COMPLETION.md#current-result) counts verified packages in an earlier controlled cycle. It cannot measure implementation progress. See the per-task scope, source, revision and next evidence before describing an operation as usable.
 
 ### What changed
 
-- A private review can map a shared snapshot directory to repository-relative paths. Draft, requirement, design and review identities are rechecked at handoff. An exported patch is still a proposal.
-- Web and Studio preserve pending edits through denied navigation. Settings changes invalidate stale model actions while preserving the editor. Mac can re-teach a saved procedure from local page copies and recover after a lost response or a competing revision.
-- Setup handles interruption, offboarding fences stale access, and team publication checks both the source and the version being replaced. Changed catalogs and inconsistent incident readings are withheld. Model comparisons can reconcile separately supplied action observations offline.
-
-See [the six engineering questions](INDEPENDENT_ENGINEERING.md#current-review) and [verification boundaries](ACCEPTANCE.md#handoff-verification) for the exact scope. These are controlled results. Do not apply them to a user's older installation without checking its revision.
+- `866e647` added private onboarding and discovery, the optional embedding comparison, scoped service enrollment, read-only site journeys, operator-controlled delivery, recovery and additional installed-client paths. K01 and K02 have controlled exercises.
+- `c10e223` added recovery for lost initial receipts, protected older proofs after edits, tightened relink and comparison behavior and let a taught journey retain a confirmed prefix after drift.
+- `9194036` put relevant evidence before optional connection forms. A dependency listed under the same heading no longer masks the cited owner. Conflicting owners still require clarification.
+- `0a63b7d` distinguishes historical measurements, verified signatures, compiled trust and checkout package availability in the offline worker review. This distribution has no compiled trust roots. The normal daemon cannot run project commands or apply changes.
+- `d5ce47d` added manual, scoped pairing references in all three clients and corrected a Mac Guide handoff that could silently ignore opening Knowledge or Tool Discovery. Use [the pairing steps](CONTROLLED_OPERATION.md#pair-scoped-services) before stopping a local launcher.
 
 ### How to resume
 
-**First independent check.** F18.6 is absent from `--needs` because it is a check. It is the remaining prerequisite for F25.1. Obtain independently authored and reviewed new cases, two identifiable deployments, approved destination, request volume and spending ceiling, plus independent outcome, cost and action records. Use [the panel protocol](ENGINEERING_LOOP.md#independent-model-comparison-inputs). Inspect the offline plan before any separately authorized send. Preserve the current model defaults. F18.7 is a separate decision. Only after qualification can the lead pin the candidate and reference results for F25.1, check installation and upgrade in F25.2, then run F25.3–8 on that same candidate.
+Start from a concrete defect or an available qualification input. A guarded task describes code and the exact proof it lacks. Keep a row open until its dependencies and outcome are satisfied. Reopen source work if a controlled test or inspection finds a missing behavior. Update the task and its review together. Use `node scripts/tasks.mjs --help` for the development rows and [the working rules](../AGENTS.md#resume-the-current-build) for the evidence pass.
 
-| First unmet requirement | Development rows | What follows |
+| First unmet requirement | Affected development rows | Subsequent requirements |
 | --- | --- | --- |
-| F08.1 · real Mac sleep and restoration | 12 | F08.2 managed access decision, F21.1 independent containment review and F21.2 explicit authority precede worker work. F22 needs isolated tests and repair. F23 and F29 require separate checkout and PR authorization. |
-| F28.5 · approve individual live destinations and scopes | 6 | F28.6–11 cover source control, work records, paging, logs, metrics and enterprise MCP. Use the approved identities and destinations only. |
-| F27.2 · approve one live browser origin | 3 | F27.3–5 cover session isolation, live replay and reviewed drift. Until then keep teaching on local copies. |
-| F30.3 · agree recovery targets and a staging service | 1 | F30.4 implements the agreed failover path. The disposable fixture supplies no staging authority. |
+| F08.1 · real Mac sleep and restoration | 12 | F08.2 managed access, independent F21.1 containment and exact F21.2 authority precede a worker. Use separate qualified job, checkout and repository decisions for F22, F23 and F29. |
+| F28.5 · named service destinations and scopes | 6 | Verify Git, work records, paging, logs, metrics and enterprise MCP against approved identities and independent records. |
+| F27.2 · a specific approved site | 3 | Review allowed paths and evidence for retrieval, drift and teardown. The supported journey uses inert reads. |
+| F30.3 · recovery objectives and staging service | 1 | Measure restoration, authorization and interruption behavior under the agreed limits. |
 
-Each row can require further approvals. Use `node scripts/tasks.mjs F21.3` or the relevant ID to trace the next link. F26 company-model validation, F31 physical audio, F32 attended evidence and F33–34 release work stay separate. Leave the full regression suite for a frozen candidate. When a new defect is reported, start from its concrete reproducer with synthetic data. There is no need to replay completed drills to refresh a count.
+**One more dependency affects integration.** F25.1 has 12 of 13 prerequisites recorded. F18.6 needs two new independently prepared and reviewed panels, selected deployment revisions, an approved destination, limits and a reviewer commitment. Follow [the comparison protocol](ENGINEERING_LOOP.md#independent-model-comparison-inputs). The earlier comparison missed latency targets. Keep the current route. Do not reuse known exercises, count sample calls as observations or route work to an unconfigured fallback.
+
+The [operating guide](CONTROLLED_OPERATION.md#delivery-and-recovery-protocol) describes enrollment and read-back after interruption. Never retry an ambiguous write or weaken access to obtain a green result. Keep all private operator files and visual recordings outside the repository. No practice recording or owner approval changes a human observation.
 
 ### Ready-to-use continuation prompt
 
-> Read AGENTS.md and the current section of docs/HANDOFF.md. Inspect the Git state, then compare Rig-tasks.html with the latest acceptance entry. State what changed since the last review, identify the requested task and its first unmet prerequisite, and work only within the granted scope. Preserve concurrent work, private data and existing acceptance evidence. Use the smallest relevant installed or fixture check after a substantial change. Keep the lead responsible for shared verification, tracking and local commits. Do not publish, grant access, deploy or run generated code.
+> Read AGENTS.md and the current handoff. Inspect local main, the ledger and the affected implementation. Identify a reproducible product issue or an authorized unmet requirement. Fix independent source gaps with disposable data and run only affected checks. Keep external, worker and human decisions explicit. Record what ran, which revision it covered and what remains. No release or upstream push.
 
 ### Attended observations
 

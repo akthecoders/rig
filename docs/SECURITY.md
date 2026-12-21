@@ -52,6 +52,14 @@ Two distinctions matter when interpreting the [evidence](evidence/worker-isolati
 - The current reader treats the historical schema as stale. It bounds the record size, rejects unsafe files, checks the specification, probe, evaluator and runtime fingerprints, and verifies the expected positive and negative checks. A matching record cannot authenticate a reviewer or establish current live containment. `workerPermission()` always denies write-capable agents.
 - Independent fixture source review covered the created process state, masks, read-only paths, image and kernel identity, health checks, expected failure inventories and cancellation. Unexpected results stop the sequence. If creation has an uncertain outcome, investigate only the unique `rig.gate` label in that diagnostic. Never remove a container by guessing its name. The [recorded Docker trial](ACCEPTANCE.md#local-product-checks) covered a specific engine and guest. A different configuration requires fresh evidence.
 
+## Operator and connection boundaries
+
+The [operating guide](CONTROLLED_OPERATION.md) describes the separate enrollment, review and recovery interfaces. A private reference labeled with a team or organization stays local until an explicit publication. Discovery reads named configuration locations and can request approved metadata without adopting the discovered credentials or executing the listed commands. A catalog selection, permission to send excerpts to Chat and a one-time embedding comparison are separate decisions.
+
+A [private connection packet](../src/daemon.ts) belongs to one existing profile. The gateway and provider relays accept bounded sessions on distinct ports. The Mac journey binds one HTTPS origin, exact paths, certificate, address, private task and expiry. It uses inert page projections. It cannot supply general browsing credentials or replay an authenticated session. Revisit claims after any authority or source revision change.
+
+The [offline review](../scripts/worker-review.ts) distinguishes recorded measurements, matching signatures and compiled trust. The [default trust list](../src/isolation/installation.ts) is empty. No client, command flag or model request can add a root. The normal daemon cannot grant worker authority. The separate job and checkout paths require current, independently controlled evidence. Keep retained originals, witness records, private credentials, signing keys and activation files outside the workspace. A recovered receipt alone never grants a second effect. A prior proof can support historical inspection and bounded cleanup after a change. Require a fresh decision before any new forward operation.
+
 ## Independent review requirements
 
 These are proposed release conditions. A passing probe alone cannot authorize a worker.

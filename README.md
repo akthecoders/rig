@@ -1,10 +1,12 @@
 # Rig
 
-Rig is a local-first engineering workspace for picking up interrupted work and keeping evidence with the right project. The goal is to help engineers and their coding assistants discover existing solutions, understand changes and follow a fix through rollout.
+Rig is a local-first engineering workspace. Connect related repositories, turn requirements into a plan, investigate a page, review proposed changes and pick up interrupted work with its evidence intact. The Assistant, project workspace and Focus view share the same task context.
 
 **Public source preview.** This snapshot supports local development and controlled trials. Production readiness and [licensing terms](COMMERCIAL.md) remain open. Use fictional data and keep credentials, personal profiles and private evidence outside the checkout.
 
-**Track development.** Open [the task plan](Rig-tasks.html#plan) locally or read [the handoff](docs/HANDOFF.md#start-here) on GitHub. Run `node scripts/tasks.mjs --needs` for development dependencies and `node scripts/tasks.mjs --open` for all outstanding decisions and checks. The [completion board](Rig.html#completion) tracks the separate [controlled verification cycle](docs/COMPLETION.md).
+**Start with the [operating guide](docs/CONTROLLED_OPERATION.md).** It covers the private library, tool discovery, explicit model routes, central workspaces and operator controls. The normal daemon does not execute project commands or apply changes to a checkout. A separately qualified worker, checkout broker and scoped grants are required.
+
+**Track development.** Open [the task plan](Rig-tasks.html#plan) locally or read [the handoff](docs/HANDOFF.md#start-here) on GitHub. Run `node scripts/tasks.mjs --coding` for missing source work, `--guarded` for restricted implementations, `--needs` for the earliest unmet requirements and `--open` for all outstanding tasks. The [completion board](Rig.html#completion) tracks the separate [controlled verification cycle](docs/COMPLETION.md).
 
 [Working features and limitations](docs/FEATURE_STATUS.md) · [Test results](docs/ACCEPTANCE.md) · [Mac tester guide](docs/UI_TESTING.md) · [Compare design and build](docs/previews/compare.html) · [Offline prototypes](Rig.html)
 
@@ -61,13 +63,15 @@ The installer needs a POSIX shell, a writable checkout, curl and tar when fetchi
 
 ### Configure Rig
 
-Start with `./install --local --no-voice` to skip built-in models. Open **Rig menu → Settings** to assign text, code, control, transcription, speech, image and video routes, configure MCP discovery or monitor a local assignment and incident bridge. A single compatible gateway can serve all roles. Review the destination and inputs before enabling a provider. Credentials and activation last only for this daemon session. Use fictional data for integration testing. Studio offers `/settings` and `/models`.
+Start with `./install --local --no-voice` to skip built-in models. Open **Rig menu → Settings** to assign text, code, control, transcription, speech, image, video and optional embedding routes, configure MCP discovery or monitor a local assignment and incident bridge. A single compatible gateway can serve all roles. Review the destination and inputs before enabling a provider. Credentials and activation last only for this daemon session. Use fictional data for integration testing. Studio offers `/settings` and `/models`.
 
 **From design to code.** In Delivery review, choose **Coordinate file changes** to [select saved passages and discussions](docs/ENGINEERING_LOOP.md#use-a-saved-design-in-a-change) alongside source snapshots. On a Mac with local audio, [Work by voice](docs/ENGINEERING_LOOP.md#review-a-code-request-by-voice) can send a separately reviewed TypeScript request to a configured Code provider. Chat permission alone never sends these files.
 
 ### Which model answers my questions?
 
 In **Settings**, enable your provider and select its model for **Chat**. **Ask Rig** uses that assignment. A model available to the coding assistant is separate from a provider enabled inside Rig. For a supported Apple Silicon Mac, `./install --local --audio-only --mac` starts Rig with Whisper and local playback. A fresh profile leaves **Chat**, **Code** and **Control** unassigned. Choose **Chat** for questions. Control requires its own choice. Existing assignments are preserved, so check **Settings** when changing modes. [Connected setup and limits](docs/ENGINEERING_LOOP.md#connected-questions)
+
+Use the optional embedding role for a [known-section comparison](docs/CONTROLLED_OPERATION.md#choose-models-and-compare-retrieval). Only the reviewed passages and question are eligible for that request. The comparison leaves normal search unchanged.
 
 Each provider role can have one optional **Fallback provider** and **Fallback model**. Leave it at **No fallback** to stop when the primary is unavailable. Enabling another provider alone never selects it as a backup. Rig can still show saved work and drafts. [When a backup can receive a request](docs/ENGINEERING_LOOP.md#model-fallback)
 
@@ -125,7 +129,7 @@ For a self-contained tour in local mode, choose **Explore Relay → Open fiction
 
 Add a fixture source in Settings or start the browser with the manifest option above. Open Relay and select a task. Choose **Rig menu → MCP capabilities**, enter `Argus p95 latency`, then select **Rank capabilities**. Mark a result **Useful** or **Less useful** and refresh. Browser and Studio feedback is temporary. In Studio, use `/mcp help` and `/mcp discover` with the absolute path to the [sample manifest](fixtures/lab/mcp.json).
 
-Rig lists metadata only from explicitly selected local fixtures or compatible loopback servers. It does not scan the host or run discovered tools. Separately, **Parallel investigation** lets you approve a set of reads from the fictional Relay services and inspect their results.
+The fixture exercise reads metadata from the selected local sources. In a private workspace, use **Review tools** in Settings or `/tools scan rig codex` in Studio to inspect [chosen configuration locations](docs/CONTROLLED_OPERATION.md#discover-tools-privately). Rig previews candidate tools without adopting their credentials or launching listed programs. For approved live connections, review [the scoped pairing process](docs/CONTROLLED_OPERATION.md#pair-scoped-services). **Parallel investigation** lets you approve a set of reads from fictional Relay services and inspect the results.
 
 ### Offline design studies
 

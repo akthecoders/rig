@@ -116,27 +116,27 @@ F31|Physical voice trial|Qualification|mac/Sources/HarnessMac/NativeVoice.swift
 F32|Human usability observations|Qualification|scripts/walkthrough.ts
 F33|Release candidate qualification|Qualification|scripts/verify-package.mjs
 F34|Release decision|Qualification|scripts/completion.mjs
-K01|Knowledge onboarding|Proposals|docs/PROJECT_KNOWLEDGE.md
-K02|Device tool discovery|Proposals|src/lab/manifest.ts
+K01|Knowledge onboarding|Intelligence|src/onboarding/knowledge.ts
+K02|Device tool discovery|Connected work|src/onboarding/discovery.ts
 </script>
 <script type="text/plain" id="ledger">
-F01.1|dev|built||Classify every daemon operation|Each registered method declares its authority, effect, evidence and recovery path.
-F01.2|dev|built||Map client controls to operations|Named controls and indirect handlers have a reviewed binding and source digest.|bdafaa5
-F01.3|check|passed||Refresh the operation inventory once|At the verification pass, review every changed handler and reconcile the generated inventory against the same source revision.|bdafaa5
+F01.1|dev|built||Classify every daemon operation|Each registered method declares its authority, effect, evidence and recovery path.|d5ce47d
+F01.2|dev|built||Map client controls to operations|Named controls and indirect handlers have a reviewed binding and source digest.|d5ce47d
+F01.3|check|passed||Refresh the operation inventory once|At the verification pass, review every changed handler and reconcile the generated inventory against the same source revision.|d5ce47d
 F02.1|dev|built||Pin independent model evaluations|The comparison runner separates candidate identities, panel inputs and private results.|bdafaa5
 F02.2|dev|built||Reconcile evaluation receipts|Reject a result with a changed source revision, deployment, panel or missing evidence.|bdafaa5
-F03.1|dev|built||Provision a disposable organization|Create fictional people, teams, assignments, projects and a separate service ledger.
+F03.1|dev|built||Provision a disposable organization|Create fictional people, teams, assignments, projects and a separate service ledger.|0a63b7d
 F03.2|dev|built||Model onboarding and offboarding|Use name or email without a photo. Preserve permitted history while removing a departing engineer’s access.|bdafaa5
 F03.3|dev|built||Exercise work across repositories|Use a small app and linked service examples in a disposable profile without importing company data.|bdafaa5
-F04.1|dev|built||Describe worker containment boundaries|Pin the guest, launcher, resource limits and restricted inputs. Capture denial and cleanup requirements.
-F04.2|dev|built||Keep unqualified execution disabled|Missing, stale or insufficient isolation evidence cannot grant command or checkout access.
+F04.1|dev|built||Describe worker containment boundaries|Pin the guest, launcher, resource limits and restricted inputs. Capture denial and cleanup requirements.|0a63b7d
+F04.2|dev|built||Keep unqualified execution disabled|Missing, stale or insufficient isolation evidence cannot grant command or checkout access.|0a63b7d
 F05.1|dev|built||Scope actions and confirmations|Bind each proposal to the actor, project, task, revision and exact intended effect.|bdafaa5
 F05.2|dev|built||Recover uncertain local writes|Check a durable receipt before offering recovery. Never retry an ambiguous write automatically.|bdafaa5
 F06.1|dev|built||Offer one-command setup|The launcher offers a private daemon or an existing team service and keeps credentials off the command line.|bdafaa5
-F06.2|dev|built||Keep dedicated task workspaces|Assistant, project selection, Workspace and Focus preserve the current project and task.
+F06.2|dev|built||Keep dedicated task workspaces|Assistant, project selection, Workspace and Focus preserve the current project and task.|0a63b7d
 F06.3|dev|built||Keep document work inside a task|Create and revise a document, discuss a passage, inspect suggestions and restore drafts.|bdafaa5
 F06.4|dev|built||Browse and compare private files|Show selected files, changes and private drafts across Mac, web and Studio.|bdafaa5
-F06.5|dev|built||Keep the same design across sessions|Dark mode is the default and the assistant can return to a selected task.
+F06.5|dev|built||Keep the same design across sessions|Dark mode is the default and the assistant can return to a selected task.|0a63b7d
 F07.1|dev|built||Bind managed views to current access|Reject revoked, expired and changed identity or policy grants before showing protected content.|bdafaa5
 F07.2|dev|built||Retain only permitted shared history|Preserve authorized team records without exposing the prior engineer’s private drafts.|bdafaa5
 F08.1|human|hold|F07.1|V10-restoration · real Mac sleep and relaunch|Independently observe protected views, accessibility, terminal history and drafts across sleep, OS restoration and revocation. Record only sanitized results.
@@ -147,25 +147,25 @@ F09.3|dev|built||Create reusable, editable playbooks|Review a definition, change
 F09.4|dev|built||Reopen steps and preserve stopped runs|A revision change invalidates affected evidence. Reopening clears only dependent decisions and stopped runs stay read-only.|bc4d9f5
 F09.5|dev|built|F09.4|Answer “What is left on this task?”|Use the focused session’s checklist, goals, discussions and deliveries. Identify gaps without mixing another task’s progress.|4451b6e
 F09.6|check|passed|F09.5|Check flexible work without a fixed journey|Use reordered steps on independent tasks, including stale evidence, skipped optional steps and a stopped run on a deleted template.|bc4d9f5
-F10.1|dev|built||Choose models per modality|Support one company gateway or separate Chat, Control, Code, audio, image and video assignments.
-F10.2|dev|built||Honor explicit fallback selection|Only a configured fallback may answer after the selected provider fails. Never silently select a local model.
+F10.1|dev|built||Choose models per modality|Support one company gateway or separate Chat, Control, Code, audio, image and video assignments.|0a63b7d
+F10.2|dev|built||Honor explicit fallback selection|Only a configured fallback may answer after the selected provider fails. Never silently select a local model.|0a63b7d
 F10.3|dev|built||Review provider destinations and inputs|Show what would leave the device and retain cancellation and route-change checks.|bdafaa5
-F11.1|dev|built||Attach project repositories and folders|Use explicitly selected sources and stable project IDs. Do not infer a target from the launch directory.
-F11.2|dev|built||Reuse unchanged maps|Check generation and revision before refreshing. Invalidate affected dependencies on a changed source.
-F11.3|dev|built||Explore impact up to three hops|Load node details on selection and distinguish a possible path from verified propagation.
-F11.4|dev|built||Compare source revisions with a bridge|Keep local, tracked and reported revisions distinct. Unavailable coverage stays unknown.|bc4d9f5
+F11.1|dev|built||Attach project repositories and folders|Use explicitly selected sources and stable project IDs. Do not infer a target from the launch directory.|0a63b7d
+F11.2|dev|built||Reuse unchanged maps|Check generation and revision before refreshing. Invalidate affected dependencies on a changed source.|0a63b7d
+F11.3|dev|built||Explore impact up to three hops|Load node details on selection and distinguish a possible path from verified propagation.|0a63b7d
+F11.4|dev|built||Compare source revisions with a bridge|Keep local, tracked and reported revisions distinct. Unavailable coverage stays unknown.|d5ce47d
 F12.1|dev|built||List capabilities from selected MCP sources|Inspect tools, resources, templates, prompts and advertised skills from configured sources without running them.|bdafaa5
 F12.2|dev|built||Rank eligible direct and MCP options|Deduplicate matching choices and retain scope, availability, confidence and purpose in the recommendation.|bdafaa5
 F12.3|dev|built||Review one permitted resource read|Recheck the catalog and grant before a selected read. Treat provider text as evidence, never as an instruction.|bdafaa5
 F12.4|check|passed|F12.1 F28.1|Verify skill pagination and contradictory ticket revisions|Use a controlled catalog with repeated, incomplete and duplicate pages. A conflicting ticket revision stays hidden even when an earlier response returns. Only a strictly newer version of the same record restores it.|bc4d9f5
-F13.1|dev|built||Understand structured workspace selections|Describe the active document, thread, diff, selected incident point and visible private controls.
+F13.1|dev|built||Understand structured workspace selections|Describe the active document, thread, diff, selected incident point and visible private controls.|0a63b7d
 F13.2|dev|built||Recognize foreground panel controls|Limit guidance to the visible Rig panel and expire it when the session changes.|f205981
 F13.3|dev|built|F13.2|Describe visible research, delivery and playbook details|Report visible counts, status and review needs. Reject stale or offscreen selections without speaking private text.|bc4d9f5
 F13.4|dev|built|F13.2|Handle nested dialogs and changing selections|Identify supported confirmations and allowed navigation. Suspend guidance under any other dialog. A task, window, selection or modal change must invalidate an earlier target.|bdafaa5
 F13.5|dev|built|F13.4|Explain unsupported views and request a bounded selection|Offer an explicit preview of labeled rows inside Rig. Hide private text, exclude protected frames and other apps, and explain when no eligible region exists. No screen capture.|bc4d9f5
 F13.6|check|passed|F13.3 F13.4 F13.5|Verify descriptions against the actual visible UI|Compare spoken and visual targets after resizing, changing focus, navigating nested controls and withdrawing access.|bc4d9f5
-F14.1|dev|built||Talk, listen and interrupt in the foreground|Use opt-in recording, speech playback, turn limits, noise filtering and explicit stop.
-F14.2|dev|built||Navigate private panels and dictate a question|Open a supported panel, switch it, focus, dictate, correct or close. Keep submission separate.|302c5ad
+F14.1|dev|built||Talk, listen and interrupt in the foreground|Use opt-in recording, speech playback, turn limits, noise filtering and explicit stop.|0a63b7d
+F14.2|dev|built||Navigate private panels and dictate a question|Open a supported panel, switch it, focus, dictate, correct or close. Keep submission separate.|d5ce47d
 F14.3|dev|built|F09.4 F14.2|Run a private playbook by voice|Use a fresh spoken list, choose a step, explain a decision and confirm only the selected private change.|bc4d9f5
 F14.4|dev|built|F13.3 F14.2|Select the result the engineer can see|Resolve a visible numbered result or ask for clarification. Do not follow a stale list or an ambiguous command.|bdafaa5
 F14.5|dev|built|F13.4|Control private review panels and correct a selection by voice|Use the same controls as a click to clear a research highlight and expand or collapse a visible delivery change or playbook prompt. Keep shared effects disabled.|bc4d9f5
@@ -176,10 +176,10 @@ F15.3|dev|built||Compare a selected row across page copies|Keep aliases and fing
 F15.4|dev|built|F15.2|Prevent two taught targets merging after an interface change|Require a distinct reviewed replacement for each original target. Explicitly confirm the full set of steps when the same anchor was used more than once.|bc4d9f5
 F15.5|dev|built|F15.2|Check intermediate outcomes in an offline lesson|Let each step specify its own expected result. Bind checks to the exact page copies. Report uncovered steps and invalidate changed lessons.|bc4d9f5
 F15.6|check|passed|F15.4 F15.5|Verify drift and per-step outcomes|Exercise exact and ambiguous controls, changes to reviewed pages, repeats, missing results and stale or interrupted replay.|bc4d9f5
-F16.1|dev|built||Search without choosing a project|Start with permitted private evidence and follow up on the same subject.
-F16.2|dev|built||Expand research with explicit scope choices|Allow staged team, organization and fictional service comparisons. Recheck previous authorization and freshness.|bc4d9f5
-F16.3|dev|built||Keep individual learning private|Use optional local preferences and reviewed neutral patterns for team recommendations. Never upload raw user notes by default.
-F16.4|dev|built||Review selected evidence with Chat|Confirm selected passages and intended destination before a connected answer. Remove stale replies.
+F16.1|dev|built||Search without choosing a project|Start with permitted private evidence and follow up on the same subject.|9194036
+F16.2|dev|built||Expand research with explicit scope choices|Allow staged team, organization and fictional service comparisons. Recheck previous authorization and freshness.|9194036
+F16.3|dev|built||Keep individual learning private|Use optional local preferences and reviewed neutral patterns for team recommendations. Never upload raw user notes by default.|c10e223
+F16.4|dev|built||Review selected evidence with Chat|Confirm selected passages and intended destination before a connected answer. Remove stale replies.|0a63b7d
 F17.1|dev|built||Investigate enrolled events automatically|A controlled service can gather bounded evidence while clients are closed. The private feed requires a current lease.|bc4d9f5
 F17.2|dev|built||Track changes without marking them read|Preserve reported chronology, flag disagreement and show unread changes in the selected task.|bdafaa5
 F17.3|dev|built||Recover private intake after interruption|Keep enrollment, source and task bindings. Refuse a changed service identity after restart.|bc4d9f5
@@ -187,11 +187,11 @@ F18.1|dev|built||Reject incomplete model replies|Withhold incomplete answers and
 F18.2|dev|built||Avoid ranking the same sources repeatedly|Recheck grants, saved heads and consulted content at send time. Withhold an answer on missing coverage.|3d58be5
 F18.3|dev|built||Keep focused chat bound to one session|Check the current question against saved heads and clear private context after detachment.|6ee7d50
 F18.4|dev|built|F18.2|Reduce repeated work when answering a question|Review repeated source loading and model requests. Preserve evidence, authority and cancellation checks when reducing work.|d3163ce
-F18.5|dev|built|F18.2|Improve answers on competing evidence|Check directed relationships and table cells against the correct subject. Preserve competing evidence and abstain when it cannot settle the answer.|d3163ce
+F18.5|dev|built|F18.2|Improve answers on competing evidence|Check directed relationships and table cells against the correct subject. Preserve competing evidence and abstain when it cannot settle the answer.|9194036
 F18.6|check|hold|F18.4 F18.5 F18.8|Compare a fresh held-out question panel|Use at least 100 independent requests. Capture per-family accuracy, abstention, false actions, latency, model identity and cost.
 F18.7|approval|hold|F18.6|Decide whether to change the default route|Retain the current default unless the new route passes the agreed thresholds with a demonstrated rollback path.
 F18.8|dev|built|F18.5|Reduce repeated evidence in model output|Let the model cite an exact reviewed passage without regenerating its text. Revalidate attribution, competing claims and scope before display.|bc4d9f5
-F19.1|dev|built||Prepare an inert test packet|Review the exact patch, checks, input bindings and resource budget without starting a worker.
+F19.1|dev|built||Prepare an inert test packet|Review the exact patch, checks, input bindings and resource budget without starting a worker.|0a63b7d
 F19.2|dev|built||Track supplied runner checkpoints|Bind attempts to the current delivery. Detect conflicting receipts and prevent silent retry after an uncertain result.|bc4d9f5
 F19.3|dev|built||Reconcile resource, cancellation and cleanup reports|Reject reused runtime identities across attempts and withhold next steps until required evidence is consistent.|bc4d9f5
 F19.4|dev|built||Refresh review options after a checkpoint save|Invalidate old review, repair and reversal choices. Preserve a confirmed checkpoint ID for deliberate reopening.|bc4d9f5
@@ -200,21 +200,21 @@ F20.1|dev|built||Prepare a reversible patch|Compare selected private snapshots, 
 F20.2|dev|built||Recheck selected Git and file identities|Compare selected bytes, modes, HEAD and index. Identify unrelated, changed and partially applied files without writing.|a727f92
 F21.1|approval|hold|F04.1 F08.2 F19.5|Review the isolated worker independently|Review the exact runtime, host boundaries, inputs, process limits, denial paths, cancellation, cleanup and recovery.
 F21.2|approval|hold|F21.1|Grant scoped worker authority|Record which worker, toolchains, project, inputs and limits are authorized. A fixture result cannot enable it.
-F21.3|dev|ready|F21.2|Implement the isolated command supervisor|Launch only reviewed jobs with bounded resources and no host credentials, host checkout or container socket.
-F21.4|dev|ready|F21.3|Supervise cancellation and cleanup|Stop all child activity, retain a durable decision record and reconcile a lost response without dispatching twice.
+F21.3|dev|guarded|F21.2|Implement the isolated command supervisor|Launch only reviewed jobs with bounded resources and no host credentials, host checkout or container socket.|0a63b7d
+F21.4|dev|guarded|F21.3|Supervise cancellation and cleanup|Stop all child activity, retain a durable decision record and reconcile a lost response without dispatching twice.|866e647
 F21.5|check|hold|F21.4|Qualify two concurrent contained jobs|Demonstrate isolation between jobs, no host access, denial before launch, measured limits, cancellation and complete cleanup.
 F22.1|dev|built||Generate and critique proposed file changes|A configured Code route can propose coordinated edits and a reviewed repair against selected sources. No worker runs.|bc4d9f5
 F22.2|dev|built||Compare reports from a baseline and candidate|Distinguish a supplied report from a test file. Keep independent evidence, phase order and failed checks.|bc4d9f5
-F22.3|dev|ready|F21.5|Run the project’s actual failing check|Identify the toolchain, run the baseline in the admitted worker and preserve exact source and execution identities.
-F22.4|dev|ready|F22.3|Evaluate generated changes in isolation|Run the candidate without touching the checkout. Capture exit status, diagnostics, artifacts and the exact patch.
-F22.5|dev|ready|F22.4|Reject a plausible wrong fix|Use independent withheld checks. Expose actionable failure evidence without showing the hidden expected answer to the generator.
-F22.6|dev|ready|F22.5|Repair and rerun within a budget|Retry only a known failed check on a new patch. Stop on ambiguity, cancellation or exhausted budget.
+F22.3|dev|guarded|F21.5|Run the project’s actual failing check|Identify the toolchain, run the baseline in the admitted worker and preserve exact source and execution identities.|866e647
+F22.4|dev|guarded|F22.3|Evaluate generated changes in isolation|Run the candidate without touching the checkout. Capture exit status, diagnostics, artifacts and the exact patch.|866e647
+F22.5|dev|guarded|F22.4|Reject a plausible wrong fix|Use independent withheld checks. Expose actionable failure evidence without showing the hidden expected answer to the generator.|866e647
+F22.6|dev|guarded|F22.5|Repair and rerun within a budget|Retry only a known failed check on a new patch. Stop on ambiguity, cancellation or exhausted budget.|c10e223
 F22.7|check|hold|F22.6|Prove an unfamiliar repair end to end|Show baseline failure, rejected fix, accepted correction and both original and independent checks on the same final patch.
 F23.1|approval|hold|F20.2 F22.7|Authorize a designated checkout and broker|Approve the precise write boundary and recovery policy separately from worker access and private review.
-F23.2|dev|ready|F23.1|Apply an approved patch to the designated checkout|Revalidate checkout, branch, index, paths, modes and reviewed content before a broker writes any bytes.
-F23.3|dev|ready|F23.2|Verify the resulting tree and preserve other edits|Confirm exact final bytes and unaffected local edits. Refuse stale approval and concurrent changes.
-F23.4|dev|ready|F23.3|Recover a partial or uncertain application|Distinguish applied, unchanged and mixed results. Require a new decision for finishing or reversing a partial write.
-F23.5|dev|ready|F23.3|Reverse a reviewed checkout change|Bind reversal to unchanged applied bytes and a fresh approval. Preserve subsequent edits.
+F23.2|dev|guarded|F23.1|Apply an approved patch to the designated checkout|Revalidate checkout, branch, index, paths, modes and reviewed content before a broker writes any bytes.|c10e223
+F23.3|dev|guarded|F23.2|Verify the resulting tree and preserve other edits|Confirm exact final bytes and unaffected local edits. Refuse stale approval and concurrent changes.|866e647
+F23.4|dev|guarded|F23.3|Recover a partial or uncertain application|Distinguish applied, unchanged and mixed results. Require a new decision for finishing or reversing a partial write.|c10e223
+F23.5|dev|guarded|F23.3|Reverse a reviewed checkout change|Bind reversal to unchanged applied bytes and a fresh approval. Preserve subsequent edits.|c10e223
 F23.6|check|hold|F23.4 F23.5|Verify application, interruption and reversal|Observe the disposable tree independently before and after a lost response, a moved branch and a conflicting local edit.
 F24.1|dev|built||Correlate a private delivery with branch and CI evidence|Bind policy and test attempts to the reviewed base, head, build, artifact and deployment window.|bc4d9f5
 F24.2|dev|built||Preserve workflow reruns and prior failures|Distinguish the latest job from earlier failures and reject incomplete or duplicate attempts.|e62d2c8
@@ -231,23 +231,23 @@ F25.8|check|hold|F25.2|Recover an organization after membership changes|Restore 
 F26.1|approval|hold|F10.3|Approve an organization model endpoint|Identify permitted workloads, data classes, model revisions, retention and allowed fallback destinations.
 F26.2|pilot|hold|F26.1 F18.6|Run with only the company model route|Check Chat, Code, Control and each enabled modality without local inference or an implicit fallback.
 F26.3|pilot|hold|F26.2|Review outbound data and failure behavior|Independently inspect intended inputs, cancellation, changed scope and the disabled or explicitly selected fallback.
-F27.1|dev|built||Read one approved local HTML response|Review an exact loopback destination, load an inert projection once and discard it when the scope changes.
+F27.1|dev|built||Read one approved local HTML response|Review an exact loopback destination, load an inert projection once and discard it when the scope changes.|0a63b7d
 F27.2|approval|hold|F15.2|Authorize a specific live browser origin|Approve the allowed sites, account boundary, operation classes and retention. Keep automation inside the Rig app.
-F27.3|dev|ready|F27.2|Isolate a live in-app browser session|Keep credentials inside the browser. Limit redirects, subresources, downloads, popups and teardown to the reviewed policy.
-F27.4|dev|ready|F27.3|Replay a taught workflow on a live site|Resolve the approved steps with new inputs, stop at authentication or an unknown event and inspect the visible result.
-F27.5|dev|ready|F27.4|Review drift before updating a learned procedure|Show changed targets and outcomes. Preserve the prior working revision while the engineer decides.
+F27.3|dev|guarded|F27.2|Isolate a live in-app browser session|Keep credentials inside the browser. Limit redirects, subresources, downloads, popups and teardown to the reviewed policy.|d5ce47d
+F27.4|dev|guarded|F27.3|Replay a taught workflow on a live site|Resolve the approved steps with new inputs, stop at authentication or an unknown event and inspect the visible result.|c10e223
+F27.5|dev|guarded|F27.4|Review drift before updating a learned procedure|Show changed targets and outcomes. Preserve the prior working revision while the engineer decides.|c10e223
 F27.6|pilot|hold|F27.5|Compare site outcomes with independent records|Verify the intended action, changed forms, denial, access loss and destruction of session state on the approved origin.
 F28.1|dev|built||Read selected issues and Git records through a relay|Compare identity, revision and status across repeated reads. Withhold changed or conflicting records.|bc4d9f5
 F28.2|dev|built||Inspect a bounded metric or log interval|Check reported Prometheus samples and exact Loki counts. Distinguish missing data from zero.|bc4d9f5
 F28.3|dev|built||Compare one retained incident to a PagerDuty relay|Review an exact local destination before a single read and compare incident identity, time and lifecycle.|bc4d9f5
 F28.4|check|passed|F28.3|Verify the new incident comparison|Use a controlled pager change to check binding, freshness and changed service identity on the daemon, web and Studio.|bc4d9f5
 F28.5|approval|hold|F12.1|Authorize live connector destinations|Agree on named hosts, read scopes and revocation rules with the service owners. A local catalog entry grants no access.
-F28.6|dev|ready|F28.5|Integrate the approved source control provider|Compare tracked refs, repository identity and revision changes against the live service and refresh only affected data.
-F28.7|dev|ready|F28.5|Integrate the team’s task and document providers|Resolve the assigned work, current requirement and permissions across direct or MCP routes. Preserve source versions.
-F28.8|dev|ready|F28.5|Receive live pages without duplicate investigations|Bind a real paging event to its service, deduplicate delivery and handle reassignment, resolution and withdrawal.
-F28.9|dev|ready|F28.5|Query live logs with bounded permissions|Use a sanctioned provider, time window and filters. Preserve evidence time, coverage limits and data access checks.
-F28.10|dev|ready|F28.5|Query live metrics and deployment signals|Compare current and baseline windows. Flag incomplete, stale or conflicting observations from different providers.
-F28.11|dev|ready|F28.5|Connect an enterprise MCP gateway|Use the approved user context for capability lists and authorized calls. Handle expiry, pagination, tool changes and rate limits.
+F28.6|dev|guarded|F28.5|Integrate the approved source control provider|Compare tracked refs, repository identity and revision changes against the live service and refresh only affected data.|d5ce47d
+F28.7|dev|guarded|F28.5|Integrate the team’s task and document providers|Resolve the assigned work, current requirement and permissions across direct or MCP routes. Preserve source versions.|866e647
+F28.8|dev|guarded|F28.5|Receive live pages without duplicate investigations|Bind a real paging event to its service, deduplicate delivery and handle reassignment, resolution and withdrawal.|866e647
+F28.9|dev|guarded|F28.5|Query live logs with bounded permissions|Use a sanctioned provider, time window and filters. Preserve evidence time, coverage limits and data access checks.|866e647
+F28.10|dev|guarded|F28.5|Query live metrics and deployment signals|Compare current and baseline windows. Flag incomplete, stale or conflicting observations from different providers.|866e647
+F28.11|dev|guarded|F28.5|Connect an enterprise MCP gateway|Use the approved user context for capability lists and authorized calls. Handle expiry, pagination, tool changes and rate limits.|866e647
 F28.12|pilot|hold|F28.6 F28.7 F28.8 F28.9 F28.10 F28.11|Observe an investigation before engineer response|Verify each provider independently, then compare the first cited diagnosis against real source timestamps and permissions.
 F28.13|dev|built|F28.2|Compare consecutive intervals in one approved metrics read|Compare the last reported values of two equal windows before trimming the display. Suppress direction if coverage is sparse or missing.|bc4d9f5
 F28.14|check|passed|F28.13|Verify interval coverage across clients|Compare missing windows, gaps, boundary samples and exact decimal values. Legacy requests must keep their old response shape.|bc4d9f5
@@ -255,13 +255,13 @@ F29.1|dev|built||Compare a reviewed pull request and workflow|Keep reported chec
 F29.2|dev|built||Read required base branch checks once|Compare names against a current selected policy. A match cannot prove effective protection or grant submission.|bc4d9f5
 F29.3|check|passed|F29.2|Verify protection changes on a controlled relay|Cover nested branches, a moved base, ambiguous app restrictions, invalid counts, expiry and reused confirmation.|bc4d9f5
 F29.4|approval|hold|F23.6 F24.1|Approve the target repository and PR action|Agree on exact repository, branch, destination and one reviewed effect. No automatic merge or general write permission.
-F29.5|dev|ready|F29.4|Submit one approved pull request|Recheck the branch, exact patch and reviewed text. Bind the provider record and prevent duplicate publication.
-F29.6|dev|ready|F29.5|Recover a lost PR response|Resolve against provider and receipt history. Never resubmit an uncertain request without reconciliation.
+F29.5|dev|guarded|F29.4|Submit one approved pull request|Recheck the branch, exact patch and reviewed text. Bind the provider record and prevent duplicate publication.|866e647
+F29.6|dev|guarded|F29.5|Recover a lost PR response|Resolve against provider and receipt history. Never resubmit an uncertain request without reconciliation.|866e647
 F29.7|pilot|hold|F29.6 F29.3|Observe failing and revised CI on a real PR|Compare live protection, moved base, duplicate delivery and the latest run against the independent provider ledger.
 F30.1|dev|built||Fence inconsistent service restoration|Check the serving identity, tenant data, journal and role before allowing a restored service to return data.|bdafaa5
 F30.2|dev|built|F30.1|Measure authenticated recovery intervals|Observe successful sync opens and interruptions. Clear measurements on access or scope change and distinguish caller timing from downtime.|bc4d9f5
 F30.3|approval|hold|F30.1|Agree on recovery targets and a staging service|Get a named environment, recovery time and data loss objectives, allowed operations and service owners.
-F30.4|dev|ready|F30.3|Implement the approved failover path|Verify the restored identity, durability witness and revocation position before resuming. Fence conflicting primaries.
+F30.4|dev|guarded|F30.3|Implement the approved failover path|Verify the restored identity, durability witness and revocation position before resuming. Fence conflicting primaries.|866e647
 F30.5|pilot|hold|F30.2 F30.4 F28.12|Observe backup recovery and failover|Measure the actual interruption, data loss and revocation behavior against the agreed limits on the designated environment.
 F30.6|pilot|hold|F24.4 F30.3 F28.10|Observe a staging rollout|Compare the deployment against independent candidate, baseline and control readings, including a missing-signal case.
 F30.7|check|passed|F30.2|Verify the team connection report|Check interruptions, two successful opens, identity changes, clock gaps, denial and mismatched envelopes. Confirm that a delayed or hidden report clears on web and Mac. Never use the report to retry an operation.|bc4d9f5
@@ -274,31 +274,63 @@ F32.4|human|hold||V05-composition · installed input method|Compose text using a
 F32.5|human|hold|F32.4|V05-reopen · restore the edited draft|Reopen the draft, check caret and discussion, save the revision and compare the reopened document with Studio.
 F32.6|approval|hold|F32.2 F32.3 F32.4 F32.5|Decide DOC-2 on the reviewed build|Reconcile document evidence, including the accepted keyboard follow-up. Keep the original participant failure private and separate.
 F32.7|approval|hold|F08.2 F32.1 F32.6|Reconcile the QA-1 workflow matrix|Account for every V05 and V10 observation, errors and unresolved gaps. Never credit synthetic practice as human evidence.
-F33.1|release|hold|F23.6 F25.3 F25.4 F25.5 F25.6 F25.7 F25.8 F31.1 F31.2 F32.7|Freeze a complete release candidate|Pin the reviewed tree, exact toolchain, dependencies and reproducible build only after the required engineering and observations are complete.
+F33.1|release|hold|F23.6 F25.3 F25.4 F25.5 F25.6 F25.7 F25.8 F31.1 F31.2 F32.7 K01.9 K02.7|Freeze a complete release candidate|Pin the reviewed tree, exact toolchain, dependencies and reproducible build only after the required engineering and observations are complete.
 F33.2|release|hold|F33.1|Run the consolidated regression suite|Use a single pinned candidate. Cover client, service, integration and containment scenarios. Fix failures and retest affected paths.
 F33.3|release|hold|F33.1|Verify installation, migration and rollback|Exercise supported clean and existing installations, restoration, safe disable and removal with retained work.
 F33.4|release|hold|F33.1|Rehearse an integrated real change|Use the authorized worker and approved checkout broker together for a change, tests, review, reversal and uncertain response.
 F33.5|release|hold|F33.1|Complete license, privacy and signing review|Review dependencies, project terms, signing identity and exact release artifacts. Exclude private histories and credentials.
 F34.1|release|hold|F26.3 F27.6 F28.12 F29.7 F30.5 F30.6 F33.2 F33.3 F33.4 F33.5|Reconcile the release evidence|Map every claimed operation to current evidence. Record failures, skips, simulated results and unresolved decisions separately.
 F34.2|approval|hold|F34.1|Obtain the owner’s release decision|Review the exact version and distribution scope. No publication is authorized by an automated task status.
-K01.1|idea|proposal||Offer onboarding and Add knowledge at any time|Choose Personal, Team or Organization and an optional project filter. Allow skip and return without repeating setup.
-K01.2|idea|proposal|K01.1|Preview documents, notes and selected sources|Show origin, intended audience, destination, exclusions and version changes before ingestion. Keep personal data on the device by default.
-K01.3|idea|proposal|K01.2|Index only new or changed sections|Retain source version, citation, owner, access rules, validity and supersession. Add optional embeddings only on a configured route.
-K01.4|idea|proposal|K01.3|Review facts, ownership and dependencies|Show the exact source behind each proposed fact. Flag contradictions and preserve unknowns instead of guessing.
-K01.5|idea|proposal|K01.4|Ask high-value clarification questions|Ask the right owner only when an answer changes the outcome. Allow skip and attach the response to the reviewed scope.
-K01.6|idea|proposal|K01.4|Rank knowledge for the current task|Filter by access first. Resolve policy, team practice and personal preference by purpose, authority, freshness and corroboration.
-K01.7|idea|proposal|K01.5 K01.6|Draft a first-task briefing and playbook|Show a short cited brief with responsible teams, unresolved questions and editable steps. Require review before activation.
-K01.8|idea|proposal|K01.3|Correct, supersede or withdraw knowledge|Revoke derived search hits, summaries and suggestions promptly. Preserve history only where retention and access still allow.
-K01.9|idea|proposal|K01.7 K01.8|Compare onboarding across two organizations|Use conflicting manuals, a team transfer and a revoked source. Measure first-task success, citation accuracy, interruptions and access isolation.
-K02.1|idea|proposal||Review discovery locations during onboarding|Offer approved Rig sources, supported app configurations, known tool locations and organization directories. Allow rescan later in Settings.
-K02.2|idea|proposal|K02.1|Identify local tool candidates privately|Distinguish installed, configured, accessible and proven. Skip secrets, environment values and command arguments. Never launch unknown code.
-K02.3|idea|proposal|K02.2|Inspect permitted MCP capabilities|List accessible tools, prompts, skills, resources and templates only after trust review. Include partial, denied and unavailable sources.
-K02.4|idea|proposal|K02.3|Show the tool catalog before saving|Preview likely uses, overlapping tools, evidence, access needs and risk. Let users keep, ignore or explicitly connect each entry.
-K02.5|idea|proposal|K02.4|Store a scoped catalog and review changes|Keep approved metadata local by default. Refresh on request or permitted change. Invalidate changed schemas and ask before expanding access.
-K02.6|idea|proposal|K02.5|Learn which tools help on a task|Rank authorized choices by task fit, observed usefulness, availability and cost. Bound personalization and keep individual usage private.
-K02.7|idea|proposal|K02.6|Verify discovery against an independent inventory|Measure missed tools, false matches, stale entries, authorized coverage and top results. A metadata scan cannot count as successful use.
+K01.1|dev|built||Offer onboarding and Add knowledge at any time|Choose Personal, Team or Organization and an optional project filter. Allow skip and return without repeating setup.|866e647
+K01.2|dev|built|K01.1|Preview documents, notes and selected sources|Show origin, intended audience, destination, exclusions and version changes before ingestion. Keep personal data on the device by default.|866e647
+K01.3|dev|built|K01.2|Index only new or changed sections|Retain source version, citation, owner, access rules, validity and supersession. Add optional embeddings only on a configured route.|c10e223
+K01.4|dev|built|K01.3|Review facts, ownership and dependencies|Show the exact source behind each proposed fact. Flag contradictions and preserve unknowns instead of guessing.|c10e223
+K01.5|dev|built|K01.4|Ask high-value clarification questions|Ask the right owner only when an answer changes the outcome. Allow skip and attach the response to the reviewed scope.|866e647
+K01.6|dev|built|K01.4|Rank knowledge for the current task|Filter by access first. Resolve policy, team practice and personal preference by purpose, authority, freshness and corroboration.|9194036
+K01.7|dev|built|K01.5 K01.6|Draft a first-task briefing and playbook|Show a short cited brief with responsible teams, unresolved questions and editable steps. Require review before activation.|866e647
+K01.8|dev|built|K01.3|Correct, supersede or withdraw knowledge|Revoke derived search hits, summaries and suggestions promptly. Preserve history only where retention and access still allow.|c10e223
+K01.9|check|passed|K01.7 K01.8|Compare onboarding across two organizations|Use conflicting manuals, a team transfer and a revoked source. Measure first-task success, citation accuracy, interruptions and access isolation.|866e647
+K02.1|dev|built||Review discovery locations during onboarding|Offer approved Rig sources, supported app configurations, known tool locations and organization directories. Allow rescan later in Settings.|866e647
+K02.2|dev|built|K02.1|Identify local tool candidates privately|Distinguish installed, configured, accessible and proven. Skip secrets, environment values and command arguments. Never launch unknown code.|866e647
+K02.3|dev|built|K02.2|Inspect permitted MCP capabilities|List accessible tools, prompts, skills, resources and templates only after trust review. Include partial, denied and unavailable sources.|866e647
+K02.4|dev|built|K02.3|Show the tool catalog before saving|Preview likely uses, overlapping tools, evidence, access needs and risk. Let users keep, ignore or explicitly connect each entry.|866e647
+K02.5|dev|built|K02.4|Store a scoped catalog and review changes|Keep approved metadata local by default. Refresh on request or permitted change. Invalidate changed schemas and ask before expanding access.|866e647
+K02.6|dev|built|K02.5|Learn which tools help on a task|Rank authorized choices by task fit, observed usefulness, availability and cost. Bound personalization and keep individual usage private.|866e647
+K02.7|check|passed|K02.6|Verify discovery against an independent inventory|Measure missed tools, false matches, stale entries, authorized coverage and top results. A metadata scan cannot count as successful use.|866e647
+</script>
+<script type="text/plain" id="boundaries">
+F21.3|src/isolation/supervisor.ts|The supervisor checks the signed runtime, inputs, time and resource limits before dispatch. The normal daemon cannot issue a worker grant.|An independent reviewer must qualify the exact host and worker before any project command runs.
+F21.4|src/isolation/supervisor-journal.ts|The journal records admission, stop and cleanup. An interrupted dispatch requires reconciliation before reuse.|Verify cancellation, child cleanup and two simultaneous jobs on the admitted worker.
+F22.3|src/delivery/node-verification.ts|The Node verifier pins source files, test inputs, command identity and baseline results to a single reviewed job.|Run the selected failing project check on the admitted worker.
+F22.4|src/delivery/verification-service.ts|A candidate is checked against the reviewed base and separate test inputs. The operator retains the patch and bounded results.|Run the candidate under the same approved constraints as the baseline.
+F22.5|src/delivery/runner-decision.ts|Independent checks can reject a correction even when the visible test passes. Repair input excludes withheld answers.|Have a reviewer supply independent cases for the unfamiliar project.
+F22.6|src/delivery/runner-checkpoint.ts|Only a known failure can advance to a new candidate. The job has bounded attempts, interruption handling and a durable checkpoint.|Prove a wrong fix and a successful correction against the same independent cases.
+F23.2|src/delivery/checkout-broker.ts|The broker checks the reviewed checkout, index, file identities and exact changes before a write. The disposable Linux exercise uses its own fixture.|Bind the designated checkout, reviewed patch and operator grant to the approved worker result.
+F23.3|src/delivery/broker/observation.ts|Readback compares the intended bytes, modes and unaffected state. A change outside the review invalidates the decision.|Verify the designated checkout while preserving its unrelated work.
+F23.4|src/delivery/broker/recovery.ts|Read an untouched journal after a lost setup reply. A durable witness distinguishes unchanged, mixed and applied results. A spent proof can support recovery after edits. Finishing a change still requires current approval.|Repeat interruption and recovery with the authorized checkout and actual delivery.
+F23.5|src/delivery/reversal.ts|A reversal is a new reviewed operation over the exact resulting tree. The disposable exercise checks preserved edits.|Verify a fresh reverse decision and final readback at the designated checkout.
+F27.3|src/journey-transport.ts|Rig reads approved HTTPS pages without ambient credentials, cookies or active content. Redirects and out-of-scope requests stop the session.|Select the origin, allowed read paths and session policy. Authenticated interactive forms remain outside this reader.
+F27.4|mac/Sources/HarnessMac/GuideJourneySession.swift|A taught sequence uses reviewed inputs and bounded reads. Rig checks targets and observations before advancing.|Compare the result with an independent record at the approved site.
+F27.5|mac/Sources/HarnessMac/GuideJourneyPage.swift|Changed observations pause replay. Confirmed steps can be kept for a shorter review. Saving a revision requires a separate decision.|Review actual site drift and verify that denial and teardown leave no session authority.
+F28.6|src/provider-relay/records.ts|A scoped relay checks repository identity and selected Git revisions. The project map can refresh changed inputs while reusing unchanged data.|Bind the approved repository, branches and read scope. Compare against the live provider.
+F28.7|src/provider-relay/assignment.ts|An assigned ticket and its linked requirement have distinct revision checks. Changed evidence cannot silently replace the working plan.|Verify access, reassignment and revision changes with the organization’s ticket and document providers.
+F28.8|src/provider-relay/pager.ts|Delivery history, service identity and event deduplication prevent resolved pages and repeated triggers from starting extra work.|Compare actual provider events, reassignment and revocation before relying on automatic intake.
+F28.9|src/direct/loki.ts|Reviewed queries restrict stream, interval and result size. The response distinguishes a measured zero from missing coverage.|Approve the log destination, selector and time window, then compare the exact interval.
+F28.10|src/direct/prometheus.ts|Rig compares bounded metric windows and retains reported rollout evidence. Gaps or mismatched series restrict conclusions.|Check live metric windows and deployment records against independently observed values.
+F28.11|src/gateway/service.ts|Reviewed MCP access uses a scoped gateway, paginated discovery and bounded requests. Schema changes invalidate old consent.|Connect the organization gateway with the intended identity and verify expiry and limits.
+F29.5|src/provider-relay/github-delivery.ts|An operator reviews exact branch identities, text and changes before a single provider request. No automatic merge is enabled.|Approve one repository action after verified checkout recovery.
+F29.6|src/delivery/forge.ts|Provider history and the local receipt identify a lost response. Uncertain submissions are never automatically sent again.|Reconcile a lost response in the authorized repository and check independent CI history.
+F30.4|server/failover-operator.ts|The operator fences the prior service and checks identity, witness and authorization state before admitting a restored service.|Set recovery objectives and exercise the approved staging service under interruption.
 </script>
 <script type="text/plain" id="changes">
+2026-12-21|d5ce47d|F01.1 F01.2 F01.3 F11.4 F14.2 F27.3 F28.6|Review private setup IDs in all three clients|The project map and Studio can show a private pairing reference without raw RPC or provider requests. Guide hands off to onboarding and discovery on Mac. The latest inventory covers 262 operations and eight surfaces.
+2026-12-21|0a63b7d|F03.1 F04.1 F04.2 F06.2 F06.5 F10.1 F10.2 F11.1 F11.2 F11.3 F13.1 F14.1 F16.4 F19.1 F27.1|Link the original task reviews to current source|Rechecked the original organization, containment, workspace, model routes, maps, guided controls, voice, evidence review, test preparation and local page reader. The counts and external decisions are unchanged.
+2026-12-21|0a63b7d|F01.2 F01.3 F21.3|Explain a denied worker before dispatch|Offline review distinguishes a historical measurement, matching signatures, compiled trust and a Linux checkout package. No authority was installed. The inventory reconciled 261 operations across eight surfaces.
+2026-12-21|9194036|F01.2 F16.1 F16.2 F18.5 K01.6|Show current evidence first|After a clarification, a reviewed dependency under the same multiword heading no longer obscures an owner. Disputed ownership still needs review. The web client shows citations ahead of optional relay inputs. Checked source withdrawal, a retained follow-up and direct reads.
+2026-12-21|c10e223|F01.1 F01.2 F01.3 K01.3 K01.4 K01.6 K01.8 F16.3 F21.3 F22.6 F23.2 F23.4 F23.5 F27.4 F27.5|Recover interrupted setup and preserve reviewed work|Inspect untouched provisioning records after a lost reply. Recover an older proof for cleanup without approving new work. Review the confirmed part of a taught route. Relinking retires stale quota and overlapping comparisons cannot reuse cleared vectors. The inventory covers 261 operations across eight surfaces. Independent qualifications stay open.
+2026-12-21|866e647|K01.9 K02.7|Measure onboarding and catalog accuracy in isolated fixtures|Two organizations produced 12 of 12 expected assignment decisions, 16 correct line citations and two clarifications. No restricted facts surfaced. Across six selected locations all 11 labeled tools matched. All eight queries ranked the expected tool first. Three resources were authorized, one confirmed use counted, and all three went stale on revocation. These are controlled checks only.
+2026-12-21|866e647|K01.1 K01.2 K01.3 K01.4 K01.5 K01.6 K01.7 K01.8 K02.1 K02.2 K02.3 K02.4 K02.5 K02.6 F21.3 F21.4 F22.3 F22.4 F22.5 F22.6 F23.2 F23.3 F23.4 F23.5 F27.3 F27.4 F27.5 F28.6 F28.7 F28.8 F28.9 F28.10 F28.11 F29.5 F29.6 F30.4|Build private onboarding, tool discovery and controlled delivery|Review private sources, assignment briefs, live catalog authority and recovery. Each gated task shows its implementation, remaining evidence and required scope. No live operation or release is enabled.
+2026-12-21|725e398|K01.1 K01.2 K01.3 K01.4 K01.5 K01.6 K01.7 K01.8 K01.9 K02.1 K02.2 K02.3 K02.4 K02.5 K02.6 K02.7|Owner approved onboarding and tool discovery|The earlier synthetic demo was accepted for personal use. The new scope adds 14 development tasks and two verification exercises to the handoff baseline. Work starts on local knowledge intake and selected tool locations. Product feedback follows the feature build. Independent and live evidence stays separate.
 2026-12-21|bdafaa5|F01.2 F02.1 F02.2 F03.2 F03.3 F05.1 F05.2 F06.1 F06.3 F06.4 F07.1 F07.2 F09.1 F10.3 F12.1 F12.2 F12.3 F13.4 F14.4 F15.1 F15.2 F17.2 F18.1 F20.1 F30.1|Keep reviews current across repositories, interruptions and team changes|Reviewed private path mapping, document and command proposals, live Settings refresh, catalog drift, conflicting signals, interrupted setup and disabled accounts. Mac re-teaching recovered a lost reply and two competing revisions on local page copies. The action reconciliation tool accepts independent records. F18.6, F25 and all live, checkout, worker and attended requirements remain open.
 2026-12-21|bc4d9f5|F01.3 F09.6 F12.4 F13.6 F14.6 F15.6 F19.5 F24.4 F28.4 F28.14 F29.3 F30.7|Twelve controlled checks passed|The task ledger now separates local evidence from independent review. Web, Studio and Mac checks covered interrupted reviews, changes of focus, delayed services and conflicting reports. A fresh model comparison remains before the integrated trials. No live rollout, worker execution or human acceptance was inferred.
 2026-12-21|bc4d9f5|F01.2 F02.1 F05.1 F06.4 F09.3 F09.4 F10.3 F11.4 F12.1 F12.2 F12.3 F13.3 F13.4 F13.5 F14.3 F14.4 F14.5 F15.2 F15.4 F15.5 F16.2 F17.1 F17.3 F18.8 F19.2 F19.3 F19.4 F20.1 F22.1 F22.2 F24.1 F24.3 F28.1 F28.2 F28.3 F28.13 F29.1 F29.2 F30.2|Keep engineering work recoverable after an interruption|Review full code suggestions and line changes privately. Preserve interrupted reviews, bind decisions to current evidence and catch contradictory reports. Keep task switches, panel descriptions, provider choices and supplied observations tied to the intended scope. No worker ran or changed a checkout.
@@ -319,6 +351,10 @@ K02.7|idea|proposal|K02.6|Verify discovery against an independent inventory|Meas
 2026-12-21|b7a1207|F15.3|Compare two offline pages|Added a private lookup that does not retain the query key or cell values.
 2026-12-21|6ee7d50|F18.3|Focused chat|Recheck the active session and drop its private history on detachment.
 2026-12-21|3d58be5|F18.2|Research coverage|Recheck source heads and withhold answers when coverage is incomplete.
+2026-12-21|51448e5|F09.2|Related tasks|Keep the original objective and its session while linking a second task.
+2026-12-21|f205981|F13.2|Foreground speech|Bind opted-in voice control to a single foreground Rig panel.
+2026-12-21|a727f92|F20.2|Compare checkout identities|Check reviewed proposals against selected paths and Git without modifying the checkout.
+2026-12-21|e62d2c8|F24.2|Compare workflow attempts|Keep previous failures available when inspecting recent workflow results across the three clients.
 </script>
 <script>
 'use strict';
@@ -353,8 +389,9 @@ const words=s=>s.split(' ').filter(Boolean);
 const families=new Map(read('families').map(([id,name,area,path])=>[id,{id,name,area,path}]));
 const changes=read('changes').map(([date,ref,ids,title,body])=>({date,ref,ids:words(ids),title,body}));
 const types={dev:'Development',check:'Verification',approval:'Decisions',human:'Human review',pilot:'Company pilots',release:'Release',idea:'Proposals'};
-const lanes={open:'Development left',pending:'All open tasks',all:'All in scope',everything:'Include proposals',delivered:'Implemented',...types};
-const states={active:['In progress','purple','active'],ready:['Ready','sky','ready'],blocked:['Blocked','red','blocked'],hold:['Waiting','gold','wait'],built:['Implemented','green','built'],passed:['Verified','green','built'],proposal:['Proposed','quiet','idea']};
+const lanes={open:'Open development',coding:'Needs code',guarded:'Gates open',checks:'Other checks',pending:'All open tasks',all:'All in scope',everything:'Include proposals',delivered:'Implemented',...types};
+const boundaries=new Map(read('boundaries').map(([id,path,scope,next])=>[id,{path,scope,next}]));
+const states={active:['In progress','purple','active'],ready:['Ready','sky','ready'],blocked:['Blocked','red','blocked'],guarded:['Gates open','gold','wait'],hold:['Waiting','gold','wait'],built:['Implemented','green','built'],passed:['Verified','green','built'],proposal:['Proposed','quiet','idea']};
 const tasks=read('ledger').map(([id,kind,stage,links,title,criterion,ref])=>({id,kind,stage,needs:words(links),title,criterion,ref,family:families.get(id.split('.')[0])}));
 const index=new Map(tasks.map(t=>[t.id,t]));
 const finished=t=>['built','passed'].includes(t.stage);
@@ -363,26 +400,27 @@ const incomplete=t=>depends(t).filter(d=>!finished(d));
 const users=t=>tasks.filter(item=>item.needs.includes(t.id));
 for(const t of tasks){
  t.state=t.stage==='ready'&&incomplete(t).length?'blocked':t.stage;
- t.search=[t.id,t.kind,types[t.kind],t.family.id,t.family.name,t.title,t.criterion,t.ref,states[t.state][0],...t.needs].join(' ').toLowerCase();
+ if(t.stage==='guarded')t.boundary=boundaries.get(t.id);
+ t.search=[t.boundary?.scope,t.boundary?.next,t.id,t.kind,types[t.kind],t.family.id,t.family.name,t.title,t.criterion,t.ref,states[t.state][0],...t.needs].join(' ').toLowerCase();
 }
 const approved=tasks.filter(t=>t.kind!=='idea');
 const dev=approved.filter(t=>t.kind==='dev');
-const passes={open:t=>!finished(t)&&t.kind==='dev',pending:t=>!finished(t)&&t.kind!=='idea',all:t=>t.kind!=='idea',everything:()=>true,delivered:t=>finished(t)&&t.kind==='dev'};
+const passes={coding:t=>t.kind==='dev'&&!finished(t)&&t.stage!=='guarded',guarded:t=>t.stage==='guarded',checks:t=>!['dev','idea'].includes(t.kind)&&!finished(t),open:t=>!finished(t)&&t.kind==='dev',pending:t=>!finished(t)&&t.kind!=='idea',all:t=>t.kind!=='idea',everything:()=>true,delivered:t=>finished(t)&&t.kind==='dev'};
 for(const kind of Object.keys(types))passes[kind]=t=>t.kind===kind;
 const active={page:'tasks',lane:'open',filter:'',family:'',query:'',group:'status',needs:'',collapsed:new Set(),shown:[],task:null};
 const day=s=>new Date(s+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 const badge=t=>{const [name,c,i]=states[t.state];return `<span class="state" style="--tint:var(--${c})">${icon(i)}${name}</span>`};
 const plural=(n,word='task')=>n+' '+word+(n===1?'':'s');
 const button=(label,action,name,chosen,number)=>`<button class="inline side" data-lane="${action}" aria-pressed="${chosen}"><span class="inline">${icon(name)}${esc(label)}</span><span>${number}</span></button>`;
-const listing=(title,ids)=>`<section class="group"><h3 class="eyebrow">${title}</h3>${ids.map(id=>button(lanes[id],id,id==='delivered'?'built':id==='pending'?'wait':id==='everything'?'list':id,active.lane===id,tasks.filter(passes[id]).length)).join('')}</section>`;
+const listing=(title,ids)=>`<section class="group"><h3 class="eyebrow">${title}</h3>${ids.map(id=>button(lanes[id],id,id==='delivered'?'built':id==='coding'?'active':id==='guarded'?'wait':id==='checks'?'check':id==='pending'?'wait':id==='everything'?'list':id,active.lane===id,tasks.filter(passes[id]).length)).join('')}</section>`;
 const actions={tasks:['Tasks','list','Engineering tasks'],plan:['Plan','check','Execution plan'],dependencies:['Dependencies','dependency','What blocks delivery?'],updates:['Activity','time','Recent changes']};
 const option=(id,label,on)=>`<option value="${id}" ${on?'selected':''}>${esc(label)}</option>`;
 function header(){
  $('nav').innerHTML=Object.entries(actions).map(([page,[title,key]])=>`<button class="inline" data-page="${page}" ${active.page===page?'aria-current="page"':''}>${icon(key)}${title}</button>`).join('');
  $('view-title').textContent=actions[active.page][2];
  const data=changes[0];
- $('subtitle').textContent=active.page==='tasks'?dev.length+' development tasks · '+dev.filter(passes.open).length+' remaining · '+[...families.keys()].filter(id=>id.startsWith('F')).length+' feature areas · Updated '+day(data.date):
-   active.page==='plan'?dev.filter(finished).length+' of '+dev.length+' development tasks implemented · Source review '+day(data.date):
+ $('subtitle').textContent=active.page==='tasks'?dev.length+' development tasks · '+dev.filter(passes.coding).length+' need code · '+dev.filter(passes.guarded).length+' with gates open · '+new Set(approved.map(t=>t.family.id)).size+' feature areas · Updated '+day(data.date):
+   active.page==='plan'?dev.filter(finished).length+' built · '+dev.filter(passes.guarded).length+' with gates open · '+dev.filter(passes.coding).length+' need code · Source review '+day(data.date):
    active.page==='dependencies'?'Required decisions and the steps that depend on them. Select any task to inspect its prerequisites.':
    'Reviewed changes on local main. Each entry links to the tasks it affected.';
  $('branch').innerHTML=icon('branch')+'main <span class="revision">'+esc(data.ref)+'</span>';
@@ -390,17 +428,18 @@ function header(){
  for(const key of Object.keys(actions))$(key).hidden=key!==active.page;
 }
 function stats(){
- const metrics=[['active','In progress','Being worked on now'],['ready','Ready','No open prerequisite'],['blocked','Blocked','Needs a prerequisite'],['built','Implemented','In local source']];
- $('stats').innerHTML=metrics.map(([id,title,caption])=>{
-  const n=dev.filter(t=>stat(t)===id).length;
-  const color={active:'purple',ready:'sky',blocked:'red',built:'green'}[id];
-  return `<button class="stat" data-stat="${id}" style="--tint:var(--${color})" aria-pressed="${active.filter===id}"><span class="label inline">${icon(id)}${title}</span><strong>${n}</strong><span class="spark" aria-hidden="true"><i style="--share:${100*n/dev.length}%"></i></span><small>${caption}</small></button>`;
+ const metrics=[['delivered','Built','In local source','built','green'],['guarded','Gates open','Controlled scope','wait','gold'],
+   ['coding','Needs code','Open implementation','active','purple'],['checks','Other checks','Includes approvals','check','sky']];
+ $('stats').innerHTML=metrics.map(([id,title,caption,glyph,color])=>{
+  const n=tasks.filter(passes[id]).length;
+  const max=id==='checks'?approved.length-dev.length:dev.length;
+  return `<button class="stat" data-stat="${id}" style="--tint:var(--${color})" aria-pressed="${active.lane===id}"><span class="label inline">${icon(glyph)}${title}</span><strong>${n}</strong><span class="spark" aria-hidden="true"><i style="--share:${max?100*n/max:0}%"></i></span><small>${caption}</small></button>`;
  }).join('');
- $('scope-note').innerHTML=icon('info')+`<span>Counts cover development only. We track ${approved.filter(t=>t.kind!=='dev'&&!finished(t)).length} open checks and decisions separately, plus ${tasks.length-approved.length} proposals.</span><button data-page="dependencies">See what’s blocked →</button>`;
+ $('scope-note').innerHTML=icon('info')+`<span>Open development includes controlled implementations waiting on access, qualification or both. The last count covers separate checks and decisions.</span><button data-page="dependencies">View requirements →</button>`;
 }
 const stat=t=>t.state;
 function sidebar(){
- $('sidebar').innerHTML=listing('Views',['open','delivered','pending','all','everything'])+listing('Work type',Object.keys(types))+`<div class="side-note">Source review only. No production release is approved.<br><button class="inline" data-about>How to read this ${icon('arrow')}</button></div>`;
+ $('sidebar').innerHTML=listing('Views',['open','coding','guarded','delivered','checks','pending','all','everything'])+listing('Work type',Object.keys(types))+`<div class="side-note">Source review only. No production release is approved.<br><button class="inline" data-about>How to read this ${icon('arrow')}</button></div>`;
  $('mobile').innerHTML=Object.entries(lanes).map(([id,title])=>option(id,title+' ('+tasks.filter(passes[id]).length+')',id===active.lane)).join('');
  $('area').innerHTML=option('','All feature areas',!active.family)+[...families.values()].map(f=>option(f.id,f.id+' · '+f.name,f.id===active.family)).join('');
 }
@@ -409,7 +448,7 @@ function matched(){
  return tasks.filter(t=>passes[active.lane](t)&&(!active.filter||stat(t)===active.filter)&&
   (!active.family||active.family===t.family.id)&&(!active.needs||firstNeeds.get(t.id).some(d=>d.id===active.needs))&&terms.every(term=>t.search.includes(term)));
 }
-const filterNames={active:'In progress',ready:'Ready',blocked:'Blocked',built:'Implemented'};
+const filterNames={guarded:'Gates open',active:'In progress',ready:'Ready',blocked:'Blocked',built:'Implemented'};
 function renderTable(){
  const list=matched(),buckets=new Map(),key=active.group;
  const headings=key==='status'?Object.fromEntries(Object.entries(states).map(([k,v])=>[k,v[0]])):key==='kind'?types:
@@ -432,14 +471,15 @@ function renderTable(){
    if(collapsed)continue;
    for(const t of rows){
      const missing=incomplete(t);
-     const detail=missing.length===1&&t.kind!=='idea'?'Needs '+missing[0].id+' · '+missing[0].title:
+     const detail=t.boundary?t.boundary.next:missing.length===1&&t.kind!=='idea'?'Needs '+missing[0].id+' · '+missing[0].title:
        t.state==='blocked'?'Needs '+missing.map(d=>d.id).join(', '):
        t.state==='hold'&&missing.length?'Waiting for '+plural(missing.length):t.family.name;
      out+=`<button class="record" data-task="${t.id}"><span class="mono">${t.id}</span><span class="name">${esc(t.title)}<small>${esc(detail)}</small></span><span class="type">${types[t.kind]}</span>${badge(t)}${icon('next','arrow')}</button>`;
      shown.push(t.id);
    }
  }
- if(!list.length)out=`<div class="empty"><h2>No matching tasks</h2><p class="muted">Try another phrase or show all work.</p><button class="command" data-reset>Clear filters</button></div>`;
+ if(!list.length&&active.lane==='coding'&&!dev.some(passes.coding))out=`<div class="empty"><h2>No unimplemented tasks on this ledger</h2><p class="muted">Review the controlled implementations and outstanding checks before use.</p><button class="command" data-lane="guarded">View open gates</button></div>`;
+ else if(!list.length)out=`<div class="empty"><h2>No matching tasks</h2><p class="muted">Try another phrase or show all work.</p><button class="command" data-reset>Clear filters</button></div>`;
  $('rows').innerHTML=out;active.shown=shown;
  rememberFilters();
  $('total').textContent=plural(shown.length)+' shown · '+plural(list.length)+' matched';
@@ -461,29 +501,20 @@ function roots(t){
  return result;
 }
 const firstNeeds=new Map(tasks.map(t=>[t.id,roots(t)]));
-const blockedBy=t=>dev.filter(d=>d.state==='blocked'&&firstNeeds.get(d.id).includes(t));
+const blockedBy=t=>dev.filter(d=>passes.open(d)&&firstNeeds.get(d.id).includes(t));
 function unlockedPaths(){
  const entries=approved.map(t=>({t,count:blockedBy(t).length})).filter(row=>row.count).sort((a,b)=>b.count-a.count);
  if(!entries.length)return '';
- return `<section class="path-card"><h2>First steps for blocked development</h2>
+ return `<section class="path-card"><h2>First outstanding requirements</h2>
  <p class="muted">These tasks have no unfinished prerequisites. A development task can depend on several of them. Choose a count to see the affected tasks. Open a task to trace its prerequisites.</p>
  <div class="roots">${entries.map(({t,count})=>`<div class="root-link"><button class="inline" data-task="${t.id}"><span class="mono">${t.id}</span><span>${esc(t.title)}<small>${types[t.kind]} · ${states[t.state][0]}</small></span></button>
  <button class="inline matches" data-needs="${t.id}" aria-label="Show ${count} development tasks waiting on ${t.id}">${plural(count)} ${icon('arrow')}</button></div>`).join('')}</div></section>`;
 }
-// Scope comes from the task ledger. The forecast is a what-if calculation.
-let startAssumption='2026-12-21';
-function updateForecast(){
- const field=$('plan-start'),valid=field.validity.valid&&Number.isFinite(field.valueAsNumber);
- if(valid)startAssumption=field.value;
- const after=weeks=>new Date(field.valueAsNumber+weeks*7*86400000);
- const fmt=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
- for(const [id,from,to] of [['first-window',2,4],['last-window',6,10]]){
-   $(id).textContent=valid?fmt.formatRange(after(from),after(to)):'Enter a start date';
- }
-}
 function executionPlan(){
  const work=dev.filter(passes.open),waiting=approved.filter(t=>!finished(t)&&t.kind!=='dev');
  const sections=[
+  ['K01','Bring knowledge into Rig','Add a source at onboarding or later. Review facts, clear up conflicts and prepare a cited briefing and editable playbook.'],
+  ['K02','Discover tools on this device','Choose locations, inspect eligible capabilities and review what to keep. Improve recommendations using private feedback.'],
   ['F21 F22 F23','Run, repair and reverse a change','Start from a real failing test. Reject a plausible wrong fix, review the repair, preserve unrelated edits and prove rollback.'],
   ['F28','Connect the team’s tools','Read approved Git, ticket, document, pager, log, metric and MCP sources. Investigate one alert once.'],
   ['F27','Learn a browser task','Teach one action in a scoped session. Replay it and pause when a changed page makes the outcome uncertain.'],
@@ -491,30 +522,31 @@ function executionPlan(){
   ['F29','Submit a reviewed change','Submit a single approved pull request. Reconcile a lost response before another submission.']
  ];
  const covered=new Set(sections.flatMap(([groups])=>words(groups)));
- if(work.some(t=>!covered.has(t.family.id)))sections.push([[...new Set(work.filter(t=>!covered.has(t.family.id)).map(t=>t.family.id))].join(' '),'Other engineering work','Review new scope before relying on the forecast.']);
+ if(work.some(t=>!covered.has(t.family.id)))sections.push([[...new Set(work.filter(t=>!covered.has(t.family.id)).map(t=>t.family.id))].join(' '),'Other engineering work','Review the evidence and outstanding requirements.']);
  const lines=sections.map(([groups,title,exit],i)=>{
-  const items=work.filter(t=>words(groups).includes(t.family.id));
+  const related=approved.filter(t=>words(groups).includes(t.family.id));
+  const items=related.filter(passes.open);
   const first=[...new Set(items.flatMap(t=>firstNeeds.get(t.id)))].filter(t=>!items.includes(t));
   const ready=items.filter(t=>t.state==='ready'||t.state==='active').length;
-  const count=items.length?items.length+' open':'Implemented';
-  return `<details class="workstream" ${i===0&&items.length?'open':''}><summary>
+  const count=items.length?(items.every(passes.guarded)?items.length+' gated':items.length+' open'):'Implemented';
+  return `<details class="workstream" ${items.length&&sections.slice(0,i).every(([names])=>!work.some(t=>words(names).includes(t.family.id)))?'open':''}><summary>
    <span class="mono">${String(i+1).padStart(2,'0')}</span><span><strong>${esc(title)}</strong><small>${esc(exit)}</small></span>
    <span class="inline">${count}${ready?' · '+ready+' available':''} ${icon('down')}</span></summary>
-   ${links('First requirements',first)}${links('Development left',items)}
-   ${items.length?'':'<p class="muted">The development rows are implemented. Review verification and pilot evidence separately.</p>'}</details>`;
+   ${links('First requirements',first)}${links('Open development',items)}
+   ${items.length?'':links('Implementation',related.filter(passes.dev))+links('Checks',related.filter(t=>t.kind!=='dev'))}</details>`;
  }).join('');
  const preflight=depends(index.get('F25.1')),next=preflight.filter(t=>!finished(t));
  const other=['check','approval','human','pilot','release'].map(k=>`<a href="#tasks?lane=${k}"><b>${waiting.filter(t=>t.kind===k).length}</b> ${types[k]}</a>`).join('');
  const c=changes[0];
- $('plan').innerHTML=`<section class="forecast" aria-label="Conditional engineering estimate">
-   <label><span class="eyebrow">Assumed start</span><input required type="date" id="plan-start" min="2026-12-21" max="2099-12-31" value="${startAssumption}" aria-describedby="estimate-help"><small>When access and approvals are ready</small></label>
-   <div><span class="eyebrow">First repair · 2–4 weeks</span><strong id="first-window" aria-live="polite"></strong><small>Failing test to a reversible checkout change</small></div>
-   <div><span class="eyebrow">Engineering · 6–10 weeks total</span><strong id="last-window" aria-live="polite"></strong><small>Remaining implementation across all workstreams</small></div>
+ $('plan').innerHTML=`<section class="forecast" aria-label="Scope of the current source review">
+   <div><span class="eyebrow">Built</span><strong><a href="#tasks?lane=delivered">${dev.filter(finished).length} of ${dev.length} tasks</a></strong><small>Implementation reviewed on local main</small></div>
+   <div><span class="eyebrow">Gates open</span><strong><a href="#tasks?lane=guarded">${plural(work.filter(passes.guarded).length)}</a></strong><small>Controlled implementation awaiting qualification</small></div>
+   <div><span class="eyebrow">Needs code</span><strong><a href="#tasks?lane=coding">${plural(work.filter(passes.coding).length)}</a></strong><small>Ready, in progress or blocked before implementation</small></div>
   </section>
-  <p class="estimate-help muted" id="estimate-help">Change the date to explore a scenario. These estimates assume one lead, three contributors working in parallel, prompt reviews and available test services. Reassess after the first repair. Company pilots and release have no scheduled date.</p>
+  <p class="estimate-help muted">Each task shows its reviewed scope and outstanding evidence. A delivery date depends on independent review, approved environments and observed results.</p>
   <div class="plan-layout"><section aria-label="Implementation order">
-   <h2>${work.length} development tasks left</h2>
-   <p class="muted">Start with a reversible repair. Integrations, browser work and recovery can proceed in parallel. A pull request depends on verified checkout recovery.</p>
+   <h2>${work.length} open development tasks</h2>
+   <p class="muted">Open a workstream to see its requirements. Review the individual task before using an external service, running code or authorizing a change.</p>
    ${lines}
   </section><aside aria-label="Independent work and decisions">
    <section class="path-card"><h3 class="eyebrow">While access is pending</h3>
@@ -527,12 +559,11 @@ function executionPlan(){
    </section>
    <section class="path-card"><h2>${waiting.length} checks and decisions open</h2>
     <div class="counts">${other}<a href="#tasks?lane=idea"><b>${tasks.length-approved.length}</b> Proposals</a></div>
-    <p class="muted">Proposals for knowledge onboarding and tool discovery sit outside the forecast. Verification, operational trials and a separate owner decision determine release readiness.</p>
+    <p class="muted">The owner accepted the earlier demo. New features, independent checks, operational trials and the release decision are tracked separately.</p>
     <button class="latest" data-page="dependencies">Trace dependencies ${icon('arrow')}</button>
    </section>
   </aside></div>`;
- $('plan-start').oninput=updateForecast;
- updateForecast();
+
 }
 function paths(){
  const chain=['F08.1','F21.1','F21.3','F22.3','F23.2','F29.5'].map(id=>index.get(id));
@@ -549,6 +580,7 @@ function historyView(){
  $('updates').innerHTML='<div class="timeline">'+changes.map(c=>`<time datetime="${c.date}">${day(c.date)}</time><article class="event"><h3>${esc(c.title)}</h3><p class="muted">${esc(c.body)}</p><div class="inline"><code>${esc(c.ref)}</code>${c.ids.map(id=>`<button class="chip" title="${esc(index.get(id).title)}" data-task="${id}">${id} ${icon('arrow')}</button>`).join('')}</div></article>`).join('')+'</div>';
 }
 const guidance={
+ guarded:'A controlled implementation exists. This task stays open until its prerequisites and qualification are recorded. It grants no access.',
  ready:'All listed prerequisites are met. This task is available for development.',
  blocked:'One or more prerequisites are still open. Open a prerequisite below to see what it needs.',
  hold:'This requires separate evidence or an explicit decision. Completing its prerequisites does not close it.',
@@ -578,9 +610,10 @@ function show(t){
   <h3 class="eyebrow">Feature</h3><p>${esc(t.family.name)} · ${esc(t.family.area)}</p>
   <h3 class="eyebrow">What this requires</h3><p>${esc(t.criterion)}</p>
   <h3 class="eyebrow">Status</h3><p class="callout">${guidance[t.state]}</p>
+  ${t.boundary?`<h3 class="eyebrow">Implemented scope</h3><p>${esc(t.boundary.scope)}</p><h3 class="eyebrow">Still required</h3><p>${esc(t.boundary.next)}</p>`:''}
   ${links('Prerequisites',depends(t))}${links('First outstanding requirements',firstNeeds.get(t.id).filter(d=>!t.needs.includes(d.id)))}${links('Needed by',users(t))}
   ${entry?`<h3 class="eyebrow">Last update · ${day(entry.date)}</h3><p>${esc(entry.body)}</p>`:''}
-  <h3 class="eyebrow">Reference</h3><p><a href="${esc(t.family.path)}" target="_blank" rel="noopener">Feature source ${icon('arrow')}</a></p><code>${esc(t.family.path)}</code>
+  <h3 class="eyebrow">Reference</h3><p><a href="${esc(t.boundary?.path||t.family.path)}" target="_blank" rel="noopener">Feature source ${icon('arrow')}</a></p><code>${esc(t.boundary?.path||t.family.path)}</code>
   ${ref?`<p>Local revision <code>${esc(ref)}</code></p>`:''}
   <div class="inline action"><button class="command" data-area="${t.family.id}">${icon('list')} All ${t.family.id} tasks</button><button class="command" data-copy>${icon('copy')} Copy ID</button></div>`;
  present(t.title,body,t.id,active.page==='tasks'?active.shown.indexOf(t.id):-1);
@@ -588,7 +621,7 @@ function show(t){
 function about(){
  active.task=null;
  const dev=tasks.filter(passes.dev),done=dev.filter(finished).length;
- present('How to read this tracker',`<p>Rig has ${dev.length} development tasks across the current feature areas. ${done} have implementations and ${dev.length-done} remain. Another ${approved.length-dev.length} cover verification, decisions, observations, pilots and release.</p>
+ present('How to read this tracker',`<p>Rig has ${dev.length} development tasks across the current feature areas. ${done} are built, ${dev.filter(passes.guarded).length} have controlled implementations with gates open and ${dev.filter(passes.coding).length} need code. Gated rows stay open and cannot satisfy dependent tasks. Another ${approved.length-dev.length} cover verification, decisions, observations, pilots and release.</p>
  <h3 class="eyebrow">What counts</h3><p>Open tasks include all unfinished work in scope. Development shows code work alone. The older 19 of 34 figure in the design record counts packages verified in an earlier controlled run. Proposals stay separate until approved. A small interface change and an isolated worker each count as one task, so totals cannot measure time remaining.</p>
  <h3 class="eyebrow">Evidence</h3><p>This is a review of local source. No commit, practice run or automatic counter signs off a release. See <a href="docs/ACCEPTANCE.md">acceptance evidence</a> for recorded outcomes.</p>
  <h3 class="eyebrow">Updates</h3><p>Use the Activity tab to see exactly which task IDs changed. Refresh to read changes saved to this file. The revision in the header is the latest tracked change. There is no background connection or polling.</p>
@@ -656,8 +689,11 @@ function clear(lane='open'){
 }
 function choose(lane){clear(lane);refresh()}
 function chooseFamily(id){
- if(id?.startsWith('K')){active.filter='';active.needs=''}
- if(id)active.lane=id.startsWith('K')?'idea':active.lane==='idea'||active.lane==='open'?'all':active.lane;
+ if(id){
+  const ideas=tasks.filter(t=>t.family.id===id).every(t=>t.kind==='idea');
+  if(ideas){active.filter='';active.needs=''}
+  active.lane=ideas?'idea':active.lane==='idea'||active.lane==='open'?'all':active.lane;
+ }
  active.family=id;active.collapsed.clear();refresh();
 }
 function copyID(el){
@@ -666,8 +702,8 @@ function copyID(el){
  navigator.clipboard.writeText(id).then(()=>el.textContent='Copied').catch(()=>el.textContent=id);
 }
 function download(){
- const rows=[['ID','Feature','Work type','Status','Prerequisites','Open prerequisites','First unmet requirements','Task','Requirement','Revision','Reference']];
- for(const t of matched())rows.push([t.id,t.family.name,types[t.kind],states[t.state][0],t.needs.join(' '),incomplete(t).map(d=>d.id).join(' '),firstNeeds.get(t.id).map(d=>d.id).join(' '),t.title,t.criterion,t.ref||changes.find(c=>c.ids.includes(t.id))?.ref||'',t.family.path]);
+ const rows=[['ID','Feature','Work type','Status','Prerequisites','Open prerequisites','First unmet requirements','Task','Requirement','Revision','Reference','Implemented scope','Still required']];
+ for(const t of matched())rows.push([t.id,t.family.name,types[t.kind],states[t.state][0],t.needs.join(' '),incomplete(t).map(d=>d.id).join(' '),firstNeeds.get(t.id).map(d=>d.id).join(' '),t.title,t.criterion,t.ref||changes.find(c=>c.ids.includes(t.id))?.ref||'',t.boundary?.path||t.family.path,t.boundary?.scope||'',t.boundary?.next||'']);
  const quote=v=>'"'+(/^\s*[=+\-@]/.test(v)?"'":'')+v.replaceAll('"','""')+'"';
  const csv=rows.map(r=>r.map(quote).join(',')).join('\r\n');
  const a=document.createElement('a');a.download='Rig-tasks-'+changes[0].ref+'.csv';
@@ -685,7 +721,7 @@ document.addEventListener('click',event=>{
  if('copy' in d){copyID(b);return}
  if('reset' in d){choose('all');return}
  if('about' in d||b.id==='about'){go('about');return}
- if('stat' in d){const on=active.filter===d.stat;clear(on?'open':'dev');active.filter=on?'':d.stat;refresh();return}
+ if('stat' in d){choose(active.lane===d.stat?'open':d.stat);return}
  if('toggle' in d){
    active.collapsed.has(d.toggle)?active.collapsed.delete(d.toggle):active.collapsed.add(d.toggle);
    renderTable();document.querySelector(`[data-toggle="${d.toggle}"]`)?.focus({preventScroll:true});return;

@@ -2,18 +2,13 @@
 
 ## Current review
 
-**21 December 2026 · Paused after the controlled batch on `main` at `bdafaa5`.** Use [the current handoff](HANDOFF.md#start-here), [task-level plan](../Rig-tasks.html#plan) and [observed results](ACCEPTANCE.md#handoff-verification). The six questions below were used to find engineering gaps in the approved local paths. They stay separate from the six F25 integration trials on a qualified candidate.
+**22 December 2026 · Local product source `d5ce47d`.** Use [the handoff](HANDOFF.md#start-here), [task plan](../Rig-tasks.html#plan) and [verification record](ACCEPTANCE.md#handoff-verification). The owner approved private onboarding, selected tool discovery and controlled implementations. The [operating guide](CONTROLLED_OPERATION.md) gives the client and operator steps.
 
-| Question | Local outcome | Remaining proof or authority |
-| --- | --- | --- |
-| J1 · Changes across repositories | Selected drafts retain repository-relative names. Linked design, task and reversal checks reject changed evidence. | Isolated execution, authorized checkout broker and real CI. |
-| J2 · Interruptions | Preserved the pending proposal on a denied switch. Conflicting measurements and changed grants cannot silently replace the reviewed state. | Live source approval and observations during monitoring. |
-| J3 · Supplied results | Reconciled independent result fields, denied mismatched model receipts and kept test reports separate from telemetry. | Independent observer records and a qualified worker. |
-| J4 · Changing sources | Invalidated changed MCP catalogs and route consent. Re-teaching recovered after a lost reply and competing edits. | Independent model comparison, live browser and connector decisions. |
-| J5 · Multimodal use | Verified command expiry, selection and focus in disposable clients. Studio and Web kept unsaved edits visible. | Physical audio, accessibility and uncoached use. |
-| J6 · Restore and offboard | Tested startup interruption, permission changes, disabled accounts and restored fixture authority. | OS sleep and restoration, agreed staging targets and observed failover. |
+- Run `node scripts/tasks.mjs --coding` for missing source paths. There were zero at this review. Reopen a row when a specific missing behavior is reproduced.
+- Run `node scripts/tasks.mjs --guarded` for the 22 restricted implementations and `--needs` to see what they require. Their controlled evidence cannot qualify a host, authorize company services, select a production model or establish an attended result.
+- F18.6 and F25.1 are separate verification items. Use the [independent comparison protocol](ENGINEERING_LOOP.md#independent-model-comparison-inputs) and preserve the previous result. A test authored alongside an implementation is a regression case.
 
-The earlier queues below are historical. Use the latest ledger to choose work. A new reproducible issue can reopen a task. Keep unapproved proposals, attendance and release decisions separate.
+The queues below are historical. Consult the ledger before taking work from them.
 
 ## Earlier implementation
 

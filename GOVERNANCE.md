@@ -25,10 +25,11 @@ Rig is owner-directed. The owner chooses product scope, confirms architecture, r
 | 2026-12-20 | Owner confirmed one lead and three contributors and authorized implementation, gap review, verification and documentation for the [adaptive build](docs/ADAPTIVE_EXECUTION.md). | Local and controlled integration reached [verification](docs/ACCEPTANCE.md#adaptive-build-verification). Preserve existing boundaries on live access, worker execution, writes, publication and deployment. Human acceptance is unchanged. |
 | 2026-12-20 | Owner approved the seven-phase direction and requested a complete finish plan. | Follow the [completion plan](docs/COMPLETION.md) and its evidence requirements. The decision preserves independent worker review, per-target authority, attended observations and live pilots as separate requirements. |
 | 2026-12-20 | Owner authorized the initial public source snapshot on the designated upstream and testing with a separate owner-controlled Git project. | Publish only the reviewed tree with a public identity and independent history. Keep the fictional trial private and unmerged. Record [limited Git evidence](docs/ACCEPTANCE.md#f29). No release or licensing decision. |
+| 2026-12-22 | Complete controlled engineering on local main with one lead and three contributors. Include private onboarding, selected tool discovery and the approved operator designs. The owner accepted the earlier fictional demo for personal evaluation. | Keep qualification, product feedback, real use, release and further publication separate. Preserve the [operating boundaries](docs/CONTROLLED_OPERATION.md). |
 
 ## Current review
 
-Build authorization covers the v1.2 synthetic scope and the specific follow-ups above. Check [acceptance](docs/ACCEPTANCE.md) for measured outcomes. The initial source snapshot and operator-run Git trial have narrow authorization. Employer systems, paid providers, operational deployment, further external writes and write-capable workers still require separate approval.
+The [task plan](Rig-tasks.html#plan) distinguishes built work from controlled implementations awaiting specific conditions. Read [the evidence](docs/ACCEPTANCE.md#handoff-verification) before reporting availability. Approval of the approach leaves the exact identities, destinations, budgets, independent evidence and write permissions to be established. No company access, provider charges, active deployment, worker authority, new upstream push or release is implied.
 
 ## Review responsibilities
 

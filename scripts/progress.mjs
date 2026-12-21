@@ -3,13 +3,14 @@
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
+import {summary,read,heading} from './task-ledger.mjs';
 import {register,revision,reviewedOn} from './development-register.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
-const labels={built:'Implemented',partial:'Partial',missing:'Missing path',observation:'Separate decision'};
-const product=['src','server','ui','mac/Sources','mac/Package.swift','scripts','install','Install.command','rig','run-mac',
+const labels={built:'Implemented',guarded:'Qualification open',partial:'Partial',missing:'Missing path',observation:'Separate decision'};
+const product=['src','server','native','.dockerignore','ui','mac/Sources','mac/Package.swift','scripts','install','Install.command','rig','run-mac',
   'package.json','package-lock.json','Dockerfile','compose.yaml','Makefile','tsconfig.json','test/install.test.ts'];
-const reporting=new Set(['scripts/progress.mjs','scripts/development-register.mjs','scripts/progress-view.mjs','scripts/tasks.mjs']);
+const reporting=new Set(['scripts/progress.mjs','scripts/development-register.mjs','scripts/progress-view.mjs','scripts/tasks.mjs','scripts/task-ledger.mjs']);
 function git(...args){
   return execFileSync('git',['--no-optional-locks','--no-pager','-c','core.fsmonitor=false',...args],
     {cwd:root,encoding:'utf8',maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe']}).trimEnd();
@@ -86,7 +87,7 @@ function historyReport(s){
 }
 const covers=(path,file)=>path.endsWith('/')?file.startsWith(path):path===file;
 export function snapshot(scope='worktree',read=changes){
-  const counts={built:0,partial:0,missing:0,observation:0};
+  const counts={built:0,guarded:0,partial:0,missing:0,observation:0};
   if(!['commit','worktree'].includes(scope)||!(/^[a-f0-9]{40}$/).test(revision)||register.length!==34)throw Error('Invalid development register.');
   let tree;
   try{tree=read(revision,scope)}catch{tree=null}
@@ -106,16 +107,17 @@ export function snapshot(scope='worktree',read=changes){
   });
   const outside=tree?.pending.filter(file=>![...paths].some(path=>covers(path,file))).length??null;
   const needsReview=rows.filter(r=>r.review!=='current').map(r=>r.id);
-  const pending=counts.partial+counts.missing;
+  const pending=counts.partial+counts.missing+counts.guarded;
   return {version:1,scope,revision,reviewedOn,head:tree?.current??null,counts,pending,engineering:counts.built+pending,
     needsReview,outside,rows};
 }
 function textReport(s,pendingOnly){
   const c=s.counts;
   const output=[
-    'Rig development · reviewed '+s.reviewedOn+' at '+s.revision.slice(0,8)+' · '+s.scope+' '+(s.head?.slice(0,8)??'unknown'),
-    c.built+'/'+s.engineering+' implemented in scope · '+c.partial+' partial · '+c.missing+' missing a product path · '+s.pending+' need engineering',
-    c.observation+' separate decisions · Source review only. Rows have different sizes.',
+    heading(s.tasks),
+    s.tasks.open+' other checks and decisions open · Use node scripts/tasks.mjs --needs for task dependencies.',
+    'Original F01–F34 source map · reviewed '+s.reviewedOn+' at '+s.revision.slice(0,8)+' · '+s.scope+' '+(s.head?.slice(0,8)??'unknown'),
+    'Each area can cover several tasks. Onboarding and discovery additions are listed in Rig-tasks.html.',
     !s.head?'Current source unavailable. Treat every review as historical.':
       (s.needsReview.length?'Recheck changed inputs · '+s.needsReview.join(' '):'No changes in the reviewed inputs.')+
       (s.outside?' '+s.outside+' additional code files need classification.':'')
@@ -125,7 +127,8 @@ function textReport(s,pendingOnly){
     output.push('Last reviewed changes · '+group.items.map(({id,from,to})=>id+' '+(from===to?'scope updated':labels[from]+' → '+labels[to])).join(', ')+
       ' · --changes for history');
   }
-  for(const state of ['missing','partial',...(pendingOnly?[]:['built','observation'])]){
+  for(const state of ['missing','partial','guarded',...(pendingOnly?[]:['built','observation'])]){
+    if(!c[state])continue;
     output.push('','── '+labels[state]+' · '+c[state]);
     for(const row of s.rows.filter(r=>r.state===state)){
       output.push(row.id+'  '+row.name+(row.review!=='current'?'  [recheck]':''),
@@ -142,6 +145,11 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
     process.exitCode=2;
   }else{
     const s=snapshot(args.includes('--commit')?'commit':'worktree');
+    s.tasks=summary(s.scope==='commit'?read(git('show','HEAD:Rig-tasks.html')):undefined);
+    if(!s.revision.startsWith(s.tasks.ref)){
+      console.error('Source map and development tasks refer to different reviews. Use node scripts/tasks.mjs for the current ledger.');
+      if(args.includes('--check'))process.exitCode=1;
+    }
     s.history=reviewHistory(s);
     if(args.includes('--changes'))console.log(historyReport(s));
     else if(args.includes('--html'))console.log((await import('./progress-view.mjs')).renderProgress(s,labels));

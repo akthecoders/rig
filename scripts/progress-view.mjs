@@ -2,7 +2,7 @@
 export function renderProgress(s,labels){
   const esc=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
   const c=s.counts,short=v=>v?.slice(0,8)??'Unavailable',issues=s.needsReview.length||s.outside;
-  const states=['partial','missing','built','observation'];
+  const states=['partial','missing','guarded','built','observation'].filter(state=>c[state]);
   const history=(s.history??[]).map((group,i)=>{
     const from=short(group.previous),to=short(group.revision);
     const summary=group.items.map(item=>item.id).join(' ');
@@ -43,7 +43,7 @@ header strong{font-size:21px;color:#f1f4ff}svg{vertical-align:-5px;margin-right:
 h1{font-size:clamp(30px,5vw,46px);line-height:1.1;letter-spacing:-.045em;margin:42px 0 15px}h2{font-size:18px;margin:34px 0 11px;display:flex;align-items:center;gap:9px}
 p{margin:0 0 9px;color:#bdc5d9}code{font:14px ui-monospace,monospace;color:#b9b5fc;overflow-wrap:anywhere}
 .rail{border-radius:5px;overflow:hidden;margin:28px 0 15px;gap:4px}.rail i{height:9px}
-.built{background:#64d9b4}.partial{background:#ada5ff}.missing{background:#fc9898}.observation{background:#8190ad}
+.built{background:#64d9b4}.guarded{background:#f2bd7a}.partial{background:#ada5ff}.missing{background:#fc9898}.observation{background:#8190ad}
 .stats{gap:15px 25px;flex-wrap:wrap}.stats b{font-size:22px;margin-right:5px}
 .stats span{display:flex;align-items:center;gap:6px;font-size:14px;color:#d3daed}
 h2 span,summary span{color:#abb5cb;font-weight:400;font-size:14px}
@@ -73,15 +73,16 @@ small,footer code.changed{color:#ffcf92;background:#302a24;padding:4px 6px;borde
 <body><main>
 <header><strong><svg width="25" height="25" viewBox="0 0 24 24" aria-hidden="true"><path fill="#ada5ff" d="M0 6 12 0 24 6 12 12ZM0 12 4 10 12 14 20 10 24 12 12 18ZM0 18 4 16 12 20 20 16 24 18 12 24Z"/></svg>Rig &nbsp; / &nbsp; Development</strong>
 <span>Source review · ${s.reviewedOn} &nbsp; <code>${short(s.revision)}</code></span></header>
-<h1>${s.pending} areas still need engineering</h1>
+<h1>${s.tasks.built} of ${s.tasks.total} tasks built</h1>
+<p>${s.tasks.guarded} implemented with gates open · ${s.tasks.coding} awaiting implementation · ${s.tasks.open} other checks and decisions open</p>
 <p><a style="color:#b4a8ff" href="../Rig-tasks.html">Open the detailed task tracker ↗</a> · Development and verification are tracked separately.</p>
-<p>${c.built} of ${s.engineering} engineering areas are implemented within their stated scope. Each area counts once regardless of effort.</p>
-<div class="rail" aria-hidden="true">${['built','partial','missing'].map(k=>'<i class="'+k+'" style="flex:'+c[k]+'"></i>').join('')}</div>
-<div class="stats">${['built','partial','missing','observation'].map(k=>'<span><i class="'+k+'"></i><b>'+c[k]+'</b>'+labels[k]+(k==='observation'?'s':'')+'</span>').join('')}</div>
+<p>The original F01–F34 source map below groups related tasks. The detailed ledger also covers knowledge onboarding and discovery.</p>
+<div class="rail" aria-hidden="true">${states.filter(k=>k!=='observation').map(k=>'<i class="'+k+'" style="flex:'+c[k]+'"></i>').join('')}</div>
+<div class="stats">${states.map(k=>'<span><i class="'+k+'"></i><b>'+c[k]+'</b>'+labels[k]+(k==='observation'?'s':'')+'</span>').join('')}</div>
 <aside class="${issues?'stale':''}"><strong>${!s.head?'Source unavailable · counts are historical':issues?'Source changed · counts reflect the last review':'Reviewed inputs match this snapshot'}</strong>
 ${s.scope==='commit'?'Committed source':'Working tree'} at <code>${short(s.head)}</code> · ${s.needsReview.length} rows need rechecking${s.outside?' · '+s.outside+' more files need classification':''}. An implementation assessment does not replace a test result or authorize a release.</aside>
 ${reviews}
-<nav aria-label="Review filters"><div class="actions">${[['all','All'],['pending','Engineering left'],['built','Implemented'],['observation','Decisions'],['changed','Recheck']].map(([k,label])=>'<button type="button" data-filter="'+k+'" aria-pressed="'+(k==='all')+'">'+label+'</button>').join('')}</div>
+<nav aria-label="Review filters"><div class="actions">${[['all','All'],['pending','Open scope'],['built','Implemented'],['observation','Decisions'],['changed','Recheck']].map(([k,label])=>'<button type="button" data-filter="'+k+'" aria-pressed="'+(k==='all')+'">'+label+'</button>').join('')}</div>
 <input id="query" type="search" placeholder="Find an area or ID" aria-label="Find an area, ID or source"></nav>
 <output id="count" aria-live="polite"></output>
 ${sections}
@@ -93,7 +94,7 @@ function refresh(){
   let count=0;
   for(const row of document.querySelectorAll('details')){
     const {state,review}=row.dataset;
-    const show=filter==='all'||filter===state||(filter==='pending'&&['missing','partial'].includes(state))||(filter==='changed'&&review!=='current');
+    const show=filter==='all'||filter===state||(filter==='pending'&&['missing','partial','guarded'].includes(state))||(filter==='changed'&&review!=='current');
     const phrase=query.value.trim().toLowerCase();
     const found=/^f[0-9]{2}$/.test(phrase)?row.id.toLowerCase()===phrase:row.textContent.toLowerCase().includes(phrase);
     row.hidden=!(show&&found);

@@ -1,6 +1,6 @@
 # Engineering work and private learning
 
-**20 December 2026 · Local and synthetic integration review.** A new task or page can arrive while an engineer is working on another project. Rig prepares the first reading in its own session. The engineer can inspect the sources, change the plan, draft a design and review a patch. The separate team board can recommend a procedure without receiving the engineer’s work history. See [verification and known limits](ACCEPTANCE.md#adaptive-build-verification).
+**22 December 2026 · Local engineering guide.** Start with the [controlled operating guide](CONTROLLED_OPERATION.md) for private setup, task briefs, model selection, tool discovery, site grants and operator recovery. A new task or page can arrive while an engineer is working on another project. Rig prepares the first reading in its own session. The engineer can inspect the sources, change the plan, draft a design and review a patch. The separate team board can recommend a procedure without receiving the engineer’s work history. See [verification and known limits](ACCEPTANCE.md#adaptive-build-verification).
 
 ## Private commands and evidence
 
@@ -511,7 +511,9 @@ Start with `./install --local --no-voice` if you want no built-in model process.
 | Built-in Mac runtime | Optional verified local Qwen, Whisper and macOS speech with `--voice`. |
 | Ollama | Base URL such as `http://127.0.0.1:11434`. [List models](https://docs.ollama.com/api/tags) and [chat](https://docs.ollama.com/api/chat) support text, code, control and image input when the chosen model supports them. |
 | Compatible | Base ending in `/v1`. Uses models, chat completions, optional image input, audio transcriptions and WAV speech endpoints. |
-| Rig gateway | Exact endpoint including its path. One company model can serve all seven roles, or use different models per role. Video input requires this contract. |
+| Rig gateway | Exact endpoint including its path. One compatible company deployment can serve all eight roles, or use different models per role. Video input requires this contract. |
+
+The optional embedding role supports a [reviewed retrieval comparison](CONTROLLED_OPERATION.md#choose-models-and-compare-retrieval) with compatible, Ollama or gateway deployments. Review the selected passages and pin the deployment before measuring. No general embedding index runs in the background.
 
 The [router](../src/model/routes.ts) accepts up to eight providers. Use loopback HTTP for testing or HTTPS for an approved destination. Never embed a token in a URL. Labels, endpoint addresses, timeout, routes and connector definitions persist privately. Tokens and provider activation end with the daemon. Restarting requires explicit reactivation. Only the [configured backup](#model-fallback) can receive a second attempt. The server that receives a request has its own retention policy.
 

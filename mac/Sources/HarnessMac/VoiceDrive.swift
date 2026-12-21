@@ -1,4 +1,69 @@
-import Foundation
+import AppKit
+
+// Only a literal command and a matching, display-only daemon response
+// can produce this in-memory handoff. It carries no sheet contents.
+struct CommandPanelRequest: Equatable {
+    let page:AdaptivePage
+    let selection:AdaptiveSelection
+    let window:ObjectIdentifier
+    private let basis:[String]
+
+    static func requestedPage(_ text:String) -> AdaptivePage? {
+        switch VoiceWorkspaceSession.replayCommand(text) {
+        case "open research panel": .research
+        case "open delivery review panel": .delivery
+        case "open goals panel": .goals
+        case "open project map panel": .context
+        case "open private skills panel": .skills
+        default: nil
+        }
+    }
+
+    static func validatedPage(_ reply:Record, text:String) -> AdaptivePage? {
+        let display = reply.obj("display"), action = reply.obj("action")
+        guard Set(reply.keys) == ["summary","display","action"],
+              !reply.str("summary").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              Set(display.keys) == ["kind","page"], display.str("kind") == "adaptive",
+              Set(action.keys).isSubset(of:["version","phase","automaticRetry","verifyInClient"]),
+              let version = action["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
+              action.str("phase") == "display_requested",
+              let retry = action["automaticRetry"] as? NSNumber, CFGetTypeID(retry) == CFBooleanGetTypeID(), !retry.boolValue,
+              let page = requestedPage(text) else { return nil }
+        if action["verifyInClient"] != nil {
+            guard let verify = action["verifyInClient"] as? NSNumber, CFGetTypeID(verify) == CFBooleanGetTypeID(),
+                  verify.boolValue else { return nil }
+        }
+        let expected:String = switch page {
+        case .research: "research"
+        case .delivery: "delivery"
+        case .goals: "goals"
+        case .context: "context"
+        case .skills: "skills"
+        }
+        return display.str("page") == expected ? page : nil
+    }
+
+    @MainActor init?(_ page:AdaptivePage, model m:RigState, workspace:Bool) {
+        guard NSApp.isActive, let host = NSApp.keyWindow, host.isVisible, !host.isMiniaturized,
+              host.attachedSheet == nil, host.sheetParent == nil, m.guide.foreground, !m.busy,
+              !m.context.isEmpty, !m.profileID.isEmpty, m.body.isEmpty, m.webGuide.attachmentID == nil,
+              m.pendingTitle.isEmpty, m.question.isEmpty, !m.pendingDiscussion, !m.dirtyNote, !m.dirtyFlow,
+              !m.sourceFiles.hasPendingChanges, !m.sourceFiles.checking,
+              m.capabilities.contains("research.v1"), m.capabilities.contains(page.capability),
+              let selection = AdaptiveSelection(projects:m.projects,filter:m.activeProject,
+                                                taskProject:workspace && m.selected ? m.source : nil),
+              selection.work == (workspace && m.selected),
+              page == .research || (page == .context ? !selection.project.isEmpty : selection.work)
+        else { return nil }
+        let project = m.projects.first { $0.str("id") == selection.project }
+        self.page = page
+        self.selection = selection
+        window = ObjectIdentifier(host)
+        basis = [m.profileID,m.context,String(workspace),m.activeProject,m.source,m.session,m.taskTab,
+                 m.work.str("workItemId"),m.work.str("taskId"),m.taskRevision,
+                 project?.str("localRevision") ?? "",project?.str("grantRevision") ?? ""]
+    }
+}
 
 extension RigState {
     func clearVoiceWork() async {
@@ -37,6 +102,11 @@ extension RigState {
             return ["summary":reason]
         }
         let originalProject = activeProject, originalTask = session, panel = taskTab, initialContext = context
+        let panelIntent = CommandPanelRequest.requestedPage(text)
+        let panelRequest = panelIntent.flatMap { CommandPanelRequest($0,model:self,workspace:workspace) }
+        if panelIntent != nil, !body.isEmpty {
+            return await stop("Close the document before opening an investigation panel.")
+        }
         if observe != nil, !body.isEmpty, !textMode {
             guard active() else { throw CancellationError() }
             guard await editor.flushed() else {
@@ -82,6 +152,9 @@ extension RigState {
                        initialContext, project, originalTask, panel, String(workspace), originalProject,
                        source, taskKeys.str("workItemId"), taskKeys.str("taskId"), taskRevision]
         let choices = typed?.choices ?? pendingVoiceSessions
+        if panelIntent != nil, !choices.isEmpty {
+            return ["summary":"Choose a session or clear this conversation before opening a panel."]
+        }
         if let typed { typed.choices = [] } else { pendingVoiceSessions = [] }
         if !choices.isEmpty {
             let command = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
@@ -131,6 +204,40 @@ extension RigState {
             response = try await rpc("assistant.drive", fields.plus(["text":text]), project:filter)
         }
         try check()
+        if response.obj("display").str("kind") == "adaptive" {
+            guard let initialScreen, let destination = CommandPanelRequest.validatedPage(response,text:text)
+            else { throw BridgeError.failed }
+            guard let request = panelRequest, destination == request.page,
+                  request.selection.project == project, request.selection.work == taskVisible,
+                  initialScreen.surface == (taskVisible ? "task" : workspace ? "project" : "home"),
+                  request == CommandPanelRequest(request.page,model:self,workspace:workspace)
+            else { return await stop("This panel is unavailable here. Check the current private workspace.") }
+            // Opening a sheet must never call leave(), which can save edits.
+            if project.isEmpty {
+                _ = try await rpc("inbox.list",["limit":1])
+            } else {
+                let fresh = try await verifyProject(project)
+                guard fresh["lab"] as? Bool == false else { throw CancellationError() }
+            }
+            try check()
+            if taskVisible {
+                let fresh = try await rpc("work.get",scoped:true)
+                try check()
+                guard fresh.str("workItemId") == taskKeys.str("workItemId"),
+                      fresh.str("taskId") == taskKeys.str("taskId"), fresh.str("taskRevision") == taskRevision,
+                      fresh.rows("sessions").contains(where:{ $0.str("sessionId") == originalTask })
+                else { throw CancellationError() }
+            }
+            guard request == CommandPanelRequest(request.page,model:self,workspace:workspace)
+            else { throw CancellationError() }
+            return ["verifiedPanel":request]
+        }
+        if panelIntent != nil {
+            // A denial can offer guidance, never a different display, a
+            // confirmation, or another kind of action.
+            guard let message = VoiceWorkspaceSession.listSummary(response) else { throw BridgeError.failed }
+            return ["summary":message]
+        }
         if let flag = response.removeValue(forKey:"observedTrend") {
             guard let flag = flag as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(), flag.boolValue,
                   taskVisible, let initialScreen, initialScreen.trend != nil,

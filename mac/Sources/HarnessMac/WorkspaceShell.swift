@@ -90,7 +90,8 @@ struct RigWorkspace: View {
     }
 
     private func openVoiceWork() {
-        guard importedTeaching == nil, !commands.presented, !voiceWork.presented else { return }
+        guard importedTeaching == nil, !commands.presented, !voiceWork.presented,
+              adaptive == nil, !settings, m.webGuide.attachmentID == nil else { return }
         dismissNavigation()
         voiceWork.present()
     }
@@ -103,6 +104,26 @@ struct RigWorkspace: View {
     }
 
     private func applyVoiceView(_ outcome: Record) {
+        if let request = outcome["verifiedPanel"] as? CommandPanelRequest {
+            guard outcome.count == 1, phase == .active,
+                  !voiceWork.presented, !commands.presented, m.workVoice.idle,
+                  !m.workVoice.microphoneOn, !m.workVoice.conversing,
+                  adaptive == nil, importedTeaching == nil, !settings, !m.legacy, !m.making,
+                  m.choiceTask.isEmpty, m.proposed.isEmpty, navigationReview == nil,
+                  m.navigationProposal == nil, m.workspaceSwitch == nil,
+                  let host = adaptiveHost.window, request.window == ObjectIdentifier(host),
+                  NSApp.keyWindow === host, host.attachedSheet == nil,
+                  adaptiveSelection == request.selection,
+                  request == CommandPanelRequest(request.page,model:m,workspace:!home) else {
+                m.notice = "The workspace changed. Open the panel again from Investigate."
+                return
+            }
+            m.voice.cancel()
+            m.guide.revoke()
+            adaptiveSheet = AdaptiveSheet(client:AdaptiveClient(m,project:request.selection.project,
+                                                                work:request.selection.work,initial:request.page,host:host))
+            return
+        }
         if let desired = outcome["focusMode"] as? Bool, !home, m.selected, m.body.isEmpty {
             focus = desired
             voiceWork.screen.taskFocus = desired
@@ -847,7 +868,7 @@ struct RigWorkspace: View {
                 .accessibilityHint("Focus the Assistant prompt in this window")
                 .accessibilityIdentifier("rig.workspace.askRig")
             Button("Work by voice", systemImage: "waveform", action: openVoiceWork)
-                .disabled(importedTeaching != nil)
+                .disabled(importedTeaching != nil || m.webGuide.attachmentID != nil)
                 .help("Open the local voice workspace in this window (⇧⌘L)")
                 .accessibilityHint("Review what voice can do before enabling the microphone")
                 .accessibilityIdentifier("rig.workspace.workByVoice")

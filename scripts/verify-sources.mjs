@@ -100,7 +100,11 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
     await page.waitForURL(url=>url.hash.includes(sessionId));
     assert.ok(!ops.slice(before).includes('session.open'));
     await openTab();
-    await page.locator('[data-act=adaptive-goals]').first().click();
+    const handoff=ops.length;
+    assert.equal((await privateCommand('Open goals panel')).display.page,'goals');
+    await ad('goal-open',goal.goalId).waitFor();
+    assert.ok(ops.slice(handoff).includes('assistant.endDrive'));
+    assert.ok(!ops.slice(handoff).includes('session.open'));
     await act('goal-open',goal.goalId);
     const filter=page.locator('[name=resourceFilter]');
     await filter.fill('no-matches');
@@ -209,7 +213,7 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
     const order=kind=>sources.findIndex(r=>r.kind===kind)+1;
     const focus={version:1,ranges:[{fileId,startLine:3,endLine:4}]};
     const commands=['open Daylist tasks','/do list assignments','/do open assignment one','/do review my assignment',
-      '/goals','/goal 1','/goal options catalog retention','/goal connectors','/goal resource 1','/goal keep-resource confirm',
+      '/do open research panel','/do open goals panel','/goal 1','/goal options catalog retention','/goal connectors','/goal resource 1','/goal keep-resource confirm',
       '/goal forget-resource 1','/goal forget-resource confirm','/context-map',
       '/context-map revisions '+order('service')+' '+order('repo')+' '+port+' main watch 20 45',
       '/context-map revisions-apply confirm','/context-map revisions-status','/context-map revisions-stop confirm',
@@ -224,6 +228,8 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
     assert.equal(exit,0);
     assert.deepEqual(output.split('\n').filter(line=>/^  !/.test(line)),[]);
     assert.match(output,/assignment plan/i);
+    assert.match(output,/Private Research · \/research QUESTION/);
+    assert.match(output,/Opening the goals panel/);
     assert.match(output,/35 days/);
     assert.match(output,/Selected lines 3 through 4/);
     assert.match(output,/Revision watch stopped/);

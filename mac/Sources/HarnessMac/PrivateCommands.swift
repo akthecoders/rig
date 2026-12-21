@@ -140,6 +140,11 @@ final class PrivateCommandSession {
                 !model.context.isEmpty && model.profileID == profile
         }
         guard current(), sameLocation else { close(); return }
+        let handoff = CommandPanelRequest.requestedPage(text).flatMap {
+            CommandPanelRequest($0,model:model,workspace:visible)
+        }
+        let origin = handoff == nil ? nil : host.screen.capture(model,workspace:visible)
+        let mayLeave = reviewing == nil && review.isEmpty && proposal.isEmpty && !committing && choices.isEmpty
         processing = true
         input = ""
         operation = Task {
@@ -151,6 +156,18 @@ final class PrivateCommandSession {
                     self.host.screen.capture(self.model, workspace:visible)
                 }, active:{ current() && workspace() == visible })
                 guard current() else { throw CancellationError() }
+                if let request = result["verifiedPanel"] as? CommandPanelRequest {
+                    guard mayLeave, sameLocation, workspace() == visible, request == handoff,
+                          let origin, origin == host.screen.capture(model,workspace:visible),
+                          request == CommandPanelRequest(request.page,model:model,workspace:visible) else {
+                        clear("Finish any review and request the panel again from the current workspace.")
+                        return
+                    }
+                    operation = nil
+                    close()
+                    navigate(["verifiedPanel":request])
+                    return
+                }
                 clearReview()
                 if result["settingsChanged"] as? Bool == true {
                     committing = false
@@ -217,6 +234,8 @@ struct PrivateCommands: View {
                     if session.summary.isEmpty {
                         Text("Try “list projects”, “create project named Cedar” or “help”.")
                         Text("Inside a project, try “create task named Investigate retries”. In a task, try “list files” or “create document titled Recovery”.")
+                        Text("Try “open research panel” or “open project map panel”. In a private task, open the goals, private skills or delivery review panel. Opening a panel ends this command session.")
+                            .accessibilityIdentifier("rig.commands.panels")
                     } else {
                         Text(verbatim:session.summary).accessibilityIdentifier("rig.commands.summary")
                         if !session.detail.isEmpty {

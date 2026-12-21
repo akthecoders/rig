@@ -532,6 +532,32 @@ export async function studio(){
     say(answer.summary);
     if(answer.detail&&answer.detail!==answer.summary)for(const line of answer.detail.split('\n'))say(line);
     if(answer.review)say('Review only. Use /do',answer.review,'or /do dismiss review.');
+    if(answer.display?.kind==='adaptive'){
+      const {page}=answer.display;
+      if(answer.action?.phase!=='display_requested'||answer.action?.automaticRetry!==false||answer.review||
+         !['research','context','goals','skills','delivery'].includes(page)||doc||aiDraft||
+         p&&!privateProjectFor(p)||page!=='research'&&!p||!['research','context'].includes(page)&&!view.focus)
+        throw Error('Return to a private workspace before opening this panel.');
+      // Revalidate the same project before changing the terminal view.
+      if(p){
+        const project=privateProjectFor(p)!,current=await ask('project.get',{},p);
+        if(!current.available||current.detached||current.lab||current.authority!=='local'||
+          ['id','localRevision','checkoutGeneration'].some(key=>project[key]!==current[key]))
+          throw Error('Project changed. Refresh before opening the panel.');
+      }
+      if(view.focus)await scoped('work.get');
+      await ask('assistant.endDrive',{stream:commandStream});
+      if(page==='research'){
+        if(!adaptiveEnabled('research.v1'))throw Error('Private Research is unavailable.');
+        say('Private Research · /research QUESTION searches private projects. Use /research project QUESTION for the selected project.');
+        say('Use /research follow QUESTION to continue. /research stop clears the turn.');
+        return;
+      }
+      if(page==='context')return command('/context-map');
+      if(page==='goals')return command('/goals');
+      if(page==='delivery')return command('/deliveries');
+      return command('/adaptive skill.list');
+    }
     if(answer.selectProject){
       profile=await invoke('project.list');
       const index=profile.projects.findIndex((r:Data)=>r.id===answer.selectProject);

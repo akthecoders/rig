@@ -28,9 +28,9 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
         const matches = document.querySelectorAll('#rig-target-' + identifier);
         if (matches.length !== 1) return false;
         const target = matches[0];
-        const projectedRole = target.matches('a.rig-control') ? 'button' : target.matches('a') ? 'link' :
-            target.matches('section, article, nav') ? 'section' : target.matches('h1, h2, h3, h4, h5, h6') ? 'heading' : '';
-        if (projectedRole !== role) return false;
+        const projectedRole = element => element.matches('a.rig-control') ? 'button' : element.matches('a') ? 'link' :
+            element.matches('section, article, nav') ? 'section' : element.matches('h1, h2, h3, h4, h5, h6') ? 'heading' : '';
+        if (projectedRole(target) !== role) return false;
         const link = target.matches('a') ? target : target.firstElementChild;
         if (!link || !link.matches('a') || link.getAttribute('href') !== pick ||
             link.textContent !== label || !link.getClientRects().length) return false;
@@ -38,12 +38,56 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
             const style = getComputedStyle(node);
             if (style.visibility !== 'visible' || style.opacity === '0' || node.hidden || node.inert) return false;
         }
+        if (strictResult) {
+            const controls = Array.from(document.querySelectorAll('[id^="rig-target-"]'));
+            const matching = controls.filter(element => {
+                const caption = element.matches('a') ? element : element.firstElementChild;
+                return projectedRole(element) === role && caption?.textContent === label;
+            });
+            if (document.readyState !== 'complete' || controls.length !== targetCount ||
+                matching.length !== 1 || matching[0] !== target || link.childElementCount ||
+                document.querySelectorAll('a').length !== targetCount || document.getAnimations().length) return false;
+            if (verifyOnly) {
+                const pending = globalThis.rigResultCheck;
+                if (!pending || pending.id !== observationID) return false;
+                delete globalThis.rigResultCheck;
+                const changed = pending.changed || pending.observer.takeRecords().length > 0;
+                pending.observer.disconnect();
+                if (changed) return false;
+            }
+        }
         if (!verifyOnly) {
+            // A cancelled review leaves no reusable observation. A new
+            // highlight on the same in-memory page gets a fresh observer.
+            globalThis.rigResultCheck?.observer.disconnect();
+            delete globalThis.rigResultCheck;
             for (const former of document.querySelectorAll('[data-rig-highlight]')) {
                 former.removeAttribute('data-rig-highlight');
             }
             target.setAttribute('data-rig-highlight', observationID);
             link.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }
+        if (strictResult) {
+            const visible = Array.from(link.getClientRects()).every(rect => {
+                if (rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight ||
+                    rect.width <= 0 || rect.height <= 0) return false;
+                return [0.05, 0.5, 0.95].every(fraction =>
+                    link.contains(document.elementFromPoint(rect.left + rect.width * fraction, rect.top + rect.height / 2)));
+            });
+            if (!visible || link.innerText !== label) return false;
+            if (!verifyOnly) {
+                // Only a change bit survives between the two explicit checks
+                // in this isolated world. Do not inspect mutation contents.
+                const pending = { id: observationID, changed: false };
+                pending.observer = new MutationObserver(() => {
+                    pending.changed = true;
+                    pending.observer.disconnect();
+                });
+                pending.observer.observe(document, {
+                    subtree: true, childList: true, attributes: true, characterData: true
+                });
+                globalThis.rigResultCheck = pending;
+            }
         }
         return target.getAttribute('data-rig-highlight') === observationID &&
             document.querySelectorAll('[data-rig-highlight]').length === 1 &&
@@ -175,7 +219,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
         observation = nil
     }
 
-    func highlight(_ target: WebGuideImportedPage.Target, on page: WebGuideImportedPage,
+    func highlight(_ target: WebGuideImportedPage.Target, on page: WebGuideImportedPage, strictResult:Bool = false,
                    permitted: @MainActor () -> Bool) async -> Bool {
         invalidateHighlight()
         let candidate = WebGuideImportedObservation(page: page, target: target)
@@ -188,33 +232,37 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
                   ContinuousClock.now < deadline else { return false }
             do { try await Task.sleep(for: .milliseconds(25)) } catch { return false }
         }
-        guard await inspect(candidate, on: page, verifyOnly: false, permitted: permitted),
+        guard await inspect(candidate, on: page, verifyOnly: false, strictResult:strictResult, permitted: permitted),
               highlightID == candidate.id, permitted(), !Task.isCancelled else { return false }
         observation = candidate
         return true
     }
 
-    func verify(_ reviewed: WebGuideImportedObservation, on page: WebGuideImportedPage,
+    func verify(_ reviewed: WebGuideImportedObservation, on page: WebGuideImportedPage, strictResult:Bool = false,
                 permitted: @MainActor () -> Bool) async -> Bool {
         guard reviewed.matches(observation, on: page) else { return false }
-        let valid = await inspect(reviewed, on: page, verifyOnly: true, permitted: permitted)
+        let valid = await inspect(reviewed, on: page, verifyOnly: true, strictResult:strictResult, permitted: permitted)
         if !valid, highlightID == reviewed.id { invalidateHighlight() }
         return valid && reviewed.matches(observation, on: page)
     }
 
-    private func inspect(_ candidate: WebGuideImportedObservation, on page: WebGuideImportedPage, verifyOnly: Bool,
+    private func inspect(_ candidate: WebGuideImportedObservation, on page: WebGuideImportedPage, verifyOnly: Bool, strictResult:Bool,
                          permitted: @MainActor () -> Bool) async -> Bool {
+        @MainActor func visible(_ view: WKWebView) -> Bool {
+            isPresented(view) && (!strictResult || view.visibleRect.contains(view.bounds.insetBy(dx:0.5,dy:0.5)))
+        }
         guard permitted(), !Task.isCancelled, highlightID == candidate.id, ready, let web, let operation,
               operation.page.presentation == page.presentation, operation.page.id == page.id,
-              web.url == page.address, isPresented(web) else { return false }
+              web.url == page.address, visible(web) else { return false }
         do {
             let target = candidate.target
             let arguments: [String: Any] = ["ticket": page.ticket, "identifier": target.id, "verifyOnly": verifyOnly,
+                "strictResult":strictResult,"targetCount":page.targets.count,
                 "observationID": candidate.id.uuidString, "pick": page.pickURL(target).absoluteString, "role": target.role.rawValue,
                 "label": target.role == .section ? "Select \(target.label) section" : target.label]
             let result = try await web.callAsyncJavaScript(Self.reveal, arguments: arguments, in: nil, contentWorld: Self.world)
             return result as? Bool == true && !Task.isCancelled && permitted() && highlightID == candidate.id && self.web === web && ready &&
-                self.operation === operation && web.url == page.address && isPresented(web)
+                self.operation === operation && web.url == page.address && visible(web)
         } catch { return false }
     }
 

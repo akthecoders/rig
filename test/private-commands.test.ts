@@ -426,3 +426,31 @@ test('a related task requires the exact parent work revision and a fresh confirm
   assert.equal(tasks.length,3);
   assert.doesNotMatch(JSON.stringify(tasks),/Update the reader|Concurrent review/);
 });
+
+test('explicit private panel navigation is literal, scoped, nonreplayable and cannot approve a pending change',async t=>{
+  const revision=randomUUID(),{rpc,request,view,focus}=await setup(t,revision);
+  const voice=(text:string)=>rpc('assistant.drive',{...view,revision,text});
+  for(const [text,page] of [['open research panel','research'],['open delivery review panel','delivery'],
+      ['open goals panel','goals'],['open project map panel','context'],['open private skills panel','skills']]){
+    for(const run of [request,voice]){
+      const answer=await run('Please '+text+'!');
+      assert.deepEqual(answer.display,{kind:'adaptive',page});
+      assert.equal(answer.action.phase,'display_requested');
+      assert.equal(answer.action.automaticRetry,false);
+      assert.deepEqual(Object.keys(answer).sort(),['action','display','summary']);
+      assert.equal((await run('repeat')).display,undefined);
+    }
+  }
+  const home=(text:string)=>rpc('assistant.command',{text,stream:randomUUID(),workspace:false,panel:'overview'},null);
+  assert.equal((await home('open research panel')).display.page,'research');
+  for(const text of ['open project map panel','open goals panel','open delivery review panel','open private skills panel'])
+    assert.equal((await home(text)).display,undefined);
+  const proposal=await request('set next step to review the test results');
+  assert.ok(proposal.review);
+  const avoid=await request('open goals panel');
+  assert.equal(avoid.display,undefined);
+  assert.match(avoid.summary,/closed without approval/);
+  assert.equal((await request(proposal.review)).permit,undefined);
+  assert.equal((await request('open private skills panel and save a draft')).display,undefined);
+  assert.equal((await rpc('work.get',focus)).drafts.length,0);
+});

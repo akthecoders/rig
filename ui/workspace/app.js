@@ -1458,7 +1458,7 @@ function privatePrompt(reply,comparison){
     <small>${esc(current||'All private projects')} · On this device · No model required</small>
     ${comparison?beforeAfter(comparison)+'<small>Type “review accepting this suggestion” or “review rejecting this suggestion”. A separate confirmation is required.</small>':''}
     ${reply?`<p role="status">${esc(reply.summary)}</p>${reply.detail?`<pre class="code">${esc(reply.detail)}</pre>`:''}`:
-      '<p>Try “list projects”, “show model routes” or “help”. You can review changes before saving them.</p>'}
+      '<p>Try “list projects”, “open research panel”, “which panels can I open” or “help”. You can review changes before saving them.</p>'}
     ${reply?.review?`<strong>${esc(reply.review)} · or type dismiss review</strong>`:''}
     <label>Command<input id="private-command" autocomplete="off" maxlength="1000" autofocus></label>
     <div class="actions">${btn('private-run','Continue','primary')}${btn('private-end','End session')}</div>
@@ -1500,6 +1500,33 @@ async function privateRun(){
     ensureCurrent();
   }
   if(result.recovered)return privatePrompt({summary:'Previous action recorded. Refresh before continuing.'});
+  if(result.display?.kind==='adaptive'){
+    const page=result.display.page;
+    if(result.action?.phase!=='display_requested'||result.action?.automaticRetry!==false||
+       !['research','context','goals','skills','delivery'].includes(page)||result.review||result.permit||
+       original||comparison||editing||files.dirty||adaptive.active||board.active||
+       !['assistant','workspace'].includes(location)||page!=='research'&&!p||
+       !['research','context'].includes(page)&&!target)
+      throw Error('Finish the current review and return to private work before opening this panel.');
+    if(p){
+      const previous=account.projects.find(row=>row.id===p);
+      const fresh=await rpc('project.get',{},p);
+      ensureCurrent();
+      if(!adaptiveProject(previous)||!adaptiveProject(fresh)||
+        ['id','localRevision','checkoutGeneration'].some(key=>previous[key]!==fresh[key]))
+        throw Error('Project changed. Refresh before opening the panel.');
+    }
+    if(target){
+      const work=await scoped('work.get');
+      ensureCurrent();
+      if(work.taskRevision!==task.taskRevision)throw Error('Task changed. Reopen it before continuing.');
+    }
+    await rpc('assistant.endDrive',{stream:commandStream});
+    ensureCurrent();
+    commandActive=false;commandStream=crypto.randomUUID();
+    sheet.replaceChildren();
+    return adaptivePanel(page);
+  }
   if(result.selectProject){
     await directory();
     const index=account.projects.findIndex(t=>t.id===result.selectProject);

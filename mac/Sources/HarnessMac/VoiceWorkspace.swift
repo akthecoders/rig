@@ -204,7 +204,7 @@ final class VoiceWorkspaceSession {
     }
 
     // Match the daemon's narrow spoken repeat grammar before sending a turn.
-    private nonisolated static func replayCommand(_ text:String) -> String {
+    nonisolated static func replayCommand(_ text:String) -> String {
         text.precomposedStringWithCompatibilityMapping.lowercased()
             .replacingOccurrences(of:"’",with:"'")
             .replacingOccurrences(of:#"\s+"#,with:" ",options:.regularExpression)
@@ -272,6 +272,11 @@ final class VoiceWorkspaceSession {
         guard current(id), stage == .running, voice.conversing, activeConsent, !processing else { end(); return }
         let reviewed = reviewScreen
         let command = Self.replayCommand(words)
+        let handoff = CommandPanelRequest.requestedPage(words).flatMap {
+            CommandPanelRequest($0,model:model,workspace:workspace())
+        }
+        let origin = handoff == nil ? nil : screen.capture(model,workspace:workspace())
+        let mayLeave = review.isEmpty && reviewed == nil && codeProposal == nil && model.pendingVoiceSessions.isEmpty
         let repeatRequested = ["repeat","repeat that","say that again"].contains(command)
         // An approval challenge must be reread from the still-current review on the
         // daemon. A cached spoken reply cannot restore a stale or dismissed review.
@@ -333,6 +338,20 @@ final class VoiceWorkspaceSession {
                     })
                 }
                 guard !Task.isCancelled, current(id), voice.conversing, voice.generation == generation else { return }
+                if let request = result["verifiedPanel"] as? CommandPanelRequest {
+                    guard mayLeave, activeConsent, sessionLocation == location, request == handoff,
+                          let origin, origin == screen.capture(model,workspace:workspace()),
+                          request == CommandPanelRequest(request.page,model:model,workspace:workspace()) else {
+                        end(message:"Finish any review and request the panel again from the current workspace.")
+                        return
+                    }
+                    // Shut down capture and invalidate the review stream before
+                    // presenting the sheet. Never speak or cache sheet contents.
+                    operation = nil
+                    end(close:true)
+                    navigate(["verifiedPanel":request])
+                    return
+                }
                 if result["settingsChanged"] as? Bool == true {
                     // Stop before refreshing any destination. A route change
                     // never sends its acknowledgement for speech synthesis.
@@ -755,6 +774,9 @@ struct VoiceWorkspace: View {
                             .font(.callout).foregroundStyle(.secondary)
                         Text("Ask “What is on screen?”, “Read my selection”, “List incidents” or “Show my diff”.")
                             .font(.callout).foregroundStyle(.secondary)
+                        Text("Say “Open research panel” or, in a private task, “Open delivery review panel”. Voice stops before the panel opens.")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("rig.voiceWork.panels")
                         Text("Rig listens after each reply for up to \(NativeVoice.workConversationLimit) turns. Say “End conversation” or press Escape to stop.")
                             .font(.callout).foregroundStyle(.secondary)
                         if session.checking { ProgressView("Checking local voice…").controlSize(.small) }

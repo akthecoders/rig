@@ -102,3 +102,32 @@ extension ImportedRecoveryTests {
         #expect(!plan.steps[0].matches(nil,on:copy))
     }
 }
+
+extension ImportedRecoveryTests {
+    @Test func outcomeIsIndependentAndRequiresTheExactVisibleCopy() throws {
+        let original = try page("<button>Inspect backlog</button>")
+        let report = try page("<h2>Queue healthy</h2>").named("state")
+        let duplicate = try page("<h2 id='one'>OK</h2><h2 id='two'>OK</h2>").named("twice")
+        let copies = [original,report,duplicate]
+        let step = WebGuideImportedAnchor(pageID:original.id,target:original.targets[0])
+        let plan = try #require(ImportedLessonPlan(steps:[step],pageMap:["orders":"orders"],pages:copies))
+        func evaluate(_ copy:WebGuideImportedPage,_ expected:String) -> ImportedLessonOutcome.Preflight {
+            ImportedLessonOutcome.evaluate(plan:plan,pages:copies,step:0,pageID:copy.id,targetID:copy.targets[0].id,expected:expected)
+        }
+        #expect(evaluate(original,"Inspect backlog") == .sameTarget)
+        #expect(evaluate(duplicate,"OK") == .ambiguous)
+        #expect(evaluate(report,"Queue Healthy") == .mismatch)
+        #expect(evaluate(report,"Queue healthy ") == .mismatch)
+        #expect(evaluate(report,"Queue\nhealthy") == .invalidLabel)
+        #expect(evaluate(report,"private key") == .invalidLabel)
+        guard case .ready(let check) = evaluate(report,"Queue healthy") else {
+            Issue.record("The distinct, exact status should be eligible")
+            return
+        }
+        let observed = WebGuideImportedObservation(page:report,target:report.targets[0])
+        #expect(check.matches(plan:plan,pages:copies,observation:observed))
+        #expect(!check.matches(plan:plan,pages:copies,observation:nil))
+        let replacement = try page("<h2>Queue healthy</h2>").named("state")
+        #expect(!check.matches(plan:plan,pages:[original,replacement,duplicate],observation:observed))
+    }
+}

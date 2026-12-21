@@ -80,7 +80,14 @@ function payload(original:string,suffix:string){
 }
 const spokenName=(name:string)=>normalize(name).replace(/[-–—.,_·]/g,' ').replace(/\s+/g,' ').trim();
 const nativePanels=new Set(['overview','checkpoint','documents','sources','files','activity']);
+// Presentation-only requests. These phrases are matched against the actual
+// user input before any routing or model inference can substitute an action.
+const panelRequests=new Map([
+  ['open research panel','research'],['open delivery review panel','delivery'],
+  ['open goals panel','goals'],['open project map panel','context'],['open private skills panel','skills']
+]);
 const help=[
+  'Panels · Open research panel, open project map panel, open goals panel, open private skills panel, open delivery review panel. The panel opens without starting a search or approving a change.',
   'Workspace · Enter focus mode, exit focus mode, list projects, read more projects, next projects, create project named Cedar, open project Cedar, list tasks, read task five, next tasks, previous tasks, resume DEV 284, next tab, what is on screen?',
   'Assignments · List assignments, next assignments, previous assignments, open assignment one, review my assignment, show assignment plan, preview assignment reads, run assignment investigation or review incident follow-up. This uses the original intake session and separately reviewed local reads.',
   'Work · Create a feature called retry policy, add a related task named update the reader, list related tasks, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
@@ -471,6 +478,26 @@ export async function drive(env:Environment):Promise<VoiceResult>{
     if(!confirming&&/^(?:approve|accept|confirm|authorize|do it|go ahead)\b/.test(command))
       return {summary:'No approval recorded. Use the exact phrase for a current private review.'};
     const state=s.state as Data;
+    const page=panelRequests.get(command);
+    if(!confirming&&!approvingCode&&(page||command==='which panels can i open')){
+      // Sheet handoff can end the entire stream. Do not silently discard
+      // provisional changes, carry over approvals, or replay this result.
+      delete s.last;
+      const project=projects.find(x=>x.id===p);
+      if(prior)return {summary:'The previous review closed without approval. Ask again to change panels.'};
+      if(state.coordinated||state.artifacts?.fileDraft||state.artifacts?.documentDraft||
+          state.analysisPlan&&now<state.analysisPlan.expires)
+        return {summary:'A private proposal is still open. Finish or discard it before changing panels.'};
+      if(project?.lab||screen?.document||input.focus&&!input.workspace)
+        return {summary:'Return to a regular private workspace or the Assistant first.'};
+      const allowed=([...panelRequests] as const).filter(([,panel])=>
+        panel==='research'||(panel==='context'?!!project:!!task&&input.workspace));
+      if(!page)return {summary:'Available commands. '+allowed.map(([phrase])=>phrase).join(', ')+'.'};
+      if(!allowed.some(([,panel])=>panel===page))
+        return {summary:page==='context'?'Select a private project first.':'Open a private task first.'};
+      live();
+      return {summary:'Opening the '+command.slice(5)+'.',display:{kind:'adaptive',page}};
+    }
     if(!confirming&&/^(?:repeat|repeat that|say that again)$/.test(command))
       return s.lastView===view&&s.last?s.last:{summary:'No earlier answer in this task.'};
     async function invoke(op:string,fields:Data){

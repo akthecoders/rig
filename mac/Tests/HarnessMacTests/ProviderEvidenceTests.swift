@@ -141,3 +141,22 @@ extension ProviderEvidenceTests {
         #expect(GitHubActionsSnapshot(row.plus(["schemaVersion":1])) == nil)
     }
 }
+
+extension ProviderEvidenceTests {
+    @Test func handoffRequiresTheSpokenPanelAndNoOtherAction() throws {
+        let request = "Please open delivery review panel."
+        let action:Record = ["version":1,"phase":"display_requested","automaticRetry":false]
+        let packet:Record = ["summary":"Opening the delivery review panel.",
+                             "display":["kind":"adaptive","page":"delivery"],"action":action]
+        let page = try #require(CommandPanelRequest.validatedPage(packet,text:request))
+        #expect(page == .delivery)
+        #expect(CommandPanelRequest.validatedPage(packet,text:"open research panel") == nil)
+        #expect(CommandPanelRequest.validatedPage(packet,text:"open delivery review panel and approve") == nil)
+        for bad:Record in [["review":"Confirm"],["permit":"other"],["tab":"overview"],
+                           ["action":action.plus(["operation":"delivery.review"])],
+                           ["action":action.plus(["automaticRetry":true])],
+                           ["display":["kind":"adaptive","page":"delivery","selection":"first"]]] {
+            #expect(CommandPanelRequest.validatedPage(packet.plus(bad),text:request) == nil)
+        }
+    }
+}

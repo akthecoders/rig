@@ -105,13 +105,14 @@ rig.delivery.compareFiles rig.delivery.compareConfirm = delivery.compareFiles
 rig.delivery.designList = delivery.designList
 rig.delivery.designRead = delivery.designRead
 rig.delivery.sendChange = @provider delivery.changeSuggest
+rig.voiceWork.panels rig.commands.panels = @view
 rig.commands.clear rig.commands.close = assistant.endDrive
-rig.commands.submit = assistant.command assistant.commandConfirm
+rig.commands.submit = assistant.command assistant.commandConfirm assistant.endDrive project.get work.get inbox.list
 rig.commands.input = @form
 rig.workspace.privateCommands rig.commands.review rig.commands.summary rig.commands.detail rig.voiceWork.localCommands = @view
 rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.codeConsent = @workCode
-rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
+rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm assistant.endDrive project.get work.get inbox.list
 rig.voiceWork.end = @playback assistant.endDrive
 rig.voiceWork.openProposal = @playback assistant.endDrive project.get delivery.changeOpen delivery.changePreview
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize
@@ -121,7 +122,9 @@ rig.incident.refresh = work.get project.get
 rig.imported.localPage rig.imported.cancelRead = @view
 rig.imported.localAddress rig.imported.reviewRead rig.imported.choosePages rig.imported.reviewPages = @form
 rig.imported.usePages rig.imported.highlightMapped rig.imported.verifyMapped = work.get project.get guide.template.list
-rig.imported.stopMapped = @view
+rig.imported.stopMapped rig.imported.outcome.cancel = @view
+rig.imported.outcome.edit rig.imported.outcome.step rig.imported.outcome.page rig.imported.outcome.target rig.imported.outcome.expected rig.imported.outcome.add rig.imported.outcome.remove = @form
+rig.imported.outcome.show rig.imported.outcome.verify = work.get project.get guide.template.list
 rig.imported.readOnce = @pageRead
 rig.imported.recheck = guide.template.list
 rig.imported.voice = @view
@@ -146,7 +149,7 @@ select = task.create session.open session.resume
 attach-task jump-task open preview-open preview-attach session-new session-select = session.open session.resume
 private-end = assistant.endDrive
 close cancel = @view assistant.endDrive
-private-run = assistant.command assistant.commandConfirm @provider
+private-run = assistant.command assistant.commandConfirm assistant.endDrive project.get work.get @provider
 settings providers = @view @provider
 project = project.add
 feature task incident design = project.add work.create task.create
@@ -411,7 +414,7 @@ group('Studio',`
 /open /resume = session.open session.resume
 /brief = assistant.brief
 /ask = assistant.route
-/do = assistant.command assistant.commandConfirm
+/do = assistant.command assistant.commandConfirm assistant.endDrive project.get work.get context.list goal.list skill.list delivery.list
 /capabilities = assistant.capabilities
 /lab = lab.seed
 /fence = request.fenceLocal
@@ -541,7 +544,7 @@ const componentPolicies=[
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
   ['ImportedPageVoice.swift','Orient or highlight a matching step on a saved page','one local recording, current document ticket and reviewed steps','stop recording or replay and inspect the highlighted control'],
   ['GuidePageRead.swift GuidePageReadReview.swift','Review one loopback page and display its offline projection','active private session, exact displayed URL and single-use consent','revoke the read or check the projection before continuing'],
-  ['ImportedLessonReplay.swift WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected file or reviewed loopback page in the current private task','reopen the page and verify the saved procedure revision'],
+  ['ImportedLessonOutcome.swift ImportedLessonReplay.swift WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected file or reviewed loopback page in the current private task','reopen the page and verify the saved procedure revision'],
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
   ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],
   ['LabDiscoveryPanel.swift sources.js','Rank permitted sources or inspect authorized reads','current catalog and source grant','refresh the scoped inventory and run status'],

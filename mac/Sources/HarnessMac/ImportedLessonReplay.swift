@@ -111,6 +111,9 @@ struct ImportedLessonReplay: View {
 
     @State private var choices:[String:String] = [:]
     @State private var reviewed:Plan?
+    @State private var editingOutcome = false
+    @State private var outcome:ImportedLessonOutcome?
+    @State private var checkingOutcome = false
     @State private var position:Int?
     @State private var highlighted:WebGuideImportedObservation?
     @State private var pending:Task<Void,Never>?
@@ -139,6 +142,12 @@ struct ImportedLessonReplay: View {
             if let reviewed {
                 if let position, reviewed.steps.indices.contains(position) {
                     stepControls(reviewed,at:position)
+                } else if editingOutcome {
+                    ImportedLessonOutcomeEditor(plan:reviewed,pages:pages,previous:outcome,save:{ check in
+                        guard current(), !working, position == nil, editingOutcome else { return }
+                        outcome = check
+                        editingOutcome = false
+                    },cancel:{ editingOutcome = false })
                 } else {
                     review(reviewed)
                 }
@@ -210,34 +219,66 @@ struct ImportedLessonReplay: View {
         }.frame(maxWidth:.infinity,alignment:.leading).font(.callout).textSelection(.enabled)
     }
 
+    private func resultDescription(_ result:ImportedLessonOutcome) -> some View {
+        VStack(alignment:.leading,spacing:3) {
+            Text(verbatim:"After step \(result.step+1) · Check "+result.target.role.rawValue).fontWeight(.medium)
+            Text(verbatim:"Expected exactly · "+result.target.label)
+            Text(verbatim:"Result page · "+result.pageID+" · "+result.title)
+            Text(verbatim:result.origin.map { "Offline copy of "+$0.url.absoluteString } ?? "Imported local file")
+                .font(.caption.monospaced()).foregroundStyle(.secondary)
+        }.frame(maxWidth:.infinity,alignment:.leading).font(.callout)
+    }
+
     @ViewBuilder private func review(_ plan:Plan) -> some View {
         Text("Review the exact highlights in order. Rig uses only these offline copies and leaves the saved procedure unchanged.")
             .font(.callout)
         ScrollView {
             VStack(alignment:.leading,spacing:9) {
-                ForEach(plan.steps) { step in description(step) }
+                ForEach(plan.steps) { step in
+                    description(step)
+                    if let outcome, outcome.step == step.id {
+                        resultDescription(outcome).padding(8).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+                    }
+                }
             }
         }.frame(maxHeight:175)
         HStack {
             Button("Use these pages once") { start(plan,at:nil,expected:nil) }
                 .buttonStyle(.borderedProminent).accessibilityIdentifier("rig.imported.usePages")
-            Button("Edit choices") { reviewed = nil }
+            Button(outcome == nil ? "Add result check…" : "Edit result check…") { editingOutcome = true }
+                .accessibilityIdentifier("rig.imported.outcome.edit")
+            Button(outcome == nil ? "Edit choices" : "Edit pages and clear check") { outcome = nil; reviewed = nil }
         }.disabled(working || !current())
     }
 
     @ViewBuilder private func stepControls(_ plan:Plan,at index:Int) -> some View {
         let step = plan.steps[index]
         Text("Step \(index+1) of \(plan.steps.count) · Offline highlight only").font(.caption).foregroundStyle(.secondary)
-        ScrollView { description(step) }.frame(maxHeight:104).id(index)
-        Text("Check the visible highlight before continuing. This verifies only the local display.").font(.callout)
-        if let highlighted {
-            Button(index+1 == plan.steps.count ? "Verify highlight and finish" : "Verify highlight and continue") {
-                start(plan,at:index,expected:highlighted)
-            }.disabled(working || !current()).accessibilityIdentifier("rig.imported.verifyMapped")
+        if checkingOutcome, let outcome {
+            ScrollView { resultDescription(outcome) }.frame(maxHeight:104)
+            Text("Check the whole label in the offline copy. This cannot verify a live change.").font(.callout)
+            if let highlighted {
+                Button(index+1 == plan.steps.count ? "Verify visible result and finish" : "Verify visible result and continue") {
+                    start(plan,at:index,expected:highlighted)
+                }.disabled(working || !current()).accessibilityIdentifier("rig.imported.outcome.verify")
+            } else {
+                Button("Show reviewed result") { start(plan,at:index,expected:nil) }
+                    .buttonStyle(.borderedProminent).disabled(working || !current() || !canvas.ready)
+                    .accessibilityIdentifier("rig.imported.outcome.show")
+            }
         } else {
-            Button("Highlight reviewed target") { start(plan,at:index,expected:nil) }
-                .buttonStyle(.borderedProminent).disabled(working || !current() || !canvas.ready)
-                .accessibilityIdentifier("rig.imported.highlightMapped")
+            ScrollView { description(step) }.frame(maxHeight:104).id(index)
+            Text("Check the visible highlight before continuing. This verifies only the local display.").font(.callout)
+            if let highlighted {
+                let title = outcome?.step == index ? "Verify highlight and go to result" :
+                    index+1 == plan.steps.count ? "Verify highlight and finish" : "Verify highlight and continue"
+                Button(title) { start(plan,at:index,expected:highlighted) }
+                    .disabled(working || !current()).accessibilityIdentifier("rig.imported.verifyMapped")
+            } else {
+                Button("Highlight reviewed target") { start(plan,at:index,expected:nil) }
+                    .buttonStyle(.borderedProminent).disabled(working || !current() || !canvas.ready)
+                    .accessibilityIdentifier("rig.imported.highlightMapped")
+            }
         }
     }
 
@@ -252,13 +293,17 @@ struct ImportedLessonReplay: View {
     }
 
     private func start(_ plan:Plan,at index:Int?,expected:WebGuideImportedObservation?) {
-        guard !working, reviewed == plan, position == index, highlighted == expected, current() else { return }
+        guard !working, !editingOutcome, reviewed == plan, position == index, highlighted == expected, current() else { return }
+        let check = outcome, resultPhase = checkingOutcome
         let id = UUID()
         generation = id
         pending = Task { @MainActor in
             defer { if generation == id { pending = nil } }
             @MainActor func active() -> Bool {
                 !Task.isCancelled && generation == id && current() && reviewed == plan &&
+                    !editingOutcome && checkingOutcome == resultPhase && check == outcome &&
+                    (!resultPhase || check != nil && check?.step == index) &&
+                    check?.isCurrent(plan:plan,pages:pages) != false &&
                     position == index && highlighted == expected && plan.matches(steps:steps,pages:pages,origins:origins)
             }
             guard active(), await recheck(), active() else {
@@ -267,19 +312,31 @@ struct ImportedLessonReplay: View {
             }
             if let index {
                 let step = plan.steps[index]
-                guard let page = visible(), page.id == step.pageID, page.presentation == step.presentation,
+                let result = resultPhase ? check : nil
+                let presentation = result?.presentation ?? step.presentation
+                guard let page = visible(), page.id == (result?.pageID ?? step.pageID), page.presentation == presentation,
                       canvas.isShowing(page) else { end("The reviewed copy is no longer visible."); return }
-                let permitted = { @MainActor in active() && visible()?.presentation == step.presentation }
+                let permitted = { @MainActor in active() && visible()?.presentation == presentation }
+                @MainActor func matches(_ seen:WebGuideImportedObservation) -> Bool {
+                    result?.matches(plan:plan,pages:pages,observation:seen) ?? step.matches(seen,on:page)
+                }
                 if let expected {
-                    let valid = step.matches(expected,on:page) &&
-                        expected.matches(canvas.observation,on:page)
-                    guard valid, await canvas.verify(expected,on:page,permitted:permitted), permitted() else {
-                        if generation == id { end("The reviewed highlight is no longer visible. Replay stopped.") }
+                    guard matches(expected), expected.matches(canvas.observation,on:page),
+                          await canvas.verify(expected,on:page,strictResult:resultPhase,permitted:permitted), permitted() else {
+                        if generation == id { end("The reviewed display changed or is no longer visible. Replay stopped.") }
+                        return
+                    }
+                    if !resultPhase, let check, check.step == index {
+                        guard let copy = pages.first(where:{ $0.id == check.pageID && $0.presentation == check.presentation })
+                        else { end("The result copy is missing. Replay stopped."); return }
+                        highlighted = nil
+                        checkingOutcome = true
+                        present(copy)
                         return
                     }
                 } else {
-                    guard await canvas.highlight(step.target,on:page,permitted:permitted), permitted(),
-                          let seen = canvas.observation, step.matches(seen,on:page) else {
+                    guard await canvas.highlight(result?.target ?? step.target,on:page,strictResult:resultPhase,permitted:permitted),
+                          permitted(), let seen = canvas.observation, matches(seen) else {
                         if generation == id { end("The displayed target could not be verified. Replay stopped.") }
                         return
                     }
@@ -289,7 +346,8 @@ struct ImportedLessonReplay: View {
             }
             let next = (index ?? -1) + 1
             guard plan.steps.indices.contains(next) else {
-                end("Verified \(plan.steps.count) visible highlights in offline copies. No site actions ran.")
+                let result = check == nil ? "" : " and one expected label"
+                end("Verified \(plan.steps.count) visible highlights\(result) in offline copies. No site actions ran.")
                 return
             }
             let step = plan.steps[next]
@@ -298,6 +356,7 @@ struct ImportedLessonReplay: View {
                 return
             }
             highlighted = nil
+            checkingOutcome = false
             position = next
             present(page)
         }

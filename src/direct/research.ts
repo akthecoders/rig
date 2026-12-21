@@ -13,6 +13,7 @@ type Access={
   verify:(turn:ResearchTurn,ctx:string,project?:string)=>void;
 };
 type Review={target:DirectTarget;pin:string;token:string;started:number;deadline:number};
+type SeenRevision=DirectRevision&{conflicted?:true};
 const lifetime=60_000;
 const fields=['title','description','record_state'] as const;
 const driftNotes={
@@ -20,7 +21,7 @@ const driftNotes={
   unchanged:'This version matches the previous observation in this search.',
   updated:'The relay reports a newer version than the last observation in this search.',
   older:'Excerpts withheld. The relay reports an older version than a previous read.',
-  conflict:'Excerpts withheld. The same revision has conflicting content.',
+  conflict:'Conflicting reports for this revision. Excerpts and state are withheld until a newer revision of the same record is reported.',
   replaced:'The project or record identity changed or could not be confirmed. Excerpts and state are withheld.'
 };
 
@@ -29,7 +30,7 @@ const driftNotes={
 export function directResearch({settings,resolve,issue,drop,verify}:Access){
   // Only store fingerprints for the same search. Never retain the response,
   // excerpts or the search text in a cross-turn record history.
-  const catalogs=new WeakMap<ResearchTurn,{basis:string;seen:Map<string,DirectRevision>}>();
+  const catalogs=new WeakMap<ResearchTurn,{basis:string;seen:Map<string,SeenRevision>}>();
   function configured(){
     const policy=settings();
     const sources=directSources(policy?.directSources??[],policy?.connectors);
@@ -37,7 +38,9 @@ export function directResearch({settings,resolve,issue,drop,verify}:Access){
   }
   function suggestions(turn:ResearchTurn){
     const {sources,basis}=configured();
-    catalogs.set(turn,{basis,seen:new Map()});
+    const existing=catalogs.get(turn);
+    if(existing&&existing.basis!==basis)stale();
+    if(!existing)catalogs.set(turn,{basis,seen:new Map()});
     return rankDirectSources(sources,turn.question);
   }
   function current(turn:ResearchTurn){
@@ -100,11 +103,16 @@ export function directResearch({settings,resolve,issue,drop,verify}:Access){
       abort.throwIfAborted();
       check();
       const key=digest(target),revision={recordId,updatedAt,stamp,projectPin};
-      const drift=directDrift(state.seen.get(key),revision);
+      const previous=state.seen.get(key);
+      const comparison=directDrift(previous,revision);
+      // Repeating the first version cannot resolve contradictory evidence.
+      // Only a strictly later update to that identity can replace the pin.
+      const drift=previous?.conflicted&&comparison==='unchanged'?'conflict':comparison;
       const blocked=drift==='older'||drift==='conflict'||drift==='replaced';
       const result=blocked?{status:'limited',limited:true,passages:[]}:researchResourcePassages(turn,text);
       if(active.get(turnId)!==flight||!withinLease())stale();
       if(!blocked)state.seen.set(key,revision);
+      else if(previous&&drift==='conflict')previous.conflicted=true;
       return {version:1,turnId,target,endpoint,expiresAt,observedAt:Date.now(),recordId,updatedAt,stamp,
         ...(!blocked&&recordState!==undefined&&{recordState}),drift,changeNote:driftNotes[drift],...result};
     }finally{

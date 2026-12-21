@@ -7,7 +7,7 @@ import {request} from 'node:http'
 import {isAbsolute} from 'node:path'
 import {SkillsClient} from '@modelcontextprotocol/client/ext/skills'
 import {z} from 'zod'
-import {decode,type Data} from '../contracts.ts'
+import {decode,isRecord,type Data} from '../contracts.ts'
 import {sensitiveModelInput} from '../source-checks.ts'
 import {sensitive} from '../local-search.ts'
 import {invoke} from '../client.ts'
@@ -114,7 +114,51 @@ function loopback(endpoint:string):Wire{
 
 type Budget={deadline:number,remaining:number,bytes:number,signal:AbortSignal;check:(signal?:AbortSignal)=>Promise<void>}
 type ReviewedRead={stamp:string;uri?:string;consumed?:boolean;text?:string}
-function restricted(wire:Wire,budget:Budget,read?:ReviewedRead):Wire{
+function acceptCursor(cursors:Set<string>,cursor:unknown):cursor is string{
+  if(typeof cursor!=='string'||cursors.has(cursor)||cursors.size>=31||cursor.length>1024)return false
+  cursors.add(cursor)
+  return true
+}
+
+// SkillsClient validates entries and walks pages itself. It can end that
+// walk on a repeated cursor and identical page, returning no nextCursor.
+// Require a terminal page on the wire before using any names. Keep the
+// original SDK handler for both JSON and event streams, including errors.
+function skillPages(){
+  const cursors=new Set<string>()
+  let pending:string|number|undefined,next:string|undefined,complete=false,invalid=false,count=0
+  function sent(message:Data){
+    if(invalid||complete||pending!==undefined||message.params?.cursor!==next||
+       typeof message.id!=='string'&&typeof message.id!=='number')return fail()
+    pending=message.id
+  }
+  async function list(client:Awaited<ReturnType<typeof mcpClient>>,skills:SkillsClient,available:number){
+    const transport=client.transport,receive=transport?.onmessage
+    if(!transport||!receive)return fail()
+    transport.onmessage=(message,extra)=>{
+      if('result' in message){
+        const page=message.result
+        if(pending===undefined||!('id' in message)||message.id!==pending||!isRecord(page)||!Array.isArray(page.skills))invalid=true
+        else{
+          count+=page.skills.length
+          if(count>available)invalid=true
+          else if(page.nextCursor===undefined)complete=true
+          else if(acceptCursor(cursors,page.nextCursor))next=page.nextCursor
+          else invalid=true
+        }
+        pending=undefined
+      }
+      receive(message,extra)
+    }
+    try{
+      const listing=await skills.list({},{timeout:4000})
+      if(invalid||!complete||pending!==undefined||listing.nextCursor!==undefined||listing.skills.length!==count)return fail()
+      return listing.skills
+    }finally{transport.onmessage=receive}
+  }
+  return {sent,list}
+}
+function restricted(wire:Wire,budget:Budget,pages:ReturnType<typeof skillPages>,read?:ReviewedRead):Wire{
   return {...wire,async localFetch(target,init){
     const input=new Request(target,init)
     if(input.url!==wire.url.href)return fail()
@@ -122,6 +166,7 @@ function restricted(wire:Wire,budget:Budget,read?:ReviewedRead):Wire{
     const body=await input.clone().text()
     if(--budget.remaining<0||body.length>16384)return fail()
     const message=decode(body)
+    if(message.method==='skills/list')pages.sent(message)
     if(message.method==='resources/read'){
       if(!read?.uri||read.consumed||message.params?.uri!==read.uri)return fail()
       read.consumed=true
@@ -156,7 +201,8 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
     await listen(providers(seed(entry.fixture,{relay:'journey',media:'reuse',work:'me'}[entry.fixture])).handle)
   const items:Item[]=[]
   try{
-    const client=await mcpClient(restricted(wire,budget,read),entry.protocol)
+    const skillWalk=skillPages()
+    const client=await mcpClient(restricted(wire,budget,skillWalk,read),entry.protocol)
     let selected:Data|undefined
     try{
       const caps=client.getServerCapabilities()
@@ -200,10 +246,7 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
           const page:Data=await client.request({method,params},{timeout:4000})
           collect(kind,page[field])
           cursor=page.nextCursor??undefined
-          if(cursor!==undefined){
-            if(cursors.has(cursor)||cursors.size>=31||cursor.length>1024)return fail()
-            cursors.add(cursor)
-          }
+          if(cursor!==undefined&&!acceptCursor(cursors,cursor))return fail()
         }while(cursor!==undefined)
       }
       if(caps.tools)await pages('tools/list','tools','tool')
@@ -212,11 +255,7 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
         await pages('resources/templates/list','resourceTemplates','template')
       }
       if(caps.prompts)await pages('prompts/list','prompts','prompt')
-      if(skills.supported){
-        const listing:Data=await skills.list({},{timeout:4000})
-        if(listing.nextCursor!==undefined&&listing.nextCursor!==null)return fail()
-        collect('skill',listing.skills)
-      }
+      if(skills.supported)collect('skill',await skillWalk.list(client,skills,256-items.length))
       for(const item of items)if(item.mimeType&&resourceNames.get(discoveryLabel(item.name))!==1)delete item.mimeType
       if(read){
         await budget.check()

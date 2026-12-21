@@ -13,9 +13,10 @@
 **What improved in this build**
 
 - [Test reports and patches](ENGINEERING_LOOP.md#keep-test-results-with-a-review) support Node, Go and Python results. A current review can produce a Git patch and a reverse patch. A separate one-time folder comparison flags independent edits.
+- [Design context](ENGINEERING_LOOP.md#use-a-saved-design-in-a-change) links chosen passages and open discussions to coordinated private drafts. Editing the design or a selected discussion invalidates the linked delivery review and patch export.
 - [TypeScript review](ENGINEERING_LOOP.md#check-types-across-files) shows new, remaining and resolved findings and offers one reviewed repair for eligible changes. The compiler reads only the selected snapshots and standard declarations.
 - [Project knowledge](ENGINEERING_LOOP.md#map-project-sources-and-search) traces literal gRPC calls alongside HTTP and preserves column headings with values in short tables for reviewed Chat requests.
-- [Work by voice](ENGINEERING_LOOP.md#check-types-across-files) explains the order of linked changes, requirement evidence and pending checks. A changed requirement invalidates the earlier review. With explicitly selected on-device Code, a short two-file TypeScript change can go through proposal, correction and private save by voice.
+- [Work by voice](ENGINEERING_LOOP.md#check-types-across-files) explains the order of linked changes, requirement evidence and pending checks. A changed requirement invalidates the earlier review. [Connected Code](ENGINEERING_LOOP.md#review-a-code-request-by-voice) can propose changes and one correction to a short selection of up to six TypeScript snapshots. Session consent, each model request and the private save have distinct approvals.
 
 **Which decisions still affect engineering?**
 

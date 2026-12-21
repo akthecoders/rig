@@ -63,6 +63,8 @@ The installer needs a POSIX shell, a writable checkout, curl and tar when fetchi
 
 Start with `./install --local --no-voice` to skip built-in models. Open **Rig menu → Settings** to assign text, code, control, transcription, speech, image and video routes, configure MCP discovery or monitor a local assignment and incident bridge. A single compatible gateway can serve all roles. Review the destination and inputs before enabling a provider. Credentials and activation last only for this daemon session. Use fictional data for integration testing. Studio offers `/settings` and `/models`.
 
+**From design to code.** In Delivery review, choose **Coordinate file changes** to [select saved passages and discussions](docs/ENGINEERING_LOOP.md#use-a-saved-design-in-a-change) alongside source snapshots. On a Mac with local audio, [Work by voice](docs/ENGINEERING_LOOP.md#review-a-code-request-by-voice) can send a separately reviewed TypeScript request to a configured Code provider. Chat permission alone never sends these files.
+
 ### Which model answers my questions?
 
 In **Settings**, enable your provider and select its model for **Chat**. **Ask Rig** uses that assignment. A model available to the coding assistant is separate from a provider enabled inside Rig. For a supported Apple Silicon Mac, `./install --local --audio-only --mac` starts Rig with Whisper and local playback. A fresh profile leaves **Chat**, **Code** and **Control** unassigned. Choose **Chat** for questions. Control requires its own choice. Existing assignments are preserved, so check **Settings** when changing modes. [Connected setup and limits](docs/ENGINEERING_LOOP.md#connected-questions)

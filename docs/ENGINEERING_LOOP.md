@@ -157,6 +157,16 @@ If new, changed or expired evidence appears after a match, reopen the goal and r
 
 **Spoken review.** In a supported private work session try “Check file one” or “Check the proposed file draft.” For a reported syntax error, “Fix syntax errors” requests one local Code revision. A failed repair retains the earlier proposal. Review the new diff and confirm the private save separately.
 
+### Use a saved design in a change
+
+1. Save the design as a private revision in the current task. Open **Work plan → Delivery review → Coordinate file changes**. Pick the files. Choose **Add design context** on the web or **Add saved design** on Mac.
+2. Pick one saved document. Select one to eight passages. Optionally include up to four open discussions attached to those passages. Inspect the complete messages, including replies. Drafts, pending replacements, detached threads and document-wide comments stay outside the selection. The picker shows up to 25 recent eligible documents. It reports omitted content.
+3. Open the files. Edit manually or review the Code request and destination. The request contains the selected source texts, the chosen passages and discussions, and any included requirement text or instruction. Rig omits document titles, filenames, authors and internal IDs from the added metadata. Check the text itself for private information. A large request may require a smaller selection or manual editing.
+4. Inspect the changes and save private drafts. Rig keeps the links across restart, ordinary edits and delivery repairs. A changed document revision, edited or resolved selected thread, or stale source stops the review. Reopen the affected drafts with current passages. When only the link needs updating, preview and save the design refresh. It advances the draft revision while preserving the text. Discarding a draft clears its link.
+5. If the design cited a file that this change superseded, the delivery identifies the pre-edit observation. That exception requires the original grant and an exact current successor in the same bundle. Refresh stale sources before using that design for a new model request.
+
+In Studio, run `/delivery designs` and `/delivery design 1`. Choose numbered sections and discussions, then use the file IDs from `/proposal-files`. For example, `/delivery change-open {"fileIds":["FILE_ID"],"sections":[1],"discussions":[1]}` includes the first discussion when it belongs to the first section. Omit `discussions` to include only the passage. Review the request with `/delivery change-model`. Sending and saving require separate confirmations.
+
 ### Check types across files
 
 1. In **Work plan → Delivery review → Coordinate file changes**, select the TypeScript files you want to edit and the callers you want to check. Include the original request if you want the option to ask a Code model for a repair.
@@ -168,7 +178,14 @@ The [local compiler](../src/delivery/typecheck-thread.ts) checks strict ES2022 t
 
 The optional repair needs a short, eligible set of source files with newly reported errors. The request includes the proposed file bodies, original instruction, any linked requirement and error codes with locations. Check the actual text for sensitive information. The review expires after three minutes and a change to the original selection requires a fresh review. The compiler works without a model.
 
-**Two files by voice.** With on-device Code explicitly selected, open Work by voice in a private task and say “List files.” For two small TypeScript source snapshots try “Draft code for files one and two saying raise the retry limit to three.” Listen to the exact request and complete its challenge. Try “Show type errors”, “Fix type errors”, “Show coordinated diff” and “Save coordinated draft.” Each model request and save has a separate review. A spoken save needs clear type and syntax checks. “Discard coordinated draft” clears the proposal. An expired correction requires a fresh request. Use the manual review screen for a connected Code provider, more than two files or a long review. Rig never switches to the local engine to satisfy this command.
+### Review a Code request by voice
+
+On Mac, configure **Code** in Settings. Keep transcription and playback local. A connected text model works with the audio-only install. Choose a Chat route for the conversation. Open **Work by voice** with **⇧⌘L** in a private task. Review the primary Code address and any fallback before enabling **Allow reviewed Code requests** for the session. It starts off. Chat consent is separate. Local Code remains available when selected in Settings.
+
+1. Say “List files.” For a short TypeScript selection try “Draft code for files one and two saying raise the retry limit to three.” With connected Code, you can also say “Draft code for file one saying raise the limit.” Select up to six distinct TypeScript implementation snapshots. Long requests require manual review.
+2. Review the destination, instruction and file texts. Use “Next part” until the confirmation phrase appears. “Dismiss review” cancels. The request sends the instruction and selected texts. Rig adds no file paths, other documents, task history or audio. An active, explicitly shown fallback may receive the same request after an availability failure. Ending a session cancels pending work. It cannot recall data already sent.
+3. Try “Show type errors”, “Fix type errors” and “Show coordinated diff”. A correction sends the proposed texts and diagnostic codes and locations with the original instruction. It needs its own review. An expired correction requires a new request. The microphone stays closed during connected reply playback and reviews.
+4. Say “Save coordinated draft” for a separate private save after clear type and syntax checks, or “Discard coordinated draft” to clear the proposal. Project tests and checkout writes remain disabled. Use the design picker for changes that need explicit document or discussion context.
 
 For a prepared delivery, try “Show delivery order”, “Show requirement proof”, “Show pending checks” or “What is next for this delivery?” in Work by voice. The answer distinguishes supplied evidence from checks Rig ran. A changed requirement invalidates linked review information.
 

@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='e343c28f86096af30eee952b273b853dcd804747';
+export const revision='e62d2c80ba53df49944ebdc01324401ccd7fbedc';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -53,7 +53,7 @@ export const register=[
     'A direct remote service adapter belongs to F28. Coverage depends on the supported language and available facts.',
     'src/context/ src/impact/ src/map-reader.ts src/checkout.ts'),
   row('F12',ops,'Connector discovery and use','built',
-    'Rank MCP capabilities and saved GitHub, GitLab and Jira routes for a private question. Require reviewed reads, recheck the catalog and withhold conflicting replies.',
+    'Rank MCP capabilities and saved GitHub, GitLab and Jira routes for a private question. Review reported lifecycle separately and withhold conflicting replies or changed project identities.',
     'Direct reads are limited to four record types through an approved loopback relay. F28 tracks provider integration.',
     'src/lab/manifest.ts src/goals/options.ts src/goals/resources.ts src/research-connectors.ts src/research-resources.ts src/direct/ src/model/routes.ts ui/workspace/settings.js src/studio-adaptive.ts ui/workspace/adaptive-knowledge.js mac/Sources/HarnessMac/ResearchResources.swift mac/Sources/HarnessMac/DirectResearch.swift src/controlled-research.ts src/service-inputs.ts src/rpc.ts'),
   row('F13',client,'Screen understanding','partial',
@@ -117,13 +117,13 @@ export const register=[
     'Actual website actions and remote origins still require separate authority and engineering. A reviewed local read cannot submit a form.',
     'mac/Sources/HarnessMac/GuidePageRead.swift mac/Sources/HarnessMac/GuidePageReadReview.swift mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/LocalGuideSite.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift'),
   row('F28',ops,'Live engineering integrations','partial',
-    'Read a reviewed Prometheus window from a local relay and flag ambiguous or missing samples. Accept scoped event feeds, revision observations, MCP resources and direct issue and pull request records.',
+    'Read selected Prometheus samples or an exact Loki count through a local relay. Distinguish a reported zero from incomplete coverage. Check provider events and compare issue status across repeated reads.',
     'Connect named ticket, Git, paging, log and metrics sources and verify each provider independently.',
     'src/direct/ src/studio-observations.ts ui/workspace/observations.js mac/Sources/HarnessMac/PrometheusRead.swift src/incident-feed.ts src/provider-intake.ts src/incident-envelope.ts src/context/revision-bridge.ts src/lab/manifest.ts src/service-inputs.ts'),
   row('F29',delivery,'Publish a PR and observe CI','partial',
-    'Review one exact pull request read through a local relay. Cross-check the private proof, current branch tips, protection and selected CI. Refuse changed or ambiguous evidence.',
+    'Compare a selected pull request and workflow run through a local relay. Detect changed revisions, protection, workflow outcomes and new attempts while preserving earlier failures.',
     'Submission, independent provider receipts and recovery after an uncertain write still need explicit repository authority. A readback cannot prove submission.',
-    'src/delivery/forge.ts src/delivery/correlation.ts src/delivery/index.ts src/delivery/pull-observation.ts src/direct/observations.ts src/studio-observations.ts ui/workspace/observations.js mac/Sources/HarnessMac/PullReadback.swift'),
+    'src/delivery/forge.ts src/delivery/correlation.ts src/delivery/index.ts src/delivery/pull-observation.ts src/direct/actions.ts src/direct/observations.ts mac/Sources/HarnessMac/ActionsReadback.swift src/studio-observations.ts ui/workspace/observations.js mac/Sources/HarnessMac/PullReadback.swift'),
   row('F30',ops,'Service recovery and rollout','partial',
     'Report readiness from the constrained database role, tenant rows and independent journal. Recover from connection loss and fence missing or mismatched state across service restarts.',
     'Complete independent service failover and staging observation paths, then exercise agreed recovery limits.',

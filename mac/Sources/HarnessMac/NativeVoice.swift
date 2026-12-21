@@ -579,6 +579,11 @@ final class NativeVoice {
     private var submit:((String)->Void)?
     private var conversation:((String)->Void)?
     private(set) var turnsLeft = 0
+    struct PanelCapture {
+        let turns: Int
+        let current: @MainActor () -> Bool
+    }
+    @ObservationIgnored private var panelCapture: PanelCapture?
     var conversing: Bool { conversation != nil }
     var idle:Bool { phase == "Idle" }
     var reading:Bool { phase == "Preparing audio" || phase == "Speaking" }
@@ -719,6 +724,7 @@ final class NativeVoice {
         phase = "Idle"
     }
     func cancel(){
+        panelCapture = nil
         conversation = nil
         workConversation = false
         activeWorkChat = nil
@@ -742,19 +748,25 @@ final class NativeVoice {
         includeCheckpoint = false; allowInterruptions = false; issue = ""
     }
     func startConversation(workSession:Bool = false, workChat selected:WorkChatRoute? = nil,
-                           workCode:WorkChatRoute? = nil, _ completed:@escaping (String)->Void) {
+                           workCode:WorkChatRoute? = nil, panel:PanelCapture? = nil, _ completed:@escaping (String)->Void) {
         guard canTranscribe, canSpeak, idle, NSApp.isActive,
               workSession ? admitsWorkChat(selected) && admitsWorkCode(workCode) :
                   selected == nil && workCode == nil && (talkLocal || canReviewConversation) else { return }
+        if let panel {
+            guard workSession, selected == nil, workCode == nil, audioLocal, transcribeLocal, speakLocal,
+                  !conversing, (1...4).contains(panel.turns), panel.current(),
+                  AVCaptureDevice.authorizationStatus(for:.audio) == .authorized else { return }
+        }
+        panelCapture = panel
         workConversation = workSession
         activeWorkChat = selected
         activeWorkCode = workCode
         interruptedWithoutRequest = false
         conversation = completed
-        interruptThisConversation = allowInterruptions && localConversationAudio && revision != nil
-        turnsLeft = workSession ? Self.workConversationLimit : Self.conversationLimit
+        interruptThisConversation = panel == nil && allowInterruptions && localConversationAudio && revision != nil
+        turnsLeft = panel?.turns ?? (workSession ? Self.workConversationLimit : Self.conversationLimit)
         listenForTurn()
-        if talkLocal || speakLocal || chatLocal,let revision {
+        if panel == nil, talkLocal || speakLocal || chatLocal,let revision {
             let token = generation
             Task { [weak self] in
                 guard let self,self.conversing,self.talkLocal || self.speakLocal || self.chatLocal,
@@ -764,6 +776,7 @@ final class NativeVoice {
         }
     }
     private func listenForTurn() {
+        guard panelCapture?.current() != false else { cancel(); return }
         begin { [weak self] text in self?.completeTurn(text) }
     }
     private func completeTurn(_ text:String) {
@@ -838,8 +851,11 @@ final class NativeVoice {
         let token = generation
         let handsFree = conversing
         Task { [self] in
-            let permission = await AVCaptureDevice.requestAccess(for:.audio)
-            guard generation == token, NSApp.isActive else {
+            guard generation == token else { return }
+            let permission: Bool
+            if panelCapture != nil { permission = AVCaptureDevice.authorizationStatus(for:.audio) == .authorized }
+            else { permission = await AVCaptureDevice.requestAccess(for:.audio) }
+            guard generation == token, NSApp.isActive, panelCapture?.current() != false else {
                 if generation == token { cancel() }
                 return
             }
@@ -874,7 +890,7 @@ final class NativeVoice {
                 if handsFree {
                     while clock.now < deadline {
                         guard let self,self.generation == token else { return }
-                        guard NSApp.isActive,self.engine?.isRunning == true else { self.cancel();return }
+                        guard NSApp.isActive,self.engine?.isRunning == true,self.panelCapture?.current() != false else { self.cancel();return }
                         if samples.pauseDetected,self.finishCapture(requireQuiet:samples.usesEarlyTranscription) { return }
                         self.startEarlyTranscript(samples,token:token)
                         try await Task.sleep(for:.milliseconds(samples.usesEarlyTranscription ? 30:60))
@@ -893,7 +909,7 @@ final class NativeVoice {
         input.installTap(onBus:0,bufferSize:2048,format:format){ buffer,time in samples.add(buffer, at:time) }
     }
     private func transcriptionIsCurrent(_ token:UUID,revision modelRevision:String?) -> Bool {
-        generation == token && revision == modelRevision && NSApp.isActive
+        generation == token && revision == modelRevision && NSApp.isActive && panelCapture?.current() != false
     }
     private func newTranscript(_ input:VoiceSamples.Input,token:UUID,revision modelRevision:String?,builtinOnly:Bool) -> TranscriptJob {
         let id = UUID()
@@ -1233,6 +1249,7 @@ final class NativeVoice {
                 guard let parts = Self.speechParts(answer,local:self.speakLocal) else { throw VoiceIssue.output }
                 @MainActor func checkOwner() throws {
                     guard !Task.isCancelled, self.generation == token, self.revision == modelRevision,
+                          self.panelCapture?.current() != false,
                           verifyTrend == nil || (self.audioLocal && self.speakLocal),
                           self.canSpeak, NSApp.isActive, !continueConversation || self.conversing
                     else { throw CancellationError() }

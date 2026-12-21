@@ -121,7 +121,8 @@ struct RigWorkspace: View {
             m.voice.cancel()
             m.guide.revoke()
             adaptiveSheet = AdaptiveSheet(client:AdaptiveClient(m,project:request.selection.project,
-                                                                work:request.selection.work,initial:request.page,host:host))
+                                                                work:request.selection.work,initial:request.page,host:host,
+                                                                guidance:voiceWork.takePanelGuidance(for:request)))
             return
         }
         if let desired = outcome["focusMode"] as? Bool, !home, m.selected, m.body.isEmpty {

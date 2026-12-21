@@ -7,6 +7,7 @@ import {reviewCheckout} from './delivery/checkout-review.ts';
 import {replacement} from './model/replacement.ts';
 import {actionsBasis} from './direct/actions.ts';
 import {drive,type WorkModels} from './voice-work.ts';
+import {panelGuide} from './panel-guidance.ts';
 import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
 import {goalReport} from './goals/report.ts';
 import {goals} from './goals/index.ts';
@@ -1182,13 +1183,34 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(p)fail(400,'No project filter expected.');
       only(a,'');
       return {...owner,contextId:issue('context','',{},8*3600_000),projects:db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY name,id').all().map(r=>project(String(r.id))),
-        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1']:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryActionsReadback.v1']:[]),
+        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryActionsReadback.v1']:[]),
           ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
     }
     resolve(a.contextId,'context','');
     if(op==='assistant.capabilities'){
       if(p)active(p);
       return {version:1,actions:capabilities,scope:'Discovery only. Each operation checks current authority.'};
+    }
+    if(op==='assistant.panelGuide'){
+      if(voiceReceipt||team||!workModels||workModels.deterministic)missing();
+      const current=resolve(a.contextId,'context','');
+      requestSignal?.throwIfAborted();
+      if(current.work||!workModels.available(id(a.revision)))stale();
+      if(p){
+        const project=ownedProject(p);
+        expected(a.projectRevision,project.localRevision);
+        expected(a.checkoutGeneration,project.checkoutGeneration);
+        if(a.focus!==undefined){
+          only(a.focus,'workItemId taskId sessionId taskRevision');
+          const selected=session(db,p,a.focus,actor);
+          expected(a.focus.taskRevision,selected.taskRevision);
+        }
+      }else{
+        if(a.projectRevision!==undefined||a.checkoutGeneration!==undefined||a.focus!==undefined)missing();
+        const actual=db.prepare('SELECT profile_id AS profileId, device_id AS deviceId, principal_id AS principalId, generation FROM store_identity').get();
+        if(!actual||digest(actual)!==digest(owner))missing();
+      }
+      return panelGuide(a,!!p,!!a.focus);
     }
     const typed=op==='assistant.command'||op==='assistant.commandConfirm';
     if(typed||op==='assistant.endDrive'||op==='assistant.drive'||op==='assistant.voiceConfirm'){

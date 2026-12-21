@@ -286,13 +286,13 @@ struct AdaptiveDeliveryView: View {
                     c.perform { choose(try await c.call("delivery.get",["deliveryId":r.str("deliveryId")],task:true)) }
                 } }
             }.disabled(list.isEmpty)
-            Button("New delivery") { choose([:]) }
-            Button("Coordinate file changes") { coordinating = true }
+            Button("New delivery") { choose([:]) }.panelVoiceControl(.newDelivery)
+            Button("Coordinate file changes") { coordinating = true }.panelVoiceControl(.coordinate)
             Spacer()
             Button("Refresh") { c.perform {
                 try await load()
                 if !draft.isEmpty { choose(try await c.call("delivery.get",["deliveryId":draft.str("deliveryId")],task:true)) }
-            } }
+            } }.panelVoiceControl(.refresh)
         }
         if draft.isEmpty || editing { editor } else { detail }
     }

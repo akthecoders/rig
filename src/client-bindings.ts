@@ -118,6 +118,9 @@ rig.commands.input = @form
 rig.workspace.privateCommands rig.commands.review rig.commands.summary rig.commands.detail rig.voiceWork.localCommands = @view
 rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.codeConsent = @workCode
+rig.voiceWork.panelConsent = @form
+rig.panelVoice = @playback assistant.panelGuide
+rig.panelVoice.stop rig.panelVoice.finish = @playback
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm assistant.endDrive project.get work.get inbox.list
 rig.voiceWork.end = @playback assistant.endDrive
 rig.voiceWork.openProposal = @playback assistant.endDrive project.get delivery.changeOpen delivery.changePreview
@@ -587,6 +590,7 @@ const componentPolicies=[
   ['settings.intake.js intake.js','Review a subscription or import supplied evidence','current local project and one reviewed request','inspect intake status and refresh the inbox'],
   ['PersonalPresentation.swift preferences.js','Review local presentation and learning choices','current person and selected scope','reload preferences and revision'],
   ['ReviewScreen.swift review.js index.html','Navigate, edit or review a document and its discussions','current document, thread and session revisions','reopen draft or check the document and discussion history'],
+  ['AdaptivePanelVoice.swift','Describe only visible panel roles in Rig','single foreground sheet, current local audio route and explicit panel opt-in','end guidance and reopen from the active view'],
   ['VoiceWorkspace.swift VoiceCodeProposal.swift speech.js voice-service.ts voice-client.ts','Control a local conversation or invoke a selected voice route','opted-in session and current input route','check microphone, cancel and inspect the current receipt'],
   ['reports.js','Inspect selected evidence','authorized project snapshots','refresh the report and its citations'],
   ['studio-terminal.ts cli.ts daemon.ts web.ts','Route a device command or render a result','authenticated local session with operation-specific authority','use the original request ID or reopen the current view'],

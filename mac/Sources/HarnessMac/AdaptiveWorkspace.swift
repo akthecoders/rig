@@ -58,6 +58,7 @@ final class AdaptiveClient: Identifiable {
     let title: String
     private let stamp: [String]
     let initial: AdaptivePage
+    let panelVoice: AdaptivePanelVoice?
     @ObservationIgnored private weak var host: NSWindow?
     @ObservationIgnored private var pending: Task<Void,Never>?
     @ObservationIgnored weak var folderPanel: NSOpenPanel?
@@ -67,8 +68,10 @@ final class AdaptiveClient: Identifiable {
     var message = ""
     var invalid = false
 
-    init(_ model: RigState, project: String, work: Bool, initial: AdaptivePage, host: NSWindow) {
+    init(_ model: RigState, project: String, work: Bool, initial: AdaptivePage, host: NSWindow,
+         guidance: AdaptivePanelVoice? = nil) {
         self.initial = initial
+        panelVoice = guidance
         self.host = host
         keyID = NSApp.keyWindow.map(ObjectIdentifier.init)
         self.model = model
@@ -98,11 +101,23 @@ final class AdaptiveClient: Identifiable {
         keyID = window.map(ObjectIdentifier.init)
     }
 
+    // Choosers and nested dialogs can belong to this workspace without
+    // being the exact sheet that received the one-time microphone handoff.
+    func directSheet(_ window:NSWindow, request:CommandPanelRequest) -> Bool {
+        guard current, let host, request.window == ObjectIdentifier(host), host.attachedSheet === window,
+              window.sheetParent === host, window.attachedSheet == nil, window === NSApp.keyWindow,
+              window.isKeyWindow, window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
+              folderPanel == nil, initial == request.page, request.selection.project == project,
+              request.selection.work == work else { return false }
+        return true
+    }
+
     var current: Bool {
         active && keyID != nil && !invalid && stamp == Self.scope(model) && NSApp.isActive &&
             host?.isVisible == true && host?.isMiniaturized == false && owns(NSApp.keyWindow)
     }
     func close() {
+        panelVoice?.stop()
         active = false
         pending?.cancel()
         pending = nil
@@ -143,6 +158,7 @@ struct AdaptiveWorkspace: View {
     let client: AdaptiveClient
     @State private var page: AdaptivePage
     @Environment(\.dismiss) private var dismiss
+    private var guiding: Bool { client.panelVoice?.presented == true }
     init(client: AdaptiveClient) {
         self.client = client
         _page = State(initialValue:client.initial)
@@ -158,13 +174,17 @@ struct AdaptiveWorkspace: View {
                 }
                 Spacer()
                 if client.busy { ProgressView().controlSize(.small) }
-                Button("Close") { client.close(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Close") { client.close(); dismiss() }
+                    .keyboardShortcut(guiding ? nil : KeyboardShortcut.cancelAction).panelVoiceControl(.close)
             }
             Picker("Workspace view", selection:$page) {
                 ForEach(AdaptivePage.allCases.filter { p in
                     client.model.capabilities.contains(p.capability) && (p == .research || (p == .context ? !client.project.isEmpty : client.work))
                 }) { p in Text(p.rawValue).tag(p) }
-            }.pickerStyle(.segmented).labelsHidden().disabled(client.busy)
+            }.pickerStyle(.segmented).labelsHidden().disabled(client.busy || guiding).panelVoiceControl(.panels)
+            if let session = client.panelVoice, session.presented {
+                PanelVoiceBar(session:session,client:client)
+            }
             if client.current && !client.message.isEmpty { Text(verbatim:client.message).foregroundStyle(.orange).accessibilityAddTraits(.updatesFrequently) }
             Divider()
             if client.current && !client.invalid {
@@ -178,11 +198,13 @@ struct AdaptiveWorkspace: View {
                         case .delivery: AdaptiveDeliveryView(c:client)
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(2)
-                }.disabled(client.busy)
+                }.disabled(client.busy || guiding)
             } else {
                 ContentUnavailableView("Reopen this view from the current workspace",systemImage:"lock")
             }
         }.padding(22).frame(minWidth:610,idealWidth:770,minHeight:465,idealHeight:630)
+        .environment(client.panelVoice)
+        .onChange(of:page) { _,_ in client.panelVoice?.stop() }
         .privacySensitive()
         .onDisappear { client.close() }
     }
@@ -781,11 +803,12 @@ struct AdaptiveGoalsView: View {
                     }
                 }
             }.disabled(saved.isEmpty || editing)
-            Button("New goal",systemImage:"plus") { newGoal() }.disabled(editing)
+            Button("New goal",systemImage:"plus") { newGoal() }.disabled(editing).panelVoiceControl(.newGoal)
             Spacer()
             Button("Refresh",systemImage:"arrow.clockwise") { c.perform { requirementReview = nil; try await load() } }
                 .disabled(editing)
                 .help(editing ? "Cancel the current edit to refresh its evidence." : "Reload goals and evidence")
+                .panelVoiceControl(.refresh)
         }
         if !editing, requirementReview == nil, intakePlan.int("version") == 1, !intakePlan.rows("inputs").isEmpty,
            goal.isEmpty || ["stale","cancelled"].contains(goal.str("status")) {

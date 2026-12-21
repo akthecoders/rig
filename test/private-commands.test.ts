@@ -454,3 +454,30 @@ test('explicit private panel navigation is literal, scoped, nonreplayable and ca
   assert.equal((await request('open private skills panel and save a draft')).display,undefined);
   assert.equal((await rpc('work.get',focus)).drafts.length,0);
 });
+
+test('panel guidance rechecks local audio, project and current session without importing command or field content',async t=>{
+  const revision=randomUUID(),{rpc,view,focus}=await setup(t,revision);
+  const {localRevision:projectRevision,checkoutGeneration}=await rpc('project.get');
+  const selected={revision,projectRevision,checkoutGeneration,page:'delivery',intent:'controls',
+    controls:['close','coordinate','newDelivery','panels','refresh','stop'],focus:{...focus,taskRevision:'1'}};
+  const ask=(a:Data={})=>rpc('assistant.panelGuide',{...selected,...a});
+  const result=await ask();
+  assert.deepEqual(Object.keys(result).sort(),['controls','intent','page','summary','validForMs','version']);
+  assert.equal(result.validForMs,3000);
+  assert.deepEqual(result.controls,selected.controls);
+  assert.match(result.summary,/Coordinate file changes/);
+  assert.doesNotMatch(result.summary,/compaction|segment size/i);
+  for(const bad of [{revision:randomUUID()},{projectRevision:'100'},{checkoutGeneration:'500'},
+    {focus:{...selected.focus,sessionId:randomUUID()}},{focus:{...selected.focus,taskRevision:'4'}},
+    {controls:['stop','stop']},{controls:['stop','close']},{controls:['approve','stop']},{controls:['question','stop']},
+    {controls:['newDelivery']},{controls:['constructor','stop']},{intent:'confirm'},{text:'publish'}, {page:'__proto__'}])
+    await assert.rejects(ask(bad));
+  const global={revision,page:'research',intent:'location',controls:['stop']};
+  assert.match((await rpc('assistant.panelGuide',global,null)).summary,/Research/);
+  await assert.rejects(rpc('assistant.panelGuide',{...global,page:'context'},null));
+  await assert.rejects(rpc('assistant.panelGuide',{...global,page:'goals',projectRevision,checkoutGeneration}));
+  await rpc('assistant.drive',{...view,revision,text:'open delivery review panel'});
+  await assert.rejects(ask());
+  await rpc('assistant.endDrive',{stream:view.stream});
+  assert.deepEqual(await ask(),result);
+});

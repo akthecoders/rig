@@ -64,6 +64,20 @@ final class VoiceWorkspaceSession {
     private var navigationLocal = false
     private var navigationChat: WorkChatRoute?
     private var navigationCode: WorkChatRoute?
+    var canGuidePanels:Bool { model.capabilities.contains("panelVoice.v1") }
+    var guidePanels = false {
+        didSet { panelRoute = guidePanels ? PanelAudioRoute(voice) : nil }
+    }
+    private var panelRoute: PanelAudioRoute?
+    @ObservationIgnored private var handoff: AdaptivePanelVoice?
+
+    // Available only during the synchronous, verified voice navigation.
+    // An ordinary sheet, a later reopen or a typed command cannot claim it.
+    func takePanelGuidance(for request:CommandPanelRequest) -> AdaptivePanelVoice? {
+        defer { handoff = nil }
+        guard let handoff, handoff.request == request else { return nil }
+        return handoff
+    }
     private(set) var approvedChat: WorkChatRoute?
     private(set) var approvedCode: WorkChatRoute?
     var routeOffered: Bool {
@@ -105,6 +119,7 @@ final class VoiceWorkspaceSession {
         approvedCode = enabled && voice.workCode == offer ? offer : nil
     }
     func routeChanged() {
+        if panelRoute != PanelAudioRoute(voice) { guidePanels = false }
         guard presented, consent && !routesMatch || approvedChat != nil && approvedChat != voice.workChat ||
                 approvedCode != nil && approvedCode != voice.workCode else { return }
         if stage == .running || stage == .paused || stage == .starting {
@@ -143,6 +158,7 @@ final class VoiceWorkspaceSession {
         context = model.context
         sessionLocation = location
         consent = false
+        guidePanels = false
         approvedChat = nil
         approvedCode = nil
         measureTrial = false
@@ -345,11 +361,17 @@ final class VoiceWorkspaceSession {
                         end(message:"Finish any review and request the panel again from the current workspace.")
                         return
                     }
-                    // Shut down capture and invalidate the review stream before
-                    // presenting the sheet. Never speak or cache sheet contents.
+                    // End the work session even when the operator explicitly
+                    // requested separate on-device orientation in this panel.
+                    let route = panelRoute, remaining = voice.turnsLeft
                     operation = nil
                     end(close:true)
+                    if canGuidePanels, let route, route == PanelAudioRoute(voice), remaining > 0, let cleanup {
+                        self.handoff = AdaptivePanelVoice(request:request,model:model,route:route,
+                                                         remaining:remaining,cleanup:cleanup)
+                    }
                     navigate(["verifiedPanel":request])
+                    self.handoff = nil
                     return
                 }
                 if result["settingsChanged"] as? Bool == true {
@@ -600,6 +622,7 @@ final class VoiceWorkspaceSession {
         stage = .ended
         status = message
         consent = false
+        guidePanels = false
         approvedChat = nil
         approvedCode = nil
         measureTrial = false
@@ -710,6 +733,13 @@ struct VoiceWorkspace: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     connectedRoutes
+                    if !active, session.stage != .paused, session.canGuidePanels, let route = PanelAudioRoute(session.voice) {
+                        Toggle("Continue with local panel guidance",isOn:$session.guidePanels)
+                            .toggleStyle(.checkbox).accessibilityIdentifier("rig.voiceWork.panelConsent")
+                        Text("After a spoken open-panel request, Rig ends Work by voice and listens in that panel for up to four remaining turns or 90 seconds. Only panel names and visible controls. No approvals, Chat, Code or reading private content. Escape stops the microphone.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim:route.input+" · "+route.output).font(.caption)
+                    }
                     if session.voice.trialTimings.enabled {
                         DisclosureGroup("Local timing results") {
                             VStack(alignment:.leading, spacing:6) {

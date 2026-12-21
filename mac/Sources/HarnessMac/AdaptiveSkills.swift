@@ -514,7 +514,7 @@ struct AdaptiveSkillsView: View {
             Menu("Saved skills") {
                 AdaptiveRows(rows:skills) { s in Button(menuLabel(s)) { c.perform { select(try await c.call("skill.get",["skillId":s.str("skillId")],task:true)) } } }
             }.disabled(skills.isEmpty)
-            Button("Teach a skill") { select([:]) }
+            Button("Teach a skill") { select([:]) }.panelVoiceControl(.teach)
             if !demonstrations.isEmpty {
                 Menu("Saved demonstrations") {
                     AdaptiveRows(rows:demonstrations) { row in
@@ -529,7 +529,7 @@ struct AdaptiveSkillsView: View {
             Button("Refresh") { c.perform {
                 try await reload()
                 if !selected.isEmpty { select(try await c.call("skill.get",["skillId":selected.str("skillId")],task:true)) }
-            } }
+            } }.panelVoiceControl(.refresh)
         }.disabled(correcting)
         if !copied.isEmpty {
             Panel {

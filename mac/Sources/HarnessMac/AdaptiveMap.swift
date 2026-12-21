@@ -362,11 +362,13 @@ struct AdaptiveResearchView: View {
     var body: some View {
         Panel {
             TextField(result.isEmpty ? "Ask about saved work" : "Ask a follow-up",text:$question,axis:.vertical).lineLimit(2...5)
+                .panelVoiceControl(.question)
             Picker("Sources",selection:$mode) {
                 Text("Automatic").tag("auto"); Text("Private saved work").tag("private"); Text("Include project snapshots").tag("context")
-            }
+            }.panelVoiceControl(.sources)
             HStack {
                 Button("Search") { ask() }.disabled(question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).buttonStyle(.borderedProminent)
+                    .panelVoiceControl(.search)
                 if !result.isEmpty {
                     if result["canWiden"] as? Bool == true { Button("Include context") { ask(true) } }
                     Button("End thread") { c.perform {
@@ -761,6 +763,7 @@ struct AdaptiveMapView: View {
             Text("Generation \(generation)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             Spacer()
             Button("Reload map",systemImage:"arrow.clockwise") { c.perform { try await load() } }
+                .panelVoiceControl(.reloadMap)
         }
         if !c.model.capabilities.contains("centralBoard.v1") { AdaptiveEventImport(c:c) }
         if localRevisions { RevisionWatchView(c:c,status:$revisionStatus) }

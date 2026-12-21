@@ -288,26 +288,21 @@ export async function openJourney({call,api,current,task,reviewedPlan,go,scopeKe
     say('');
     render();
     try{
-      const config=await api('settings',{});
+      const config=await api('provider-status');
       if(!alive())return;
-      const code=config.config.routes.code;
-      const hasCode=code&&(code.provider==='builtin'?config.builtin:config.active.includes(code.provider));
-      const chat=config.config.routes.chat;
-      const hasChat=chat&&(chat.provider==='builtin'?config.builtin:config.active.includes(chat.provider));
-      // Prefer a second route for critique when both are available. The
-      // proposal remains subject to a separate evidence-bound review.
-      const role=stage==='critique'&&hasChat?'chat':hasCode&&(stage==='implementation'||stage==='testing'||!hasChat)?'code':'chat';
-      const route=config.config.routes[role];
-      const provider=config.config.providers.find(provider=>provider.id===route?.provider);
-      if(!route||route.provider==='builtin'&&!config.builtin||route.provider!=='builtin'&&!config.active.includes(route.provider)){
-        sample={stage,context:'',destination:'No saved model is available. Open Settings or continue with manual notes.'};
+      // A stage always asks its designated role. Only the daemon can choose
+      // a backup, and both possible destinations appear in this review.
+      const role=['implementation','testing'].includes(stage)?'code':'chat';
+      const destination=role==='code'?config.codeDestination:config.designDestination;
+      const capability=role==='code'?'Code':'Chat';
+      if(!config[role]||!destination||!config.revision){
+        sample={stage,context:'',destination:capability+' is unavailable. Connect a model in Settings or continue with manual notes.'};
       }else{
-        const capability=role==='code'?'Code for implementation and checks':stage==='critique'?'Chat for critique':'Chat for analysis';
         const prior=state.stages.filter(s=>s.status==='accepted').map(s=>[s.stage,s.text,s.analysis?.summary,
           ...(s.analysis?.gaps??[])].filter(Boolean).join(' · ')).reverse().join('\n');
         const reviewedContext=[readDraft().text,prior].filter(Boolean).join('\n').slice(0,4000).toWellFormed();
         sample={stage,role,revision:config.revision,context:reviewedContext,
-          destination:capability+' · '+(route.provider==='builtin'?'On-device · '+route.model:provider.label+' · '+route.model+' · '+provider.url)};
+          destination:capability+' · '+destination};
       }
     }catch(reason){error(reason);}
     finally{working=false;render();}

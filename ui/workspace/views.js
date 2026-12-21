@@ -30,7 +30,7 @@ export function panel(key,tasks){
 }
 export function assistantInput({chat,result,mode,task,attach,paper,query,spoken,talk,thinking,handsFree,interruptions,researchAvailable,compact=false}){
   const answered=chat.length||result||thinking;
-  const bubbles=chat.map((t,i)=>`<div class="bubble ${t.role}"><small>${t.role==='user'?'You':'Rig · AI suggestion'}</small>${esc(t.content)}${t.role==='assistant'?'<div class="actions">'+(mode.speak?button('listen',ic('wave')+' Read aloud','',i):'')+(task?button('apply','Review as next step','',i):'')+(paper?button('append','Add to document draft','',i):'')+'</div>':''}</div>`).join('');
+  const bubbles=chat.map((t,i)=>`<div class="bubble ${t.role}"><small>${t.role==='user'?'You':'Rig · AI suggestion'+(t.fallbackModel?' · Fallback assignment · '+esc(t.fallbackModel):'')}</small>${esc(t.content)}${t.role==='assistant'?'<div class="actions">'+(mode.speak?button('listen',ic('wave')+' Read aloud','',i):'')+(task?button('apply','Review as next step','',i):'')+(paper?button('append','Add to document draft','',i):'')+'</div>':''}</div>`).join('');
   return `${answered?`<div class="aRecap" aria-live="polite">${bubbles}${thinking?'<p>Checking your request…</p>':''}
     ${result?`<section class="stack">${result.request?`<div class="bubble user"><small>You</small>${esc(result.request)}</div>`:''}<h2>${esc(result.summary)}</h2>${result.choices.map((t,i)=>workItem(t,i,'choose','aOption')).join('')}
     ${result.cta?button(result.cta.id,esc(result.cta.label),'aWorkspace'):''}</section>`:''}</div>`:''}

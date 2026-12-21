@@ -22,6 +22,7 @@ export const adaptiveHelp=[
   'Task files   /context-map import N ["FILE_ID", ...]   /proposal-files lists file IDs',
   'Map          /graph   /graph N   /graph next   /impact [1–3] [incoming|outgoing|both]',
   'Research     /research QUESTION   /research project QUESTION   /research private QUESTION   /research follow QUESTION',
+  'Chat         /research answer   /research answer confirm   /research review   /research select confirm',
   'Rehearsal    /deliveries   /delivery N   /delivery manifest POLICY_JSON   /delivery reversal   /delivery simulate RECEIPTS_JSON',
   'Checks       /delivery assess {"evidenceFileIds":["ID"],"policy":{...}}   Uses the reviewed manifest policy if omitted',
   'Draft set    /delivery change-open help   /delivery change-preview JSON   /delivery change-save confirm',
@@ -36,10 +37,20 @@ export function adaptiveCapability(name:string){return capabilities[name.split('
 type Call=(operation:string,input?:Data,researchProject?:string)=>Promise<Data>;
 type Say=(...args:unknown[])=>void;
 type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
-type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[]};
-type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>};
+type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[]};
+type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>;
+  answering:boolean;model:string;fallbackModel?:string};
 type ConnectorReview={projectId:string;goalId:string;revision:string;reviewToken:string;expiresAt:number;sources:string[];token:string};
-const shortlistOperations=new Set(['research.review','research.select']);
+const shortlistOperations=new Set(['research.review','research.cancel','research.select','research.answer']);
+function validChatRoute(route:unknown){
+  if(!isRecord(route)||![route.destination,route.model].every(value=>typeof value==='string'&&value.trim()&&
+    value.isWellFormed()&&!/[\p{Cc}\p{Cf}]/u.test(value)))return false;
+  try{
+    const url=new URL(route.destination);
+    return !url.username&&!url.password&&!url.search&&!url.hash&&(url.protocol==='https:'||
+      url.protocol==='http:'&&['127.0.0.1','[::1]'].includes(url.hostname));
+  }catch{return false}
+}
 const canFindOptions=(goal:Data)=>goal.goalId&&goal.revision&&goal.reviewToken&&['open','partial','preview','blocked'].includes(goal.status);
 // Show control characters, line breaks and directional overrides literally.
 const visible=(text:string)=>JSON.stringify(text).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,c=>
@@ -69,7 +80,15 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
   let researchTurn:ResearchTurn|undefined,researchReview:ResearchReview|undefined;
   let connectorReview:ConnectorReview|undefined,reviewEpoch=0;
-  function cancelReviews(){researchReview=connectorReview=undefined;reviewEpoch++}
+  function cancelReviews(sending?:ResearchReview){
+    const pending=researchReview;
+    researchReview=connectorReview=undefined;
+    reviewEpoch++;
+    // Revoke only this handle. A later preview may already be open when
+    // the daemon sees this notification.
+    if(pending&&pending!==sending)void call('research.cancel',{turnId:pending.turn.id,previewId:pending.previewId},
+      pending.turn.projectId).catch(()=>{});
+  }
   let deliveries:Data[]=[],delivery:Data|undefined,manifest:Data|undefined;
   let failureBasis:Data|undefined,repair:Data|undefined;
   let changeSet:ChangeSelection|undefined,changeReview:Data|undefined,tapReview:Data|undefined;
@@ -357,52 +376,78 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   function showResearch(result:Data){
     say(result.status,'·',result.reason);
     if(result.checked?.length)say('Checked',result.checked.join(', '));
-    if(result.answer?.kind==='passage'&&result.results?.length)say('From evidence',result.answer.citations.join(', '),'·',result.answer.text);
+    if(result.answer?.kind==='passage'&&result.results?.length)say('Saved excerpt · From evidence',result.answer.citations.join(', '),'·',result.answer.text);
     if(result.answer?.kind==='abstain')say('No supported answer yet.');
     for(const [index,match] of (result.results??[]).entries())say(index+1,match.projectName,'·',match.title,'·',match.tier,
       match.revision?'· revision '+match.revision:'',match.line?'· line '+match.line:'',match.excerpt??'');
     if(result.truncated)say('Additional results may exist beyond the search limit.');
   }
-  async function shortlist(arg:string,reviewed?:ResearchReview){
+  async function researchChat(arg:string,reviewed?:ResearchReview){
     const turn=researchTurn,atProject=project(),epoch=reviewEpoch;
-    if(!turn?.reviewBasis||turn.projectId&&turn.projectId!==atProject)
-      throw Error('Start a new eligible search with /research QUESTION and a local Chat model.');
+    const answering=arg==='answer'||arg==='answer confirm';
+    const basis=answering?turn?.answerBasis:turn?.reviewBasis;
+    if(!turn||!basis||turn.projectId&&turn.projectId!==atProject)
+      throw Error(answering?'Start a new eligible search with /research QUESTION and a connected Chat model.':
+        'Start a new eligible search with /research QUESTION and a local Chat model.');
     const current=()=>{
       if(epoch!==reviewEpoch||turn!==researchTurn||atProject!==project())
         throw Error('The research context changed. Review the current evidence again.');
     };
-    if(arg==='review'){
-      const preview=await call('research.review',{turnId:turn.id},turn.projectId);
+    if(arg==='review'||arg==='answer'){
+      const preview=await call('research.review',{turnId:turn.id,...(answering&&{purpose:'answer'})},turn.projectId);
       current();
       const validText=(x:unknown)=>typeof x==='string'&&x.isWellFormed()&&!!x.trim();
-      const {previewId,previewDigest,destination,model,question,passages}=preview;
+      const {previewId,previewDigest,destination,model,fallback,question,passages,purpose}=preview;
       const ordinals=new Set<number>();
       if(preview.version!==1||![previewId,previewDigest,destination,model,question].every(validText)||
-        !Array.isArray(passages)||!passages.length)throw Error('The local evidence preview is unavailable.');
-      for(const row of passages){
-        if(!isRecord(row)||!Number.isSafeInteger(row.ordinal)||row.ordinal<1||ordinals.has(row.ordinal)||!validText(row.text)||
-          turn.reviewBasis[row.ordinal-1]!==digest([question,row.text]))
-          throw Error('The local evidence preview is invalid.');
+        (answering?purpose!=='answer'||!validChatRoute(preview)||fallback!==undefined&&!validChatRoute(fallback):
+          purpose!==undefined&&purpose!=='select'||fallback!==undefined)||
+        !Array.isArray(passages)||passages.length!==basis.length)throw Error('The evidence preview is unavailable.');
+      for(const [index,row] of passages.entries()){
+        if(!isRecord(row)||row.ordinal!==index+1||!validText(row.text)||basis[index]!==digest([question,row.text]))
+          throw Error('The evidence preview is invalid.');
         ordinals.add(row.ordinal);
       }
-      say('Experimental evidence selection · nothing sent yet');
+      say(answering?'Review Chat answer request · nothing sent yet':'Experimental evidence selection · nothing sent yet');
       say('Destination',visible(destination),'· Chat model',visible(model));
+      if(fallback)say('If unavailable, the same request may go to',visible(fallback.destination),'· Fallback model',visible(fallback.model));
       say('Question',visible(question));
       for(const row of passages)say('Passage',row.ordinal,visible(row.text));
-      say('Use /research select confirm to send this question and these passages once. Any other command cancels.');
-      researchReview={turn,project:atProject,previewId,previewDigest,ordinals};
+      say('Use /research '+(answering?'answer':'select')+' confirm to send this question and these passages once. Any other command cancels.');
+      researchReview={turn,project:atProject,previewId,previewDigest,ordinals,answering,model,fallbackModel:fallback?.model};
       return;
     }
-    if(arg!=='select confirm'||!reviewed||reviewed.turn!==turn||reviewed.project!==atProject)
-      throw Error('Use /research review first, then /research select confirm.');
+    if(arg!==(answering?'answer confirm':'select confirm')||!reviewed||reviewed.answering!==answering||
+      reviewed.turn!==turn||reviewed.project!==atProject)
+      throw Error(answering?'Use /research answer first, then /research answer confirm.':
+        'Use /research review first, then /research select confirm.');
     // Consume consent before sending, even if the response is lost.
     delete turn.reviewBasis;
+    delete turn.answerBasis;
     const {previewId,previewDigest,ordinals}=reviewed;
-    const result=await call('research.select',{turnId:turn.id,previewId,previewDigest},turn.projectId);
+    let result:Data;
+    try{
+      result=await call(answering?'research.answer':'research.select',{turnId:turn.id,previewId,previewDigest},turn.projectId);
+    }catch(error){
+      if(!answering)throw error;
+      throw Object.assign(Error('Could not verify the Chat answer. The request may have been sent. Search again before retrying.'),
+        {code:(error as Data)?.code});
+    }
     current();
     const selected=result.ordinals;
-    if(result.version!==1||!Array.isArray(selected)||selected.some(n=>!ordinals.has(n))||new Set(selected).size!==selected.length)
-      throw Error('The local model returned an invalid evidence selection.');
+    if(result.version!==1||!Array.isArray(selected)||selected.length>3||selected.some(n=>!ordinals.has(n))||
+      new Set(selected).size!==selected.length)throw Error('Chat returned invalid citations.');
+    if(answering){
+      const {model,text,usedFallback}=result;
+      if((usedFallback!==undefined&&typeof usedFallback!=='boolean')||typeof model!=='string'||
+        model!==(usedFallback?reviewed.fallbackModel:reviewed.model)||typeof text!=='string'||
+        (selected.length?!text.trim():text!==''))throw Error('Chat returned an invalid answer.');
+      say('Chat synthesis ·',usedFallback?'Fallback assignment':'Chat assignment',visible(model),'· No actions were taken.');
+      if(!selected.length){say('Chat could not support an answer from these passages.');return}
+      say(visible(text));
+      say('Verify the cited passages and revisions · Evidence',selected.join(', '));
+      return;
+    }
     if(!selected.length){say('Local Chat abstained. No passages selected.');return}
     say('Experimental shortlist · verify each passage before drawing a conclusion.');
     for(const n of selected)say('+','Suggested passage',n);
@@ -410,7 +455,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   async function researchCommand(arg:string,reviewed?:ResearchReview){
     if(!arg)throw Error('Use /research QUESTION, /research follow QUESTION, /research widen or /research stop.');
     const [action,rest]=word(arg);
-    if(arg==='review'||action==='select')return shortlist(arg,reviewed);
+    if(arg==='review'||action==='select'||arg==='answer'||arg==='answer confirm')return researchChat(arg,reviewed);
     if(action==='compare'){
       const [dataset,question]=word(rest);
       if(!['relay','work','media'].includes(dataset)||!question)throw Error('Use /research compare relay|work|media QUESTION.');
@@ -441,6 +486,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     // Verify the question and each numbered excerpt without caching either.
     if(!continuing&&result.canReview===true&&result.results?.length&&'question' in input)
       researchTurn.reviewBasis=result.results.map((hit:Data)=>digest([input.question,hit.excerpt]));
+    if(result.canAnswer===true&&result.results?.length&&typeof result.modelQuestion==='string'&&result.modelQuestion.trim()){
+      if('question' in input&&input.question&&result.modelQuestion!==input.question){
+        say('Original question',visible(input.question));
+        say('Resolved question for Chat',visible(result.modelQuestion));
+      }
+      researchTurn.answerBasis=result.results.map((hit:Data)=>digest([result.modelQuestion,hit.excerpt]));
+      say('Answer with Chat · /research answer previews the question, passages and destination before sending.');
+    }
     showResearch(result);
     if(researchTurn.reviewBasis)say('Optional · /research review previews a request for the local Chat model to suggest relevant passages.');
     say(result.canWiden?'Use /research follow QUESTION or /research widen.':'Use /research follow QUESTION or /research stop.');
@@ -619,7 +672,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(cmd==='/deliveries'){
       delivery=undefined;
       clearDeliveryPreparation();
-      deliveries=(await call('delivery.list')).items;
+      const available=await call('delivery.list');
+      deliveries=available.items;
+      if(available.predecessors?.length){
+        say('Reviewed predecessors in this work item · private draft order only');
+        for(const prior of available.predecessors)
+          say(visible(prior.repository),'· afterDeliveryId',prior.deliveryId,'· afterProofId',prior.proofId);
+        say('Include both identifiers in plan when preparing a linked delivery.');
+      }
       for(const [i,row] of deliveries.entries())say(i+1,row.deliveryId,'· revision',row.revision,'·',row.lastAction);
       say(deliveries.length?'Use /delivery N to inspect a bundle.':'Prepare a private bundle with /adaptive delivery.prepare help.');
       return;
@@ -632,6 +692,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Delivery',delivery.deliveryId,'· revision',delivery.revision,'·',delivery.status);
       if(!bundle)return;
       say(bundle.repository,'·',bundle.base,'→',bundle.head);
+      if(bundle.requirement)say('Requirement',bundle.requirement.fileId,'· revision',bundle.requirement.source.revision);
+      if(bundle.after)say('Follows',visible(bundle.after.repository),'· private review order',...bundle.after.order);
       for(const file of bundle.files??[])say(file.kind,file.name);
       for(const finding of delivery.critique?.assessment??[])say('•',finding);
       if(delivery.repair)say('Repair of',delivery.repair.previousDeliveryId,'· retest',delivery.repair.checkId,'with /delivery assess. Retain the original report IDs',...delivery.repair.evidenceFileIds);
@@ -825,7 +887,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Use /adaptive OPERATION JSON for an available operation.');
       return;
     }
-    if(shortlistOperations.has(operation))throw Error('Use /research review followed by /research select confirm.');
+    if(shortlistOperations.has(operation))throw Error('Use /research answer followed by /research answer confirm, or /research review followed by /research select confirm.');
     if(operation==='goal.options')throw Error('Use /goal options and review the listed sources before /goal connectors.');
     if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
     if(operation==='delivery.changeSave')throw Error('Use /delivery change-preview followed by /delivery change-save confirm.');
@@ -861,11 +923,12 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   return {
     // Studio calls this hook for every command outside the adaptive workspace.
     cancelModel,cancelResearchReview:cancelReviews,
-    researchAction:()=>researchReview?'confirm':researchTurn?.reviewBasis?'review':undefined,
+    researchAction:()=>researchReview?(researchReview.answering?'answer-confirm':'confirm'):
+      researchTurn?.answerBasis?'answer':researchTurn?.reviewBasis?'review':undefined,
     async command(cmd:string,arg:string){
-      const reviewed=cmd==='/research'&&arg==='select confirm'?researchReview:undefined;
+      const reviewed=cmd==='/research'&&(arg==='select confirm'||arg==='answer confirm')?researchReview:undefined;
       const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
-      cancelReviews();
+      cancelReviews(reviewed);
       if(cmd!=='/delivery'||arg!=='change-send confirm')cancelModel();
       if(cmd==='/adaptive')return advanced(arg);
       if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');

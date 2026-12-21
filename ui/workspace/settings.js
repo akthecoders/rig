@@ -32,6 +32,8 @@ const fixtures={relay:'Relay fixture',media:'Media fixture',work:'Work fixture'}
 const protocols={current:'Current',legacy:'Legacy'};
 const builtinModels={chat:'Qwen',code:'Qwen',control:'Qwen',transcribe:'Whisper',speak:'macOS'};
 const chatControl='$chat';
+const fallbackPolicy='Rig can send the same input once to an enabled fallback if the primary provider is inactive, refuses the connection or returns HTTP 429, 502, 503 or 504. A model refusal, failed authentication, cancellation or invalid response stops the request.';
+$('#fallback-policy').textContent=fallbackPolicy;
 const modelModes={'model-free':'No model routes enabled','local-only':'On-device routes only',
   'provider-only':'Configured provider routes only','mixed':'On-device and configured provider routes'};
 const routeStates={ready:'Enabled',inactive:'Provider disabled for this session',unavailable:'Runtime unavailable',disabled:'Disabled'};
@@ -87,10 +89,18 @@ function error(reason){
 
 function editorState(settings){
   const {config}=settings;
+  for(const [role,fallback] of Object.entries(config.fallbacks??{})){
+    if(!fallback)continue;
+    const assigned=route=>route?.provider&&route.provider!=='builtin'&&route.model&&
+      config.providers.some(p=>p.id===route.provider&&capabilities[p.kind]?.includes(role));
+    if(!assigned(config.routes[role])||!assigned(fallback))
+      throw Error('The saved fallback has an incomplete provider assignment. Refresh Settings before editing.');
+  }
   return {
     providers:config.providers.map(p=>({...p,enabled:settings.active.includes(p.id),token:'',forget:false})),
     routes:Object.fromEntries(Object.keys(roles).map(role=>[role,config.routes[role]?{...config.routes[role]}:null])),
-    controlFallback:config.controlFallback!==false,
+    fallbacks:Object.fromEntries(Object.keys(roles).map(role=>[role,config.fallbacks?.[role]?{...config.fallbacks[role]}:null])),
+    controlFallback:config.controlFallback===true,
     connectors:config.connectors.map(c=>({...c})),
     timeout:String(config.timeout)
   };
@@ -111,9 +121,10 @@ function setSaveState(){
 }
 
 function accept(settings){
+  const next=editorState(settings);
   diagnosticRequest?.abort();
   saved=settings;
-  draft=editorState(settings);
+  draft=next;
   original=JSON.stringify(draft);
   saveUnknown=false;
   modelChoices=new Map();
@@ -141,15 +152,37 @@ function availableProvider(role,id){
   return draft.providers.some(p=>p.id===id&&capabilities[p.kind]?.includes(role));
 }
 
-function providersFor(role){
-  const names={'':'Disabled'};
-  if(role==='control')names[chatControl]='Use chat route';
-  if(availableProvider(role,'builtin'))names.builtin='On-device model';
-  else if(draft.routes[role]?.provider==='builtin')names.builtin='On-device · unavailable';
+function providersFor(role,alternate=false){
+  const names={'':alternate?'No fallback':'Disabled'};
+  if(!alternate){
+    if(role==='control')names[chatControl]='Use chat route';
+    if(availableProvider(role,'builtin'))names.builtin='On-device model';
+    else if(draft.routes[role]?.provider==='builtin')names.builtin='On-device · unavailable';
+  }
   for(const p of draft.providers){
     if(idPattern.test(p.id)&&p.id!=='builtin'&&capabilities[p.kind]?.includes(role))names[p.id]=p.label||p.id;
   }
   return names;
+}
+
+function fallbackFields(role){
+  const primary=draft.routes[role],route=draft.fallbacks[role];
+  if(!primary||primary.provider==='builtin')return '';
+  const choices=modelChoices.get(route?.provider)??[];
+  return `<label>Fallback provider<select data-fallback="${role}" data-field="provider" aria-describedby="fallback-policy">
+      ${options(providersFor(role,true),route?.provider??'')}</select></label>
+    ${route?`<label>Fallback model<input maxlength="160" data-fallback="${role}" data-field="model" required
+        value="${escape(route.model)}" placeholder="Model ID" ${choices.length?`list="fallback-models-${role}"`:''}>
+        ${choices.length?`<datalist id="fallback-models-${role}">${choices.map(model=>`<option value="${escape(model)}"></option>`).join('')}</datalist>`:''}
+      </label>
+      ${role==='speak'?`<label class="wide">Fallback voice <small>Optional</small>
+        <input maxlength="160" data-fallback="speak" data-field="voice" value="${escape(route.voice)}"></label>`:''}`:''}`;
+}
+
+function clearFallback(role){
+  if(!draft.fallbacks[role])return;
+  draft.fallbacks[role]=null;
+  notice(roles[role][0]+' fallback cleared in the draft. Review the new assignment before choosing another fallback.');
 }
 
 function renderRoutes(){
@@ -162,9 +195,12 @@ function renderRoutes(){
     const route=draft.routes[role],fallback=role==='control'&&draft.controlFallback&&!route;
     const selected=route?.provider??(fallback?chatControl:'');
     const choices=modelChoices.get(route?.provider)??[];
-    const state=routeStates[saved.routing?.roles.find(item=>item.role===role)?.state];
-    return `<div class="route">
-      <div><h3>${label}</h3><small>${details}</small>${state?'<small>Saved · '+escape(state)+'</small>':''}${fallback?'<small>Uses the saved chat route when enabled.</small>':''}</div>
+    const assigned=saved.config.fallbacks?.[role];
+    const enabled=id=>saved.active.includes(id)?'enabled':'inactive';
+    const state=assigned?'Primary '+enabled(saved.config.routes[role].provider)+' · Fallback '+enabled(assigned.provider):
+      routeStates[saved.routing?.roles.find(item=>item.role===role)?.state];
+    return `<div class="route" role="group" aria-labelledby="route-${role}">
+      <div><h3 id="route-${role}">${label}</h3><small>${details}</small>${state?'<small>Saved · '+escape(state)+'</small>':''}${fallback?'<small>Uses only the primary Chat route.</small>':''}</div>
       <label>Provider<select data-role="${role}" data-field="provider">${options(providersFor(role),selected)}</select></label>
       ${role==='speak'&&selected==='builtin'?`<label>Voice<select data-role="speak" data-field="localVoice">
         ${options({...((saved.natural||route.model==='Kokoro')?{af_heart:'Kokoro · Heart',am_michael:'Kokoro · Michael'}:{}),macOS:'macOS · Samantha'},route.model==='Kokoro'?route.voice??'af_heart':'macOS')}</select>
@@ -173,6 +209,7 @@ function renderRoutes(){
         ${choices.length?`<datalist id="models-${role}">${choices.map(model=>`<option value="${escape(model)}"></option>`).join('')}</datalist>`:''}
       </label>`}
       ${route&&role==='speak'&&selected!=='builtin'?'<label class="wide">Voice <small>Optional</small><input maxlength="160" data-role="speak" data-field="voice" value="'+escape(route.voice)+'"></label>':''}
+      ${route&&selected!=='builtin'?`<div class="fallback" data-fallback-fields="${role}">${fallbackFields(role)}</div>`:''}
     </div>`;
   }).join('');
 }
@@ -188,7 +225,8 @@ const recommendation=role=>saved?.routeHistory?.recommendations.find(r=>r.role==
 function canStageAlternate(role){
   const r=recommendation(role);
   if(!r||pending||saveUnknown||!sameAssignment(draft.routes[role],saved.config.routes[role])||
-    role==='control'&&(draft.controlFallback!==(saved.config.controlFallback!==false)||
+    !sameAssignment(draft.fallbacks[role],saved.config.fallbacks?.[role])||
+    role==='control'&&(draft.controlFallback!==(saved.config.controlFallback===true)||
       !draft.routes.control&&!sameAssignment(draft.routes.chat,saved.config.routes.chat)))return false;
   return [r.assignment.provider,savedRoute(role)?.provider].every(id=>{
     if(id==='builtin')return true;
@@ -253,6 +291,7 @@ $('#route-alternates').onclick=async event=>{
     if(!canStageAlternate(role)||!sameAssignment(reviewed,recommendation(role)?.assignment))
       throw Error('The available alternate changed. Review the latest observations.');
     draft.routes[role]={...reviewed};
+    clearFallback(role);
     if(role==='control')draft.controlFallback=false;
     render();notice('Alternate staged. Review and save the routing change.');els.save.focus();
   }catch(reason){error(reason)}
@@ -317,22 +356,32 @@ function renderConnectors(){
   }).join(''):'<p class="empty">No MCP sources configured.</p>';
 }
 
-function savedRoute(role){
-  return saved.config.routes[role]??(role==='control'&&saved.config.controlFallback!==false?saved.config.routes.chat:null);
+function primaryRoute(config,role){
+  return config.routes[role]??(role==='control'&&config.controlFallback===true?config.routes.chat:null);
+}
+
+function savedRoute(role){return primaryRoute(saved.config,role);}
+
+function describeAssignment(settings,route){
+  if(!route)return 'Disabled';
+  if(route.provider==='builtin')return 'On-device model · '+route.model+(route.model==='Kokoro'?' · '+(route.voice==='am_michael'?'Michael':'Heart'):'');
+  const provider=settings.config.providers.find(p=>p.id===route.provider);
+  if(!provider)return 'Unavailable provider';
+  return provider.label+' ('+provider.id+') · '+route.model+(route.voice?' · '+route.voice:'')+' · '+provider.url+
+    (settings.active.includes(provider.id)?' · Enabled':' · Disabled for this session');
 }
 
 function describeTarget(role){
   const route=savedRoute(role);
   if(!route)return 'No saved '+roles[role][0].toLowerCase()+' route is available.';
-  if(route.provider==='builtin')return 'On-device model · '+route.model+(route.model==='Kokoro'?' · '+(route.voice==='am_michael'?'Michael':'Heart'):'');
-  const provider=saved.config.providers.find(p=>p.id===route.provider);
-  return provider&&saved.active.includes(provider.id)?provider.label+' · '+route.model+' · '+provider.url:
-    'The saved '+roles[role][0].toLowerCase()+' provider is disabled for this session.';
+  const fallback=saved.config.fallbacks?.[role];
+  return fallback?'Primary · '+describeAssignment(saved,route)+' / Fallback · '+describeAssignment(saved,fallback):describeAssignment(saved,route);
 }
 
 function routeActive(role){
   const route=savedRoute(role);
-  return !!route&&(route.provider==='builtin'?availableProvider(role,'builtin')&&(route.model!=='Kokoro'||saved.natural):saved.active.includes(route.provider));
+  return !!route&&(route.provider==='builtin'?availableProvider(role,'builtin')&&(route.model!=='Kokoro'||saved.natural):
+    saved.active.includes(route.provider)||saved.active.includes(saved.config.fallbacks?.[role]?.provider));
 }
 
 function renderDiagnostics(){
@@ -388,8 +437,20 @@ function forgetChangedEndpoint(provider,index){
 els.config.addEventListener('input',event=>{
   const target=event.target;
   if(target===els.timeout)draft.timeout=target.value;
-  else if(target.dataset.role){
+  else if(target.dataset.fallback){
+    const {fallback:role,field}=target.dataset;
+    if(field==='provider'){
+      draft.fallbacks[role]=target.value?{provider:target.value,model:''}:null;
+      const group=target.closest('[data-fallback-fields]');
+      group.innerHTML=fallbackFields(role);
+      group.querySelector(draft.fallbacks[role]?'input':'select').focus({preventScroll:true});
+    }else draft.fallbacks[role][field]=target.value;
+  }else if(target.dataset.role){
     const {role,field}=target.dataset;
+    if(draft.fallbacks[role]&&draft.routes[role]?.[field]!==target.value){
+      clearFallback(role);
+      els.routes.querySelector(`[data-fallback-fields="${role}"]`).innerHTML=fallbackFields(role);
+    }
     if(field==='localVoice'){
       draft.routes.speak=target.value==='macOS'?{provider:'builtin',model:'macOS'}:{provider:'builtin',model:'Kokoro',voice:target.value};
     }else if(field==='provider'){
@@ -408,6 +469,11 @@ els.config.addEventListener('input',event=>{
     p[field]=target.type==='checkbox'?target.checked:target.value;
     if(['id','url','kind'].includes(field)&&p[field]!==previous){
       forgetChangedEndpoint(p,index);
+      const oldId=field==='id'?previous:p.id;
+      modelChoices.delete(oldId);
+      for(const role of Object.keys(roles)){
+        if(draft.routes[role]?.provider===oldId||draft.fallbacks[role]?.provider===oldId)clearFallback(role);
+      }
       if(field==='id'&&p.id!==previous){
         for(const route of Object.values(draft.routes))if(route?.provider===previous)route.provider=p.id;
       }
@@ -465,7 +531,11 @@ els.providers.onclick=async event=>{
   const button=event.target.closest('button');
   if(button?.dataset.removeProvider!==undefined){
     const [removed]=draft.providers.splice(Number(button.dataset.removeProvider),1);
-    for(const role of Object.keys(roles))if(draft.routes[role]?.provider===removed.id)draft.routes[role]=null;
+    modelChoices.delete(removed.id);
+    for(const role of Object.keys(roles)){
+      if(draft.routes[role]?.provider===removed.id)draft.routes[role]=null;
+      if(!draft.routes[role]||draft.fallbacks[role]?.provider===removed.id)clearFallback(role);
+    }
     renderProviders();
     renderRoutes();
     els.addProvider.focus();
@@ -507,7 +577,9 @@ function providerURL(provider){
     throw Error('HTTP provider endpoints must use localhost, 127.0.0.1, or [::1].');
   if(provider.kind==='compatible'&&!url.pathname.replace(/\/+$/,'').endsWith('/v1'))
     throw Error('The OpenAI-compatible base URL must end in /v1.');
-  return value;
+  // Show the same endpoint the daemon stores and compares for routing.
+  if(url.protocol==='http:'&&url.hostname==='localhost')url.hostname='127.0.0.1';
+  return provider.kind==='gateway'?url.href:url.href.replace(/\/+$/,'');
 }
 
 function checkedId(id,label){
@@ -528,15 +600,28 @@ function configuration(){
     if(!/^[!-~]+$/.test(p.token))throw Error('Provider tokens cannot contain spaces or control characters.');
     return [[p.id,p.token]];
   }));
-  const routes=Object.fromEntries(Object.entries(draft.routes).map(([role,route])=>{
-    if(!route)return [role,null];
+  function assignment(role,route){
+    if(!route)return null;
     if(route.provider==='builtin'&&!availableProvider(role,'builtin')&&
-       JSON.stringify(route)===JSON.stringify(saved.config.routes[role]))return [role,route];
+       JSON.stringify(route)===JSON.stringify(saved.config.routes[role]))return route;
     if(!availableProvider(role,route.provider))throw Error('Choose a provider that supports '+roles[role][0].toLowerCase()+'.');
     const model=route.model.trim(),voice=route.voice?.trim();
     if(!model)throw Error('Enter a model for '+roles[role][0].toLowerCase()+'.');
-    return [role,{provider:route.provider,model,...(role==='speak'&&voice?{voice}:{})}];
-  }));
+    return {provider:route.provider,model,...(role==='speak'&&voice?{voice}:{})};
+  }
+  const routes={},fallbacks={};
+  const endpoint=assignment=>providers.find(p=>p.id===assignment.provider)?.url;
+  for(const role of Object.keys(roles)){
+    const primary=routes[role]=assignment(role,draft.routes[role]);
+    const fallback=assignment(role,draft.fallbacks[role]);
+    if(fallback){
+      if(!primary||primary.provider==='builtin'||fallback.provider==='builtin')
+        throw Error('Both '+roles[role][0]+' assignments need a configured provider.');
+      if(primary.model===fallback.model&&primary.voice===fallback.voice&&endpoint(primary)===endpoint(fallback))
+        throw Error('Choose a different endpoint, model or voice for the '+roles[role][0]+' fallback.');
+    }
+    if(fallback||Object.hasOwn(saved.config.fallbacks??{},role))fallbacks[role]=fallback;
+  }
   const connectors=draft.connectors.map(c=>{
     const id=checkedId(c.id,'MCP source');
     if(c.fixture)return {id,protocol:c.protocol,fixture:c.fixture};
@@ -548,35 +633,49 @@ function configuration(){
   if(new Set(connectors.map(c=>c.id)).size!==connectors.length)throw Error('MCP source IDs must be unique.');
   const timeout=Number(draft.timeout);
   if(!Number.isInteger(timeout)||timeout<5||timeout>55)throw Error('Choose an integer request timeout from 5 to 55 seconds.');
-  return {revision:saved.revision,config:{providers,routes,connectors,timeout,controlFallback:draft.controlFallback},active,tokens};
+  const config={providers,routes,connectors,timeout,controlFallback:draft.controlFallback};
+  if(saved.config.fallbacks||Object.keys(fallbacks).length)config.fallbacks=fallbacks;
+  return {revision:saved.revision,config,active,tokens};
 }
 
 function consentText(next){
-  const {providers,routes}=next.config;
+  const {providers,fallbacks}=next.config;
   els.consentSummary.replaceChildren();
   const paragraph=document.createElement('p');
   paragraph.textContent=next.active.length?
     'Enabled providers can receive the following input when you use their assigned capabilities. Connections and tokens expire when this Rig session ends.':
     'Save the changed settings with all additional providers disabled for this session.';
   els.consentSummary.append(paragraph);
-  const effective=(config,role)=>config.routes[role]??(role==='control'&&config.controlFallback!==false?config.routes.chat:null);
-  for(const [role,[label]] of Object.entries(roles)){
-    const before=effective(saved.config,role),after=effective(next.config,role);
-    if(sameAssignment(before,after))continue;
-    const line=document.createElement('p');
-    const dest=after?.provider==='builtin'?'On-device':providers.find(p=>p.id===after?.provider)?.url;
-    line.textContent=label+' → '+(after?after.model+(after.voice?' · '+after.voice:'')+' · '+dest:'Disabled');
-    els.consentSummary.append(line);
+  if(Object.values(fallbacks??{}).some(Boolean)){
+    const policy=document.createElement('p');
+    policy.textContent=fallbackPolicy;
+    els.consentSummary.append(policy);
+  }
+  for(const [role,[label,inputs]] of Object.entries(roles)){
+    const before=primaryRoute(saved.config,role),after=primaryRoute(next.config,role);
+    const fallback=fallbacks?.[role],removed=saved.config.fallbacks?.[role]&&!fallback;
+    const aliasChanged=role==='control'&&next.config.controlFallback!==(saved.config.controlFallback===true);
+    if(!aliasChanged&&!fallback&&!removed&&sameAssignment(before,after)&&(!after||after.provider==='builtin'))continue;
+    const section=document.createElement('section'),heading=document.createElement('h3');
+    heading.textContent=label+(role==='control'&&!next.config.routes.control&&next.config.controlFallback?' via Chat':'');
+    section.append(heading);
+    const line=text=>{
+      const row=document.createElement('p');
+      row.textContent=text;
+      section.append(row);
+    };
+    if(after)line(inputs);
+    line('Primary · '+describeAssignment(next,after));
+    if(fallback)line('Fallback · '+describeAssignment(next,fallback));
+    if(removed)line('Fallback removed');
+    els.consentSummary.append(section);
   }
   if(next.active.length){
     const list=document.createElement('ul');
     for(const id of next.active){
       const provider=providers.find(p=>p.id===id);
-      const entries=Object.entries(routes).filter(([,route])=>route?.provider===id);
-      if(!routes.control&&next.config.controlFallback&&routes.chat?.provider===id)entries.push(['control',routes.chat]);
-      const descriptions=entries.map(([role])=>roles[role][0]+' · '+roles[role][1]);
       const item=document.createElement('li');
-      item.textContent=provider.label+' ('+provider.url+') · '+(descriptions.length?descriptions.join('; '):'No model route assigned')+
+      item.textContent='Enable '+provider.label+' ('+provider.id+') · '+providerTypes[provider.kind]+' · '+provider.url+
         (Object.hasOwn(next.tokens,id)&&(next.tokens[id]?' · Replace session token':' · Forget session token')||'');
       list.append(item);
     }
@@ -716,7 +815,7 @@ els.diagnostics.onsubmit=async event=>{
       els.audio.src=audioURL;
       els.audio.hidden=false;
       els.diagnosticResult.textContent='Speech sample ready to play.';
-    }else els.diagnosticResult.textContent=data.text||'The provider returned no text.';
+    }else els.diagnosticResult.textContent=(data.usedFallback?'Fallback · '+data.model+'\n':'')+(data.text||'The provider returned no text.');
   }catch(reason){
     if(revision===saved.revision)els.diagnosticResult.textContent=controller.signal.aborted?'Sample cancelled.':reason.message;
     if(!controller.signal.aborted)error(reason);
@@ -797,10 +896,13 @@ els.apply.onclick=()=>{
     }else if(action.action==='route'){
       if(!availableProvider(action.role,action.provider)||typeof action.model!=='string'||!action.model.trim())
         throw Error('The suggested provider and model cannot be applied to this draft.');
-      draft.routes[action.role]={provider:action.provider,model:action.model};
+      const route={provider:action.provider,model:action.model};
+      if(!sameAssignment(route,draft.routes[action.role]))clearFallback(action.role);
+      draft.routes[action.role]=route;
       if(action.role==='control')draft.controlFallback=false;
     }else if(action.action==='disable'){
       draft.routes[action.role]=null;
+      clearFallback(action.role);
       if(action.role==='control')draft.controlFallback=false;
     }else if(action.action==='connect'){
       if(!idPattern.test(action.id)||draft.connectors.some(c=>c.id===action.id)||draft.connectors.length>=maxConnectors)

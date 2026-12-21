@@ -152,48 +152,92 @@ function graphView(s,t){
   </div>`;
 }
 
+function validChatRoute(route){
+  if(!route||![route.destination,route.model].every(value=>typeof value==='string'&&value.trim()&&
+    value.isWellFormed()&&!/[\p{Cc}\p{Cf}]/u.test(value)))return false;
+  try{
+    const url=new URL(route.destination);
+    return !url.username&&!url.password&&!url.search&&!url.hash&&(url.protocol==='https:'||
+      url.protocol==='http:'&&['127.0.0.1','[::1]'].includes(url.hostname));
+  }catch{return false}
+}
+
 function shortlistView(s,{btn,esc}){
-  if(s.research?.canReview!==true||!s.research.results.length)return '';
-  const {preview,ordinals}=s.shortlist??{};
+  const {canAnswer,canReview,results}=s.research;
+  if(!results.length)return '';
+  const {preview,ordinals,answer}=s.shortlist??{};
+  if(answer)return `<section class="ad-card ad-accent" role="status" data-research-answer>
+    <h4>Chat synthesis · ${answer.usedFallback?'Fallback assignment · ':'Chat assignment · '}<bdi>${esc(answer.model)}</bdi></h4>
+    ${ordinals.length?`<blockquote class="ad-wrap">${esc(answer.text)}</blockquote>
+      <p>Check evidence ${esc(ordinals.join(', '))} and the cited revisions before relying on this answer.</p>`:
+      '<p>Chat could not support an answer from these passages.</p>'}
+    <small>No actions were taken.</small></section>`;
   if(ordinals)return `<div class="ad-card" role="status" data-research-shortlist>
     <h4>Experimental Chat shortlist</h4>
     ${ordinals.length?`<p>Chat suggested evidence ${esc(ordinals.join(', '))}. Check the highlighted passages and their revisions before relying on them.</p>`:
       '<p>Chat abstained. No passages were selected.</p>'}</div>`;
-  if(!preview)return `<div class="ad-actions">${btn('research-review','Review Chat shortlist request')}
-    <small>Experimental · Review the question and passages before sending.</small></div>`;
-  return `<section class="ad-card" data-research-preview tabindex="-1" aria-label="Review Chat shortlist request">
+  if(!preview)return canAnswer===true||canReview===true?`<div class="ad-actions">
+    ${canAnswer===true?btn('research-answer','Answer with Chat',{primary:true}):''}
+    ${canReview===true?btn('research-review','Review Chat shortlist request'):''}
+    <small>Review the destination, question and passages before sending.</small></div>`:'';
+  const answering=preview.purpose==='answer';
+  return `<section class="ad-card" data-research-preview tabindex="-1" aria-label="Review Chat ${answering?'answer':'shortlist'} request">
     <h4>Send this evidence to Chat?</h4>
     <p class="ad-wrap">Destination · <bdi>${esc(preview.destination)}</bdi></p>
     <p class="ad-wrap">Model · <bdi>${esc(preview.model)}</bdi></p>
-    <small>Chat will receive this question and these numbered passages once. Its suggestions only highlight evidence for review.</small>
-    <strong>Question</strong><blockquote class="ad-wrap">${esc(preview.question)}</blockquote>
+    ${preview.fallback?`<p class="ad-wrap">Fallback model · <bdi>${esc(preview.fallback.model)}</bdi><br>
+      Fallback destination · <bdi>${esc(preview.fallback.destination)}</bdi></p>
+      <small>If the first model is unavailable, the fallback can receive the same question and passages.</small>`:''}
+    <small>${answering?'Chat will use these passages to draft a cited answer. You can check each citation.':
+      'Chat will receive this question and these numbered passages once. Its suggestions only highlight evidence for review.'}</small>
+    ${s.question!==preview.question?`<strong>Original question</strong><blockquote class="ad-wrap">${esc(s.question)}</blockquote>`:''}
+    <strong>${s.question!==preview.question?'Resolved question for Chat':'Question'}</strong><blockquote class="ad-wrap">${esc(preview.question)}</blockquote>
     ${preview.passages.map(({ordinal,text})=>`<div><strong>Evidence ${ordinal}</strong><blockquote class="ad-wrap">${esc(text)}</blockquote></div>`).join('')}
-    <div class="ad-actions">${btn('research-cancel','Cancel')}${btn('research-select','Send once to Chat',{primary:true})}</div>
+    <div class="ad-actions">${btn('research-cancel','Cancel')}${btn(answering?'research-answer-confirm':'research-select','Send once to Chat',{primary:true})}</div>
   </section>`;
 }
 
 async function shortlistAction(s,action,call){
-  const {turnId,canReview,results}=s.research;
-  if(canReview!==true||!results.length)throw Error('Search again for eligible evidence.');
-  if(action==='research-cancel'){delete s.shortlist;return}
-  if(action==='research-review'&&!s.shortlist){
-    const preview=await call('research.review',{turnId});
-    if(preview?.version!==1||![preview.previewId,preview.previewDigest,preview.destination,preview.model]
+  const {turnId,canReview,canAnswer,modelQuestion,results}=s.research;
+  if(action==='research-cancel'){
+    const previewId=s.shortlist?.preview?.previewId;
+    delete s.shortlist;
+    if(previewId)await call('research.cancel',{turnId,previewId});
+    return;
+  }
+  const answering=action==='research-answer'||action==='research-answer-confirm';
+  if((answering?canAnswer:canReview)!==true||!results.length)throw Error('Search again for eligible evidence.');
+  if((action==='research-review'||action==='research-answer')&&!s.shortlist){
+    const preview=await call('research.review',{turnId,...(answering&&{purpose:'answer'})});
+    const expected=answering?modelQuestion:s.question;
+    if(preview?.version!==1||![preview.previewId,preview.previewDigest,preview.destination,preview.model,expected]
       .every(value=>typeof value==='string'&&value.trim())||
-      preview.question!==s.question||!Array.isArray(preview.passages)||preview.passages.length!==results.length||
+      (answering?preview.purpose!=='answer'||!validChatRoute(preview)||
+        preview.fallback!==undefined&&!validChatRoute(preview.fallback):
+        preview.purpose!==undefined&&preview.purpose!=='select'||preview.fallback!==undefined)||
+      preview.question!==expected||!Array.isArray(preview.passages)||preview.passages.length!==results.length||
       preview.passages.some((p,i)=>p?.ordinal!==i+1||typeof p.text!=='string'||!p.text.trim()||p.text!==results[i].excerpt))
       throw Error('The preview does not match this evidence.');
     s.shortlist={preview};return;
   }
-  if(action==='research-select'&&s.shortlist?.preview){
-    const {previewId,previewDigest,passages}=s.shortlist.preview;
+  const preview=s.shortlist?.preview;
+  if((action==='research-select'||action==='research-answer-confirm')&&preview&&answering===(preview.purpose==='answer')){
+    const {previewId,previewDigest,passages}=preview;
     delete s.shortlist;
-    const selection=await call('research.select',{turnId,previewId,previewDigest});
+    const result=await call(answering?'research.answer':'research.select',{turnId,previewId,previewDigest});
     const allowed=new Set(passages.map(p=>p.ordinal));
-    if(selection?.version!==1||!Array.isArray(selection.ordinals)||selection.ordinals.length>3||
-      selection.ordinals.some(n=>!allowed.has(n))||new Set(selection.ordinals).size!==selection.ordinals.length)
-      throw Error('Chat returned an invalid selection.');
-    s.shortlist={ordinals:selection.ordinals};return;
+    if(result?.version!==1||!Array.isArray(result.ordinals)||result.ordinals.length>3||
+      result.ordinals.some(n=>!allowed.has(n))||new Set(result.ordinals).size!==result.ordinals.length)
+      throw Error('Chat returned invalid citations.');
+    const {ordinals}=result;
+    if(answering){
+      const {model,text,usedFallback}=result;
+      if((usedFallback!==undefined&&typeof usedFallback!=='boolean')||typeof model!=='string'||
+        model!==(usedFallback?preview.fallback?.model:preview.model)||typeof text!=='string'||
+        (ordinals.length?!text.trim():text!==''))throw Error('Chat returned an invalid answer.');
+      s.shortlist={ordinals,answer:{model,text,usedFallback}};
+    }else s.shortlist={ordinals};
+    return;
   }
   throw Error('Review the current request before sending.');
 }
@@ -205,16 +249,17 @@ function researchView(s,t){
     ${s.turns?.length?`<div class="ad-conversation">${s.turns.map(turn=>`<details class="ad-card"><summary>${esc(turn.question)}</summary>
       <p>${esc(turn.reason)}</p><small>${esc(turn.checked.join(' · '))}</small></details>`).join('')}</div>`:''}
     ${result?`<div class="ad-research-result ad-stack">
-      <div class="ad-card ad-accent"><h3>${esc(s.question)}</h3><p>${esc(result.reason)}</p>
-      ${result.answer?.kind==='passage'&&result.results.length?`<blockquote>${esc(result.answer.text)}</blockquote><small>From evidence ${esc(result.answer.citations.join(', '))}</small>`:
-        result.answer?.kind==='abstain'?'<strong>No supported answer yet</strong>':''}
-      <small>${esc(result.checked.join(' · '))}${result.truncated?' · Bounded results':''}</small></div>
+      <h3>${esc(s.question)}</h3>
       ${shortlistView(s,t)}
+      <div class="ad-card"><h4>Saved excerpts</h4><p>${esc(result.reason)}</p>
+      ${result.answer?.kind==='passage'&&result.results.length?`<blockquote>${esc(result.answer.text)}</blockquote><small>From evidence ${esc(result.answer.citations.join(', '))}</small>`:
+        result.answer?.kind==='abstain'&&!s.shortlist?.answer?'<strong>No supported answer yet</strong>':''}
+      <small>${esc(result.checked.join(' · '))}${result.truncated?' · Bounded results':''}</small></div>
       <div class="ad-cards">${result.results.map((hit,index)=>{
-        const suggested=result.canReview===true&&s.shortlist?.ordinals?.includes(index+1);
+        const suggested=s.shortlist?.ordinals?.includes(index+1);
         return `<article class="ad-card${suggested?' ad-accent':''}">
         <div class="ad-row"><strong>${index+1} · ${esc(hit.title)}</strong><span class="ad-status">${hit.tier==='private'?'Saved work':'Project snapshot'}</span></div>
-        ${suggested?'<strong data-research-suggested>Suggested by Chat · Unverified</strong>':''}
+        ${suggested?s.shortlist.answer?'<strong data-research-cited>Cited by Chat · Verify this passage</strong>':'<strong data-research-suggested>Suggested by Chat · Unverified</strong>':''}
         <small>${esc(hit.projectName)} · Revision ${esc(hit.revision)}${hit.line?' · line '+esc(hit.line):''}</small>
         ${hit.excerpt?`<blockquote>${esc(hit.excerpt)}</blockquote>`:''}
         ${hit.taskId?btn('research-open-hit','Open cited work',{id:index}):''}
@@ -254,7 +299,7 @@ export function knowledgeView(pane,state,t) {
 export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
   if(pane==='research'){
     if(action==='load'){s.comparisonAvailable=binding.comparisonAvailable;return}
-    if(['research-review','research-select','research-cancel'].includes(action))return shortlistAction(s,action,call);
+    if(['research-review','research-select','research-answer','research-answer-confirm','research-cancel'].includes(action))return shortlistAction(s,action,call);
     if(action==='research-ask'){
       const question=form.get('question'),mode=form.get('mode');
       const result=await call(s.research?'research.ask':'research.open',{question,mode,...(s.research&&{turnId:s.research.turnId})});

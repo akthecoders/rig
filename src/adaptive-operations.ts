@@ -18,7 +18,7 @@ export const adaptiveFields:Record<string,string>={
   'context.import':scope+'sourceId version generation fileIds',
   'graph.neighbors':'nodeId generation direction kind environment limit cursor','graph.detail':'nodeId edgeId generation',
   'impact.preview':impact,'impact.start':impact,'impact.get':'runId generation cursor','impact.cancel':'runId generation',
-  'research.compare':'question dataset','research.open':'question mode','research.ask':'turnId question mode','research.widen':'turnId','research.check':'turnId','research.review':'turnId','research.select':'turnId previewId previewDigest','research.stop':'turnId',
+  'research.compare':'question dataset','research.open':'question mode','research.ask':'turnId question mode','research.widen':'turnId','research.check':'turnId','research.review':'turnId purpose','research.cancel':'turnId previewId','research.answer':'turnId previewId previewDigest','research.select':'turnId previewId previewDigest','research.stop':'turnId',
   'skill.list':scope,'skill.get':scope+'skillId','skill.teach':edit+'lesson',
   'skill.correct':edit+'skillId expectedRevision lesson reason','skill.review':edit+'skillId expectedRevision reviewDigest cases',
   'skill.use':edit+'skillId revision input','skill.withdraw':edit+'skillId expectedRevision',

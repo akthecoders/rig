@@ -38,7 +38,7 @@ function transport(path:string,input:object,timeout=5000,signal?:AbortSignal):Pr
 export function call<T>(input:object):Promise<T>{return transport('/v1/registry',input) as Promise<T>}
 function send(q:Data,signal?:AbortSignal){
   // Model requests may need longer. Confirmed writes keep the ordinary deadline.
-  return transport('/v2/rpc',{version:2,requestId:randomUUID(),...q},q.operation==='assistant.drive'||q.operation==='research.select'||q.operation==='goal.options'?62_000:undefined,signal);
+  return transport('/v2/rpc',{version:2,requestId:randomUUID(),...q},q.operation==='assistant.drive'||q.operation==='research.select'||q.operation==='research.answer'||q.operation==='goal.options'?62_000:undefined,signal);
 }
 const markers=new Map<string,Data>();
 const record=(path:string,values:Data)=>{
@@ -74,7 +74,7 @@ async function resolveMarkers(account:Data){
 export async function rpc(q:Data,signal?:AbortSignal):Promise<Data>{
   const requestId=id(q.requestId??randomUUID()),msg={...q,requestId};
   if(!changes.has(q.operation)){
-    const response=await send(msg,q.operation==='research.select'||q.operation==='goal.options'?signal:undefined);
+    const response=await send(msg,q.operation==='research.select'||q.operation==='research.answer'||q.operation==='goal.options'?signal:undefined);
     if(q.operation==='project.list'&&response.ok){
       const result=response.result;
       markers.set(result.contextId,result);

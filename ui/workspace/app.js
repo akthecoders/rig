@@ -972,7 +972,7 @@ async function ask(explicit){
   const text=(explicit||query).trim();
   if(!text){$('#query').focus();return}
   speech.silence();
-  const history=chat.slice(-6);
+  const history=chat.slice(-6).map(({role,content})=>({role,content}));
   // Limit model context to the fields the user can see in the checkpoint editor.
   const context=attach&&task?JSON.stringify({title:task.title,...Object.fromEntries(
     Object.keys(checkpointFields).map(k=>[k,checkpoint.checkpoint[k]]))}).slice(0,6000):'';
@@ -1055,7 +1055,7 @@ async function ask(explicit){
       if(current!==run)return;
       await checkRevision();
       if(current!==run)return;
-      chat.push({role:'assistant',content:r.text});
+      chat.push({role:'assistant',content:r.text,...(r.usedFallback===true&&{fallbackModel:r.model})});
       if(mode.speak&&(spoken||turn))await narrate(r.text);
     }
   }catch(e){

@@ -537,6 +537,8 @@ async function evidenceExercise(){
   await assignment();
   const calls=[];
   const pending=Promise.withResolvers(),cancelled=Promise.withResolvers();
+  const answerCalls=[];
+  let synthesizing=false,ordinary=false;
   const question='Which nights does Silver spool retention cover?';
   const text='Silver spool retention covers six nights.';
   const {previewId}=await call('context.preview',{kind:'folder',name:'Snapshot'});
@@ -548,7 +550,14 @@ async function evidenceExercise(){
     if(req.url!=='/v1/chat/completions'||req.method!=='POST')return res.writeHead(404).end();
     const data=[];
     for await(const chunk of req)data.push(chunk);
-    calls.push(JSON.parse(Buffer.concat(data).toString()));
+    const payload=JSON.parse(Buffer.concat(data).toString());
+    if(synthesizing){
+      answerCalls.push(payload);
+      if(payload.model==='reader')return res.writeHead(503).end();
+      const content=ordinary?'Fixture response.':JSON.stringify({version:1,text:'The retention period is six nights.',citations:[{id:'p1',quote:text}]});
+      return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}]}));
+    }
+    calls.push(payload);
     if(calls.length===4){
       res.once('close',()=>cancelled.resolve());
       pending.resolve();
@@ -626,8 +635,168 @@ async function evidenceExercise(){
       assert.deepEqual(call.messages.map(m=>m.role),['system','user']);
       assert.deepEqual(JSON.parse(call.messages[1].content),{question,passages:[{id:'p1',text}]});
     }
-    console.log('Studio and Chrome · Preview, cancel, confirm, exact Chat projection, suggestion, abstention and in-flight cancellation verified.');
+    synthesizing=true;
+    await page.goto(origin+'/settings.html#key='+key);
+    const alternate=page.locator('select[data-fallback=chat]');
+    await alternate.selectOption('todo');
+    await page.locator('input[data-fallback=chat]').fill('reader-backup');
+    await page.locator('#save').click();
+    const review=page.locator('#consent-summary');
+    assert.match(await review.innerText(),/reader-backup/);
+    assert.ok((await review.innerText()).includes(url));
+    const saved=page.waitForResponse(r=>r.url()===origin+'/api/configure');
+    await page.locator('#consent button[value=save]').click();
+    assert.ok((await saved).ok());
+    assert.equal((await settingsApi('settings')).config.fallbacks.chat.model,'reader-backup');
+    assert.equal(answerCalls.length,0);
+    await page.goto(origin+'/#key='+key);
+    await page.locator('[data-act=adaptive-research]').first().click();
+    await input.fill(question);
+    await form.locator('[type=submit]').click();
+    await act('answer');
+    assert.match(await page.locator('[data-research-preview]').innerText(),/reader-backup/);
+    assert.equal(answerCalls.length,0);
+    await act('answer-confirm');
+    const synthesis=await page.locator('[data-research-answer]').innerText();
+    assert.match(synthesis,/Fallback.*reader-backup/);
+    assert.match(synthesis,/six nights/);
+    assert.equal(await page.locator('[data-research-cited]').count(),1);
+    assert.deepEqual(errors,[]);
+    const terminal=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+    let rendered='';
+    terminal.stdout.on('data',chunk=>rendered+=chunk);
+    terminal.stderr.resume();
+    terminal.stdin.end(['/research '+question,'/research answer','/research answer confirm','/quit',''].join('\n'));
+    const [status]=await once(terminal,'close');
+    assert.equal(status,0);
+    assert.match(rendered,/Chat synthesis.*reader-backup/);
+    assert.match(rendered,/The retention period is six nights/);
+    assert.deepEqual(answerCalls.map(c=>c.model),['reader','reader-backup','reader','reader-backup']);
+    for(const body of answerCalls){
+      assert.deepEqual(JSON.parse(body.messages[1].content),{question,passages:[{id:'p1',text}]});
+      assert.doesNotMatch(JSON.stringify(body),/private-name|elsewhere|Excluded fixture detail/);
+    }
+    ordinary=true;
+    answerCalls.length=0;
+    await page.keyboard.press('Escape');
+    await page.locator('.adaptiveDialog').waitFor({state:'detached'});
+    const send=async()=>{
+      await page.locator('#query').fill('What is binary search?');
+      const pending=page.waitForResponse(r=>r.url()===origin+'/api/ask');
+      await page.locator('[data-act=send]').first().click();
+      return (await pending).ok();
+    };
+    assert.equal(await send(),true);
+    const bubble=page.locator('.bubble.assistant');
+    assert.match(await bubble.innerText(),/Fallback assignment · reader-backup/);
+    assert.match(await bubble.innerText(),/Fixture response/);
+    const studio=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+    let message='';
+    studio.stdout.on('data',chunk=>message+=chunk);
+    studio.stderr.resume();
+    studio.stdin.end('/model What is binary search?\n/quit\n');
+    const [code]=await once(studio,'close');
+    assert.equal(code,0);
+    assert.match(message,/Fallback assignment · reader-backup/);
+    assert.deepEqual(answerCalls.map(c=>c.model),['reader','reader-backup','reader','reader-backup']);
+    const settings=await settingsApi('settings');
+    settings.config.fallbacks.chat=null;
+    await settingsApi('configure',{config:settings.config,revision:settings.revision,active:settings.active,tokens:{}});
+    await page.reload();
+    answerCalls.length=0;
+    assert.equal(await send(),false);
+    assert.deepEqual(answerCalls.map(c=>c.model),['reader']);
+    assert.equal(await bubble.count(),0);
+    assert.deepEqual(errors,[]);
+    console.log('Studio and Chrome · Research consent, citations, cancellation and explicit-only chat fallback verified.');
   }finally{provider.closeAllConnections();provider.close()}
+}
+
+async function linkExercise(){
+  ({contextId}=await call('project.list'));
+  ({id:projectId}=await call('project.add',{name:'Daylist'}));
+  const {workItemId}=await call('work.create',{kind:'feature',title:'Share list labels'});
+  async function changes(name,expectedRevision){
+    const {taskId}=await call('task.create',{workItemId,expectedRevision,target:'checkout',objective:name+' labels'});
+    const {sessionId}=await call('session.open',{workItemId,taskId});
+    const scope={workItemId,taskId,sessionId};
+    const {fileId}=await call('file.import',{...scope,name:name+'.js',kind:'source',text:'const labels=false;'});
+    const {baseDigest}=await call('file.open',{...scope,fileId});
+    await call('file.saveDraft',{...scope,fileId,baseDigest,expectedTaskRevision:'1',expectedRevision:'0',text:'const labels=true;'});
+    return {scope,fileId};
+  }
+  const writer=await changes('write','1');
+  const {fileId:ticket}=await call('file.import',{...writer.scope,name:'labels.md',kind:'ticket',text:'Support optional labels.'});
+  const first=await call('delivery.prepare',{...writer.scope,expectedTaskRevision:'1',fileIds:[writer.fileId],repository:'daylist/write',
+    base:'main',head:'feat/labels',plan:{summary:'Write labels',risks:[],checks:['round trip']},
+    critique:{findings:[],openQuestions:[]},pr:{title:'Save labels',body:'Write optional labels.',rollback:'Restore original.'}});
+  const reviewed=await call('delivery.review',{...writer.scope,expectedTaskRevision:'1',deliveryId:first.deliveryId,
+    expectedRevision:first.revision,reviewDigest:first.reviewDigest});
+  const {scope,fileId}=await changes('read','2');
+  const {page,errors}=await openBrowser();
+  const route=origin+'/#workspace/'+[projectId,workItemId,scope.taskId,scope.sessionId].join('/')+'?tab=plan';
+  await page.goto(origin+'/#key='+key);
+  await page.locator('[data-act=workspace]').first().waitFor();
+  await page.goto(route);
+  await page.locator('[data-act=adaptive-delivery]').first().click();
+  await page.locator('[data-ad-action=delivery-new]').click();
+  const form=page.locator('[data-ad-form=delivery-save]');
+  const field=name=>form.locator('[name="'+name+'"]');
+  await form.locator('[value="'+fileId+'"]').check();
+  await field('requirementFileId').selectOption(ticket);
+  await field('afterDeliveryId').selectOption(first.deliveryId);
+  for(const [name,value] of Object.entries({repository:'daylist/read',base:'main',head:'feat/labels',summary:'Read labels',
+    checks:'Round trip',title:'Display labels',body:'Read labels if present.',rollback:'Restore the original.'}))await field(name).fill(value);
+  const pending=page.waitForResponse(r=>r.url()===origin+'/api/workspace'&&r.request().postDataJSON()?.op==='delivery.prepare');
+  await form.locator('[type=submit]').click();
+  const response=await pending;
+  assert.ok(response.ok());
+  const {plan}=response.request().postDataJSON().input;
+  assert.equal(plan.requirementRevision,'1');
+  assert.equal(plan.afterProofId,reviewed.proof.proofId);
+  const links=page.locator('[data-delivery-links]').first();
+  assert.match(await links.innerText(),/daylist\/read after daylist\/write/);
+  assert.ok((await links.innerText()).includes(ticket));
+  await links.locator('summary').click();
+  assert.ok((await links.innerText()).includes(reviewed.proof.proofId));
+  const tasks=(await call('inbox.list',{state:'all'})).items;
+  const index=tasks.findIndex(t=>t.taskId===scope.taskId);
+  assert.ok(index>=0);
+  const terminal=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+  let output='';
+  terminal.stdout.on('data',chunk=>output+=chunk);
+  terminal.stderr.resume();
+  terminal.stdin.end('/work\n/work '+(index+1)+'\n/deliveries\n/delivery 1\n/quit\n');
+  const [exit]=await once(terminal,'close');
+  assert.equal(exit,0);
+  for(const detail of [ticket,first.deliveryId,reviewed.proof.proofId])assert.ok(output.includes(detail),detail);
+  assert.match(output,/Follows "daylist\/write" · private review order/);
+  // Inspect the destination review with only the assigned backup active.
+  // Never send project material in this check.
+  let contacts=0;
+  const server=createServer((req,res)=>{contacts++;res.writeHead(503).end()});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const url='http://127.0.0.1:'+server.address().port;
+    const {config,revision}=await settingsApi('settings');
+    config.providers=['main','spare'].map(id=>({id,label:id,kind:'gateway',url:url+'/'+id}));
+    config.routes.chat={provider:'main',model:'reader'};
+    config.fallbacks={chat:{provider:'spare',model:'second-reader'}};
+    await settingsApi('configure',{config,revision,active:['spare'],tokens:{}});
+    await page.reload();
+    await page.locator('[data-act=journey]').first().click();
+    await page.locator('[data-action=start]').click();
+    await page.locator('[data-action=accept], [data-action=sample]').first().waitFor();
+    if(await page.locator('[data-action=accept]').isVisible())await page.locator('[data-action=accept]').click();
+    await page.locator('[data-action=sample]').click();
+    const preview=page.locator('.jr-detail').filter({hasText:'Review the model request'});
+    for(const detail of [url+'/main',url+'/spare','second-reader'])assert.ok((await preview.innerText()).includes(detail));
+    assert.equal(await preview.locator('[data-action=run-sample]').isEnabled(),true);
+    await preview.locator('[data-action=dismiss-sample]').click();
+    assert.equal(contacts,0);
+  }finally{server.closeAllConnections();server.close()}
+  assert.deepEqual(errors,[]);
+  console.log('Daylist · Linked review order, requirement and receipt in Studio and Chrome and backup-only journey preview verified.');
 }
 
 async function browserExercise(route){
@@ -787,16 +956,17 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--learning'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--learning'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --learning, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --learning, --links, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
   else if(modes[0]==='--studio')await studioExercise();
   else if(modes[0]==='--research')await evidenceExercise();
+  else if(modes[0]==='--links')await linkExercise();
   else if(modes[0]==='--learning')await learningExercise();
   else if(modes[0]==='--continuity')await continuityExercise();
   else if(modes.length)await browserExercise(route);

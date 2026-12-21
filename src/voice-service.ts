@@ -45,14 +45,12 @@ export function voiceService(enabled:boolean,audioOnly=false){
     const {config}=routes.settings();
     const speakLocal=current.speak&&config.routes.speak?.provider==='builtin';
     const audioLocal=current.transcribe&&speakLocal&&config.routes.transcribe?.provider==='builtin';
-    const assigned=config.routes.chat;
-    const workChat=audioLocal&&current.chat&&current.chatDestination&&assigned&&assigned.provider!=='builtin'
-      ?{model:assigned.model,destination:current.chatDestination,
-        approval:digest(['work-chat-question.v1',current.revision,assigned,current.chatDestination])}
-      :undefined;
-    const pairDestination=current.chat&&current.code&&assigned?
-      (assigned.provider==='builtin'?'On-device':current.chatDestination)+' · '+assigned.model:undefined;
-    const designDestination=current.chat&&assigned?(assigned.provider==='builtin'?'On-device':current.chatDestination)+' · '+assigned.model:undefined;
+    const assigned=config.routes.chat,plan=routes.providerPlan('chat');
+    const workChat=audioLocal&&current.chat&&plan?
+      {...plan,approval:digest(['work-chat-question.v2',current.revision,assigned,plan])}:undefined;
+    const designDestination=current.chat&&assigned?(plan?.fallback?current.chatDestination:
+      (assigned.provider==='builtin'?'On-device':current.chatDestination)+' · '+assigned.model):undefined;
+    const pairDestination=current.code?designDestination:undefined;
     return {...current,speakLocal,audioLocal,workChat,...(pairDestination?{pairDestination}:{}),...(designDestination?{designDestination}:{})};
   }
   const prompt=async(role:'chat'|'control'|'code',input:Data,local:()=>Promise<string>,signal:AbortSignal)=>{
@@ -246,10 +244,18 @@ export function voiceService(enabled:boolean,audioOnly=false){
   }
   const research:ResearchAdvisor={
     route(){
-      const {revision,chat,chatDestination}=routes.status(),assignment=routes.settings().config.routes.chat;
-      if(!chat||!assignment||assignment.provider==='builtin'||!chatDestination||
-        !['127.0.0.1','[::1]'].includes(new URL(chatDestination).hostname))return;
-      return {revision,destination:chatDestination,model:assignment.model};
+      const plan=routes.providerPlan('chat');
+      return plan?{revision:routes.status().revision,...plan}:undefined;
+    },
+    async answer(route,input,signal,recheck){
+      const current=()=>digest(research.route()??null)===digest(route);
+      if(busy||!current())throw Error('Review the Chat route.');
+      busy=true;
+      try{
+        const {output,model,usedFallback}=await routes.runTracked('chat',input,async()=>{throw Error()},signal,recheck);
+        if(!current()||Buffer.isBuffer(output))throw Error('Chat route changed.');
+        return {raw:textField(output.text,1600),model,usedFallback};
+      }finally{busy=false}
     },
     async select(route,input,signal){
       const current=()=>{const active=research.route();return active&&digest(active)===digest(route)};
@@ -284,7 +290,7 @@ export function voiceService(enabled:boolean,audioOnly=false){
           system:'You are Rig, a read-only engineering assistant. Answer this question briefly for spoken playback. You have no workspace evidence. Never claim to act or ask for approval. Say when more information is needed.'
         },async()=>{throw Error('No provider fallback.')},signal?AbortSignal.any([signal,timeout]):timeout);
         if(!workModels.available(revision,approval)||Buffer.isBuffer(value))throw Error('Model changed.');
-        return textField(value.text,1600);
+        return (value.usedFallback?'Fallback model '+value.model+'. ':'')+textField(value.text,1600);
       }finally{busy=false}
     },
     async generate(revision:string,role:'code'|'chat'|'control',text:string,source:string,approval?:string){

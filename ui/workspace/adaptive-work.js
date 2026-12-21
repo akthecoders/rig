@@ -267,6 +267,25 @@ function skillDetail(s,t){
   </section>`;
 }
 
+function deliveryRequirements(s){
+  return (s.files??[]).filter(file=>['ticket','decision'].includes(file.kind)&&!file.hasDraft&&!file.conflict&&
+    typeof file.revision==='string'&&file.revision);
+}
+
+function deliveryLinks(record,{esc}){
+  const {requirement,after,repository}=record.bundle;
+  if(!requirement&&!after)return '';
+  return `<article class="ad-card" data-delivery-links><h4>Fixed review links</h4>
+    ${requirement?`<p class="ad-wrap">Requirement snapshot · ${esc(requirement.fileId)} · Revision ${esc(requirement.source.revision)}</p>`:''}
+    ${after?`<p class="ad-wrap">Review ${esc(repository)} after ${esc(after.repository)} · Revision ${esc(after.revision)}</p>
+      <details><summary>Private review order and receipt</summary>
+        <ol class="ad-wrap">${[...after.order,record.deliveryId].map(id=>`<li>${esc(id)}</li>`).join('')}</ol>
+        <small class="ad-wrap">Earlier review receipt · ${esc(after.proofId)}</small>
+      </details>`:''}
+    <small>These links stay with this bundle. Prepare a new bundle to change them.</small>
+  </article>`;
+}
+
 function deliveryForm(s,t){
   const {btn,field,area,select,submit,esc}=t;
   const current=s.delivery;
@@ -286,7 +305,7 @@ function deliveryForm(s,t){
       ${area('rollback','Rollback proposal',current?.pr.rollback??'',required)}</div>`;
   return `<form class="ad-section ad-fields" data-ad-form="delivery-save">
     <h3>${current?'Edit delivery review':'Prepare delivery review'}</h3>
-    ${current?`<div class="ad-card ad-fields"><h4>Attach supplied evidence</h4>
+    ${current?`${deliveryLinks(current,t)}<div class="ad-card ad-fields"><h4>Attach supplied evidence</h4>
       ${select('policyFileId','Branch policy snapshot',options(files,'decision'),current.ci.policy?.fileId??'')}
       ${select('ciFileId','CI snapshot',options(files,'ci'),current.ci.source?.fileId??'')}
       ${select('releaseFileId','Release record',options(files,'release'),current.release.source?.fileId??'')}
@@ -299,7 +318,15 @@ function deliveryForm(s,t){
       <div class="ad-form-grid">${field('base','Base ref','','required maxlength="120"')}${field('head','Proposed head ref','','required maxlength="120"')}</div>
       ${patches.length?`<div class="ad-checklist" aria-label="Changed private drafts">${patches.map(file=>
         `<label><input type="checkbox" name="fileIds" value="${esc(file.fileId)}" ${s.selectedChanges?.includes(file.fileId)?'checked':''}><span>${esc(file.name)}</span></label>`).join('')}</div>`:
-        '<p>Save changed drafts in Files to prepare a bundle.</p>'}</div>`}
+        '<p>Save changed drafts in Files to prepare a bundle.</p>'}</div>
+      <div class="ad-card ad-fields"><h4>Private review links</h4>
+        ${select('requirementFileId','Requirement snapshot (optional)',[['','No requirement'],
+          ...deliveryRequirements(s).map(file=>[file.fileId,file.name+' · '+file.kind+' · Revision '+file.revision])],'')}
+        ${select('afterDeliveryId','Follow an earlier review (optional)',[['','Independent review'],
+          ...(s.predecessors??[]).map(row=>[row.deliveryId,row.repository+' · Revision '+row.revision+' · '+row.deliveryId])],'')}
+        <small>You can link both a saved ticket or decision without a draft and an earlier review from another repository in this work item.
+          Creating the bundle fixes these links. Review order does not apply changes.</small>
+      </div>`}
     ${editable}<div class="ad-actions">${current||patches.length?submit(current?'Save review edits':'Create patch bundle'):''}${btn('delivery-edit-cancel','Cancel')}</div>
   </form>`;
 }
@@ -343,6 +370,7 @@ function deliveryDetail(s,t){
       <div class="ad-actions">${record.canReviseEvidence?btn('delivery-edit','Edit review'):''}${record.status!=='stale'&&!record.repair?btn('delivery-manifest-open','Check evidence and rehearsal'):''}
       ${record.repair&&record.status!=='stale'?btn('delivery-retest','Compare with failed delivery'):''}
       ${record.reviewDigest?btn('delivery-review-open','Record review',{primary:true}):''}</div></article>
+    ${deliveryLinks(record,t)}
     ${record.repair?`<p>Repair for ${esc(record.repair.checkId)} at line ${record.repair.line} · Original delivery ${esc(record.repair.previousDeliveryId)}. Review the new bundle and check the retest evidence.</p>`:''}
     ${s.deliveryReview?`<article class="ad-card"><h3>Record this exact review?</h3>
       <p>This saves a private review receipt for the bundle, evidence and pull request draft below.</p>
@@ -723,7 +751,10 @@ async function deliveryAction(s,action,id,form,call,t,binding){
     s.checkIds=s.previousCheckDelivery=undefined;};
   const open=async deliveryId=>{s.delivery=await call('delivery.get',{deliveryId});s.deliveryReview=s.deliveryEdit=false;clearRehearsal();};
   switch(action){
-    case 'load':case 'delivery-list':s.items=(await call('delivery.list')).items;s.delivery=s.deliveryEdit=undefined;clearRehearsal();return;
+    case 'load':case 'delivery-list':{
+      const {items,predecessors}=await call('delivery.list');
+      s.items=items;s.predecessors=predecessors??[];s.delivery=s.deliveryEdit=undefined;clearRehearsal();return;
+    }
     case 'delivery-open':return open(id);
     case 'delivery-refresh':return open(s.delivery.deliveryId);
     case 'delivery-new':case 'delivery-edit':
@@ -736,8 +767,24 @@ async function deliveryAction(s,action,id,form,call,t,binding){
         pr:{title:value.title,body:value.body,rollback:value.rollback}};
       if(s.delivery)s.delivery=await call('delivery.update',{...target(),...details,policyFileId:value.policyFileId||null,
         ciFileId:value.ciFileId||null,releaseFileId:value.releaseFileId||null,metricFileIds:form.getAll('metricFileIds')});
-      else s.delivery=await call('delivery.prepare',{expectedTaskRevision,...details,fileIds:form.getAll('fileIds'),
-        repository:value.repository,base:value.base,head:value.head});
+      else{
+        // Use the revisions and receipts shown when choosing the links. A
+        // refresh at submit time could silently accept a newer review.
+        if(value.requirementFileId){
+          const file=deliveryRequirements(s).find(file=>file.fileId===value.requirementFileId);
+          if(!file)throw Error('Choose a current saved ticket or decision.');
+          details.plan.requirementFileId=file.fileId;
+          details.plan.requirementRevision=file.revision;
+        }
+        if(value.afterDeliveryId){
+          const previous=s.predecessors?.find(row=>row.deliveryId===value.afterDeliveryId);
+          if(!previous?.proofId)throw Error('Reopen delivery reviews to choose an earlier review.');
+          details.plan.afterDeliveryId=previous.deliveryId;
+          details.plan.afterProofId=previous.proofId;
+        }
+        s.delivery=await call('delivery.prepare',{expectedTaskRevision,...details,fileIds:form.getAll('fileIds'),
+          repository:value.repository,base:value.base,head:value.head});
+      }
       s.deliveryReview=s.deliveryEdit=false;clearRehearsal();return;
     }
     case 'delivery-review-open':s.deliveryReview=true;return;

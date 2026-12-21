@@ -2,7 +2,13 @@ import AppKit
 import SwiftUI
 
 struct AdaptiveResearchView: View {
+    private enum Purpose: String, Decodable { case answer, select }
     private struct EvidencePreview: Decodable {
+        struct Fallback: Decodable {
+            let model, destination: String
+        }
+        let purpose: Purpose?
+        let fallback: Fallback?
         struct Passage: Decodable {
             let ordinal: Int
             let text: String
@@ -10,13 +16,43 @@ struct AdaptiveResearchView: View {
         let version: Int
         let previewId, previewDigest, destination, model, question: String
         let passages: [Passage]
+
+        private func displayableRoute(_ destination: String, _ model: String) -> Bool {
+            guard [destination, model].allSatisfy({
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.rangeOfCharacter(from: .controlCharacters) == nil
+            }), let url = URLComponents(string: destination), url.user == nil, url.password == nil,
+               url.query == nil, url.fragment == nil,
+               let host = url.host?.lowercased(), !host.isEmpty else { return false }
+            let local = ["127.0.0.1", "[::1]", "::1"].contains(host)
+            return (local || purpose == .answer) && (url.scheme == "https" || local && url.scheme == "http")
+        }
+
+        func matches(_ requested: Purpose, _ expected: String, _ hits: [Record]) -> Bool {
+            guard version == 1, (purpose ?? .select) == requested, displayableRoute(destination, model),
+                  [previewId, previewDigest, question].allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+                  question.utf8.elementsEqual(expected.utf8), !hits.isEmpty, passages.count == hits.count else { return false }
+            if let fallback {
+                guard requested == .answer, displayableRoute(fallback.destination, fallback.model) else { return false }
+            }
+            return passages.enumerated().allSatisfy { index, passage in
+                passage.ordinal == index + 1 && !passage.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                    passage.text.utf8.elementsEqual(hits[index].str("excerpt").utf8)
+            }
+        }
     }
     private struct EvidenceSelection: Decodable {
         let version: Int
         let ordinals: [Int]
     }
-    private enum Shortlist {
-        case idle, preview(EvidencePreview, ContinuousClock.Instant), sending, suggested([Int]), failed
+    private struct ChatAnswer: Decodable {
+        let version: Int
+        let text, model: String
+        let ordinals: [Int]
+        let usedFallback: Bool?
+    }
+    private enum Review {
+        case idle, preview(EvidencePreview, ContinuousClock.Instant), sending(Purpose), suggested([Int])
+        case answered(ChatAnswer), failed(Purpose)
     }
 
     let c: AdaptiveClient
@@ -28,133 +64,174 @@ struct AdaptiveResearchView: View {
     @State private var dataset = "relay"
     @State private var comparison:Record = [:]
     @State private var evidenceExpiry: ContinuousClock.Instant?
-    @State private var shortlist = Shortlist.idle
+    @State private var review = Review.idle
 
     private func purgeResearch(_ message: String = "") {
         evidenceExpiry = nil
-        shortlist = .idle
+        review = .idle
         result = [:]
         lastQuestion = ""
         if !message.isEmpty { c.message = message }
     }
 
-    private func currentReview(_ turn: String) -> Bool {
+    private var canAnswer: Bool {
+        result["canAnswer"] as? Bool == true && !result.str("modelQuestion").isEmpty
+    }
+    private var canSelect: Bool { result["canReview"] as? Bool == true }
+
+    private func currentReview(_ turn: String, _ purpose: Purpose) -> Bool {
         guard !Task.isCancelled, c.current, !turn.isEmpty, result.str("turnId") == turn,
-              result["canReview"] as? Bool == true, let expiry = evidenceExpiry else { return false }
+              (purpose == .answer ? canAnswer : canSelect), let expiry = evidenceExpiry else { return false }
         return ContinuousClock.now < expiry
     }
 
-    private func reviewFailure(_ error: Error) {
+    private func reviewFailure(_ error: Error, _ purpose: Purpose) {
         if let failure = error as? RequestError,
            ["ACCESS_DENIED","DENIED","INVALID_CONTEXT","UNAUTHORIZED","NOT_AVAILABLE","STALE_REVISION"].contains(failure.code) {
             purgeResearch()
         } else {
-            shortlist = .failed
+            review = .failed(purpose)
         }
     }
 
     private func expirePreview() {
-        shortlist = .idle
+        review = .idle
         c.message = "The Chat preview expired. Review the request again."
     }
 
     // The evidence lease may renew while Chat is working. Check the same turn
     // and its current lease again before sending or presenting any response.
-    private func revalidate(_ turn: String) async throws -> Bool {
-        guard currentReview(turn) else { return false }
+    private func revalidate(_ turn: String, _ purpose: Purpose) async throws -> Bool {
+        guard currentReview(turn, purpose) else { return false }
         do {
             let checked = try await c.call("research.check", ["turnId":turn])
-            guard currentReview(turn) else { return false }
+            guard currentReview(turn, purpose) else { return false }
             if checked["current"] as? Bool == true { return true }
         } catch {
-            if currentReview(turn) { purgeResearch("Private evidence could not be verified. Search again.") }
+            if currentReview(turn, purpose) { purgeResearch("Private evidence could not be verified. Search again.") }
             throw error
         }
         purgeResearch("Private evidence changed or expired. Search again.")
         return false
     }
 
-    private func reviewEvidence() {
+    private func reviewEvidence(_ purpose: Purpose) {
         let turn = result.str("turnId")
+        let expected = purpose == .answer ? result.str("modelQuestion") : lastQuestion
+        var input = ["turnId":turn]
+        if purpose == .answer { input["purpose"] = "answer" }
         c.perform {
-            guard currentReview(turn), case .idle = shortlist else { return }
+            guard currentReview(turn, purpose), case .idle = review else { return }
             // Count the one-minute preview handle from before requesting it.
             let deadline = ContinuousClock.now.advanced(by: .seconds(60))
-            let reply: Record
-            do { reply = try await c.call("research.review", ["turnId":turn]) }
-            catch {
-                guard currentReview(turn) else { return }
-                reviewFailure(error)
+            do {
+                let reply = try await c.call("research.review", input)
+                guard try await revalidate(turn, purpose) else { return }
+                guard ContinuousClock.now < deadline else { expirePreview(); return }
+                let preview = try JSONDecoder().decode(EvidencePreview.self, from: JSONSerialization.data(withJSONObject: reply))
+                guard preview.matches(purpose, expected, result.rows("results")) else { throw BridgeError.failed }
+                review = .preview(preview, deadline)
+            } catch {
+                guard currentReview(turn, purpose) else { return }
+                reviewFailure(error, purpose)
                 throw error
             }
-            guard try await revalidate(turn) else { return }
-            guard ContinuousClock.now < deadline else { expirePreview(); return }
-            let preview = try JSONDecoder().decode(EvidencePreview.self, from: JSONSerialization.data(withJSONObject: reply))
-            let hits = result.rows("results")
-            guard preview.version == 1, !preview.passages.isEmpty,
-                  [preview.previewId, preview.previewDigest, preview.destination, preview.model].allSatisfy({
-                      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                  }),
-                  preview.question.utf8.elementsEqual(lastQuestion.utf8),
-                  Set(preview.passages.map(\.ordinal)).count == preview.passages.count,
-                  preview.passages.allSatisfy({ passage in
-                      passage.ordinal > 0 && passage.ordinal <= hits.count && !passage.text.isEmpty &&
-                          passage.text.utf8.elementsEqual(hits[passage.ordinal - 1].str("excerpt").utf8)
-                  }) else { throw BridgeError.failed }
-            shortlist = .preview(preview, deadline)
         }
     }
 
-    private func selectEvidence(_ preview: EvidencePreview) {
+    private func sendReviewed(_ preview: EvidencePreview) {
         let turn = result.str("turnId")
+        let purpose = preview.purpose ?? .select
         let input = ["turnId":turn, "previewId":preview.previewId, "previewDigest":preview.previewDigest]
         let allowed = Set(preview.passages.map(\.ordinal))
         c.perform {
-            guard currentReview(turn), case .preview(let active, let deadline) = shortlist,
-                  active.previewId == input["previewId"], active.previewDigest == input["previewDigest"] else { return }
-            shortlist = .sending
-            guard try await revalidate(turn) else { return }
+            guard currentReview(turn, purpose), case .preview(let active, let deadline) = review,
+                  active.purpose == preview.purpose, active.previewId == preview.previewId,
+                  active.previewDigest == preview.previewDigest else { return }
+            review = .sending(purpose)
+            guard try await revalidate(turn, purpose) else { return }
             guard ContinuousClock.now < deadline else { expirePreview(); return }
             do {
-                let reply = try await c.call("research.select", input)
-                guard try await revalidate(turn) else { return }
-                let selection = try JSONDecoder().decode(EvidenceSelection.self, from: JSONSerialization.data(withJSONObject: reply))
+                let reply: Record
+                switch purpose {
+                case .answer: reply = try await c.call("research.answer", input)
+                case .select: reply = try await c.call("research.select", input)
+                }
+                guard try await revalidate(turn, purpose) else { return }
+                let data = try JSONSerialization.data(withJSONObject: reply)
+                let selection = try JSONDecoder().decode(EvidenceSelection.self, from: data)
                 let ordinals = Set(selection.ordinals)
                 guard selection.version == 1, ordinals.count == selection.ordinals.count,
-                      ordinals.isSubset(of: allowed) else { throw BridgeError.failed }
-                shortlist = .suggested(selection.ordinals)
+                      ordinals.count <= 3, ordinals.isSubset(of: allowed) else { throw BridgeError.failed }
+                if purpose == .answer {
+                    let answer = try JSONDecoder().decode(ChatAnswer.self, from: data)
+                    let model = answer.usedFallback == true ? preview.fallback?.model : preview.model
+                    guard let model, answer.model.utf8.elementsEqual(model.utf8),
+                          ordinals.isEmpty ? answer.text.isEmpty : !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    else { throw BridgeError.failed }
+                    review = .answered(answer)
+                } else {
+                    review = .suggested(selection.ordinals)
+                }
             } catch {
-                guard currentReview(turn) else { return }
-                reviewFailure(error)
+                guard currentReview(turn, purpose) else { return }
+                reviewFailure(error, purpose)
                 throw error
             }
         }
     }
 
-    @ViewBuilder private var shortlistControls: some View {
+    @ViewBuilder private func previewControls(_ preview: EvidencePreview, _ deadline: ContinuousClock.Instant) -> some View {
+        let answering = preview.purpose == .answer
+        Text(answering ? "Review what Chat will receive to answer your question." : "Review what local Chat will receive to select evidence.")
+            .font(.headline)
+        Text(verbatim: "Destination · " + preview.destination).textSelection(.enabled)
+        Text(verbatim: "Model · " + preview.model).textSelection(.enabled)
+        if let fallback = preview.fallback {
+            Text("If the first model is unavailable, the same request may go to this fallback.").foregroundStyle(.orange)
+            Text(verbatim: "Fallback destination · " + fallback.destination).textSelection(.enabled)
+            Text(verbatim: "Fallback model · " + fallback.model).textSelection(.enabled)
+        }
+        Text(verbatim: preview.question).bold().textSelection(.enabled)
+        ForEach(preview.passages, id: \.ordinal) { passage in
+            Text(verbatim: "\(passage.ordinal) · " + passage.text).textSelection(.enabled)
+        }
+        HStack {
+            Button(answering ? "Send once to Chat" : "Send once to local Chat") { sendReviewed(preview) }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier(answering ? "rig.research.sendAnswer" : "rig.research.sendSelection")
+            Button("Cancel") {
+                let turn = result.str("turnId")
+                review = .idle
+                c.perform {
+                    _ = try await c.call("research.cancel", ["turnId": turn, "previewId": preview.previewId])
+                }
+            }.accessibilityIdentifier("rig.research.cancel")
+        }.task(id: deadline) {
+            do { try await ContinuousClock().sleep(until: deadline, tolerance: .zero) }
+            catch { return }
+            if !Task.isCancelled, case .preview(_, let active) = review, active == deadline { expirePreview() }
+        }
+    }
+
+    @ViewBuilder private var reviewControls: some View {
         Divider()
-        Text("Local Chat · Experimental evidence shortlist").font(.headline)
-        switch shortlist {
+        switch review {
         case .idle:
-            Button("Review question and passages") { reviewEvidence() }
+            if canAnswer {
+                Button("Answer with Chat") { reviewEvidence(.answer) }.buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("rig.research.answer")
+                Text("Review the destination, question and excerpts before sending.").font(.caption)
+            }
+            if canSelect {
+                Text("Local Chat · Experimental evidence shortlist").font(.headline)
+                Button("Review question and passages") { reviewEvidence(.select) }
+                    .accessibilityIdentifier("rig.research.shortlist")
+            }
         case .preview(let preview, let deadline):
-            Text("Review what this local model will receive before choosing to send.")
-            Text(verbatim: "Destination · " + preview.destination).textSelection(.enabled)
-            Text(verbatim: "Model · " + preview.model).textSelection(.enabled)
-            Text(verbatim: preview.question).bold().textSelection(.enabled)
-            ForEach(preview.passages, id: \.ordinal) { passage in
-                Text(verbatim: "\(passage.ordinal) · " + passage.text).textSelection(.enabled)
-            }
-            HStack {
-                Button("Send once to local Chat") { selectEvidence(preview) }.buttonStyle(.borderedProminent)
-                Button("Cancel") { shortlist = .idle }
-            }.task(id: deadline) {
-                do { try await ContinuousClock().sleep(until: deadline, tolerance: .zero) }
-                catch { return }
-                if !Task.isCancelled, case .preview(_, let active) = shortlist, active == deadline { expirePreview() }
-            }
-        case .sending:
-            Text("Requesting a shortlist…")
+            previewControls(preview, deadline)
+        case .sending(let purpose):
+            Text(purpose == .answer ? "Waiting for Chat…" : "Requesting a shortlist…")
         case .suggested(let ids):
             if ids.isEmpty {
                 Text("Chat declined to select evidence.")
@@ -162,8 +239,22 @@ struct AdaptiveResearchView: View {
                 Text(verbatim: "Chat suggests checking evidence " + ids.map { String($0) }.joined(separator: ", ") + ".")
                 Text("Review the cited revisions yourself. The shortlist does not verify an answer.").font(.callout)
             }
-        case .failed:
-            Text("Chat shortlist failed. No selection was applied.").foregroundStyle(.orange)
+            if canAnswer { Button("Review another request") { review = .idle } }
+        case .answered(let answer):
+            Text(verbatim: (answer.usedFallback == true ? "Fallback assignment · " : "Chat assignment · ") + answer.model).font(.caption)
+            if answer.ordinals.isEmpty {
+                Text("Chat could not answer from the reviewed excerpts.").accessibilityIdentifier("rig.research.abstention")
+            } else {
+                Text("Model synthesis · No actions taken").font(.headline)
+                Text(verbatim: answer.text).textSelection(.enabled).accessibilityIdentifier("rig.research.synthesis")
+                Text(verbatim: "Verify against saved excerpts " + answer.ordinals.map { String($0) }.joined(separator: ", ") + ".")
+                    .font(.callout)
+            }
+            Button("Review another request") { review = .idle }
+        case .failed(let purpose):
+            Text(purpose == .answer ? "Chat failed to provide a valid answer." : "Chat shortlist failed. No selection was applied.")
+                .foregroundStyle(.orange)
+            Button("Review another request") { review = .idle }
         }
     }
 
@@ -276,20 +367,21 @@ struct AdaptiveResearchView: View {
                 if result["truncated"] as? Bool == true { Text("Coverage was bounded.").foregroundStyle(.orange) }
                 let answer = result.obj("answer")
                 let hits = result.rows("results")
+                if canAnswer || canSelect, !hits.isEmpty, evidenceExpiry != nil { reviewControls }
+                if !hits.isEmpty { Text("Saved excerpts").font(.headline) }
                 if answer.str("kind") == "passage", !hits.isEmpty {
-                    Text(verbatim:answer.str("text")).font(.headline).textSelection(.enabled)
                     let citations = (answer["citations"] as? [Int] ?? []).map { String($0) }.joined(separator: ", ")
-                    Text(verbatim:"From evidence " + citations).font(.caption)
-                } else if answer.str("kind") == "abstain" {
-                    Text("No supported answer yet").font(.headline)
+                    Text(verbatim:"Match from excerpt " + citations).font(.caption)
+                    Text(verbatim:answer.str("text")).textSelection(.enabled)
                 }
-                if result["canReview"] as? Bool == true, !hits.isEmpty, evidenceExpiry != nil { shortlistControls }
                 ForEach(hits.indices, id: \.self) { index in
                     let r = hits[index]
                     Divider()
                     Text(verbatim:String(index+1)+" · "+r.str("title")).font(.headline)
-                    if case .suggested(let ids) = shortlist, ids.contains(index + 1) {
+                    if case .suggested(let ids) = review, ids.contains(index + 1) {
                         Label("Suggested by Chat", systemImage:"bookmark").font(.caption).foregroundStyle(.tint)
+                    } else if case .answered(let synthesis) = review, synthesis.ordinals.contains(index + 1) {
+                        Label("Cited by Chat", systemImage:"quote.bubble").font(.caption).foregroundStyle(.tint)
                     }
                     Text(verbatim:[r.str("projectName"),r.str("tier"),r.str("revision")].filter { !$0.isEmpty }.joined(separator:" · ")).font(.caption)
                     Text(verbatim:r.str("excerpt")).textSelection(.enabled)

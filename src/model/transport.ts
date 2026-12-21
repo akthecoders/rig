@@ -26,6 +26,11 @@ const answer=(text:unknown,role:Role|'probe')=>{
 };
 export type ResponseObserver = {requestId:string; accept:(headers:Headers, bodyModel?:unknown)=>void};
 
+// Only explicit availability failures can hand off an inference request.
+// Refusal, authentication, invalid output, cancellation and uncertain timeouts
+// must never route around a provider's decision.
+export class ProviderUnavailable extends Error {}
+
 // No tool handlers, URL from a model, retries, cookies or redirects. Each
 // request receives only the input for the single role explicitly activated.
 export async function contact(p:Provider,role:Role|'probe',input:Data,token:string,signal:AbortSignal,r?:Assignment,
@@ -66,7 +71,20 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
   }
   if(typeof body==='string')headers['content-type']='application/json';
   if(role==='speak')headers.accept='audio/wav, application/json';
-  const res=await fetch(p.url+path,{method:body?'POST':'GET',signal,body,headers,redirect:'error',credentials:'omit',cache:'no-store'});
+  let res:Response;
+  try{
+    res=await fetch(p.url+path,{method:body?'POST':'GET',signal,body,headers,redirect:'error',credentials:'omit',cache:'no-store'});
+  }catch(error){
+    signal.throwIfAborted();
+    const cause=error instanceof Error?error.cause:undefined;
+    if(isRecord(cause)&&['ECONNREFUSED','EHOSTUNREACH','ENETUNREACH','ENOTFOUND','EAI_AGAIN'].includes(cause.code))
+      throw new ProviderUnavailable('The provider could not be reached.');
+    throw error;
+  }
+  if([429,502,503,504].includes(res.status)){
+    await res.body?.cancel();
+    throw new ProviderUnavailable('The provider is unavailable.');
+  }
   const bytes=await read(res,role==='speak'?12*1024*1024:1024*1024);
   if(role==='speak'&&!res.headers.get('content-type')?.includes('json')){
     const audio=wav(bytes);

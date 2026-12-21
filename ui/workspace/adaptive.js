@@ -311,8 +311,8 @@ export class AdaptiveWorkspace {
     }
     if(active){
       const control=[...body.querySelectorAll('[data-ad-action]')].find(e=>e.dataset.adAction===active.action&&e.dataset.id===active.id);
-      const replacement=active.action==='research-review'?body.querySelector('[data-research-preview]'):
-        active.action==='research-cancel'?body.querySelector('[data-ad-action="research-review"]'):null;
+      const replacement=['research-review','research-answer'].includes(active.action)?body.querySelector('[data-research-preview]'):
+        active.action==='research-cancel'?body.querySelector('[data-ad-action="research-answer"], [data-ad-action="research-review"]'):null;
       (control??replacement??body).focus({preventScroll:true});
     }
     if(researchDraft){
@@ -432,7 +432,8 @@ export class AdaptiveWorkspace {
     this.#busy=true;this.#message=undefined;this.#banner();
     const start=performance.now(),wall=Date.now();
     const privateSearch=pane==='research'&&(action==='research-ask'||action==='research-widen');
-    const reviewing=pane==='research'&&['research-review','research-select','research-cancel'].includes(action);
+    const sending=action==='research-select'||action==='research-answer-confirm';
+    const reviewing=pane==='research'&&(sending||['research-review','research-answer','research-cancel'].includes(action));
     const turn=reviewing?this.#state.research:undefined;
     if(pane==='research'&&['research-ask','research-widen','research-stop','research-compare'].includes(action)){
       this.#cancelResearchLease();
@@ -452,7 +453,7 @@ export class AdaptiveWorkspace {
     };
     const call=async(op,input={})=>{
       requireCurrent();
-      const controller=op==='research.select'||op==='goal.options'?new AbortController():undefined;
+      const controller=op==='research.select'||op==='research.answer'||op==='goal.options'?new AbortController():undefined;
       if(controller)this.#selectionController=controller;
       try{
         const result=await binding.call(op,input,controller?.signal);
@@ -477,7 +478,7 @@ export class AdaptiveWorkspace {
         const previous=state.delivery;
         if(reviewing){
           requireCurrent();
-          if(action==='research-select')this.#dialog.querySelector('[data-research-preview]')?.remove();
+          if(sending)this.#dialog.querySelector('[data-research-preview]')?.remove();
         }
         await (pane==='context'||pane==='research'?knowledgeAction:workAction)(pane,state,action,id,data,call,tool,binding);
         if(reviewing){
@@ -498,7 +499,8 @@ export class AdaptiveWorkspace {
         for(const name of ['research','question','turns','comparison','comparisonQuestion','shortlist'])delete this.#state[name];
         repaint=true;
       }
-      this.#message=reviewing?(action==='research-select'?
+      this.#message=reviewing?(action==='research-answer-confirm'?
+        'Could not verify the Chat answer. The request may have been sent. Search again to review a new request.':action==='research-select'?
         'Could not verify the Chat selection. The request may have been sent. Search again before retrying.':
         'The evidence preview is unavailable. Search again to review current passages.'):
         error.message||'The operation could not be completed.';

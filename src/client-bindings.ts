@@ -45,6 +45,11 @@ rig.checkpoint.evidenceSuggestion = @view preference.list work.get
 rig.checkpoint.nextStepSuggestion = @view preference.list work.get
 rig.checkpoint.dismissNextStep = preference.dismiss preference.list work.get
 rig.preferences.nextStepLearning = @form preference.configure
+rig.research.answer rig.research.shortlist = research.review research.check
+rig.research.sendAnswer = @provider research.answer research.check
+rig.research.sendSelection = @provider research.select research.check
+rig.research.abstention rig.research.synthesis = @view
+rig.research.cancel = research.cancel
 rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
 rig.voiceWork.end = @playback assistant.endDrive
@@ -127,9 +132,11 @@ evidence-keep preference-apply = assistant.keep
 preference-configure = preference.configure
 preference-dismiss = preference.dismiss
 preference-dismiss-next-step = preference.list preference.dismiss work.get
+research-answer = research.review research.check
+research-answer-confirm = @provider research.answer research.check
 research-review = research.review research.check
 research-select = @provider research.select research.check
-research-cancel = @form
+research-cancel = research.cancel
 research-ask = research.open research.ask research.check
 research-compare = research.compare
 research-compare-stop research-stop = research.stop
@@ -346,7 +353,7 @@ group('Studio',`
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
 /delivery = @provider work.get delivery.runnerPacket delivery.runnerReconcile delivery.correlate delivery.reversalPreview delivery.reversalReview delivery.reversalApply delivery.reversalStatus delivery.changeOpen delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
-/research = @provider research.open research.ask research.widen research.stop research.compare research.review research.select
+/research = @provider research.open research.ask research.widen research.stop research.compare research.review research.cancel research.select research.answer
 /proposal-files /files = file.list
 /file /file-text = file.open
 /file-compare = work.get file.open file.diff
@@ -407,7 +414,7 @@ export function clientBinding(client:string,path:string,name:string){
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
   ['AdaptiveDelivery.swift AdaptiveCoordinatedChange.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
-  ['AdaptiveMap.swift','Explore project sources and privately review relevant evidence','authorized snapshots, folder grants and explicitly reviewed loopback Chat','recheck source revisions and review excerpts before a new selection'],
+  ['AdaptiveMap.swift','Explore project sources and privately review relevant evidence','authorized snapshots, folder grants and reviewed Chat synthesis or selection','recheck source revisions and review excerpts before a new selection'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],
   ['AdaptiveWorkspace.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Choose a goal, context source, skill or delivery and review transitions','selected project, work session and explicitly reviewed model inputs','reopen the selected item and reconcile its revision'],
   ['AssistantHome.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],

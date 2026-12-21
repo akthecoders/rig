@@ -90,9 +90,41 @@ export type Reader={subject:string;read:(text:string)=>'supported'|'ambiguous'|u
 // call. Neither the question nor a new predicate is retained on a shared turn.
 export function privateReader(question:string,policy:Focus):Reader|undefined{
   if(policy.subjects||referent.test(question)||/[\r\n]|\?\s*\S/.test(question))return;
-  return prepareResponsibility(question)??prepareQuantity(question)??prepareApplicability(question)??
+  const reader=prepareResponsibility(question)??prepareQuantity(question)??prepareApplicability(question)??
     (questionFacet(question)?undefined:prepareDefinition(question));
+  if(!reader)return;
+  // Ignore a list marker for matching only. Rechecking a returned passage
+  // must use the same rule and the citation keeps the original characters.
+  return {subject:reader.subject,read:text=>reader.read(text.replace(/^[-*•]\s+/u,''))};
 }
+
+// Consider complete sentences only. A second sentence can qualify or retract
+// the first even without repeating the subject. Never borrow a missing name,
+// unit or context from surrounding prose, or cut at a decimal or abbreviation.
+const dependent=/\b(?:it|its|this|that|these|those|they|their|former|latter|instead|however|but|except|unless|only|no|neither|nor|draft|example|above|below|earlier|later|previous\w*|historical\w*|obsolete|outdated|superseded|retracted|withdrawn|incorrect|wrong|false|untrue|inaccurate|disputed|correct\w*|updated?|changed?|revised?|replaced?|reassign\w*|revok\w*|revocation\w*|expir\w*|rescind\w*|void\w*|cancel\w*|withdraw\w*|terminat\w*|suspend\w*|supersed\w*|assignment|decision|statement|claim|invalid\w*|production|staging|sandbox|development)\b/i;
+function independentContext(sentence:string,subject:string){
+  // Keep unattributed fragments such as “As of Friday.” with the claim.
+  if(!/^(?:The )?[\p{L}_-]+(?: [\p{L}_-]+){0,4} (?:is|was|are|were|has|have|had|[\p{L}]+ed)\b/u.test(sentence))return false;
+  return !researchAnchorMatches({type:'quote',text:subject},sentence)&&!researchAnchors(sentence).length&&
+    !dependent.test(sentence)&&!/[\d:=]|\b(?:own\w*|maintain\w*|approver|on-call|responsible|escalation|definition|scope|value|limit|count)\b/i.test(sentence);
+}
+function readLine(reader:Reader,line:string,anchors:ResearchAnchor[]){
+  if(line.length>2048||!line.includes('. '))return;
+  const sentences=line.split(/(?<=\.)\s+(?=\p{Lu})/u);
+  if(sentences.length<2||sentences.length>8||sentences.some(s=>s.length>320))return;
+  let report:string|undefined;
+  let unsafe=false;
+  for(const sentence of sentences){
+    const claim=reader.read(sentence);
+    if(claim==='supported'&&supportsContext(anchors,sentence,[])){
+      if(report&&report!==sentence)unsafe=true;
+      report=sentence;
+    }else if(claim||!independentContext(sentence,reader.subject))unsafe=true;
+    if(!safeSentence(sentence)||/\b(?:[A-Z]|Mr|Ms|Mrs|Dr|Prof|etc|vs)\.$|\.\.$/.test(sentence))unsafe=true;
+  }
+  if(report)return unsafe?{report:line,claim:'ambiguous' as const}:{report,claim:'supported' as const};
+}
+
 type EvidenceMatch={line:number;excerpt:string;terms:number;canQuote?:boolean;competingPassages?:boolean};
 export function focusedPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[],focus:string[],policy:Focus,reader?:Reader):EvidenceMatch|undefined{
   if(policy.subjects?.length===0||sensitive(name))return;
@@ -102,9 +134,22 @@ export function focusedPassage(name:string,text:string,lookup:Set<string>,anchor
     const words=researchWords(text);
     return policy.subjects.every(term=>words.has(term));
   };
+  const lines=text.split(/\r\n|\r|\n/);
   const search=()=>{
     const base=researchPassage(name,text,lookup,anchors,focus,facet==='owner');
-    if(base)return describesSubject(base.excerpt)?base:undefined;
+    if(base){
+      const source=lines[base.line-1].trim();
+      if(!describesSubject(base.excerpt)||!supportsContext(anchors,source,[name]))return;
+      if(source===base.excerpt)return base;
+      // Ranking can return a window inside a longer line. Keep this visible
+      // as a search hit, but mark omissions for both the user and shortlist.
+      // Goal span offsets use researchPassage directly and remain exact.
+      const left=source.startsWith(base.excerpt)?'':'…';
+      const right=left&&source.endsWith(base.excerpt)?'':'…';
+      const body=right?base.excerpt.slice(0,320-left.length-right.length):base.excerpt.slice(-319);
+      if(!describesSubject(body)||!supportsContext(anchors,body,[name]))return;
+      return {...base,excerpt:left+body.toWellFormed()+right};
+    }
     if(anchors.length||policy.subjects)return;
     return relatedPassage(text,focus.length?focus:topicalTerms(lookup,anchors));
   };
@@ -120,19 +165,21 @@ export function focusedPassage(name:string,text:string,lookup:Set<string>,anchor
   const topics=focus.filter(word=>word!=='owner');
   const identity=anchors.filter(a=>a.type==='reference'||a.type==='quote');
   const needsIdentity=!topics.some(word=>!opposedStates.has(word));
-  const lines=text.split(/\r\n|\r|\n/);
   let best:EvidenceMatch|undefined,qualified:EvidenceMatch|undefined,prior:string|undefined,competing=false;
   for(const [i,line] of lines.entries()){
-    const report=line.trim();
+    let report=line.trim();
     if(!report)continue;
     let claim:'supported'|'ambiguous'|undefined;
     if(reader){
       // The same words can describe the opposite relationship. Once a reader
       // recognizes the question, topical overlap can only offer a search hit.
-      claim=report.length<=320?reader.read(report):undefined;
-      if(!claim&&report.length>320&&supportsContext(anchors,report,[])&&
+      if(!supportsContext(anchors,report,[]))continue;
+      const selected=readLine(reader,report,anchors);
+      if(selected)({report,claim}=selected);
+      else claim=report.length<=320?reader.read(report):undefined;
+      if(!claim&&report.length>320&&
         supportsTopic(report,new Set(topicalTerms(lookup,anchors))))claim='ambiguous';
-      if(!claim||!supportsContext(anchors,report,[]))continue;
+      if(!claim)continue;
       if(!safeSentence(report))claim='ambiguous';
     }else if(facet){
       if(!looksRelevant(facet,line)&&!uncertain.test(line)||!describesSubject(report)||!supportsContext(anchors,report,[name]))continue;

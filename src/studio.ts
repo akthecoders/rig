@@ -620,6 +620,7 @@ export async function studio(){
       if(!arg)throw Error('Enter a message. Only this text goes to the configured provider.');
       const r=cmd==='/model'?await modelCall('ask',{text:arg,history:[],context:''},status.revision):
         await modelCall('assist',{text:arg,revision:status.revision});
+      if(r.usedFallback===true)say('Fallback assignment ·',r.model);
       if(r.action==='navigate')say('Proposed navigation. Use /go',r.target,'to confirm for the current task.');
       else if(r.text)say(r.text);
       else say('Settings proposal',JSON.stringify(r),'· Review and save in /settings.');
@@ -1319,6 +1320,8 @@ export async function studio(){
     if(adaptiveEnabled('research.v1')){
       add('/research','Search permitted knowledge','');
       const action=adaptive.researchAction();
+      if(action==='answer')add('/research answer','Review the question, passages and Chat destination');
+      if(action==='answer-confirm')add('/research answer confirm','Send the reviewed request to Chat once');
       if(action==='review')add('/research review','Preview the passages and local Chat destination');
       if(action==='confirm')add('/research select confirm','Send the reviewed question and passages to local Chat once');
     }
@@ -1364,7 +1367,7 @@ export async function studio(){
   async function run(line:string){
     if(!line)return;
     if(line!=='/delivery change-send confirm')adaptive.cancelModel();
-    if(adaptive.researchAction()==='confirm'||!/^\/focus(?:\s|$)/.test(line))lines.length=0;
+    if(adaptive.researchAction()==='confirm'||adaptive.researchAction()==='answer-confirm'||!/^\/focus(?:\s|$)/.test(line))lines.length=0;
     if(!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();
     try{await command(line)}
     catch(e){

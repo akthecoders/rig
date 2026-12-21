@@ -164,7 +164,7 @@ export function teamFixture(config:Config){
       requireThat(applied,'OUTCOME_UNKNOWN',409);
     }
     // Reauthorize on a fresh transaction after snapshot materialization or mutation.
-    const delivered=await timed(org,epoch,(state,now)=>{
+    const checkDelivery=(state:State,now:number)=>{
       const current=auth(now);
       requireThat(state.incarnation===ledger.epoch(org)&&digest(stamped(state,current))===out.stamp,'RESYNC_REQUIRED',409);
       if(path==='sync/browse'){
@@ -177,7 +177,6 @@ export function teamFixture(config:Config){
         requireThat(digest(resolutionSnapshot(state,current))===out.resolutions,'RESYNC_REQUIRED',409);
       }
       if(intake&&projectId){
-        sweepIntake(state,now,actors);
         const live=serviceIntake(state,current,projectId,'intake/status',{sourceId:input.sourceId},now,actors,!!investigator);
         if(op==='intake/status')requireThat(out.response.leaseId===live.leaseId,'RESYNC_REQUIRED',409);
         if(op==='intake/deliver')requireThat(live.leaseId===input.leaseId,'RESYNC_REQUIRED',409);
@@ -196,7 +195,20 @@ export function teamFixture(config:Config){
         requireThat(page.manifestDigest===out.response.manifestDigest&&page.bytes===out.response.bytes,'STALE_APPROVAL',409);
       }
       return true;
+    };
+    const delivered=await timed(org,epoch,(state,now)=>{
+      if(!board&&!intake)return checkDelivery(state,now);
+      requireThat(state.orgId===org&&state.incarnation===epoch&&ledger.epoch(org)===epoch,'RESYNC_REQUIRED',409);
+      // A grant may have ended after materialization. Commit the sweep even
+      // when delivery is denied, so reinstatement cannot revive an old lease.
+      sweepIntake(state,now,actors);
+      try{return checkDelivery(state,now)}
+      catch(error){
+        if(error instanceof Denied)return error;
+        throw error;
+      }
     });
+    if(delivered instanceof Denied)throw delivered;
     requireThat(delivered,'STALE_APPROVAL',409);
     if(op==='intake/deliver'&&out.response.investigation==='queued')kickInvestigation(org);
     return out.response;

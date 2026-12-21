@@ -70,7 +70,7 @@ export function workBoard(s:State,a:Identity,projectId:string,now:number,actors:
     validId(team.id)&&hasTeam(actor,project,team.id)).map(team=>team.id))):[];
   const sources=canPrepare?[...sourceGrants.values()].filter(grant=>!board.withdrawn[grant.resource])
     .map(grant=>({sourceId:grant.resource,sourceRevision:grant.revision})).sort((x,y)=>x.sourceId.localeCompare(y.sourceId)):[];
-  const {briefs,investigations,assignmentRefs}=intakeProjection(s,project,a,actors,now);
+  const {briefs,investigations,assignmentRefs,admission:intakeAdmission}=intakeProjection(s,project,a,actors,now);
   const tasks=Object.values(board.tasks).sort((x,y)=>x.updatedAt-y.updatedAt||x.taskId.localeCompare(y.taskId)).map(task=>{
     const intakeRef=assignmentRefs.get(task.taskId);
     return intakeRef?{...task,intakeRef}:task;
@@ -90,7 +90,7 @@ export function workBoard(s:State,a:Identity,projectId:string,now:number,actors:
   const {view:patterns,admission}=patternProjection(board.patterns,s.orgId,project,a,actors,now);
   const revision=patterns.patternCatalog.length?digest([tasks,knowledge,audit,patterns.patterns,patterns.patternCatalog,patterns.catalogPatterns,admission]):patterns.patterns.length?digest([tasks,knowledge,audit,patterns.patterns,admission]):
     tasks.length||knowledge.length||audit.length?digest([tasks,knowledge,audit]):'0';
-  const observedRevision=investigations.length?digest([revision,briefs,investigations]):briefs.length?digest([revision,briefs]):revision;
+  const observedRevision=intakeAdmission.length?digest([revision,briefs,investigations,intakeAdmission]):revision;
   return {shareLabel:project.shareLabel,revision:observedRevision,tasks,knowledge,audit,memberIds,teamIds,roles,sources,...patterns,
     ...(briefs.length?{intakeBriefs:briefs}:{}),...(investigations.length?{intakeInvestigations:investigations}:{})};
 }

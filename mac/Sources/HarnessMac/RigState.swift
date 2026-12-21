@@ -140,6 +140,7 @@ final class RigState {
     var workVoiceStream = UUID().uuidString.lowercased()
     var pendingVoiceSessions = [Record]()
     var inference = false
+    var answerFallbackModel: String?
     var briefing = [Record]()
     var briefingSummary = ""
     var taskTab = "overview"
@@ -239,7 +240,7 @@ final class RigState {
         let generation = epoch
         let encoded = try JSONSerialization.data(withJSONObject: wire)
         let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) :
-            Bridge.transport(encoded, cancellableRead: operation == "goal.options"))
+            Bridge.transport(encoded, cancellableRead: ["goal.options","research.select","research.answer"].contains(operation)))
         guard generation == epoch, operation == "project.list" || fields.str("contextId") == context else { throw CancellationError() }
         guard let data = try JSONSerialization.jsonObject(with: bytes) as? Record else { throw BridgeError.failed }
         if data["ok"] as? Bool == true, let result = data["result"] as? Record {
@@ -503,8 +504,8 @@ final class RigState {
             guard current() else { return }
             var input: Record = ["text":text,"history":turnRevision == modelRevision ? turns : [],"context":facts]
             if !workspace.isEmpty { input["workspace"] = workspace }
-            let reply: String
-            do { reply = try await NativeVoice.text("ask",JSONSerialization.data(withJSONObject:input),revision:modelRevision) }
+            let responseText: (text: String, fallbackModel: String?)
+            do { responseText = try await NativeVoice.textReply("ask", JSONSerialization.data(withJSONObject: input), revision: modelRevision) }
             catch {
                 await voice.check()
                 if modelRevision != voice.revision { modelRouteChanged() }
@@ -520,6 +521,8 @@ final class RigState {
             }
             guard current() else { return }
             let history = turnRevision == modelRevision ? turns : []
+            let reply = responseText.text
+            answerFallbackModel = responseText.fallbackModel
             turns = Array((history + [["role":"user","content":text],["role":"assistant","content":reply]]).suffix(6))
             turnRevision = modelRevision
             answer = reply;choices = [];turn = "";inference = true

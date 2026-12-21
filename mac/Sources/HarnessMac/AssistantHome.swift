@@ -49,6 +49,7 @@ struct AssistantScreen: View {
     }
     private var canTalk: Bool {
         m.voice.canTranscribe && m.voice.canSpeak && m.voice.idle && !m.voice.conversing &&
+        (m.voice.talkLocal || m.voice.canReviewConversation) &&
         !m.runningAction && !m.context.isEmpty && m.question.isEmpty && phase == .active
     }
     private func talk() {
@@ -105,7 +106,10 @@ struct AssistantScreen: View {
                             HStack {
                                 VStack(alignment:.leading){
                                     if !m.lastPrompt.isEmpty { Text(m.lastPrompt).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
-                                    if m.inference { Text("AI suggestion").font(.caption).foregroundStyle(.secondary) }
+                                    if m.inference {
+                                        Text(verbatim: m.answerFallbackModel.map { "AI suggestion · Fallback assignment · " + $0 } ?? "AI suggestion")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
                                     Text(m.answer).font(.headline).textSelection(.enabled)
                                 }
                                 if m.voice.canSpeak { Button("Read aloud") { m.voice.read(m.narration) }.disabled(!m.voice.idle) }
@@ -138,9 +142,13 @@ struct AssistantScreen: View {
         }
         .onChange(of:phase) { _,state in if state != .active { cancelVoice() } }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in cancelVoice() }
-        .onChange(of:m.voice.includeCheckpoint) { _,_ in m.resetConversation() }
+        .onChange(of:m.voice.includeCheckpoint) { _,_ in
+            if approveConversation { cancelVoice() }
+            m.resetConversation()
+        }
         .onChange(of:m.voice.revision) { _,_ in if approveConversation { cancelVoice() } }
         .onChange(of:m.voice.talkLocal) { _,_ in if approveConversation { cancelVoice() } }
+        .onChange(of:m.voice.talkDestinations) { _,_ in if approveConversation { cancelVoice() } }
         .onChange(of:m.activeProject) { _,_ in preview = [:]; cancelVoice() }
         .onChange(of:m.context) { _,_ in preview = [:]; cancelVoice() }
         .sheet(isPresented:Binding(get:{ !preview.isEmpty },set:{ if !$0 { preview = [:] } })) {
@@ -160,17 +168,7 @@ struct AssistantScreen: View {
                 }
             }.padding(25).frame(width:430)
         }
-        .confirmationDialog("Start with the configured provider?",isPresented:$approveConversation,titleVisibility:.visible) {
-            Button("Talk to Rig") {
-                let valid = pendingVoiceGeneration == m.voice.generation
-                pendingVoiceGeneration = nil
-                if valid && !m.voice.talkLocal { startConversation() }
-            }
-            Button("Cancel",role:.cancel) { pendingVoiceGeneration = nil }
-        } message: {
-            Text("Pausing sends each turn automatically for up to \(NativeVoice.conversationLimit) turns. Configured providers may receive audio, your words, or the reply text." +
-                 (m.voice.includeCheckpoint ? " The saved checkpoint may accompany your request." : ""))
-        }
+        .sheet(isPresented:$approveConversation) { conversationReview }
         .onExitCommand {
             if m.voice.conversing { m.voice.endConversation() }
             else if approveConversation || !m.voice.idle { cancelVoice() }
@@ -179,9 +177,47 @@ struct AssistantScreen: View {
         }
     }
 
+    // A confirmation dialog can truncate long primary and fallback URLs.
+    private var conversationReview: some View {
+        let labels = ["Transcription · Microphone audio", "Chat · Messages and attached context", "Speech output · Reply text"]
+        let destinations = m.voice.talkDestinations
+        let valid = canTalk && !m.voice.talkLocal && pendingVoiceGeneration == m.voice.generation
+        return VStack(alignment:.leading, spacing:14) {
+            Text("Review voice destinations").font(.headline)
+            Text("Pausing sends each turn automatically for up to \(NativeVoice.conversationLimit) turns. If a primary provider is unavailable, the listed fallback can receive the same input.")
+            if m.voice.includeCheckpoint { Text("The saved checkpoint may accompany your request.") }
+            ScrollView {
+                VStack(alignment:.leading, spacing:12) {
+                    if valid && destinations.count == labels.count {
+                        ForEach(labels.indices, id:\.self) { index in
+                            VStack(alignment:.leading, spacing:4) {
+                                Text(verbatim:labels[index]).font(.subheadline.bold())
+                                Text(verbatim:destinations[index]).font(.caption.monospaced())
+                                    .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+                            }
+                        }
+                    } else { Text("Voice settings changed. Review the current destinations before starting.") }
+                }.frame(maxWidth:.infinity, alignment:.leading)
+            }
+            HStack {
+                Button("Cancel",role:.cancel,action:cancelVoice).keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Talk to Rig") {
+                    guard canTalk, !m.voice.talkLocal, pendingVoiceGeneration == m.voice.generation else {
+                        cancelVoice()
+                        return
+                    }
+                    approveConversation = false
+                    pendingVoiceGeneration = nil
+                    startConversation()
+                }.buttonStyle(.borderedProminent).disabled(!valid)
+            }
+        }.padding(24).frame(width:500,height:390)
+    }
+
     private var privacyStatus: String {
         let mic = m.voice.microphoneOn ? "Microphone on" : "Microphone off"
-        let model = m.voice.canChat ? (m.voice.chatDestination.isEmpty ? "On-device AI" : "Connected chat") : "Local search"
+        let model = m.voice.canChat ? (m.voice.chatDestination.isEmpty ? "On-device AI" : "Connected chat") : "Chat unavailable"
         return compact ? mic : model + "  ·  Private drafts  ·  " + mic
     }
     private var orbActivity: OrbActivity {
@@ -254,7 +290,9 @@ struct AssistantScreen: View {
                 Text(conversationDescription)
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 if !m.voice.talkLocal {
-                    Text("Review provider access before starting.").font(.caption).foregroundStyle(.secondary)
+                    Text(m.voice.canReviewConversation ? "Review provider access before starting." :
+                         "Voice destinations are unavailable. Refresh Rig Settings before starting a conversation.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             if m.voice.conversationEnded {

@@ -4,6 +4,14 @@ struct AdaptiveDeliveryView: View {
     let c:AdaptiveClient
     @State private var list = [Record]()
     @State private var files = [Record]()
+    @State private var predecessors = [Record]()
+    // Keep the reviewed version in the selection. Refreshing the list must
+    // never substitute a newer ticket or a different private review.
+    private struct Pin: Hashable {
+        let id, version: String
+    }
+    @State private var requirement: Pin?
+    @State private var predecessor: Pin?
     @State private var refreshID = UUID()
     @State private var selected = Set<String>()
     @State private var draft:Record = [:]
@@ -30,8 +38,13 @@ struct AdaptiveDeliveryView: View {
     private func lines(_ s:String) -> [String] { s.components(separatedBy:.newlines).map { $0.trimmingCharacters(in:.whitespaces) }.filter { !$0.isEmpty } }
     private func load() async throws {
         refreshID = UUID()
-        list = try await c.call("delivery.list",task:true).rows("items")
-        files = try await c.call("file.list",task:true).rows("files")
+        let deliveries = try await c.call("delivery.list",task:true)
+        let snapshots = try await c.call("file.list",task:true)
+        list = deliveries.rows("items")
+        predecessors = deliveries.rows("predecessors").filter {
+            !$0.str("deliveryId").isEmpty && !$0.str("proofId").isEmpty
+        }
+        files = snapshots.rows("files")
     }
     private func choose(_ r:Record) {
         draft = r
@@ -45,6 +58,79 @@ struct AdaptiveDeliveryView: View {
         policy = r.obj("ci").obj("policy").str("fileId"); ci = r.obj("ci").obj("source").str("fileId")
         release = r.obj("release").obj("source").str("fileId"); metrics = Set(r.obj("release").rows("metrics").map { $0.str("fileId") })
         selected = []; editing = r.isEmpty; review = false
+        requirement = nil; predecessor = nil
+    }
+    private var requirements: [Record] {
+        files.filter {
+            ["ticket","decision"].contains($0.str("kind")) && $0["hasDraft"] as? Bool == false &&
+                $0["conflict"] as? Bool == false && !$0.str("fileId").isEmpty && !$0.str("revision").isEmpty
+        }
+    }
+    private var missingRequirement: Bool {
+        guard let requirement else { return false }
+        return !requirements.contains { $0.str("fileId") == requirement.id && $0.str("revision") == requirement.version }
+    }
+    private var missingPredecessor: Bool {
+        guard let predecessor else { return false }
+        return !predecessors.contains { $0.str("deliveryId") == predecessor.id && $0.str("proofId") == predecessor.version }
+    }
+    private var deliveryPlan: Record {
+        var plan: Record = ["summary":summary, "checks":lines(checks), "risks":lines(risks)]
+        guard draft.isEmpty else { return plan }
+        if let requirement {
+            plan["requirementFileId"] = requirement.id
+            plan["requirementRevision"] = requirement.version
+        }
+        if let predecessor {
+            plan["afterDeliveryId"] = predecessor.id
+            plan["afterProofId"] = predecessor.version
+        }
+        return plan
+    }
+    @ViewBuilder private var linkPickers: some View {
+        Text("Private reviews only").font(.subheadline.bold())
+        Picker("Requirement", selection: $requirement) {
+            Text("No requirement linked").tag(nil as Pin?)
+            AdaptiveRows(rows:requirements) { file in
+                let pin = Pin(id:file.str("fileId"), version:file.str("revision"))
+                Text(verbatim:file.str("name")+" · Revision "+pin.version).tag(Optional(pin))
+            }
+            if missingRequirement { Text("Requirement changed or unavailable").tag(requirement) }
+        }
+        Picker("Review after", selection: $predecessor) {
+            Text("No earlier review linked").tag(nil as Pin?)
+            AdaptiveRows(rows:predecessors) { row in
+                let pin = Pin(id:row.str("deliveryId"), version:row.str("proofId"))
+                let label = row.str("repository")+" · Revision "+row.str("revision")+" · "+String(pin.id.prefix(8))
+                Text(verbatim:label).tag(Optional(pin))
+            }
+            if missingPredecessor { Text("Earlier review changed or unavailable").tag(predecessor) }
+        }
+        if missingRequirement || missingPredecessor {
+            Text("Choose a current version or clear the unavailable link before preparing this bundle.").foregroundStyle(.orange)
+        } else {
+            Text("Link a saved ticket or decision and a reviewed delivery from another task in this work item. Links are fixed when you prepare the bundle.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+    @ViewBuilder private var savedLinks: some View {
+        let bundle = draft.obj("bundle")
+        let ticket = bundle.obj("requirement"), earlier = bundle.obj("after")
+        if !ticket.isEmpty || !earlier.isEmpty {
+            Text("Private reviews only").font(.subheadline.bold())
+            if !ticket.isEmpty {
+                let id = ticket.str("fileId"), revision = ticket.obj("source").str("revision")
+                let name = files.first { $0.str("fileId") == id && $0.str("revision") == revision }?.str("name") ?? id
+                LabeledContent("Requirement", value:name+" · Revision "+revision).textSelection(.enabled)
+            }
+            if !earlier.isEmpty {
+                let order = (earlier["order"] as? [String] ?? [earlier.str("deliveryId")]) + [draft.str("deliveryId")]
+                LabeledContent("Earlier review", value:earlier.str("repository")+" · Revision "+earlier.str("revision"))
+                LabeledContent("Delivery order", value:order.map { String($0.prefix(8)) }.joined(separator:" → "))
+                    .textSelection(.enabled)
+                Text(verbatim:"Earlier review receipt · "+earlier.str("proofId")).font(.caption).textSelection(.enabled)
+            }
+        }
     }
     private func save(_ op:String, _ fields:Record) {
         var input = fields.plus(["expectedTaskRevision":c.revision])
@@ -90,6 +176,7 @@ struct AdaptiveDeliveryView: View {
                     let id = f.str("fileId")
                     Toggle(f.str("name"),isOn:Binding(get:{ selected.contains(id) },set:{ if $0 { selected.insert(id) } else { selected.remove(id) } }))
                 }
+                linkPickers
             }
             TextField("Plan summary",text:$summary,axis:.vertical)
             TextField("Proposed checks, one per line",text:$checks,axis:.vertical)
@@ -101,12 +188,13 @@ struct AdaptiveDeliveryView: View {
             TextField("Rollback plan",text:$rollback,axis:.vertical)
             HStack {
                 Button(draft.isEmpty ? "Prepare private bundle" : "Save revision") {
-                    var fields:Record = ["plan":["summary":summary,"checks":lines(checks),"risks":lines(risks)] as Record,
+                    var fields:Record = ["plan":deliveryPlan,
                                          "critique":["findings":lines(findings),"openQuestions":lines(questions)],
                                          "pr":["title":title,"body":bodyText,"rollback":rollback]]
                     if draft.isEmpty { fields = fields.plus(["repository":repo,"base":base,"head":head,"fileIds":selected.sorted()]) }
                     save(draft.isEmpty ? "prepare" : "update",fields)
-                }.disabled([title,bodyText,rollback,summary].contains { $0.isEmpty } || draft.isEmpty && (selected.isEmpty || repo.isEmpty || base.isEmpty || head.isEmpty))
+                }.disabled([title,bodyText,rollback,summary].contains { $0.isEmpty } ||
+                    draft.isEmpty && (selected.isEmpty || repo.isEmpty || base.isEmpty || head.isEmpty || missingRequirement || missingPredecessor))
                 .buttonStyle(.borderedProminent)
                 if !draft.isEmpty { Button("Cancel") { choose(draft) } }
             }
@@ -125,6 +213,7 @@ struct AdaptiveDeliveryView: View {
                 Text(verbatim:draft.str("status").capitalized+" · Revision "+draft.str("revision")).foregroundStyle(.tint)
                 Text(verbatim:[repo,base,head].filter { !$0.isEmpty }.joined(separator:" · "))
                 if draft.str("status") != "unavailable" {
+                    savedLinks
                     Text(verbatim:summary); Text(verbatim:bodyText).textSelection(.enabled)
                     LabeledContent("Rollback",value:rollback)
                     AdaptiveRows(rows:draft.obj("bundle").rows("files")) { f in
@@ -135,7 +224,7 @@ struct AdaptiveDeliveryView: View {
                 if draft.str("status") == "stale" {
                     Text(draft["canReviseEvidence"] as? Bool == true
                          ? "Review the updated evidence below. Saving a new revision requires a fresh review."
-                         : "The patch or task changed. Prepare a new bundle from current drafts.")
+                         : "Review the current task, drafts and linked evidence before preparing a new bundle.")
                 }
                 HStack {
                     if draft["canReviseEvidence"] as? Bool == true {

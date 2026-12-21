@@ -16,9 +16,11 @@ type Event={eventId:string;sourceId:string;sequence:number;hash:string;receivedA
   investigation?:Investigation;gap:boolean};
 export type IntakeRef={version:1;sourceId:string;eventId:string};
 type IntakeAssignmentRef=IntakeRef&{leaseId:string};
+type ReportReceipts=Record<string,{hash:string;expiresAt:number}>;
 // Legacy board readers can return assignment rows directly, so keep restricted references here.
 export type IntakeState={subscriptions:Record<string,Lease>;events:Event[];watermarks:Record<string,number>;
-  investigationReceipts?:Record<string,string>;assignmentRefs?:Record<string,IntakeAssignmentRef>};
+  investigationReceipts?:Record<string,string>;reportReceipts?:ReportReceipts;
+  assignmentRefs?:Record<string,IntakeAssignmentRef>};
 export type InvestigationRef={orgId:string;projectId:string;sourceId:string;eventId:string;evidenceRevision:string};
 export type InvestigationClaim=InvestigationRef&{attemptId:string;receivedAt:number};
 const fresh=():IntakeState=>({subscriptions:{},events:[],watermarks:{}});
@@ -83,6 +85,7 @@ function forget(i:IntakeState,sourceId:string){
 function eventKey({sourceId,eventId,leaseId}:Pick<Event,'sourceId'|'eventId'|'leaseId'>){
   return [sourceId,eventId,leaseId].join('/');
 }
+const receiptKey=(sourceId:string,eventId:string)=>digest([sourceId,eventId]);
 export function sweepIntake(s:State,now:number,actors:Identity[]){
   for(const [key,receipt] of Object.entries(s.receipts)){
     if(receipt.value.sourceClass==='fixture-intake'&&receipt.at<=now-hour)delete s.receipts[key];
@@ -92,6 +95,19 @@ export function sweepIntake(s:State,now:number,actors:Identity[]){
     if(!intake)continue;
     const p=s.projects[id];
     for(const l of Object.values(intake.subscriptions))if(!p||!validLease(s,p,l,actors,now))forget(intake,l.sourceId);
+    // Direct reports keep a digest for one extra hour after expiring. The
+    // rolling 128-event cap bounds this second window too. After that the
+    // original reading is far outside the five-minute admission window.
+    const reports:ReportReceipts=intake.reportReceipts??{};
+    for(const [key,receipt] of Object.entries(reports))if(receipt.expiresAt<=now)delete reports[key];
+    for(const e of intake.events){
+      const expiresAt=e.receivedAt+2*hour;
+      if(!e.investigation&&e.receivedAt<=now-hour&&expiresAt>now){
+        reports[receiptKey(e.sourceId,e.eventId)]={hash:e.hash,expiresAt};
+      }
+    }
+    if(Object.keys(reports).length)intake.reportReceipts=reports;
+    else delete intake.reportReceipts;
     intake.events=intake.events.filter(e=>e.receivedAt>now-hour);
     if(intake.assignmentRefs){
       const current=new Set(intake.events.filter(e=>intake.subscriptions[e.sourceId]?.leaseId===e.leaseId).map(eventKey));
@@ -109,12 +125,12 @@ export function sweepIntake(s:State,now:number,actors:Identity[]){
 function canReadIntake(a:Identity,p:Project){
   return !a.serviceKind&&(role(a,p.projectId,'view')||p.admin===a.principalId);
 }
-function eventReadExpiry(s:State,p:Project,a:Identity,i:IntakeState,e:Event,actors:Identity[],now:number){
+function eventAccess(s:State,p:Project,a:Identity,i:IntakeState,e:Event,actors:Identity[],now:number){
   const l=i.subscriptions[e.sourceId];
   if(!l||l.leaseId!==e.leaseId||now>=e.receivedAt+hour||
     (e.investigation?e.investigation.incarnation!==s.incarnation:!e.reading))return;
   const leaseExpiry=validLease(s,p,l,actors,now),permission=grant(a,p,e.sourceId,'brief.read',now);
-  if(leaseExpiry&&permission)return Math.min(permission.expiresAt,leaseExpiry,e.receivedAt+hour);
+  if(leaseExpiry&&permission)return {permission,expiresAt:Math.min(permission.expiresAt,leaseExpiry,e.receivedAt+hour)};
 }
 
 export function linkIntakeAssignment(s:State,p:Project,a:Identity,taskId:string,input:unknown,actors:Identity[],now:number){
@@ -123,7 +139,7 @@ export function linkIntakeAssignment(s:State,p:Project,a:Identity,taskId:string,
   requireThat(version===1&&validId(sourceId)&&validId(eventId));
   const i=s.boards?.[p.projectId]?.intake;
   const event=i?.events.find(e=>e.sourceId===sourceId&&e.eventId===eventId);
-  requireThat(isAdmin(a,p)&&canReadIntake(a,p)&&i&&event&&eventReadExpiry(s,p,a,i,event,actors,now),'NOT_AVAILABLE',404);
+  requireThat(isAdmin(a,p)&&canReadIntake(a,p)&&i&&event&&eventAccess(s,p,a,i,event,actors,now),'NOT_AVAILABLE',404);
   const refs=i.assignmentRefs??={};
   requireThat(!refs[taskId]&&!Object.values(refs).some(ref=>eventKey(ref)===eventKey(event)),'REVISION_CONFLICT',409);
   refs[taskId]={version,sourceId,eventId,leaseId:event.leaseId};
@@ -131,16 +147,20 @@ export function linkIntakeAssignment(s:State,p:Project,a:Identity,taskId:string,
 
 export function intakeProjection(s:State,p:Project,a:Identity,actors:Identity[],now:number){
   const briefs:Data[]=[],investigations:Data[]=[];
+  const admission:string[]=[];
   const assignmentRefs=new Map<string,IntakeRef>();
   let expiresAt=a.expiresAt;
   const i=s.boards?.[p.projectId]?.intake;
-  if(!i||!canReadIntake(a,p))return {briefs,investigations,assignmentRefs,expiresAt};
+  if(!i||!canReadIntake(a,p))return {briefs,investigations,assignmentRefs,expiresAt,admission};
   const linkedTasks=new Map<string,string>();
   for(const [taskId,ref] of Object.entries(i.assignmentRefs??{}))if(ref.version===1)linkedTasks.set(eventKey(ref),taskId);
   for(const e of i.events){
-    const eventExpiry=eventReadExpiry(s,p,a,i,e,actors,now);
-    if(!eventExpiry)continue;
-    expiresAt=Math.min(expiresAt,eventExpiry);
+    const access=eventAccess(s,p,a,i,e,actors,now);
+    if(!access)continue;
+    expiresAt=Math.min(expiresAt,access.expiresAt);
+    // A replacement attempt can still look "running". Bind review to the
+    // actual attempt, enrollment and reader grant without exposing their IDs.
+    admission.push(digest([eventKey(e),e.hash,e.investigation?.attempt?.id??null,proof(a,access.permission)]));
     const taskId=linkedTasks.get(eventKey(e));
     if(taskId)assignmentRefs.set(taskId,{version:1,sourceId:e.sourceId,eventId:e.eventId});
     const {reading:r,investigation}=e;
@@ -161,7 +181,7 @@ export function intakeProjection(s:State,p:Project,a:Identity,actors:Identity[],
       basis:investigation?'synthetic_investigation':'synthetic_report',effects:[],
       ...(investigation?{citations:investigation.citations}:{})});
   }
-  return {briefs:briefs.reverse(),investigations:investigations.reverse(),assignmentRefs,expiresAt};
+  return {briefs:briefs.reverse(),investigations:investigations.reverse(),assignmentRefs,expiresAt,admission};
 }
 function reading(input:unknown,now:number):IntakeReading{
   fields(input,['artifactId','releaseArtifactId','observedAt','metric','value','limit']);
@@ -244,14 +264,11 @@ export function serviceIntake(s:State,a:Identity,projectId:string,op:string,inpu
   }
   const hash=evidenceRevision!==null?digest(['queue-v1',selector,eventId,sequence,evidenceRevision]):
     digest([selector,eventId,sequence,input.reading]);
-  const key=digest([sourceId,eventId]),queued=i.investigationReceipts?.[key];
-  if(queued!==undefined){
-    requireThat(queued===hash,'DELIVERY_CONFLICT',409);
-    return {status:'duplicate',eventId};
-  }
-  const prior=i.events.find(e=>e.sourceId===sourceId&&e.eventId===eventId);
-  if(prior){
-    requireThat(prior.hash===hash,'DELIVERY_CONFLICT',409);
+  const key=receiptKey(sourceId,eventId);
+  const prior=i.investigationReceipts?.[key]??i.reportReceipts?.[key]?.hash??
+    i.events.find(e=>e.sourceId===sourceId&&e.eventId===eventId)?.hash;
+  if(prior!==undefined){
+    requireThat(prior===hash,'DELIVERY_CONFLICT',409);
     return {status:'duplicate',eventId};
   }
   const previous=i.watermarks[sourceId]??0;
@@ -259,6 +276,7 @@ export function serviceIntake(s:State,a:Identity,projectId:string,op:string,inpu
   requireThat(i.events.length<128&&i.events.filter(e=>e.sourceId===sourceId&&e.receivedAt>now-60000).length<12,'RATE_LIMIT',429);
   const event:Event={sourceId,leaseId:l.leaseId,eventId,hash,sequence,receivedAt:now,gap:sequence!==previous+1};
   if(evidenceRevision!==null){
+    // Queue notices have no observation time to bound their replay window.
     const receipts=i.investigationReceipts??={};
     requireThat(Object.keys(receipts).length<maxInvestigationReceipts,'TOO_LARGE',413);
     receipts[key]=hash;

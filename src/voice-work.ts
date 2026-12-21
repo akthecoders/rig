@@ -450,7 +450,8 @@ export async function drive(env:Environment):Promise<VoiceResult>{
         const reply=await models.question!(revision,approval,text,signal).catch(()=>undefined);
         live();
         answer=reply?{summary:'Connected chat. '+reply,detail:'Read-only answer from connected chat. No action was taken.\n'+reply,workChatAnswer:true}
-          :{summary:'Connected chat could not answer. No other model was tried.'};
+          :{summary:models.research?.route()?.fallback?'Connected chat could not answer. Check the configured routes.':
+            'Connected chat could not answer. No other model was tried.'};
       }else{
         const context=[task?.projectName,task?.title,input.panel,s.last?.summary,s.last?.detail].filter(Boolean).join('\n').slice(0,5500);
         const explanation=await models.generate(revision,'chat',text,context);

@@ -456,10 +456,18 @@ struct VoiceWorkspace: View {
                             Text(verbatim:"Connected chat · " + offer.model).font(.subheadline.bold())
                             Text(verbatim:offer.destination).font(.caption.monospaced())
                                 .fixedSize(horizontal:false, vertical:true).textSelection(.enabled)
-                            Text("Speech recognition and playback stay on this Mac. Only the text of a spoken question that Rig cannot answer locally goes to this destination. Rig sends the question without attaching workspace data, source files or prior replies. The microphone pauses while a connected answer plays.")
+                            if let fallback = offer.fallback {
+                                Text(verbatim:"Fallback · " + fallback.model).font(.subheadline.bold())
+                                Text(verbatim:fallback.destination).font(.caption.monospaced())
+                                    .fixedSize(horizontal:false, vertical:true).textSelection(.enabled)
+                                Text("If the primary model is unavailable, Rig can send the same question to this fallback.")
+                                    .font(.caption)
+                            }
+                            Text("Speech recognition and playback stay on this Mac. Rig sends only the text of spoken questions it cannot answer locally, without attaching workspace data, source files or prior replies. The microphone pauses while a connected answer plays.")
                                 .font(.caption)
                             if !active && session.stage != .paused {
-                                Toggle("Allow this model to answer those questions", isOn:Binding(
+                                Toggle(offer.fallback == nil ? "Allow this model to answer those questions" :
+                                       "Allow the primary and fallback models to answer those questions", isOn:Binding(
                                     get:{ session.approvedChat == offer },
                                     set:{ session.approveQuestions(offer, enabled:$0) }))
                                     .toggleStyle(.checkbox)

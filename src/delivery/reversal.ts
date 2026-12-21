@@ -4,6 +4,7 @@ import {digest, fail, id, missing, stale, type Data} from '../contracts.ts';
 import {Fault} from '../registry.ts';
 import {sourceWorkspace, unified} from '../source-files.ts';
 import {verifyPatch, type PatchTarget} from './patch.ts';
+import {reversalOrder} from './continuity.ts';
 
 export const reversalSchema = `
 CREATE TABLE adaptive_delivery_reversals (
@@ -39,6 +40,7 @@ export function snapshotReversal(
   };
   function prepare() {
     currentPatch();
+    const downstream = reversalOrder(db, scope, exact);
     const selected = exact.files.map(file => {
       const current = workspace.open(file.fileId);
       return {fileId: file.fileId, path: file.name, baseRevision: current.revision, draftRevision: current.draftRevision,
@@ -46,8 +48,8 @@ export function snapshotReversal(
         diff: unified(file.name, file.after, file.before)};
     });
     const previewDigest = digest(['delivery.snapshot-reversal.v1', scope, deliveryId, revision, exact.taskRevision,
-      exact.bundleDigest, selected]);
-    return {selected, previewDigest};
+      exact.bundleDigest, selected, ...(downstream ? [downstream] : [])]);
+    return {selected, previewDigest, downstream};
   }
   if (op === 'delivery.reversalStatus') {
     const status = read(id(a.reviewId));
@@ -55,15 +57,16 @@ export function snapshotReversal(
     try {
       return report(status, prepare().previewDigest === status.preview_digest ? 'reviewed' : 'stale');
     } catch (error) {
-      if (error instanceof Fault && (error.code === 'STALE_REVISION' || error.code === 'NOT_AVAILABLE')) return report(status, 'stale');
+      if (error instanceof Fault && (error.code === 'STALE_REVISION' || error.code === 'NOT_AVAILABLE' ||
+          error.code === 'REVERSAL_ORDER')) return report(status, 'stale');
       throw error;
     }
   }
   const review = op === 'delivery.reversalApply' ? read(id(a.reviewId)) : undefined;
   if (review?.receipt) return report(review);
-  const {selected, previewDigest} = prepare();
+  const {selected, previewDigest, downstream} = prepare();
   if (op === 'delivery.reversalPreview') {
-    return {...common, revision, status: 'preview', previewDigest, files: selected};
+    return {...common, revision, status: 'preview', previewDigest, files: selected, downstream};
   }
   if (op === 'delivery.reversalReview') {
     if (a.previewDigest !== previewDigest) stale();
@@ -103,7 +106,7 @@ export function snapshotReversal(
     return {fileId: file.fileId, draftRevision: after.draftRevision, resultDigest: file.toDigest};
   });
   if (unaffected() !== unaffectedDigest) stale();
-  const reversedAt=Date.now(),receipt = {reviewId: review.review_id, previewDigest, reversedAt, files, unaffectedDigest};
+  const reversedAt=Date.now(),receipt = {reviewId: review.review_id, previewDigest, reversedAt, files, unaffectedDigest, downstream};
   const wrote = db.prepare('UPDATE adaptive_delivery_reversals SET receipt=? WHERE '+where+' AND review_id=? AND receipt IS NULL AND expires_at>?')
     .run(JSON.stringify(receipt), ...bindings, review.review_id,reversedAt);
   if (Number(wrote.changes) !== 1) stale();

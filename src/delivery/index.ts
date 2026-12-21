@@ -15,6 +15,8 @@ import {assessCheckEvidence,readCheckReport} from './check-evidence.ts';
 import {coordinatedChange} from './change.ts';
 import {buildTapReport} from './check-import.ts';
 import {snapshotReversal} from './reversal.ts';
+import {checkDeliveryOrder,priorReview,reviewedPredecessors,type PriorReview} from './continuity.ts';
+import {Fault} from '../registry.ts';
 
 export const deliverySchema = `
 CREATE TABLE adaptive_delivery_events (
@@ -33,8 +35,9 @@ type Patch = {
   fileId:string; name:string; kind:string; revision:string; draftRevision:string; source:Source;
   beforeDigest:string; afterDigest:string; before:string; after:string; diff:string;
 };
-type Bundle = Target & {
+export type Bundle = Target & {
   format:'private-text-patch.v1'; files:Patch[]; bundleDigest:string; taskRevision:string;
+  requirement?:Citation; after?:PriorReview;
 };
 type Citation = {fileId:string; source:Source};
 type Attachment<T> = {citation:Citation; record:T};
@@ -51,7 +54,7 @@ type Proof = {
 type Repair = {version:1;previousDeliveryId:string;previousRevision:string;previousBundleDigest:string;
   receiptId:string;fileId:string;line:number;checkId:string;stage:string;policy:Data;evidenceFileIds:string[];
   assessmentDigest:string;previewDigest:string};
-type Draft = {
+export type Draft = {
   repair?:Repair;
   revision:string; plan:{summary:string; risks:string[]; checks:string[]};
   critique:{findings:string[]; openQuestions:string[]}; pr:{title:string; body:string; rollback:string};
@@ -112,7 +115,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(!isRecord(link)||!ctx.sourceAllowed(link,true))stale();
     return link as Source;
   }
-  function bundle(a:Data):Bundle {
+  function bundle(a:Data,links:Pick<Bundle,'requirement'|'after'>):Bundle {
     const repository=ref(a.repository),base=ref(a.base),head=ref(a.head);
     if(!repository.includes('/')||base===head)fail(400,'Choose a repository label and distinct base and head labels.');
     const files=fileIds(a.fileIds,1,10).map(fileId=>{
@@ -126,9 +129,12 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     }).sort((left,right)=>left.name<right.name?-1:left.name===right.name?0:1);
     const baseDigest=digest(files.map(file=>[file.name,file.beforeDigest]));
     const headDigest=digest(files.map(file=>[file.name,file.afterDigest]));
-    const exact={format:'private-text-patch.v1' as const,repository,base,head,baseDigest,headDigest,files,taskRevision:String(ctx.taskRevision)};
+    const exact={format:'private-text-patch.v1' as const,repository,base,head,baseDigest,headDigest,files,
+      taskRevision:String(ctx.taskRevision),...links};
     if(Buffer.byteLength(JSON.stringify(exact))>240_000)fail(413,'Choose a smaller patch bundle.');
-    return {...exact,bundleDigest:digest(['delivery.patch.v1',scope,exact])};
+    const prepared={...exact,bundleDigest:digest(['delivery.patch.v1',scope,exact])};
+    checkDeliveryOrder(db,scope,prepared);
+    return prepared;
   }
   function attachment<T>(fileId:unknown,kind:string,read:(text:string)=>T):Attachment<T> {
     const file=workspace.open(id(fileId));
@@ -167,16 +173,45 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       release:{...releaseReport,source:accepted.release?.citation,metrics:accepted.metrics.map(entry=>entry.citation)},
     };
   }
+  function currentParent(exact:Bundle,draft:Draft){
+    if(exact.files.some(file=>!ctx.sourceAllowed(file.source,true))||
+      exact.requirement&&!ctx.sourceAllowed(exact.requirement.source,true))return false;
+    const observed=assessment(exact,draft.attachments);
+    return observed.current&&draft.proof?.assessmentDigest===digest(observed);
+  }
+  function reviewedParent(repository:string,deliveryId:string){
+    return priorReview(db,scope,repository,deliveryId,currentParent);
+  }
+  function linkStatus(exact:Bundle){
+    const {requirement,after}=exact;
+    const requirementCurrent=!requirement||ctx.sourceAllowed(requirement.source,true);
+    let priorCurrent=true;
+    if(after){
+      try{priorCurrent=digest(after)===digest(reviewedParent(exact.repository,after.deliveryId))}
+      catch(error){
+        if(!(error instanceof Fault)||![404,409].includes(error.status))throw error;
+        priorCurrent=false;
+      }
+    }
+    return {current:requirementCurrent&&priorCurrent,findings:[
+      ...(requirement?[requirementCurrent?'Requirement snapshot '+requirement.fileId+' · revision '+requirement.source.revision+'.':
+        'The selected requirement changed or became unavailable. Compare it before preparing a new bundle.']:[]),
+      ...(after?[priorCurrent?'Follows the private review of '+after.repository+' · delivery '+after.deliveryId+'. No application was verified.':
+        'An earlier linked delivery changed or lost its review. Refresh the earlier tasks before preparing a new bundle.']:[]),
+    ]};
+  }
   function view(deliveryId:string,draft:Draft,exact:Bundle,observed?:ReturnType<typeof assessment>):Data {
     const {revision,proof}=draft;
     const common={schemaVersion:1,deliveryId,revision,actionMode:'local_review_only'};
     if(exact.files.some(file=>!ctx.sourceAllowed(file.source,false)))return {...common,status:'unavailable'};
-    const current=String(ctx.taskRevision)===exact.taskRevision&&exact.files.every(file=>ctx.sourceAllowed(file.source,true));
+    const links=linkStatus(exact);
+    const current=links.current&&String(ctx.taskRevision)===exact.taskRevision&&exact.files.every(file=>ctx.sourceAllowed(file.source,true));
     const evidence=observed??assessment(exact,draft.attachments);
     const assessmentDigest=digest(evidence);
     const reviewDigest=digest(['delivery.review.v1',scope,deliveryId,revision,exact.bundleDigest,ctx.taskRevision,
       draft.plan,draft.critique,draft.pr,assessmentDigest,...(draft.repair?[draft.repair]:[])]);
     const findings=[
+      ...links.findings,
       ...evidence.sourceChecks.map(row=>row.name+' · '+row.summary+(row.issues.length?' '+row.issues.join(' '):'')+' No code or tests ran.'),
       ...(draft.plan.checks.length===0?['No verification checks are proposed in the plan.']:[]),
       ...(exact.files.every(file=>file.kind!=='test')?['The bundle contains no changed test snapshot.']:[]),
@@ -217,15 +252,34 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
           AND s.work_item_id=e.work_item_id AND s.task_id=e.task_id AND s.session_id=e.session_id
           AND s.principal_id=e.principal_id AND s.delivery_id=e.delivery_id)
         ORDER BY e.created_at DESC,e.delivery_id`).all(...scope);
-      return {schemaVersion:1,items:rows.map(row=>({deliveryId:row.delivery_id,revision:String(row.revision),lastAction:row.action}))};
+      return {schemaVersion:1,items:rows.map(row=>({deliveryId:row.delivery_id,revision:String(row.revision),lastAction:row.action})),
+        predecessors:reviewedPredecessors(db,scope,currentParent)};
     }
     if(op==='delivery.changeOpen'||op==='delivery.changePreview'||op==='delivery.changeSave')
       return coordinatedChange(op,a,scope,ctx,workspace);
     if(op==='delivery.prepare'){
       expected(a.expectedTaskRevision,ctx.taskRevision);
       requireCapacity();
-      const exact=bundle(a);
-      return save(randomUUID(),{revision:'1',plan:plan(a.plan),critique:critique(a.critique),pr:pr(a.pr),attachments:{metrics:[]}},
+      if(!isRecord(a.plan))fail(400,'Describe the approach and its checks.');
+      // Links belong to the immutable patch. Editing the plan later can
+      // neither retarget it nor silently remove an earlier review.
+      const {requirementFileId,requirementRevision,afterDeliveryId,afterProofId,...notes}=a.plan;
+      if(requirementRevision!==undefined&&requirementFileId===undefined||afterProofId!==undefined&&afterDeliveryId===undefined)
+        fail(400,'Include the selected requirement or earlier delivery with its review details.');
+      const links:Pick<Bundle,'requirement'|'after'>={};
+      if(requirementFileId!==undefined){
+        const file=workspace.open(id(requirementFileId));
+        if(!['ticket','decision'].includes(file.kind)||file.conflict)fail(409,'Choose a current requirement or decision snapshot.');
+        if(file.hasDraft)stale();
+        if(requirementRevision!==undefined)expected(requirementRevision,file.revision);
+        links.requirement={fileId:file.fileId,source:source(file)};
+      }
+      if(afterDeliveryId!==undefined){
+        links.after=reviewedParent(ref(a.repository),id(afterDeliveryId));
+        if(afterProofId!==undefined&&id(afterProofId)!==links.after.proofId)stale();
+      }
+      const exact=bundle(a,links);
+      return save(randomUUID(),{revision:'1',plan:plan(notes),critique:critique(a.critique),pr:pr(a.pr),attachments:{metrics:[]}},
         exact,'prepared');
     }
     const deliveryId=id(a.deliveryId);
@@ -246,7 +300,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     expected(a.expectedTaskRevision,ctx.taskRevision);
     expected(a.expectedRevision,prior.revision);
     if(reversal)return snapshotReversal(db,op,a,exact,ctx,scope,deliveryId,prior.revision,workspace,currentPatch);
-    if(String(ctx.taskRevision)!==exact.taskRevision||exact.files.some(file=>!ctx.sourceAllowed(file.source,true)))stale();
+    if(String(ctx.taskRevision)!==exact.taskRevision||exact.files.some(file=>!ctx.sourceAllowed(file.source,true))||
+       !linkStatus(exact).current)stale();
     const tap=op==='delivery.tapPreview'||op==='delivery.tapSave';
     if(op==='delivery.assessChecks'||op==='delivery.repairPreview'||op==='delivery.repairSave'||tap){
       currentPatch();
@@ -265,6 +320,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       if(previousDeliveryId!==undefined){
         const key=id(previousDeliveryId),draft=latest(key),file=patch(key,draft);
         if(file.files.some(row=>!ctx.sourceAllowed(row.source,false)))missing();
+        if(digest([file.requirement,file.after])!==digest([exact.requirement,exact.after]))
+          fail(409,'Compare deliveries with the same requirement and earlier review.','REPAIR_BASIS');
         previous=trial(key,file,draft.revision);
       }
       // Up to nine original receipts and twelve for the successor, one per file.
@@ -344,7 +401,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       // The daemon transaction covers the saved draft and the successor
       // bundle together. The original proof and CI claims never transfer.
       workspace.handle('file.saveDraft',change);
-      const next=bundle({repository:exact.repository,base:exact.base,head:exact.head,fileIds:exact.files.map(f=>f.fileId)});
+      const next=bundle({repository:exact.repository,base:exact.base,head:exact.head,fileIds:exact.files.map(f=>f.fileId)},
+        {requirement:exact.requirement,after:exact.after});
       const successor=randomUUID();
       const result=save(successor,{revision:'1',plan:prior.plan,pr:prior.pr,critique:prior.critique,
         attachments:{metrics:[]},repair:{...basis,previewDigest}},next,'prepared');

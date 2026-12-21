@@ -6,7 +6,7 @@ export const roleNames=['chat','code','control','transcribe','speak','image','vi
 export type Role=typeof roleNames[number];
 type Transport='on-device'|'loopback'|'https'|'disabled';
 type State='ready'|'inactive'|'unavailable'|'disabled';
-type PolicyConfig={providers:Provider[];routes:Record<Role,Assignment|null>;controlFallback?:boolean};
+type PolicyConfig={providers:Provider[];routes:Record<Role,Assignment|null>;controlFallback?:boolean;fallbacks?:Partial<Record<Role,Assignment|null>>};
 const payload:Record<Role,string>={
   chat:'Questions, approved task context, and selected passages',
   code:'Instructions and explicitly selected source context',
@@ -18,7 +18,7 @@ const payload:Record<Role,string>={
 };
 
 export function effectiveRole(config:PolicyConfig,role:Role):Role{
-  return role==='control'&&!config.routes.control&&config.controlFallback!==false?'chat':role;
+  return role==='control'&&!config.routes.control&&config.controlFallback===true?'chat':role;
 }
 
 function transport(provider:Provider):Transport{
@@ -53,9 +53,13 @@ function mode(local:boolean,external:boolean){
 export function summarizeRoutes(config:PolicyConfig,active:ReadonlySet<string>,builtin:boolean,natural:boolean,audioOnly=false){
   const roles=roleNames.map(role=>{
     const {destination,...item}=routeSummary(config,role,active,builtin,natural,audioOnly);
-    return item;
+    const fallback=config.fallbacks?.[role];
+    if(!fallback)return item;
+    const backup=routeSummary({...config,routes:{...config.routes,[role]:fallback}},role,active,builtin,natural,audioOnly);
+    const {destination:_,...alternate}=backup;
+    return {...item,fallback:alternate};
   });
-  const ready=roles.filter(item=>item.state==='ready');
+  const ready=roles.filter(item=>item.state==='ready'||'fallback' in item&&item.fallback?.state==='ready');
   const local=(item:typeof roles[number])=>item.transport==='on-device';
   const provider=(item:typeof roles[number])=>item.transport==='loopback'||item.transport==='https';
   return {
@@ -94,7 +98,8 @@ export function alternateRoutes(config:PolicyConfig,active:ReadonlySet<string>,b
 }
 
 export function readRouteChange(input:Data){
-  only(input,'revision role provider model voice');
+  only(input,'revision role provider model voice fallback');
+  if(input.fallback!==undefined&&input.fallback!==true)fail(400,'Unknown route slot.');
   if(!roleNames.includes(input.role))fail(400,'Choose a supported model role.');
   const role=input.role as Role;
   const provider=input.provider;

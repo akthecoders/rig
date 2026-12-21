@@ -75,6 +75,14 @@ button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
 .route label, .row label, .field label, .timeout label { display: grid; gap: 5px; font-size: 13px; font-weight: 560; min-width: 0; }
 .route label small, .row label small, .field label small { display: inline; }
 .route .wide { grid-column: 3; }
+.fallback-help { margin-top: 7px; font-size: 13px; }
+.fallback-help summary { cursor: pointer; color: var(--accent); }
+.route .fallback {
+  grid-column: 2 / -1; display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: inherit; align-items: start;
+}
+.route .fallback .wide { grid-column: 2; }
 .route .inactive { color: #919db5; }
 .row { padding: 16px 23px; border-top: 1px solid var(--line); display: grid; gap: 13px; }
 .row-head { flex-wrap: wrap; }
@@ -155,6 +163,9 @@ dialog::backdrop { background: #060911b0; }
 dialog p, dialog ul { color: var(--muted); margin: 10px 0; overflow-wrap: anywhere; }
 dialog ul { padding-left: 22px; }
 dialog .actions { justify-content: flex-end; margin-top: 19px; }
+#consent { max-height: calc(100dvh - 24px); overflow: auto; }
+#consent-summary section { padding-block: 9px; border-top: 1px solid var(--line); }
+#consent-summary section p { margin: 3px 0; font-size: 13px; }
 .live-notice {
   position: fixed; z-index: 4; inset: auto max(12px, calc(50vw - 559px)) 75px auto;
   max-width: min(390px, calc(100vw - 24px)); padding: 12px 16px; border-radius: 9px;
@@ -175,7 +186,8 @@ dialog .actions { justify-content: flex-end; margin-top: 19px; }
   .panel-head, .route, .row, .empty, .result-row, .timeout, .suggestion { padding-inline: 13px; }
   .panel-body, .discovery { padding-inline: 13px; }
   .route, .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .route > div, .route .wide { grid-column: 1 / -1; }
+  .route > div, .route .wide, .route .fallback, .route .fallback .wide { grid-column: 1 / -1; }
+  .route .fallback { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid .span-two { grid-column: 1 / -1; }
   .panel-head { flex-wrap: wrap; }
   .auth-row { grid-template-columns: 1fr; gap: 2px; }

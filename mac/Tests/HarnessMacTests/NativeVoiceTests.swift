@@ -320,3 +320,39 @@ func nativeVoiceConsentExpiresOnRouteChangeAndDisconnect() {
     #expect(!voice.includeCheckpoint && !voice.sendAfter && !voice.speaking)
     #expect(voice.chatDestination.isEmpty && !voice.canChat && voice.revision == nil)
 }
+
+@Test func fallbackReviewRequiresTwoValidDestinations() throws {
+    let version=UUID().uuidString
+    var config:Record=["model":"one","destination":"https://primary.invalid/chat","approval":String(repeating:"a",count:64)]
+    let first=try #require(WorkChatRoute(config,revision:version))
+    #expect(first.fallback == nil)
+    config["fallback"]=["model":"two","destination":"http://127.0.0.1:8791/v1"]
+    let next=try #require(WorkChatRoute(config,revision:version))
+    #expect(next != first)
+    #expect(next.fallback?.model=="two")
+    for url in ["http://external.invalid/","https://relay.invalid/?key=sensitive","https://user@relay.invalid/"] {
+        config["fallback"]=["model":"two","destination":url]
+        #expect(WorkChatRoute(config,revision:version) == nil)
+    }
+}
+
+@Test @MainActor
+func conversationDestinationsInvalidatePreviousConsent() {
+    let voice = NativeVoice()
+    var status: Record = ["revision": UUID().uuidString.lowercased(), "chat": true,
+                          "transcribe": true, "speak": true, "talkLocal": false]
+    voice.applyStatus(status)
+    #expect(!voice.canReviewConversation)
+    var labels = ["On device", "https://first.invalid/chat", "On device"]
+    status["talkDestinations"] = labels
+    voice.applyStatus(status)
+    #expect(voice.canReviewConversation && voice.talkDestinations == labels)
+    voice.sendAfter = true
+    labels[1] += " → fallback https://backup.invalid/chat"
+    status["talkDestinations"] = labels
+    voice.applyStatus(status)
+    #expect(!voice.sendAfter && voice.talkDestinations == labels)
+    status["talkDestinations"] = ["On device", " ", "On device"]
+    voice.applyStatus(status)
+    #expect(!voice.canReviewConversation)
+}

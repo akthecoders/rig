@@ -11,7 +11,7 @@ import {connectorManifest,discoverGoalNames} from './lab/manifest.ts';
 import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
 import {parseSelection} from './retrieval/selection.ts';
-import {shortlist} from './retrieval/shortlist.ts';
+import {shortlist,parseResearchAnswer} from './retrieval/shortlist.ts';
 import {research,verifyResearchBasis,type ResearchTurn} from './research.ts';
 import {stagedResearch,isStagedResearch,type StagedResearchTurn} from './context/research-stages.ts';
 import {createRepoTracking} from './context/tracking.ts';
@@ -291,8 +291,19 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const advisor=workModels?.research;
     if(team||!advisor)missing();
     const {contextId,turnId}=a;
-    const turn=resolve(turnId,'research',contextId) as ResearchTurn&{reviewBasis?:string;pendingReview?:string;reviewGeneration?:string};
-    if(!turn.reviewBasis||turn.filter!==p)missing();
+    const turn=resolve(turnId,'research',contextId) as ResearchTurn&{reviewBasis?:string;answerBasis?:string;pendingReview?:string;reviewGeneration?:string};
+    if(op==='research.cancel'){
+      const previewId=id(a.previewId);
+      if(turn.filter!==p||turn.pendingReview!==previewId)stale();
+      handles.delete(previewId);
+      delete turn.pendingReview;
+      delete turn.reviewGeneration;
+      return {cancelled:true};
+    }
+    if(a.purpose!==undefined&&a.purpose!=='answer')missing();
+    const answering=op==='research.answer'||op==='research.review'&&a.purpose==='answer';
+    const expectedBasis=answering?turn.answerBasis:turn.reviewBasis;
+    if(!expectedBasis||turn.filter!==p||answering&&!advisor.answer)missing();
     const current=()=>{
       signal?.throwIfAborted();
       resolve(contextId,'context','');
@@ -300,16 +311,16 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const eligible=()=>eligibleResearchProjects(p);
       const snapshot=(key:string)=>mapped(key,contextId);
       verifyResearchBasis(db,actor,turn,eligible,snapshot);
-      const result=research(db,actor,'research.open',{question:turn.question,mode:turn.mode},p,eligible,snapshot,undefined,()=>turnId);
-      const review=shortlist(result,turn.question,advisor.route());
-      if(!review||review.basis!==turn.reviewBasis)stale();
+      const result=research(db,actor,'research.recheck',{mode:turn.mode},p,eligible,snapshot,turn,()=>turnId);
+      const review=shortlist(result,turn.question,advisor.route(),answering);
+      if(!review||review.basis!==expectedBasis)stale();
       return review;
     };
     if(op==='research.review'){
       const {preview,basis}=current();
       if(turn.pendingReview)handles.delete(turn.pendingReview);
       const previewDigest=digest([contextId,turnId,basis,randomUUID()]);
-      const previewId=issue('research-review',contextId,{turnId,previewDigest},60_000);
+      const previewId=issue('research-review',contextId,{turnId,previewDigest,answering},60_000);
       turn.pendingReview=turn.reviewGeneration=previewId;
       return {...preview,previewId,previewDigest};
     }
@@ -317,8 +328,25 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(turn.pendingReview!==a.previewId||ticket.turnId!==turnId)stale();
     handles.delete(a.previewId);
     delete turn.pendingReview;
-    if(ticket.previewDigest!==a.previewDigest)stale();
+    if(ticket.previewDigest!==a.previewDigest||ticket.answering!==answering)stale();
     const review=current();
+    if(answering){
+      const recheck=()=>{
+        if(turn.reviewGeneration!==a.previewId)stale();
+        current();
+      };
+      const reply=await advisor.answer!(review.route,review.input,signal,recheck).catch(()=>{
+        recheck();
+        fail(503,'Chat could not answer over the reviewed routes. No further request will be made.');
+      });
+      current();
+      if(turn.reviewGeneration!==a.previewId)stale();
+      const target=reply.usedFallback?review.route.fallback:review.route;
+      if(!target||target.model!==reply.model)stale();
+      try{
+        return {version:1,model:reply.model,usedFallback:reply.usedFallback,...parseResearchAnswer(reply.raw,review.visible)};
+      }catch{fail(502,'The Chat reply did not cite the reviewed evidence correctly.')}
+    }
     let raw:string;
     try{raw=await advisor.select(review.route,review.input,signal)}
     catch{fail(503,'The reviewed Chat route is unavailable. Review the evidence again.')}
@@ -407,13 +435,20 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         verifyResearchBasis(db,actor,previous as ResearchTurn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId));
         return {current:true};
       }
-      if(op==='research.review'||op==='research.select')missing();
+      if(op==='research.review'||op==='research.select'||op==='research.answer'||op==='research.cancel')missing();
       const result:Data=research(db,actor,op,a,p,()=>eligibleResearchProjects(p),
         key=>mapped(key,contextId),previous as Parameters<typeof research>[7],t=>issue('research',contextId,t,15*60_000));
       if(previous)handles.delete(a.turnId);
-      if(op==='research.open'&&!team&&workModels?.research){
+      if(result.turnId&&!team&&workModels?.research){
         const turn=resolve(result.turnId,'research',contextId);
-        const review=!turn.restriction&&shortlist(result,turn.question,workModels.research.route());
+        const route=workModels.research.route();
+        const answer=!turn.restriction&&workModels.research.answer&&shortlist(result,turn.question,route,true);
+        if(answer){
+          turn.answerBasis=answer.basis;
+          result.canAnswer=true;
+          result.modelQuestion=turn.question;
+        }
+        const review=op==='research.open'&&!turn.restriction&&shortlist(result,turn.question,route);
         if(review){
           turn.reviewBasis=review.basis;
           result.canReview=true;
@@ -940,7 +975,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         ...(answer.selectTask||answer.selectProject||answer.tab||answer.display||answer.focusMode!==undefined?{verifyInClient:true}:{})}};
     }
     if(op==='research.stage')missing();
-    if(op==='research.review'||op==='research.select'){
+    if(op==='research.review'||op==='research.select'||op==='research.answer'||op==='research.cancel'){
       if(voiceReceipt)missing();
       return reviewEvidence(op,p,a,requestSignal);
     }

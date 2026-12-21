@@ -407,22 +407,43 @@ enum VoiceIssue: LocalizedError {
 
 // A connected question route offered by the daemon for one settings revision.
 struct WorkChatRoute: Equatable {
-    let revision, model, destination, approval: String
+    struct Endpoint: Equatable {
+        let model, destination: String
+
+        init?(_ record: Record) {
+            let model = record.str("model"), destination = record.str("destination")
+            guard !model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, model.count <= 160,
+                  model.rangeOfCharacter(from:.controlCharacters) == nil,
+                  destination.utf8.count <= 2048, !destination.contains("\\"), destination.rangeOfCharacter(from:.whitespacesAndNewlines) == nil,
+                  destination.rangeOfCharacter(from:.controlCharacters) == nil,
+                  let url = URLComponents(string:destination), let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+                  url.scheme == "https" || url.scheme == "http" && ["localhost","127.0.0.1","[::1]","::1"].contains(host)
+            else { return nil }
+            self.model = model
+            self.destination = destination
+        }
+    }
+
+    let revision, approval: String
+    let primary: Endpoint
+    let fallback: Endpoint?
+    var model: String { primary.model }
+    var destination: String { primary.destination }
 
     init?(_ record: Record?, revision: String?) {
-        guard let record, let revision else { return nil }
-        let model = record.str("model"), destination = record.str("destination"), approval = record.str("approval")
-        guard !model.isEmpty, model.count <= 160, model.rangeOfCharacter(from:.controlCharacters) == nil,
-              destination.utf8.count <= 2048, !destination.contains("\\"), destination.rangeOfCharacter(from:.whitespacesAndNewlines) == nil,
-              destination.rangeOfCharacter(from:.controlCharacters) == nil,
-              let url = URLComponents(string:destination), let host = url.host, !host.isEmpty,
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-              url.scheme == "https" || url.scheme == "http" && ["localhost","127.0.0.1","[::1]","::1"].contains(host),
-              approval.utf8.count == 64, approval.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        guard let record, let revision, let primary = Endpoint(record) else { return nil }
+        let approval = record.str("approval")
+        guard approval.utf8.count == 64, approval.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { return nil }
+        // Reject the entire offer if a supplied alternate cannot be shown.
+        if let raw = record["fallback"] {
+            guard let fields = raw as? Record, let alternate = Endpoint(fields), alternate != primary,
+                  fields.keys.allSatisfy({ $0 == "model" || $0 == "destination" }) else { return nil }
+            self.fallback = alternate
+        } else { self.fallback = nil }
         self.revision = revision
-        self.model = model
-        self.destination = destination
+        self.primary = primary
         self.approval = approval
     }
 }
@@ -454,6 +475,10 @@ final class NativeVoice {
     private(set) var revision: String?
     private(set) var remote = false
     private(set) var talkLocal = false
+    // Display labels supplied in transcription, Chat, playback order. A
+    // label can include a second provider and must be shown in full.
+    private(set) var talkDestinations: [String] = []
+    var canReviewConversation: Bool { revision != nil && talkDestinations.count == 3 }
     private(set) var audioLocal = false
     private(set) var speakLocal = false
     private(set) var workChat: WorkChatRoute?
@@ -498,10 +523,15 @@ final class NativeVoice {
     var ready: Bool { canTranscribe }
 
     static func text(_ action:String,_ data:Data, revision: String? = nil) async throws -> String {
-        let reply = try await Bridge.transport(data,voice:action,revision:revision)
-        guard let result = try JSONSerialization.jsonObject(with:reply) as? Record,
+        try await textReply(action, data, revision: revision).text
+    }
+
+    static func textReply(_ action: String, _ data: Data, revision: String?) async throws -> (text: String, fallbackModel: String?) {
+        let reply = try await Bridge.transport(data, voice: action, revision: revision)
+        guard let result = try JSONSerialization.jsonObject(with: reply) as? Record,
               !result.str("text").isEmpty else { throw VoiceIssue.offline }
-        return result.str("text")
+        let fallback = result["usedFallback"] as? Bool == true ? result.str("model") : nil
+        return (result.str("text"), fallback)
     }
     func check() async {
         let id = UUID()
@@ -529,7 +559,12 @@ final class NativeVoice {
             ? WorkChatRoute(fields["workChat"] as? Record, revision:newRevision) : nil
         let changedWorkAudio = workConversation && (workChat != offered || newAudioLocal != audioLocal)
         let destination = fields.str("chatDestination")
-        if changedWorkAudio || revision != newRevision || canChat != chat || chatDestination != destination ||
+        let labels = fields["talkDestinations"] as? [String] ?? []
+        let complete = labels.count == 3 && labels.allSatisfy {
+            !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && $0.rangeOfCharacter(from:.controlCharacters) == nil
+        }
+        let destinations = complete ? labels : []
+        if changedWorkAudio || revision != newRevision || canChat != chat || chatDestination != destination || talkDestinations != destinations ||
             canTranscribe != transcribe || canSpeak != speak || speakLocal != newSpeakLocal || remote != newRemote || talkLocal != newTalkLocal {
             cancel()
             // Sharing and automatic send/playback consent belong to this route only.
@@ -545,6 +580,7 @@ final class NativeVoice {
         canSpeak = knownRoute && speak
         canRewrite = knownRoute && rewrite
         chatDestination = destination
+        talkDestinations = destinations
         remote = newRemote
         talkLocal = knownRoute && newTalkLocal
         audioLocal = newAudioLocal
@@ -594,7 +630,7 @@ final class NativeVoice {
     }
     func startConversation(workSession:Bool = false, workChat selected:WorkChatRoute? = nil, _ completed:@escaping (String)->Void) {
         guard canTranscribe, canSpeak, idle, NSApp.isActive,
-              workSession ? admitsWorkChat(selected) : selected == nil else { return }
+              workSession ? admitsWorkChat(selected) : selected == nil && (talkLocal || canReviewConversation) else { return }
         workConversation = workSession
         activeWorkChat = selected
         interruptedWithoutRequest = false

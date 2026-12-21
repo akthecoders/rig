@@ -241,3 +241,70 @@ test('saved text assignments stay dormant across unrelated audio-only settings e
   assert.equal(restored.settings().config.timeout,15);
   assert.equal(restored.enabled('code'),true);restored.close();
 });
+
+test('only explicit fallbacks receive eligible requests, once, within the original authorization',async t=>{
+  const dir=mkdtempSync('/tmp/rig-fallback-');
+  const router=modelRoutes(false,dir);
+  const calls:string[]=[];
+  let code=200,invalid=false;
+  const server=createServer(async(req,res)=>{
+    const parts=[];for await(const part of req)parts.push(part);
+    const {model,task}=JSON.parse(Buffer.concat(parts).toString());
+    calls.push(model);
+    assert.equal(req.headers.authorization,model==='first'?'Bearer primary-only':'Bearer alternate-only');
+    assert.equal(task,'chat');
+    const main=model==='first';
+    res.writeHead(main?code:200,{'content-type':'application/json'}).end(JSON.stringify({
+      text:'response',model,...(invalid&&main&&{refusal:'do not proceed'})}));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{router.close();server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true})});
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const url='http://127.0.0.1:'+addr.port;
+  const providers=['first','second'].map(id=>({id,label:id,kind:'gateway',url:url+'/'+id}));
+  const primary={provider:'first',model:'first'},alternate={provider:'second',model:'second'};
+  const {config}=router.settings();
+  const configure=(backup?:typeof primary,active=['first','second'])=>router.configure({revision:router.settings().revision,
+    config:{...config,providers,routes:{...config.routes,chat:primary},fallbacks:{chat:backup??null}},
+    active,tokens:{first:active.includes('first')?'primary-only':'',second:active.includes('second')?'alternate-only':''}});
+  const run=(recheck?:()=>void)=>router.runTracked('chat',{text:'synthetic'},async()=>assert.fail(),undefined,recheck);
+  configure();
+  assert.equal(router.enabled('control'),false);
+  assert.throws(()=>configure(primary));
+  assert.throws(()=>configure({provider:'builtin',model:'Qwen'}));
+  code=503;
+  await assert.rejects(run());
+  assert.deepEqual(calls.splice(0),['first']);
+  configure(alternate);
+  assert.deepEqual(router.providerPlan('chat'),{destination:url+'/first',model:'first',fallback:{destination:url+'/second',model:'second'}});
+  for(code of [429,502,503,504]){
+    const result=await run();
+    assert.equal(result.usedFallback,true);
+    assert.equal(result.model,'second');
+    assert.deepEqual(calls.splice(0),['first','second']);
+  }
+  await assert.rejects(run(()=>{throw Error('superseded grant')}),/superseded grant/);
+  assert.deepEqual(calls.splice(0),['first']);
+  for(code of [400,401,403,404,500]){
+    await assert.rejects(run());
+    assert.deepEqual(calls.splice(0),['first']);
+  }
+  code=200;invalid=true;
+  await assert.rejects(run());
+  assert.deepEqual(calls.splice(0),['first']);
+  invalid=false;
+  assert.equal((await run()).usedFallback,false);
+  assert.deepEqual(calls.splice(0),['first']);
+  configure(alternate,['second']);
+  assert.equal(router.settings().routing.roles.find(r=>r.role==='chat')?.state,'inactive');
+  assert.equal(router.enabled('chat'),true);
+  assert.equal((await run()).model,'second');
+  assert.deepEqual(calls.splice(0),['second']);
+  const cold=modelRoutes(false,dir);
+  assert.deepEqual(cold.settings().config.fallbacks?.chat,alternate);
+  assert.equal(cold.enabled('chat'),false);
+  cold.close();
+  configure(alternate,[]);
+  await assert.rejects(run());
+  assert.equal(calls.length,0);
+});

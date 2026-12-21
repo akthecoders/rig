@@ -688,6 +688,16 @@ test('central synthetic event intake binds enrollment, comparison, duplicate, id
   assert.equal((await row()).intakeRef,undefined);
   await assert.rejects(deliver({...event,eventId:randomUUID(),sequence:3}));
   assert.equal(Object.hasOwn(await list(),'intakeBriefs'),false);
+  now+=3500000;
+  for(const actor of actors){
+    actor.expiresAt=now+360000;
+    for(const grant of actor.grants!)grant.expiresAt=now+360000;
+  }
+  const next=await send(admin,prefix+'intake/enroll',{sourceId,selector,deviceId:bot.deviceId,previousLeaseId:null,expiresAt:now+180000});
+  const replay={...event,leaseId:next.leaseId};
+  assert.equal((await deliver(replay)).status,'duplicate');
+  await assert.rejects(deliver({...replay,reading:{...reading,observedAt:now}}),{status:409});
+  assert.equal(Object.hasOwn(await list(),'intakeBriefs'),false);
 });
 
 test('two independently named sources discover package relationships and lose removed neighbors',async t=>{
@@ -1068,10 +1078,22 @@ test('central investigation takes over an expired claim, ignores a late result a
   assert.equal((await emit(0)).status,'duplicate');
   await assert.rejects(emit(0,{evidenceRevision:'2'}));
   assert.equal(await replica.investigate!(orgId),'idle');
-  assert.equal((await list()).intakeInvestigations[0].status,'running');
+  const original=await list();
+  assert.equal(original.intakeInvestigations[0].status,'running');
   state=JSON.parse(JSON.stringify(state));
   now+=16000;
-  assert.equal(await replica.investigate!(orgId),'complete');
+  const taken=Promise.withResolvers<void>(),finish=Promise.withResolvers<void>();
+  const replacement=teamFixture({...config,afterInvestigationRead:async()=>{taken.resolve();await finish.promise}});
+  const running=replacement.investigate!(orgId);
+  try{
+    await taken.promise;
+    const updated=await list();
+    assert.equal(updated.intakeInvestigations[0].status,'running');
+    assert.notEqual(updated.revision,original.revision);
+    assert.equal((await list()).revision,updated.revision);
+    finish.resolve();
+    assert.equal(await running,'complete');
+  }finally{finish.resolve();await replacement.closeInvestigations()}
   const result=(await list()).intakeBriefs[0];
   assert.deepEqual(result.citations.map((c:Data)=>c.id),[samples[0].release.id,samples[0].metric.id]);
   assert.equal(result.status,'reported_within_limit');
@@ -1712,4 +1734,149 @@ test('an expired miss invalidates a reviewed goal while the later matching sourc
   assert.equal(refreshed.status,'partial');
   assert.deepEqual(refreshed.nodes.map((n:Data)=>n.sourceId),[miss]);
   assert.deepEqual(refreshed.results[0].evidence.map((c:Data)=>c.sourceId),[match]);
+});
+
+test('connected research reviews both destinations, verifies citations and rejects stale or mismatched answers',async t=>{
+  const route={revision:'1',destination:'https://primary.invalid/api',model:'first',
+    fallback:{destination:'http://127.0.0.1:8080/v1',model:'second'}};
+  let changed=false;
+  const text='Compass is owned by Azure.';
+  const valid={version:1,text:'The owner is Azure.',citations:[{id:'p1',quote:text}]};
+  let answer:Data=valid,mode='normal',sends=0;
+  const {call,bind}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),research:{
+    route:()=>route,select:async()=>assert.fail(),
+    async answer(dest,input,signal,recheck){
+      assert.deepEqual(dest,route);
+      const wire=JSON.parse(input.text);
+      assert.deepEqual(wire.passages,[{id:'p1',text}]);
+      assert.equal(wire.question,'Who owns Compass?');
+      sends++;
+      if(changed)route.revision='2';
+      recheck();
+      if(mode==='error')throw Error('Unavailable');
+      return {raw:JSON.stringify(answer),model:mode==='forged'?'other':'second',usedFallback:true};
+    }
+  }});
+  const source=await bind('Ownership');
+  await call('context.refresh',{...source,revision:'one',files:[{path:'private-name.md',text}]});
+  const {turnId,canAnswer}=await call('research.open',{question:'Who owns Compass?'});
+  assert.equal(canAnswer,true);
+  const preview=async()=>{
+    const p=await call('research.review',{turnId,purpose:'answer'});
+    assert.equal(p.purpose,'answer');
+    assert.deepEqual(p.fallback,route.fallback);
+    assert.equal(p.passages[0].text,text);
+    assert.doesNotMatch(JSON.stringify(p),/private-name/);
+    return {turnId,previewId:p.previewId,previewDigest:p.previewDigest};
+  };
+  const ask=(input:Data)=>call('research.answer',input);
+  const cancel=({previewId}:Data)=>call('research.cancel',{turnId,previewId});
+  const dismissed=await preview();
+  assert.deepEqual(await cancel(dismissed),{cancelled:true});
+  await assert.rejects(ask(dismissed));
+  const old=await preview();
+  const newer=await preview();
+  await assert.rejects(cancel(old),{status:409});
+  await assert.rejects(ask(old));
+  await assert.rejects(call('research.select',newer));
+  assert.equal(sends,0);
+  const approved=await preview();
+  assert.deepEqual(await ask(approved),{version:1,text:valid.text,model:'second',usedFallback:true,ordinals:[1]});
+  await assert.rejects(ask(approved));
+  assert.equal(sends,1);
+  for(answer of [{...valid,citations:[]},{...valid,citations:[{id:'p2',quote:text}]},
+      {...valid,citations:[{id:'p1',quote:'Compass belongs to Garnet.'}]},
+      {...valid,citations:[valid.citations[0],valid.citations[0]]},{...valid,action:'write'}])
+    await assert.rejects(ask(await preview()),{status:502});
+  answer={version:1,text:'',citations:[]};
+  assert.deepEqual((await ask(await preview())).ordinals,[]);
+  mode='forged';await assert.rejects(ask(await preview()),{status:409});
+  mode='error';await assert.rejects(ask(await preview()),{status:503});
+  mode='normal';changed=true;await assert.rejects(ask(await preview()),{status:409});
+  assert.equal((await call('research.open',{question:'Who owns Compass today?'})).canAnswer,undefined);
+});
+
+test('short exact research sentences stay attached to the source and competing sentences block answers',async t=>{
+  const {call,bind}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),research:{
+    route:()=>({revision:'1',destination:'https://primary.invalid/api',model:'first'}),
+    select:async()=>assert.fail(),answer:async()=>assert.fail()}});
+  const checks=[
+    ['Compass','The inventory was completed. Azure owns Compass.','Azure owns Compass.'],
+    ['Meadow','- Meadow owner: Ivory','- Meadow owner: Ivory'],
+    ['Garnet','Azure owns Garnet. It was reassigned.'],
+    ['Thistle','Azure owns Thistle. The assignment was revoked.'],
+    ['Bramble','Azure owns Bramble. The assignment has expired.'],
+    ['Timber','Azure owns Timber. Ivory owns Timber.'],
+    ['Tidal','Private password\nAzure owns Tidal.']
+  ];
+  await call('context.refresh',{...await bind('Manual'),revision:'one',
+    files:checks.map(([name,text])=>({path:name+'.md',text}))});
+  for(const [name,,expected] of checks){
+    const result=await call('research.open',{question:'Who owns '+name+'?',mode:'context'});
+    assert.equal(result.answer.text,expected,name);
+    if(expected)assert.equal(result.results[result.answer.citations[0]-1].line,1);
+    else assert.equal(result.canAnswer,undefined,name);
+  }
+});
+
+test('linked repository reviews invalidate descendants and reverse private drafts in dependency order',async t=>{
+  const {call,scope,edit,file,restart}=await pilot(t);
+  const requirementFileId=await file('need.md','Send optional labels.','ticket');
+  const setup=async(target:Data,name:string)=>{
+    const fileId=await file(name+'.ts','let label=false;');
+    const {baseDigest}=await call('file.open',{...target,fileId});
+    const draft={...target,fileId,baseDigest,expectedTaskRevision:'1'};
+    await call('file.saveDraft',{...draft,expectedRevision:'0',text:'let label=true;'});
+    return {draft,prepare:(plan:Data={})=>call('delivery.prepare',{...target,expectedTaskRevision:'1',fileIds:[fileId],
+      repository:'workshop/'+name,base:'main',head:'labels/new',plan:{summary:'Support labels',risks:['Old readers'],checks:['unit'],...plan},
+      critique:{findings:[],openQuestions:[]},pr:{title:'Carry label',body:'Send a label.',rollback:'Restore the original.'}})};
+  };
+  const parent=await setup(scope,'writer');
+  const ticket=await file('unsaved.md','Current request.','ticket');
+  const {baseDigest}=await call('file.open',{...scope,fileId:ticket});
+  await call('file.saveDraft',{...edit,fileId:ticket,baseDigest,expectedRevision:'0',text:'New request.'});
+  await assert.rejects(parent.prepare({requirementFileId:ticket}),{status:409,code:'STALE_REVISION'});
+  await assert.rejects(parent.prepare({requirementFileId,requirementRevision:'99'}),{status:409});
+  const first=await parent.prepare({requirementFileId,requirementRevision:'1'});
+  const {workItemId}=scope;
+  const {taskId}=await call('task.create',{workItemId,expectedRevision:'2',target:'checkout',objective:'Read the label'});
+  const {sessionId}=await call('session.open',{workItemId,taskId});
+  const childScope={workItemId,taskId,sessionId};
+  const child=await setup(childScope,'reader');
+  const link={afterDeliveryId:first.deliveryId};
+  await assert.rejects(child.prepare(link),{status:409});
+  const ref=(current:Data,s:Data)=>({...s,expectedTaskRevision:'1',deliveryId:current.deliveryId,expectedRevision:current.revision});
+  const reviewed=await call('delivery.review',{...ref(first,edit),reviewDigest:first.reviewDigest});
+  const a=ref(reviewed,edit);
+  const prior=await call('delivery.reversalPreview',a);
+  const options=(await call('delivery.list',childScope)).predecessors;
+  assert.deepEqual(options,[{deliveryId:first.deliveryId,repository:'workshop/writer',revision:reviewed.revision,proofId:reviewed.proof.proofId}]);
+  await assert.rejects(child.prepare({...link,afterProofId:randomUUID()}),{status:409});
+  const second=await child.prepare({...link,afterProofId:reviewed.proof.proofId});
+  assert.equal(second.bundle.after.proofId,reviewed.proof.proofId);
+  const b=ref(second,childScope);
+  // An independent review using the same draft must not allow a cycle.
+  const sibling=await child.prepare();
+  const other=await call('delivery.review',{...ref(sibling,childScope),reviewDigest:sibling.reviewDigest});
+  await assert.rejects(parent.prepare({afterDeliveryId:sibling.deliveryId,afterProofId:other.proof.proofId}),
+    {status:409,code:'REVERSAL_ORDER'});
+  await assert.rejects(call('delivery.reversalPreview',a),{status:409});
+  await restart();
+  const need=await call('file.open',{...scope,fileId:requirementFileId});
+  await call('file.replace',{...scope,fileId:requirementFileId,expectedRevision:need.revision,baseDigest:need.baseDigest,text:'Labels must be required.'});
+  const get=(s:Data,row:Data)=>call('delivery.get',{...s,deliveryId:row.deliveryId});
+  assert.equal((await get(scope,first)).status,'stale');
+  assert.equal((await get(childScope,second)).status,'stale');
+  assert.deepEqual((await call('delivery.list',childScope)).predecessors,[]);
+  await assert.rejects(call('delivery.review',{...b,reviewDigest:second.reviewDigest}),{status:409});
+  const reverse=async(key:Data)=>{
+    const {previewDigest}=await call('delivery.reversalPreview',key);
+    const {reviewId}=await call('delivery.reversalReview',{...key,previewDigest});
+    assert.equal((await call('delivery.reversalApply',{...key,reviewId})).status,'reversed');
+  };
+  await reverse(b);
+  await assert.rejects(call('delivery.reversalReview',{...a,previewDigest:prior.previewDigest}),{status:409});
+  await reverse(a);
+  assert.equal((await call('file.open',{...scope,fileId:parent.draft.fileId})).text,'let label=false;');
+  assert.equal((await call('file.open',{...childScope,fileId:child.draft.fileId})).text,'let label=false;');
 });

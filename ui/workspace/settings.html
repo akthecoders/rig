@@ -39,7 +39,12 @@
         <form id="configuration">
           <section class="panel" id="routes" aria-labelledby="routing-title">
             <header class="panel-head">
-              <div><h2 id="routing-title">Model routing</h2><p>Assign a provider and model for each capability.</p></div>
+              <div><h2 id="routing-title">Model routing</h2><p>Assign a provider and model for each capability. You can add one optional fallback to a provider route.</p>
+                <details class="fallback-help"><summary>When can Rig send input to a fallback?</summary>
+                  <p id="fallback-policy"></p>
+                  <p>Changing the primary model, voice or either provider’s endpoint clears that fallback. Session access expires separately.</p>
+                </details>
+              </div>
             </header>
             <div id="route-fields"></div>
             <div class="panel-body" id="route-history">

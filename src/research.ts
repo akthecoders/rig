@@ -134,13 +134,14 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   const {selected,scopeTruncated}=select(eligible(),previous,filter);
   const reader=snapshotReader(mapped);
   checkSnapshots(selected,reader,previous);
+  const reprojection=op==='research.recheck';
   const input=op==='research.ask'&&previous?privateFollowup(a.question,previous):a.question;
-  const {question,words,lookup,anchors}=op==='research.widen'?previous!:researchSubject(input,previous?.words,previous?.anchors);
+  const {question,words,lookup,anchors}=reprojection||op==='research.widen'?previous!:researchSubject(input,previous?.words,previous?.anchors);
   const priorRestriction=previous?.restriction??(previous&&answerRestriction(previous.question,previous.anchors));
-  const restriction=op==='research.widen'?priorRestriction:answerRestriction(question,anchors,priorRestriction);
+  const restriction=reprojection||op==='research.widen'?priorRestriction:answerRestriction(question,anchors,priorRestriction);
   const absence=restriction==='absence';
-  const policy=op==='research.widen'?{facet:previous!.facet,subjects:previous!.subjects}:contextFocus(question,anchors,previous);
-  const focus=op==='research.widen'?previous?.focus??[]:previous||absence||policy.facet?evidenceFocus(question,anchors,policy.facet,policy.subjects):[];
+  const policy=reprojection||op==='research.widen'?{facet:previous!.facet,subjects:previous!.subjects}:contextFocus(question,anchors,previous);
+  const focus=reprojection||op==='research.widen'?previous?.focus??[]:previous||absence||policy.facet?evidenceFocus(question,anchors,policy.facet,policy.subjects):[];
   const mode=op==='research.widen'?'context':a.mode??previous?.mode??'auto';
   if(!['auto','private','context'].includes(mode))fail(400,'Choose a research scope.');
   const needLive=restriction==='coverage'||absence;

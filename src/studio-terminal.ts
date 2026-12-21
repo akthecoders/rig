@@ -112,7 +112,7 @@ export function frame(view:View,state:Editor,columns:number,rows:number){
   return {output:background+'\x1b[H'+output+'\x1b['+(rows-2)+';'+(left+3+cursor)+'H',max,room};
 }
 
-export async function terminal(view:()=>View,execute:(line:string)=>Promise<void>){
+export async function terminal(view:()=>View,execute:(line:string)=>Promise<void>,cancel?:()=>void){
   const input=process.stdin,output=process.stdout;
   const state:Editor={input:'',cursor:0,selected:0,scroll:0,busy:false};
   let screen=view(),finished=false,paste=false,room=1,max=0;
@@ -140,7 +140,7 @@ export async function terminal(view:()=>View,execute:(line:string)=>Promise<void
   };
   const submit=async()=>{
     const text=state.input.trim();
-    if(!text)return;
+    if(!text){cancel?.();return}
     const action=state.edit;
     const line=action?action.cmd+' '+text:text;
     state.busy=true;
@@ -169,7 +169,7 @@ export async function terminal(view:()=>View,execute:(line:string)=>Promise<void
     const segments=graphemes.segment(state.input);
     const prev=()=>segments.containing(state.cursor-1)?.index??0;
     const next=()=>state.cursor+(segments.containing(state.cursor)?.segment.length??0);
-    if(name==='escape')set();
+    if(name==='escape'){cancel?.();set()}
     else if(name==='pageup'||name==='pagedown')state.scroll=Math.max(0,state.scroll+(name==='pageup'?-room:room));
     else if(name==='up'||name==='down'){
       const delta=name==='up'?-1:1;

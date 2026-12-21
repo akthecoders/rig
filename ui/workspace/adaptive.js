@@ -1,4 +1,5 @@
 import {esc} from './views.js';
+import {mountObservation} from './observations.js';
 import {ic} from './art.js';
 import {knowledgeView,knowledgeAction,directFields,directRemaining} from './adaptive-knowledge.js';
 import {workView,workAction,gitView} from './adaptive-work.js';
@@ -107,7 +108,7 @@ function evidenceForm(s){
       ${row.checks?.length?tool.lineList(row.checks.map(check=>check.name+' · '+phrase(check.status)+' · '+check.attempts.length+' attempts')):''}
       ${row.lineage?`<details><summary>Exact lineage</summary><pre tabindex="0">${esc(tool.json(row.lineage))}</pre></details>`:''}
       ${row.intent?`<details><summary>Forge witness identifiers</summary><pre tabindex="0">${esc(tool.json(row.intent))}</pre></details>`:''}
-    </article>`).join('')}</div>`:''}`;
+    </article>`).join('')}<div data-pull-window></div></div>`:''}`;
 }
 
 function runnerHistoryView(s){
@@ -557,6 +558,15 @@ export class AdaptiveWorkspace {
     if(state.researchDirect&&directRemaining(state.researchDirect)<=0)this.#clearDirect(true);
     body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:workView)(pane,state,tool)+
       (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
+    const slot=body.querySelector('[data-pull-window]'),proof=state.delivery?.proof,output=state.prepCorrelation;
+    if(slot&&binding.canReadPull&&state.delivery?.status==='reviewed'&&proof?.current&&output?.schemaVersion===3){
+      const d=state.delivery,{branchPolicyFileId,pipelineFileId}=state.prepEvidenceInput;
+      const fields={deliveryId:d.deliveryId,expectedRevision:d.revision,expectedTaskRevision:binding.taskRevision,
+        proofId:proof.proofId,branchPolicyFileId,pipelineFileId};
+      mountObservation(slot,{pull:{fields,repository:d.bundle.repository,citations:output.citations},
+        call:binding.call,lost:binding.accessLost,current:()=>this.#dialog===dialog&&dialog.open&&!this.#busy&&binding.current()&&
+          this.#state===state&&state.delivery===d&&this.#pane==='delivery'&&state.prepCorrelation===output});
+    }else slot?.remove();
     if(pane==='skills')this.#checkSkillExpiry();
     const direct=body.querySelector('[data-ad-form="research-direct-review"]');
     if(direct){

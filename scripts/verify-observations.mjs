@@ -1,0 +1,119 @@
+// Runs only inside verify-todo's disposable local installer profile.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {spawn} from 'node:child_process';
+
+export async function verifyObservations({env,origin,key,call,projectId,openBrowser}){
+  await call('trigger.import',{event:{id:'test-relay',type:'incident.triggered',reference:'QUEUE-21',title:'Queue delay',
+    inputs:[{kind:'pager',text:'Review private service alert.'}]}});
+  const pageTask=(await call('inbox.list')).items.find(t=>t.kind==='incident');
+  const intake={workItemId:pageTask.workItemId,taskId:pageTask.taskId};
+  const incoming=(await call('work.get',intake)).incoming;
+  const {workItemId}=await call('work.create',{kind:'feature',title:'Adjust quota'});
+  const {taskId}=await call('task.create',{workItemId,expectedRevision:'1',target:'checkout',objective:'Clarify quota'});
+  const {sessionId}=await call('session.open',{workItemId,taskId});
+  const scope={workItemId,taskId,sessionId},edit={...scope,expectedTaskRevision:'1'};
+  const file=async(name,kind,text)=>(await call('file.import',{...scope,name,kind,text})).fileId;
+  const fileId=await file('quota.ts','source','const quota = 3;');
+  const {baseDigest}=await call('file.open',{...scope,fileId});
+  await call('file.saveDraft',{...edit,expectedRevision:'0',fileId,baseDigest,text:'const quota = 5;'});
+  const repository='daylist/quota',head='higher-limit',base='main',pr={title:'Raise quota',body:'Private details',rollback:'Restore original.'};
+  const d=await call('delivery.prepare',{...edit,repository,base,head,fileIds:[fileId],plan:{
+    summary:'Set a new quota',risks:['Resource use'],checks:['unit']},critique:{findings:[],openQuestions:[]},pr});
+  const {deliveryId}=d;
+  await call('delivery.review',{...edit,deliveryId,expectedRevision:d.revision,reviewDigest:d.reviewDigest});
+  const observedAt=Date.now(),ids={provider:'github',repository,repoId:'11',accountId:'7'};
+  const target={...ids,pullRequestId:'15',base,head,baseDigest:d.bundle.baseDigest,headDigest:d.bundle.headDigest,
+    baseCommit:'a'.repeat(40),headCommit:'b'.repeat(40),protectionRevision:'3'};
+  const ref={...ids,source:'branch_ref',observedAt},requiredChecks=['unit'];
+  const branchTips={base:{...ref,ref:base,commit:target.baseCommit},head:{...ref,ref:head,commit:target.headCommit}};
+  const decision=await file('policy.json','decision',JSON.stringify({schemaVersion:3,observedAt,target,branchTips,requiredChecks}));
+  const job={jobId:'unit-1',name:'unit',attempt:1};
+  const ci=await file('runs.json','ci',JSON.stringify({schemaVersion:2,target,observedAt,complete:true,inventory:[job],
+    attempts:[{...job,runId:'run-1',result:'passed',receipt:'passed-1',headCommit:target.headCommit,baseCommit:target.baseCommit,observedAt}]}));
+  const repo={id:11,full_name:repository,owner:{id:7}};
+  const result={version:1,observedAt,branchTips,protection:{...ids,ref:base,protectionRevision:'3',requiredChecks,observedAt},
+    pull:{id:303,number:15,url:'https://api.github.com/repos/'+repository+'/pulls/15',state:'open',draft:false,merged:false,
+      closed_at:null,merged_at:null,updated_at:new Date(observedAt-1000).toISOString(),title:pr.title,body:pr.body,
+      base:{repo,ref:base,sha:target.baseCommit},head:{repo,ref:head,sha:target.headCommit}}};
+  let metrics=0,pulls=0;
+  const relay=createServer((req,res)=>{
+    assert.equal(req.method,'GET');
+    for(const key of ['cookie','referer','authorization','proxy-authorization'])assert.equal(req.headers[key],undefined);
+    assert.doesNotMatch(JSON.stringify([req.url,req.headers]),/private|QUEUE-21|higher-limit|Raise|quota\.ts/i);
+    const url=new URL(req.url,'http://127.0.0.1');
+    res.writeHead(200,{'Content-Type':'application/json'});
+    if(req.url==='/repos/daylist/quota/pulls/15'){pulls++;res.end(JSON.stringify(result));return}
+    assert.equal(url.pathname,'/api/v1/query');
+    assert.equal(url.searchParams.get('query'),'{__name__="queue_depth",environment="test",service="router"}[300s]');
+    const now=Number(url.searchParams.get('time'));
+    metrics++;
+    res.end(JSON.stringify({status:'success',data:{resultType:'matrix',result:[{
+      metric:{__name__:'queue_depth',environment:'test',service:'router'},values:[[now-210,'2.45'],[now-110,'1.00'],[now,'7.125']]}]}}));
+  });
+  relay.listen(0,'127.0.0.1');await once(relay,'listening');
+  const port=String(relay.address().port);
+  try{
+    const {page,errors}=await openBrowser();
+    await page.goto(origin+'/#key='+key);
+    await page.locator('[data-act=workspace]').first().waitFor();
+    const display=(t,session,tab)=>page.goto(origin+'/#workspace/'+[projectId,t.workItemId,t.taskId,session].join('/')+'?tab='+tab);
+    const action=k=>page.locator('[data-action=relay-'+k+']');
+    const confirm=action('read');
+    await display(intake,incoming.sessionId,'signals');
+    const chart=page.locator('[data-relay=metric]');
+    await chart.locator('summary').first().click();
+    for(const [name,value] of Object.entries({port,metric:'queue_depth',service:'router',environment:'test'}))
+      await chart.locator('[name='+name+']').fill(value);
+    await action('review').click();await confirm.waitFor();assert.equal(metrics,0);
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    assert.equal(await confirm.isVisible(),false);
+    await action('review').click();await confirm.click();
+    await chart.getByText('7.125',{exact:true}).waitFor();
+    assert.equal(metrics,1);assert.equal(await confirm.isVisible(),false);
+    await action('clear').click();
+    await display(scope,sessionId,'plan');
+    await page.locator('[data-act=adaptive-delivery]').first().click();
+    await page.locator('[data-ad-action=delivery-open]').first().click();
+    await page.locator('[data-ad-action=prep-mode][data-id=evidence]').click();
+    const form=page.locator('[data-ad-form=prep-correlate]');
+    const policy=form.locator('[name=branchPolicyFileId]');
+    await policy.selectOption(decision);await form.locator('[name=pipelineFileId]').selectOption(ci);
+    const comparison=page.locator('[data-relay=pull]');
+    const preview=async()=>{
+      await form.locator('button[type=submit]').click();
+      await comparison.locator('summary').click();
+      await comparison.locator('[name=port]').fill(port);
+      await action('review').click();await confirm.waitFor();
+    };
+    await preview();assert.equal(pulls,0);
+    await policy.selectOption('');
+    assert.equal(await comparison.count(),0);
+    await policy.selectOption(decision);await preview();
+    await confirm.click();
+    await comparison.getByText('Pull request · reported match',{exact:true}).waitFor();
+    assert.equal(pulls,1);
+    assert.doesNotMatch(await comparison.innerText(),/Private details/);
+    assert.deepEqual(errors,[]);
+    console.log('Chrome · reviewed Prometheus and PR observations, cancellation on blur and changed evidence.');
+    const inbox=(await call('inbox.list')).items;
+    const open=t=>'/work '+(1+inbox.findIndex(v=>v.taskId===t.taskId));
+    const metric='/observe metric '+port+' queue_depth 300 router test';
+    const pull=['/observe pull',port,deliveryId,decision,ci].join(' ');
+    const terminal=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:12000});
+    let output='';
+    terminal.stdout.on('data',chunk=>output+=chunk);terminal.stderr.resume();
+    const done=once(terminal,'close');
+    terminal.stdin.end(['/work',open(intake),metric,'/incident timeline','/observe metric confirm',metric,'/observe metric confirm',
+      '/observe metric confirm','/work',open(scope),pull,'/observe pull confirm','/observe pull confirm','/quit',''].join('\n'));
+    const [code]=await done;
+    assert.equal(code,0);
+    assert.equal(metrics,2);assert.equal(pulls,2);
+    assert.match(output,/7\.125/);
+    assert.match(output,/PR reported match/);
+    assert.equal(output.match(/One read consumed/g)?.length,2);
+    assert.doesNotMatch(output,/metricToken|pullToken|Private details/);
+    console.log('Studio · interrupted review and replay denied, original incident and PR comparison available on explicit confirmation.');
+  }finally{relay.closeAllConnections();relay.close()}
+}

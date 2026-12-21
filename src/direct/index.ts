@@ -2,6 +2,7 @@ import {request} from 'node:http';
 import {decodeIntegerRecord, digest, fail, isRecord, only} from '../contracts.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
+import {comparePullObservation, type PullBasis} from '../delivery/pull-observation.ts';
 import {projectRecord} from './record.ts';
 
 export type DirectTarget = {port:number; project:string; number:number} & (
@@ -110,5 +111,23 @@ export async function readDirect(input: DirectTarget, abort?: AbortSignal) {
     return {text, stamp, updatedAt, recordId};
   } catch {
     fail(503, 'The local relay did not supply a complete, safe record matching the reviewed target.');
+  }
+}
+
+// A relay envelope containing the two branch reads and protection metadata
+// is deliberately distinct from the narrative returned by readDirect.
+export async function readPullObservation(input:DirectTarget,basis:PullBasis,abort:AbortSignal){
+  const target=directTarget(input);
+  if(target.provider!=='github_pull'||target.project!==basis.target.repository||
+    String(target.number)!==basis.target.pullRequestId)invalid();
+  const signal=AbortSignal.any([abort,AbortSignal.timeout(4000)]);
+  try{
+    signal.throwIfAborted();
+    const bytes=await read(target,signal);
+    signal.throwIfAborted();
+    const raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+    return comparePullObservation(basis,decodeIntegerRecord(raw));
+  }catch{
+    fail(503,'The local relay did not supply a complete pull request comparison for the reviewed repository.');
   }
 }

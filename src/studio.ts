@@ -4,6 +4,7 @@ import {invoke} from './client.ts';
 import type {Data} from './contracts.ts';
 import {describe,type Block} from './documents/model.ts';
 import {adaptiveFields} from './adaptive-operations.ts';
+import {studioObservations,observationHelp} from './studio-observations.ts';
 import {adaptiveCapability,adaptiveHelp,isAdaptiveCommand,studioAdaptive} from './studio-adaptive.ts';
 import {studioJourney} from './studio-journey.ts';
 import {trendRows,trendDetail,trendShape} from './incident-trends.ts';
@@ -101,6 +102,9 @@ export async function studio(){
     return ask(operation,{workItemId:task.workItemId,taskId:task.taskId,sessionId,...input},task.projectId,signal);
   };
   const adaptiveEnabled=(capability:string)=>profile.capabilities?.includes(capability)===true;
+  const observations=studioObservations(scoped,()=>task&&sessionId&&privateProjectFor()?{
+    projectId:task.projectId,contextId:profile.contextId,workItemId:task.workItemId,taskId:task.taskId,sessionId,kind:task.kind
+  }:undefined,adaptiveEnabled,say,modelSession.signal);
   const adaptiveProject=()=>privateProjectFor()?.id as string|undefined;
   const adaptive=studioAdaptive(async(operation,input={},researchProject,signal)=>{
     if(operation==='document.create'&&adaptiveEnabled('adaptiveGoals.v1'))return scoped(operation,input);
@@ -627,6 +631,7 @@ export async function studio(){
       if(adaptiveProject()&&['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
         adaptiveHelp.forEach(s=>say(s));
       else if(adaptiveEnabled('research.v1'))say('Research     /research QUESTION   /research follow QUESTION   /research sources [FILTER]   /adaptive');
+      if(adaptiveEnabled('deliveryReadback.v1')||adaptiveEnabled('incidentMetrics.v1'))observationHelp.forEach(s=>say(s));
       help.forEach(s=>say(s));
       if(task?.kind==='incident')say('Incident     /message TEXT   (private, unsent)');
       if(relay()){
@@ -650,6 +655,7 @@ export async function studio(){
       }
       return;
     }
+    if(cmd==='/observe')return observations.command(arg);
     if(isAdaptiveCommand(cmd))return adaptive.command(cmd,arg);
     if(cmd==='/settings'||cmd==='/team'){
       const central=profile.capabilities.includes('centralBoard.v1');
@@ -1386,6 +1392,8 @@ export async function studio(){
         add('/goals','List goals for this session');
         add('/goal new','Create a goal with an outcome','');
       }
+      if(adaptiveProject()&&(adaptiveEnabled('deliveryReadback.v1')||adaptiveEnabled('incidentMetrics.v1')))
+        add('/observe help','Review a metric window or pull request through a local relay');
       if(adaptiveProject()&&adaptiveEnabled('delivery.v1'))add('/deliveries','Review delivery bundles and rehearsal policies');
       if(task.kind==='incident'&&privateProjectFor()&&checkpoint.incoming?.sessionId===sessionId){
         add('/signals','Review incident metric trends');
@@ -1500,6 +1508,7 @@ export async function studio(){
     };
   }
   async function run(line:string){
+    if(!/^\/observe(?:\s|$)/.test(line))observations.reset();
     if(!line)return;
     if(line!=='/delivery change-send confirm'&&line!=='/delivery repair-send confirm')adaptive.cancelModel();
     if(adaptive.researchAction()==='confirm'||adaptive.researchAction()==='answer-confirm'||!/^\/focus(?:\s|$)/.test(line))lines.length=0;
@@ -1517,7 +1526,7 @@ export async function studio(){
     }
   }
   await home();
-  if(rich)try{return await terminal(view,run)}finally{modelSession.abort();files?.cancelModel();await closePanel()}
+  if(rich)try{return await terminal(view,run,observations.reset)}finally{modelSession.abort();files?.cancelModel();await closePanel()}
   const rl=createInterface({input:process.stdin,output:process.stdout,terminal:!!process.stdin.isTTY,historySize:0,crlfDelay:Infinity});
   rl.once('SIGINT',()=>{modelSession.abort();files?.cancelModel();rl.close()});
   try{

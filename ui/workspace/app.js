@@ -1,5 +1,6 @@
 import {ic,rmark,mountOrb} from './art.js';
 import {esc,home,workFrame,reportFrame,taskLabel,taskTitle,icon,button,item,chart,bindChart,bindIncidentTrend,retryPlot,reviewFrame,workItem,assistantInput,assistantLayouts,assistantPanels,canReadReply} from './views.js';
+import {mountObservation} from './observations.js';
 import {renderReport} from './reports.js';
 import {createSpeech,isEndRequest} from './speech.js';
 import {FileWorkspace} from './files.js';
@@ -869,6 +870,7 @@ function workspace(){
       project?'Choose a task or start a new piece of work.':'Create a local project to start working.';
     view.innerHTML=workFrame({project,task,tab,tabs,night,focus,caption,notice,main:content(),side:sidebar()});
     displayTaskEvidence();
+    bindMetricWindow();
     bindChart(series,windowSize);
     bindIncidentTrend(view.querySelector('[data-incident-trend]'),checkpoint?.incoming?.providerHistory?.assessment?.telemetry,incidentSelection);
   }
@@ -983,6 +985,21 @@ function providerReadings(history,investigation){
       <ol>${history.observations.map(row=>`<li>${esc(row.transition)} · ${esc(row.reportedAt)}</li>`).join('')}</ol></section>`:''}`;
 }
 
+function bindMetricWindow(){
+  const host=view.querySelector('[data-metric-window]'),source=project,selected=task,session=sessionId,contextId=account.contextId;
+  if(!host)return;
+  host.replaceChildren();
+  const inbound=checkpoint?.incoming,review=inbound?.investigation;
+  if(mode.central||!supportsAdaptive('incidentMetrics.v1')||!adaptiveProject(source)||!canPlan()||
+    !session||session!==inbound?.sessionId||!review||review.status==='unavailable')return;
+  const current=()=>screen==='workspace'&&account.contextId===contextId&&project===source&&task===selected&&sessionId===session&&
+    checkpoint?.incoming?.investigation===review&&!commandActive&&!sheet.open&&!conversation&&!recording&&!transcribing&&
+    !host.closest('[aria-busy=true]')&&!document.querySelector('dialog[open]');
+  mountObservation(host,{basis:review.basis,current,lost:lockWorkspace,
+    call:(op,fields,signal)=>api('workspace',{op,input:{contextId,workItemId:selected.workItemId,
+      taskId:selected.taskId,sessionId:session,...fields},projectId:source.id},undefined,signal)});
+}
+
 async function refreshIncident(button){
   const section=button.closest('[data-provider-section]'),inbound=checkpoint?.incoming;
   if(!section||section.hasAttribute('aria-busy')||!inbound||inbound.sessionId!==sessionId||inbound.kind!=='incident'||!canPlan())return;
@@ -1002,6 +1019,7 @@ async function refreshIncident(button){
       (next||button).focus({preventScroll:true});
     }
   };
+  section.querySelector('[data-metric-window]')?.replaceChildren();
   section.setAttribute('aria-busy','true');button.setAttribute('aria-disabled','true');status.textContent='Reading saved reports…';
   try{
     const result=await scoped('work.get');
@@ -1039,6 +1057,7 @@ async function refreshIncident(button){
     status.textContent='Could not verify the saved reports.';
   }finally{
     section.removeAttribute('aria-busy');button.removeAttribute('aria-disabled');
+    if(current())bindMetricWindow();
   }
 }
 
@@ -1068,7 +1087,7 @@ function content(){
         <div class="providerHead"><h3>Latest provider assessment</h3>
           ${button('incident-refresh',ic('sync',14)+' Refresh reports','ub')}</div>
         <div class="hint" role="status" data-provider-status></div>
-        <div data-provider-readings>${providerReadings(inbound.providerHistory,inbound.investigation)}</div></section>`:'';
+        <div data-provider-readings>${providerReadings(inbound.providerHistory,inbound.investigation)}</div><div data-metric-window></div></section>`:'';
     const summary='<div class="stack"><h2>'+intakeHeading+'</h2><p data-initial-summary>'+esc(inbound.summary)+'</p>'+currentAssessment+
       '<p class="hint">Prepared from incoming records · Review required · '+inbound.gaps.length+' evidence gaps</p><div class="actions">'+
       (received?btn('inbound-review','Review evidence','primary'):btn('inbound-open','Resume intake session'))+
@@ -2473,6 +2492,7 @@ function adaptivePanel(pane,initialGoalId){
     finally{working=view.inert=false}
   };
   adaptive.open(pane,{current,panes:available,projectLabel:target?.name,taskLabel:ids?task.title:undefined,taskKind:ids?task.kind:undefined,
+    canReadPull:!mode.central&&supportsAdaptive('deliveryReadback.v1'),
     taskRevision,initialGoalId,providerCall:api,researchLabel:researchProject?.name,
     intakeAvailable:!mode.central&&canMap(target),comparisonAvailable:!mode.central,accessLost:lockWorkspace,
     call:(op,input={},signal,researchScope)=>{

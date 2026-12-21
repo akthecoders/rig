@@ -1,6 +1,6 @@
 import {digest,fail,type Data} from '../contracts.ts';
 import {runnerPreparation} from '../isolation/preparation.ts';
-import {lateOriginalReport,repairSteps,type assessCheckEvidence,type CheckTrial} from './check-evidence.ts';
+import {lateOriginalReport,repairEvidenceConflict,repairSteps,type assessCheckEvidence,type CheckTrial} from './check-evidence.ts';
 import {handoffObservation,portableResultRow,suppliedResultDigest} from './producer-result.ts';
 
 type Origin={previousDeliveryId:string;previousRevision:string;assessmentDigest:string};
@@ -84,7 +84,7 @@ export function runnerDecision(
   // Each current failure contributes one assessment gap. Any additional
   // gap concerns the comparison itself, such as a changed test definition.
   if(report.gaps.length!==failures.length)return result('matched',{action:'inspect_evidence',
-    message:'Resolve the comparison gaps before reviewing a repair or a test result.'});
+    message:repairEvidenceConflict(report.observations)??'Resolve the comparison gaps before reviewing a repair or a test result.'});
   if(failures.length){
     if(origin)return result('matched',{action:'repair_exhausted',
       message:'The repaired change still has a reported failure. Inspect the evidence and start a separate comparison.'});

@@ -213,7 +213,7 @@ private struct IncidentIntake: View {
                     .foregroundStyle(.orange).accessibilityAddTraits(.updatesFrequently)
             } else {
                 if let investigation {
-                    IncidentReview(snapshot:investigation).id(investigation.id)
+                    IncidentReview(snapshot:investigation,model:model).id(investigation.id)
                 }
                 if investigation?.status != .unavailable { received }
             }

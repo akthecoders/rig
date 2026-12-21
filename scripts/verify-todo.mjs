@@ -1503,14 +1503,20 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--signals','--learning','--records','--sources','--routing','--review','--audio-review'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--observations','--signals','--learning','--records','--sources','--routing','--review','--audio-review'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --audio-review, --learning, --links, --types, --handoff, --guidance, --signals, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --audio-review, --learning, --links, --types, --handoff, --guidance, --observations, --signals, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
+  else if(modes[0]==='--observations'){
+    const {verifyObservations}=await import('./verify-observations.mjs');
+    ({contextId}=await call('project.list'));
+    ({id:projectId}=await call('project.add',{name:'Daylist',root:mkdtempSync(join(home,'observations-'))}));
+    await verifyObservations({env,origin,key,projectId,call,openBrowser});
+  }
   else if(modes[0]==='--records'){
     const {verifyDirectRecords}=await import('./verify-direct-records.mjs');
     ({contextId}=await call('project.list'));

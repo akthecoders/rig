@@ -72,6 +72,13 @@ function inventory(files:File[],receivedAt:number):Projection{
 // Rebuild from the exact intake transaction and subsequent occurrence-bound
 // receipts. No poll, renewed lease, plan, model or persisted derived text.
 export function incidentInvestigation(db:DatabaseSync,p:string,ctx:Data,asOf=Date.now()){
+  return inspectIncident(db,p,ctx,asOf)?.view;
+}
+
+// Internal projections may need to group the verified readings by series.
+// Only the view is part of work.get. Never expose the normalized readings
+// or use an incomplete inventory to reconstruct earlier conclusions.
+export function inspectIncident(db:DatabaseSync,p:string,ctx:Data,asOf:number){
   if(ctx.kind!=='incident'||ctx.projectId!==p||!Number.isSafeInteger(asOf)||asOf<0)return;
   const scope=[p,ctx.workItemId,ctx.taskId,ctx.sessionId,ctx.principalId];
   const receipts=db.prepare(`SELECT r.event_key AS eventKey,r.body_hash AS bodyHash,r.created AS receivedAt,
@@ -84,9 +91,9 @@ export function incidentInvestigation(db:DatabaseSync,p:string,ctx:Data,asOf=Dat
     WHERE r.project_id=? AND r.work_item_id=? AND r.task_id=? AND r.session_id=? AND s.principal_id=?
     ORDER BY r.rowid LIMIT 129`).all(...scope) as Receipt[];
   if(!receipts.length)return;
-  function result(value:Projection,identity:unknown,total:number){
+  function result(value:Projection,identity:unknown,total:number,reports?:Observation[]){
     const basis=digest(['incident.investigation.v1',scope,identity,value]);
-    return {version:1 as const,basis,asOf,total,...value};
+    return {view:{version:1 as const,basis,asOf,total,...value},reports};
   }
   try{
     // Count the original links independently. A lost source must not promote
@@ -132,7 +139,7 @@ export function incidentInvestigation(db:DatabaseSync,p:string,ctx:Data,asOf=Dat
       if(!file)stale();
       return observation(r,file);
     });
-    return result(investigateReports(reports,asOf),[receipts,identity],files.length);
+    return result(investigateReports(reports,asOf),[receipts,identity],files.length,reports);
   }catch{
     return result({status:'unavailable',summary:'The original incident evidence could not be verified. Reopen the intake and check source access.',
       timeline:[],changes:[],nextChecks:[]},null,0);

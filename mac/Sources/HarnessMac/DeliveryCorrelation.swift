@@ -177,7 +177,7 @@ struct DeliveryCorrelationView: View {
         return [c.model.profileID,c.model.context,c.project,c.model.work.str("workItemId"),c.model.work.str("taskId"),
                 c.model.session,c.model.taskRevision,project.str("authority"),project.str("localRevision"),
                 project.str("grantRevision"),project.str("checkoutGeneration"),draft.str("deliveryId"),
-                draft.str("revision"),draft.obj("bundle").str("bundleDigest")]
+                draft.str("revision"),draft.obj("bundle").str("bundleDigest"),draft.obj("proof").str("proofId")]
     }
     private var relevantIDs:Set<String> {
         let bundle = draft.obj("bundle")
@@ -227,7 +227,7 @@ struct DeliveryCorrelationView: View {
                         Text("The delivery or its sources need a fresh review. Resolve pending file edits, then refresh the delivery.")
                             .foregroundStyle(.orange)
                     } else {
-                        Text("Compare supplied snapshots for this patch. Rig runs no jobs, contacts no services and saves no changes.")
+                        Text("The saved comparison stays on this device. It runs no jobs and saves no changes.")
                             .font(.callout).foregroundStyle(.secondary)
                         instructions
                         picker("Branch policy","decision",$selection.policy)
@@ -251,6 +251,10 @@ struct DeliveryCorrelationView: View {
                         if let comparison, comparison.choice == selection, fields != nil {
                             CorrelationDetails(report:comparison.report,at:comparison.at)
                         }
+                        if expanded, c.model.capabilities.contains("deliveryReadback.v1"),
+                           draft.str("status") == "reviewed", draft.obj("proof")["current"] as? Bool == true {
+                            pullReadback
+                        }
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
             }.accessibilityIdentifier("rig.delivery.correlation")
@@ -264,6 +268,26 @@ struct DeliveryCorrelationView: View {
             if relevantIDs.contains(where:{ old[$0] != new[$0] }) { clear(stale:true) }
         }
         .onDisappear { clear() }
+    }
+
+    @ViewBuilder private var pullReadback: some View {
+        if let project = privatePresentationProject(c.model.projects,id:c.project),
+           let patch = SelectedCheckoutPatch(draft,taskRevision:c.revision,generation:project.str("checkoutGeneration")),
+           fields != nil, let policy = selection.policy, let pipeline = selection.pipeline {
+            let scope = authority, pin = token, choice = selection, versions = observedFiles, ids = relevantIDs
+            let input = PullReadbackInput(patch:patch,policy:policy,pipeline:pipeline,session:c.model.session)
+            Divider()
+            PullReadbackView(c:c,input:input) {
+                let now = observedFiles
+                return current && expanded && !stale && token == pin && choice == selection &&
+                    authority == scope && ids.allSatisfy { versions[$0] == now[$0] } &&
+                    privatePresentationProject(c.model.projects,id:c.project) != nil &&
+                    c.model.capabilities.contains("deliveryReadback.v1")
+            }.id(pin)
+        } else if selection.policy == nil || selection.pipeline == nil {
+            Text("Select the policy and CI inventory to review an optional GitHub pull request read through a local relay.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
     }
 
     private func picker(_ label:String,_ kind:String,_ value:Binding<DeliveryCorrelationSource?>,optional:Bool = false) -> some View {

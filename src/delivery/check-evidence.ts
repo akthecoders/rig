@@ -105,6 +105,68 @@ export function changedCoverage(rows:Cell[]){
     if(!prior||!prior.caseSetDigest)suites.set(checkId,report);
   }
 }
+// Compare the supplied times within each trial. Checks in a stage can run
+// concurrently and different stages can share a clock tick. Even with a
+// missing middle stage, the other observations must fit the declared order.
+function stageOrder(rows:Cell[]){
+  const gaps:string[]=[];
+  for(const trial of ['original','current']){
+    let latest=0,prior:Stage|undefined;
+    for(const stage of ['baseline','candidate','withheld'] as const){
+      const times=rows.flatMap(row=>row.trial===trial&&row.stage===stage&&row.observedAt!==undefined?[row.observedAt]:[]);
+      if(!times.length)continue;
+      if(prior&&Math.min(...times)<latest)
+        gaps.push('Check the '+trial+' stage times. A '+stage+' observation predates the last '+prior+' observation.');
+      const end=Math.max(...times);
+      if(end>=latest){latest=end;prior=stage}
+    }
+  }
+  return gaps;
+}
+
+// The assessment includes a slot for every check, including missing ones.
+// The two catalogs are disjoint. Include retests on both sides so swapping
+// roles across the repair cannot confer independence.
+function comparisonConflicts(rows:Cell[]){
+  const gaps=stageOrder(rows),definitions=new Map<string,string>();
+  const withheld=new Set(rows.filter(row=>row.stage==='withheld').map(row=>row.checkId));
+  const visible=rows.filter(row=>!withheld.has(row.checkId));
+  const authors=new Set(visible.map(row=>row.observer?.toLowerCase()));
+  const visibleDefinitions=new Set(visible.map(row=>row.checkDigest));
+  const visibleCases=new Set(visible.map(row=>row.testReport?.caseSetDigest).filter(Boolean));
+  for(const row of rows){
+    const name=row.trial+' '+row.stage+' '+row.checkId;
+    if(row.checkDigest){
+      const prior=definitions.get(row.checkId);
+      if(prior&&prior!==row.checkDigest)gaps.push('Supply the same check definition and fixtures for '+name+'.');
+      else definitions.set(row.checkId,row.checkDigest);
+    }
+    if(!withheld.has(row.checkId))continue;
+    const independent=row.stage==='retest'?'the withheld retest '+row.checkId:name;
+    if(row.observer&&authors.has(row.observer.toLowerCase()))
+      gaps.push('Choose a separate reported observer for '+independent+'.');
+    if(row.testReport?.caseSetDigest&&visibleCases.has(row.testReport.caseSetDigest))
+      gaps.push('Use a different test suite for '+independent+'. The reported cases duplicate a visible suite.');
+    if(row.checkDigest&&visibleDefinitions.has(row.checkDigest))
+      gaps.push('Supply an independent case for '+independent+'.');
+  }
+  const coverage=changedCoverage(rows);
+  if(coverage)gaps.push(coverage);
+  return gaps;
+}
+
+// A linked repair retains every selected original report. An empty slot
+// can still be filled later, but a pinned receipt cannot be replaced.
+export function repairEvidenceConflict(rows:Cell[]):string|undefined{
+  const [conflict]=comparisonConflicts(rows);
+  if(conflict)return conflict;
+  const invalid=rows.find(row=>row.outcome==='stale'||row.outcome==='unavailable');
+  if(invalid)return 'Replace the '+invalid.outcome+' '+invalid.stage+' receipt for '+invalid.checkId+' before linking a repair.';
+  const base=rows.filter(row=>row.stage==='baseline');
+  if(base.length&&base.every(row=>row.outcome==='passed'))
+    return 'The complete baseline passed. Supply a baseline check that reproduces the defect.';
+}
+
 export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undefined,inputs:Input[],now:number){
   const {policy}=current.manifest;
   const trials=previous?[previous,current]:[current];
@@ -152,18 +214,13 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
         observedAt:row.observedAt,...(anchor?{diagnostic:anchor}:{}),...(row.testReport?{testReport:row.testReport}:{})});
     }
   }
-  const rows:Cell[]=[],gaps:string[]=[],definitions=new Map<string,string>();
+  const rows:Cell[]=[],gaps:string[]=[];
   function collect(trial:CheckTrial,stage:Stage,checks:string[]){
     return checks.map(checkId=>{
       const cell:Cell=cells.get([trial.manifest.deliveryId,stage,checkId].join('/'))??
         {trial:trial===current?'current':'original',stage,checkId,outcome:'missing'};
       rows.push(cell);
       const name=cell.trial+' '+stage+' '+checkId;
-      if(cell.checkDigest){
-        const prior=definitions.get(checkId);
-        if(prior&&prior!==cell.checkDigest)gaps.push('Supply the same check definition and fixtures for '+name+'.');
-        else definitions.set(checkId,cell.checkDigest);
-      }
       if(!['passed','failed'].includes(cell.outcome))gaps.push('Supply a current receipt for '+name+'.');
       else if(cell.outcome==='failed'&&stage!=='baseline'&&trial===current)
         gaps.push('Inspect the reported failure for '+name+'.');
@@ -172,24 +229,9 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
   }
   const base=collect(previous??current,'baseline',policy.checks);
   if(!base.some(r=>r.outcome==='failed'))gaps.push('Supply a baseline check that reproduces the defect.');
-  // The two check catalogs are disjoint. Include visible retests as well as
-  // both candidates so swapping roles across the repair cannot confer independence.
-  const visible=[...cells.values()].filter(row=>policy.checks.includes(row.checkId));
-  const authors=new Set(visible.map(row=>row.observer?.toLowerCase()));
-  const visibleDefinitions=new Set(visible.map(row=>row.checkDigest));
-  const visibleCases=new Set(visible.map(row=>row.testReport?.caseSetDigest).filter(Boolean));
-  function independent(row:Cell,name:string){
-    if(row.observer&&authors.has(row.observer.toLowerCase()))
-      gaps.push('Choose a separate reported observer for '+name+'.');
-    if(row.testReport?.caseSetDigest&&visibleCases.has(row.testReport.caseSetDigest))
-      gaps.push('Use a different test suite for '+name+'. The reported cases duplicate a visible suite.');
-    if(row.checkDigest&&visibleDefinitions.has(row.checkDigest))
-      gaps.push('Supply an independent case for '+name+'.');
-  }
   const priorFailures:Cell[]=[];
   for(const trial of trials){
     const candidates=collect(trial,'candidate',policy.checks),withheld=collect(trial,'withheld',policy.withheld);
-    for(const row of withheld)independent(row,row.trial+' withheld '+row.checkId);
     if(trial===previous)priorFailures.push(...[...candidates,...withheld].filter(r=>r.outcome==='failed'));
   }
   if(previous){
@@ -208,11 +250,9 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
         gaps.push('Supply a retest recorded after the original failure for '+retest.checkId+'.');
       if(retest.observedAt!==undefined&&retest.observedAt<currentCheckedAt)
         gaps.push('The final retest must cover the completed candidate and withheld stages for '+retest.checkId+'.');
-      if(failure.stage==='withheld')independent(retest,'the withheld retest '+retest.checkId);
     }
   }
-  const coverage=changedCoverage(rows);
-  if(coverage)gaps.push(coverage);
+  gaps.push(...comparisonConflicts(rows));
   return {version:1,mode:'supplied_check_evidence',executionAllowed:false,applicationAllowed:false,effects:[],
     admission:{decision:'denied',reason:'AGENT-1 execution is disabled.'},
     status:gaps.length?'blocked':previous?'reported_repair_for_review':'reported_comparison_for_review',

@@ -1,0 +1,75 @@
+import Foundation
+import Testing
+@testable import HarnessMac
+
+struct ObservationTests {
+    @Test func exactMetricTargetsAndSamples() throws {
+        let target = try #require(PrometheusTarget(port:"7812",metric:"queue_depth",rangeSeconds:300,
+                                                  labels:["service":"route","environment":"test","instance":"n1:9100"]))
+        let time = 1_800_000_000_000, basis = String(repeating:"a",count:64)
+        let token = UUID().uuidString.lowercased()
+        let query:Record = ["version":1,"from":time-300000,"to":time,"expression":target.expression,
+                            "endpoint":target.endpoint(to:time),"target":target.fields]
+        let prompt = query.plus(["basis":basis,"metricToken":token,"expiresAt":time+60000])
+        let review = try PrometheusReview(prompt,target:target,basis:basis,now:time)
+        #expect(review.readFields(now:time+59999)?.str("metricToken") == token)
+        #expect(review.readFields(now:time+60000) == nil)
+        #expect(throws:BridgeError.self) { try PrometheusReview(prompt.plus(["endpoint":"http://localhost/"]),target:target,basis:basis,now:time) }
+        #expect(throws:BridgeError.self) { try PrometheusReview(prompt.plus(["basis":"other"]),target:target,basis:basis,now:time) }
+        let points:[Record] = [210000,110000,0].map{ ["at":time-$0,"value":"12.30"] }
+        let reading:Record = ["version":1,"stamp":basis,"status":"reported","points":points,"gaps":[String](),
+                              "reason":"Local relay","observedAt":time,"omitted":0]
+        let reply:Record = ["version":1,"basis":basis,"expiresAt":time+60000,"query":query,"reading":reading]
+        #expect(try PrometheusReading(reply,review:review,now:time).points.count == 3)
+        for changed:Record in [["query":query.plus(["to":time+1])],["metricToken":token],
+                               ["reading":reading.plus(["points":Array(points.reversed())])],
+                               ["reading":reading.plus(["status":"limited"])],["expiresAt":time+60001]] {
+            #expect(throws:BridgeError.self) { try PrometheusReading(reply.plus(changed),review:review,now:time) }
+        }
+    }
+
+    @Test func suppliedPullComparisonRemainsBoundToBothSelectedSnapshots() throws {
+        let original:Record = ["fileId":"p","kind":"decision","name":"policy.json","revision":"3",
+            "draftRevision":"0","baseDigest":"abc","hasDraft":false,"conflict":false,"changed":false]
+        let policy = try #require(DeliveryCorrelationSource(original))
+        let pipeline = try #require(DeliveryCorrelationSource(original.plus(["fileId":"j","kind":"ci","name":"jobs.json"])))
+        let project = "mirage/writer", delivery = UUID().uuidString.lowercased(), proof = UUID().uuidString.lowercased()
+        let digest = String(repeating:"c",count:64)
+        let grant = ["grantId":"local","grantRevision":"8"]
+        let bundle:Record = ["taskRevision":"2","bundleDigest":digest,"format":"private-text-patch.v1","repository":project,
+                             "files":[["source":grant]],"base":"main","head":"test"]
+        let draft:Record = ["status":"reviewed","actionMode":"local_review_only","deliveryId":delivery,"revision":"2","bundle":bundle,
+                            "proof":["type":"private_review","proofId":proof,"bundleDigest":digest,"current":true] as Record]
+        let patch = try #require(SelectedCheckoutPatch(draft,taskRevision:"2",generation:"1"))
+        func selection(_ choice:DeliveryCorrelationSource)->PullReadbackInput {
+            PullReadbackInput(patch:patch,policy:choice,pipeline:pipeline,session:"current")
+        }
+        let input = selection(policy)
+        let time = 1_800_000_000_000, now = Date(timeIntervalSince1970:Double(time)/1000)
+        let token = UUID().uuidString.lowercased()
+        func cite(_ id:String) -> Record {
+            ["fileId":id,"source":["routeId":"snapshot.v1","grantId":"local","grantRevision":"8",
+                                    "revision":"3","evidenceId":"snapshot-v1:" + id + ":current:abc:0"]]
+        }
+        let answer:Record = ["version":1,"deliveryId":delivery,"revision":"2","proofId":proof,"branchPolicyFileId":"p",
+            "pipelineFileId":"j","expiresAt":time+60000,"citations":["policy":cite("p"),"pipeline":cite("j")],
+            "target":["provider":"github_pull","port":7812,"project":project,"number":15] as Record,
+            "endpoint":"http://127.0.0.1:7812/repos/mirage/writer/pulls/15"]
+        let prompt = answer.plus(["pullToken":token])
+        let review = try PullReadbackReview(prompt,input:input,port:7812,now:now)
+        #expect(review.readFields(input,now:now)?.str("pullToken") == token)
+        let changed = try #require(DeliveryCorrelationSource(original.plus(["draftRevision":"2"])))
+        #expect(review.readFields(selection(changed),now:now) == nil)
+        #expect(throws:BridgeError.self) { try PullReadbackReview(prompt,input:input,port:7813,now:now) }
+        let seen:Record = ["version":1,"origin":"supplied_relay","ciStatus":"reported_pass","status":"reported_match",
+            "rollback":"not_observed","submissionAllowed":false,"retryAllowed":false,"applicationAllowed":false,
+            "executionAllowed":false,"effects":[String](),"observedAt":time,"updatedAt":time-1,
+            "refsMatch":true,"baseMoved":false,"headMoved":false,"protectionMatches":true,"titleMatches":true,"bodyMatches":true]
+        let response = answer.plus(["observation":seen])
+        #expect(try PullReadbackResult(response,input:input,review:review,now:now).comparisons.count == 6)
+        for changed:Record in [["proofId":"other"],["expiresAt":time+59999],["pullToken":token],
+                               ["observation":seen.plus(["effects":["write"]])],["observation":seen.plus(["headMoved":true])]] {
+            #expect(throws:BridgeError.self) { try PullReadbackResult(response.plus(changed),input:input,review:review,now:now) }
+        }
+    }
+}

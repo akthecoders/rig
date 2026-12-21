@@ -54,6 +54,7 @@ struct IncidentInvestigationSnapshot: Decodable, Identifiable {
 
 struct IncidentReview: View {
     let snapshot: IncidentInvestigationSnapshot
+    let model: RigState
     private var inventory: Bool { snapshot.timeline.allSatisfy { $0.state == .received } }
     private var label:String {
         switch snapshot.status {
@@ -90,6 +91,9 @@ struct IncidentReview: View {
                             if i + 1 < snapshot.timeline.count { Divider() }
                         }
                     }.padding(.top,6)
+                }
+                if model.capabilities.contains("incidentMetrics.v1") {
+                    PrometheusRead(model:model,snapshot:snapshot)
                 }
             }
         }

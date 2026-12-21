@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
-import {digest, expected, fail, id, isRecord, missing, only, stale, textField, type Data} from '../contracts.ts';
+import {decodeIntegerRecord, digest, expected, fail, id, isRecord, missing, only, stale, textField, type Data} from '../contracts.ts';
 import type {Source} from '../documents/model.ts';
 import {runnerDecision} from './runner-decision.ts';
 import {resumeRunnerCheckpoint,runnerCheckpoint,saveRunnerCheckpoint} from './runner-checkpoint.ts';
@@ -12,8 +12,9 @@ import {checkoutPreview} from './checkout-preview.ts';
 import {correlateDelivery, readBranchPolicy, readPipeline} from './correlation.ts';
 import {assessCI, assessRelease, readCI, readMetrics, readPolicy, readRelease, type Target} from './evidence.ts';
 import {forgeIntent, readForgeSnapshot, reconcileForge} from './forge.ts';
+import type {PullBasis} from './pull-observation.ts';
 import {deliveryManifest} from './manifest.ts';
-import {assessCheckEvidence,changedCoverage,readCheckReport,repairSteps,retainedCheckReport} from './check-evidence.ts';
+import {assessCheckEvidence,repairEvidenceConflict,readCheckReport,repairSteps,retainedCheckReport} from './check-evidence.ts';
 import {designList,designRead,designSelection} from './design.ts';
 import {draftDesigns,type DesignLink} from './design-links.ts';
 import {draftRequirements} from './requirement-links.ts';
@@ -600,7 +601,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       const failure=failures.find(row=>row.receiptId===a.receiptId);
       const anchor=failure?.diagnostic;
       if(!failure?.receiptId||!anchor)fail(409,'Choose a current failed check with an attached diagnostic.','REPAIR_BASIS');
-      const coverage=changedCoverage(report.observations);
+      const coverage=repairEvidenceConflict(report.observations);
       if(coverage)fail(409,coverage,'REPAIR_BASIS');
       if(repairSteps(current.manifest.policy,failures.length)>current.manifest.policy.maxSteps)
         fail(409,'The required retests exceed the original step limit. Review the policy and prepare a new comparison.','REPAIR_BUDGET');
@@ -728,6 +729,52 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     }
     return missing();
   }
+  // Internal basis for a separately approved observation. Rebuild it at
+  // review, before the single GET and before displaying any comparison.
+  function pullBasis(a:Data):PullBasis{
+    const deliveryId=id(a.deliveryId),draft=latest(deliveryId);
+    expected(a.expectedRevision,draft.revision);
+    expected(a.expectedTaskRevision,ctx.taskRevision);
+    const {proof}=draft;
+    if(!proof||proof.proofId!==id(a.proofId))stale();
+    const exact=patch(deliveryId,draft);
+    const current=view(deliveryId,draft,exact);
+    if(current.status!=='reviewed'||proof.bundleDigest!==exact.bundleDigest)stale();
+
+    const policy=attachment(a.branchPolicyFileId,'decision',readBranchPolicy);
+    let recordId:string|undefined;
+    const pipeline=attachment(a.pipelineFileId,'ci',text=>{
+      const parsed=readPipeline(text);
+      // When an Actions export includes the immutable PR database ID, the
+      // relay must agree with it in addition to the repository-local number.
+      if('githubActions' in parsed){
+        const raw=decodeIntegerRecord(text);
+        const runs:Data[]=raw.schemaVersion===1?[raw.run]:[raw.currentRun,...raw.attempts.map((item:Data)=>item.run)];
+        for(const run of runs){
+          const key=run.pull_requests[0].id;
+          if(key===undefined)continue;
+          if(!Number.isSafeInteger(key)||key<1||recordId&&recordId!==String(key))stale();
+          recordId=String(key);
+        }
+      }
+      return parsed;
+    });
+    const {target,branchTips,requiredChecks}=policy.record;
+    if(!branchTips||target.provider!=='github'||
+      ![target.repoId,target.accountId,target.pullRequestId].every(key=>/^[1-9]\d{0,15}$/.test(key)&&Number.isSafeInteger(Number(key)))||
+      new Set(requiredChecks.map(name=>name.normalize('NFKC').toLowerCase().replace(/\s+/gu,' '))).size!==requiredChecks.length)
+      fail(400,'Choose an exact GitHub pull request with a version 3 policy and distinct required checks.');
+    const {ci}=correlateDelivery(exact,policy.record,pipeline.record,undefined,[],Date.now());
+    if(ci.branchTips?.status!=='reported_match'||!ci.coverageComplete||
+      ci.checks?.some((check:Data)=>!['reported_passed','reported_failed','reported_rerun'].includes(check.status))||
+      !['reported_pass','reported_fail','needs_review'].includes(ci.status))stale();
+    const evidenceAt=Math.max(branchTips.base.observedAt,branchTips.head.observedAt);
+    const ciStatus=ci.status==='reported_pass'&&current.ci.status==='reported_fail'?'needs_review':ci.status;
+    const pin=digest(['delivery.pull-read.v1',scope,deliveryId,draft.revision,exact.taskRevision,
+      exact.bundleDigest,proof,draft.pr,policy,pipeline,recordId??null,ciStatus]);
+    return {pin,target,ciStatus,requiredChecks,evidenceAt,citations:{policy:policy.citation,pipeline:pipeline.citation},titleDigest:digest(draft.pr.title),
+      bodyDigest:digest(draft.pr.body),...(recordId&&{recordId})};
+  }
   // Only verified checkpoint replay selects the legacy reconciliation path.
-  return {handle:(op:string,a:Data)=>handle(op,a),testingProof};
+  return {handle:(op:string,a:Data)=>handle(op,a),testingProof,pullBasis};
 }

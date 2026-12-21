@@ -123,6 +123,12 @@ rig.voiceWork.openProposal = @playback assistant.endDrive project.get delivery.c
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize
 rig.fixture.replay.service.\(replacement.rawValue) = @form
 rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.incident.investigation rig.delivery.githubActions rig.imported.page = @view
+rig.incident.metric.target rig.incident.metric.confirm rig.delivery.pullPort = @form
+rig.incident.metric.clear rig.incident.metric.samples rig.delivery.pullDismiss = @view
+rig.incident.metric.review = incident.metricReview
+rig.incident.metric.read = incident.metricRead
+rig.delivery.pullReview = delivery.pullReview
+rig.delivery.pullRead = delivery.pullRead
 rig.incident.refresh = work.get project.get
 rig.imported.localPage rig.imported.cancelRead = @view
 rig.imported.localAddress rig.imported.reviewRead rig.imported.choosePages rig.imported.reviewPages = @form
@@ -136,6 +142,11 @@ rig.imported.voice = @view
 rig.imported.voice.record rig.imported.voice.finish = @playback guide.template.list
 rig.imported.voice.stop = @playback
 rig.workspace.askRig rig.workspace.switchReview rig.workspace.workByVoice rig.webGuide.route.\(route.rawValue) = @view
+`);
+group('observations.js',`
+relay-review = incident.metricReview delivery.pullReview
+relay-read = incident.metricRead delivery.pullRead
+relay-clear = @view
 `);
 group('Web',`
 adaptive-context = context.list
@@ -418,6 +429,7 @@ group('Studio',`
 /new = work.create task.create
 /related = project.get task.create work.list session.open work.get flow.list
 /task /signals /incident = work.get
+/observe = work.get delivery.get file.list incident.metricReview incident.metricRead delivery.pullReview delivery.pullRead
 /open /resume = session.open session.resume
 /brief = assistant.brief
 /ask = assistant.route
@@ -543,6 +555,7 @@ const componentPolicies=[
   ['DirectResearch.swift','Review a direct ticket or pull request read','private question and one approved loopback GET for the exact displayed record','clear the excerpt and review a new request'],
   ['ResearchResources.swift','Review configured connectors or read one selected resource','current private search and explicit one-use catalog and read permissions','discard the excerpt and review the current endpoints again'],
   ['SelectedCheckout.swift','Read the reviewed paths and required Git data once','private reviewed patch with current checkout and fresh consent','review paths and Git metadata again for each new comparison'],
+  ['PrometheusRead.swift PullReadback.swift observations.js studio-observations.ts','Review an exact query before one local relay observation','selected session, live evidence and one-use destination','open a new review after an error or expiry'],
   ['AdaptiveDelivery.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift DeliveryCorrelation.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
   ['AdaptiveMap.swift','Explore project sources and review bounded revision observations','authorized snapshots, local source grants, selected loopback bridge and reviewed Chat evidence','recheck source revisions and review excerpts before a new selection'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],

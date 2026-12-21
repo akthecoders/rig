@@ -17,6 +17,7 @@ import {connectorManifest,discoverGoalNames,readGoalResource} from './lab/manife
 import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
 import {privateConnectors} from './research-connectors.ts';
+import {observationReviews} from './direct/observations.ts';
 import {directResearch} from './direct/research.ts';
 import {parseSelection} from './retrieval/selection.ts';
 import {shortlist,parseResearchAnswer} from './retrieval/shortlist.ts';
@@ -777,6 +778,16 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   function currentPrivateProject(p:string){
     try{return !!ownedProject(p)}catch{return false}
   }
+  const observations=observationReviews((p,a,rid,metric)=>transaction(db,()=>{
+    const generation=incidentAuthority(p,a.contextId);
+    const ctx=checkSession(p,a,rid);
+    if(!canUseFiles(p)||ctx.target!=='checkout')missing();
+    const authority=digest([owner,generation,project(p).localRevision,ctx.taskRevision,ctx.checkpointRevision]);
+    if(!metric)return {authority,pull:delivery(db,p,ctx).pullBasis(a)};
+    const view=incidentInvestigation(db,p,ctx);
+    if(!view||view.status==='unavailable')missing();
+    return {authority,metric:view.basis,validUntil:view.validUntil};
+  }));
   const tracking=createRepoTracking(db,actor,ownedProject);
   const revisions=createRevisionMonitor(db,actor,(p,contextId)=>{
     if(!canUseFiles(p))missing();
@@ -1165,7 +1176,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(p)fail(400,'No project filter expected.');
       only(a,'');
       return {...owner,contextId:issue('context','',{},8*3600_000),projects:db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY name,id').all().map(r=>project(String(r.id))),
-        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1']:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,
+        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1']:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','deliveryReadback.v1']:[]),
           ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
     }
     resolve(a.contextId,'context','');
@@ -1275,6 +1286,10 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         ...(answer.selectTask||answer.selectProject||answer.tab||answer.display||answer.focusMode!==undefined?{verifyInClient:true}:{})}};
     }
     if(op==='research.stage')missing();
+    if(op==='incident.metricReview'||op==='incident.metricRead'||op==='delivery.pullReview'||op==='delivery.pullRead'){
+      if(voiceReceipt||team||!p)missing();
+      return observations.request(op,p,a,rid,requestSignal);
+    }
     if(op==='research.directReview'||op==='research.directRead'){
       if(voiceReceipt||team)missing();
       const turn=resolve(a.turnId,'research',a.contextId);
@@ -1327,7 +1342,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       }
     }
     if(p&&['project.archive','project.relink','project.delete','sync.link','sync.share'].includes(op)){
-      direct.interrupt(p);
+      direct.interrupt(p);observations.interrupt(p);
       for(const [key,{turn}] of activeResearch)if(turn.basis.some(project=>project.id===p))stopResearch(key);
       folders.revokeProject(p);reader.clear(p);
       if(watch?.p===p){feed.stop();watch=undefined}
@@ -1761,5 +1776,5 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const context=read();
     return {context,recheck(){if(read()!==context)stale()}};
   }
-  return Object.assign(dispatch,{bound,transient,confirmResolution,bindCheckpoint,bindProviderSource,close(){direct.interrupt();for(const key of activeResearch.keys())stopResearch(key);feed.suspend();tracking.close();revisions.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
+  return Object.assign(dispatch,{bound,transient,confirmResolution,bindCheckpoint,bindProviderSource,close(){direct.interrupt();observations.interrupt();for(const key of activeResearch.keys())stopResearch(key);feed.suspend();tracking.close();revisions.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
 }

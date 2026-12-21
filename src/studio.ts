@@ -632,7 +632,7 @@ export async function studio(){
         adaptiveHelp.forEach(s=>say(s));
       else if(adaptiveEnabled('research.v1'))say('Research     /research QUESTION   /research follow QUESTION   /research sources [FILTER]   /adaptive');
       if(adaptiveEnabled('incidentUpdates.v1'))say('Project      /updates   Unread incidents and their sources');
-      if(['deliveryReadback.v1','deliveryActionsReadback.v1','incidentLogs.v1','incidentMetrics.v1'].some(key=>adaptiveEnabled(key)))observationHelp.forEach(s=>say(s));
+      if(['deliveryReadback.v1','deliveryActionsReadback.v1','incidentPager.v1','incidentLogs.v1','incidentMetrics.v1'].some(key=>adaptiveEnabled(key)))observationHelp.forEach(s=>say(s));
       help.forEach(s=>say(s));
       if(task?.kind==='incident')say('Incident     /message TEXT   (private, unsent)');
       if(relay()){
@@ -1415,7 +1415,7 @@ export async function studio(){
         add('/goal new','Create a goal with an outcome','');
       }
       if(adaptiveProject()&&adaptiveEnabled('incidentUpdates.v1'))add('/updates','Inspect unread changes across private incidents');
-      if(adaptiveProject()&&['deliveryReadback.v1','deliveryActionsReadback.v1','incidentLogs.v1','incidentMetrics.v1'].some(key=>adaptiveEnabled(key)))
+      if(adaptiveProject()&&['deliveryReadback.v1','deliveryActionsReadback.v1','incidentPager.v1','incidentLogs.v1','incidentMetrics.v1'].some(key=>adaptiveEnabled(key)))
         add('/observe help','Review a metric window or pull request through a local relay');
       if(adaptiveProject()&&adaptiveEnabled('delivery.v1'))add('/deliveries','Review delivery bundles and rehearsal policies');
       if(task.kind==='incident'&&privateProjectFor()&&checkpoint.incoming?.sessionId===sessionId){

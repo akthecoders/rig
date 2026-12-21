@@ -2,16 +2,20 @@ import {digest,id,isRecord,only,type Data} from './contracts.ts';
 import {directEndpoint,directTarget} from './direct/index.ts';
 import {prometheusQuery,type PrometheusQuery} from './direct/prometheus.ts';
 import {lokiQuery,type LokiQuery} from './direct/loki.ts';
+import {pagerEndpoint,pagerTarget,type PagerTarget} from './direct/pager.ts';
+import {incidentInstant,millisecondsToNs} from './incident-time.ts';
 import {actionsEndpoint,type ActionsTarget} from './direct/actions.ts';
 import {snapshotEvidenceId,snapshotRoute} from './snapshot-evidence.ts';
 
 const metricUsage='/observe metric PORT METRIC SECONDS SERVICE ENVIRONMENT [LABEL=VALUE ...]';
 const logUsage='/observe log PORT CATEGORY SECONDS SERVICE ENVIRONMENT [LABEL=VALUE ...]';
+const pagerUsage='/observe pager PORT SERVICE_ID INCIDENT_ID [INSTANCE]';
 const pullUsage='/observe pull PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE_ID';
 const actionsUsage='/observe actions PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE_ID';
 export const observationHelp=[
   'Metrics      '+metricUsage,
   'Loki count   '+logUsage,
+  'PagerDuty    '+pagerUsage,
   'Pull request '+pullUsage,
   'Actions run  '+actionsUsage,
   'One GET      Review the exact local request first. Next use /observe KIND confirm or /observe cancel.'
@@ -24,10 +28,12 @@ type DeliverySelection={fields:Data;fingerprint:string;endpoint:string};
 type Selection=
   |{kind:'metric';query:PrometheusQuery;basis:string}
   |{kind:'log';query:LokiQuery;basis:string}
+  |{kind:'pager';basis:string;fingerprint:string}
   |(DeliverySelection&{kind:'pull'})
   |(DeliverySelection&{kind:'actions';review:ReturnType<typeof reviewedActions>});
 type Offer=Selection&{scope:string;token:string;expiresAt:number;start:number;until:number;deadline:number};
-const capable={metric:'incidentMetrics.v1',log:'incidentLogs.v1',pull:'deliveryReadback.v1',actions:'deliveryActionsReadback.v1'};
+const capable={metric:'incidentMetrics.v1',log:'incidentLogs.v1',pager:'incidentPager.v1',
+  pull:'deliveryReadback.v1',actions:'deliveryActionsReadback.v1'};
 const hash=(s:unknown)=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const revision=(s:unknown)=>typeof s==='string'&&/^[1-9]\d{0,18}$/.test(s);
 const clock=(n:number)=>Number.isSafeInteger(n)&&n>0&&n<=253402300799999;
@@ -56,6 +62,14 @@ function incidentTarget(kind:'metric'|'log',args:string[]){
   }
   const common={port:portOf(port),rangeSeconds:Number(range),labels};
   return kind==='metric'?prometheusQuery({...common,metric:name}).target:lokiQuery({...common,category:name}).target;
+}
+function incidentView(task:Data,at:Scope){
+  const intake=task.incoming,view=intake?.investigation;
+  if(task.taskId!==at.taskId||task.workItemId!==at.workItemId||intake?.sessionId!==at.sessionId||
+    intake.kind!=='incident'||view?.version!==1||!hash(view.basis)||
+    !['unknown','recent','conflict','historical'].includes(view.status))
+    throw new Guidance('Reopen the original private intake and inspect /incident before choosing a reading.');
+  return view;
 }
 
 // Match the saved file versions that were selected locally, including a
@@ -147,6 +161,69 @@ function logLines(row:Data,offer:Offer&{kind:'log'},started:number){
     stamp!==digest(['loki.count.v1',offer.query,status,count]))refuse();
   return [...lines,'Reported matching lines · '+count+' · case-sensitive text “'+offer.query.target.category+'”.',
     'Log coverage, event counts and service health remain unverified.'];
+}
+
+function pagerTime(value:unknown){
+  const at=incidentInstant(value);
+  if(at.ns<=0n||at.text!==value)refuse();
+  return at.ns;
+}
+const pagerState=(value:unknown)=>value==='triggered'||value==='acknowledged'||value==='resolved';
+function pagerDetails(target:PagerTarget,row:Data){
+  return ['PagerDuty · service '+target.serviceId+' · incident '+target.incidentId+
+    (target.instance?' · instance '+target.instance:' · unlabeled feed'),
+    'First retained trigger '+row.firstReportedAt+' · last receipt '+utc(row.receivedAt),
+    'Retained report · '+row.reportedStatus+' at '+row.reportedAt];
+}
+function pagerPreview(target:PagerTarget,view:Data,history:Data|undefined,reply:Data){
+  only(reply,'version basis target endpoint expiresAt firstReportedAt reportedAt reportedStatus receivedAt');
+  const {firstReportedAt,reportedAt,reportedStatus,receivedAt}=reply;
+  if(reply.version!==1||reply.basis!==view.basis||digest(reply.target)!==digest(target)||
+    reply.endpoint!==pagerEndpoint(target)||!pagerState(reportedStatus)||!clock(receivedAt)||receivedAt>Date.now()||
+    pagerTime(firstReportedAt)>pagerTime(reportedAt)||pagerTime(reportedAt)>millisecondsToNs(receivedAt)||
+    !Array.isArray(view.timeline)||view.timeline.length>128)refuse();
+  // The timeline is ordered by provider time. The most recently delivered
+  // receipt may describe an earlier state, and the history card is capped.
+  const pages=view.timeline.filter((r:Data)=>r.kind==='pager');
+  if(!pages.length||pages[0].reportedAt!==reportedAt||pages.at(-1)?.reportedAt!==firstReportedAt||
+    pages.some((r:Data,i:number)=>r.state!==(i?'superseded':'latest')||r.conflict!==false||
+      !['recent','historical'].includes(r.freshness)||!clock(r.receivedAt)||
+      pagerTime(r.reportedAt)>millisecondsToNs(r.receivedAt)||i>0&&pagerTime(r.reportedAt)>=pagerTime(pages[i-1].reportedAt))||
+    Math.max(...pages.map((r:Data)=>r.receivedAt))!==receivedAt)refuse();
+  if(history&&(!Array.isArray(history.observations)||history.observations.some((r:Data)=>
+    r.reportedAt===reportedAt&&r.transition!=='incident.'+reportedStatus||
+    r.reportedAt===firstReportedAt&&r.transition!=='incident.triggered')))refuse();
+  return ['GET '+reply.endpoint,...pagerDetails(target,reply),
+    'Only the incident ID goes to the enrolled local relay. This read cannot acknowledge or resolve the incident.'];
+}
+function pagerLines(row:Data,offer:Offer&{kind:'pager'}){
+  const {observation,...echo}=row;
+  if(digest(echo)!==offer.fingerprint||!isRecord(observation))refuse();
+  const {status,observedAt,providerStatus,changedAt,updatedAt}=observation;
+  const common='version origin status reason firstReportedAt reportedAt reportedStatus receivedAt acknowledgementAllowed resolutionAllowed retryAllowed effects';
+  only(observation,status==='unknown'?common:common+' observedAt providerStatus changedAt updatedAt');
+  if(observation.version!==1||observation.origin!=='supplied_relay'||observation.acknowledgementAllowed!==false||
+    observation.resolutionAllowed!==false||observation.retryAllowed!==false||
+    !Array.isArray(observation.effects)||observation.effects.length||
+    ['firstReportedAt','reportedAt','reportedStatus','receivedAt'].some(key=>observation[key]!==echo[key]))refuse();
+  const lines=['Local relay · '+echo.endpoint,...pagerDetails(echo.target,echo)];
+  if(status==='unknown')lines.push('PagerDuty comparison · unknown. Request a fresh observation after the latest receipt.');
+  else{
+    const now=Date.now(),retained=pagerTime(echo.reportedAt),changed=pagerTime(changedAt);
+    if(!pagerState(providerStatus)||!clock(observedAt)||observedAt>now||observedAt<Math.max(now-60_000,echo.receivedAt)||
+      changed<pagerTime(echo.firstReportedAt)||changed>millisecondsToNs(observedAt)||
+      updatedAt!==undefined&&(pagerTime(updatedAt)<changed||pagerTime(updatedAt)>millisecondsToNs(observedAt)))refuse();
+    const expected=changed<retained?'older':changed>retained?'newer':
+      providerStatus===echo.reportedStatus?'reported_match':'conflict';
+    if(status!==expected)refuse();
+    lines.push('PagerDuty comparison · '+status.replaceAll('_',' ')+' · observed '+utc(observedAt),
+      'Relay reports '+providerStatus+' · last status change '+changedAt);
+    if(updatedAt!==undefined)lines.push('Incident updated '+updatedAt);
+    if(status==='conflict')lines.push('States disagree at the same instant. Review both sources.');
+    if(status==='newer')lines.push('A later transition is reported. Review the missing events.');
+    if(status==='older')lines.push('The retained report describes a later transition.');
+  }
+  return [...lines,'Service impact and recovery remain unverified. No acknowledgement or resolution was sent.'];
 }
 
 function deliveryObservation(row:Data,offer:DeliverySelection){
@@ -266,16 +343,18 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
       for(const line of observationHelp)say(line);
       say('Seconds · 300, 900, 1800 or 3600. Optional labels · job, instance, namespace, region, cluster.');
       say('Log category · error, timeout, restart or rejected. Count lines containing this exact case-sensitive text in one stream.');
+      say('PagerDuty · use the original enrolled feed port, service and incident IDs, plus its instance label if enrolled with one.');
       say('Use /deliveries and /proposal-files for IDs. Select a reviewed patch, v3 policy and complete CI inventory.');
       say('Actions requires GitHub Actions v2 history for the same repository and pull request.');
       say('Only enter nonsecret selectors. Terminal scrollback may retain commands and readings.');
       return;
     }
     const [kind,...args]=arg.split(/\s+/);
-    if(arg.length>900||/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(arg)||kind!=='metric'&&kind!=='log'&&kind!=='pull'&&kind!=='actions')
-      throw new Guidance('Choose metric, log, pull or actions. See /observe help.');
+    if(arg.length>900||/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(arg)||
+      kind!=='metric'&&kind!=='log'&&kind!=='pager'&&kind!=='pull'&&kind!=='actions')
+      throw new Guidance('Choose metric, log, pager, pull or actions. See /observe help.');
     const at=current(),capability=capable[kind];
-    const incident=kind==='metric'||kind==='log';
+    const incident=kind==='metric'||kind==='log'||kind==='pager';
     if(!at||!has(capability)||incident&&at.kind!=='incident')throw new Guidance(incident?
       'Open an eligible private incident intake session first.':'Open the private task that owns this reviewed delivery.');
     const scope=digest(at),request=new AbortController();
@@ -300,6 +379,7 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
         switch(prior.kind){
           case 'metric':lines=metricLines(await local('incident.metricRead',{basis:prior.basis,metricToken:prior.token}),prior,start);break;
           case 'log':lines=logLines(await local('incident.logRead',{basis:prior.basis,logToken:prior.token}),prior,start);break;
+          case 'pager':lines=pagerLines(await local('incident.pagerRead',{basis:prior.basis,pagerToken:prior.token}),prior);break;
           case 'pull':lines=pullLines(await local('delivery.pullRead',{...prior.fields,pullToken:prior.token}),prior);break;
           case 'actions':lines=actionsLines(await local('delivery.actionsRead',{...prior.fields,actionsToken:prior.token}),prior);break;
         }
@@ -309,13 +389,20 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
         return;
       }
       let selection:Selection,token:string,expiresAt:number,limit:number,details:string[];
-      if(incident){
+      if(kind==='pager'){
+        if(args.length!==3&&args.length!==4)throw new Guidance(pagerUsage);
+        const [port,serviceId,incidentId,instance]=args;
+        const target=pagerTarget({port:portOf(port),serviceId,incidentId,...(instance&&{instance})});
+        const task=await local('work.get'),view=incidentView(task,at),basis=view.basis;
+        const {pagerToken,...reply}=await local('incident.pagerReview',{basis,target:{...target}});
+        details=pagerPreview(target,view,task.incoming.providerHistory,reply);
+        selection={kind,basis,fingerprint:digest(reply)};
+        token=id(pagerToken);
+        expiresAt=reply.expiresAt;
+        limit=view.validUntil??expiresAt;
+      }else if(kind==='metric'||kind==='log'){
         const target=incidentTarget(kind,args);
-        const task=await local('work.get'),intake=task.incoming,view=intake?.investigation;
-        if(task.taskId!==at.taskId||task.workItemId!==at.workItemId||intake?.sessionId!==at.sessionId||
-          intake.kind!=='incident'||view?.version!==1||!hash(view.basis)||
-          !['unknown','recent','conflict','historical'].includes(view.status))
-          throw new Guidance('Reopen the original private intake and inspect /incident before choosing a reading.');
+        const view=incidentView(await local('work.get'),at);
         const {basis}=view;
         const {[kind==='metric'?'metricToken':'logToken']:handle,basis:echo,expiresAt:end,...reply}=kind==='metric'?
           await local('incident.metricReview',{basis,target}):await local('incident.logReview',{basis,target});
@@ -396,6 +483,7 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
       const message=confirm?'The read could not be verified. It may have reached the relay. A fresh review is required.':
         kind==='metric'?'Check the metric, exact labels and incident evidence. See /observe help.':
         kind==='log'?'Check the log category, exact labels and incident evidence. See /observe help.':
+        kind==='pager'?'Check the original PagerDuty trigger, enrolled feed port, service and incident IDs, and any instance label.':
         kind==='actions'?'Check the reviewed patch, v3 branch policy and GitHub Actions v2 history. See /observe help.':
         'Check the private review, v3 branch policy and CI inventory. See /observe help.';
       const code=isRecord(error)&&error.code;

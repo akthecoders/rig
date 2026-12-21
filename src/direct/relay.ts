@@ -4,7 +4,8 @@ import {request} from 'node:http';
 // constrain the transport to the supported paths and literal loopback address.
 function route(path:string){
   if(path.length>2200||path.includes('..')||/[^\x21-\x7e]/.test(path))return false;
-  if(/^\/repos\/[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}\/(?:issues|pulls|actions\/runs)\/[1-9]\d{0,15}$/.test(path)||
+  if(/^\/incidents\/[A-Z0-9]{1,32}$/.test(path)||
+    /^\/repos\/[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}\/(?:issues|pulls|actions\/runs)\/[1-9]\d{0,15}$/.test(path)||
     /^\/api\/v4\/projects\/[1-9]\d{0,15}\/issues\/[1-9]\d{0,15}$/.test(path)||
     /^\/rest\/api\/3\/issue\/[A-Z][A-Z0-9]{1,31}-[1-9]\d{0,15}$/.test(path))return true;
   const query=path.match(/^\/(loki\/)?api\/v1\/query\?query=([^&]+)&time=([1-9]\d{0,18})$/);

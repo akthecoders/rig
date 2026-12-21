@@ -103,12 +103,12 @@ struct LokiTarget: IncidentSeriesTarget {
 }
 
 private let queryKeys:Set<String> = ["version","target","from","to","expression","endpoint"]
-private func metricNumber(_ row:Record, _ key:String) -> Int? {
+func metricNumber(_ row:Record, _ key:String) -> Int? {
     guard let raw = row[key] as? NSNumber, CFGetTypeID(raw) != CFBooleanGetTypeID(),
           let value = row[key] as? Int, (0...253402300799999).contains(value) else { return nil }
     return value
 }
-private func metricDigest(_ value:String) -> Bool {
+func metricDigest(_ value:String) -> Bool {
     value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
 }
 
@@ -264,14 +264,18 @@ struct PrometheusReading {
     }
 }
 
-private struct MetricScope: Equatable {
+enum IncidentReadKind:String {
+    case metrics = "incidentMetrics.v1", logs = "incidentLogs.v1", pager = "incidentPager.v1"
+}
+
+struct IncidentReadScope: Equatable {
     let evidence:IncidentEvidenceScope
     let basis, tab:String
     let voiceGenerations:[UUID]
 
-    @MainActor init?(_ model:RigState, _ snapshot:IncidentInvestigationSnapshot, logs:Bool) {
+    @MainActor init?(_ model:RigState, _ snapshot:IncidentInvestigationSnapshot, kind:IncidentReadKind) {
         let voices = [model.voice,model.workVoice,model.guide.voice]
-        guard model.capabilities.contains(logs ? "incidentLogs.v1" : "incidentMetrics.v1"),
+        guard model.capabilities.contains(kind.rawValue),
               let pinned = IncidentEvidenceScope(model),
               !model.busy, !model.inference, !model.legacy, !model.making, model.body.isEmpty, model.proposed.isEmpty,
               model.taskTab == "overview" || model.taskTab == "checkpoint",
@@ -303,8 +307,8 @@ private struct MetricWindow<Target: IncidentSeriesTarget>: Equatable {
     var current:Bool { (to..<expiresAt).contains(metricTime()) && ContinuousClock.now < deadline }
 }
 
-private func metricTime() -> Int { Int(Date.now.timeIntervalSince1970 * 1000) }
-private func metricUTC(_ milliseconds:Int) -> String {
+func metricTime() -> Int { Int(Date.now.timeIntervalSince1970 * 1000) }
+func metricUTC(_ milliseconds:Int) -> String {
     Date(timeIntervalSince1970:Double(milliseconds)/1000).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds:true))
 }
 
@@ -322,7 +326,7 @@ private enum SeriesReading {
 
 @MainActor @Observable
 private final class MetricSession<Target: IncidentSeriesTarget>: PrivateOverlay {
-    var scope:MetricScope?
+    var scope:IncidentReadScope?
     var port = ""
     var selector = ""
     var labels:[String:String] = [:]
@@ -358,18 +362,22 @@ private final class MetricSession<Target: IncidentSeriesTarget>: PrivateOverlay 
 struct PrometheusRead: View {
     let model:RigState
     let snapshot:IncidentInvestigationSnapshot
-    @State private var selectedLogs = false
+    @State private var selection = IncidentReadKind.metrics
 
     var body:some View {
         if model.capabilities.contains("incidentMetrics.v1") {
-            SeriesRead<PrometheusTarget>(model:model,snapshot:snapshot,selectedLogs:$selectedLogs) { reply,permission,now in
+            SeriesRead<PrometheusTarget>(model:model,snapshot:snapshot,selection:$selection) { reply,permission,now in
                 .samples(try PrometheusReading(reply,review:permission,now:now))
             }
         }
         if model.capabilities.contains("incidentLogs.v1") {
-            SeriesRead<LokiTarget>(model:model,snapshot:snapshot,selectedLogs:$selectedLogs) { reply,permission,now in
+            SeriesRead<LokiTarget>(model:model,snapshot:snapshot,selection:$selection) { reply,permission,now in
                 .count(try LokiReading(reply,review:permission,now:now))
             }
+        }
+        if model.capabilities.contains("incidentPager.v1"), model.work.str("reference").hasPrefix("PD-"),
+           snapshot.timeline.contains(where:{ $0.kind == "pager" && $0.state == .latest }) {
+            PagerRead(model:model,snapshot:snapshot,selection:$selection)
         }
     }
 }
@@ -377,20 +385,21 @@ struct PrometheusRead: View {
 private struct SeriesRead<Target: IncidentSeriesTarget>: View {
     let model:RigState
     let snapshot:IncidentInvestigationSnapshot
-    @Binding var selectedLogs:Bool
+    @Binding var selection:IncidentReadKind
     let decode:(Record,IncidentSeriesReview<Target>,Int) throws -> SeriesReading
     @Environment(\.scenePhase) private var phase
     @Environment(\.controlActiveState) private var activity
     @Environment(\.isEnabled) private var enabled
     @State private var state = MetricSession<Target>()
 
-    private var scope:MetricScope? {
+    private var kind:IncidentReadKind { Target.logs ? .logs : .metrics }
+    private var scope:IncidentReadScope? {
         guard enabled, phase == .active, activity == .key, model.guide.foreground else { return nil }
-        return MetricScope(model,snapshot,logs:Target.logs)
+        return IncidentReadScope(model,snapshot,kind:kind)
     }
 
     private func start(_ permission:IncidentSeriesReview<Target>? = nil) {
-        guard selectedLogs == Target.logs, let pinned = scope, pinned == state.scope, state.pending == nil, state.reading == nil,
+        guard selection == kind, let pinned = scope, pinned == state.scope, state.pending == nil, state.reading == nil,
               let target = state.target else { return }
         let fields:Record
         if let permission {
@@ -411,7 +420,7 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
         state.pending = Task { @MainActor in
             @MainActor func current() -> Bool {
                 !Task.isCancelled && state.generation == id && scope == pinned && state.scope == pinned &&
-                    selectedLogs == Target.logs && state.target == target && state.window?.current != false
+                    selection == kind && state.target == target && state.window?.current != false
             }
             defer {
                 if state.generation == id {
@@ -456,15 +465,15 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
             if let active {
                 Divider()
                 DisclosureGroup(Target.logs ? "Count matching lines with Loki" : "Check one Prometheus series",isExpanded:Binding(
-                    get:{ selectedLogs == Target.logs && state.scope == active },
+                    get:{ selection == kind && state.scope == active },
                     set:{ open in
                         state.invalidate()
                         if open, scope == active {
-                            selectedLogs = Target.logs
+                            selection = kind
                             state.scope = active
                         }
                     })) {
-                    if selectedLogs == Target.logs && state.scope == active { controls.padding(.top,6) }
+                    if selection == kind && state.scope == active { controls.padding(.top,6) }
                 }
                 if !state.note.isEmpty {
                     Text(verbatim:state.note).font(.callout).foregroundStyle(.secondary)
@@ -476,7 +485,7 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
         .transaction { $0.animation = nil; $0.disablesAnimations = true }
         .background(MetricGuard(overlay:state).allowsHitTesting(false).accessibilityHidden(true))
         .onChange(of:active) { state.invalidate() }
-        .onChange(of:selectedLogs) { _,logs in if logs != Target.logs { state.invalidate() } }
+        .onChange(of:selection) { _,selected in if selected != kind { state.invalidate() } }
         .onDisappear { state.invalidate() }
         .task(id:state.window) {
             guard let window = state.window else { return }

@@ -5,6 +5,7 @@ export function cancellableTimeout(operation:string){
   switch(operation){
     case 'incident.updates':return 4600;
     case 'incident.metricReview':case 'incident.metricRead':case 'delivery.pullReview':case 'delivery.pullRead':
+    case 'incident.pagerReview':case 'incident.pagerRead':
     case 'incident.logReview':case 'incident.logRead':case 'delivery.actionsReview':case 'delivery.actionsRead':return 8500;
     case 'delivery.changeSuggest':case 'delivery.repairSuggest':return 68_000;
     case 'assistant.drive':case 'research.select':case 'research.answer':
@@ -26,6 +27,7 @@ export const scope='workItemId taskId sessionId';
 const pullSelection=scope+' deliveryId expectedRevision expectedTaskRevision proofId branchPolicyFileId pipelineFileId';
 export const allowed:Record<string,string>={...adaptiveFields,
   'delivery.actionsReview':pullSelection+' port','delivery.actionsRead':pullSelection+' actionsToken',
+  'incident.pagerReview':scope+' basis target','incident.pagerRead':scope+' basis pagerToken',
   'incident.logReview':scope+' basis target','incident.logRead':scope+' basis logToken',
   'delivery.pullReview':pullSelection+' port','delivery.pullRead':pullSelection+' pullToken',
   'incident.updates':'','incident.metricReview':scope+' basis target','incident.metricRead':scope+' basis metricToken',

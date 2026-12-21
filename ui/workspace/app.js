@@ -1018,6 +1018,8 @@ function bindMetricWindow(){
     checkpoint?.incoming?.investigation===review&&!commandActive&&!sheet.open&&!conversation&&!recording&&!transcribing&&
     !host.closest('[aria-busy=true]')&&!document.querySelector('dialog[open]');
   mountObservation(host,{basis:review.basis,logs:supportsAdaptive('incidentLogs.v1'),current,lost:lockWorkspace,
+    pager:supportsAdaptive('incidentPager.v1')&&/^PD-[a-f0-9]{20}$/.test(selected.reference)&&
+      review.timeline?.some(r=>r.kind==='pager'&&r.state==='latest'&&!r.conflict),
     call:(op,fields,signal)=>api('workspace',{op,input:{contextId,workItemId:selected.workItemId,
       taskId:selected.taskId,sessionId:session,...fields},projectId:source.id},undefined,signal)});
 }

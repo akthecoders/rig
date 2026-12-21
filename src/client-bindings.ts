@@ -131,6 +131,10 @@ rig.incident.metric.target rig.incident.metric.confirm rig.delivery.pullPort = @
 rig.incident.metric.clear rig.incident.metric.samples rig.delivery.pullDismiss = @view
 rig.incident.log.target rig.incident.log.confirm rig.delivery.readbackKind rig.delivery.actionsPort = @form
 rig.incident.log.clear rig.incident.log.count rig.delivery.actionsDismiss = @view
+rig.incident.pager.port rig.incident.pager.service rig.incident.pager.incident rig.incident.pager.instance rig.incident.pager.confirm = @form
+rig.incident.pager.clear = @view
+rig.incident.pager.review = incident.pagerReview
+rig.incident.pager.read = incident.pagerRead
 rig.incident.log.review = incident.logReview
 rig.incident.log.read = incident.logRead
 rig.delivery.actionsReview = delivery.actionsReview
@@ -165,8 +169,8 @@ group('incident-updates.js',`
 incident-details incident-citations = @view
 `);
 group('observations.js',`
-relay-review = incident.metricReview incident.logReview delivery.pullReview delivery.actionsReview
-relay-read = incident.metricRead incident.logRead delivery.pullRead delivery.actionsRead
+relay-review = incident.pagerReview incident.metricReview incident.logReview delivery.pullReview delivery.actionsReview
+relay-read = incident.pagerRead incident.metricRead incident.logRead delivery.pullRead delivery.actionsRead
 relay-clear = @view
 `);
 group('Web',`
@@ -451,7 +455,7 @@ group('Studio',`
 /related = project.get task.create work.list session.open work.get flow.list
 /task /signals /incident = work.get
 /updates = incident.updates
-/observe = work.get delivery.get delivery.correlate file.list incident.metricReview incident.metricRead incident.logReview incident.logRead delivery.pullReview delivery.pullRead delivery.actionsReview delivery.actionsRead
+/observe = work.get delivery.get delivery.correlate file.list incident.pagerReview incident.pagerRead incident.metricReview incident.metricRead incident.logReview incident.logRead delivery.pullReview delivery.pullRead delivery.actionsReview delivery.actionsRead
 /open /resume = session.open session.resume
 /brief = assistant.brief
 /ask = assistant.route
@@ -578,7 +582,7 @@ const componentPolicies=[
   ['ResearchResources.swift','Review configured connectors or read one selected resource','current private search and explicit one-use catalog and read permissions','discard the excerpt and review the current endpoints again'],
   ['SelectedCheckout.swift','Read the reviewed paths and required Git data once','private reviewed patch with current checkout and fresh consent','review paths and Git metadata again for each new comparison'],
   ['IncidentNotifications.swift incident-updates.js','Review unread incidents and source references without acknowledging them','current private project and unexpired evidence','close on scope change, expiry or loss of focus'],
-  ['PrometheusRead.swift PullReadback.swift observations.js studio-observations.ts','Review an exact query before one local relay observation','selected session, live evidence and one-use destination','open a new review after an error or expiry'],
+  ['PagerRead.swift PrometheusRead.swift PullReadback.swift observations.js studio-observations.ts','Review an exact query before one local relay observation','selected session, live evidence and one-use destination','open a new review after an error or expiry'],
   ['AdaptiveDelivery.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift DeliveryCorrelation.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
   ['AdaptiveMap.swift','Explore project sources and review bounded revision observations','authorized snapshots, local source grants, selected loopback bridge and reviewed Chat evidence','recheck source revisions and review excerpts before a new selection'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],

@@ -92,7 +92,7 @@ struct IncidentReview: View {
                         }
                     }.padding(.top,6)
                 }
-                if model.capabilities.contains("incidentMetrics.v1") || model.capabilities.contains("incidentLogs.v1") {
+                if model.capabilities.contains("incidentMetrics.v1") || model.capabilities.contains("incidentLogs.v1") || model.capabilities.contains("incidentPager.v1") {
                     PrometheusRead(model:model,snapshot:snapshot)
                 }
             }

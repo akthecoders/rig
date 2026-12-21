@@ -3,6 +3,8 @@ import {digest,fail,id,isRecord,only,stale,textField,type Data} from './contract
 import {reads as readOps,reviewed as writeOps} from './action-registry.ts';
 import {routeCommand} from './route-command.ts';
 import {changes} from './operations.ts';
+import {voicePlaybooks,playbookVoiceHelp,voicePlaybookChoices} from './voice-playbooks.ts';
+import {progressRequest} from './task-progress.ts';
 import {asksForSuggestion,navigationRequest,switchRequest} from './assistant-context.ts';
 import {observation,inspectScreen,selectionCommand,panelNames} from './observed-screen.ts';
 import {artifacts} from './voice-work-artifacts.ts';
@@ -87,6 +89,8 @@ const panelRequests=new Map([
   ['open goals panel','goals'],['open playbooks panel','playbooks'],['open project map panel','context'],['open private skills panel','skills']
 ]);
 const help=[
+  'Progress · What is left on this task? Check goals, private playbook, stages, document reviews and delivery evidence in the current task.',
+  ...playbookVoiceHelp,
   'Panels · Open research panel, open project map panel, open goals panel, open playbooks panel, open private skills panel, open delivery review panel. The panel opens without starting a search or approving a change.',
   'Workspace · Enter focus mode, exit focus mode, list projects, read more projects, next projects, create project named Cedar, open project Cedar, list tasks, read task five, next tasks, previous tasks, resume DEV 284, next tab, what is on screen?',
   'Assignments · List assignments, next assignments, previous assignments, open assignment one, review my assignment, show assignment plan, preview assignment reads, run assignment investigation or review incident follow-up. This uses the original intake session and separately reviewed local reads.',
@@ -152,7 +156,7 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
     return {summary:'I can open work, prepare private drafts, investigate supplied evidence and read reviews. Try list projects, list incidents, or show my plan. Ask for help with files or documents.',detail:help.join('\n\n')};
   if(/^(?:help (?:with|on)|show commands for) /.test(c)){
     const topic=c.split(' ').at(-1)!;
-    return {summary:help.find(line=>line.toLowerCase().includes(topic))??help[0],detail:help.join('\n\n')};
+    return {summary:help.find(line=>line.toLowerCase().includes(topic))??'Choose a topic in the command list.',detail:help.join('\n\n')};
   }
   if(/^(?:what (?:is|do you see|can you see) on (?:my |the )?screen|what(?:'s| is) (?:open|visible|on (?:my |the )?screen)|where am i|what am i looking at|describe (?:this|the|my) (?:screen|view)|what can you see)$/.test(c)){
     const location=[input.workspace?'Workspace':'Assistant home',current?.name??'All private projects',active?.reference,active&&taskTitle(active),active&&input.workspace?label(input.panel):''].filter(Boolean);
@@ -320,7 +324,7 @@ async function notes(w:VoiceWork):Promise<VoiceResult|undefined>{
 
 // Models can select a read from a fixed vocabulary. All selection, scoping,
 // revision checks and writes stay outside inference. Generated text is never a turn.
-const readChoices=['list tasks','list projects','list incidents','what is on screen','show my plan','show goals',
+const readChoices=[...voicePlaybookChoices,'what is left on this task','list tasks','list projects','list incidents','what is on screen','show my plan','show goals',
   'list documents','list files','show the diff','list comments','show monitoring status','show test evidence',
   'review delivery','show incident changes','show incident investigation','show tracked repositories','read the incident handoff','what is my next step','what is blocking me','what am I working on'];
 // TTS normally removes punctuation and collapses whitespace. Spell the
@@ -509,7 +513,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       }else if(!readOps.has(op))fail(403,'That read is unavailable in voice mode.');
       // Transient sources and generated answers have no durable revision
       // proof. Their contents must not enter replay or later model prompts.
-      if(write||/^(?:assistant\.|feed\.|investigation\.|delivery\.|research\.|context\.|impact\.|graph\.|goal\.(?:report|options)|knowledge\.)/.test(op))repeatable=false;
+      if(write||/^(?:assistant\.|playbook\.|feed\.|investigation\.|delivery\.|research\.|context\.|impact\.|graph\.|goal\.(?:report|options)|knowledge\.)/.test(op))repeatable=false;
       const out=await env.execute(op,fields,write,live);
       if(op==='work.get'&&out.incoming)repeatable=false;
       live();
@@ -598,6 +602,15 @@ export async function drive(env:Environment):Promise<VoiceResult>{
         repeatable=false;
         return resumed;
       }
+      if(task&&progressRequest(work.command)){
+        const current=await invoke('assistant.route',{text:work.command,surface:'mac',focus:{...focus,projectId:p}});
+        if(current.intent==='context'){
+          const detail=Array.isArray(current.sections)?current.sections.map((s:Data)=>s.summary).join('\n'):undefined;
+          return {summary:current.summary,...(detail&&{detail})};
+        }
+      }
+      const book=await voicePlaybooks(work,projects.find(x=>x.id===p)?.lab===true);
+      if(book)return book;
       if(asksForSuggestion(work.command)){
         // Keep learned actions out of replay and subsequent model context.
         repeatable=false;

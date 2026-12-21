@@ -118,6 +118,25 @@ function checkpoint(scope:Scope,row:Data):Data|undefined{
   return isRecord(saved)?saved:undefined;
 }
 
+// Local reply only. Reuse the normal checkpoint visibility and redaction
+// checks, never a draft, previous list or model prompt. The three records
+// are saved on the task and can outlive this session.
+export function progressWithCheckpoint<T extends {summary:string;sections:{category:string;summary:string}[];empty?:true}>(progress:T,scope:Scope){
+  const focus=scope.focus,row=focus&&scope.rows.find(item=>sameTask(item,focus));
+  if(!row||String(row.checkpointRevision)==='0')return progress;
+  const saved=checkpoint(scope,row);
+  if(!saved)return progress;
+  const excerpts:string[]=[];
+  for(const key of ['blocker','nextStep','unresolved'] as const){
+    const value=reveal(saved[key],120);
+    if(value)excerpts.push(labels[key]+value+(/[.!?…]$/.test(value)?'':'.'));
+  }
+  if(!excerpts.length)return progress;
+  const summary=progress.empty?excerpts.join(' '):[progress.summary,...excerpts].reduce((out,line)=>
+    out.length+line.length<500?out+' '+line:out);
+  return {...progress,empty:undefined,summary,sections:[{category:'checkpoint',summary:excerpts.join(' ')},...progress.sections]};
+}
+
 const labels={objective:'The saved objective is ',nextStep:'The saved next step is ',blocker:'The saved blocker is ',
   failedApproaches:'The checkpoint records these attempts. ',unresolved:'The checkpoint leaves these questions open. '} as const;
 const fields:Record<Question,(keyof typeof labels)[]>={

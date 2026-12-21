@@ -47,7 +47,8 @@ import {teamClient} from './teams/client.ts';
 import type {TeamSettings} from './teams/endpoint.ts';
 import {mkdtempSync,realpathSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
-import type {newRegistry} from './registry.ts';
+import {Fault,type newRegistry} from './registry.ts';
+import {progressRequest,taskProgress} from './task-progress.ts';
 import {allowed,changes,localOnly,receipt} from './operations.ts';
 import {decodeIntegerRecord,digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
 import {assistantCheckpoint,assistantFocus,createWork,session,transaction,upgrade,work,workList} from './workspace.ts';
@@ -57,7 +58,7 @@ import {preference,rememberPattern,privateEvidenceSuggestion,rememberAcceptedEvi
 import {listFindings} from './findings.ts';
 import {prepareWork} from './engineering.ts';
 import {flow,grant,remember,reportFor,route,sources} from './assistant.ts';
-import {contextualRoute,workspaceLabel,navigationRequest,projectSwitchRequest,switchRequest} from './assistant-context.ts';
+import {contextualRoute,progressWithCheckpoint,workspaceLabel,navigationRequest,projectSwitchRequest,switchRequest} from './assistant-context.ts';
 import {updateCatalog,feedback,purgeCatalog,rankCatalog,catalogCoverage} from './lab/catalog.ts';
 import {consulted} from './task-context.ts';
 import {briefing} from './briefing.ts';
@@ -846,6 +847,48 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     watch={p,contextId,generation};
     return contextId;
   });
+  // Only metadata from the active, owner-bound session reaches this response.
+  // Committed documents are shared by sessions on the same task. Their source
+  // grants must pass the normal document list filter before counting threads.
+  function focusedProgress(focus:{projectId:string;workItemId:string;taskId:string;sessionId:string},contextId:string,rid:string){
+    const {projectId:p,...session}=focus;
+    const info=ownedProject(p),scope={...session,contextId},ctx=checkSession(p,scope,rid);
+    if(ctx.target!=='checkout'||!canUseFiles(p))return;
+    const gaps:string[]=[];
+    function read<T>(category:string,query:()=>T){
+      try{return query()}catch(error){
+        // A domain record may be unavailable. Do not swallow authorization
+        // loss, invalid context, unexpected errors or revision conflicts.
+        if(!(error instanceof Fault)||error.status!==404)throw error;
+        gaps.push(category);
+      }
+    }
+    const plans=goals(db,p,ctx,()=>mapped(p,contextId));
+    const goalRows=read('goals',()=>plans.playbookGoals());
+    const run=read('playbook',()=>playbook(db,{...ctx,checkoutGeneration:info.checkoutGeneration},'playbook.list',{},{
+      goals:()=>goalRows??missing(),journey:stages=>currentJourneyApprovals(db,ctx,stages)
+    }).run);
+    const stages=read('journey',()=>journey(db,'journey.get',ctx,{}));
+    const papers=read('documents',()=>{
+      const page=documents(db,'document.list',scope,ctx);
+      if(page.nextCursor||!Array.isArray(page.documents))return;
+      const keys=page.documents.map((item:Data)=>id(item.documentId));
+      const counts=db.prepare(`SELECT count(*) FILTER (WHERE t.status='open') AS threads,
+        count(s.suggestion_id) AS pending FROM document_threads t
+        LEFT JOIN document_suggestions s ON s.project_id=t.project_id AND s.work_item_id=t.work_item_id
+        AND s.task_id=t.task_id AND s.document_id=t.document_id AND s.thread_id=t.thread_id AND s.state='pending'
+        WHERE t.project_id=? AND t.work_item_id=? AND t.task_id=?
+        AND t.document_id IN (SELECT value FROM json_each(?))`).get(p,session.workItemId,session.taskId,JSON.stringify(keys))!;
+      return {total:keys.length,openThreads:Number(counts.threads),pendingSuggestions:Number(counts.pending)};
+    });
+    const shipments=read('deliveries',()=>{
+      const reader=delivery(db,p,ctx),items=reader.handle('delivery.list',{}).items;
+      if(!Array.isArray(items))return;
+      return {total:items.length,...(items.length&&{latest:reader.handle('delivery.get',{deliveryId:items[0].deliveryId})})};
+    });
+    const result=taskProgress({goals:goalRows,run,journey:stages,documents:papers,deliveries:shipments,gaps});
+    return {intent:'context',status:'answered',contextual:true,choices:[],chat:'never',...result};
+  }
   function internal(op:string,p:string,a:Data,rid:string):Data{
     const context=a.contextId;
     if(Object.hasOwn(adaptiveFields,op))return adaptive(op,p,a,rid);
@@ -998,7 +1041,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const target=navigation;
       if(target)return {intent:'navigation',status:'proposal',summary:'Review the navigation request in this window.',
         target,contextual:true,choices:[],chat:'never'};
-      const contextual=contextualRoute(text,{db,actor,rows,focus,panel,project:p?info(p):undefined,previous,privateAccess});
+      const progress=focus&&current.has(key(focus))&&privateAccess(focus.projectId)&&!info(focus.projectId).lab&&progressRequest(text)
+        ?focusedProgress(focus,context,rid):undefined;
+      const scoped={db,actor,rows,focus,panel,project:p?info(p):undefined,previous,privateAccess};
+      // Retain saved next steps, blockers and open questions in a recap.
+      // This lookup is always about the one focused task, even after a list.
+      const contextual=progress?progressWithCheckpoint(progress,scoped):contextualRoute(text,scoped);
       const result=contextual??route(db,p,text,rows);
       const brief=result.intent==='brief'?briefing(db,p,rows,undefined,canUseFiles,currentPrivateProject):undefined;
       const choices:Data[]=brief?.items??result.choices;

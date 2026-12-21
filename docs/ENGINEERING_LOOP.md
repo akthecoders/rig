@@ -215,7 +215,11 @@ Ask Work by voice “Who calls GET slash items on orders?” or “What does ord
 
 When reviewing passages for Chat, check the row and its column labels together. Rig can preserve a short Markdown table, a heading with its value or adjacent service and owner lines. Conflicting values or incomplete context can prevent a model review. Seeing an eligible passage alone does not establish the answer.
 
+For a tracked selection, missing files withdraw the affected evidence. Restoring identical bytes creates a fresh citation. If an older tracking grant lost its saved selection, review and scan the files again. For supplied remote and deployment observations, a repeated identical observation is harmless. Clear the old slot explicitly before switching repository, ref, service or environment. Rig rejects late, conflicting and future-dated reports for the current stream.
+
 ## Research across scopes
+
+A connected answer displays the passages it quotes. Compare the quoted spans with the answer, particularly for dates, durations, service names and incident IDs. Rig rejects unsupported numeric literals and partial words. You still need to judge whether the conclusion follows. Routing uses only configured destinations and an explicitly configured fallback.
 
 In a selected private project, try “Research who is on call for Nimbus?” If a saved passage directly identifies the service, follow with “Who owns it?” or “What’s its timeout?” The answer cites the saved revision. A changed source requires a fresh search. Say “Stop research” to end the thread. Ambiguous versions, conflicting statements and incomplete measurements can still appear as passages to inspect. A model receives no private research automatically.
 
@@ -250,6 +254,8 @@ The [intake transaction](../src/incoming.ts) binds the source and event ID to a 
 
 ## Teach a procedure and review a change
 
+On Mac an imported local page can change while you are teaching a procedure. If the prior page is still available, a unique matching identifier or label in the same role can suggest a replacement. Inspect the highlighted control and confirm the step before saving. Competing matches stop recovery. Reloading the page invalidates the highlight.
+
 **Work plan → Private skills** lets an engineer specify task kinds, prerequisite facts, exclusions, typed parameters, control revisions and expected outcomes. Record one demonstration, then review a fresh example, an incompatible case and a changed control. A changed control pauses the procedure. Correct and review a new revision or withdraw the skill. A saved same-task Mac fixture demonstration can seed the web form. Guidance stays private. There is no background site recording, cookie export or automatic rollout.
 
 **Work plan → Delivery review** starts from a changed draft saved in Files. Choose the draft, repository label, base, proposed head, plan, critique, review text and rollback proposal. Inspect the bundle. **Verification rehearsal** prepares a manifest with check names, resource limits and an exact reversal preview. Compare supplied baseline, candidate and withheld outcomes. A reported candidate failure can suggest inspection. A rehearsal never executes the checks or writes the checkout.
@@ -271,6 +277,16 @@ The [importers](../src/delivery/json-test-reports.ts) accept up to 65,536 UTF-16
 
 Studio retains `/delivery tap-preview help` for supported formats. Use `/delivery assess` with the policy and report IDs, inspect the diff and assessment, then `/delivery review-checks confirm` to record them together.
 
+### Recover an interrupted check review
+
+In Delivery review choose **Runner packet**. Review the disabled execution gate and enter the policy and selected report IDs. Supply an attempt and its observations. Inspect the normalized record before saving a private rehearsal checkpoint. Other tasks in your private project can see that file. It holds the policy, attempt, receipts, digests and report IDs. It contains no raw test log or authorization to execute.
+
+Use **Resume checkpoint** with the saved file ID to recover the policy and attempt. Add any later reports and observations for that same attempt. A missing result, mismatched digest or unresolved conflict needs evidence before a repair or review. An unchanged checkpoint needs no further save. A changed report, packet or delivery requires fresh review. Check project Files after a lost acknowledgment.
+
+Studio supports `/delivery runner POLICY_JSON`, `/delivery runner-reconcile JSON`, `/delivery runner-save confirm` and `/delivery runner-resume FILE_ID`. After resuming, supply only the additional observations or report IDs. The [Daylist fixture](../scripts/verify-todo.mjs) demonstrates the record format and retest decisions.
+
+To inspect a private proposal by speech, try “What are the risks for delivery one?” or “What needs retesting for delivery one?” Say “Cancel that” to retire a pending review. “Resume my coordinated draft” rechecks the proposal. Any model send or save needs a fresh confirmation.
+
 ### Take a reviewed patch out of Rig
 
 In a current private delivery review, choose **Preview patch** or **Preview reverse patch**. Inspect the paths, code and SHA-256, including unchanged context that may contain private material. Choose **Download .patch** in the browser or **Save patch** on Mac. The client rechecks the approved revision before offering the copy. Keep the file private. The patch represents edits to existing UTF-8 text files. It carries no file modes, renames, commits or application authority. Review linked reversals in downstream order.
@@ -278,6 +294,8 @@ In a current private delivery review, choose **Preview patch** or **Preview reve
 Use **Compare project files** to inspect the registered folder and selected names. **Read and compare** gives Rig one read-only comparison. Approval expires in one minute. Rig reports whether each file matches the original, matches the proposal or differs from both. It uses the native folder reader, checks the file again and releases access immediately. Missing, ambiguous, changed or unsafe paths can stop the comparison. Git history, staging, unselected files and attribution of changes are outside this check.
 
 In Studio select a delivery with `/deliveries` and `/delivery N`. Try `/delivery compare` and `/delivery compare confirm`. For a patch use `/delivery patch` or `/delivery patch reverse`. The preview escapes control characters. Only `/delivery patch bytes confirm` prints the exact bytes as base64, which can remain in terminal history. Use `/delivery cancel-preview` to abandon the pending step.
+
+If some whole files match the proposal and the others match their originals, choose **Preview remaining changes** or **Preview partial reversal**. Studio offers `/delivery patch remaining` and `/delivery patch undo-partial`. Exporting requires a second read of every selected file within one minute. Review again if any file changed, including an omitted path. A conflicting edit prevents either recovery option. Export creates a patch without changing the checkout.
 
 ## Learn from action order
 
@@ -421,6 +439,8 @@ Use [Rig's canonical digest](../src/contracts.ts) on the gateway request's `inpu
 The report counts exact selections separately from coverage of all required passages. It counts surplus passages and flags an increase in unsupported answers in any team or family, even if the overall number stays flat. Latency includes parsing and answer validation.
 
 ## Monitoring exports
+
+For a reviewed token-free loopback subscription with restart recovery enabled, the daemon retains the remaining admissions and next poll time. A changed schedule or expired subscription stops recovery. A rate limit beyond the remaining window ends polling. An overlapping measurement cannot establish what happened after a transition. Look for a complete window after the transition.
 
 Use the [fictional input](../fixtures/monitoring/relay.json) as the schema example. Run this from the checkout.
 

@@ -12,6 +12,8 @@
 
 **What improved in this build**
 
+- [Independent engineering](INDEPENDENT_ENGINEERING.md) added private check recovery, forward and reverse patches for partially applied changes, safer local page replay, tracked source recovery, monitoring across restarts and quoted evidence for connected answers. Voice can revisit a draft or explain risks and retests. The evidence covers local fixtures and simulated speech.
+
 - [Reviewed delivery](ACCEPTANCE.md#reviewed-delivery-and-model-receipts--21-december-2026) keeps the selected ticket or decision with a private draft. Code checks the selected sources before sending a coordinated proposal or candidate repair to each approved destination. A changed discussion can stop a pending fallback.
 - [Model comparison](ENGINEERING_LOOP.md#reconcile-a-completed-comparison) checks completed trial reports against receiver, deployment and cost exports without contacting the provider. Independent verification of those exports remains open.
 

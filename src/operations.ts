@@ -4,7 +4,8 @@ import {adaptiveChanges,adaptiveFields} from './adaptive-operations.ts';
 export function cancellableTimeout(operation:string){
   switch(operation){
     case 'incident.updates':return 4600;
-    case 'incident.metricReview':case 'incident.metricRead':case 'delivery.pullReview':case 'delivery.pullRead':return 8500;
+    case 'incident.metricReview':case 'incident.metricRead':case 'delivery.pullReview':case 'delivery.pullRead':
+    case 'incident.logReview':case 'incident.logRead':case 'delivery.actionsReview':case 'delivery.actionsRead':return 8500;
     case 'delivery.changeSuggest':case 'delivery.repairSuggest':return 68_000;
     case 'assistant.drive':case 'research.select':case 'research.answer':
     case 'research.resources':case 'research.resourceRead':case 'research.directReview':case 'research.directRead':
@@ -24,6 +25,8 @@ export function localOnly(op:string){return op==='assistant.commandConfirm'||op=
 export const scope='workItemId taskId sessionId';
 const pullSelection=scope+' deliveryId expectedRevision expectedTaskRevision proofId branchPolicyFileId pipelineFileId';
 export const allowed:Record<string,string>={...adaptiveFields,
+  'delivery.actionsReview':pullSelection+' port','delivery.actionsRead':pullSelection+' actionsToken',
+  'incident.logReview':scope+' basis target','incident.logRead':scope+' basis logToken',
   'delivery.pullReview':pullSelection+' port','delivery.pullRead':pullSelection+' pullToken',
   'incident.updates':'','incident.metricReview':scope+' basis target','incident.metricRead':scope+' basis metricToken',
   'feed.status':'','feed.start':'config checkoutGeneration expectedRevision','feed.stop':'',

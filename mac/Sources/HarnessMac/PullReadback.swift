@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The selected policy identifies the PR. The port is the only destination
-// input. Neither a URL nor any patch, policy or CI contents go in the RPC.
+// The policy and CI inventory identify the PR or run. The port is the only
+// destination input. No URL, patch, policy or CI contents go in the RPC.
 struct PullReadbackInput {
     let patch:SelectedCheckoutPatch
     let policy,pipeline:DeliveryCorrelationSource
@@ -22,16 +22,26 @@ struct PullReadbackInput {
               (1024...65535).contains(value) else { return nil }
         return value
     }
-    func destination(_ reply:Record,port:Int) throws -> DirectResearchTarget {
+    func validate(_ reply:Record,field:String) throws {
         let citations = reply.obj("citations")
-        guard let version = reply["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(),
+        guard Set(reply.keys) == ["version","deliveryId","revision","proofId","branchPolicyFileId","pipelineFileId",
+                                  "citations","target","endpoint","expiresAt",field],
+              Set(citations.keys) == ["policy","pipeline"],
+              ["policy","pipeline"].allSatisfy({ key in
+                  let citation = citations.obj(key)
+                  return Set(citation.keys) == ["fileId","source"] &&
+                      Set(citation.obj("source").keys) == ["routeId","evidenceId","revision","grantId","grantRevision"]
+              }), let version = reply["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(),
               version == 1, reply.str("deliveryId") == patch.id, reply.str("revision") == patch.revision,
               reply.str("proofId") == patch.proof, !session.isEmpty, policy.kind == "decision", pipeline.kind == "ci",
               policy.id != pipeline.id, reply.str("branchPolicyFileId") == policy.id, reply.str("pipelineFileId") == pipeline.id,
               let grant = patch.files.first?.obj("source"),
               policy.matches(citations.obj("policy"),session:session,grant:grant),
-              pipeline.matches(citations.obj("pipeline"),session:session,grant:grant),
-              let number = reply.obj("target")["number"] as? Int,
+              pipeline.matches(citations.obj("pipeline"),session:session,grant:grant) else { throw BridgeError.failed }
+    }
+    func destination(_ reply:Record,port:Int) throws -> DirectResearchTarget {
+        try validate(reply,field:reply["observation"] == nil ? "pullToken" : "observation")
+        guard let number = reply.obj("target")["number"] as? Int,
               let target = DirectResearchTarget(provider:"github_pull",port:String(port),project:patch.repository,number:String(number)),
               target.matches(reply) else { throw BridgeError.failed }
         return target
@@ -114,6 +124,35 @@ struct PullReadbackResult {
     }
 }
 
+// The two destinations share one review, expiry and cancellation lifecycle.
+// Switching the read discards even a completed comparison and its input.
+private enum ReadbackPermission {
+    case pull(PullReadbackReview)
+    case actions(ActionsReadbackReview)
+
+    var token:String {
+        switch self { case .pull(let review): review.token; case .actions(let review): review.token }
+    }
+    var expiry:Date {
+        switch self { case .pull(let review): review.expiry; case .actions(let review): review.expiry }
+    }
+    var endpoint:String {
+        switch self { case .pull(let review): review.target.endpoint; case .actions(let review): review.target.endpoint }
+    }
+    func fields(_ input:PullReadbackInput,actions:Bool,port:Int) -> Record? {
+        switch self {
+        case .pull(let review) where !actions && review.target.port == port: review.readFields(input)
+        case .actions(let review) where actions && review.target.port == port: review.readFields(input)
+        default: nil
+        }
+    }
+}
+
+private enum ReadbackComparison {
+    case pull(PullReadbackResult)
+    case actions(ActionsReadbackResult)
+}
+
 struct PullReadbackView:View {
     let c:AdaptiveClient
     let input:PullReadbackInput
@@ -121,16 +160,20 @@ struct PullReadbackView:View {
     @Environment(\.scenePhase) private var phase
     @State private var expanded = false
     @State private var port = ""
-    @State private var review:PullReadbackReview?
-    @State private var result:PullReadbackResult?
+    @State private var chooseActions = false
+    @State private var review:ReadbackPermission?
+    @State private var result:ReadbackComparison?
     @State private var request:Task<Void,Never>?
     @State private var generation = UUID()
     @State private var deadline:ContinuousClock.Instant?
     @State private var expiry:Date?
     @State private var message = ""
 
+    private var supportsPull:Bool { c.model.capabilities.contains("deliveryReadback.v1") }
+    private var supportsActions:Bool { c.model.capabilities.contains("deliveryActionsReadback.v1") }
+    private var actions:Bool { !supportsPull || (chooseActions && supportsActions) }
     private var active:Bool {
-        phase == .active && expanded && !c.busy && current() &&
+        phase == .active && expanded && !c.busy && current() && (actions ? supportsActions : supportsPull) &&
             (input.patch.reviewExpiry.map { $0 > Date.now } ?? true)
     }
     private var withinLease:Bool {
@@ -150,14 +193,15 @@ struct PullReadbackView:View {
         message = notice
     }
 
-    private func start(_ permission:PullReadbackReview? = nil) {
+    private func start(_ permission:ReadbackPermission? = nil) {
         guard active, request == nil, result == nil, let local = PullReadbackInput.port(port) else { return }
+        let run = actions
         let fields:Record
         if let permission {
-            guard withinLease, permission.token == review?.token, permission.target.port == local,
-                  let read = permission.readFields(input) else { clear("Review the destination again."); return }
+            guard withinLease, permission.token == review?.token,
+                  let read = permission.fields(input,actions:run,port:local) else { clear("Review the destination again."); return }
             fields = read
-            message = "Reading the reviewed pull request once…"
+            message = run ? "Reading the reviewed workflow run once…" : "Reading the reviewed pull request once…"
         } else {
             guard review == nil, expiry == nil else { return }
             fields = input.fields.plus(["port":local])
@@ -170,7 +214,7 @@ struct PullReadbackView:View {
         generation = pin
         request = Task { @MainActor in
             @MainActor func valid() -> Bool {
-                !Task.isCancelled && pin == generation && active && String(local) == port &&
+                !Task.isCancelled && pin == generation && active && run == actions && String(local) == port &&
                     (permission == nil || withinLease)
             }
             defer {
@@ -181,14 +225,26 @@ struct PullReadbackView:View {
             }
             guard valid() else { return }
             do {
-                if let permission {
+                switch permission {
+                case .some(.pull(let selected)):
                     let reply = try await c.call("delivery.pullRead",fields,task:true)
                     guard valid() else { return }
-                    result = try PullReadbackResult(reply,input:input,review:permission)
-                } else {
-                    let reply = try await c.call("delivery.pullReview",fields,task:true)
+                    result = .pull(try PullReadbackResult(reply,input:input,review:selected))
+                case .some(.actions(let selected)):
+                    let reply = try await c.call("delivery.actionsRead",fields,task:true)
                     guard valid() else { return }
-                    let selected = try PullReadbackReview(reply,input:input,port:local)
+                    result = .actions(try ActionsReadbackResult(reply,input:input,review:selected))
+                case nil:
+                    let selected:ReadbackPermission
+                    if run {
+                        let reply = try await c.call("delivery.actionsReview",fields,task:true)
+                        guard valid() else { return }
+                        selected = .actions(try ActionsReadbackReview(reply,input:input,port:local))
+                    } else {
+                        let reply = try await c.call("delivery.pullReview",fields,task:true)
+                        guard valid() else { return }
+                        selected = .pull(try PullReadbackReview(reply,input:input,port:local))
+                    }
                     let until = min(input.patch.reviewExpiry ?? selected.expiry,selected.expiry)
                     expiry = until
                     deadline = ContinuousClock.now.advanced(by:.seconds(max(0,until.timeIntervalSinceNow)))
@@ -197,7 +253,9 @@ struct PullReadbackView:View {
                 message = ""
             } catch {
                 guard valid() else { return }
-                clear(permission == nil ? "Check the saved policy, branch tips and CI inventory. Refresh the delivery before reviewing again." :
+                let hint = run ? "Check the saved policy, branch tips and complete version 2 Actions history. Refresh the delivery before reviewing again." :
+                    "Check the saved policy, branch tips and CI inventory. Refresh the delivery before reviewing again."
+                clear(permission == nil ? hint :
                     "The read could not be confirmed. A new read requires a fresh review.")
                 if let denial = error as? RequestError,
                    ["INVALID_CONTEXT","ACCESS_DENIED","NOT_AVAILABLE","DENIED","UNAUTHORIZED"].contains(denial.code) {
@@ -208,33 +266,49 @@ struct PullReadbackView:View {
     }
 
     var body:some View {
-        DisclosureGroup("Check a GitHub pull request via local relay",isExpanded:$expanded) {
+        DisclosureGroup("Check GitHub status via local relay",isExpanded:$expanded) {
             VStack(alignment:.leading,spacing:9) {
-                Text("Use a version 3 policy with independent branch tips and a complete CI inventory. The controlled relay must supply version 1 observations for the pull request, branch tips and protection.")
-                    .foregroundStyle(.secondary)
+                if supportsPull && supportsActions {
+                    Picker("Read",selection:Binding(get:{ chooseActions },set:{ next in
+                        if next != chooseActions { clear(); chooseActions = next }
+                    })) {
+                        Text("Pull request").tag(false)
+                        Text("Actions run").tag(true)
+                    }.pickerStyle(.segmented)
+                        .accessibilityIdentifier("rig.delivery.readbackKind")
+                }
+                if actions {
+                    Text("Compare a GitHub Actions run with its complete version 2 history. Use a version 3 policy with independent branch tips. The relay must supply a version 1 run observation.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Use a version 3 policy with independent branch tips and a complete CI inventory. The controlled relay must supply version 1 observations for the pull request, branch tips and protection.")
+                        .foregroundStyle(.secondary)
+                }
                 if !message.isEmpty { Text(verbatim:message).accessibilityAddTraits(.updatesFrequently) }
                 if request != nil { ProgressView().controlSize(.small) }
                 else if active, withinLease, let expiry {
                     Text("Expires \(expiry.formatted(date:.abbreviated,time:.standard))").foregroundStyle(.secondary)
                     if let review {
-                        Text(verbatim:"GET "+review.target.endpoint).font(.callout.monospaced()).bold()
-                        Text(verbatim:input.policy.label+" · "+input.pipeline.label)
-                        Text("One GET sends the repository and pull request number to this relay. No credentials, private text, submission or automatic retry.")
-                        Button("Read this pull request once") { start(review) }
-                            .accessibilityIdentifier("rig.delivery.pullRead")
-                    } else if let result { details(result) }
+                        confirmation(review)
+                    } else if let result {
+                        switch result {
+                        case .pull(let report): if !actions { details(report) }
+                        case .actions(let report): if actions { ActionsReadbackDetails(report:report) }
+                        }
+                    }
                 } else if expiry == nil {
                     LabeledContent("Relay port") {
                         TextField("1024–65535",text:$port).frame(maxWidth:140)
-                            .accessibilityLabel("Local relay port").accessibilityIdentifier("rig.delivery.pullPort")
+                            .accessibilityLabel("Local relay port")
+                            .accessibilityIdentifier(actions ? "rig.delivery.actionsPort" : "rig.delivery.pullPort")
                     }
                     Button("Review local GET") { start() }
                         .disabled(!active || PullReadbackInput.port(port) == nil)
-                        .accessibilityIdentifier("rig.delivery.pullReview")
+                        .accessibilityIdentifier(actions ? "rig.delivery.actionsReview" : "rig.delivery.pullReview")
                 }
                 if request != nil || expiry != nil {
                     Button(request != nil ? "Cancel request" : review == nil ? "Dismiss comparison" : "Cancel review") { clear() }
-                        .accessibilityIdentifier("rig.delivery.pullDismiss")
+                        .accessibilityIdentifier(actions ? "rig.delivery.actionsDismiss" : "rig.delivery.pullDismiss")
                 }
             }.font(.callout).frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
         }
@@ -242,10 +316,30 @@ struct PullReadbackView:View {
         .onDisappear { clear() }
         .onChange(of:active) { _,valid in if !valid { clear() } }
         .onChange(of:input.identity) { _,_ in clear() }
+        .onChange(of:[supportsPull,supportsActions]) { _,_ in clear(); chooseActions = false }
         .task(id:deadline) {
             guard let until = deadline else { return }
             do { try await ContinuousClock().sleep(until:until,tolerance:.zero) } catch { return }
             if !Task.isCancelled, deadline == until { clear("The readback expired. Review the destination again.") }
+        }
+    }
+
+    @ViewBuilder private func confirmation(_ permission:ReadbackPermission) -> some View {
+        if permission.fields(input,actions:actions,port:PullReadbackInput.port(port) ?? -1) != nil {
+            Text(verbatim:"GET "+permission.endpoint).font(.callout.monospaced()).bold()
+                .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+            switch permission {
+            case .pull:
+                Text(verbatim:input.policy.label+" · "+input.pipeline.label)
+                Text("One GET sends the repository and pull request number to this relay. No credentials, private text, submission or automatic retry.")
+                Button("Read this pull request once") { start(permission) }
+                    .accessibilityIdentifier("rig.delivery.pullRead")
+            case .actions(let selected):
+                Text(verbatim:selected.target.summary)
+                Text("One GET sends the repository and run ID to this relay to check for a later attempt. The reported status is unverified. No credentials, job labels, file contents, submission or automatic retry.")
+                Button("Read this workflow run once") { start(permission) }
+                    .accessibilityIdentifier("rig.delivery.actionsRead")
+            }
         }
     }
 

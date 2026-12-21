@@ -28,6 +28,31 @@ struct ObservationTests {
         }
     }
 
+    @Test func reportedZeroIsDistinctFromMissingLogEvidence() throws {
+        let target = try #require(LokiTarget(port:"7812",category:"error",rangeSeconds:300,
+            labels:["service":"route","environment":"test"]))
+        let time = 1_800_000_000_000, basis = String(repeating:"a",count:64), token = UUID().uuidString.lowercased()
+        let query:Record = ["version":1,"from":time-300000,"to":time,"expression":target.expression,
+                            "endpoint":target.endpoint(to:time),"target":target.fields]
+        let approval = query.plus(["basis":basis,"logToken":token,"expiresAt":time+60000])
+        let review = try LokiReview(approval,target:target,basis:basis,now:time)
+        #expect(review.readFields(now:time+1)?.str("logToken") == token)
+        #expect(review.readFields(now:time+60000) == nil)
+        #expect(throws:BridgeError.self) { try LokiReview(approval.plus(["metricToken":token]),target:target,basis:basis,now:time) }
+        let noData:Record = ["version":1,"observedAt":time,"reason":"No series was reported. The count is unknown.",
+                             "stamp":basis,"status":"unknown"]
+        let envelope:Record = ["version":1,"query":query,"basis":basis,"expiresAt":time+60000]
+        let zero = noData.plus(["status":"reported","reason":"Count supplied.","count":0])
+        func count(_ reading:Record) throws -> Int? {
+            try LokiReading(envelope.plus(["reading":reading]),review:review,now:time).count
+        }
+        #expect(try count(noData) == nil)
+        #expect(try count(zero) == 0)
+        for row in [noData.plus(["count":0]),zero.plus(["count":true]),zero.plus(["count":-1]),zero.plus(["streams":[]])] {
+            #expect(throws:BridgeError.self) { try count(row) }
+        }
+    }
+
     @Test func suppliedPullComparisonRemainsBoundToBothSelectedSnapshots() throws {
         let original:Record = ["fileId":"p","kind":"decision","name":"policy.json","revision":"3",
             "draftRevision":"0","baseDigest":"abc","hasDraft":false,"conflict":false,"changed":false]
@@ -55,6 +80,25 @@ struct ObservationTests {
             "pipelineFileId":"j","expiresAt":time+60000,"citations":["policy":cite("p"),"pipeline":cite("j")],
             "target":["provider":"github_pull","port":7812,"project":project,"number":15] as Record,
             "endpoint":"http://127.0.0.1:7812/repos/mirage/writer/pulls/15"]
+        let actions = answer.plus(["target":["provider":"github_actions","port":7812,"project":project,
+            "runId":"12","workflowId":"34","attempt":1] as Record,"endpoint":"http://127.0.0.1:7812/repos/mirage/writer/actions/runs/12"])
+        let permission = try ActionsReadbackReview(actions.plus(["actionsToken":token]),input:input,port:7812,now:now)
+        #expect(permission.readFields(input,now:now)?.str("actionsToken") == token)
+        #expect(permission.readFields(input,now:now.addingTimeInterval(60)) == nil)
+        let latest:Record = ["version":1,"origin":"supplied_relay","status":"rerun","ciStatus":"reported_pass",
+            "reason":"One more attempt.","reviewedAttempt":1,"reviewedStatus":"completed","reviewedConclusion":"success",
+            "reviewedUpdatedAt":time-10000,"reviewedJobs":1,"submissionAllowed":false,"retryAllowed":false,
+            "applicationAllowed":false,"executionAllowed":false,"effects":[String](),"observedAt":time,
+            "attempt":2,"runStatus":"completed","conclusion":"failure","startedAt":time-5000,"updatedAt":time-1,
+            "refsMatch":true,"baseMoved":false,"headMoved":false]
+        func check(_ observation:Record) throws -> String {
+            try ActionsReadbackResult(actions.plus(["observation":observation]),input:input,review:permission,now:now).status
+        }
+        #expect(try check(latest) == "rerun")
+        for fields:Record in [["status":"reported_match"],["reviewedAttempt":2],["retryAllowed":true],
+                              ["executionAllowed":true],["updatedAt":time+1],["extra":"ref"]] {
+            #expect(throws:BridgeError.self) { try check(latest.plus(fields)) }
+        }
         let prompt = answer.plus(["pullToken":token])
         let review = try PullReadbackReview(prompt,input:input,port:7812,now:now)
         #expect(review.readFields(input,now:now)?.str("pullToken") == token)

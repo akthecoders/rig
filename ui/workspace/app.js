@@ -1017,7 +1017,7 @@ function bindMetricWindow(){
   const current=()=>screen==='workspace'&&account.contextId===contextId&&project===source&&task===selected&&sessionId===session&&
     checkpoint?.incoming?.investigation===review&&!commandActive&&!sheet.open&&!conversation&&!recording&&!transcribing&&
     !host.closest('[aria-busy=true]')&&!document.querySelector('dialog[open]');
-  mountObservation(host,{basis:review.basis,current,lost:lockWorkspace,
+  mountObservation(host,{basis:review.basis,logs:supportsAdaptive('incidentLogs.v1'),current,lost:lockWorkspace,
     call:(op,fields,signal)=>api('workspace',{op,input:{contextId,workItemId:selected.workItemId,
       taskId:selected.taskId,sessionId:session,...fields},projectId:source.id},undefined,signal)});
 }
@@ -2516,6 +2516,7 @@ function adaptivePanel(pane,initialGoalId){
   };
   adaptive.open(pane,{current,panes:available,projectLabel:target?.name,taskLabel:ids?task.title:undefined,taskKind:ids?task.kind:undefined,
     canReadPull:!mode.central&&supportsAdaptive('deliveryReadback.v1'),
+    canReadActions:!mode.central&&supportsAdaptive('deliveryActionsReadback.v1'),
     taskRevision,initialGoalId,providerCall:api,researchLabel:researchProject?.name,
     intakeAvailable:!mode.central&&canMap(target),comparisonAvailable:!mode.central,accessLost:lockWorkspace,
     call:(op,input={},signal,researchScope)=>{

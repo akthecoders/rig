@@ -731,7 +731,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
   }
   // Internal basis for a separately approved observation. Rebuild it at
   // review, before the single GET and before displaying any comparison.
-  function pullBasis(a:Data):PullBasis{
+  function pullReview(a:Data){
     const deliveryId=id(a.deliveryId),draft=latest(deliveryId);
     expected(a.expectedRevision,draft.revision);
     expected(a.expectedTaskRevision,ctx.taskRevision);
@@ -742,8 +742,9 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(current.status!=='reviewed'||proof.bundleDigest!==exact.bundleDigest)stale();
 
     const policy=attachment(a.branchPolicyFileId,'decision',readBranchPolicy);
-    let recordId:string|undefined;
+    let recordId:string|undefined,pipelineText='';
     const pipeline=attachment(a.pipelineFileId,'ci',text=>{
+      pipelineText=text;
       const parsed=readPipeline(text);
       // When an Actions export includes the immutable PR database ID, the
       // relay must agree with it in addition to the repository-local number.
@@ -772,9 +773,10 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const ciStatus=ci.status==='reported_pass'&&current.ci.status==='reported_fail'?'needs_review':ci.status;
     const pin=digest(['delivery.pull-read.v1',scope,deliveryId,draft.revision,exact.taskRevision,
       exact.bundleDigest,proof,draft.pr,policy,pipeline,recordId??null,ciStatus]);
-    return {pin,target,ciStatus,requiredChecks,evidenceAt,citations:{policy:policy.citation,pipeline:pipeline.citation},titleDigest:digest(draft.pr.title),
+    const pull:PullBasis={pin,target,ciStatus,requiredChecks,evidenceAt,citations:{policy:policy.citation,pipeline:pipeline.citation},titleDigest:digest(draft.pr.title),
       bodyDigest:digest(draft.pr.body),...(recordId&&{recordId})};
+    return {pull,pipelineText};
   }
   // Only verified checkpoint replay selects the legacy reconciliation path.
-  return {handle:(op:string,a:Data)=>handle(op,a),testingProof,pullBasis};
+  return {handle:(op:string,a:Data)=>handle(op,a),testingProof,pullReview};
 }

@@ -3942,6 +3942,70 @@ test('Actions history preserves earlier failures and binds deployment lineage to
   for(const attempts of [[second],[second,first],[first,attempt(2,'success',101)],
     [first,{...second,run:{...second.run,run_started_at:when(170)}}]])
     await assert.rejects(compare({attempts}),{status:400});
+
+  const pipelineFileId=await file('current.json',JSON.stringify(record),'ci');
+  let reply:Data={version:1,observedAt:Date.now(),run:second.run};
+  const hits:string[]=[];
+  const relay=createServer((req,res)=>{
+    hits.push(req.url!);
+    assert.equal(req.method,'GET');
+    assert.equal(req.url,'/repos/'+repository+'/actions/runs/21');
+    for(const key of ['cookie','authorization','referer'])assert.equal(req.headers[key],undefined);
+    assert.doesNotMatch(JSON.stringify(req.headers),/replicas|quorum|resilience|artifact|reviewed binary/);
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(reply));
+  });
+  t.after(()=>{relay.closeAllConnections();relay.close()});
+  relay.listen(0,'127.0.0.1');await once(relay,'listening');
+  const address=relay.address();assert.ok(address&&typeof address==='object');
+  const {port}=address;
+  const reviewed=await call('delivery.review',{...key,reviewDigest:d.reviewDigest});
+  const fields={...key,pipelineFileId,branchPolicyFileId,proofId:reviewed.proof.proofId,expectedRevision:reviewed.revision};
+  const preview=(extra:Data={})=>call('delivery.actionsReview',{...fields,port,...extra});
+  const read=(actionsToken:string,extra:Data={})=>call('delivery.actionsRead',{...fields,actionsToken,...extra});
+  const zero=await preview();
+  assert.deepEqual(zero.target,{provider:'github_actions',port,project:repository,runId:'21',workflowId:'9',attempt:2});
+  assert.ok(zero.endpoint.endsWith('/repos/'+repository+'/actions/runs/21'));
+  await assert.rejects(call('delivery.pullRead',{...fields,pullToken:zero.actionsToken}));
+  const current=await preview();
+  await assert.rejects(read(zero.actionsToken));
+  await assert.rejects(read(current.actionsToken,{proofId:randomUUID()}));
+  await assert.rejects(read(current.actionsToken));
+  assert.equal(hits.length,0);
+  const allowed=await preview();
+  const same=await read(allowed.actionsToken);
+  assert.equal(same.observation.status,'needs_review');
+  assert.equal(same.observation.reviewedJobs,1);
+  assert.equal(same.observation.reviewedAttempt,2);
+  assert.equal(same.observation.retryAllowed,false);
+  assert.equal(same.observation.executionAllowed,false);
+  assert.equal(same.observation.submissionAllowed,false);
+  assert.equal(same.observation.applicationAllowed,false);
+  assert.equal(same.expiresAt,allowed.expiresAt);
+  assert.doesNotMatch(JSON.stringify(same),/actionsToken|quorum|resilience|replicas|sha256:/);
+  await assert.rejects(read(allowed.actionsToken));
+  for(const [status,run] of [
+    ['older',first.run],['rerun',{...second.run,run_attempt:3}],
+    ['retargeted',{...second.run,pull_requests:[{...pr,base:{...pr.base,ref:'testing'}}]}],
+    ['moved',{...second.run,pull_requests:[{...pr,base:{...pr.base,sha:'c'.repeat(40)}}]}],
+    ['changed',{...second.run,conclusion:'failure'}]
+  ] as const){
+    reply={...reply,run};
+    assert.equal((await read((await preview()).actionsToken)).observation.status,status);
+  }
+  reply={...reply,observedAt:observedAt-1000,run:second.run};
+  const unknown=(await read((await preview()).actionsToken)).observation;
+  assert.equal(unknown.status,'unknown');
+  assert.ok(!Object.hasOwn(unknown,'attempt'));
+  for(const invalid of [{workflow_id:33},{head_branch:'different'},{repository:{...repo,id:12}}]){
+    reply={version:1,observedAt:Date.now(),run:{...second.run,...invalid}};
+    await assert.rejects(read((await preview()).actionsToken),{status:503});
+  }
+  const goodID=await file('passed.json',JSON.stringify({...record,attempts:[attempt(1,'success',101),second]}),'ci');
+  reply={...reply,run:second.run};
+  const latest=await preview({pipelineFileId:goodID});
+  const ok=await read(latest.actionsToken,{pipelineFileId:goodID});
+  assert.equal(ok.observation.status,'reported_match');
+  assert.equal(ok.observation.submissionAllowed,false);
 });
 
 test('reviewed metric windows spend one exact GET, refuse mixed series and never alter the intake',async t=>{
@@ -3959,7 +4023,19 @@ test('reviewed metric windows spend one exact GET, refuse mixed series and never
     visits.push(req.url!);assert.equal(req.method,'GET');
     for(const h of ['cookie','authorization','referer'])assert.equal(req.headers[h],undefined);
     assert.doesNotMatch(JSON.stringify([req.headers,req.url]),/Excessive|handoff|QUEUE-14/);
-    const seconds=Number(new URL(req.url!,'http://127.0.0.1').searchParams.get('time'));
+    const path=new URL(req.url!,'http://127.0.0.1');
+    if(path.pathname==='/loki/api/v1/query'){
+      assert.equal(path.searchParams.get('query'),'count_over_time({environment="prod",instance="worker:9100",service="router"} |= "error" [300s])');
+      const time=path.searchParams.get('time')!;
+      assert.match(time,/^[1-9]\d+000000000$/);
+      const seconds=Number(time.slice(0,-9));
+      const log={metric:mode==='mismatch'?{...labels,zone:'extra'}:labels,
+        value:[seconds-Number(mode==='late'),mode==='decimal'?'2.8':mode==='zero'?'0':'17']};
+      res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({status:'success',
+        ...(mode==='warn'&&{warnings:['a private log line']}),data:{resultType:mode==='lines'?'streams':'vector',
+          result:mode==='empty'?[]:mode==='two'?[log,log]:[log]}}));return;
+    }
+    const seconds=Number(path.searchParams.get('time'));
     const series={metric:{__name__:'queue_depth',...labels},
       values:[[seconds-210,'9.25'],[seconds-100,'6.00'],[seconds,'4']]};
     if(mode==='gap')series.values.splice(1,1);
@@ -4005,6 +4081,36 @@ test('reviewed metric windows spend one exact GET, refuse mixed series and never
   const reopen=await review();
   await restart();await assert.rejects(read(reopen.metricToken));
   assert.equal(visits.length,5);
+  const selection={port:addr.port,rangeSeconds:300,category:'error',labels};
+  const logOffer=(extra:Data={})=>call('incident.logReview',{...scope,target:{...selection,...extra}});
+  const logRead=(logToken:string,extra:Data={})=>call('incident.logRead',{...scope,logToken,...extra});
+  for(const invalid of [{query:'text'},{category:'free text'},{category:'error" |= "x'},{labels:{...labels,job:'*'}},{metric:'abc'}]){
+    await assert.rejects(logOffer(invalid));
+  }
+  const old=await review();
+  const offer=await logOffer();
+  assert.equal(offer.to-offer.from,300000);
+  assert.equal(offer.expiresAt,offer.to+60000);
+  await assert.rejects(read(old.metricToken));
+  await assert.rejects(read(offer.logToken));
+  await assert.rejects(logRead(offer.logToken,{basis:'x'}));
+  await assert.rejects(logRead(offer.logToken));
+  assert.equal(visits.length,5);
+  for(mode of ['zero','normal','mismatch','late','two','warn','empty']){
+    const prompt=await logOffer(),report=await logRead(prompt.logToken);
+    assert.equal(report.query.endpoint,prompt.endpoint);
+    assert.equal(report.expiresAt,prompt.expiresAt);
+    assert.doesNotMatch(JSON.stringify(report),/logToken|private log line|QUEUE-14/);
+    if(mode==='zero'||mode==='normal'){
+      assert.equal(report.reading.status,'reported');
+      assert.equal(report.reading.count,mode==='zero'?0:17);
+    }else{
+      assert.equal(report.reading.status,'unknown');
+      assert.equal(Object.hasOwn(report.reading,'count'),false);
+    }
+    await assert.rejects(logRead(prompt.logToken));
+  }
+  for(mode of ['lines','decimal'])await assert.rejects(logRead((await logOffer()).logToken),{status:503});
   assert.equal((await current()).incoming.investigation.basis,basis);
   assert.equal((await current()).unreviewed,true);
 });

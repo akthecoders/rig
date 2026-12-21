@@ -564,7 +564,8 @@ export class AdaptiveWorkspace {
       const d=state.delivery,{branchPolicyFileId,pipelineFileId}=state.prepEvidenceInput;
       const fields={deliveryId:d.deliveryId,expectedRevision:d.revision,expectedTaskRevision:binding.taskRevision,
         proofId:proof.proofId,branchPolicyFileId,pipelineFileId};
-      mountObservation(slot,{pull:{fields,repository:d.bundle.repository,citations:output.citations},
+      mountObservation(slot,{actions:binding.canReadActions,pull:{fields,repository:d.bundle.repository,citations:output.citations,
+        githubActions:output.ci?.githubActions},
         call:binding.call,lost:binding.accessLost,current:()=>this.#dialog===dialog&&dialog.open&&!this.#busy&&binding.current()&&
           this.#state===state&&state.delivery===d&&this.#pane==='delivery'&&state.prepCorrelation===output});
     }else slot?.remove();

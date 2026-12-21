@@ -538,6 +538,40 @@
       ]
     },
     {
+      "operation": "delivery.actionsRead",
+      "effect": "source",
+      "authority": "eligible source and scope",
+      "boundary": "source projection",
+      "postcondition": "check provenance and freshness",
+      "recovery": "refresh authorized sources",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio",
+        "Provider"
+      ]
+    },
+    {
+      "operation": "delivery.actionsReview",
+      "effect": "source",
+      "authority": "eligible source and scope",
+      "boundary": "source projection",
+      "postcondition": "check provenance and freshness",
+      "recovery": "refresh authorized sources",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio",
+        "Provider"
+      ]
+    },
+    {
       "operation": "delivery.assessChecks",
       "effect": "preview",
       "authority": "current access and input scope",
@@ -2063,6 +2097,40 @@
       "postcondition": "current revision or absence",
       "recovery": "reopen the current scope",
       "scope": "operation-specific",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio",
+        "Provider"
+      ]
+    },
+    {
+      "operation": "incident.logRead",
+      "effect": "source",
+      "authority": "eligible source and scope",
+      "boundary": "source projection",
+      "postcondition": "check provenance and freshness",
+      "recovery": "refresh authorized sources",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio",
+        "Provider"
+      ]
+    },
+    {
+      "operation": "incident.logReview",
+      "effect": "source",
+      "authority": "eligible source and scope",
+      "boundary": "source projection",
+      "postcondition": "check provenance and freshness",
+      "recovery": "refresh authorized sources",
+      "scope": "task session",
       "assistant": "manual",
       "automaticRetry": false,
       "referencedBy": [
@@ -3606,6 +3674,8 @@
         "context.scanApply",
         "context.scanPreview",
         "context.trackStop",
+        "delivery.actionsRead",
+        "delivery.actionsReview",
         "delivery.assessChecks",
         "delivery.changeOpen",
         "delivery.changePreview",
@@ -3687,6 +3757,8 @@
         "impact.get",
         "impact.start",
         "inbox.list",
+        "incident.logRead",
+        "incident.logReview",
         "incident.metricRead",
         "incident.metricReview",
         "incident.updates",
@@ -4801,7 +4873,7 @@
           },
           "handlerLines": 9,
           "handlerDigest": "843055bf3cb9677aac67d4221f38f4f056b759c99a7443a9c0a95e029da63939",
-          "reviewedSourceDigest": "6becf94545807bffcdb608c1e5178832f70d8e2580472adf332719b38e2e9071"
+          "reviewedSourceDigest": "fefb5276957fec1c6aa282a3019cad58aa3fa42b862150ff00df67dd924b9462"
         },
         {
           "path": "mac/Sources/HarnessMac/Desktop.swift",
@@ -5580,7 +5652,7 @@
           "handlerSites": [],
           "handlerLines": 0,
           "handlerDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "reviewedSourceDigest": "fd09f56b367bb66d8ce953d60a76b1a4477c5fef00c62340d508c16b71680a30"
+          "reviewedSourceDigest": "123e905f39470abc92620b24ff72d9120106d1b552a6dc264cbcd65bb2b2441a"
         },
         {
           "path": "mac/Sources/HarnessMac/IncidentTrends.swift",
@@ -5975,6 +6047,12 @@
         {
           "path": "mac/Sources/HarnessMac/PrometheusRead.swift",
           "controls": [
+            "rig.incident.log.clear",
+            "rig.incident.log.confirm",
+            "rig.incident.log.count",
+            "rig.incident.log.read",
+            "rig.incident.log.review",
+            "rig.incident.log.target",
             "rig.incident.metric.clear",
             "rig.incident.metric.confirm",
             "rig.incident.metric.read",
@@ -5983,6 +6061,52 @@
             "rig.incident.metric.target"
           ],
           "classified": [
+            {
+              "name": "rig.incident.log.clear",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.incident.log.clear · change the displayed selection or panel",
+              "reconciliation": "inspect the current selection or return to its parent"
+            },
+            {
+              "name": "rig.incident.log.confirm",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.incident.log.confirm · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "rig.incident.log.count",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.incident.log.count · change the displayed selection or panel",
+              "reconciliation": "inspect the current selection or return to its parent"
+            },
+            {
+              "name": "rig.incident.log.read",
+              "operations": [
+                "incident.logRead"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.incident.log.read · incident.logRead",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "rig.incident.log.review",
+              "operations": [
+                "incident.logReview"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.incident.log.review · incident.logReview",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "rig.incident.log.target",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.incident.log.target · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
             {
               "name": "rig.incident.metric.clear",
               "operations": [],
@@ -6031,15 +6155,17 @@
             }
           ],
           "handlerSites": [
-            332,
-            360,
-            362,
-            371,
-            382,
-            384,
-            387,
-            392,
-            395
+            478,
+            479,
+            508,
+            509,
+            528,
+            542,
+            546,
+            555,
+            559,
+            564,
+            567
           ],
           "component": {
             "intent": "Review an exact query before one local relay observation",
@@ -6047,32 +6173,26 @@
             "recovery": "open a new review after an error or expiry",
             "automaticReplay": false
           },
-          "handlerLines": 9,
-          "handlerDigest": "cbc1046a41f34857376cdd57b04f6da3b187ce4550bbc3b22ce1f4e9cd0b08bf",
-          "reviewedSourceDigest": "4c11dd4946525f86a33b5083c018b9629ef35cb59627febf3696775bbda201c4"
+          "handlerLines": 11,
+          "handlerDigest": "593d7ba513bcc8d62d361e9f363078352dd0ec7966e5469ec887ac935f545f6d",
+          "reviewedSourceDigest": "87318cf65f63cc5e622dd13470798ce4032e8da943808d64fae696c141566e4e"
         },
         {
           "path": "mac/Sources/HarnessMac/PullReadback.swift",
           "controls": [
-            "rig.delivery.pullDismiss",
-            "rig.delivery.pullPort",
+            "rig.delivery.actionsRead",
             "rig.delivery.pullRead",
-            "rig.delivery.pullReview"
+            "rig.delivery.readbackKind"
           ],
           "classified": [
             {
-              "name": "rig.delivery.pullDismiss",
-              "operations": [],
-              "boundary": "current client window",
-              "effect": "rig.delivery.pullDismiss · change the displayed selection or panel",
-              "reconciliation": "inspect the current selection or return to its parent"
-            },
-            {
-              "name": "rig.delivery.pullPort",
-              "operations": [],
-              "boundary": "current client window",
-              "effect": "rig.delivery.pullPort · edit or review pending input",
-              "reconciliation": "cancel the form or inspect the unsent values"
+              "name": "rig.delivery.actionsRead",
+              "operations": [
+                "delivery.actionsRead"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.delivery.actionsRead · delivery.actionsRead",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "rig.delivery.pullRead",
@@ -6084,22 +6204,23 @@
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
-              "name": "rig.delivery.pullReview",
-              "operations": [
-                "delivery.pullReview"
-              ],
-              "boundary": "current authority for each operation",
-              "effect": "rig.delivery.pullReview · delivery.pullReview",
-              "reconciliation": "check the classified postcondition and recovery path for each operation"
+              "name": "rig.delivery.readbackKind",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.delivery.readbackKind · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
             }
           ],
           "handlerSites": [
-            223,
-            228,
-            231,
-            236,
-            243,
-            244
+            272,
+            301,
+            305,
+            310,
+            317,
+            318,
+            319,
+            335,
+            340
           ],
           "component": {
             "intent": "Review an exact query before one local relay observation",
@@ -6107,9 +6228,9 @@
             "recovery": "open a new review after an error or expiry",
             "automaticReplay": false
           },
-          "handlerLines": 6,
-          "handlerDigest": "addb7ae1992eb40b96305108424aa736b3fddaa4b1bc25223c73edbe45516f43",
-          "reviewedSourceDigest": "6c074a3f703171bf3e23e6a735e487ddf127ea146008f5798f1158aa3b858249"
+          "handlerLines": 9,
+          "handlerDigest": "86e13785d5fb10f5eb76f9ed67b6f058324411efa7771cd456d111c9fd82fd14",
+          "reviewedSourceDigest": "8c6a6700e9f9cb26dc126a90aee8f6c63bb3c92daf2ff19fb749a126724ee3dc"
         },
         {
           "path": "mac/Sources/HarnessMac/ResearchResources.swift",
@@ -6932,6 +7053,8 @@
         "context.scanApply",
         "context.scanPreview",
         "context.trackStop",
+        "delivery.actionsRead",
+        "delivery.actionsReview",
         "delivery.assessChecks",
         "delivery.changeOpen",
         "delivery.changePreview",
@@ -7015,6 +7138,8 @@
         "impact.preview",
         "impact.start",
         "inbox.list",
+        "incident.logRead",
+        "incident.logReview",
         "incident.metricRead",
         "incident.metricReview",
         "incident.updates",
@@ -9529,26 +9654,26 @@
             466,
             494,
             555,
-            609,
             610,
             611,
             612,
             613,
-            616,
-            835,
-            857,
-            862,
-            864,
-            872,
+            614,
+            617,
+            836,
+            858,
+            863,
+            865,
             873,
-            875,
-            901,
-            916,
-            951,
-            981,
-            990,
+            874,
+            876,
+            902,
+            917,
+            952,
+            982,
             991,
-            1021
+            992,
+            1022
           ],
           "component": {
             "intent": "Review goals, selected MCP text, context sources, skills and deliveries",
@@ -9558,7 +9683,7 @@
           },
           "handlerLines": 59,
           "handlerDigest": "5422187b302e7479ccec06ad2b75f3cc3bf8875129493b42550d09574ab05553",
-          "reviewedSourceDigest": "6702c1f849a52543afeebeaa59dfcf96adc9b8930c4cdc7a6e8cd9b325000c28"
+          "reviewedSourceDigest": "9fd33dd7f094f4eed923a0219e2884b2038f87c60734a03278a7b5f12002ab1f"
         },
         {
           "path": "ui/workspace/app.js",
@@ -11086,11 +11211,11 @@
             2387,
             2421,
             2446,
-            2525,
-            2540,
-            2546,
+            2526,
+            2541,
             2547,
-            2548
+            2548,
+            2549
           ],
           "component": {
             "intent": "Select work, display evidence or review a scoped command",
@@ -11100,7 +11225,7 @@
           },
           "handlerLines": 168,
           "handlerDigest": "79bfd31728877809d7665a5c3de2f18f9f08245f928e22ef69b8a1607cc3672c",
-          "reviewedSourceDigest": "1311d1ab74e787c33aaf3923a85d12a3f4b5c40018d8614b6c3259a379ddfe4f"
+          "reviewedSourceDigest": "69dc35eacdc55dcc47434104aa187507c216ddc4b2b0d6c54967671a590d3491"
         },
         {
           "path": "ui/workspace/board.js",
@@ -12014,39 +12139,46 @@
               "name": "relay-read",
               "operations": [
                 "incident.metricRead",
-                "delivery.pullRead"
+                "incident.logRead",
+                "delivery.pullRead",
+                "delivery.actionsRead"
               ],
               "boundary": "current authority for each operation",
-              "effect": "relay-read · incident.metricRead; delivery.pullRead",
+              "effect": "relay-read · incident.metricRead; incident.logRead; delivery.pullRead; delivery.actionsRead",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "relay-review",
               "operations": [
                 "incident.metricReview",
-                "delivery.pullReview"
+                "incident.logReview",
+                "delivery.pullReview",
+                "delivery.actionsReview"
               ],
               "boundary": "current authority for each operation",
-              "effect": "relay-review · incident.metricReview; delivery.pullReview",
+              "effect": "relay-review · incident.metricReview; incident.logReview; delivery.pullReview; delivery.actionsReview",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             }
           ],
           "handlerSites": [
-            7,
-            64,
-            68,
-            72,
-            73,
-            75,
-            76,
-            90,
-            91,
-            92,
-            101,
-            102,
-            103,
-            105,
-            130
+            8,
+            119,
+            131,
+            134,
+            149,
+            153,
+            157,
+            158,
+            160,
+            161,
+            180,
+            181,
+            182,
+            191,
+            192,
+            193,
+            207,
+            246
           ],
           "component": {
             "intent": "Review an exact query before one local relay observation",
@@ -12054,9 +12186,9 @@
             "recovery": "open a new review after an error or expiry",
             "automaticReplay": false
           },
-          "handlerLines": 15,
-          "handlerDigest": "e1b67ccc01060a171f085bb286b130eb3679256b69adcc8f37af972453c4765c",
-          "reviewedSourceDigest": "84c17fee65476c665371fe2561b57927c3da241d3ea1efcf7863dc4f41440c15"
+          "handlerLines": 18,
+          "handlerDigest": "38950262be5a8dd0702ce011d065c9b823879a7f902a160fe452db0c7c059b98",
+          "reviewedSourceDigest": "ea067dce03283a2c46754399e7432e09bcef6279ede9fbce80eb880359aaa557"
         },
         {
           "path": "ui/workspace/preferences.js",
@@ -13428,6 +13560,8 @@
         "context.scanApply",
         "context.scanPreview",
         "context.trackStop",
+        "delivery.actionsRead",
+        "delivery.actionsReview",
         "delivery.assessChecks",
         "delivery.changeOpen",
         "delivery.changePreview",
@@ -13504,6 +13638,8 @@
         "identity.resolve",
         "impact.preview",
         "inbox.list",
+        "incident.logRead",
+        "incident.logReview",
         "incident.metricRead",
         "incident.metricReview",
         "incident.updates",
@@ -14265,14 +14401,19 @@
               "operations": [
                 "work.get",
                 "delivery.get",
+                "delivery.correlate",
                 "file.list",
                 "incident.metricReview",
                 "incident.metricRead",
+                "incident.logReview",
+                "incident.logRead",
                 "delivery.pullReview",
-                "delivery.pullRead"
+                "delivery.pullRead",
+                "delivery.actionsReview",
+                "delivery.actionsRead"
               ],
               "boundary": "current authority for each operation",
-              "effect": "/observe · work.get; delivery.get; file.list; incident.metricReview; incident.metricRead; delivery.pullReview; delivery.pullRead",
+              "effect": "/observe · work.get; delivery.get; delivery.correlate; file.list; incident.metricReview; incident.metricRead; incident.logReview; incident.logRead; delivery.pullReview; delivery.pullRead; delivery.actionsReview; delivery.actionsRead",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -14286,7 +14427,11 @@
             }
           ],
           "handlerSites": [
-            147
+            259,
+            301,
+            302,
+            303,
+            304
           ],
           "component": {
             "intent": "Review an exact query before one local relay observation",
@@ -14294,9 +14439,9 @@
             "recovery": "open a new review after an error or expiry",
             "automaticReplay": false
           },
-          "handlerLines": 1,
-          "handlerDigest": "938756ff732da11b494e1a1342fb64f65ded2c9a76300d0af8b0c86fb7be24c6",
-          "reviewedSourceDigest": "624ad9a294fb237eaed68a4744d0f35586f3f250e45263738492d17626a77182"
+          "handlerLines": 5,
+          "handlerDigest": "2458b1b3993b1e548aac8da106fd34208d0896672c5ef72ffc9b549359082e73",
+          "reviewedSourceDigest": "e267f838b885d54e0cc33b2ea17f0dae088d8abbd8821e46d5eba261056af424"
         },
         {
           "path": "src/studio-terminal.ts",
@@ -15117,14 +15262,19 @@
               "operations": [
                 "work.get",
                 "delivery.get",
+                "delivery.correlate",
                 "file.list",
                 "incident.metricReview",
                 "incident.metricRead",
+                "incident.logReview",
+                "incident.logRead",
                 "delivery.pullReview",
-                "delivery.pullRead"
+                "delivery.pullRead",
+                "delivery.actionsReview",
+                "delivery.actionsRead"
               ],
               "boundary": "current authority for each operation",
-              "effect": "/observe · work.get; delivery.get; file.list; incident.metricReview; incident.metricRead; delivery.pullReview; delivery.pullRead",
+              "effect": "/observe · work.get; delivery.get; delivery.correlate; file.list; incident.metricReview; incident.metricRead; incident.logReview; incident.logRead; delivery.pullReview; delivery.pullRead; delivery.actionsReview; delivery.actionsRead",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -15708,7 +15858,7 @@
           },
           "handlerLines": 111,
           "handlerDigest": "8ee8aaff84bdd0034da30eeb72570b3f9c801090dfa41c429ebae25f7c04750b",
-          "reviewedSourceDigest": "c0fec543d58ddb8e4d41ab89e9f8cfa7dabf432439ae256f7c9ce5a39c319e53"
+          "reviewedSourceDigest": "3f9633fb2039169be9d069933dd527645f09a4632b6f0785d993763750f70509"
         }
       ]
     },
@@ -16850,6 +17000,8 @@
         "assistant.reviewSource",
         "assistant.route",
         "assistant.select",
+        "delivery.actionsRead",
+        "delivery.actionsReview",
         "delivery.pullRead",
         "delivery.pullReview",
         "document.create",
@@ -16886,6 +17038,8 @@
         "folder.revoke",
         "home.save",
         "inbox.list",
+        "incident.logRead",
+        "incident.logReview",
         "incident.metricRead",
         "incident.metricReview",
         "incident.updates",
@@ -17381,7 +17535,7 @@
           },
           "handlerLines": 34,
           "handlerDigest": "26ba0da108b679abd58d7ede7cd8cccde772feada6ae730e95b32c026916c45f",
-          "reviewedSourceDigest": "42d77655a8c46de81ff0c9ec81f5f83f2f4b6545119c0257a6c9f1ac4a57259a"
+          "reviewedSourceDigest": "d5e75235a370d96b3c5429a03235a3d7630e84b30668381255224e5274ddee95"
         }
       ]
     }

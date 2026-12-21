@@ -37,7 +37,18 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
     pull:{id:303,number:15,url:'https://api.github.com/repos/'+repository+'/pulls/15',state:'open',draft:false,merged:false,
       closed_at:null,merged_at:null,updated_at:new Date(observedAt-1000).toISOString(),title:pr.title,body:pr.body,
       base:{repo,ref:base,sha:target.baseCommit},head:{repo,ref:head,sha:target.headCommit}}};
-  let metrics=0,pulls=0;
+  const when=seconds=>new Date(observedAt-seconds*1000).toISOString();
+  const url='https://api.github.com/repos/'+repository+'/actions/runs/21';
+  const linked={id:303,number:15,base:{ref:base,sha:target.baseCommit,repo:{id:11}},head:{ref:head,sha:target.headCommit,repo:{id:11}}};
+  const run={id:21,url,workflow_id:9,event:'pull_request',run_attempt:1,status:'completed',conclusion:'success',
+    head_branch:head,head_sha:target.headCommit,created_at:when(150),run_started_at:when(120),updated_at:when(80),
+    repository:repo,head_repository:repo,pull_requests:[linked]};
+  const unit={id:123,name:'unit',run_id:21,run_attempt:1,run_url:url,head_sha:target.headCommit,status:'completed',
+    conclusion:'success',started_at:when(110),completed_at:when(90)};
+  const snapshot={schemaVersion:2,source:'github_actions',target,observedAt,currentRun:run,attempts:[
+    {run,perPage:30,jobPages:[{page:1,response:{total_count:1,jobs:[unit]}}],testedBases:[{jobId:123,baseCommit:target.baseCommit}]}]};
+  const history=await file('actions.json','ci',JSON.stringify(snapshot));
+  let metrics=0,pulls=0,logs=0,runs=0;
   const relay=createServer((req,res)=>{
     assert.equal(req.method,'GET');
     for(const key of ['cookie','referer','authorization','proxy-authorization'])assert.equal(req.headers[key],undefined);
@@ -45,6 +56,19 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
     const url=new URL(req.url,'http://127.0.0.1');
     res.writeHead(200,{'Content-Type':'application/json'});
     if(req.url==='/repos/daylist/quota/pulls/15'){pulls++;res.end(JSON.stringify(result));return}
+    if(req.url==='/repos/daylist/quota/actions/runs/21'){
+      runs++;
+      res.end(JSON.stringify({version:1,observedAt:Date.now(),run:{...run,run_attempt:2,conclusion:'failure',
+        run_started_at:when(55),updated_at:when(3)}}));return;
+    }
+    if(url.pathname==='/loki/api/v1/query'){
+      assert.equal(url.searchParams.get('query'),'count_over_time({environment="test",service="router"} |= "error" [300s])');
+      const at=url.searchParams.get('time');
+      assert.match(at,/^\d+000000000$/);
+      logs++;
+      res.end(JSON.stringify({status:'success',data:{resultType:'vector',result:[{
+        metric:{environment:'test',service:'router'},value:[Number(at.slice(0,-9)),'0']}]}}));return;
+    }
     assert.equal(url.pathname,'/api/v1/query');
     assert.equal(url.searchParams.get('query'),'{__name__="queue_depth",environment="test",service="router"}[300s]');
     const now=Number(url.searchParams.get('time'));
@@ -73,6 +97,17 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
     await chart.getByText('7.125',{exact:true}).waitFor();
     assert.equal(metrics,1);assert.equal(await confirm.isVisible(),false);
     await action('clear').click();
+    await chart.locator('[name=observation]').selectOption('log');
+    await chart.locator('[name=category]').selectOption('error');
+    await chart.locator('[name=range]').selectOption('300');
+    await action('review').click();await confirm.waitFor();
+    assert.equal(logs,0);
+    await confirm.click();
+    await chart.locator('[data-log-count]').waitFor();
+    assert.match(await chart.locator('[data-log-count]').innerText(),/\b0\b/);
+    assert.equal(logs,1);
+    await chart.locator('[name=observation]').selectOption('metric');
+    assert.equal(await chart.locator('[data-log-count]').count(),0);
     await display(scope,sessionId,'plan');
     await page.locator('[data-act=adaptive-delivery]').first().click();
     await page.locator('[data-ad-action=delivery-open]').first().click();
@@ -95,25 +130,43 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
     await comparison.getByText('Pull request · reported match',{exact:true}).waitFor();
     assert.equal(pulls,1);
     assert.doesNotMatch(await comparison.innerText(),/Private details/);
+    await action('clear').click();
+    await form.locator('[name=pipelineFileId]').selectOption(history);
+    await form.locator('button[type=submit]').click();
+    await comparison.locator('summary').first().click();
+    await comparison.locator('[name=observation]').selectOption('actions');
+    await comparison.locator('[name=port]').fill(port);
+    await action('review').click();await confirm.waitFor();
+    assert.equal(runs,0);
+    await confirm.click();
+    await comparison.locator('[data-actions-status=rerun]').waitFor();
+    assert.equal(runs,1);
+    assert.doesNotMatch(await comparison.innerText(),/Private details/);
     assert.deepEqual(errors,[]);
-    console.log('Chrome · reviewed Prometheus and PR observations, cancellation on blur and changed evidence.');
+    console.log('Chrome · Prometheus, explicit Loki zero, pull observation and a later Actions rerun. Blur and changed evidence canceled prior reviews.');
     const inbox=(await call('inbox.list')).items;
     const open=t=>'/work '+(1+inbox.findIndex(v=>v.taskId===t.taskId));
     const metric='/observe metric '+port+' queue_depth 300 router test';
     const pull=['/observe pull',port,deliveryId,decision,ci].join(' ');
+    const log='/observe log '+port+' error 300 router test';
+    const actions=['/observe actions',port,deliveryId,decision,history].join(' ');
     const terminal=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:12000});
     let output='';
     terminal.stdout.on('data',chunk=>output+=chunk);terminal.stderr.resume();
     const done=once(terminal,'close');
     terminal.stdin.end(['/work',open(intake),metric,'/incident timeline','/observe metric confirm',metric,'/observe metric confirm',
-      '/observe metric confirm','/work',open(scope),pull,'/observe pull confirm','/observe pull confirm','/quit',''].join('\n'));
+      '/observe metric confirm',log,'/observe metric confirm',log,'/observe log confirm','/observe log confirm',
+      '/work',open(scope),pull,'/observe pull confirm','/observe pull confirm',
+      actions,'/observe cancel','/observe actions confirm',actions,'/observe actions confirm','/quit',''].join('\n'));
     const [code]=await done;
     assert.equal(code,0);
-    assert.equal(metrics,2);assert.equal(pulls,2);
+    assert.equal(metrics,2);assert.equal(pulls,2);assert.equal(logs,2);assert.equal(runs,2);
     assert.match(output,/7\.125/);
     assert.match(output,/PR reported match/);
-    assert.equal(output.match(/One read consumed/g)?.length,2);
-    assert.doesNotMatch(output,/metricToken|pullToken|Private details/);
+    assert.match(output,/Reported matching lines · 0/);
+    assert.match(output,/Run comparison · rerun/);
+    assert.equal(output.match(/One read consumed/g)?.length,4);
+    assert.doesNotMatch(output,/metricToken|logToken|pullToken|actionsToken|Private details/);
     console.log('Studio · interrupted review and replay denied, original incident and PR comparison available on explicit confirmation.');
   }finally{relay.closeAllConnections();relay.close()}
 }

@@ -126,6 +126,12 @@ rig.fixture.replay.service.\(replacement.rawValue) = @form
 rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.incident.investigation rig.delivery.githubActions rig.imported.page = @view
 rig.incident.metric.target rig.incident.metric.confirm rig.delivery.pullPort = @form
 rig.incident.metric.clear rig.incident.metric.samples rig.delivery.pullDismiss = @view
+rig.incident.log.target rig.incident.log.confirm rig.delivery.readbackKind rig.delivery.actionsPort = @form
+rig.incident.log.clear rig.incident.log.count rig.delivery.actionsDismiss = @view
+rig.incident.log.review = incident.logReview
+rig.incident.log.read = incident.logRead
+rig.delivery.actionsReview = delivery.actionsReview
+rig.delivery.actionsRead = delivery.actionsRead
 rig.incident.metric.review = incident.metricReview
 rig.incident.metric.read = incident.metricRead
 rig.delivery.pullReview = delivery.pullReview
@@ -150,8 +156,8 @@ group('incident-updates.js',`
 incident-details incident-citations = @view
 `);
 group('observations.js',`
-relay-review = incident.metricReview delivery.pullReview
-relay-read = incident.metricRead delivery.pullRead
+relay-review = incident.metricReview incident.logReview delivery.pullReview delivery.actionsReview
+relay-read = incident.metricRead incident.logRead delivery.pullRead delivery.actionsRead
 relay-clear = @view
 `);
 group('Web',`
@@ -436,7 +442,7 @@ group('Studio',`
 /related = project.get task.create work.list session.open work.get flow.list
 /task /signals /incident = work.get
 /updates = incident.updates
-/observe = work.get delivery.get file.list incident.metricReview incident.metricRead delivery.pullReview delivery.pullRead
+/observe = work.get delivery.get delivery.correlate file.list incident.metricReview incident.metricRead incident.logReview incident.logRead delivery.pullReview delivery.pullRead delivery.actionsReview delivery.actionsRead
 /open /resume = session.open session.resume
 /brief = assistant.brief
 /ask = assistant.route

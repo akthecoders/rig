@@ -5,6 +5,7 @@ import {compareFiles,recoveryPatch} from './delivery/compare-files.ts';
 import {checkoutBasis} from './delivery/basis.ts';
 import {reviewCheckout} from './delivery/checkout-review.ts';
 import {replacement} from './model/replacement.ts';
+import {actionsBasis} from './direct/actions.ts';
 import {drive,type WorkModels} from './voice-work.ts';
 import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
 import {goalReport} from './goals/report.ts';
@@ -780,12 +781,15 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   function currentPrivateProject(p:string){
     try{return !!ownedProject(p)}catch{return false}
   }
-  const observations=observationReviews((p,a,rid,metric)=>transaction(db,()=>{
+  const observations=observationReviews((p,a,rid,kind)=>transaction(db,()=>{
     const generation=incidentAuthority(p,a.contextId);
     const ctx=checkSession(p,a,rid);
     if(!canUseFiles(p)||ctx.target!=='checkout')missing();
     const authority=digest([owner,generation,project(p).localRevision,ctx.taskRevision,ctx.checkpointRevision]);
-    if(!metric)return {authority,pull:delivery(db,p,ctx).pullBasis(a)};
+    if(kind==='pull'||kind==='actions'){
+      const {pull,pipelineText}=delivery(db,p,ctx).pullReview(a);
+      return {authority,pull:kind==='actions'?actionsBasis(pull,pipelineText):pull};
+    }
     const view=incidentInvestigation(db,p,ctx);
     if(!view||view.status==='unavailable')missing();
     return {authority,metric:view.basis,validUntil:view.validUntil};
@@ -1178,7 +1182,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(p)fail(400,'No project filter expected.');
       only(a,'');
       return {...owner,contextId:issue('context','',{},8*3600_000),projects:db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY name,id').all().map(r=>project(String(r.id))),
-        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1']:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentUpdates.v1','deliveryReadback.v1']:[]),
+        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1']:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryActionsReadback.v1']:[]),
           ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
     }
     resolve(a.contextId,'context','');
@@ -1299,7 +1303,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         return result;
       });
     }
-    if(op==='incident.metricReview'||op==='incident.metricRead'||op==='delivery.pullReview'||op==='delivery.pullRead'){
+    if(op==='incident.metricReview'||op==='incident.metricRead'||op==='incident.logReview'||op==='incident.logRead'||
+       op==='delivery.pullReview'||op==='delivery.pullRead'||op==='delivery.actionsReview'||op==='delivery.actionsRead'){
       if(voiceReceipt||team||!p)missing();
       return observations.request(op,p,a,rid,requestSignal);
     }

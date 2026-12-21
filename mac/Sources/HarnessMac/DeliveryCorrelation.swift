@@ -251,7 +251,7 @@ struct DeliveryCorrelationView: View {
                         if let comparison, comparison.choice == selection, fields != nil {
                             CorrelationDetails(report:comparison.report,at:comparison.at)
                         }
-                        if expanded, c.model.capabilities.contains("deliveryReadback.v1"),
+                        if expanded, c.model.capabilities.contains("deliveryReadback.v1") || c.model.capabilities.contains("deliveryActionsReadback.v1"),
                            draft.str("status") == "reviewed", draft.obj("proof")["current"] as? Bool == true {
                             pullReadback
                         }
@@ -282,10 +282,10 @@ struct DeliveryCorrelationView: View {
                 return current && expanded && !stale && token == pin && choice == selection &&
                     authority == scope && ids.allSatisfy { versions[$0] == now[$0] } &&
                     privatePresentationProject(c.model.projects,id:c.project) != nil &&
-                    c.model.capabilities.contains("deliveryReadback.v1")
+                    (c.model.capabilities.contains("deliveryReadback.v1") || c.model.capabilities.contains("deliveryActionsReadback.v1"))
             }.id(pin)
         } else if selection.policy == nil || selection.pipeline == nil {
-            Text("Select the policy and CI inventory to review an optional GitHub pull request read through a local relay.")
+            Text("Select the policy and CI inventory to compare a GitHub pull request through a local relay. Version 2 Actions history also supports checking the latest run.")
                 .font(.callout).foregroundStyle(.secondary)
         }
     }

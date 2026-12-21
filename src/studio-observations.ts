@@ -1,24 +1,33 @@
 import {digest,id,isRecord,only,type Data} from './contracts.ts';
 import {directEndpoint,directTarget} from './direct/index.ts';
 import {prometheusQuery,type PrometheusQuery} from './direct/prometheus.ts';
+import {lokiQuery,type LokiQuery} from './direct/loki.ts';
+import {actionsEndpoint,type ActionsTarget} from './direct/actions.ts';
 import {snapshotEvidenceId,snapshotRoute} from './snapshot-evidence.ts';
 
 const metricUsage='/observe metric PORT METRIC SECONDS SERVICE ENVIRONMENT [LABEL=VALUE ...]';
+const logUsage='/observe log PORT CATEGORY SECONDS SERVICE ENVIRONMENT [LABEL=VALUE ...]';
 const pullUsage='/observe pull PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE_ID';
+const actionsUsage='/observe actions PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE_ID';
 export const observationHelp=[
   'Metrics      '+metricUsage,
+  'Loki count   '+logUsage,
   'Pull request '+pullUsage,
-  'One GET      Review the exact local request first. Next use /observe metric confirm or /observe pull confirm.'
+  'Actions run  '+actionsUsage,
+  'One GET      Review the exact local request first. Next use /observe KIND confirm or /observe cancel.'
 ];
 
 type Scope={projectId:string;contextId:string;workItemId:string;taskId:string;sessionId:string;kind:string};
 type Call=(operation:string,input?:Data,signal?:AbortSignal)=>Promise<Data>;
 type Say=(...parts:unknown[])=>void;
+type DeliverySelection={fields:Data;fingerprint:string;endpoint:string};
 type Selection=
   |{kind:'metric';query:PrometheusQuery;basis:string}
-  |{kind:'pull';fields:Data;fingerprint:string;endpoint:string};
+  |{kind:'log';query:LokiQuery;basis:string}
+  |(DeliverySelection&{kind:'pull'})
+  |(DeliverySelection&{kind:'actions';review:ReturnType<typeof reviewedActions>});
 type Offer=Selection&{scope:string;token:string;expiresAt:number;start:number;until:number;deadline:number};
-const capable={metric:'incidentMetrics.v1',pull:'deliveryReadback.v1'};
+const capable={metric:'incidentMetrics.v1',log:'incidentLogs.v1',pull:'deliveryReadback.v1',actions:'deliveryActionsReadback.v1'};
 const hash=(s:unknown)=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const revision=(s:unknown)=>typeof s==='string'&&/^[1-9]\d{0,18}$/.test(s);
 const clock=(n:number)=>Number.isSafeInteger(n)&&n>0&&n<=253402300799999;
@@ -35,16 +44,18 @@ function portOf(value:string){
     throw new Guidance('Choose a local relay port from 1024 to 65535.');
   return Number(value);
 }
-function metricTarget(args:string[]){
-  const [port,metric,range,service,environment,...extra]=args;
-  if(args.length<5||args.length>10||!['300','900','1800','3600'].includes(range))throw new Guidance(metricUsage);
+function incidentTarget(kind:'metric'|'log',args:string[]){
+  const [port,name,range,service,environment,...extra]=args;
+  if(args.length<5||args.length>10||!['300','900','1800','3600'].includes(range))
+    throw new Guidance(kind==='metric'?metricUsage:logUsage);
   const labels:Data={service,environment};
   for(const field of extra){
     const pair=/^(job|instance|namespace|region|cluster)=([^=]+)$/.exec(field);
     if(!pair||Object.hasOwn(labels,pair[1]))throw new Guidance('Use each optional label once. See /observe help.');
     labels[pair[1]]=pair[2];
   }
-  return prometheusQuery({port:portOf(port),metric,rangeSeconds:Number(range),labels}).target;
+  const common={port:portOf(port),rangeSeconds:Number(range),labels};
+  return kind==='metric'?prometheusQuery({...common,metric:name}).target:lokiQuery({...common,category:name}).target;
 }
 
 // Match the saved file versions that were selected locally, including a
@@ -78,17 +89,22 @@ const unavailable=new Set([
   'The selected series contains no samples in this window.',
   'The series includes a nonfinite reading.'
 ]);
-function metricLines(row:Data,offer:Offer&{kind:'metric'},started:number){
+function incidentReading(row:Data,offer:Offer&{kind:'metric'|'log'},started:number){
   only(row,'version basis expiresAt query reading');
   const {query,reading}=row;
   if(row.version!==1||row.basis!==offer.basis||row.expiresAt!==offer.expiresAt||
     !isRecord(query)||digest(query)!==digest(offer.query)||!isRecord(reading))refuse();
-  const {version,status,observedAt,points,omitted,gaps,stamp}=reading;
-  if(version!==1||!hash(stamp)||!clock(observedAt)||observedAt<started||observedAt>Date.now()||
-    !Array.isArray(points)||points.length>24||!Number.isInteger(omitted)||omitted<0||points.length+omitted>1024||
+  const {version,observedAt,stamp}=reading;
+  if(version!==1||!hash(stamp)||!clock(observedAt)||observedAt<started||observedAt>Date.now())refuse();
+  return reading;
+}
+function metricLines(row:Data,offer:Offer&{kind:'metric'},started:number){
+  const reading=incidentReading(row,offer,started);
+  const {status,observedAt,points,omitted,gaps}=reading;
+  if(!Array.isArray(points)||points.length>24||!Number.isInteger(omitted)||omitted<0||points.length+omitted>1024||
     omitted&&points.length!==24||!Array.isArray(gaps)||gaps.length>5||
     gaps.some(s=>typeof s!=='string'||!coverage.has(s)&&!/^[1-9]\d{0,3} intervals between samples exceed 120 seconds\.$/.test(s)))refuse();
-  const lines=['Prometheus relay · observed '+utc(observedAt)+' · '+query.expression];
+  const lines=['Prometheus relay · observed '+utc(observedAt)+' · '+offer.query.expression];
   if(status==='unknown'){
     if(points.length||omitted||gaps.length)refuse();
     const reason=unavailable.has(reading.reason)?reading.reason:'Check the exact labels, scalar samples and any relay notices.';
@@ -108,14 +124,44 @@ function metricLines(row:Data,offer:Offer&{kind:'metric'},started:number){
   return [...lines,'Reported samples only. Units, cause and current service health remain unverified.'];
 }
 
-function pullLines(row:Data,offer:Offer&{kind:'pull'}){
+const logUnavailable=new Set([
+  'The relay did not supply a successful count query.',
+  'The response included provider notices. The count is withheld.',
+  'No series was reported. The count is unknown.',
+  'Multiple series were reported. Choose more specific labels.',
+  'The reported labels differ from the reviewed selector.',
+  'The count was evaluated outside the reviewed instant.'
+]);
+function logLines(row:Data,offer:Offer&{kind:'log'},started:number){
+  const reading=incidentReading(row,offer,started);
+  const {status,observedAt,stamp,reason,count}=reading;
+  const common='version observedAt status reason stamp';
+  only(reading,status==='reported'?common+' count':common);
+  const lines=['Loki relay · observed '+utc(observedAt)+' · '+offer.query.expression,
+    'Selected window · '+utc(offer.query.from)+' through '+utc(offer.query.to)];
+  if(status==='unknown'){
+    if(!logUnavailable.has(reason)||stamp!==digest(['loki.count.v1',offer.query,status,reason]))refuse();
+    return [...lines,'Log count unknown. '+reason];
+  }
+  if(status!=='reported'||!Number.isSafeInteger(count)||count<0||
+    stamp!==digest(['loki.count.v1',offer.query,status,count]))refuse();
+  return [...lines,'Reported matching lines · '+count+' · case-sensitive text “'+offer.query.target.category+'”.',
+    'Log coverage, event counts and service health remain unverified.'];
+}
+
+function deliveryObservation(row:Data,offer:DeliverySelection){
   const {observation,...echo}=row;
   if(digest(echo)!==offer.fingerprint||!isRecord(observation))refuse();
-  const {status,ciStatus,observedAt,updatedAt}=observation;
-  if(observation.version!==1||observation.origin!=='supplied_relay'||observation.rollback!=='not_observed'||
+  if(observation.version!==1||observation.origin!=='supplied_relay'||
     !Array.isArray(observation.effects)||observation.effects.length||
     ['applicationAllowed','executionAllowed','submissionAllowed','retryAllowed'].some(key=>observation[key]!==false)||
-    !['reported_pass','reported_fail','needs_review'].includes(ciStatus)||
+    !['reported_pass','reported_fail','needs_review'].includes(observation.ciStatus))refuse();
+  return observation;
+}
+function pullLines(row:Data,offer:Offer&{kind:'pull'}){
+  const observation=deliveryObservation(row,offer);
+  const {status,ciStatus,observedAt,updatedAt}=observation;
+  if(observation.rollback!=='not_observed'||
     !['unknown','merged','closed','retargeted','moved','protection_changed','draft','edited','needs_review','reported_match'].includes(status))refuse();
   const lines=['Local relay · '+offer.endpoint,'PR '+status.replaceAll('_',' ')+' · supplied CI '+ciStatus.replaceAll('_',' ')];
   if(status==='unknown')lines.push('Confirm the pull request, branch tips and protection together after collecting CI evidence.');
@@ -136,6 +182,72 @@ function pullLines(row:Data,offer:Offer&{kind:'pull'}){
   return [...lines,'No jobs ran. This comparison cannot establish submission, rollback or recovery.'];
 }
 
+// Correlate the selected private files first. The review response can
+// confirm this target but cannot choose a different workflow or run.
+function reviewedActions(report:Data,delivery:Data,citations:Data,port:number){
+  const {ci}=report,run=ci?.githubActions;
+  if(report.schemaVersion!==3||report.verification!=='supplied_snapshots_only'||
+    report.deliveryId!==delivery.deliveryId||report.revision!==delivery.revision||report.bundleDigest!==delivery.bundle.bundleDigest||
+    report.applicationAllowed!==false||report.executionAllowed!==false||!Array.isArray(report.effects)||report.effects.length||
+    digest(report.citations?.policy)!==digest(citations.policy)||digest(report.citations?.pipeline)!==digest(citations.pipeline)||
+    ci?.origin!=='supplied_snapshot'||ci.coverageComplete!==true||ci.branchTips?.status!=='reported_match'||
+    ci.target?.provider!=='github'||ci.target.repository!==delivery.bundle.repository||
+    !['reported_pass','reported_fail','needs_review'].includes(ci.status)||
+    run?.source!=='github_actions'||run.schemaVersion!==2||run.origin!=='supplied_snapshot'||
+    !Array.isArray(run.history)||run.history.length!==run.attempt)
+    throw new Guidance('Choose a complete GitHub Actions v2 history and matching v3 policy with current branch tips.');
+  const {runId,workflowId,attempt}=run;
+  const target:ActionsTarget={provider:'github_actions',port,project:delivery.bundle.repository,runId,workflowId,attempt};
+  const endpoint=actionsEndpoint(target);
+  const latest=run.history.at(-1);
+  const {baseObservedAt,headObservedAt}=ci.branchTips;
+  if(latest?.attempt!==attempt||latest.status!=='completed'||run.status!==latest.status||
+    !['success','failure'].includes(latest.conclusion)||latest.conclusion!==run.conclusion||
+    !Number.isInteger(latest.totalCount)||latest.totalCount<1||latest.totalCount>96||
+    !clock(latest.startedAt)||!clock(latest.updatedAt)||latest.startedAt>latest.updatedAt||
+    !clock(ci.observedAt)||latest.updatedAt>ci.observedAt||
+    ![baseObservedAt,headObservedAt].every(at=>clock(at)&&at>=ci.observedAt&&at<=Date.now()))refuse();
+  const ciStatus=ci.status==='reported_pass'&&delivery.ci?.status==='reported_fail'?'needs_review':ci.status;
+  return {target,endpoint,ciStatus,conclusion:latest.conclusion,jobs:latest.totalCount,
+    startedAt:latest.startedAt,updatedAt:latest.updatedAt,evidenceAt:Math.max(baseObservedAt,headObservedAt)};
+}
+
+const jobCount=(jobs:number)=>jobs===1?'1 job':jobs+' jobs';
+function actionsLines(row:Data,offer:Offer&{kind:'actions'}){
+  const observation=deliveryObservation(row,offer);
+  const {target,ciStatus,conclusion:prior,jobs,startedAt:priorStart,updatedAt:priorUpdate}=offer.review;
+  const {status,observedAt,attempt,runStatus,conclusion,startedAt,updatedAt,refsMatch,baseMoved,headMoved}=observation;
+  const common='version origin ciStatus status reason reviewedAttempt reviewedStatus reviewedConclusion reviewedUpdatedAt reviewedJobs '+
+    'submissionAllowed retryAllowed applicationAllowed executionAllowed effects';
+  only(observation,status==='unknown'?common:common+' observedAt attempt runStatus conclusion startedAt updatedAt refsMatch baseMoved headMoved');
+  if(observation.ciStatus!==ciStatus||observation.reviewedAttempt!==target.attempt||observation.reviewedStatus!=='completed'||
+    observation.reviewedConclusion!==prior||observation.reviewedJobs!==jobs||observation.reviewedUpdatedAt!==priorUpdate)refuse();
+  const lines=['GitHub Actions · local relay · '+offer.endpoint,
+    'Supplied CI '+ciStatus.replaceAll('_',' ')+' · attempt '+target.attempt+' · '+prior+' · '+jobCount(jobs)+' · updated '+utc(priorUpdate)];
+  if(status==='unknown')lines.push('Run comparison unknown. Refresh the complete history and review a current observation.');
+  else{
+    const now=Date.now();
+    if(!clock(observedAt)||observedAt>now||observedAt<Math.max(offer.review.evidenceAt,now-60_000)||!clock(startedAt)||!clock(updatedAt)||
+      startedAt>updatedAt||updatedAt>observedAt||!Number.isInteger(attempt)||attempt<1||attempt>32||
+      ![refsMatch,baseMoved,headMoved].every(flag=>typeof flag==='boolean')||
+      !['queued','in_progress','completed','requested','waiting','pending'].includes(runStatus)||
+      (runStatus==='completed'?!['success','failure','cancelled','skipped','neutral','timed_out','action_required',
+        'stale','startup_failure'].includes(conclusion):conclusion!==null))refuse();
+    const expected=attempt<target.attempt||updatedAt<priorUpdate?'older':attempt>target.attempt?'rerun':
+      !refsMatch?'retargeted':baseMoved||headMoved?'moved':
+      startedAt!==priorStart||updatedAt!==priorUpdate||prior!==conclusion?'changed':
+      ciStatus==='reported_pass'&&prior==='success'?'reported_match':'needs_review';
+    if(status!==expected)refuse();
+    lines.push('Run comparison · '+status.replaceAll('_',' ')+' · observed '+utc(observedAt),
+      'Relay attempt '+attempt+' · '+(conclusion??runStatus).replaceAll('_',' ')+' · started '+utc(startedAt)+' · updated '+utc(updatedAt),
+      'Branch names '+(refsMatch?'match':'differ')+' · base commit '+(baseMoved?'differs':'matches')+
+      ' · head commit '+(headMoved?'differs':'matches'));
+    if(status==='needs_review')lines.push('Prior CI concerns remain open.');
+    else if(status!=='reported_match')lines.push('Review a fresh export covering all attempts and jobs.');
+  }
+  return [...lines,'Jobs, tested bases, builds and deployment remain unverified. No execution, submission, approval or retry.'];
+}
+
 export function studioObservations(call:Call,current:()=>Scope|undefined,has:(name:string)=>boolean,say:Say,signal?:AbortSignal){
   let pending:Offer|undefined,active:AbortController|undefined,timer:ReturnType<typeof setTimeout>|undefined;
   function reset(){
@@ -153,15 +265,18 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
     if(!arg||arg==='help'){
       for(const line of observationHelp)say(line);
       say('Seconds · 300, 900, 1800 or 3600. Optional labels · job, instance, namespace, region, cluster.');
+      say('Log category · error, timeout, restart or rejected. Count lines containing this exact case-sensitive text in one stream.');
       say('Use /deliveries and /proposal-files for IDs. Select a reviewed patch, v3 policy and complete CI inventory.');
+      say('Actions requires GitHub Actions v2 history for the same repository and pull request.');
       say('Only enter nonsecret selectors. Terminal scrollback may retain commands and readings.');
       return;
     }
     const [kind,...args]=arg.split(/\s+/);
-    if(arg.length>900||/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(arg)||kind!=='metric'&&kind!=='pull')
-      throw new Guidance('Choose /observe metric or /observe pull. See /observe help.');
+    if(arg.length>900||/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(arg)||kind!=='metric'&&kind!=='log'&&kind!=='pull'&&kind!=='actions')
+      throw new Guidance('Choose metric, log, pull or actions. See /observe help.');
     const at=current(),capability=capable[kind];
-    if(!at||!has(capability)||kind==='metric'&&at.kind!=='incident')throw new Guidance(kind==='metric'?
+    const incident=kind==='metric'||kind==='log';
+    if(!at||!has(capability)||incident&&at.kind!=='incident')throw new Guidance(incident?
       'Open an eligible private incident intake session first.':'Open the private task that owns this reviewed delivery.');
     const scope=digest(at),request=new AbortController();
     active=request;
@@ -181,36 +296,42 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
       if(confirm){
         if(!prior||prior.kind!==kind||prior.scope!==scope||!valid(prior))
           throw new Guidance('Review this exact observation first. Confirm it as the next command before expiry.');
-        const row=prior.kind==='metric'?
-          await local('incident.metricRead',{basis:prior.basis,metricToken:prior.token}):
-          await local('delivery.pullRead',{...prior.fields,pullToken:prior.token});
-        const lines=prior.kind==='metric'?metricLines(row,prior,start):pullLines(row,prior);
+        let lines:string[];
+        switch(prior.kind){
+          case 'metric':lines=metricLines(await local('incident.metricRead',{basis:prior.basis,metricToken:prior.token}),prior,start);break;
+          case 'log':lines=logLines(await local('incident.logRead',{basis:prior.basis,logToken:prior.token}),prior,start);break;
+          case 'pull':lines=pullLines(await local('delivery.pullRead',{...prior.fields,pullToken:prior.token}),prior);break;
+          case 'actions':lines=actionsLines(await local('delivery.actionsRead',{...prior.fields,actionsToken:prior.token}),prior);break;
+        }
         if(!valid(prior))refuse();
         say('One read consumed. No result was attached to work or sent to Chat.');
         for(const line of lines)say(line);
         return;
       }
       let selection:Selection,token:string,expiresAt:number,limit:number,details:string[];
-      if(kind==='metric'){
-        const target=metricTarget(args);
+      if(incident){
+        const target=incidentTarget(kind,args);
         const task=await local('work.get'),intake=task.incoming,view=intake?.investigation;
         if(task.taskId!==at.taskId||task.workItemId!==at.workItemId||intake?.sessionId!==at.sessionId||
           intake.kind!=='incident'||view?.version!==1||!hash(view.basis)||
           !['unknown','recent','conflict','historical'].includes(view.status))
-          throw new Guidance('Reopen the original private intake and inspect /incident before choosing a metric.');
+          throw new Guidance('Reopen the original private intake and inspect /incident before choosing a reading.');
         const {basis}=view;
-        const {metricToken,basis:echo,expiresAt:end,...reply}=await local('incident.metricReview',{basis,target});
+        const {[kind==='metric'?'metricToken':'logToken']:handle,basis:echo,expiresAt:end,...reply}=kind==='metric'?
+          await local('incident.metricReview',{basis,target}):await local('incident.logReview',{basis,target});
         if(echo!==basis||!clock(reply.to)||reply.to>Date.now()||reply.to<Math.floor(start/1000)*1000)refuse();
-        const query=prometheusQuery(target,reply.to);
+        selection=kind==='metric'?{kind,query:prometheusQuery(target,reply.to),basis}:{kind,query:lokiQuery(target,reply.to),basis};
+        const {query}=selection;
         if(digest(query)!==digest(reply)||end>query.to+60_000)refuse();
-        selection={kind,query,basis};
-        token=id(metricToken);
+        token=id(handle);
         expiresAt=end;
         limit=view.validUntil??end;
-        details=['GET '+query.endpoint,query.expression,'Original samples after '+utc(query.from)+' through '+utc(query.to)+'.',
-          'The local relay receives the metric, labels and time window. The incident text stays private.'];
+        details=['GET '+query.endpoint,query.expression,
+          (kind==='metric'?'Original samples after ':'Matching log lines after ')+utc(query.from)+' through '+utc(query.to)+'.',
+          kind==='metric'?'The local relay receives the metric, labels and time window. The incident text stays private.':
+            'The relay receives the case-sensitive category, exact labels and window. Count only. No incident text or log lines.'];
       }else{
-        if(args.length!==4)throw new Guidance(pullUsage);
+        if(args.length!==4)throw new Guidance(kind==='pull'?pullUsage:actionsUsage);
         const port=portOf(args[0]),deliveryId=id(args[1]),branchPolicyFileId=id(args[2]),pipelineFileId=id(args[3]);
         if(branchPolicyFileId===pipelineFileId)throw new Guidance('Choose distinct policy and CI files.');
         const delivery=await local('delivery.get',{deliveryId});
@@ -226,22 +347,37 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
         const {files}=await local('file.list');
         const citations={policy:evidence(files,branchPolicyFileId,'decision',grant,at.sessionId),
           pipeline:evidence(files,pipelineFileId,'ci',grant,at.sessionId)};
-        const {pullToken,...reply}=await local('delivery.pullReview',{...fields,port});
+        const review=kind==='actions'?reviewedActions(await local('delivery.correlate',{
+          deliveryId,expectedRevision,expectedTaskRevision:bundle.taskRevision,branchPolicyFileId,pipelineFileId
+        }),delivery,citations,port):undefined;
+        const {[kind==='pull'?'pullToken':'actionsToken']:handle,...reply}=kind==='pull'?
+          await local('delivery.pullReview',{...fields,port}):await local('delivery.actionsReview',{...fields,port});
         only(reply,'version deliveryId revision proofId branchPolicyFileId pipelineFileId citations target endpoint expiresAt');
-        const target=directTarget(reply.target);
-        if(reply.version!==1||target.provider!=='github_pull'||target.port!==port||target.project!==bundle.repository||
-          reply.endpoint!==directEndpoint(target)||reply.deliveryId!==deliveryId||reply.revision!==expectedRevision||
+        if(reply.version!==1||reply.deliveryId!==deliveryId||reply.revision!==expectedRevision||
           reply.proofId!==fields.proofId||reply.branchPolicyFileId!==branchPolicyFileId||reply.pipelineFileId!==pipelineFileId||
           digest(reply.citations)!==digest(citations))refuse();
-        selection={kind,fields,fingerprint:digest(reply),endpoint:reply.endpoint};
-        token=id(pullToken);
+        const saved={fields,fingerprint:digest(reply),endpoint:reply.endpoint};
+        if(kind==='pull'){
+          const target=directTarget(reply.target);
+          if(target.provider!=='github_pull'||target.port!==port||target.project!==bundle.repository||
+            reply.endpoint!==directEndpoint(target))refuse();
+          selection={kind,...saved};
+        }else{
+          if(!review||digest(reply.target)!==digest(review.target)||reply.endpoint!==review.endpoint)refuse();
+          selection={kind,...saved,review};
+        }
+        token=id(handle);
         expiresAt=reply.expiresAt;
         limit=delivery.reviewedChecks?.expiresAt??expiresAt;
         details=['GET '+reply.endpoint,'Reviewed delivery '+deliveryId+' · revision '+expectedRevision,
           'Policy '+branchPolicyFileId+' · revision '+citations.policy.source.revision,
-          'CI '+pipelineFileId+' · revision '+citations.pipeline.source.revision,
-          'Only the repository and PR number go to the local relay. It must supply v1 pull, tips and protection observations.',
-          'No submission, patch application or test execution.'];
+          'CI '+pipelineFileId+' · revision '+citations.pipeline.source.revision];
+        if(review)details.push('GitHub Actions · workflow '+review.target.workflowId+' · run '+review.target.runId+
+          ' · supplied attempt '+review.target.attempt+' · '+review.conclusion+' · '+jobCount(review.jobs),
+          'Supplied CI '+review.ciStatus.replaceAll('_',' ')+' · updated '+utc(review.updatedAt),
+          'Only the repository and run ID go to the local relay. Compare the current run. Job results remain unverified.');
+        else details.push('Only the repository and PR number go to the local relay. It must supply v1 pull, tips and protection observations.');
+        details.push('No submission, patch application or test execution.');
       }
       const now=Date.now();
       if(!clock(expiresAt)||expiresAt>now+60_000||!clock(limit))refuse();
@@ -259,6 +395,8 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
       if(error instanceof Guidance)throw error;
       const message=confirm?'The read could not be verified. It may have reached the relay. A fresh review is required.':
         kind==='metric'?'Check the metric, exact labels and incident evidence. See /observe help.':
+        kind==='log'?'Check the log category, exact labels and incident evidence. See /observe help.':
+        kind==='actions'?'Check the reviewed patch, v3 branch policy and GitHub Actions v2 history. See /observe help.':
         'Check the private review, v3 branch policy and CI inventory. See /observe help.';
       const code=isRecord(error)&&error.code;
       if(['NOT_AVAILABLE','ACCESS_DENIED','INVALID_CONTEXT'].includes(code))throw Object.assign(Error(message),{code});

@@ -3,11 +3,27 @@ import SwiftUI
 
 // Only the daemon can contact a relay. Reconstruct the exact GET here so
 // the operator never approves a destination supplied by an unrelated reply.
-struct PrometheusTarget: Equatable {
+protocol IncidentSeriesTarget: Equatable, Sendable {
+    static var logs: Bool { get }
+    var port: Int { get }
+    var rangeSeconds: Int { get }
+    var labels: [String:String] { get }
+    var fields: Record { get }
+    var expression: String { get }
+    func endpoint(to:Int) -> String
+    init?(port:String, selector:String, rangeSeconds:Int, labels:[String:String])
+}
+
+struct PrometheusTarget: IncidentSeriesTarget {
+    static let logs = false
     let port, rangeSeconds: Int
     let metric: String
     let labels: [String:String]
     static let optionalLabels = ["job","instance","region","namespace","cluster"]
+
+    init?(port:String, selector:String, rangeSeconds:Int, labels:[String:String]) {
+        self.init(port:port,metric:selector,rangeSeconds:rangeSeconds,labels:labels)
+    }
 
     init?(port:String, metric:String, rangeSeconds:Int, labels:[String:String]) {
         guard port.utf8.count <= 5, let number = Int(port), String(number) == port,
@@ -53,6 +69,39 @@ struct PrometheusTarget: Equatable {
     }
 }
 
+struct LokiTarget: IncidentSeriesTarget {
+    static let logs = true
+    static let categories = ["error","timeout","restart","rejected"]
+    let port, rangeSeconds: Int
+    let category: String
+    let labels: [String:String]
+
+    init?(port:String, selector:String, rangeSeconds:Int, labels:[String:String]) {
+        self.init(port:port,category:selector,rangeSeconds:rangeSeconds,labels:labels)
+    }
+    init?(port:String, category:String, rangeSeconds:Int, labels:[String:String]) {
+        guard Self.categories.contains(where:{ $0.utf8.elementsEqual(category.utf8) }),
+              let checked = PrometheusTarget(port:port,metric:"log_count",rangeSeconds:rangeSeconds,labels:labels)
+        else { return nil }
+        self.port = checked.port
+        self.rangeSeconds = rangeSeconds
+        self.labels = labels
+        self.category = category
+    }
+    var fields:Record { ["port":port,"category":category,"rangeSeconds":rangeSeconds,"labels":labels] }
+    var expression:String {
+        let selected = labels.keys.sorted().map { $0 + "=\"" + labels[$0,default:""] + "\"" }
+        return "count_over_time({" + selected.joined(separator:",") + "} |= \"\(category)\" [\(rangeSeconds)s])"
+    }
+    func endpoint(to:Int) -> String {
+        // encodeURIComponent preserves parentheses. Append the nanoseconds
+        // as digits so the reviewed instant never passes through a Double.
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn:"-._~()"))
+        let selector = expression.addingPercentEncoding(withAllowedCharacters:allowed) ?? ""
+        return "http://127.0.0.1:\(port)/loki/api/v1/query?query=\(selector)&time=\(to)000000"
+    }
+}
+
 private let queryKeys:Set<String> = ["version","target","from","to","expression","endpoint"]
 private func metricNumber(_ row:Record, _ key:String) -> Int? {
     guard let raw = row[key] as? NSNumber, CFGetTypeID(raw) != CFBooleanGetTypeID(),
@@ -63,21 +112,26 @@ private func metricDigest(_ value:String) -> Bool {
     value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
 }
 
-struct PrometheusReview {
-    let target:PrometheusTarget
+typealias PrometheusReview = IncidentSeriesReview<PrometheusTarget>
+typealias LokiReview = IncidentSeriesReview<LokiTarget>
+
+struct IncidentSeriesReview<Target: IncidentSeriesTarget> {
+    let target:Target
     let token, basis:String
     let from, to, expiresAt:Int
+    private static var tokenKey:String { Target.logs ? "logToken" : "metricToken" }
 
-    init(_ reply:Record, target:PrometheusTarget, basis:String, now:Int) throws {
-        guard Set(reply.keys) == queryKeys.union(["metricToken","basis","expiresAt"]),
-              metricDigest(basis), reply.str("basis") == basis, teamUUID(reply.str("metricToken")),
+    init(_ reply:Record, target:Target, basis:String, now:Int) throws {
+        guard Set(reply.keys) == queryKeys.union([Self.tokenKey,"basis","expiresAt"]),
+              metricDigest(basis), reply.str("basis") == basis, teamUUID(reply.str(Self.tokenKey)),
               let start = metricNumber(reply,"from"), let end = metricNumber(reply,"to"),
               let expires = metricNumber(reply,"expiresAt"), end % 1000 == 0,
+              !Target.logs || end <= 9_223_372_036_000,
               end - start == target.rangeSeconds * 1000, end <= now, now < expires,
               expires <= end + 60_000 else { throw BridgeError.failed }
         self.target = target
         self.basis = basis
-        token = reply.str("metricToken")
+        token = reply.str(Self.tokenKey)
         from = start
         to = end
         expiresAt = expires
@@ -86,20 +140,75 @@ struct PrometheusReview {
 
     func matches(_ query:Record) -> Bool {
         let sent = query.obj("target")
+        let key = Target.logs ? "category" : "metric"
         guard let labels = sent["labels"] as? [String:String], labels.count == target.labels.count,
               labels.allSatisfy({ key,value in target.labels[key]?.utf8.elementsEqual(value.utf8) == true })
         else { return false }
         return metricNumber(query,"version") == 1 && metricNumber(query,"from") == from &&
             metricNumber(query,"to") == to && Set(sent.keys) == Set(target.fields.keys) &&
             metricNumber(sent,"port") == target.port && metricNumber(sent,"rangeSeconds") == target.rangeSeconds &&
-            sent.str("metric").utf8.elementsEqual(target.metric.utf8) &&
+            sent.str(key).utf8.elementsEqual(target.fields.str(key).utf8) &&
             query.str("expression").utf8.elementsEqual(target.expression.utf8) &&
             query.str("endpoint").utf8.elementsEqual(target.endpoint(to:to).utf8)
     }
 
     func readFields(now:Int) -> Record? {
         guard to <= now, now < expiresAt else { return nil }
-        return ["basis":basis,"metricToken":token]
+        return ["basis":basis,Self.tokenKey:token]
+    }
+
+    func verifiedReading(_ reply:Record,now:Int) throws -> Record {
+        let query = reply.obj("query"), reading = reply.obj("reading")
+        guard Set(reply.keys) == ["version","basis","expiresAt","query","reading"],
+              metricNumber(reply,"version") == 1, reply.str("basis") == basis,
+              metricNumber(reply,"expiresAt") == expiresAt, now < expiresAt,
+              Set(query.keys) == queryKeys, matches(query),
+              metricNumber(reading,"version") == 1, metricDigest(reading.str("stamp")),
+              let observed = metricNumber(reading,"observedAt"), to <= observed, observed <= now
+        else { throw BridgeError.failed }
+        return reading
+    }
+}
+
+struct LokiReading {
+    let observedAt: Int
+    let count: Int?
+    let stamp, status: String
+    let explanation: String
+
+    init(_ reply:Record, review:LokiReview, now:Int) throws {
+        let reading = try review.verifiedReading(reply,now:now)
+        let common:Set<String> = ["version","status","observedAt","stamp","reason"]
+        observedAt = reading.int("observedAt")
+        stamp = reading.str("stamp")
+        status = reading.str("status")
+        let reason = reading.str("reason")
+        guard (1...256).contains(reason.utf8.count), reason.utf8.allSatisfy({ (32...126).contains($0) })
+        else { throw BridgeError.failed }
+        switch status {
+        case "reported":
+            guard Set(reading.keys) == common.union(["count"]),
+                  let number = reading["count"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  let value = reading["count"] as? Int, (0...9_007_199_254_740_991).contains(value)
+            else { throw BridgeError.failed }
+            count = value
+            explanation = "The count covers one exact label set. Log coverage and service health remain unverified."
+        case "unknown":
+            guard Set(reading.keys) == common else { throw BridgeError.failed }
+            count = nil
+            // Keep only known guidance. Never display a provider message.
+            switch reason {
+            case "No series was reported. The count is unknown.":
+                explanation = "No matching series was reported. A missing series cannot establish zero matching lines."
+            case "Multiple series were reported. Choose more specific labels.", "The reported labels differ from the reviewed selector.":
+                explanation = "Check every label for a single series, including instance and job."
+            case "The count was evaluated outside the reviewed instant.":
+                explanation = "The returned time differs from the approved window. Check the relay clock."
+            default:
+                explanation = "No verified count was available. Check the local relay and review a new request."
+            }
+        default: throw BridgeError.failed
+        }
     }
 }
 
@@ -115,22 +224,16 @@ struct PrometheusReading {
     let points:[Point]
 
     init(_ reply:Record, review:PrometheusReview, now:Int) throws {
-        let query = reply.obj("query"), reading = reply.obj("reading")
-        guard Set(reply.keys) == ["version","basis","expiresAt","query","reading"],
-              metricNumber(reply,"version") == 1, reply.str("basis") == review.basis,
-              metricNumber(reply,"expiresAt") == review.expiresAt, now < review.expiresAt,
-              Set(query.keys) == queryKeys, review.matches(query),
-              Set(reading.keys) == ["version","observedAt","status","reason","points","gaps","omitted","stamp"],
-              metricNumber(reading,"version") == 1, metricDigest(reading.str("stamp")),
-              let observed = metricNumber(reading,"observedAt"), review.to <= observed,
-              observed <= now, let missing = metricNumber(reading,"omitted"),
+        let reading = try review.verifiedReading(reply,now:now)
+        guard Set(reading.keys) == ["version","observedAt","status","reason","points","gaps","omitted","stamp"],
+              let missing = metricNumber(reading,"omitted"),
               let rows = reading["points"] as? [Record], rows.count <= 24, rows.count + missing <= 1024,
               missing == 0 || rows.count == 24,
               let notes = reading["gaps"] as? [String], notes.count <= 5,
               (notes + [reading.str("reason")]).allSatisfy({ message in
                   (1...256).contains(message.utf8.count) && message.utf8.allSatisfy { (32...126).contains($0) }
               }) else { throw BridgeError.failed }
-        observedAt = observed
+        observedAt = reading.int("observedAt")
         omitted = missing
         status = reading.str("status")
         reason = reading.str("reason")
@@ -166,9 +269,10 @@ private struct MetricScope: Equatable {
     let basis, tab:String
     let voiceGenerations:[UUID]
 
-    @MainActor init?(_ model:RigState, _ snapshot:IncidentInvestigationSnapshot) {
+    @MainActor init?(_ model:RigState, _ snapshot:IncidentInvestigationSnapshot, logs:Bool) {
         let voices = [model.voice,model.workVoice,model.guide.voice]
-        guard model.capabilities.contains("incidentMetrics.v1"), let pinned = IncidentEvidenceScope(model),
+        guard model.capabilities.contains(logs ? "incidentLogs.v1" : "incidentMetrics.v1"),
+              let pinned = IncidentEvidenceScope(model),
               !model.busy, !model.inference, !model.legacy, !model.making, model.body.isEmpty, model.proposed.isEmpty,
               model.taskTab == "overview" || model.taskTab == "checkpoint",
               voices.allSatisfy({ $0.idle && !$0.conversing && !$0.microphoneOn }),
@@ -184,12 +288,12 @@ private struct MetricScope: Equatable {
     }
 }
 
-private struct MetricWindow: Equatable {
-    let target:PrometheusTarget
+private struct MetricWindow<Target: IncidentSeriesTarget>: Equatable {
+    let target:Target
     let from, to, expiresAt:Int
     let deadline:ContinuousClock.Instant
 
-    init(_ review:PrometheusReview) {
+    init(_ review:IncidentSeriesReview<Target>) {
         target = review.target
         from = review.from
         to = review.to
@@ -204,23 +308,35 @@ private func metricUTC(_ milliseconds:Int) -> String {
     Date(timeIntervalSince1970:Double(milliseconds)/1000).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds:true))
 }
 
+private enum SeriesReading {
+    case samples(PrometheusReading)
+    case count(LokiReading)
+
+    var observedAt:Int {
+        switch self {
+        case .samples(let result): result.observedAt
+        case .count(let result): result.observedAt
+        }
+    }
+}
+
 @MainActor @Observable
-private final class MetricSession: PrivateOverlay {
+private final class MetricSession<Target: IncidentSeriesTarget>: PrivateOverlay {
     var scope:MetricScope?
     var port = ""
-    var metric = ""
+    var selector = ""
     var labels:[String:String] = [:]
     var rangeSeconds = 300
-    var window:MetricWindow?
-    var review:PrometheusReview?
-    var reading:PrometheusReading?
+    var window:MetricWindow<Target>?
+    var review:IncidentSeriesReview<Target>?
+    var reading:SeriesReading?
     var confirmed = false
     var pending:Task<Void,Never>?
     var generation = UUID()
     var note = ""
 
-    var target:PrometheusTarget? {
-        PrometheusTarget(port:port,metric:metric,rangeSeconds:rangeSeconds,labels:labels.filter { !$0.value.isEmpty })
+    var target:Target? {
+        Target(port:port,selector:selector,rangeSeconds:rangeSeconds,labels:labels.filter { !$0.value.isEmpty })
     }
     func invalidate() {
         generation = UUID()
@@ -228,7 +344,7 @@ private final class MetricSession: PrivateOverlay {
         pending = nil
         scope = nil
         port = ""
-        metric = ""
+        selector = ""
         labels = [:]
         rangeSeconds = 300
         window = nil
@@ -242,17 +358,39 @@ private final class MetricSession: PrivateOverlay {
 struct PrometheusRead: View {
     let model:RigState
     let snapshot:IncidentInvestigationSnapshot
+    @State private var selectedLogs = false
+
+    var body:some View {
+        if model.capabilities.contains("incidentMetrics.v1") {
+            SeriesRead<PrometheusTarget>(model:model,snapshot:snapshot,selectedLogs:$selectedLogs) { reply,permission,now in
+                .samples(try PrometheusReading(reply,review:permission,now:now))
+            }
+        }
+        if model.capabilities.contains("incidentLogs.v1") {
+            SeriesRead<LokiTarget>(model:model,snapshot:snapshot,selectedLogs:$selectedLogs) { reply,permission,now in
+                .count(try LokiReading(reply,review:permission,now:now))
+            }
+        }
+    }
+}
+
+private struct SeriesRead<Target: IncidentSeriesTarget>: View {
+    let model:RigState
+    let snapshot:IncidentInvestigationSnapshot
+    @Binding var selectedLogs:Bool
+    let decode:(Record,IncidentSeriesReview<Target>,Int) throws -> SeriesReading
     @Environment(\.scenePhase) private var phase
     @Environment(\.controlActiveState) private var activity
-    @State private var state = MetricSession()
+    @Environment(\.isEnabled) private var enabled
+    @State private var state = MetricSession<Target>()
 
     private var scope:MetricScope? {
-        guard phase == .active, activity == .key, model.guide.foreground else { return nil }
-        return MetricScope(model,snapshot)
+        guard enabled, phase == .active, activity == .key, model.guide.foreground else { return nil }
+        return MetricScope(model,snapshot,logs:Target.logs)
     }
 
-    private func start(_ permission:PrometheusReview? = nil) {
-        guard let pinned = scope, pinned == state.scope, state.pending == nil, state.reading == nil,
+    private func start(_ permission:IncidentSeriesReview<Target>? = nil) {
+        guard selectedLogs == Target.logs, let pinned = scope, pinned == state.scope, state.pending == nil, state.reading == nil,
               let target = state.target else { return }
         let fields:Record
         if let permission {
@@ -273,7 +411,7 @@ struct PrometheusRead: View {
         state.pending = Task { @MainActor in
             @MainActor func current() -> Bool {
                 !Task.isCancelled && state.generation == id && scope == pinned && state.scope == pinned &&
-                    state.target == target && state.window?.current != false
+                    selectedLogs == Target.logs && state.target == target && state.window?.current != false
             }
             defer {
                 if state.generation == id {
@@ -285,16 +423,21 @@ struct PrometheusRead: View {
             let started = metricTime()
             do {
                 if let permission {
-                    let reply = try await model.rpc("incident.metricRead",fields,scoped:true)
+                    let reply:Record
+                    if Target.logs { reply = try await model.rpc("incident.logRead",fields,scoped:true) }
+                    else { reply = try await model.rpc("incident.metricRead",fields,scoped:true) }
                     guard current() else { return }
-                    let result = try PrometheusReading(reply,review:permission,now:metricTime())
+                    let result = try decode(reply,permission,metricTime())
                     guard result.observedAt >= started else { throw BridgeError.failed }
                     state.reading = result
                 } else {
-                    let reply = try await model.rpc("incident.metricReview",fields,scoped:true)
+                    let reply:Record
+                    if Target.logs { reply = try await model.rpc("incident.logReview",fields,scoped:true) }
+                    else { reply = try await model.rpc("incident.metricReview",fields,scoped:true) }
                     guard current() else { return }
-                    let review = try PrometheusReview(reply,target:target,basis:pinned.basis,now:metricTime())
-                    guard review.to >= started / 1000 * 1000 else { throw BridgeError.failed }
+                    let review = try IncidentSeriesReview(reply,target:target,basis:pinned.basis,now:metricTime())
+                    guard review.to >= started / 1000 * 1000,
+                          review.expiresAt <= (snapshot.validUntil ?? Int.max) else { throw BridgeError.failed }
                     state.window = MetricWindow(review)
                     state.review = review
                 }
@@ -312,13 +455,16 @@ struct PrometheusRead: View {
         VStack(alignment:.leading,spacing:8) {
             if let active {
                 Divider()
-                DisclosureGroup("Check one Prometheus series",isExpanded:Binding(
-                    get:{ state.scope == active },
+                DisclosureGroup(Target.logs ? "Count matching lines with Loki" : "Check one Prometheus series",isExpanded:Binding(
+                    get:{ selectedLogs == Target.logs && state.scope == active },
                     set:{ open in
                         state.invalidate()
-                        if open, scope == active { state.scope = active }
+                        if open, scope == active {
+                            selectedLogs = Target.logs
+                            state.scope = active
+                        }
                     })) {
-                    if state.scope == active { controls.padding(.top,6) }
+                    if selectedLogs == Target.logs && state.scope == active { controls.padding(.top,6) }
                 }
                 if !state.note.isEmpty {
                     Text(verbatim:state.note).font(.callout).foregroundStyle(.secondary)
@@ -330,6 +476,7 @@ struct PrometheusRead: View {
         .transaction { $0.animation = nil; $0.disablesAnimations = true }
         .background(MetricGuard(overlay:state).allowsHitTesting(false).accessibilityHidden(true))
         .onChange(of:active) { state.invalidate() }
+        .onChange(of:selectedLogs) { _,logs in if logs != Target.logs { state.invalidate() } }
         .onDisappear { state.invalidate() }
         .task(id:state.window) {
             guard let window = state.window else { return }
@@ -337,7 +484,7 @@ struct PrometheusRead: View {
             catch { return }
             if !Task.isCancelled, state.window == window {
                 state.invalidate()
-                state.note = "The metric window expired. Review a new window to read again."
+                state.note = "The window expired. Review a new window to read again."
             }
         }
     }
@@ -346,7 +493,8 @@ struct PrometheusRead: View {
         @Bindable var edit = state
         return VStack(alignment:.leading,spacing:10) {
             if state.pending != nil {
-                ProgressView(state.window == nil ? "Checking the selector locally…" : "Reading the approved series once…")
+                ProgressView(state.window == nil ? "Checking the selector locally…" :
+                             Target.logs ? "Reading the approved count once…" : "Reading the approved series once…")
                     .controlSize(.small)
             } else if let window = state.window, window.current {
                 Text(verbatim:window.target.expression).font(.callout.monospaced())
@@ -357,31 +505,55 @@ struct PrometheusRead: View {
                 Text(verbatim:"Clears at " + metricUTC(window.expiresAt)).font(.caption).foregroundStyle(.secondary)
                 if let review = state.review {
                     Text("The loopback relay receives the selector and time and may log them. Rig sends no saved reports or credentials. The response stays in this view, outside saved evidence and chat.")
-                    Toggle("I control this approved local test relay and authorize one GET.",isOn:$edit.confirmed)
-                        .accessibilityIdentifier("rig.incident.metric.confirm")
-                    Button("Read this series once") { start(review) }
+                    let consent = Toggle("I control this approved local test relay and authorize one GET.",isOn:$edit.confirmed)
+                    let submit = Button(Target.logs ? "Read this count once" : "Read this series once") { start(review) }
                         .buttonStyle(.borderedProminent).disabled(!state.confirmed)
-                        .accessibilityIdentifier("rig.incident.metric.read")
+                    if Target.logs {
+                        Text("Request a single count of lines containing the selected case-sensitive text. No log lines, streams, or automatic retries.")
+                        consent.accessibilityIdentifier("rig.incident.log.confirm")
+                        submit.accessibilityIdentifier("rig.incident.log.read")
+                    } else {
+                        consent.accessibilityIdentifier("rig.incident.metric.confirm")
+                        submit.accessibilityIdentifier("rig.incident.metric.read")
+                    }
                 } else if let reading = state.reading {
-                    samples(reading)
+                    switch reading {
+                    case .samples(let result): samples(result)
+                    case .count(let result): count(result)
+                    }
                 }
             } else if state.window == nil {
                 editor
             }
-            Button(state.pending == nil ? "Clear and close" : "Cancel and clear") { state.invalidate() }
-                .accessibilityIdentifier("rig.incident.metric.clear")
+            let clear = Button(state.pending == nil ? "Clear and close" : "Cancel and clear") { state.invalidate() }
+            if Target.logs { clear.accessibilityIdentifier("rig.incident.log.clear") }
+            else { clear.accessibilityIdentifier("rig.incident.metric.clear") }
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
 
     private var editor:some View {
         @Bindable var edit = state
-        return VStack(alignment:.leading,spacing:8) {
-            Text("Type an exact metric and every label for one series on your local test relay. Never enter URLs, tokens or credentials. Review checks your selection locally.")
+        let fields = VStack(alignment:.leading,spacing:8) {
+            Text(Target.logs ?
+                 "Choose the exact text to count and every label for one series on your local test relay. Only matching line counts are available. Never enter URLs, tokens or credentials." :
+                 "Type an exact metric and every label for one series on your local test relay. Never enter URLs, tokens or credentials. Review checks your selection locally.")
                 .foregroundStyle(.secondary).font(.callout)
             LabeledContent("Relay port") {
-                TextField("1024–65535 on 127.0.0.1",text:$edit.port).accessibilityLabel("Local Prometheus relay port")
+                TextField("1024–65535 on 127.0.0.1",text:$edit.port)
+                    .accessibilityLabel(Text(Target.logs ? "Local Loki relay port" : "Local Prometheus relay port"))
             }
-            LabeledContent("Metric") { TextField("Exact metric name",text:$edit.metric) }
+            if Target.logs {
+                Picker("Contains · case-sensitive",selection:$edit.selector) {
+                    Text("Choose text").tag("")
+                    ForEach(LokiTarget.categories,id:\.self) { category in
+                        Text(verbatim:category).tag(category)
+                    }
+                }
+                Text("The controlled relay must return one count for the selected window. Missing, mismatched or ambiguous series leave the count unknown.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                LabeledContent("Metric") { TextField("Exact metric name",text:$edit.selector) }
+            }
             ForEach(["service","environment"] + PrometheusTarget.optionalLabels,id:\.self) { key in
                 LabeledContent(key) {
                     TextField(PrometheusTarget.optionalLabels.contains(key) ? "Optional" : "Required",
@@ -392,9 +564,27 @@ struct PrometheusRead: View {
             Picker("Range",selection:$edit.rangeSeconds) {
                 ForEach([300,900,1800,3600],id:\.self) { seconds in Text("\(seconds/60) minutes").tag(seconds) }
             }.pickerStyle(.segmented)
-            Button("Review exact GET") { start() }
-                .disabled(state.target == nil).accessibilityIdentifier("rig.incident.metric.review")
-        }.autocorrectionDisabled().accessibilityIdentifier("rig.incident.metric.target")
+            let review = Button("Review exact GET") { start() }.disabled(state.target == nil)
+            if Target.logs { review.accessibilityIdentifier("rig.incident.log.review") }
+            else { review.accessibilityIdentifier("rig.incident.metric.review") }
+        }.autocorrectionDisabled()
+        return Group {
+            if Target.logs { fields.accessibilityIdentifier("rig.incident.log.target") }
+            else { fields.accessibilityIdentifier("rig.incident.metric.target") }
+        }
+    }
+
+    private func count(_ result:LokiReading) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            if let count = result.count {
+                Label("Reported matching lines",systemImage:"text.alignleft").font(.headline)
+                Text(verbatim:String(count)).font(.title2.monospacedDigit().bold())
+            } else {
+                Label("Count unknown",systemImage:"exclamationmark.circle").font(.headline).foregroundStyle(.orange)
+            }
+            Text(verbatim:result.explanation)
+            Text(verbatim:"Observed " + metricUTC(result.observedAt)).font(.caption.monospacedDigit())
+        }.accessibilityIdentifier("rig.incident.log.count")
     }
 
     private func samples(_ result:PrometheusReading) -> some View {

@@ -1116,7 +1116,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const {contextId,sessionId,taskId,workItemId,route,selection,request}=a;
       const routeRevision=id(a.routeRevision);
       const scope={contextId,sessionId,taskId,workItemId};
-      const basis=sourceBasis(p,scope,rid,route,selection,request);
+      const {basis}=sourceBasis(p,scope,rid,route,selection,request);
       // Keep only the selection and a digest. Prompt and model context do
       // not belong in a long-lived daemon handle or a mutation receipt.
       const reviewId=issue('source-review',contextId,{p,scope,rid,route,routeRevision,selection,basis},90_000);
@@ -1859,7 +1859,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const info=project(p);
     if(!info.available||info.detached||info.authority!=='local'||info.lab&&!info.enabled)missing();
     const ctx=checkSession(p,scope,rid);
-    return digest([info,providerBasis(db,ctx,route,selection,request)]);
+    const {stamp,paragraph}=providerBasis(db,ctx,route,selection,request);
+    return {basis:digest([info,stamp]),paragraph};
   }
   function bindProviderSource(pin:Data,route:string,routeRevision:string,request:Data){
     only(pin,'version contextId reviewId');
@@ -1868,8 +1869,10 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(pin.version!==1||grant.used||route!==grant.route||grant.routeRevision!==routeRevision)stale();
     grant.used=true;
     return ()=>{
-      if(resolve(reviewId,'source-review',contextId)!==grant||
-        sourceBasis(grant.p,grant.scope,grant.rid,route,grant.selection,request)!==grant.basis)stale();
+      if(resolve(reviewId,'source-review',contextId)!==grant)stale();
+      const current=sourceBasis(grant.p,grant.scope,grant.rid,route,grant.selection,request);
+      if(current.basis!==grant.basis)stale();
+      return current.paragraph;
     };
   }
   // Resolve a single explicitly attached checkpoint from a live private

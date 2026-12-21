@@ -3,6 +3,9 @@ import {socketPath} from './config.ts';
 import {verifyLocalSocket} from './client.ts';
 
 const actions=['status','warm','transcribe','ask','speak','rewrite','settings','configure','discover','probe','assist','media','code'];
+class RewriteFormatError extends Error {
+  constructor(){super('The model did not return one usable line. No proposal was saved. Choose Suggest wording to enter your own text.')}
+}
 export function localVoice(action:string,body:Buffer,revision?:string,cancel?:AbortSignal):Promise<Buffer>{
   return new Promise((resolve,reject)=>{
     if(!actions.includes(action)||body.length>(action==='transcribe'?960044:action==='media'?12*1024*1024:262144))throw Error('Invalid local voice request.');
@@ -21,6 +24,8 @@ export function localVoice(action:string,body:Buffer,revision?:string,cancel?:Ab
         else chunks.push(part);
       });
       res.on('end',()=>{
+        if(action==='rewrite'&&res.statusCode===422&&res.headers['content-type']==='application/json')
+          return reject(new RewriteFormatError());
         if(res.statusCode!==200||res.headers['content-type']!==(audio?'audio/wav':'application/json'))
           return reject(Error(res.statusCode===409?'Local voice is busy.':res.statusCode===403?'Local voice is off.':
             action==='transcribe'?'No usable audio. Check the microphone and retry.':action==='configure'?'Review the connection details or refresh stale settings.':'Request failed. Check the active model, connection and input.'));
@@ -43,5 +48,12 @@ export async function voicePipe(args:string[]){
     if((size+=part.length)>(action==='transcribe'?960044:65536))throw Error('Voice input too large.');
     chunks.push(part);
   }
-  process.stdout.write(await localVoice(action,Buffer.concat(chunks),revision));
+  try{process.stdout.write(await localVoice(action,Buffer.concat(chunks),revision))}
+  catch(error){
+    if(!(error instanceof RewriteFormatError))throw error;
+    // The Mac bridge discards stderr. EX_DATAERR distinguishes an invalid
+    // replacement from stale authorization, cancellation and transport errors.
+    process.exitCode=65;
+    console.error(error.message);
+  }
 }

@@ -94,6 +94,9 @@ extension Bridge {
                 data.append(chunk)
             }
             process.waitUntilExit()
+            if voice == "rewrite", process.terminationReason == .exit, process.terminationStatus == 65 {
+                throw RequestError(code:"VOICE_OUTPUT",reason:"The model did not return one usable line. No proposal was saved. Enter your wording manually.")
+            }
             guard !data.isEmpty, voice == nil || process.terminationStatus == 0 else { throw BridgeError.failed }
             return data
         }

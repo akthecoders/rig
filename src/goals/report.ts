@@ -45,6 +45,7 @@ export function goalReport(db:DatabaseSync,p:string,ctx:Data,a:Data,goal:Data){
   if(goal.status==='stale')stale();
   if(goal.status==='cancelled')fail(409,'The goal was stopped.');
   const design=a.format==='design';
+  const textOnly=goal.criteria.length>0&&goal.criteria.every((c:Data)=>c.type==='contains'||c.type==='absent');
   if(a.format!==undefined&&!design||!design&&a.advice!==undefined)fail(400,'Choose a supported report format.');
   const files=sourceWorkspace(db,p,ctx);
   const links=new Map<string,Data>();
@@ -68,7 +69,9 @@ export function goalReport(db:DatabaseSync,p:string,ctx:Data,a:Data,goal:Data){
     if(goal.intake.omitted)paragraph(goal.intake.omitted+' additional observations outside this review.');
     for(const note of goal.intake.gaps)paragraph(note);
   }
-  paragraph('Investigation revision '+goal.revision+' · '+goal.status+' · '+goal.reason);
+  const status=textOnly&&goal.status==='verified'?'Text checks satisfied':goal.status+' · '+goal.reason;
+  paragraph('Investigation revision '+goal.revision+' · '+status+
+    (textOnly?' · These checks cover only exact text in snapshots. They do not verify behavior. Rig did not run code or tests for this goal.':''));
   if(design){
     heading('Proposed approach');
     if(a.advice!==undefined){
@@ -92,7 +95,9 @@ export function goalReport(db:DatabaseSync,p:string,ctx:Data,a:Data,goal:Data){
     }
     heading('Open decisions and constraints');
     const unresolved=goal.results.flatMap((r:Data,i:number)=>r.status!=='satisfied'||r.compareCitations?.length?[i]:[]);
-    if(!unresolved.length)paragraph('The goal has supporting evidence for every check. Implementation and rollout still require review.');
+    if(!unresolved.length)paragraph(textOnly?
+      'Review the wording in context. A comment can contain the requested text, and equivalent code can use different words.':
+      'The goal has supporting evidence for every check. Implementation and rollout still require review.');
     for(const index of unresolved){
       const result=goal.results[index];
       paragraph('Check '+(index+1)+' · '+(result.compareCitations?.length?'Resolve differences in citations '+result.compareCitations.join(', ')+'. ':
@@ -100,7 +105,8 @@ export function goalReport(db:DatabaseSync,p:string,ctx:Data,a:Data,goal:Data){
     }
   }
   for(const [i,row] of goal.results.entries()){
-    heading('Check '+(i+1)+' · '+row.status);
+    const condition=textOnly?(goal.criteria[i].type==='contains'?'Text must be present':'Text must be absent')+' · ':'';
+    heading('Check '+(i+1)+' · '+condition+row.status);
     paragraph(goal.criteria[i].query);
     paragraph(row.reason);
     if(design&&goal.criteria[i].after)paragraph('Prerequisite · check '+goal.criteria[i].after);
@@ -119,7 +125,10 @@ export function goalReport(db:DatabaseSync,p:string,ctx:Data,a:Data,goal:Data){
   }
   if(design){
     heading('Verification plan');
-    for(const [i,c] of goal.criteria.entries()){
+    if(textOnly){
+      paragraph('For any behavior the requirement calls for, define an input and expected result for a normal case and a failure case.');
+      paragraph('In an approved test environment, compare the baseline and proposed change on both cases. Record the revisions, actual results and any cases left untested.');
+    }else for(const [i,c] of goal.criteria.entries()){
       const label='Check '+(i+1)+' · ';
       const step=c.type==='contains'?'Verify exact presence in the specified scope':
         c.type==='absent'?'Verify absence over the complete named source set':
@@ -131,7 +140,9 @@ export function goalReport(db:DatabaseSync,p:string,ctx:Data,a:Data,goal:Data){
     paragraph('Identify a baseline, an independent health signal, an owner and a stop condition before rollout. Review the reversal against the exact proposed change.');
   }
   heading('Next steps');
-  if(!goal.nodes.length)paragraph(goal.status==='verified'?'Review the findings and agree on the next change.':goal.reason);
+  if(!goal.nodes.length)paragraph(goal.status!=='verified'?goal.reason:textOnly?
+    'Review the cited snapshots against the requirement. Obtain separate test evidence before drawing conclusions about behavior.':
+    'Review the findings and agree on the next change.');
   for(const node of goal.nodes)paragraph(privateCopy(goal,node)?'Review a private connector snapshot in the goal.':'Check '+node.name+' · '+node.reason);
   return {goalId:goal.goalId,goalBasis:goal.reportBasis,title:((design?'Design · ':'Investigation · ')+goal.outcome.replace(/\s+/gu,' ')).slice(0,140).toWellFormed(),blocks,
     sources:[...links.values()],basis:goal.reviewToken,...(design&&!a.advice?{draftRequest:designInput(goal)}:{})};

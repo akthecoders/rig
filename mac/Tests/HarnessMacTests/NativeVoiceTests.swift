@@ -3,6 +3,29 @@ import Foundation
 import Testing
 @testable import HarnessMac
 
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HARNESS_NODE"] != nil))
+func rewriteFailureDistinguishesInlineFormatFromOtherBridgeErrors() async throws {
+    let node = try #require(ProcessInfo.processInfo.environment["HARNESS_NODE"])
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let cli = root.appendingPathComponent("inline-fixture.mjs")
+    try "for await (const _ of process.stdin) {} process.exitCode = 65;".write(to: cli, atomically: true, encoding: .utf8)
+    let config = ["HARNESS_NODE": node, "HARNESS_CLI": cli.path, "HOME": root.path]
+    try await Bridge.$clientEnvironment.withValue(config) {
+        do {
+            _ = try await Bridge.transport(Data("{}".utf8), voice: "rewrite")
+            Issue.record("A rejected replacement must not be shown as a successful edit.")
+        } catch let error as RequestError {
+            #expect(error.code == "VOICE_OUTPUT")
+            #expect(error.reason.contains("one usable line"))
+        }
+        await #expect(throws: BridgeError.self) {
+            _ = try await Bridge.transport(Data("{}".utf8), voice: "ask")
+        }
+    }
+}
+
 @Test
 func nativeVoiceProducesCanonicalBoundedPCM() throws {
     for rate in [44100.0,48000.0] {

@@ -22,11 +22,18 @@ function skillSummary(row){
     ' · Active revision '+row.activeRevision+(row.activeTitle?' · '+row.activeTitle:'');
 }
 
+function entrySummary(row,key){
+  if(key==='skillId')return skillSummary(row);
+  // The compact goal list has no criterion types. Describe only the verdict.
+  const label=key==='goalId'&&row.status==='verified'?'Criteria satisfied':pretty(row.status??row.lastAction??'Draft');
+  return label+' · Revision '+row.revision;
+}
+
 function sectionList(title,action,rows,key,name,t){
   return `<div class="ad-section"><div class="ad-row"><h3>${title}</h3>${t.btn(action,'New '+name,{primary:true})}</div>
     <div class="ad-cards">${rows?.map(row=>`<article class="ad-card ad-row"><div>
       <strong>${t.esc(row.title??row.outcome??(key==='skillId'?'Skill ':'Bundle ')+String(row[key]).slice(0,8))}</strong>
-      <small>${t.esc(key==='skillId'?skillSummary(row):pretty(row.status??row.lastAction??'Draft')+' · Revision '+row.revision)}</small></div>
+      <small>${t.esc(entrySummary(row,key))}</small></div>
       ${t.btn(key==='goalId'?'goal-open':key==='skillId'?'skill-open':'delivery-open','Open',{id:row[key]})}</article>`).join('')||'<p class="ad-empty">No entries in this workspace yet.</p>'}</div></div>`;
 }
 
@@ -153,9 +160,12 @@ function goalDetail(s,t){
   const stopped=goal.status==='cancelled',paused=goal.status==='paused',stale=goal.status==='stale',active=!stopped&&!paused&&!stale;
   const decision=s.goalDecision;
   const report=s.report;
+  const textOnly=goal.criteria.length>0&&goal.criteria.every(c=>c.type==='contains'||c.type==='absent');
+  const textSatisfied=textOnly&&goal.status==='verified';
   return `<section class="ad-section"><div class="ad-actions">${btn('goal-list',goal.intake&&(stopped||stale)?'All goals and latest evidence':'All goals')}${btn('goal-refresh','Refresh')}</div>
-    <div class="ad-card ad-accent"><div class="ad-row"><small>Revision ${esc(goal.revision)}</small><span class="ad-status">${esc(pretty(goal.status))}</span></div>
-      <h3>${esc(goal.outcome)}</h3><p>${esc(goal.reason)}</p>
+    <div class="ad-card ad-accent"><div class="ad-row"><small>Revision ${esc(goal.revision)}</small><span class="ad-status">${textSatisfied?'Text checks satisfied':esc(pretty(goal.status))}</span></div>
+      <h3>${esc(goal.outcome)}</h3>${textSatisfied?'':`<p>${esc(goal.reason)}</p>`}
+      ${textOnly?'<p>These checks cover only exact text in snapshots. They do not verify behavior. Rig did not run code or tests for this goal.</p>':''}
       <small>${budget.spentCalls} of ${budget.calls} reads · ${budget.spentBytes.toLocaleString()} of ${budget.bytes.toLocaleString()} bytes</small>
       <div class="ad-actions">${active&&!goal.intake?btn('goal-edit','Revise goal'):''}${active?btn('goal-pause','Pause'):''}
         ${paused?btn('goal-resume','Resume',{primary:true}):''}${!stopped?btn('goal-stop-prompt','Stop goal'):''}
@@ -182,7 +192,8 @@ function goalDetail(s,t){
     <div class="ad-stack"><h3>Criteria and evidence</h3>
       ${goal.results.map((result,index)=>{
         const criterion=goal.criteria[index];
-        return `<article class="ad-card"><div class="ad-row"><strong>Check ${index+1} · ${esc(criterion.query)}</strong><span class="ad-status">${esc(pretty(result.status))}</span></div>
+        const condition=textOnly?(criterion.type==='contains'?'Text must be present':'Text must be absent')+' · ':'';
+        return `<article class="ad-card"><div class="ad-row"><strong>Check ${index+1} · ${condition}${esc(criterion.query)}</strong><span class="ad-status">${esc(pretty(result.status))}</span></div>
           ${criterion.after?'<small>Requires check '+esc(criterion.after)+'</small>':''}
           ${criterion.sourceKind||criterion.sourceIds||criterion.maxAgeSeconds?`<small>${[
             criterion.sourceKind&&'Source kind · '+criterion.sourceKind,criterion.sourceIds&&'Named snapshots · '+criterion.sourceIds.length,

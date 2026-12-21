@@ -281,8 +281,9 @@ extension RigState {
             throw error
         }
         try await validate()
-        let draft = result.text.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !draft.isEmpty, draft != passage.trimmingCharacters(in:.whitespacesAndNewlines),
+        let draft = result.text
+        let trimmed = draft.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != passage.trimmingCharacters(in:.whitespacesAndNewlines),
               draft.utf16.count <= 1500, !draft.contains(where:\.isNewline) else {
             throw RequestError(code:"VOICE_OUTPUT",reason:"The model returned no usable single-line replacement. Enter your wording manually.")
         }

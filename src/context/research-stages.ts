@@ -137,7 +137,8 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
 
   const nextScope=action==='widen'?approvedScope:prior!.scope;
   const {words,lookup,anchors}=follow??previous;
-  const policy=action==='ask'?contextFocus(question,anchors,prior!):{facet:previous.facet,subjects:previous.subjects};
+  const policy=action==='ask'?contextFocus(question,anchors,prior!):{facet:previous.facet,subjects:previous.subjects,
+    unresolvedChoice:previous.unresolvedChoice};
   const request=action==='ask'?question:isStagedResearch(previous)?'':previous.question;
   const priorRestriction=previous.restriction??(!isStagedResearch(previous)?answerRestriction(previous.question,previous.anchors):undefined);
   const restriction=action==='ask'?answerRestriction(question,anchors,priorRestriction):priorRestriction;

@@ -15,12 +15,16 @@ import type {Data} from '../src/contracts.ts';
 // simulated. The caller never supplies a provider token from the environment.
 test('a checkpoint and a source fragment stay bound across delayed model handoffs',{timeout:30000},async t=>{
   const ledger:Data[]=[];
+  let wording:string|undefined;
   let entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
   const provider=createServer(async(req,res)=>{
     const bytes:Buffer[]=[];
     for await(const part of req)bytes.push(part);
     const body=JSON.parse(Buffer.concat(bytes).toString('utf8'));
     ledger.push(body);
+    if(wording!==undefined){
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({text:wording}));return;
+    }
     if(body.model==='first'){
       entered.resolve();
       await release.promise;
@@ -203,7 +207,7 @@ test('a checkpoint and a source fragment stay bound across delayed model handoff
   const {documentId}=await call('document.create',{...focus,title,expectedRevision:'0'});
   const doc={...focus,documentId};
   const saved=await call('document.saveDraft',{...doc,title,baseRevision:'1',expectedRevision:'0',
-    blocks:[{type:'paragraph',text:passage}]});
+    blocks:[{type:'paragraph',text:passage},{type:'code',text:passage}]});
   await call('document.save',{...doc,expectedRevision:'1',draftId:saved.draftId,draftRevision:saved.revision});
   const {blocks}=await call('document.get',doc);
   const review='Please simplify the sentence.';
@@ -231,5 +235,32 @@ test('a checkpoint and a source fragment stay bound across delayed model handoff
   assert.equal(rewritten.text,'Reviewed.');
   await assert.rejects(rewrite({...updated,sourceReview}));
   assert.doesNotMatch(JSON.stringify(ledger.at(-1)),/documentId|reviewId|contextId|threadId|Capacity planning/);
+  const start=ledger.length;
+  wording='Limit retry attempts.\r\nStop when the deadline expires.';
+  const wrapped=await rewrite({...updated,sourceReview:await reviewSource('rewrite',latest,updated)});
+  assert.equal(wrapped.text,'Limit retry attempts. Stop when the deadline expires.');
+  assert.match(ledger.at(-1)!.input.system,/one line of at most 1500/);
+  assert.doesNotMatch(JSON.stringify(ledger.at(-1)),/blockId|threadId|paragraph/);
+  const codeThread=await call('thread.create',{...doc,expectedRevision:'2',expectedThreadRevision:'0',message:review,
+    anchor:{blockId:blocks[1].id,from:0,to:passage.length,quote:passage}});
+  const codeSelection={...selection,threadId:codeThread.threadId};
+  const codeReview=await reviewSource('rewrite',codeSelection,requestText);
+  await assert.rejects(rewrite({...requestText,sourceReview:codeReview}),/Rejected 422/);
+  await assert.rejects(rewrite({...requestText,sourceReview:codeReview}),/Rejected 400/);
+  // A response that cannot be represented inline gets a bounded error,
+  // never the text, a fallback send, a retry or a new suggestion.
+  wording='One possibility.\n\nA competing design.';
+  const viaPipe=spawn(process.execPath,[fileURLToPath(new URL('../src/cli.ts',import.meta.url)),'voice','rewrite',routeRevision],
+    {cwd:dir,env:{HARNESS_HOME:dir,PATH:process.env.PATH,HOME:dir}});
+  const exit=once(viaPipe,'close');
+  let out='',err='';
+  viaPipe.stdout.on('data',part=>out+=part);
+  viaPipe.stderr.on('data',part=>err+=part);
+  viaPipe.stdin.end(JSON.stringify({...updated,sourceReview:await reviewSource('rewrite',latest,updated)}));
+  assert.equal((await exit)[0],65);
+  assert.equal(out,'');assert.match(err,/one usable line/);assert.doesNotMatch(err,/competing|possibility/);
+  assert.equal(ledger.length,start+3);
+  assert.ok(ledger.slice(start).every(row=>row.model==='first'));
+  assert.equal((await call('thread.get',{...doc,threadId})).pendingSuggestionId,undefined);
   assert.equal((await call('document.get',doc)).revision,'2');
 });

@@ -75,6 +75,14 @@ test('unseen goal, stale review, replan, document and recovery share one authori
   assert.equal(result.budget.spentCalls,2);
   assert.equal((await call('goal.start',run,false,requestId)).recovered,true);
   const report=await call('goal.report',{...key,expectedRevision:result.revision});
+  const words=(r:Data)=>r.blocks.map((row:Data)=>row.text).join('\n');
+  assert.match(words(report),/Text checks satisfied/);
+  assert.match(words(report),/Text must be present/);
+  assert.match(words(report),/Text must be absent/);
+  const design=await call('goal.report',{...key,expectedRevision:result.revision,format:'design'});
+  assert.match(words(design),/Rig did not run code or tests/);
+  assert.match(words(design),/normal case and a failure case/);
+  assert.doesNotMatch(words(design).split('Verification plan').at(-1)!,/limit = 3|cancelled/);
   const create={...scope,expectedRevision:'0',previewId:report.previewId,previewDigest:report.previewDigest};
   const doc=await call('document.create',create);
   assert.equal((await call('document.get',{...scope,documentId:doc.documentId})).sourcesCurrent,true);
@@ -97,6 +105,45 @@ test('unseen goal, stale review, replan, document and recovery share one authori
   assert.equal(resumed.nodes.length,1);
   const next=await call('goal.preview',{...key,expectedRevision:resumed.revision});
   assert.equal((await call('goal.start',{...key,expectedRevision:next.revision,previewId:next.previewId})).status,'disproved');
+});
+
+test('standalone possessive search keeps its subject and allows a separate connector review',async t=>{
+  let requests=0;
+  const server=createServer((_req,res)=>{requests++;res.writeHead(500).end()});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const {call,bind}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),
+    goalCatalog:()=>({revision:'trial',connectors:[{id:'manual',protocol:'legacy',url:'http://127.0.0.1:'+addr.port+'/mcp'}]})});
+  await call('context.refresh',{...await bind('Manual'),revision:'v1',files:[
+    {path:'behavior.md',text:'Each list keeps one undo step. Edit either list and switch between them.'},
+    {path:'recovery.md',text:'The compact cache stores entries after restart.'},
+    {path:'ownership.md',text:'Blue owns the queue service.'}
+  ]});
+  const ask=(question:string)=>call('research.open',{question,mode:'context'});
+  for(const question of ['Which list keeps its undo step when you edit both lists?','Which cache stores its entries after restart?']){
+    const withSubject=await ask(question),literal=await ask(question.replace(' its ',' the '));
+    assert.ok(withSubject.results.length>0,question);
+    assert.deepEqual(withSubject.results.map((r:Data)=>r.excerpt),literal.results.map((r:Data)=>r.excerpt));
+    assert.equal(withSubject.externalReads,0);
+    assert.equal(withSubject.canBrowseResources,true);
+    assert.equal(withSubject.answer.kind,'abstain');
+  }
+  const ambiguous=await ask('Which service owns its queue?');
+  const follow=await call('research.ask',{turnId:ambiguous.turnId,question:'Who owns it?'});
+  assert.equal(follow.answer.kind,'abstain');
+  assert.equal(follow.results.length,0);
+  assert.equal(follow.canBrowseResources,undefined);
+  for(const question of ['Who owns it?','What is its status?','Which one keeps its copy?',
+    'Which service sends its reports to them?','Which cache keeps its logs, and where are they sent?',
+    'Which cache stores its entries when it restarts?','Which cache stores its entries in production?',
+    'Which queue or worker keeps its state?','Which cache stores its entries without a timeout?']){
+    const result=await ask(question);
+    assert.equal(result.canBrowseResources,undefined,question);
+    assert.equal(result.answer.kind,'abstain',question);
+    assert.equal(result.externalReads,0);
+  }
+  assert.equal(requests,0);
 });
 
 test('research binds a reported state or count to its subject and preserves the case of units',async t=>{
@@ -3808,6 +3855,14 @@ test('direct record research consumes one permission, pins the target and reads 
     assert.deepEqual(withheld.passages,[]);
   }
   record=latest;
+  const repeated=await read((await preview()).directToken);
+  assert.equal(repeated.drift,'conflict');
+  assert.deepEqual(repeated.passages,[]);
+  assert.ok(!Object.hasOwn(repeated,'recordState'));
+  record={...latest,updated_at:'2026-01-04T12:00:00Z'};
+  const restored=await read((await preview()).directToken);
+  assert.equal(restored.drift,'updated');
+  assert.equal(restored.passages[0].text,body);
   assert.equal((await read((await preview()).directToken)).drift,'unchanged');
   for(const [selected,source,expected] of [
     [{provider:'github_pull'},pull,'/repos/orbit/queue/pulls/7'],

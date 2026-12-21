@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createVoice,speak,voiceReady} from '../scripts/voice.ts';
+import {createVoice,prompt,speak,voiceReady} from '../scripts/voice.ts';
 import {reviewRewrite} from '../src/voice-service.ts';
 
 test('local edits suppress literal feedback without discarding requested wording',()=>{
@@ -8,11 +8,34 @@ test('local edits suppress literal feedback without discarding requested wording
   const review='Keep the units. Please add a sentence to test one byte above the limit.';
   const echo=original+' Add a sentence to  test one byte above the limit.';
   assert.deepEqual(reviewRewrite(original,review,echo),{text:original,unchanged:true});
-  assert.deepEqual(reviewRewrite(original,review,'Updated text: “'+original+'”'),{text:original,unchanged:true});
+  assert.deepEqual(reviewRewrite(original,review,'Updated text: “'+original+'”',true),{text:original,unchanged:true});
   const revised=original+' Verify that the next byte is refused.';
   assert.deepEqual(reviewRewrite(original,'Add the sentence "Verify that the next byte is refused."',revised),
     {text:revised,unchanged:false});
   assert.deepEqual(reviewRewrite(echo,review,echo+' Check the status.'),{text:echo+' Check the status.',unchanged:false});
+});
+
+test('only soft wraps in a paragraph can become an inline review suggestion',()=>{
+  const original='Expire the cache after 3 hours.',review='Please add a check for a new cache entry.';
+  const result='Expire the cache after 3 hours. Check that a new entry is returned.';
+  const wrapped='Expire the cache after 3 hours.\r\nCheck that a new entry is returned.\n';
+  assert.match(prompt(review,[],original,true).messages[0].content,/one line of at most 1500/);
+  assert.deepEqual(reviewRewrite(original,review,wrapped,true),{text:result,unchanged:false});
+  assert.deepEqual(reviewRewrite(original,review,'“Expire the cache\nafter 3 hours.”',true),{text:original,unchanged:true});
+  assert.deepEqual(reviewRewrite(original,review,original+'\nAdd a check for a new cache entry.',true),{text:original,unchanged:true});
+  assert.deepEqual(reviewRewrite(' old ',review,' old ',true),{text:' old ',unchanged:true});
+  assert.equal(reviewRewrite(' old ',review,' new \r\n',true).text,' new ');
+  assert.equal(reviewRewrite('    return 1',review,'    return 2\n').text,'    return 2');
+  assert.equal(reviewRewrite('"old"',review,'"new"').text,'"new"');
+  assert.throws(()=>reviewRewrite('    return 1',review,'return 2'));
+  assert.throws(()=>reviewRewrite(' old ',review,'new',true));
+  assert.throws(()=>reviewRewrite(original,review,wrapped));
+  for(const raw of ['A new line.\n\nA second paragraph.','A summary.\n- A bullet','Option A: Use TTL.\nOption B: Disable caching.',
+    'Option A — Keep caching.\nOption B — Disable caching.','“Keep caching.”\n“Disable caching.”',
+    'Select a value.\n\x60\x60\x60js\nx = 5\n\x60\x60\x60','A table\nItem | TTL','Title:\nAn explanation.',
+    'Use the cache.\n    Create a different entry.','Read.\rWrite.','Read.\u2028Write.','Read\u202eWrite.',
+    'Keep this private.\npassword=example-data','""','x'.repeat(1499)+'\ny','🙂'.repeat(751)])
+    assert.throws(()=>reviewRewrite(original,review,raw,true));
 });
 
 // The normal test suite never needs the models, executes a binary, or records audio.

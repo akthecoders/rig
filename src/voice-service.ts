@@ -1,15 +1,40 @@
 // Private provider channel. Explicitly enabled routes, no persisted tokens, transcripts or tool execution.
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {naturalReady,naturalSpeech,warmNaturalVoice,closeNaturalVoice} from '../scripts/natural-voice.ts';
-import {audioReady,createVoice,coordinatedPrompt,coordinatedInstruction,regionInstruction,sourceReviewInstruction,candidateReviewInstruction,speak,voiceReady} from '../scripts/voice.ts';
+import {audioReady,createVoice,coordinatedPrompt,coordinatedInstruction,regionInstruction,sourceReviewInstruction,candidateReviewInstruction,rewriteInstruction,speak,voiceReady} from '../scripts/voice.ts';
 import {decode,digest,only,textField} from './contracts.ts';
 import {sensitiveModelInput} from './source-checks.ts';
 import {replacement,replacementInstruction} from './model/replacement.ts';
 
+class RewriteShapeError extends Error {}
+
+// An inline suggestion cannot represent multiple blocks. Preserve spacing
+// within a line. Only join soft wraps in unstructured paragraph text.
+function inlineWording(raw:string,paragraph:boolean){
+  if(sensitiveModelInput(raw))throw Error();
+  if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(raw))
+    throw new RewriteShapeError();
+  // A space at either edge of a range may indent code or separate words.
+  const value=raw.replace(/^[\r\n]+|[\r\n]+$/g,'');
+  if(!/[\r\n]/.test(value))return value;
+  const lines=value.split(/\r?\n/);
+  if(!paragraph||value.length>1500||/[\r\t]/.test(value.replaceAll('\r\n','\n'))||
+     /[<>{}|=\x60\\#*]/.test(value)||lines.some((line,index)=>
+       !(index?/^\p{L}/u:/^[\p{L}“"‘'(]/u).test(line)||!/\p{L}/u.test(line)||/[:\-–—] *$| {2}$/u.test(line)||
+       /^(?:option|version|alternative|proposal|replacement|before|after|draft|note|answer|revision)(?: +(?:[a-z]|\d{1,2}|one|two))? *[:.)\-–—]/i.test(line)||
+       /^(?:[a-z][.)]|(?:here|these) (?:are|is))\s/i.test(line)))throw new RewriteShapeError();
+  return value.replace(/ ?\r?\n/g,' ');
+}
+
 // A small model can append an editorial instruction verbatim instead of applying it.
 // Reject literal, newly introduced directives only. The user still reviews every edit.
-export function reviewRewrite(original:string,review:string,raw:string){
-  const text=raw.replace(/^(?:the )?(?:revised|rewritten|updated) (?:passage|text|version)(?: is)?:\s*/i,'').replace(/^["“](.*)["”]$/,'$1');
+export function reviewRewrite(original:string,review:string,raw:string,paragraph=false){
+  const value=inlineWording(textField(raw,3000),paragraph);
+  let text=paragraph?value.replace(/^(?:the )?(?:revised|rewritten|updated) (?:passage|text|version)(?: is)?:\s*/i,''):value;
+  if(paragraph&&!/^["“]/.test(original))text=text.replace(/^"([^"]*)"$|^“([^“”]*)”$/,'$1$2');
+  if(!text.trim()||text.length>1500||/[\r\n]/.test(text)||
+    !text.startsWith(original.match(/^[ \t]*/)![0])||!text.endsWith(original.match(/[ \t]*$/)![0]))throw new RewriteShapeError();
+  if(sensitiveModelInput(text))throw Error();
   const normalize=(s:string)=>s.replace(/[<>\s]+/g,' ').trim().toLowerCase();
   const before=normalize(original),after=normalize(text);
   for(const part of review.split(/[\r\n]+|[.!?](?=\s|$)/)){
@@ -17,7 +42,8 @@ export function reviewRewrite(original:string,review:string,raw:string){
     if(directive.length>=18&&/^(?:add|include|insert|rewrite|change|replace|keep|remove|mention|explain|clarify)\b/.test(directive)
       &&!before.includes(directive)&&after.includes(directive))return {text:original,unchanged:true};
   }
-  return {text,unchanged:text.trim()===original.trim()};
+  const unchanged=text.trim()===original.trim()||paragraph&&text.trim()===original.trim().replace(/ *\r?\n */g,' ');
+  return {text:unchanged?original:text,unchanged};
 }
 
 import {modelRoutes} from './model/routes.ts';
@@ -68,7 +94,7 @@ function mediaInput(q:Data){
     q.role==='video'&&mime==='video/mp4'&&data.toString('ascii',4,8)==='ftyp'))throw Error();
   return {text,mime,data:q.data};
 }
-type BoundSource=(input:Data,route:string,revision:string,request:Data)=>()=>void;
+type BoundSource=(input:Data,route:string,revision:string,request:Data)=>()=>boolean;
 function provenance(result:Data){return result.usedFallback?{usedFallback:true,model:result.model}:{}}
 type BindCheckpoint=(input:Data,text:string)=>{context:string;recheck:()=>void};
 export function voiceService(enabled:boolean,audioOnly=false){
@@ -106,7 +132,7 @@ export function voiceService(enabled:boolean,audioOnly=false){
     if(Buffer.isBuffer(value))throw Error();
     return value;
   };
-  async function processRequest(route:string,q:Data,signal:AbortSignal,bindCheckpoint?:BindCheckpoint,verify?:()=>void){
+  async function processRequest(route:string,q:Data,signal:AbortSignal,bindCheckpoint?:BindCheckpoint,verify?:()=>boolean){
     if(route==='probe')return routes.probe(q,signal);
     if(route==='discover')return routes.discover(q,signal);
     if(route==='speak'){
@@ -150,13 +176,11 @@ export function voiceService(enabled:boolean,audioOnly=false){
       only(q,'passage review');
       const original=textField(q.passage,3000),review=textField(q.review,1000);
       if(!verify||sensitiveModelInput(original)||sensitiveModelInput(review))throw Error();
-      const accepted=(raw:string)=>{
-        const response=reviewRewrite(original,review,textField(raw,3000));
-        if(!response.unchanged&&(response.text.length>1500||/[\r\n]/.test(response.text)||sensitiveModelInput(response.text)))throw Error();
-        return response;
-      };
-      const result=await prompt('chat',{system:'Return only the edited passage. Preserve identifiers, numbers and units. Never claim execution.',
-        text:'Passage: '+original+'\nEditorial feedback: '+review},()=>engine!.ask(review,[],original,true,'',undefined,signal),signal,verify,accepted);
+      let paragraph=false;
+      const recheck=()=>{paragraph=verify()};
+      const accepted=(raw:string)=>reviewRewrite(original,review,raw,paragraph);
+      const result=await prompt('chat',{system:rewriteInstruction,text:'Passage: '+original+'\nEditorial feedback: '+review},
+        ()=>engine!.ask(review,[],original,true,'',undefined,signal),signal,recheck,accepted);
       return {...accepted(result.text),...provenance(result)};
     }
     routes.check(q);
@@ -288,7 +312,9 @@ export function voiceService(enabled:boolean,audioOnly=false){
       if(sourceReview!==undefined&&(!isRecord(sourceReview)||!bindSource||typeof version!=='string'))throw Error();
       const verify=sourceReview===undefined?undefined:bindSource!(sourceReview,route,String(version),payload);
       send(200,await processRequest(route,payload,abort.signal,bindCheckpoint,verify));
-    }catch{
+    }catch(error){
+      if(route==='rewrite'&&error instanceof RewriteShapeError)
+        return send(422,{error:'Expected one inline replacement.'});
       send(400,{error:audio?'No usable audio. Check the microphone and retry.':'Could not complete this provider request.'});
     }finally{res.off('close',disconnected);if(claimed)busy=false}
   }

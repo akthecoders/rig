@@ -61,17 +61,37 @@ function explicitSubject(question:string,lookup:string[],anchors:ResearchAnchor[
   const topics=topicalTerms(new Set(lookup),anchors).filter(t=>!generic.has(t)&&!ownerWords.includes(t));
   return {topics,missing:!topics.length&&!anchors.length&&referent.test(question)};
 }
-export type Focus={facet?:Facet;subjects?:string[]};
+export type Focus={facet?:Facet;subjects?:string[];unresolvedChoice?:true};
 type PreviousSubject=Focus&{words:string[];anchors:ResearchAnchor[]};
+
+// In a standalone “Which <subject> <verb> its <object>?” lookup, the
+// possessive can refer to the subject of this clause. Require a short,
+// uninterrupted subject and a singular present-tense predicate. This only
+// enables ordinary passage search, never pronoun substitution or a claim.
+function localPossessive(question:string){
+  const clause=/^[ \t]*(?:which|what)[ \t]+([a-z]+(?:[ \t]+[a-z]+)?)[ \t]+([a-z]{2,}s)[ \t]+its[ \t]+([a-z]+)\b/i.exec(question);
+  if(!clause||/[\r\n.,;:!]|\?\s*\S/.test(question)||referent.test(question.replace(/\bits\b/i,'')))return false;
+  if(/\b(?:they|them|their|theirs|themselves|she|her|hers|he|him|his|those|these|former|latter)\b/i.test(question)||
+     /\b(?:what|which|why|where|who|whose|how)\b/i.test(question.slice(clause[0].length)))return false;
+  const [,subject,verb,object]=clause;
+  if(/^(?:was|does)$/i.test(verb)||/\b(?:one|ones|another|either|neither|other|they|itself|whose|was|were|may|might)\b/i.test(subject))return false;
+  const terms=researchWords(subject+' '+object);
+  return topicalTerms(terms,[]).length===terms.size;
+}
+
 export function contextFocus(question:string,anchors:ResearchAnchor[],previous?:PreviousSubject):Focus{
   const facet=questionFacet(question);
   const identifies=(a:ResearchAnchor)=>a.type==='reference'||a.type==='quote';
   if(researchAnchors(question).some(identifies))return {facet};
+  if(!previous&&!facet&&localPossessive(question)&&!answerRestriction(question,anchors))return {facet,unresolvedChoice:true};
   if(!referent.test(question)){
     if(!previous||!facet||!/^\s*(?:and\s+)?(?:what|how) about\b/i.test(question)||anchors.some(identifies))return {facet};
     const newTerms=evidenceFocus(question,anchors,facet);
     if(newTerms.some(word=>word!=='owner'&&!measurement.test(word)&&!opposedStates.has(word)))return {facet};
   }
+  // A question asking which entity has a property supplies search terms,
+  // but does not name the answer. Never turn those terms into an identity.
+  if(previous?.unresolvedChoice)return {facet,subjects:[]};
   // A clock or environment constrains a subject but cannot stand in for one.
   // Strip the old predicate when changing facets ("is it enabled?" → "who owns it?").
   const prior=previous?.subjects??explicitSubject(question,previous?.words??[],previous?.anchors??[]).topics;

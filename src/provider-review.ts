@@ -30,18 +30,21 @@ export function providerBasis(db:DatabaseSync,ctx:Data,route:string,selection:Da
     const threadId=id(selection.threadId),passage=guardText(request.passage,3000),review=guardText(request.review,1000);
     // Read all pages. A long or partially visible discussion cannot be
     // silently truncated to what happened to fit in the client's first page.
-    let cursor:string|undefined;
+    let cursor:string|undefined,paragraph=false;
     const lines:string[]=[];
     do{
       const thread=documents(db,'thread.get',{...doc,threadId,...(cursor&&{cursor})},ctx);
       expected(selection.expectedThreadRevision,thread.threadRevision);
       if(thread.status!=='open'||thread.attachment!=='attached'||thread.pendingSuggestionId||thread.anchor?.quote!==passage)stale();
+      // Only the daemon knows whether soft line wrapping is safe to undo.
+      // A visible selection can also come from a code block or a list.
+      paragraph=paper.blocks.some((block:Data)=>block.id===thread.anchor.blockId&&block.type==='paragraph');
       for(const row of thread.messages)lines.push(row.message);
       if(lines.length>1000||lines.join('\n').length>review.length)stale();
       cursor=thread.nextCursor;
     }while(cursor);
     if(lines.join('\n')!==review)stale();
-    return digest([...common,paper.digest]);
+    return {stamp:digest([...common,paper.digest]),paragraph};
   }
   if(route!=='code'&&route!=='ask')stale();
   guardText(request.text,1000);
@@ -54,7 +57,7 @@ export function providerBasis(db:DatabaseSync,ctx:Data,route:string,selection:Da
     expected(selection.expectedRevision,saved.revision);
     const stage=saved.stages.find((s:Data)=>s.stage===selection.stage);
     if(!stage||saved.stages.some((s:Data)=>s.status==='stale'))stale();
-    return digest([...common,saved.stages.map((s:Data)=>[s.stage,s.status,s.text,s.files,s.analysis])]);
+    return {stamp:digest([...common,saved.stages.map((s:Data)=>[s.stage,s.status,s.text,s.files,s.analysis])]),paragraph:false};
   }
   if(route!=='code'||selection.kind!=='file'||ctx.target!=='checkout')stale();
   only(selection,'kind expectedTaskRevision target references correction');
@@ -80,5 +83,5 @@ export function providerBasis(db:DatabaseSync,ctx:Data,route:string,selection:Da
   if(!request.critique&&digest(values)!==digest(request.references??[]))stale();
   if(request.critique)guardText(request.critique.candidate,6000);
   for(const ref of values)guardText(ref.text,6000);
-  return digest([...common,target,values]);
+  return {stamp:digest([...common,target,values]),paragraph:false};
 }

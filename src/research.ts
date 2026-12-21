@@ -133,7 +133,7 @@ function scanSnapshots(selected:Scope[],reader:ReturnType<typeof snapshotReader>
 }
 
 type Search=Pick<ResearchTurn,'lookup'|'anchors'|'focus'|'facet'|'subjects'>;
-export type ResearchRequest=Search&Pick<ResearchTurn,'question'|'words'|'restriction'>;
+export type ResearchRequest=Search&Pick<ResearchTurn,'question'|'words'|'restriction'|'unresolvedChoice'>;
 const searchKey=(q:Search)=>digest([q.lookup,q.anchors,q.focus??[],q.facet??null,q.subjects??null]);
 function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search,previous?:ResearchBasis,reader?:Reader,strict=false,proof?:ReviewProof){
   type Hit=Data&{title:string;terms?:number};
@@ -259,7 +259,8 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   const {question,words,lookup,anchors}=reprojection||op==='research.widen'?previous!:researchSubject(input,previous?.words,previous?.anchors);
   const priorRestriction=previous?.restriction??(previous&&answerRestriction(previous.question,previous.anchors));
   const restriction=reprojection||op==='research.widen'?priorRestriction:answerRestriction(question,anchors,priorRestriction);
-  const policy=reprojection||op==='research.widen'?{facet:previous!.facet,subjects:previous!.subjects}:contextFocus(question,anchors,previous);
+  const policy=reprojection||op==='research.widen'?{facet:previous!.facet,subjects:previous!.subjects,
+    unresolvedChoice:previous!.unresolvedChoice}:contextFocus(question,anchors,previous);
   const focus=reprojection||op==='research.widen'?previous?.focus??[]:previous||restriction==='absence'||policy.facet?evidenceFocus(question,anchors,policy.facet,policy.subjects):[];
   const mode=op==='research.widen'?'context':a.mode??previous?.mode??'auto';
   if(!['auto','private','context'].includes(mode))fail(400,'Choose a research scope.');
@@ -273,7 +274,7 @@ function projectResearch(db:DatabaseSync,actor:string,filter:string|undefined,el
   previous:ResearchBasis|undefined,selected:Scope[],scopeTruncated:boolean,reader:ReturnType<typeof snapshotReader>,
   request:ResearchRequest,mode:string,strict=false,proof?:ReviewProof){
   const {question,words,lookup,anchors,focus=[],restriction,facet,subjects}=request;
-  const policy={facet,subjects};
+  const policy={facet,subjects,unresolvedChoice:request.unresolvedChoice};
   const absence=restriction==='absence';
   const needLive=restriction==='coverage'||absence;
   const readClaim=needLive?undefined:privateReader(question,policy);

@@ -9,6 +9,7 @@ import {snapshotEvidenceId,snapshotRoute} from '../snapshot-evidence.ts';
 import {sourceWorkspace, unified} from '../source-files.ts';
 import {checkSource,sensitiveModelInput} from '../source-checks.ts';
 import {checkoutPreview} from './checkout-preview.ts';
+import {readMetricEvidence,correlateRollout} from './rollout-evidence.ts';
 import {correlateDelivery, readBranchPolicy, readPipeline} from './correlation.ts';
 import {assessCI, assessRelease, readCI, readMetrics, readPolicy, readRelease, type Target} from './evidence.ts';
 import {forgeIntent, readForgeSnapshot, reconcileForge} from './forge.ts';
@@ -661,13 +662,13 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       const policy=attachment(a.branchPolicyFileId,'decision',readBranchPolicy);
       const pipeline=attachment(a.pipelineFileId,'ci',readPipeline);
       const release=a.releaseFileId===undefined?undefined:attachment(a.releaseFileId,'release',readRelease);
-      const metrics=a.metricFileIds===undefined?[]:fileIds(a.metricFileIds,0,3).map(fileId=>attachment(fileId,'metrics',readMetrics));
+      const metrics=a.metricFileIds===undefined?[]:fileIds(a.metricFileIds,0,3).map(fileId=>attachment(fileId,'metrics',readMetricEvidence));
       const provider=a.forgeFileId===undefined?undefined:attachment(a.forgeFileId,'decision',readForgeSnapshot);
       const ledger=a.forgeLedgerFileId===undefined?undefined:attachment(a.forgeLedgerFileId,'decision',readForgeSnapshot);
       if(provider&&ledger&&provider.citation.fileId===ledger.citation.fileId)
         fail(400,'Choose separate snapshots for provider and independent ledger observations.');
       const now=Date.now(),intended=forgeIntent(scope,deliveryId,prior.revision,exact.bundleDigest,policy.record.target,prior.pr);
-      const correlated=correlateDelivery(exact,policy.record,pipeline.record,release?.record,metrics.map(entry=>entry.record),now);
+      const correlated=correlateRollout(exact,policy.record,pipeline.record,release?.record,metrics,now);
       const forge=correlated.ci.status==='mismatch'?
         {status:'mismatch',reason:'A review request requires an exact matching branch and patch.',submissionAllowed:false}:
         reconcileForge(intended,policy.record.target.pullRequestId,now,provider?.record,ledger?.record);

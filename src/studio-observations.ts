@@ -5,18 +5,22 @@ import {lokiQuery,type LokiQuery} from './direct/loki.ts';
 import {pagerEndpoint,pagerTarget,type PagerTarget} from './direct/pager.ts';
 import {incidentInstant,millisecondsToNs} from './incident-time.ts';
 import {actionsEndpoint,type ActionsTarget} from './direct/actions.ts';
+import {branchPolicyEndpoint,type BranchPolicyTarget} from './direct/branch-policy.ts';
+import {isGitObjectId} from './delivery/git-index.ts';
 import {snapshotEvidenceId,snapshotRoute} from './snapshot-evidence.ts';
 
 const metricUsage='/observe metric PORT METRIC SECONDS SERVICE ENVIRONMENT [LABEL=VALUE ...]';
 const logUsage='/observe log PORT CATEGORY SECONDS SERVICE ENVIRONMENT [LABEL=VALUE ...]';
 const pagerUsage='/observe pager PORT SERVICE_ID INCIDENT_ID [INSTANCE]';
 const pullUsage='/observe pull PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE_ID';
+const branchUsage='/observe branch PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE_ID';
 const actionsUsage='/observe actions PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE_ID';
 export const observationHelp=[
   'Metrics      '+metricUsage,
   'Loki count   '+logUsage,
   'PagerDuty    '+pagerUsage,
   'Pull request '+pullUsage,
+  'Protection   '+branchUsage,
   'Actions run  '+actionsUsage,
   'One GET      Review the exact local request first. Next use /observe KIND confirm or /observe cancel.'
 ];
@@ -30,10 +34,11 @@ type Selection=
   |{kind:'log';query:LokiQuery;basis:string}
   |{kind:'pager';basis:string;fingerprint:string}
   |(DeliverySelection&{kind:'pull'})
+  |(DeliverySelection&{kind:'branch';review:ReturnType<typeof reviewedBranch>})
   |(DeliverySelection&{kind:'actions';review:ReturnType<typeof reviewedActions>});
 type Offer=Selection&{scope:string;token:string;expiresAt:number;start:number;until:number;deadline:number};
 const capable={metric:'incidentMetrics.v1',log:'incidentLogs.v1',pager:'incidentPager.v1',
-  pull:'deliveryReadback.v1',actions:'deliveryActionsReadback.v1'};
+  pull:'deliveryReadback.v1',branch:'deliveryBranchReadback.v1',actions:'deliveryActionsReadback.v1'};
 const hash=(s:unknown)=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const revision=(s:unknown)=>typeof s==='string'&&/^[1-9]\d{0,18}$/.test(s);
 const clock=(n:number)=>Number.isSafeInteger(n)&&n>0&&n<=253402300799999;
@@ -259,17 +264,97 @@ function pullLines(row:Data,offer:Offer&{kind:'pull'}){
   return [...lines,'No jobs ran. This comparison cannot establish submission, rollback or recovery.'];
 }
 
-// Correlate the selected private files first. The review response can
-// confirm this target but cannot choose a different workflow or run.
+// Correlate the selected private files first. The relay preview can confirm
+// this target but cannot choose a different branch, workflow or run.
+function currentCorrelation(report:Data,delivery:Data,citations:Data){
+  const {ci}=report;
+  return report.schemaVersion===3&&report.verification==='supplied_snapshots_only'&&
+    report.deliveryId===delivery.deliveryId&&report.revision===delivery.revision&&report.bundleDigest===delivery.bundle.bundleDigest&&
+    report.applicationAllowed===false&&report.executionAllowed===false&&Array.isArray(report.effects)&&!report.effects.length&&
+    digest(report.citations?.policy)===digest(citations.policy)&&digest(report.citations?.pipeline)===digest(citations.pipeline)&&
+    ci?.origin==='supplied_snapshot'&&ci.coverageComplete===true&&ci.branchTips?.status==='reported_match'&&
+    ci.target?.provider==='github'&&ci.target.repository===delivery.bundle.repository&&
+    ['reported_pass','reported_fail','needs_review'].includes(ci.status);
+}
+function reviewedBranch(report:Data,delivery:Data,citations:Data,port:number){
+  if(!currentCorrelation(report,delivery,citations))
+    throw new Guidance('Choose a matching v3 GitHub policy and complete CI inventory with current branch tips.');
+  const {bundle}=delivery,{target:pin,branchTips,checks,observedAt,status}=report.ci;
+  const {baseObservedAt,headObservedAt}=branchTips,now=Date.now();
+  if(pin.base!==bundle.base||pin.head!==bundle.head||!hash(bundle.baseDigest)||!hash(bundle.headDigest)||
+    pin.baseDigest!==bundle.baseDigest||pin.headDigest!==bundle.headDigest||
+    !isGitObjectId(pin.baseCommit)||!isGitObjectId(pin.headCommit)||pin.baseCommit===pin.headCommit||
+    pin.baseCommit.length!==pin.headCommit.length||
+    ![pin.accountId,pin.repoId,pin.pullRequestId].every(value=>revision(value)&&Number.isSafeInteger(Number(value)))||
+    branchTips.source!=='branch_ref'||branchTips.origin!=='supplied_snapshot'||
+    !clock(observedAt)||observedAt<now-86_400_000||
+    ![baseObservedAt,headObservedAt].every(at=>clock(at)&&at>=observedAt&&at<=now)||
+    !Array.isArray(checks)||!checks.length||checks.length>32||checks.some(check=>!isRecord(check)||
+      typeof check.name!=='string'||!check.name||check.name!==check.name.trim()||[...check.name].length>120||
+      /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(check.name)||
+      !['reported_passed','reported_failed','reported_rerun'].includes(check.status))||
+    new Set(checks.map(check=>check.name.normalize('NFKC').toLowerCase().replace(/\s+/gu,' '))).size!==checks.length||
+    (status==='reported_fail')!==checks.some(check=>check.status==='reported_failed')||
+    status==='reported_pass'&&checks.some(check=>check.status!=='reported_passed'))refuse();
+  const target:BranchPolicyTarget={provider:'github_branch_protection',port,project:bundle.repository,branch:bundle.base};
+  const ciStatus=status==='reported_pass'&&delivery.ci?.status==='reported_fail'?'needs_review':status;
+  return {target,endpoint:branchPolicyEndpoint(target),ciStatus,reviewedCount:checks.length,
+    evidenceAt:Math.max(baseObservedAt,headObservedAt)};
+}
+function branchLines(row:Data,offer:Offer&{kind:'branch'}){
+  const observation=deliveryObservation(row,offer);
+  const {status,ciStatus,observedAt,baseMoved,origins,strict,reviewedCount,reportedCount,missingCount,additionalCount}=observation;
+  const common='version origin ciStatus status reason reviewedCount protectionRevisionVerified originsVerified effectiveRulesVerified '+
+    'submissionAllowed applicationAllowed executionAllowed retryAllowed effects';
+  const observed=common+' observedAt baseMoved';
+  if(ciStatus!==offer.review.ciStatus||reviewedCount!==offer.review.reviewedCount||
+    observation.protectionRevisionVerified!==false||observation.originsVerified!==false||observation.effectiveRulesVerified!==false)
+    refuse();
+  const lines=['GitHub branch protection · local relay · '+offer.endpoint,
+    'Supplied CI '+ciStatus.replaceAll('_',' ')+' · reviewed check names '+reviewedCount];
+  if(status==='unknown'&&observedAt===undefined){
+    only(observation,common);
+    lines.push('Comparison unknown. Collect a current observation after both reviewed branch tips.');
+  }else{
+    const now=Date.now();
+    if(!clock(observedAt)||observedAt>now||observedAt<Math.max(offer.review.evidenceAt,now-60_000)||
+      baseMoved!==(status==='moved'))refuse();
+    lines.push('Observed '+utc(observedAt)+' · base commit '+(baseMoved?'differs':'matches'));
+    if(status==='moved'||status==='unknown'){
+      only(observation,observed);
+      lines.push(baseMoved?'Base moved. Refresh the policy and CI together.':
+        'Required checks unknown. Missing data cannot establish that the branch is unprotected.');
+    }else{
+      const rules=observed+' strict origins';
+      if(strict!==undefined&&typeof strict!=='boolean')refuse();
+      if(origins==='ambiguous'){
+        only(observation,rules);
+        if(status!=='ambiguous')refuse();
+        lines.push('Check inventories are ambiguous or incomplete. Counts withheld.');
+      }else{
+        only(observation,rules+' reportedCount missingCount additionalCount');
+        if(!['reported_apps','unspecified'].includes(origins)||
+          ![reportedCount,missingCount,additionalCount].every(n=>Number.isInteger(n)&&n>=0&&n<=128)||
+          missingCount>reviewedCount||reportedCount!==reviewedCount-missingCount+additionalCount||
+          reportedCount===0&&origins!=='unspecified')refuse();
+        const expected=strict===undefined||origins==='unspecified'&&reportedCount>0?'ambiguous':
+          missingCount||additionalCount?'changed':'names_match';
+        if(status!==expected)refuse();
+        lines.push(status==='names_match'?'Required check names match.':
+          status==='changed'?'Required check names changed.':'Comparison ambiguous. Check the strict setting and app restrictions.',
+          'Reported names '+reportedCount+' · missing '+missingCount+' · additional '+additionalCount,
+          origins==='reported_apps'?'App IDs reported by the relay.':'App restrictions unspecified.');
+      }
+      lines.push('Strict setting · '+(strict===undefined?'unknown':strict?'enabled':'disabled'));
+    }
+  }
+  return [...lines,'App identity, protection revision and effective rules remain unverified.',
+    'No approval, submission, execution or retry.'];
+}
+
 function reviewedActions(report:Data,delivery:Data,citations:Data,port:number){
   const {ci}=report,run=ci?.githubActions;
-  if(report.schemaVersion!==3||report.verification!=='supplied_snapshots_only'||
-    report.deliveryId!==delivery.deliveryId||report.revision!==delivery.revision||report.bundleDigest!==delivery.bundle.bundleDigest||
-    report.applicationAllowed!==false||report.executionAllowed!==false||!Array.isArray(report.effects)||report.effects.length||
-    digest(report.citations?.policy)!==digest(citations.policy)||digest(report.citations?.pipeline)!==digest(citations.pipeline)||
-    ci?.origin!=='supplied_snapshot'||ci.coverageComplete!==true||ci.branchTips?.status!=='reported_match'||
-    ci.target?.provider!=='github'||ci.target.repository!==delivery.bundle.repository||
-    !['reported_pass','reported_fail','needs_review'].includes(ci.status)||
+  if(!currentCorrelation(report,delivery,citations)||
     run?.source!=='github_actions'||run.schemaVersion!==2||run.origin!=='supplied_snapshot'||
     !Array.isArray(run.history)||run.history.length!==run.attempt)
     throw new Guidance('Choose a complete GitHub Actions v2 history and matching v3 policy with current branch tips.');
@@ -345,14 +430,15 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
       say('Log category · error, timeout, restart or rejected. Count lines containing this exact case-sensitive text in one stream.');
       say('PagerDuty · use the original enrolled feed port, service and incident IDs, plus its instance label if enrolled with one.');
       say('Use /deliveries and /proposal-files for IDs. Select a reviewed patch, v3 policy and complete CI inventory.');
+      say('Branch compares required check names on the reviewed base. Effective rules and app identity remain unverified.');
       say('Actions requires GitHub Actions v2 history for the same repository and pull request.');
       say('Only enter nonsecret selectors. Terminal scrollback may retain commands and readings.');
       return;
     }
     const [kind,...args]=arg.split(/\s+/);
     if(arg.length>900||/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(arg)||
-      kind!=='metric'&&kind!=='log'&&kind!=='pager'&&kind!=='pull'&&kind!=='actions')
-      throw new Guidance('Choose metric, log, pager, pull or actions. See /observe help.');
+      kind!=='metric'&&kind!=='log'&&kind!=='pager'&&kind!=='pull'&&kind!=='branch'&&kind!=='actions')
+      throw new Guidance('Choose metric, log, pager, pull, branch or actions. See /observe help.');
     const at=current(),capability=capable[kind];
     const incident=kind==='metric'||kind==='log'||kind==='pager';
     if(!at||!has(capability)||incident&&at.kind!=='incident')throw new Guidance(incident?
@@ -381,6 +467,7 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
           case 'log':lines=logLines(await local('incident.logRead',{basis:prior.basis,logToken:prior.token}),prior,start);break;
           case 'pager':lines=pagerLines(await local('incident.pagerRead',{basis:prior.basis,pagerToken:prior.token}),prior);break;
           case 'pull':lines=pullLines(await local('delivery.pullRead',{...prior.fields,pullToken:prior.token}),prior);break;
+          case 'branch':lines=branchLines(await local('delivery.branchRead',{...prior.fields,branchToken:prior.token}),prior);break;
           case 'actions':lines=actionsLines(await local('delivery.actionsRead',{...prior.fields,actionsToken:prior.token}),prior);break;
         }
         if(!valid(prior))refuse();
@@ -418,7 +505,7 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
           kind==='metric'?'The local relay receives the metric, labels and time window. The incident text stays private.':
             'The relay receives the case-sensitive category, exact labels and window. Count only. No incident text or log lines.'];
       }else{
-        if(args.length!==4)throw new Guidance(kind==='pull'?pullUsage:actionsUsage);
+        if(args.length!==4)throw new Guidance(kind==='pull'?pullUsage:kind==='branch'?branchUsage:actionsUsage);
         const port=portOf(args[0]),deliveryId=id(args[1]),branchPolicyFileId=id(args[2]),pipelineFileId=id(args[3]);
         if(branchPolicyFileId===pipelineFileId)throw new Guidance('Choose distinct policy and CI files.');
         const delivery=await local('delivery.get',{deliveryId});
@@ -434,11 +521,13 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
         const {files}=await local('file.list');
         const citations={policy:evidence(files,branchPolicyFileId,'decision',grant,at.sessionId),
           pipeline:evidence(files,pipelineFileId,'ci',grant,at.sessionId)};
-        const review=kind==='actions'?reviewedActions(await local('delivery.correlate',{
+        const correlate=()=>local('delivery.correlate',{
           deliveryId,expectedRevision,expectedTaskRevision:bundle.taskRevision,branchPolicyFileId,pipelineFileId
-        }),delivery,citations,port):undefined;
-        const {[kind==='pull'?'pullToken':'actionsToken']:handle,...reply}=kind==='pull'?
-          await local('delivery.pullReview',{...fields,port}):await local('delivery.actionsReview',{...fields,port});
+        });
+        const review=kind==='actions'?reviewedActions(await correlate(),delivery,citations,port):undefined;
+        const protection=kind==='branch'?reviewedBranch(await correlate(),delivery,citations,port):undefined;
+        const {[kind+'Token']:handle,...reply}=kind==='pull'?await local('delivery.pullReview',{...fields,port}):
+          kind==='branch'?await local('delivery.branchReview',{...fields,port}):await local('delivery.actionsReview',{...fields,port});
         only(reply,'version deliveryId revision proofId branchPolicyFileId pipelineFileId citations target endpoint expiresAt');
         if(reply.version!==1||reply.deliveryId!==deliveryId||reply.revision!==expectedRevision||
           reply.proofId!==fields.proofId||reply.branchPolicyFileId!==branchPolicyFileId||reply.pipelineFileId!==pipelineFileId||
@@ -449,6 +538,9 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
           if(target.provider!=='github_pull'||target.port!==port||target.project!==bundle.repository||
             reply.endpoint!==directEndpoint(target))refuse();
           selection={kind,...saved};
+        }else if(kind==='branch'){
+          if(!protection||digest(reply.target)!==digest(protection.target)||reply.endpoint!==protection.endpoint)refuse();
+          selection={kind,...saved,review:protection};
         }else{
           if(!review||digest(reply.target)!==digest(review.target)||reply.endpoint!==review.endpoint)refuse();
           selection={kind,...saved,review};
@@ -463,6 +555,10 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
           ' · supplied attempt '+review.target.attempt+' · '+review.conclusion+' · '+jobCount(review.jobs),
           'Supplied CI '+review.ciStatus.replaceAll('_',' ')+' · updated '+utc(review.updatedAt),
           'Only the repository and run ID go to the local relay. Compare the current run. Job results remain unverified.');
+        else if(protection)details.push('GitHub branch protection · base '+protection.target.branch+
+          ' · reviewed check names '+protection.reviewedCount+' · supplied CI '+protection.ciStatus.replaceAll('_',' '),
+          'Only the repository and base branch go to the local relay. Compare required check names.',
+          'App identity, protection revision and effective rules remain unverified.');
         else details.push('Only the repository and PR number go to the local relay. It must supply v1 pull, tips and protection observations.');
         details.push('No submission, patch application or test execution.');
       }
@@ -480,7 +576,9 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
     }catch(error){
       if(request.signal.aborted||signal?.aborted)return;
       if(error instanceof Guidance)throw error;
-      const message=confirm?'The read could not be verified. It may have reached the relay. A fresh review is required.':
+      const message=confirm&&kind==='branch'?
+        'The read may have reached the relay. Branch protection remains unknown. Review the request again.':
+        confirm?'The read could not be verified. It may have reached the relay. A fresh review is required.':
         kind==='metric'?'Check the metric, exact labels and incident evidence. See /observe help.':
         kind==='log'?'Check the log category, exact labels and incident evidence. See /observe help.':
         kind==='pager'?'Check the original PagerDuty trigger, enrolled feed port, service and incident IDs, and any instance label.':

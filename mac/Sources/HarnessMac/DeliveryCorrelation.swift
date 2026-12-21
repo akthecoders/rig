@@ -149,7 +149,14 @@ struct DeliveryCorrelationSelection: Equatable {
                 guard expected.matches(citations.obj(key),session:session,grant:grant) else { return false }
             } else if citations[key] != nil { return false }
         }
-        return zip(metrics.sorted { $0.id < $1.id },rows).allSatisfy { $0.matches($1,session:session,grant:grant) }
+        let selected = metrics.sorted { $0.id < $1.id }
+        guard zip(selected,rows).allSatisfy({ $0.matches($1,session:session,grant:grant) }) else { return false }
+        let assessment = result.obj("release")
+        if assessment["rollout"] != nil {
+            guard release != nil, assessment.str("ciStatus") == ci.str("status"),
+                  StagingRollout(assessment,metricFileIDs:selected.map(\.id)) != nil else { return false }
+        }
+        return true
     }
 }
 
@@ -249,9 +256,9 @@ struct DeliveryCorrelationView: View {
                             .disabled(fields == nil)
                             .accessibilityIdentifier("rig.delivery.correlate")
                         if let comparison, comparison.choice == selection, fields != nil {
-                            CorrelationDetails(report:comparison.report,at:comparison.at)
+                            CorrelationDetails(report:comparison.report,at:comparison.at,metrics:comparison.choice.metrics)
                         }
-                        if expanded, c.model.capabilities.contains("deliveryReadback.v1") || c.model.capabilities.contains("deliveryActionsReadback.v1"),
+                        if expanded, c.model.capabilities.contains("deliveryReadback.v1") || c.model.capabilities.contains("deliveryBranchReadback.v1") || c.model.capabilities.contains("deliveryActionsReadback.v1"),
                            draft.str("status") == "reviewed", draft.obj("proof")["current"] as? Bool == true {
                             pullReadback
                         }
@@ -282,10 +289,10 @@ struct DeliveryCorrelationView: View {
                 return current && expanded && !stale && token == pin && choice == selection &&
                     authority == scope && ids.allSatisfy { versions[$0] == now[$0] } &&
                     privatePresentationProject(c.model.projects,id:c.project) != nil &&
-                    (c.model.capabilities.contains("deliveryReadback.v1") || c.model.capabilities.contains("deliveryActionsReadback.v1"))
+                    (c.model.capabilities.contains("deliveryReadback.v1") || c.model.capabilities.contains("deliveryBranchReadback.v1") || c.model.capabilities.contains("deliveryActionsReadback.v1"))
             }.id(pin)
         } else if selection.policy == nil || selection.pipeline == nil {
-            Text("Select the policy and CI inventory to compare a GitHub pull request through a local relay. Version 2 Actions history also supports checking the latest run.")
+            Text("Select the policy and CI inventory to review an available GitHub comparison through a local relay. Checking the latest run requires version 2 Actions history.")
                 .font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -300,15 +307,28 @@ struct DeliveryCorrelationView: View {
     }
 
     @ViewBuilder private var cohorts:some View {
-        Text("Metrics · choose up to three snapshots for the candidate, baseline and control").font(.callout)
+        Text("Metrics · choose up to three saved snapshots").font(.callout.bold())
+        Text("Use separate version 1 cohort files or version 2 staging reports. Keep the formats separate in each comparison.")
+            .font(.callout).foregroundStyle(.secondary)
+        DisclosureGroup("Prepare a staging comparison") {
+            VStack(alignment:.leading,spacing:6) {
+                Text("Save the version 1 release record and matching build evidence. In Files, import each supplied staging report as Metrics. One report can show gaps. Agreement needs at least two distinct observers.")
+                Text("Use schemaVersion 2, source “rollout_observation” and stage “staging”. Include observer, receiptId, observedAt in epoch milliseconds and the producer’s sourceDigest. Match the release’s repository, head digest, commit, build, artifact and deployment.")
+                Text("Each report carries its own candidate, baseline and control readings as version 1 cohorts. Leave unavailable readings out. Rig compares each observer separately and never fills one report with another observer’s values.")
+                Text("The stage and observer labels come from supplied records. Rig cannot verify a deployment or the independence of those sources.")
+            }.font(.callout).padding(.top,4)
+        }
         ForEach(available.filter { $0.kind == "metrics" }) { row in
             Toggle(isOn:Binding(get:{ selection.metrics.contains(row) },set:{ checked in
                 if checked { selection.metrics.insert(row) } else { selection.metrics.remove(row) }
             })) { Text(verbatim:row.label) }
             .disabled(!selection.metrics.contains(row) && selection.metrics.count >= 3)
         }
-        if selection.metrics.count < 3 {
-            Text("Cohort coverage is partial. Missing measurements may leave objectives unknown.").font(.callout).foregroundStyle(.secondary)
+        if selection.metrics.isEmpty {
+            Text("Select metrics to compare release objectives.").font(.callout).foregroundStyle(.secondary)
+        } else if selection.metrics.count < 3 {
+            Text("Version 1 needs all three cohorts for full coverage. Version 2 checks coverage inside each report.")
+                .font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -321,7 +341,7 @@ struct DeliveryCorrelationView: View {
                 Text(verbatim:"Head digest · "+bundle.str("headDigest")).font(.caption.monospaced())
                 Text("Use a v2 or v3 branch policy and a v2 CI inventory for the same target. GitHub Actions exports require a v3 policy. Identify these digests and the exact commits in both files.")
                 Text("For independent branch observations, use v3 with branchTips.base and branchTips.head observed after the policy and inventory. Include the tested baseCommit on each attempt.")
-                Text("Release and metrics use v1. Forge readback and independent ledger use separate v2 Decisions. Compare without either witness to find the exact request identifiers.")
+                Text("Pair a v1 release with v1 cohort metrics or v2 staging reports. Forge readback and independent ledger use separate v2 Decisions. Compare without either witness to find the exact request identifiers.")
             }.font(.callout).textSelection(.enabled)
         }
     }
@@ -342,6 +362,7 @@ struct DeliveryCorrelationView: View {
 private struct CorrelationDetails: View {
     let report:Record
     let at:Date
+    let metrics:Set<DeliveryCorrelationSource>
     private let groups = ["candidate","baseline","control"]
     private var ci:Record { report.obj("ci") }
     private var release:Record { report.obj("release") }
@@ -462,7 +483,7 @@ private struct CorrelationDetails: View {
             .accessibilityIdentifier("rig.delivery.githubActions")
     }
     @ViewBuilder private var deployment:some View {
-        heading("Release",release)
+        heading(release["rollout"] == nil ? "Release" : "Release · supplied staging reports",release)
         if !release.str("signalStatus").isEmpty {
             detail("Release signals",release.str("signalStatus").replacingOccurrences(of:"_",with:" "))
             detail("CI",release.str("ciStatus").replacingOccurrences(of:"_",with:" "))
@@ -491,7 +512,9 @@ private struct CorrelationDetails: View {
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
         }
-        if !release.rows("objectives").isEmpty {
+        if let rollout = StagingRollout(release,metricFileIDs:metrics.map(\.id).sorted()) {
+            RolloutDetails(rollout:rollout,metrics:metrics,minimum:release["minimumSamples"] as? Int)
+        } else if release["rollout"] == nil, !release.rows("objectives").isEmpty {
             Text("At least \(release.int("minimumSamples")) samples per measurement. Missing or undersampled values appear as unavailable.")
                 .font(.callout).foregroundStyle(.secondary)
             AdaptiveRows(rows:release.rows("objectives")) { row in

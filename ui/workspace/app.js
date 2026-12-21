@@ -2528,6 +2528,7 @@ function adaptivePanel(pane,initialGoalId){
   };
   adaptive.open(pane,{current,panes:available,projectLabel:target?.name,taskLabel:ids?task.title:undefined,taskKind:ids?task.kind:undefined,
     canReadPull:!mode.central&&supportsAdaptive('deliveryReadback.v1'),
+    canReadBranch:!mode.central&&supportsAdaptive('deliveryBranchReadback.v1'),
     canReadActions:!mode.central&&supportsAdaptive('deliveryActionsReadback.v1'),
     taskRevision,initialGoalId,providerCall:api,researchLabel:researchProject?.name,
     intakeAvailable:!mode.central&&canMap(target),comparisonAvailable:!mode.central,accessLost:lockWorkspace,

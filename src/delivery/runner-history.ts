@@ -2,6 +2,8 @@ import type {DatabaseSync} from 'node:sqlite';
 import {canonical,decode,digest,fail,isRecord,stale,type Data} from '../contracts.ts';
 import type {Source} from '../documents/model.ts';
 import {snapshotEvidenceId} from '../snapshot-evidence.ts';
+import {assessRuntimeEvidence,reusedRunnerIdentities,runnerAttemptKey,runnerCheckIdentities,runnerIdentities,
+  type RunnerIdentity} from '../isolation/runtime-evidence.ts';
 import {readCheckReport,retainedCheckReport} from './check-evidence.ts';
 import {checkpoint} from './runner-checkpoint.ts';
 
@@ -21,11 +23,12 @@ CREATE TABLE adaptive_runner_history (
 
 type Report=ReturnType<typeof readCheckReport>;
 type Claim={key:string;value:string};
-type Provenance={source?:Source;reports:{fileId:string;source?:Source;claims:Claim[]}[]};
+type Bindings={version:1;committed:boolean;identities:RunnerIdentity[];provisional:RunnerIdentity[]};
+type Provenance={source?:Source;reports:{fileId:string;source?:Source;claims:Claim[]}[];bindings?:Bindings};
 type Entry={key:string;fileId:string;hash:string;provenance:Provenance};
-type Block='unavailable'|'conflict';
+type Block='unavailable'|'conflict'|'runtime';
 const where='project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=? AND delivery_id=? AND revision=?';
-const identity=({attemptId,epoch}:Data)=>digest(['delivery.runner-attempt.v1',attemptId,epoch]);
+const identity=runnerAttemptKey;
 function claims({manifestDigest,stage,observer,checks}:Report):Claim[]{
   // A different file or grouping can carry the same receipt. Compare the
   // complete validated row, including private diagnostics and test coverage.
@@ -167,16 +170,52 @@ function contradictions(records:Data[]){
 }
 
 export function historyMessage(block:Block){
+  if(block==='runtime')
+    return 'A linked attempt has unresolved runtime or cleanup evidence. Inspect its checkpoints and save any missing facts for that same attempt before continuing. Do not retry.';
   return block==='conflict'?
     'Saved or supplied runner observations conflict. Inspect the receipts for this attempt. Do not retry it.':
     'A saved runner checkpoint or its report changed or lost access. Inspect the original evidence or start a separate comparison. Do not retry this attempt.';
 }
 
+function bindings(record:Data,reports:Report[]):Bindings{
+  const committed:boolean=record.observations.some((row:Data)=>row.kind==='effectCommitted');
+  return {version:1,committed,identities:runnerIdentities(record,reports),
+    provisional:committed?[]:runnerCheckIdentities(record.deliveryId,reports)};
+}
+
+function validBindings(pins:Bindings|undefined):pins is Bindings{
+  // At most two identities per observation, plus the selected report rows.
+  return pins?.version===1&&typeof pins.committed==='boolean'&&Array.isArray(pins.identities)&&
+    Array.isArray(pins.provisional)&&pins.identities.length+pins.provisional.length<=2*16+21*6&&
+    (!pins.committed||!pins.provisional.length)&&
+    pins.provisional.every(row=>row?.reason==='check_receipt_reused')&&
+    [...pins.identities,...pins.provisional].every(row=>isRecord(row)&&
+      ['runtime_reused','observation_reused','check_receipt_reused'].includes(row.reason)&&
+      typeof row.hash==='string'&&/^[a-f0-9]{64}$/.test(row.hash));
+}
+
+function runtimeCoverage(records:Data[]):{
+  runtimeEvidence:ReturnType<typeof assessRuntimeEvidence>;runtimeBlock?:{issues:string[];message:string}
+}{
+  const runtimeEvidence=assessRuntimeEvidence(records);
+  const {status,issues,stopReason,cancelRequestedAt}=runtimeEvidence;
+  // Ordinary legacy receipts made no runtime claim. A claimed cancellation
+  // or partial runtime cannot be silently treated as such a legacy receipt.
+  if(status==='unreported'&&!issues.length)return {runtimeEvidence};
+  if(status!=='reported')return {runtimeEvidence,runtimeBlock:{issues,message:runtimeEvidence.message}};
+  if(cancelRequestedAt!==undefined&&stopReason!=='cancelled')
+    return {runtimeEvidence,runtimeBlock:{issues:['cancellation_unconfirmed'],
+      message:'A cancellation was requested but the stop record does not confirm cancellation. Inspect the original receipts. Do not retry.'}};
+  if(stopReason!=='completed')return {runtimeEvidence,runtimeBlock:{issues:['abnormal_stop'],
+    message:'The supplied runtime stopped without ordinary completion. Inspect the stop and any reported effects. Do not retry.'}};
+  return {runtimeEvidence};
+}
+
 export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
-  function entries(deliveryId:string,revision:string,key?:string):Entry[]{
+  function entries(deliveryId:string,revision:string):Entry[]{
     const sql='SELECT attempt_key,file_id,checkpoint_digest,provenance FROM adaptive_runner_history WHERE '+where+
-      (key===undefined?'':" AND attempt_key IN ('',?)")+' ORDER BY attempt_key,file_id LIMIT 129';
-    const rows=db.prepare(sql).all(...scope,deliveryId,Number(revision),...(key===undefined?[]:[key]));
+      ' ORDER BY attempt_key,file_id LIMIT 129';
+    const rows=db.prepare(sql).all(...scope,deliveryId,Number(revision));
     if(rows.length>128)fail(409,'Saved runner history exceeds the review limit. Start a separate comparison.','RUNNER_HISTORY');
     return rows.map(row=>({key:String(row.attempt_key),fileId:String(row.file_id),hash:String(row.checkpoint_digest),
       provenance:JSON.parse(String(row.provenance))}));
@@ -206,36 +245,75 @@ export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
       if(digest(claims(report))!==digest(pinned))return;
       records.push(report);
     }
+    const pinned=entry.provenance.bindings;
+    if(pinned!==undefined&&digest(pinned)!==digest(bindings(saved,records)))return;
     return {record:saved,reports:records};
+  }
+  // A removed sibling contributes only its original opaque identities. Never
+  // open withdrawn files or return another attempt's observations. For old
+  // rows without an index, reconstruct only from still-authorized sources.
+  function inventory(deliveryId:string,revision:string,current?:{record:Data;reports:Report[]}){
+    const all=entries(deliveryId,revision);
+    const cache=new Map<string,Report>(),loaded=new Map<Entry,ReturnType<typeof read>>();
+    function authorized(entry:Entry){
+      if(!loaded.has(entry))loaded.set(entry,read(deliveryId,revision,entry,cache));
+      return loaded.get(entry);
+    }
+    const indexed:{key:string;pins:Bindings}[]=[];
+    let unavailable=false;
+    for(const entry of all){
+      let pins=entry.provenance.bindings;
+      if(pins===undefined){
+        const saved=authorized(entry);
+        if(saved)pins=bindings(saved.record,saved.reports);
+      }
+      if(!entry.key||!validBindings(pins)){
+        unavailable=true;
+        continue;
+      }
+      indexed.push({key:entry.key,pins});
+    }
+    if(current)indexed.push({key:identity(current.record.attempt),pins:bindings(current.record,current.reports)});
+    const committed=new Set(indexed.filter(row=>row.pins.committed).map(row=>row.key));
+    const claims=indexed.map(({key,pins})=>({attemptKey:key,identities:
+      committed.has(key)?[...pins.identities,...pins.provisional]:pins.identities}));
+    return {all,authorized,unavailable,claims,reused:reusedRunnerIdentities(claims)};
   }
   function append(saved:Data,reviewed:Data,resolve:(id:string)=>Source){
     const {deliveryId,revision,attempt,evidenceFileIds}=reviewed;
     if(entries(deliveryId,revision).length>=128)fail(413,'Saved runner history limit reached for this revision.');
+    const records:Report[]=[];
     const reports=evidenceFileIds.map((fileId:string)=>{
       const source=resolve(fileId);
       const row=db.prepare('SELECT content FROM source_entries WHERE project_id=? AND principal_id=? AND file_id=? AND kind=?')
         .get(scope[0],scope[4],fileId,'ci');
       if(!row)stale();
-      return {fileId,source,claims:claims(readCheckReport(String(row.content)))};
+      const report=readCheckReport(String(row.content));
+      records.push(report);
+      return {fileId,source,claims:claims(report)};
     });
-    insert(db,scope,deliveryId,revision,identity(attempt),saved.fileId,saved.checkpointDigest,{source:resolve(saved.fileId),reports});
+    insert(db,scope,deliveryId,revision,identity(attempt),saved.fileId,saved.checkpointDigest,
+      {source:resolve(saved.fileId),reports,bindings:bindings(reviewed,records)});
   }
   function selection(deliveryId:string,revision:string,files:string[],records:()=>Report[],attemptKey?:string):Block|undefined{
     if(!files.length&&!attemptKey)return;
-    const all=entries(deliveryId,revision);
+    const {all,authorized,unavailable,claims:identities,reused}=inventory(deliveryId,revision);
+    if(unavailable)return 'unavailable';
     if(!all.length)return;
     const supplied=records().filter(r=>r.deliveryId===deliveryId);
     const selected=supplied.flatMap(claims);
     const hashes=new Set(selected.map(row=>row.key));
     const implicated=new Set(all.filter(({provenance})=>provenance.reports.some(r=>
       files.includes(r.fileId)||r.claims.some(row=>hashes.has(row.key)))).map(entry=>entry.key));
+    // Renaming the file or changing the manifest cannot free a committed
+    // check receipt for another attempt on this delivery revision.
+    const checks=new Set(runnerCheckIdentities(deliveryId,supplied).map(row=>row.hash));
+    for(const group of identities)if(group.identities.some(row=>checks.has(row.hash)))implicated.add(group.attemptKey);
     if(attemptKey)implicated.add(attemptKey);
     const grouped=new Map<string,{records:Data[];reports:Report[]}>();
-    const cache=new Map<string,Report>();
     for(const entry of all){
-      if(!entry.key)return 'unavailable';
       if(!implicated.has(entry.key))continue;
-      const saved=read(deliveryId,revision,entry,cache);
+      const saved=authorized(entry);
       if(!saved)return 'unavailable';
       const group:{records:Data[];reports:Report[]}=grouped.get(entry.key)??{records:[],reports:[]};
       group.records.push(saved.record);
@@ -244,8 +322,15 @@ export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
       grouped.set(entry.key,group);
     }
     if(attemptKey)grouped.get(attemptKey)?.reports.push(...supplied);
-    if(changedReceipt(selected)||[...grouped.values()].some(group=>contradictions(group.records).length||
-      changedResult(group.reports)||outsideAttempt(deliveryId,group.records,group.reports)))return 'conflict';
+    if(changedReceipt(selected))return 'conflict';
+    let blocked:Block|undefined;
+    for(const [key,group] of grouped){
+      const coverage=runtimeCoverage(group.records);
+      if(reused.has(key)||coverage.runtimeEvidence.status==='conflict'||contradictions(group.records).length||
+        changedResult(group.reports)||outsideAttempt(deliveryId,group.records,group.reports))return 'conflict';
+      if(coverage.runtimeBlock)blocked='runtime';
+    }
+    return blocked;
   }
   function describe(fileId:string,record:Data){
     const {attemptId,epoch,state,requestedAt}=record.attempt;
@@ -261,35 +346,58 @@ export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
   }
   function reconcile(result:Data,supplied:Report[],evidenceBlock?:Block):Data{
     const {deliveryId,revision,attempt,checkpointDigest}=result;
-    const related=entries(deliveryId,revision,identity(attempt));
-    const cache=new Map<string,Report>();
+    const key=identity(attempt);
+    const index=inventory(deliveryId,revision,{record:result,reports:supplied});
+    const related=index.all.filter(entry=>!entry.key||entry.key===key);
     const visible=related.flatMap(entry=>{
-      const saved=read(deliveryId,revision,entry,cache);
+      const saved=index.authorized(entry);
       return saved?[{fileId:entry.fileId,...saved,claims:entry.provenance.reports.flatMap(r=>r.claims)}]:[];
     });
     const checkpoints=visible.map(({fileId,record})=>describe(fileId,record));
-    const records=[result,...visible.map(item=>item.record)];
+    const prior=visible.map(item=>item.record),records=[result,...prior];
     const reports=[...supplied,...visible.flatMap(item=>item.reports)];
     const reasons=contradictions(records);
+    const reused=index.reused.get(key)??[];
+    reasons.push(...reused);
+    const coverage=runtimeCoverage(records);
+    const {runtimeEvidence}=coverage;
+    if(runtimeEvidence.status==='conflict')reasons.push(...runtimeEvidence.issues);
     const receipts=[...supplied.flatMap(claims),...visible.flatMap(item=>item.claims)];
     if(evidenceBlock==='conflict'||changedReceipt(receipts)||changedResult(reports))reasons.push('report_conflict');
-    if(visible.length!==related.length||evidenceBlock==='unavailable')reasons.push('history_unavailable');
+    if(index.unavailable||visible.length!==related.length||evidenceBlock==='unavailable')reasons.push('history_unavailable');
     const status=reasons.includes('history_unavailable')?'unavailable':reasons.length?'conflict':'consistent';
     const attemptHistory={version:1,status,checkpointCount:checkpoints.length,reasons,checkpoints};
-    const {expectedResultDigest,next,...facts}=result;
+    // Never let a transient observation repair an incomplete saved history
+    // for just one review. A later review must be able to revalidate it.
+    const runtimeBlock=coverage.runtimeBlock??(prior.length&&runtimeCoverage(prior).runtimeBlock?
+      {issues:['save_required'],message:'Save the supplemental runtime evidence for this same attempt, then reopen the saved checkpoint before continuing. Do not retry.'}:
+      evidenceBlock==='runtime'?{issues:['linked_runtime'],message:historyMessage('runtime')}:undefined);
+    const {expectedResultDigest,next,...facts}:Data={...result,runtimeEvidence,...(runtimeBlock&&{runtimeBlock})};
     if(status==='consistent'){
+      if(runtimeBlock)return {...facts,attemptHistory,resultStatus:'runtime_blocked',
+        gaps:[...result.gaps,runtimeBlock.message],next:{action:'inspect_runtime',message:runtimeBlock.message}};
       // Completion is not part of the result digest. A later observer
       // cannot make an earlier, impossible completion time fit the checks.
       if(result.resultStatus==='matched'&&outsideAttempt(deliveryId,records,reports)){
         return {...facts,attemptHistory,resultStatus:'outside_attempt',next:{action:'check_result',
           message:'A saved or selected report falls outside this attempt. Compare the original request and completion times.'}};
       }
-      return {...result,attemptHistory};
+      return {...result,runtimeEvidence,attemptHistory};
     }
     const conflict=status==='conflict',message=historyMessage(status);
+    // Bind an explicit conflict save to the exact overlap. Do not include
+    // unrelated attempts or return another attempt's identities to a client.
+    const overlap:string[]=[];
+    if(reused.length){
+      const mine=new Set(index.claims.filter(item=>item.attemptKey===key).flatMap(item=>item.identities.map(row=>row.hash)));
+      for(const group of index.claims)if(group.attemptKey!==key){
+        const hits=group.identities.filter(row=>mine.has(row.hash));
+        if(hits.length)overlap.push(digest([group.attemptKey,hits]));
+      }
+    }
     return {...facts,attemptHistory,resultStatus:conflict?'conflict':'history_unavailable',
       ...(conflict&&{reportedStatus:'conflict',conflictDigest:digest(['delivery.runner-conflict.v1',scope,
-        checkpointDigest,related.map(r=>r.hash),reasons])}),
+        checkpointDigest,related.map(r=>r.hash),reasons,...overlap])}),
       gaps:[...result.gaps,message],next:{action:conflict?'resolve_conflict':'inspect_history',message}};
   }
   return {append,selection,list,reconcile,identity};

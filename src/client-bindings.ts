@@ -140,14 +140,16 @@ rig.fixture.replay.service.\(replacement.rawValue) = @form
 rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.incident.investigation rig.delivery.githubActions rig.imported.page = @view
 rig.incident.metric.target rig.incident.metric.confirm rig.delivery.pullPort = @form
 rig.incident.metric.clear rig.incident.metric.samples rig.delivery.pullDismiss = @view
-rig.incident.log.target rig.incident.log.confirm rig.delivery.readbackKind rig.delivery.actionsPort = @form
-rig.incident.log.clear rig.incident.log.count rig.delivery.actionsDismiss = @view
+rig.incident.log.target rig.incident.log.confirm rig.delivery.readbackKind rig.delivery.actionsPort rig.delivery.branchPort = @form
+rig.incident.log.clear rig.incident.log.count rig.delivery.actionsDismiss rig.delivery.branchDismiss = @view
 rig.incident.pager.port rig.incident.pager.service rig.incident.pager.incident rig.incident.pager.instance rig.incident.pager.confirm = @form
 rig.incident.pager.clear = @view
 rig.incident.pager.review = incident.pagerReview
 rig.incident.pager.read = incident.pagerRead
 rig.incident.log.review = incident.logReview
 rig.incident.log.read = incident.logRead
+rig.delivery.branchReview = delivery.branchReview
+rig.delivery.branchRead = delivery.branchRead
 rig.delivery.actionsReview = delivery.actionsReview
 rig.delivery.actionsRead = delivery.actionsRead
 rig.incident.metric.review = incident.metricReview
@@ -180,8 +182,8 @@ group('incident-updates.js',`
 incident-details incident-citations = @view
 `);
 group('observations.js',`
-relay-review = incident.pagerReview incident.metricReview incident.logReview delivery.pullReview delivery.actionsReview
-relay-read = incident.pagerRead incident.metricRead incident.logRead delivery.pullRead delivery.actionsRead
+relay-review = incident.pagerReview incident.metricReview incident.logReview delivery.pullReview delivery.actionsReview delivery.branchReview
+relay-read = incident.pagerRead incident.metricRead incident.logRead delivery.pullRead delivery.actionsRead delivery.branchRead
 relay-clear = @view
 `);
 group('Web',`
@@ -388,7 +390,7 @@ prep-runner = delivery.runnerPacket
 prep-runner-reconcile prep-runner-resume prep-runner-pick prep-runner-inspect = delivery.runnerReconcile
 prep-runner-conflict = @form
 delivery-runner-assess = delivery.runnerReconcile delivery.manifest delivery.assessChecks file.list delivery.list
-prep-runner-save = delivery.runnerSave
+prep-runner-save = delivery.runnerSave delivery.get
 prep-correlate = delivery.correlate
 pane = @view
 `);
@@ -482,7 +484,7 @@ group('Studio',`
 /related = project.get task.create work.list session.open work.get flow.list
 /task /signals /incident = work.get
 /updates = incident.updates
-/observe = work.get delivery.get delivery.correlate file.list incident.pagerReview incident.pagerRead incident.metricReview incident.metricRead incident.logReview incident.logRead delivery.pullReview delivery.pullRead delivery.actionsReview delivery.actionsRead
+/observe = work.get delivery.get delivery.correlate file.list incident.pagerReview incident.pagerRead incident.metricReview incident.metricRead incident.logReview incident.logRead delivery.pullReview delivery.pullRead delivery.actionsReview delivery.actionsRead delivery.branchReview delivery.branchRead
 /open /resume = session.open session.resume
 /brief = assistant.brief
 /ask = assistant.route
@@ -611,8 +613,8 @@ const componentPolicies=[
   ['ResearchResources.swift','Review configured connectors or read one selected resource','current private search and explicit one-use catalog and read permissions','discard the excerpt and review the current endpoints again'],
   ['SelectedCheckout.swift','Read the reviewed paths and required Git data once','private reviewed patch with current checkout and fresh consent','review paths and Git metadata again for each new comparison'],
   ['IncidentNotifications.swift incident-updates.js','Review unread incidents and source references without acknowledging them','current private project and unexpired evidence','close on scope change, expiry or loss of focus'],
-  ['PagerRead.swift PrometheusRead.swift PullReadback.swift observations.js studio-observations.ts','Review an exact query before one local relay observation','selected session, live evidence and one-use destination','open a new review after an error or expiry'],
-  ['AdaptiveDelivery.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift DeliveryCorrelation.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
+  ['PagerRead.swift PrometheusRead.swift PullReadback.swift BranchReadback.swift observations.js studio-observations.ts','Review an exact query before one local relay observation','selected session, live evidence and one-use destination','open a new review after an error or expiry'],
+  ['AdaptiveDelivery.swift RunnerRuntime.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift DeliveryCorrelation.swift RolloutDetails.swift evidence-summary.js','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
   ['AdaptiveMap.swift','Explore project sources and review bounded revision observations','authorized snapshots, local source grants, selected loopback bridge and reviewed Chat evidence','recheck source revisions and review excerpts before a new selection'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],
   ['PrivatePlaybooks.swift playbooks.js studio-playbooks.ts','Set up and review a private playbook','current private project, task session, frozen steps and checked evidence','inspect the latest decisions and explicitly reopen stale steps'],

@@ -14,6 +14,7 @@ import {teams,people,tasks} from '../fixtures/org/people.ts';
 
 const staticFiles=new Map(Object.entries({
   '/adaptive-change.js':'adaptive-change.js','/adaptive-priority.js':'adaptive-priority.js','/adaptive.js':'adaptive.js','/adaptive-knowledge.js':'adaptive-knowledge.js','/adaptive-work.js':'adaptive-work.js','/adaptive.css':'adaptive.css',
+  '/evidence-summary.js':'evidence-summary.js',
   '/playbooks.js':'playbooks.js','/playbooks.css':'playbooks.css',
   '/checkout-readback.js':'checkout-readback.js','/team.html':'index.html','/observations.js':'observations.js','/incident-updates.js':'incident-updates.js',
   '/journey.js':'journey.js','/journey.css':'journey.css',
@@ -29,7 +30,7 @@ function report(){
     result[name]=JSON.parse(readFileSync(new URL('../docs/evidence/'+file+'.json',import.meta.url),'utf8'));
   return result;
 }
-const permitted=new Set(['incident.pagerReview','incident.pagerRead','incident.logReview','incident.logRead','delivery.actionsReview','delivery.actionsRead','incident.updates','incident.metricReview','incident.metricRead','delivery.pullReview','delivery.pullRead',...Object.keys(adaptiveFields),'journey.get','journey.start','journey.submit','journey.review','folder.prompt','folder.grant','folder.list','folder.preview','folder.import','folder.revoke','finding.list','preference.list','preference.dismiss','preference.forget','preference.configure','preference.observe','assistant.keep',
+const permitted=new Set(['incident.pagerReview','incident.pagerRead','incident.logReview','incident.logRead','delivery.actionsReview','delivery.actionsRead','delivery.branchReview','delivery.branchRead','incident.updates','incident.metricReview','incident.metricRead','delivery.pullReview','delivery.pullRead',...Object.keys(adaptiveFields),'journey.get','journey.start','journey.submit','journey.review','folder.prompt','folder.grant','folder.list','folder.preview','folder.import','folder.revoke','finding.list','preference.list','preference.dismiss','preference.forget','preference.configure','preference.observe','assistant.keep',
   'file.list','file.open','file.previewEdit','file.diff','file.import','file.replace','file.remove','file.saveDraft','file.discardDraft',
   'home.save','session.resume','work.discardDraft','work.rebaseDraft','flow.get','flow.discardDraft',
   'document.getDraft','document.discardDraft','document.history','project.get','knowledge.local','work.list','work.get','work.create','task.create','session.open','work.saveDraft','work.save',

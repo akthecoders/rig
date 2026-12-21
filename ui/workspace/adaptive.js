@@ -1,4 +1,5 @@
 import {esc} from './views.js';
+import {rolloutSummary,runtimeSummary} from './evidence-summary.js';
 import {mountObservation} from './observations.js';
 import {ic} from './art.js';
 import {knowledgeView,knowledgeAction,directFields,directRemaining} from './adaptive-knowledge.js';
@@ -81,6 +82,11 @@ function evidenceForm(s){
       <p>For a full history, use version 2 with <code>target</code>, <code>source</code>, <code>observedAt</code>, a separate <code>currentRun</code> and <code>attempts</code> starting at 1. Each attempt includes its run, page size, job pages and tested bases.</p>
       <p>To compare a release, add a <code>build</code> with <code>id, repository, repoId, workflowId, runId, attempt, jobId, commit, artifact, observedAt</code>. Identify the latest successful job and the artifact’s SHA-256 digest.</p>
     </details>
+    <details><summary>Compare staging observations</summary>
+      <p>Choose a release and up to three version 2 staging reports from different observers. Keep the reports separate from plain version 1 metrics.</p>
+      <p>Supply <code>schemaVersion</code> 2, <code>source</code> set to <code>rollout_observation</code>, <code>stage</code> set to <code>staging</code>, <code>observer, receiptId, observedAt, repository, headDigest, commit, build, artifact, deployment</code> and <code>cohorts</code> with the available version 1 readings. Use epoch milliseconds.</p>
+      <p>Run <code>./rig rollout-observation &lt; report.json</code> to add an integrity stamp, then import its output in Files as metrics. A stamp cannot verify the observer.</p>
+    </details>
     <details><summary>Independent branch ref evidence</summary>
       <p>Set <code>schemaVersion</code> to 3 in the branch policy snapshot and include <code>branchTips.base</code> and <code>branchTips.head</code>. Collect the ref observations after the policy and CI inventory.</p>
       <p>Each tip supplies <code>source</code> set to <code>branch_ref</code>, <code>provider</code>, <code>accountId</code>, <code>repoId</code>, <code>repository</code>, <code>ref</code>, <code>commit</code>, and <code>observedAt</code> in epoch milliseconds.</p>
@@ -106,6 +112,7 @@ function evidenceForm(s){
       ${row.signalStatus?`<p>Release signals · ${esc(phrase(row.signalStatus))} · CI · ${esc(phrase(row.ciStatus))}</p>`:''}
       ${name==='CI'?branchReadbackView(output):''}
       ${row.reason?`<p>${esc(row.reason)}</p>`:''}
+      ${name==='Release'?rolloutSummary(row):''}
       ${row.checks?.length?tool.lineList(row.checks.map(check=>check.name+' · '+phrase(check.status)+' · '+check.attempts.length+' attempts')):''}
       ${row.lineage?`<details><summary>Exact lineage</summary><pre tabindex="0">${esc(tool.json(row.lineage))}</pre></details>`:''}
       ${row.intent?`<details><summary>Forge witness identifiers</summary><pre tabindex="0">${esc(tool.json(row.intent))}</pre></details>`:''}
@@ -136,6 +143,7 @@ function runnerResultView(s){
     (next.action==='review_checks'&&next.review?.checkReview?.runner||next.action==='review_repair'&&next.repairs?.length);
   return `<div data-runner-result tabindex="-1"><h4>Supplied rehearsal · ${esc(phrase(resultStatus))}</h4>
     <p role="status">${esc(next.message)}</p>
+    ${runtimeSummary(result)}
     ${next.action==='review_budget'&&next.repairSteps?`<p>A new comparison needs at least ${esc(next.repairSteps)} steps. Select a new limit and collect fresh reports.</p>`:''}
     <small>${esc(phrase(result.reportedStatus))} · ${esc(history?.checkpointCount??0)} readable checkpoints at comparison</small>
     ${lineList(history?.reasons?.map(phrase))}
@@ -175,6 +183,8 @@ function preparationView(s){
     ${record.status!=='stale'&&s.prepMode==='runner'?`${runnerHistoryView(s)}<form class="ad-card ad-fields" data-ad-form="prep-runner-resume">
       ${area('checkpointFileId','Private rehearsal checkpoint ID','','required maxlength="64"')}
       <div class="ad-actions">${submit('Resume checkpoint')}</div></form>
+      ${s.prepSaved?`<div data-saved-result><p class="ad-wrap" data-runner-saved>Saved checkpoint · ${esc(s.prepSaved)}</p>
+        ${btn('prep-runner-pick','Resume saved checkpoint',{id:s.prepSaved})}</div>`:''}
       <form class="ad-card ad-fields" data-ad-form="prep-runner">
       <h3>Disabled runner</h3><p>Review exact inputs, resource limits and the recorded isolation gate.</p>
       ${area('policy','Verification policy JSON',json(s.prepRunnerPolicy??s.delivery?.repair?.policy??defaultRunnerPolicy),'required maxlength="8000"')}
@@ -188,15 +198,17 @@ function preparationView(s){
           <pre tabindex="0">${esc(json(packet.producerPacket))}</pre></details>`:''}
         <details><summary>Recorded isolation and resource policy</summary><pre tabindex="0">${esc(json({runtime:packet.runtime,recipe:packet.recipe}))}</pre></details>
         <form class="ad-fields" data-ad-form="prep-runner-reconcile">
+          <details><summary>Report runtime limits and cleanup</summary>
+            <p>An optional observation with <code>kind</code> set to <code>runtime</code> includes a <code>runtime</code> object with <code>version</code> 1, <code>runId</code>, <code>requestedAt</code> and <code>startedAt</code>. Use the same run ID across updates. Include <code>cancelRequestedAt</code> if available.</p>
+            <p>For a stopped run, include <code>stoppedAt</code>, <code>stopReason</code> (completed, cancelled, timed_out or terminated), <code>cleanedAt</code> and <code>usage</code> with steps, outputBytes, peakMemoryBytes and peakProcesses. Report known times in epoch milliseconds. Missing evidence can block review.</p>
+          </details>
           <p>Supply an attempt and its observations, or resume from a private checkpoint ID. New observations can be added to a checkpoint.</p>
           ${area('observations','Supplied records as JSON',s.prepRunnerObservation??'','required maxlength="24000" placeholder=\'{"checkpointFileId":"…"}\'')}
           ${packet.legacyCheckpoint?'<p>A legacy commitment needs a separate comparison for new results.</p>':`
             ${area('handoff','Result handoff (optional)',s.prepHandoff??'','maxlength="4096" placeholder="Paste the complete output of ./rig producer-result --handoff"')}
             <small>Use the same attempt or checkpoint. Rig compares the supplied result with your selected reports. A match does not verify who ran a check.</small>`}
           <div class="ad-actions">${submit('Reconcile supplied observations')}</div>
-        </form>${runnerResultView(s)}
-          ${s.prepSaved?`<div data-saved-result><p class="ad-wrap" data-runner-saved>Saved checkpoint · ${esc(s.prepSaved)}</p>
-            ${btn('prep-runner-pick','Resume saved checkpoint',{id:s.prepSaved})}</div>`:''}</article>`:''}`:
+        </form>${runnerResultView(s)}</article>`:''}`:
       record.status!=='stale'&&s.prepMode==='evidence'?evidenceForm(s):
       s.prepMode==='reversal'&&preview?`<article class="ad-card ad-accent">
         <h3>Private draft reversal</h3><p>Discard the exact selected drafts and restore their imported snapshot contents.</p>
@@ -222,7 +234,7 @@ function runnerResult(s,input,result){
     !result.attempt||!result.packetDigest||input.packetDigest&&result.packetDigest!==input.packetDigest)
     throw Error('Reopen the exact runner packet for this delivery.');
   const {attempt,attemptHistory}=result;
-  if(attemptHistory?.status!=='consistent')s.checkedPin=s.checkReport=undefined;
+  if(attemptHistory?.status!=='consistent'||result.runtimeBlock)s.checkedPin=s.checkReport=s.repair=undefined;
   s.prepCheckpoints=[...(attemptHistory?.checkpoints??[]),...(s.prepCheckpoints??[]).filter(
     row=>row.attemptId!==attempt.attemptId||row.epoch!==attempt.epoch)];
   s.prepRunnerInput=input;s.prepReconciled=result;
@@ -325,15 +337,28 @@ async function preparationAction(s,action,id,form,call,binding){
       reviewed.attemptHistory?.status!==(conflictDigest?'conflict':'consistent')||
       (reviewed.resultStatus==='conflict')!==!!conflictDigest)
       throw Error('Review the current supplied records first.');
-    if(conflictDigest)s.checkedPin=s.checkReport=undefined;
+    // A saved sibling can invalidate an existing review even if the delivery
+    // revision stays unchanged. Do not leave a previously reviewed action live
+    // across this request or replay a write after a response goes missing.
+    clearPreparation(s);
+    s.delivery={deliveryId,revision};
+    s.checkedPin=s.match=s.portable=s.selectedChanges=s.manifest=s.checkReport=s.simulation=s.checkFiles=
+      s.checkDeliveries=s.checkIds=s.previousCheckDelivery=s.manifestDraft=s.repair=s.change=s.tap=undefined;
+    s.deliveryReview=s.deliveryEdit=s.deliveryRehearsal=false;
     const saved=await call('delivery.runnerSave',{...input,checkpointDigest:reviewed.checkpointDigest,conflictDigest});
-    if(saved.status!=='saved'||saved.checkpointDigest!==reviewed.checkpointDigest||!saved.fileId)
-      throw Error('Check project Files before trying another save.');
+    if(saved.status!=='saved'||saved.deliveryId!==deliveryId||saved.checkpointDigest!==reviewed.checkpointDigest||!saved.fileId)
+      throw Error('Save outcome unknown. Check project Files before trying another save.');
+    const fresh=await call('delivery.get',{deliveryId}).catch(error=>{
+      if(error?.accessLost)throw error;
+      throw Error('Checkpoint saved. Reopen this delivery to check its current evidence.');
+    });
+    if(fresh.deliveryId!==deliveryId||fresh.revision!==revision||!fresh.bundle)
+      throw Error('Checkpoint saved. The delivery changed. Open it again to check the latest review.');
+    s.delivery=fresh;
+    s.prepMode='runner';
     s.prepSaved=saved.fileId;
-    s.prepHandoff=undefined;
-    s.prepRunnerObservation=JSON.stringify({checkpointFileId:saved.fileId},null,2);
-    s.prepReconciled=reviewed;
-    s.prepRunnerInput={...base,checkpointFileId:saved.fileId};
+    s.prepRunnerPolicy=reviewed.policy;
+    s.checkIds=reviewed.evidenceFileIds;
     return;
   }
   if(action==='prep-correlate'){
@@ -565,7 +590,9 @@ export class AdaptiveWorkspace {
       const d=state.delivery,{branchPolicyFileId,pipelineFileId}=state.prepEvidenceInput;
       const fields={deliveryId:d.deliveryId,expectedRevision:d.revision,expectedTaskRevision:binding.taskRevision,
         proofId:proof.proofId,branchPolicyFileId,pipelineFileId};
-      mountObservation(slot,{actions:binding.canReadActions,pull:{fields,repository:d.bundle.repository,citations:output.citations,
+      mountObservation(slot,{actions:binding.canReadActions,branch:binding.canReadBranch,pull:{fields,repository:d.bundle.repository,
+        base:d.bundle.base,reviewedCount:output.ci?.checks?.length,citations:output.citations,
+        evidenceAt:Math.max(output.ci?.branchTips?.baseObservedAt,output.ci?.branchTips?.headObservedAt),
         githubActions:output.ci?.githubActions},
         call:binding.call,lost:binding.accessLost,current:()=>this.#dialog===dialog&&dialog.open&&!this.#busy&&binding.current()&&
           this.#state===state&&state.delivery===d&&this.#pane==='delivery'&&state.prepCorrelation===output});

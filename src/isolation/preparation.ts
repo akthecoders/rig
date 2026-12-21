@@ -1,10 +1,11 @@
 import {digest, fail, id, isRecord, only, stale, textField, type Data} from '../contracts.ts';
 import {digestText, type PatchTarget} from '../delivery/patch.ts';
 import {gateDigest, probeDigest, specDigest, WORKER_SPEC, workerPermission} from '../isolation.ts';
+import {assessRuntimeEvidence,runtimeClaim} from './runtime-evidence.ts';
 
 const limits = {maxInputFiles: 10, maxPreparedBytes: 240_000, maxRepairAttempts: 1};
 const maximumAge = 7 * 86400_000;
-const kinds = ['admissionDenied', 'effectCommitted', 'noEffectFinal'];
+const kinds = ['admissionDenied', 'effectCommitted', 'noEffectFinal', 'runtime'];
 
 function time(value: unknown, min: number, max: number) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max)
@@ -46,17 +47,18 @@ function observations(value: unknown, attempt: Data, packetDigest: string, now: 
   const byReceipt = new Map<string, Data>();
   for (const row of value) {
     if (!isRecord(row)) fail(400, 'Invalid rehearsal observation.');
-    only(row, 'observerId receiptId attemptId epoch packetDigest observedAt kind resultDigest fenceDigest');
+    only(row, 'observerId receiptId attemptId epoch packetDigest observedAt kind resultDigest fenceDigest runtime');
     const {kind, resultDigest, fenceDigest} = row;
     if (row.attemptId !== attempt.attemptId || row.epoch !== attempt.epoch || row.packetDigest !== packetDigest) stale();
-    if (!kinds.includes(kind) ||
+    if (!kinds.includes(kind) || (kind==='runtime') !== (row.runtime!==undefined) ||
         (kind === 'effectCommitted' ? !digestText(resultDigest) : resultDigest !== undefined) ||
         (kind === 'noEffectFinal' ? !digestText(fenceDigest) : fenceDigest !== undefined)) {
-      fail(400, 'Report only an exact result, a final no-effect fence, or a prestart denial.');
+      fail(400, 'Report one result, final no-effect fence, prestart denial or runtime observation per receipt.');
     }
+    const observedAt=time(row.observedAt, attempt.requestedAt, now);
     const evidence = {kind, resultDigest, fenceDigest, attemptId: attempt.attemptId, epoch: attempt.epoch,
-      packetDigest, receiptId: label(row.receiptId), observerId: label(row.observerId),
-      observedAt: time(row.observedAt, attempt.requestedAt, now)};
+      packetDigest, receiptId: label(row.receiptId), observerId: label(row.observerId), observedAt,
+      ...(kind==='runtime' && {runtime:runtimeClaim(row.runtime,attempt,observedAt)})};
     const prior = byReceipt.get(evidence.receiptId);
     if (prior && digest(prior) !== digest(evidence)) fail(409, 'A duplicate rehearsal receipt contradicts the first one.', 'RECEIPT_CONFLICT');
     byReceipt.set(evidence.receiptId, evidence);
@@ -101,12 +103,14 @@ export function runnerPreparation(
   const now = Date.now(), attempt = {attemptId: id(input.attemptId), epoch: input.epoch, state: input.state,
     requestedAt: time(input.requestedAt, Math.max(1, now - maximumAge), now)};
   const supplied = observations(a.observations, attempt, packetDigest, now);
+  const runtimeEvidence=assessRuntimeEvidence([{attempt,observations:supplied,recipe}]);
   const results = new Set(supplied.filter(row => row.kind === 'effectCommitted').map(row => row.resultDigest));
   const fences = new Set(supplied.filter(row => row.kind === 'noEffectFinal').map(row => row.fenceDigest));
   const denied = supplied.some(row => row.kind === 'admissionDenied');
-  const conflict = results.size > 1 || fences.size > 1 || !!(results.size && (fences.size || denied || attempt.state === 'denied'));
+  const conflict = runtimeEvidence.status==='conflict' || results.size > 1 || fences.size > 1 ||
+    !!(results.size && (fences.size || denied || attempt.state === 'denied'));
   const reportedStatus = conflict ? 'conflict' : results.size ? 'reported_committed' :
     fences.size || denied && attempt.state === 'denied' ? 'reported_no_effect' : 'needs_reconciliation';
-  return {...common, runtime, recipe, verification: 'supplied_rehearsal_only', attempt, observations: supplied, reportedStatus,
+  return {...common, runtime, runtimeEvidence, recipe, verification: 'supplied_rehearsal_only', attempt, observations: supplied, reportedStatus,
     realResolution: 'none', retryAllowed: false};
 }

@@ -24,7 +24,15 @@ function exactWindow(query,target){
     '/api/v1/query?query='+encodeURIComponent(expression)+'&time='+(log?String(query.to)+'000000':query.to/1000);
 }
 
-function exactDelivery(reply,port,{fields,repository,citations,githubActions},actions){
+function reviewedBranch({base,reviewedCount,evidenceAt}){
+  return positive(reviewedCount)&&reviewedCount<=32&&(evidenceAt===undefined||positive(evidenceAt)&&evidenceAt<=Date.now())&&
+    typeof base==='string'&&base.length<=120&&!/(?:^|\/)(?:users|home|private|var|tmp)\//i.test(base)&&
+    base.split('/').every(part=>/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(part)&&
+      !part.endsWith('.lock')&&!part.endsWith('.')&&!part.includes('..'));
+}
+
+function exactDelivery(reply,port,pull,mode){
+  const {fields,repository,citations,githubActions}=pull;
   const {target}=reply;
   if(target?.port!==port||target.project!==repository||reply.deliveryId!==fields.deliveryId||
     reply.revision!==fields.expectedRevision||reply.proofId!==fields.proofId||
@@ -32,10 +40,13 @@ function exactDelivery(reply,port,{fields,repository,citations,githubActions},ac
       fields[field]&&fields[field]===reply[field]&&citations?.[key]?.fileId===fields[field]&&
       same(citations[key],reply.citations?.[key])))return false;
   const base='http://127.0.0.1:'+port+'/repos/'+repository;
-  if(!actions)return target.provider==='github_pull'&&positive(target.number)&&reply.endpoint===base+'/pulls/'+target.number;
-  return target.provider==='github_actions'&&Object.keys(target).length===6&&
-    /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(repository)&&
-    !repository.includes('..')&&!repository.endsWith('.')&&target.runId===githubActions.runId&&
+  if(mode==='pull')return target.provider==='github_pull'&&positive(target.number)&&reply.endpoint===base+'/pulls/'+target.number;
+  if(typeof repository!=='string'||!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(repository)||
+    repository.includes('..')||repository.endsWith('.'))return false;
+  if(mode==='branch')return reviewedBranch(pull)&&target.provider==='github_branch_protection'&&
+    Object.keys(target).length===4&&target.branch===pull.base&&
+    reply.endpoint===base+'/branches/'+encodeURIComponent(pull.base)+'/protection';
+  return mode==='actions'&&target.provider==='github_actions'&&Object.keys(target).length===6&&target.runId===githubActions.runId&&
     target.workflowId===githubActions.workflowId&&target.attempt===githubActions.attempt&&
     reply.endpoint===base+'/actions/runs/'+target.runId;
 }
@@ -124,6 +135,48 @@ function comparisons(r){
       <dl class="relaySamples">${labels.map(([label,match])=>`<div><dt>${label}</dt><dd>${match===true?'Matches':'Review'}</dd></div>`).join('')}</dl>`}`;
 }
 
+function branchComparison(r,pull){
+  const labels={names_match:'Required check names agree',changed:'Required check names differ',
+    ambiguous:'Check inventory needs review',moved:'Base commit changed',unknown:'Check inventory unknown'};
+  if(!suppliedOnly(r)||r.version!==1||typeof r.reason!=='string'||r.reviewedCount!==pull.reviewedCount||
+    !['reported_pass','reported_fail','needs_review'].includes(r.ciStatus)||
+    typeof r.status!=='string'||!Object.hasOwn(labels,r.status)||
+    r.originsVerified!==false||r.protectionRevisionVerified!==false||r.effectiveRulesVerified!==false)throw Error();
+  let details='';
+  if('observedAt' in r){
+    if(!positive(r.observedAt)||r.observedAt>Date.now()||r.observedAt<Math.max(Date.now()-60000,pull.evidenceAt??0)||
+      r.baseMoved!==(r.status==='moved'))throw Error();
+    details='<p>Observed · '+utc(r.observedAt)+'</p>';
+  }else if(r.status!=='unknown'||'baseMoved' in r)throw Error();
+  const counts=['reportedCount','missingCount','additionalCount'];
+  // A moved base or missing inventory supplies no counts. Keep these distinct
+  // from a relay that explicitly reports an empty set of required checks.
+  if(r.status==='unknown'||r.status==='moved'){
+    if(['strict','origins',...counts].some(key=>key in r))throw Error();
+  }else{
+    if('strict' in r&&typeof r.strict!=='boolean')throw Error();
+    if(r.origins==='ambiguous'){
+      if(r.status!=='ambiguous'||counts.some(key=>key in r))throw Error();
+    }else{
+      if(!['reported_apps','unspecified'].includes(r.origins)||
+        counts.some(key=>!Number.isSafeInteger(r[key])||r[key]<0)||r.reportedCount>128||
+        r.missingCount>r.reviewedCount||r.additionalCount>r.reportedCount||
+        r.reportedCount!==r.reviewedCount-r.missingCount+r.additionalCount||
+        r.origins==='reported_apps'&&!r.reportedCount)throw Error();
+      const expected=r.strict===undefined||r.origins==='unspecified'&&r.reportedCount?'ambiguous':
+        r.missingCount||r.additionalCount?'changed':'names_match';
+      if(r.status!==expected)throw Error();
+      details+='<dl class="relaySamples"><div><dt>Reported names</dt><dd>'+r.reportedCount+'</dd></div>'+
+        '<div><dt>Missing</dt><dd>'+r.missingCount+'</dd></div><div><dt>Additional</dt><dd>'+r.additionalCount+'</dd></div></dl>';
+    }
+    details+='<p>Strict setting · '+(r.strict===undefined?'unknown':r.strict?'reported on':'reported off')+
+      '<br>App restrictions · '+(r.origins==='reported_apps'?'reported IDs':r.origins)+'</p>';
+  }
+  return '<strong data-branch-status="'+r.status+'">'+labels[r.status]+'</strong><p>'+esc(r.reason)+'</p>'+details+
+    '<p>Supplied CI · '+phrase(r.ciStatus)+'. The relay cannot verify app identity, the protection revision or effective rules. '+
+    'No setting changes, merge, execution or retry.</p>';
+}
+
 function runOutcome(status,conclusion){
   return status==='completed'?['success','failure','cancelled','skipped','neutral','timed_out','action_required','stale',
     'startup_failure'].includes(conclusion):conclusion===null&&['queued','in_progress','requested','waiting','pending'].includes(status);
@@ -174,14 +227,16 @@ function actionsComparison(r,g){
 
 // A disclosure owns its request and ticket. No observation becomes part of
 // the thread, assistant context, task status, saved CI or incident history.
-export function mountObservation(host,{basis,pull,logs=false,actions=false,pager=false,call,current,lost}){
+export function mountObservation(host,{basis,pull,logs=false,actions=false,branch=false,pager=false,call,current,lost}){
   if(!host)return;
   const incident=!pull,initial=incident?'metric':'pull';
   const modes=incident?['metric']:['pull'];
   if(incident&&logs===true)modes.push('log');
   if(incident&&pager===true)modes.push('pager');
   if(!incident&&actions===true&&reviewedHistory(pull.githubActions))modes.push('actions');
-  const names={metric:'Prometheus metric',log:'Loki log count',pager:'PagerDuty incident',pull:'GitHub pull request',actions:'GitHub Actions run'};
+  if(!incident&&branch===true&&reviewedBranch(pull))modes.push('branch');
+  const names={metric:'Prometheus metric',log:'Loki log count',pager:'PagerDuty incident',pull:'GitHub pull request',
+    actions:'GitHub Actions run',branch:'GitHub branch protection'};
   const extra=modes.length>1;
   const choice=extra?'<label>Observation<select name="observation">'+
     modes.map(mode=>'<option value="'+mode+'">'+names[mode]+'</option>').join('')+'</select></label>':'';
@@ -196,7 +251,8 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,pager
     log:'Count lines containing the selected case-sensitive text for one exact label set. Missing or multiple series give an unknown count.',
     pager:'Use the original PagerDuty feed port, service ID, incident ID and optional instance label. Only the incident ID appears in the request path. No acknowledgement or resolution.',
     pull:'Use the reviewed repository and the PR number in the selected branch policy. The relay must include branch refs and protection.',
-    actions:'Compare the latest reported run with the selected version 2 history. This reads run metadata only. No job execution or retry.'
+    actions:'Compare the latest reported run with the selected version 2 history. This reads run metadata only. No job execution or retry.',
+    branch:'Compare required check names on the reviewed base branch. The GET identifies the repository and branch. App identity, protection revision and effective rules remain unverified.'
   };
   host.innerHTML=`<details class="relayReview" data-relay="${initial}" data-relay-selection="${initial}">
     <summary>${incident?'Inspect a Prometheus window':'Compare a GitHub pull request'}${modes.slice(1).map(mode=>' or '+names[mode]).join('')}</summary>
@@ -244,7 +300,9 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,pager
   const expired=()=>reset('The observation expired. Review a new request.');
   function fail(error,generation){
     if(last!==generation)return;
-    reset('Unable to verify this request. Recheck the selection and review again.');
+    reset(root.dataset.relaySelection==='branch'?
+      'Unable to compare the reviewed branch. Protection remains unknown. Recheck the selection and review again.':
+      'Unable to verify this request. Recheck the selection and review again.');
     if(error?.accessLost)lost(error);
   }
   root.addEventListener('toggle',()=>{if(!root.open)reset()});
@@ -275,7 +333,7 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,pager
     const generation=last,started=Date.now(),tick=performance.now(),data=inputs();
     const port=Number(data.port),mode=extra?data.observation:initial;
     if(mode!==root.dataset.relaySelection||!modes.includes(mode))return reset();
-    const log=mode==='log',run=mode==='actions',page=mode==='pager';
+    const log=mode==='log',run=mode==='actions',page=mode==='pager',policy=mode==='branch';
     if(!Number.isInteger(port)||String(port)!==data.port||port<1024||port>65535)return reset('Choose port 1024–65535.');
     if(log&&(!categories.includes(data.category)||!['300','900','1800','3600'].includes(data.range)||
       !data.environment||!data.service||labels.some(key=>data[key]&&!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(data[key]))))
@@ -292,22 +350,25 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,pager
       const {signal}=controller;
       const reply=await (page?call('incident.pagerReview',{basis,target},signal):
         log?call('incident.logReview',{basis,target},signal):
+        policy?call('delivery.branchReview',{...pull.fields,port},signal):
         run?call('delivery.actionsReview',{...pull.fields,port},signal):
         incident?call('incident.metricReview',{basis,target},signal):call('delivery.pullReview',{...pull.fields,port},signal));
       if(generation!==last)return;
       const deadline=tick+Math.min(60000,reply.expiresAt-started);
-      const ticket={reply,started,deadline,target,port,data,log,run,page};
+      const ticket={reply,started,deadline,target,port,data,mode,log,run,page,policy};
       if(!valid(ticket)||reply.version!==1||!Number.isSafeInteger(reply.expiresAt)||reply.expiresAt>Date.now()+60000||
          (page?!nonce(reply.pagerToken)||!exactPager(reply,basis,target)||'observation' in reply:
           incident?reply.basis!==basis||!nonce(log?reply.logToken:reply.metricToken)||!exactWindow(reply,target)||reply.expiresAt>reply.to+60000:
-           !nonce(run?reply.actionsToken:reply.pullToken)||!exactDelivery(reply,port,pull,run)))throw Error();
+           !nonce(policy?reply.branchToken:run?reply.actionsToken:reply.pullToken)||
+           policy&&('observation' in reply||'pullToken' in reply||'actionsToken' in reply)||!exactDelivery(reply,port,pull,mode)))throw Error();
       review=ticket;controller=undefined;
       status.textContent='One read available until '+stamp(reply.expiresAt)+' UTC';
       ticket.details='<code>GET '+esc(reply.endpoint)+'</code>'+
         (page?pagerReview(reply):incident?'<p>'+esc(reply.expression)+'</p>':'')+
         (log?'<p>Window · '+utc(reply.from)+' to '+utc(reply.to)+'</p>':'')+
+        (policy?'<p>Base branch · '+esc(reply.target.branch)+'<br>Required names in supplied policy · '+pull.reviewedCount+'</p>':'')+
         (run?'<p>Workflow '+reply.target.workflowId+' · run '+reply.target.runId+' · supplied attempt '+reply.target.attempt+'</p>':'');
-      result.innerHTML=ticket.details+(log||run||page?'<p>Confirm one GET to your approved local relay. The reply is unverified. No credentials or execution.</p>':'');
+      result.innerHTML=ticket.details+(log||run||page||policy?'<p>Confirm one GET to your approved local relay. The reply is unverified. No credentials or execution.</p>':'');
       read.hidden=false;read.focus({preventScroll:true});
       clearTimeout(expires);
       expires=setTimeout(expired,Math.max(0,Math.min(deadline-performance.now(),reply.expiresAt-Date.now())));
@@ -317,13 +378,14 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,pager
     const r=review;
     if(!r||controller)return;
     if(!valid(r))return expired();
-    const generation=last,{reply,log,run,page}=r;
+    const generation=last,{reply,mode,log,run,page,policy}=r;
     review=undefined;controller=new AbortController();read.hidden=true;clear.focus({preventScroll:true});
     status.textContent='Reading the selected relay…';
     try{
       const {signal}=controller;
       const response=await (page?call('incident.pagerRead',{basis,pagerToken:reply.pagerToken},signal):
         log?call('incident.logRead',{basis,logToken:reply.logToken},signal):
+        policy?call('delivery.branchRead',{...pull.fields,branchToken:reply.branchToken},signal):
         run?call('delivery.actionsRead',{...pull.fields,actionsToken:reply.actionsToken},signal):
         incident?call('incident.metricRead',{basis,metricToken:reply.metricToken},signal):
           call('delivery.pullRead',{...pull.fields,pullToken:reply.pullToken},signal));
@@ -331,8 +393,10 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,pager
       if(!valid(r)||response.version!==1||response.expiresAt!==reply.expiresAt||
         (page?!exactPager(response,basis,r.target)||!sameReceipt(response,reply)||'pagerToken' in response:
           incident?response.basis!==basis||!exactWindow(response.query,r.target)||response.query.endpoint!==reply.endpoint:
-          !exactDelivery(response,r.port,pull,run)||response.endpoint!==reply.endpoint))throw Error();
+          !exactDelivery(response,r.port,pull,mode)||response.endpoint!==reply.endpoint||
+          policy&&('branchToken' in response||'pullToken' in response||'actionsToken' in response)))throw Error();
       const html=page?pagerComparison(response.observation,reply):
+        policy?branchComparison(response.observation,pull):
         log?logCount(response.reading,response.query):run?actionsComparison(response.observation,pull.githubActions):
         incident?points(response.reading):comparisons(response.observation);
       result.innerHTML=r.details+html;

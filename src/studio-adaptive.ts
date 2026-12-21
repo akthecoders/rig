@@ -1340,6 +1340,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='correlate'&&body==='help'){
       say('Use /delivery correlate {"branchPolicyFileId":"UUID","pipelineFileId":"UUID"}.');
       say('Optional releaseFileId, metricFileIds, forgeFileId and forgeLedgerFileId select separate saved evidence. /proposal-files lists IDs.');
+      say('To compare staging reports choose a release and up to three separate v2 metric reports, without plain cohort files.');
+      say('For each observer stamp a supplied record using ./rig rollout-observation < report.json and import the output as metrics.');
+      say('Supply schemaVersion 2, source rollout_observation, stage staging, observer, receiptId, observedAt in ms, repository, headDigest, commit, build, artifact, deployment and cohorts of v1 readings.');
       say('For independent ref comparison, save a version 3 branch policy snapshot.');
       say('GitHub Actions input · Save a CI file with schemaVersion 1, source github_actions, target, observedAt in ms, run, perPage and jobPages [{page,response}].');
       say('Use the same-repository PR workflow run and all job pages for one attempt. Supply testedBases [{jobId,baseCommit}] separately. Missing proof or a rerun cannot establish a pass.');
@@ -1354,6 +1357,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='runner-reconcile'&&body==='help'){
       say('After /delivery runner POLICY_JSON, supply an attempt object and observations array from the inert rehearsal.');
       say('For a selected attempt or checkpoint, paste ./rig producer-result --handoff output after /delivery runner-handoff.');
+      say('Optional kind runtime adds runtime {version:1,runId,requestedAt,startedAt} with times in ms and cancelRequestedAt when known.');
+      say('After stop include stoppedAt, stopReason, cleanedAt and usage {steps,outputBytes,peakMemoryBytes,peakProcesses}. Keep missing facts unreported.');
       say('See /adaptive delivery.runnerReconcile help for the supported arguments.');
       return;
     }
@@ -1418,11 +1423,17 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       pendingRunner=undefined;
       if(!reviewed||body!==(reviewed.conflictDigest?'conflict confirm':'confirm')||reviewed.deliveryId!==base.deliveryId||reviewed.expectedRevision!==base.expectedRevision)
         throw Error('Inspect a reconciliation before saving a private checkpoint.');
+      clearDeliveryPreparation();
+      delivery=undefined;
       const saved=await call('delivery.runnerSave',reviewed);
-      if(!saved.fileId||saved.status!=='saved'||saved.checkpointDigest!==reviewed.checkpointDigest)
-        throw Error('Check project Files before trying another save.');
-      runner={...runner,checkpointFileId:saved.fileId};
+      if(!saved.fileId||saved.status!=='saved'||saved.deliveryId!==base.deliveryId||saved.checkpointDigest!==reviewed.checkpointDigest)
+        throw Error('Save outcome unknown. Check project Files before trying another save.');
       say('Saved private rehearsal checkpoint',saved.fileId,'· /delivery runner-resume '+saved.fileId);
+      const fresh=await call('delivery.get',{deliveryId:base.deliveryId});
+      if(fresh.deliveryId!==base.deliveryId||fresh.revision!==base.expectedRevision||!fresh.bundle)
+        throw Error('This delivery changed. Use /deliveries to check the latest review.');
+      delivery=fresh;
+      say('Refreshed delivery ·',visible(fresh.status),'· Reopen the checkpoint to inspect the updated evidence.');
       return;
     }
     if(action==='runner'&&body){
@@ -1475,6 +1486,17 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       }
       if(result.next?.review||result.next?.repairs?.length)say('Use /delivery runner-assess to inspect the supplied checks and diff.');
       say('Supplied rehearsal',result.reportedStatus.replaceAll('_',' '),'·',result.admission.reason);
+      const runtime=result.runtimeEvidence;
+      if(runtime&&(runtime.status!=='unreported'||result.runtimeBlock)){
+        say('Supplied runtime',visible(runtime.status),'·',visible(runtime.message));
+        const issues=new Set<string>([...(runtime.issues??[]),...(result.runtimeBlock?.issues??[])]);
+        if(issues.size)say('Review',visible([...issues].join(', ').replaceAll('_',' ')));
+        if(runtime.runId)say('Run',visible(runtime.runId),'·',visible(runtime.stopReason??'no stop reported'),
+          '· cleanup',runtime.cleanedAt?new Date(runtime.cleanedAt).toISOString():'unknown');
+        if(runtime.elapsedMs!==undefined)say('Elapsed',runtime.elapsedMs,'ms');
+        if(runtime.usage)say('Usage',visible(JSON.stringify(runtime.usage)),'· ceilings',visible(JSON.stringify(result.recipe?.ceilings??{})));
+        if(result.runtimeBlock)say('Runtime review required. No retry.',visible(result.runtimeBlock.message));
+      }
       if(result.next?.message)say('Evidence',result.resultStatus,'·',visible(result.next.message));
       if(result.expectedResultDigest)say('Expected result digest',result.expectedResultDigest);
       for(const observation of result.observations)say(observation.kind,observation.observerId,observation.receiptId);
@@ -1497,6 +1519,25 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         if(build.reason)say(build.reason);
       }
       if(result.release.signalStatus)say('Release signals',result.release.signalStatus,'· CI',result.release.ciStatus);
+      const rollout=result.release.rollout;
+      if(rollout){
+        say('Declared staging ·',visible(rollout.status),'· required observers',rollout.requiredObservers);
+        for(const row of rollout.reports){
+          say('Report',visible(row.observer),'·',visible(row.receiptId),'·',new Date(row.observedAt).toISOString(),'·',visible(row.status));
+          say(' ',visible(row.reason),'· file',row.fileId);
+          for(const signal of row.signals){
+            say(' ',visible(signal.name),'·',visible(signal.status));
+            for(const key of ['candidate','baseline','control']){
+              const reading=signal.values[key];
+              say('   ',key,signal.missing.includes(key)?'missing':signal.insufficient.includes(key)?
+                'below minimum · '+signal.sampleCounts[key]+' samples':reading?reading.value+' · '+reading.samples+' samples':'unknown');
+            }
+          }
+        }
+        for(const objective of rollout.objectives)say('Objective',visible(objective.name),objective.direction,objective.limit,
+          '· regression limit',objective.maxRegression,'·',visible(objective.status));
+        say('Supplied reports only. Rig cannot verify staging, deploy or roll back.');
+      }
       const tips=result.ci.branchTips;
       if(tips){
         say('Supplied branch ref observations ·',tips.status.replaceAll('_',' '));

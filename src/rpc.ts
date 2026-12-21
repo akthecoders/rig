@@ -806,7 +806,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const ctx=checkSession(p,a,rid);
     if(!canUseFiles(p)||ctx.target!=='checkout')missing();
     const authority=digest([owner,generation,project(p).localRevision,ctx.taskRevision,ctx.checkpointRevision]);
-    if(kind==='pull'||kind==='actions'){
+    if(kind==='pull'||kind==='branch'||kind==='actions'){
       const {pull,pipelineText}=delivery(db,p,ctx).pullReview(a);
       return {authority,pull:kind==='actions'?actionsBasis(pull,pipelineText):pull};
     }
@@ -1221,7 +1221,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(p)fail(400,'No project filter expected.');
       only(a,'');
       return {...owner,contextId:issue('context','',{},8*3600_000),projects:db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY name,id').all().map(r=>project(String(r.id))),
-        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1','panelInteraction.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentPager.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryActionsReadback.v1']:[]),
+        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1','panelInteraction.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentPager.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryBranchReadback.v1','deliveryActionsReadback.v1']:[]),
           ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
     }
     resolve(a.contextId,'context','');
@@ -1371,6 +1371,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       });
     }
     if(op==='incident.pagerReview'||op==='incident.pagerRead'||op==='incident.metricReview'||op==='incident.metricRead'||op==='incident.logReview'||op==='incident.logRead'||
+       op==='delivery.branchReview'||op==='delivery.branchRead'||
        op==='delivery.pullReview'||op==='delivery.pullRead'||op==='delivery.actionsReview'||op==='delivery.actionsRead'){
       if(voiceReceipt||team||!p)missing();
       return observations.request(op,p,a,rid,requestSignal);

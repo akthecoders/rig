@@ -1,22 +1,25 @@
 import {randomUUID} from 'node:crypto';
 import {digest,fail,id,stale,type Data} from '../contracts.ts';
 import type {PullBasis} from '../delivery/pull-observation.ts';
+import {branchPolicyEndpoint,branchPolicyTarget,readBranchPolicyObservation,type BranchPolicyTarget} from './branch-policy.ts';
+import {relayBytes} from './relay.ts';
 import {pagerEndpoint,readPagerObservation,type PagerBasis,type PagerTarget} from './pager.ts';
 import {lokiQuery,readLoki,type LokiQuery} from './loki.ts';
 import {actionsTarget,actionsEndpoint,readActionsObservation,type ActionsBasis,type ActionsTarget} from './actions.ts';
 import {directEndpoint,directTarget,readPullObservation,type DirectTarget} from './index.ts';
 import {prometheusQuery,readPrometheus,type PrometheusQuery} from './prometheus.ts';
 
-type Kind='metric'|'log'|'pager'|'pull'|'actions';
+type Kind='metric'|'log'|'pager'|'pull'|'branch'|'actions';
 type Evidence = {authority:string;metric:string;validUntil?:number;pager?:PagerBasis} | {authority:string;pull:PullBasis|ActionsBasis};
 type Selection = {kind:'metric';query:PrometheusQuery} | {kind:'log';query:LokiQuery} |
-  {kind:'pager';target:PagerTarget} | {kind:'pull';target:DirectTarget} | {kind:'actions';target:ActionsTarget};
+  {kind:'pager';target:PagerTarget} | {kind:'pull';target:DirectTarget} | {kind:'branch';target:BranchPolicyTarget} | {kind:'actions';target:ActionsTarget};
 function choose(kind:Kind,evidence:Evidence,a:Data,start:number):Selection{
   if('metric' in evidence){
     if(kind==='pager'&&evidence.pager)return {kind,target:evidence.pager.target};
     if(kind==='log')return {kind,query:lokiQuery(a.target,start)};
     if(kind==='metric')return {kind,query:prometheusQuery(a.target,start)};
   }else{
+    if(kind==='branch'&&!('snapshot' in evidence.pull))return {kind,target:branchPolicyTarget(evidence.pull,a.port)};
     if(kind==='actions'&&'snapshot' in evidence.pull)return {kind,target:actionsTarget(evidence.pull,a.port)};
     if(kind==='pull'&&!('snapshot' in evidence.pull))return {kind,target:directTarget({provider:'github_pull',
       project:evidence.pull.target.repository,number:Number(evidence.pull.target.pullRequestId),port:a.port})};
@@ -47,6 +50,7 @@ export function observationReviews(select:(p:string,a:Data,rid:string,kind:Kind,
       op==='incident.pagerReview'||op==='incident.pagerRead'?'pager':
       op==='incident.logReview'||op==='incident.logRead'?'log':
       op==='delivery.actionsReview'||op==='delivery.actionsRead'?'actions':
+      op==='delivery.branchReview'||op==='delivery.branchRead'?'branch':
       op==='delivery.pullReview'||op==='delivery.pullRead'?'pull':stale();
     const metric=kind==='metric'||kind==='log'||kind==='pager',reading=op.endsWith('Read');
     const tokenKey=kind+'Token';
@@ -93,7 +97,8 @@ export function observationReviews(select:(p:string,a:Data,rid:string,kind:Kind,
       if(kind==='pager'&&!incident)stale();
       const pull='pull' in evidence&&'target' in selection&&selection.kind!=='pager'?
         {version:1,deliveryId,revision,proofId,branchPolicyFileId,pipelineFileId,citations:evidence.pull.citations,
-         target:selection.target,endpoint:selection.kind==='actions'?actionsEndpoint(selection.target):directEndpoint(selection.target),expiresAt}:undefined;
+         target:selection.target,endpoint:selection.kind==='actions'?actionsEndpoint(selection.target):
+           selection.kind==='branch'?branchPolicyEndpoint(selection.target):directEndpoint(selection.target),expiresAt}:undefined;
       if(!read){
         if(offers.size>=limit)fail(429,'Wait for earlier monitoring and delivery reviews to expire.');
         offers.set(key,entry);
@@ -110,6 +115,7 @@ export function observationReviews(select:(p:string,a:Data,rid:string,kind:Kind,
       }else if('target' in selection&&'pull' in evidence&&pull){
         const observation=selection.kind==='actions'?
           ('snapshot' in evidence.pull?await readActionsObservation(selection.target,evidence.pull,cancel):stale()):
+          selection.kind==='branch'?await readBranchPolicyObservation(selection.target,evidence.pull,cancel,relayBytes):
           await readPullObservation(selection.target,evidence.pull,cancel);
         result={...pull,observation};
       }else return stale();

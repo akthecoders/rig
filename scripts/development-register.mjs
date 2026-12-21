@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='225b12d5f680d895b22c2986171a78866f208035';
+export const revision='4f8ffcd86dd90bb2c0b6017358e88cad889fc0be';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -61,13 +61,13 @@ export const register=[
     'Extend verified control coverage to more views and dialogs, including research and delivery reviews.',
     'src/observed-screen.ts src/voice-work.ts mac/Sources/HarnessMac/VoiceScreen.swift mac/Sources/HarnessMac/IncidentTrends.swift src/incident-trends.ts ui/workspace/app.js ui/workspace/views.js'),
   row('F14',client,'Hands-free operation','partial',
-    'Converse on Mac, interrupt playback, navigate, review selected changes and hear the selected incident reading. Web supports dictation and conversation.',
-    'Extend voice to remaining operations and verify current selections after interruptions. Device measurements are F31.',
-    'src/voice-work.ts src/voice-work-analysis.ts src/voice-work-artifacts.ts mac/Sources/HarnessMac/NativeVoice.swift mac/Sources/HarnessMac/VoiceWorkspace.swift ui/workspace/speech.js'),
-  row('F15',client,'Browser teaching and replay','partial',
-    'Teach from imported pages or approved local HTML. Reuse a lesson with different offline copies after reviewing every exact match and verifying each highlight.',
-    'Verify the expected page result independently of the highlight. Live website actions belong to F27.',
-    'src/guide-templates.ts src/skills/ mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/WebGuideImportedTeaching.swift mac/Sources/HarnessMac/ImportedLessonReplay.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift mac/Sources/HarnessMac/GuidePageReadReview.swift'),
+    'Converse on Mac, interrupt playback, navigate work and open five scoped panels with literal commands. Web and Studio can request these panels through private commands.',
+    'Opening a panel ends the session. Continue spoken orientation inside eligible reviews and recheck context after interruptions. Device measurements are F31.',
+    'src/voice-work.ts src/voice-work-analysis.ts src/voice-work-artifacts.ts mac/Sources/HarnessMac/NativeVoice.swift mac/Sources/HarnessMac/VoiceWorkspace.swift mac/Sources/HarnessMac/VoiceDrive.swift mac/Sources/HarnessMac/PrivateCommands.swift mac/Sources/HarnessMac/WorkspaceShell.swift ui/workspace/speech.js src/studio.ts ui/workspace/app.js'),
+  row('F15',client,'Browser teaching and replay','built',
+    'Reuse lessons on the training site and on reviewed offline copies. Map alternate pages and verify each highlight plus an optional independent visible result.',
+    'A checked label on an offline copy only confirms what was displayed. Live website actions belong to F27.',
+    'src/guide-templates.ts src/skills/ mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/WebGuideImportedTeaching.swift mac/Sources/HarnessMac/ImportedLessonReplay.swift mac/Sources/HarnessMac/ImportedLessonOutcome.swift mac/Sources/HarnessMac/WebGuideImportedCanvas.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift mac/Sources/HarnessMac/GuidePageReadReview.swift'),
   row('F16',reason,'Knowledge and private learning','partial',
     'Search private evidence, consult one approved connector, ask connected Chat about reviewed local passages and promote patterns under team policies.',
     'Support a continuous question across permission boundaries and recheck stale evidence without sharing restricted sources.',

@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='6ee7d5003ce3d839e5ced947ba48f0a61a0187f8';
+export const revision='b7a12076b6bfd0b4f6a8667b9dd40560ae5720ee';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -65,9 +65,9 @@ export const register=[
     'Extend panel voice from orientation to private interactions. Shared actions stay out of scope. Device measurements are F31.',
     'src/panel-guidance.ts mac/Sources/HarnessMac/AdaptivePanelVoice.swift src/voice-work.ts src/voice-work-analysis.ts src/voice-work-artifacts.ts mac/Sources/HarnessMac/NativeVoice.swift mac/Sources/HarnessMac/VoiceWorkspace.swift mac/Sources/HarnessMac/VoiceDrive.swift mac/Sources/HarnessMac/PrivateCommands.swift mac/Sources/HarnessMac/WorkspaceShell.swift ui/workspace/speech.js src/studio.ts ui/workspace/app.js'),
   row('F15',client,'Browser teaching and replay','built',
-    'Reuse lessons on the training site and on reviewed offline copies. Map alternate pages and verify each highlight plus an optional independent visible result.',
+    'Map pages, check visible outcomes and compare the same key across two offline tables, even when columns move. Store aliases and fingerprints without the selected key or row values.',
     'A checked label on an offline copy only confirms what was displayed. Live website actions belong to F27.',
-    'src/guide-templates.ts src/skills/ mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/WebGuideImportedTeaching.swift mac/Sources/HarnessMac/ImportedLessonReplay.swift mac/Sources/HarnessMac/ImportedLessonOutcome.swift mac/Sources/HarnessMac/WebGuideImportedCanvas.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift mac/Sources/HarnessMac/GuidePageReadReview.swift'),
+    'src/guide-templates.ts src/skills/ mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/WebGuideImportedTeaching.swift mac/Sources/HarnessMac/ImportedTableLookup.swift mac/Sources/HarnessMac/ImportedTableLookupView.swift mac/Sources/HarnessMac/ImportedLessonReplay.swift mac/Sources/HarnessMac/ImportedLessonOutcome.swift mac/Sources/HarnessMac/WebGuideImportedCanvas.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift mac/Sources/HarnessMac/GuidePageReadReview.swift'),
   row('F16',reason,'Knowledge and private learning','built',
     'Review private passages with Chat and learn local patterns. Carry a question through explicitly chosen team, organization and fictional service scopes on Web and Mac. Recheck earlier coverage and withdraw stale results.',
     'Questions stay local. Earlier scopes contribute counts and warnings only. The final comparison uses fictional services. Live source coverage belongs to F28.',

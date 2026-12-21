@@ -5,6 +5,7 @@ struct AdaptiveCoordinatedChangeView: View {
     let availableFiles: [Record]
     let close: () -> Void
     let didSave: @MainActor () async throws -> Void
+    var voiceProposal: VoiceCodeProposal? = nil
 
     private struct Selection: Equatable {
         let fileIDs: [String]
@@ -220,9 +221,14 @@ struct AdaptiveCoordinatedChangeView: View {
     @State private var receipt = ""
     @State private var saveUnconfirmed = false
     @State private var exitIntent: ExitIntent?
+    @State private var checkedVoiceProposal = false
 
     private var selection: Selection {
-        Selection(fileIDs: selected.sorted(), requirementID: requirementID,
+        // Spoken file order determines the original slots and basis.
+        if let voiceProposal {
+            return Selection(fileIDs:voiceProposal.fileIDs,requirementID:"",instruction:voiceProposal.instruction,design:nil)
+        }
+        return Selection(fileIDs: selected.sorted(), requirementID: requirementID,
                   instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines), design: designSelection,
                   focus: opened?.focus)
     }
@@ -240,18 +246,24 @@ struct AdaptiveCoordinatedChangeView: View {
         return (1...8).contains(design.blockIds.count) && design.blockIds.count == passages.count &&
             design.threads.count <= 4 && design.threads.count == discussions.count
     }
-    private var canUseSavedFiles: Bool { c.current && !c.model.sourceFiles.hasPendingChanges }
+    private var canUseSavedFiles: Bool {
+        c.current && !c.model.sourceFiles.hasPendingChanges && (voiceProposal?.current(c.model) ?? true)
+    }
 
     var body: some View {
         Panel {
             HStack {
                 Label("Coordinate file changes", systemImage: "square.stack.3d.up").font(.headline)
                 Spacer()
-                Button("Back to delivery") { requestExit(.delivery) }
+                Button(voiceProposal == nil ? "Back to delivery" : "Close editor") { requestExit(.delivery) }
+            }
+            if voiceProposal != nil, !canUseSavedFiles, receipt.isEmpty, opened != nil {
+                Text("The Files selection or draft changed. This unsaved copy stays open for inspection. Preview and save are unavailable.")
+                    .foregroundStyle(.orange)
             }
             if !receipt.isEmpty {
                 Text(receipt).accessibilityAddTraits(.updatesFrequently)
-                Button("Start another change", action: reset)
+                if voiceProposal == nil { Button("Start another change", action: reset) }
             } else if saveUnconfirmed {
                 Text("The save could not be confirmed. Open Files to inspect the current drafts before starting another change.")
                     .foregroundStyle(.orange).accessibilityAddTraits(.updatesFrequently)
@@ -273,6 +285,10 @@ struct AdaptiveCoordinatedChangeView: View {
                 }, apply:{ changeFocus($0, from:opened) }, cancel:{ choosingLines = false })
             } else if let opened {
                 editView(opened)
+            } else if let voiceProposal {
+                Text(c.busy || !checkedVoiceProposal ? "Checking the original snapshots and proposed text…" :
+                        "This proposal could not be verified. Close the editor and review the current files.")
+                    .onAppear { admitVoiceProposal(voiceProposal) }
             } else {
                 chooseFiles
             }
@@ -423,15 +439,21 @@ struct AdaptiveCoordinatedChangeView: View {
         }
         let edited = opened.files.contains(where: isChanged)
         return VStack(alignment: .leading, spacing: 10) {
+            if let voiceProposal {
+                Text(verbatim:"Original proposal · " + voiceProposal.source.label).font(.headline)
+                Text(verbatim:voiceProposal.instruction).textSelection(.enabled)
+            }
             HStack {
                 Text(opened.focus == nil ? "Whole files" : "Selected lines only").font(.headline)
                 Spacer()
                 if opened.focus != nil {
                     Button("Use whole files") { changeFocus(nil, from:opened) }.disabled(edited || !canUseSavedFiles)
                 }
-                Button(opened.focus == nil ? "Choose lines…" : "Change ranges…") { choosingLines = true }
-                    .disabled(edited || !canUseSavedFiles)
-                    .accessibilityIdentifier("rig.delivery.chooseRanges")
+                if voiceProposal == nil {
+                    Button(opened.focus == nil ? "Choose lines…" : "Change ranges…") { choosingLines = true }
+                        .disabled(edited || !canUseSavedFiles)
+                        .accessibilityIdentifier("rig.delivery.chooseRanges")
+                }
             }
             if opened.focus != nil {
                 Text("Edit only the selected lines in the full private contents. Keep the line endings and final newline. Type repair is unavailable for line ranges.")
@@ -441,7 +463,7 @@ struct AdaptiveCoordinatedChangeView: View {
                 DisclosureGroup("Requirement · \(requirement.name) · Revision \(requirement.revision)") { readable(requirement.text) }
             }
             designReview(opened)
-            if (opened.design != nil || opened.requirement != nil || !selection.instruction.isEmpty) && opened.modelRequest == nil {
+            if voiceProposal == nil, (opened.design != nil || opened.requirement != nil || !selection.instruction.isEmpty) && opened.modelRequest == nil {
                 Text("Code is unavailable for these inputs. Try a smaller selection or edit the proposed contents here.")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -467,11 +489,11 @@ struct AdaptiveCoordinatedChangeView: View {
             }
             HStack {
                 Button(canRefreshLinks && !edited ? "Preview link refresh" : "Preview combined diff") { previewEdits(opened) }
-                    .buttonStyle(.borderedProminent).disabled(!edited && !canRefreshLinks)
-                if opened.modelRequest != nil, !edited {
+                    .buttonStyle(.borderedProminent).disabled(!canUseSavedFiles || !edited && !canRefreshLinks)
+                if voiceProposal == nil, opened.modelRequest != nil, !edited {
                     Button("Review coding model request") { prepareModelReview(opened) }
                 }
-                Button("Choose other files") { requestExit(.chooseFiles) }
+                if voiceProposal == nil { Button("Choose other files") { requestExit(.chooseFiles) } }
             }
         }
     }
@@ -480,6 +502,9 @@ struct AdaptiveCoordinatedChangeView: View {
         let hasIssues = review.preview.hasBlockingIssues
         return VStack(alignment: .leading, spacing: 12) {
             Text("Review the combined change").font(.headline)
+            if let voiceProposal {
+                Text(verbatim:"Original proposal · " + voiceProposal.source.label).font(.callout)
+            }
             if opened.focus != nil {
                 Text("Range numbers refer to the original snapshots. Diff context and static checks use the full private files.")
                     .font(.callout)
@@ -549,7 +574,7 @@ struct AdaptiveCoordinatedChangeView: View {
                 Text("You can edit the proposed contents or keep a private draft once file checks allow saving.")
                     .font(.callout)
             }
-            if opened.focus == nil, !repairSent, let repair = check.repair {
+            if voiceProposal == nil, opened.focus == nil, !repairSent, let repair = check.repair {
                 Button("Review type repair") { prepareModelReview(opened, repair: repair) }
                     .accessibilityIdentifier("rig.delivery.reviewTypeRepair")
                     .disabled(!canUseSavedFiles)
@@ -652,8 +677,8 @@ struct AdaptiveCoordinatedChangeView: View {
         if let repairKey { fields["repairKey"] = repairKey }
         if let routeRevision { fields["routeRevision"] = routeRevision }
         let result = try await c.call("delivery.changeOpen", fields, task: true)
-        let opened = try decode(result, as: Opened.self)
-        guard opened.version == 1, validDigest(opened.basis), opened.files.map(\.id).sorted() == selection.fileIDs,
+        let opened = try decode(voiceProposal == nil ? result : result.filter { $0.key != "modelRequest" }, as: Opened.self)
+        guard opened.version == 1, validDigest(opened.basis), opened.files.map(\.id) == selection.fileIDs,
               opened.focus == selection.focus,
               opened.files.allSatisfy({ Self.kinds.contains($0.kind) && !$0.revision.isEmpty && !$0.draftRevision.isEmpty }),
               opened.design?.selection == selection.design,
@@ -713,6 +738,44 @@ struct AdaptiveCoordinatedChangeView: View {
         }
     }
 
+    private func verifyVoiceProject() async throws {
+        guard let voiceProposal else { return }
+        let project = try await c.call("project.get")
+        guard canUseSavedFiles, voiceProposal.current(c.model,verified:project) else {
+            throw RequestError(code:"STALE_REVISION",reason:"Project access or the Files selection changed. Nothing was saved.")
+        }
+    }
+
+    private func admitVoiceProposal(_ copy: VoiceCodeProposal) {
+        guard !checkedVoiceProposal, voiceProposal != nil, opened == nil, text.isEmpty else { return }
+        checkedVoiceProposal = true
+        let selected = selection
+        c.perform {
+            let stale = RequestError(code:"STALE_REVISION",reason:"The project, task, drafts or proposed text changed. Nothing was saved.")
+            try await verifyVoiceProject()
+            let original = try await open(selected)
+            guard canUseSavedFiles, original.basis == copy.basis, original.sendKey == nil,
+                  original.files.allSatisfy({ $0.kind == "source" }) else { throw stale }
+            // Review exact replacements as manual input, including proposals
+            // after a correction. No provider request or repair key is used.
+            let fields = selected.fields(revision:c.revision).plus(["basis":original.basis,"edits":copy.edits.map(\.fields)])
+            let result = try await c.call("delivery.changePreview",fields,task:true)
+            let verified = try validatedPreview(result,opened:original,selected:selected)
+            guard verified.previewDigest == copy.previewDigest,
+                  zip(verified.files,copy.edits).allSatisfy({ file,edit in
+                      file.id == edit.fileID && file.text.utf8.elementsEqual(edit.text.utf8)
+                  }) else { throw stale }
+            try await verifyVoiceProject()
+            guard opened == nil, text.isEmpty, reviewed == nil, modelReview == nil,
+                  canUseSavedFiles, selection == selected else { throw stale }
+            opened = original
+            text = Dictionary(uniqueKeysWithValues:verified.files.map { ($0.id,$0.text) })
+            focusedFile = verified.files.first(where:\.writesDraft)?.id ?? ""
+            // Preview again after editing. Never carry the voice approval
+            // or offer a save from the automatic comparison.
+        }
+    }
+
     private func isChanged(_ file: Snapshot) -> Bool { !(text[file.id] ?? file.text).utf8.elementsEqual(file.text.utf8) }
 
     private func edits(_ opened: Opened) -> [Edit] {
@@ -720,12 +783,16 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private func validatedPreview(_ result: Record, opened: Opened, selected: Selection) throws -> Preview {
-        let preview = try decode(result, as: Preview.self)
+        var local = result
+        if voiceProposal != nil, let check = result["typeCheck"] as? Record {
+            local["typeCheck"] = check.filter { $0.key != "repair" }
+        }
+        let preview = try decode(local, as: Preview.self)
         guard preview.version == 1, preview.basis == opened.basis, validDigest(preview.previewDigest),
               preview.focus == selected.focus, opened.focus == selected.focus,
               preview.focus == nil || (preview.typeCheck?.repair == nil && preview.files.map(\.id) == selected.fileIDs),
               preview.typeCheck.map({ $0.version == 1 && $0.baselineCount >= 0 && $0.candidateCount >= 0 }) ?? true,
-              preview.files.map(\.id).sorted() == selected.fileIDs, preview.files.contains(where: \.writesDraft),
+              preview.files.map(\.id) == selected.fileIDs, preview.files.contains(where: \.writesDraft),
               preview.files.allSatisfy({ file in
                   guard file.checks.valid, let original = opened.files.first(where: { $0.id == file.id }) else { return false }
                   if let focus = preview.focus {
@@ -744,13 +811,15 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private func previewEdits(_ opened: Opened) {
+        guard canUseSavedFiles else { return }
         let selected = selection, exactEdits = edits(opened)
         c.perform {
             reviewed = nil
             let fields = selected.fields(revision: c.revision).plus(["basis": opened.basis, "edits": exactEdits.map(\.wire)])
             let result = try await c.call("delivery.changePreview", fields, task: true)
             let value = try validatedPreview(result, opened: opened, selected: selected)
-            guard self.opened?.basis == opened.basis, selection == selected, edits(opened) == exactEdits else { throw CancellationError() }
+            try await verifyVoiceProject()
+            guard canUseSavedFiles, self.opened?.basis == opened.basis, selection == selected, edits(opened) == exactEdits else { throw CancellationError() }
             let canonicalEdits = value.files.map { Edit(fileId: $0.id, text: $0.text) }.sorted { $0.fileId < $1.fileId }
             guard canonicalEdits == exactEdits else { throw BridgeError.failed }
             reviewed = ReviewedChange(preview: value, edits: canonicalEdits)
@@ -758,7 +827,7 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private func matchesInput(_ opened: Opened, repair: Preview.TypeCheck.Repair?) -> Bool {
-        guard canUseSavedFiles, self.opened?.basis == opened.basis, !choosingLines, selection.focus == opened.focus else { return false }
+        guard voiceProposal == nil, canUseSavedFiles, self.opened?.basis == opened.basis, !choosingLines, selection.focus == opened.focus else { return false }
         if let repair {
             return opened.focus == nil && UUID(uuidString: repair.key)?.uuidString.lowercased() == repair.key &&
                 reviewed?.preview.basis == opened.basis && reviewed?.preview.typeCheck?.repair == repair &&
@@ -848,6 +917,10 @@ struct AdaptiveCoordinatedChangeView: View {
               review.preview.focus == selected.focus, opened.focus == selected.focus,
               !review.preview.hasBlockingIssues else { return }
         c.perform {
+            try await verifyVoiceProject()
+            guard canUseSavedFiles, selection == selected, self.opened?.basis == opened.basis,
+                  reviewed?.preview.previewDigest == review.preview.previewDigest, review.edits == edits(opened)
+            else { throw CancellationError() }
             reviewed = nil
             let fields = selected.fields(revision: c.revision).plus(["basis": opened.basis, "previewDigest": review.preview.previewDigest,
                                                                     "edits": review.edits.map(\.wire)])

@@ -9,7 +9,7 @@ const classes={
   preview:'research.review context.preview impact.preview skill.use delivery.manifest delivery.patch delivery.changePreview delivery.tapPreview delivery.assessChecks delivery.repairPreview delivery.simulate delivery.reversalPreview delivery.runnerPacket delivery.runnerReconcile delivery.correlate file.previewEdit project.deletePreview flow.simulate assistant.preview assistant.prepare assistant.card assistant.plan sync.preview',
   grant:'folder.prompt folder.grant folder.revoke guide.authorize',
   filesystem:'folder.list folder.preview context.scanPreview delivery.compareFiles delivery.recoveryPatch delivery.checkoutPreview delivery.checkoutVerify',
-  session:'context.revisionStop impact.start impact.cancel research.open research.ask research.widen research.check research.cancel research.stop assistant.drive assistant.command assistant.endDrive assistant.route assistant.clear assistant.select investigation.start investigation.get investigation.cancel feed.start feed.stop',
+  session:'context.revisionStop impact.start impact.cancel research.open research.ask research.widen research.check research.cancel research.stop assistant.reviewSource assistant.drive assistant.command assistant.endDrive assistant.route assistant.clear assistant.select investigation.start investigation.get investigation.cancel feed.start feed.stop',
   source:'context.revisionPreview goal.options goal.resourcePreview research.compare identity.resolve knowledge.search knowledge.local catalog.rank catalog.discover evidence.read',
   managed:'research.stage team.pattern team.list team.assign team.handoff team.propose team.promote team.withdraw sync.share sync.recover sync.start sync.lifecycle',
   recovery:'request.fenceLocal',

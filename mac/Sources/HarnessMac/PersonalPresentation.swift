@@ -15,12 +15,15 @@ func privatePresentationProject(_ projects:[Record], id:String) -> Record? {
 }
 
 struct PersonalPresentationScope: Equatable {
-    let context, project, workItem, task, session, taskRevision: String
+    let context, project, workItem, task, session, taskRevision, profile, checkout, localRevision: String
 
     @MainActor init?(_ model:RigState) {
         guard model.selected, !model.context.isEmpty, model.capabilities.contains("preference.v1"),
-              privatePresentationProject(model.projects,id:model.source) != nil else { return nil }
+              let project = privatePresentationProject(model.projects,id:model.source) else { return nil }
         context = model.context
+        profile = model.profileID
+        checkout = project.str("checkoutGeneration")
+        localRevision = project.str("localRevision")
         self.project = model.source
         workItem = model.work.str("workItemId")
         task = model.work.str("taskId")
@@ -104,19 +107,37 @@ struct PersonalPresentationSnapshot {
 
 @MainActor @Observable
 final class PersonalPresentationState {
+    // A task can borrow patterns from approvals in other sessions of this
+    // project. Their evidence can cease to be current without a new hint.
+    static let invalidatingMutations: Set<String> = [
+        "journey.start","journey.submit","journey.review",
+        "file.import","folder.import","file.replace","file.remove","file.saveDraft","file.discardDraft",
+        "delivery.changeSave","delivery.repairSave","delivery.reversalApply","delivery.tapSave","delivery.runnerSave",
+        "delivery.prepare","delivery.update","delivery.review",
+        "preference.configure","preference.forget","preference.dismiss","preference.observe","assistant.keep",
+        "assistant.voiceConfirm","assistant.commandConfirm"
+    ]
+    struct PreferenceRequest: Equatable {
+        let scope: PersonalPresentationScope
+        let generation: UUID
+    }
     struct CheckpointRequest: Equatable {
         let scope: PersonalPresentationScope
         let generation: UUID
+        let revision: String
     }
     private(set) var snapshot: PersonalPresentationSnapshot?
     private(set) var notice = ""
     private var scope: PersonalPresentationScope?
     private var generation = UUID()
+    private var preferenceGeneration = UUID()
     private var checkpointGeneration = UUID()
+    private var verifiedCheckpoint: CheckpointRequest?
     private var writing = false
 
     func clear() {
         generation = UUID()
+        verifiedCheckpoint = nil
         scope = nil; snapshot = nil; notice = ""; writing = false
     }
 
@@ -124,18 +145,35 @@ final class PersonalPresentationState {
         guard let scope, scope == PersonalPresentationScope(model) else { return nil }
         return snapshot
     }
+    func preferenceRequest(_ model:RigState) -> PreferenceRequest? {
+        PersonalPresentationScope(model).map { PreferenceRequest(scope:$0,generation:preferenceGeneration) }
+    }
 
     func checkpointRequest(_ model:RigState) -> CheckpointRequest? {
         guard let target = PersonalPresentationScope(model), !target.workItem.isEmpty, !target.task.isEmpty,
               !target.taskRevision.isEmpty, !model.checkpoint.str("checkpointRevision").isEmpty,
               model.checkpoint.str("workItemId") == target.workItem, model.checkpoint.str("taskId") == target.task,
               model.checkpoint.str("taskRevision") == target.taskRevision else { return nil }
-        return CheckpointRequest(scope:target,generation:checkpointGeneration)
+        return CheckpointRequest(scope:target,generation:checkpointGeneration,revision:model.checkpoint.str("checkpointRevision"))
     }
 
-    func invalidateSuggestions(_ model:RigState) {
+    func hintsVerified(_ model:RigState) -> Bool {
+        guard let verifiedCheckpoint else { return false }
+        return !writing && verifiedCheckpoint == checkpointRequest(model)
+    }
+
+    func invalidateSuggestions(_ model:RigState, refreshPreferences:Bool = false) {
+        verifiedCheckpoint = nil
+        if model.checkpoint["evidenceSuggestion"] != nil { model.checkpoint["evidenceSuggestion"] = nil }
         if model.checkpoint["nextStepSuggestion"] != nil { model.checkpoint["nextStepSuggestion"] = nil }
         checkpointGeneration = UUID()
+        // Workflow counts also depend on current approvals. Invalidate the
+        // old read before inviting a visible Files panel to fetch them again.
+        if refreshPreferences && !writing {
+            generation = UUID()
+            snapshot = nil
+            preferenceGeneration = UUID()
+        }
     }
 
     // Run only while the checkpoint is visible. A missing suggestion still
@@ -146,6 +184,7 @@ final class PersonalPresentationState {
         await refresh(model)
         guard active() else { return false }
         guard let settings = current(model), settings.nextStepLearning || settings.learning else {
+            verifiedCheckpoint = nil
             if model.checkpoint["nextStepSuggestion"] != nil { model.checkpoint["nextStepSuggestion"] = nil }
             if model.checkpoint["evidenceSuggestion"] != nil { model.checkpoint["evidenceSuggestion"] = nil }
             return false
@@ -168,7 +207,8 @@ final class PersonalPresentationState {
                 }
             } else if model.checkpoint[field] != nil { model.checkpoint[field] = nil }
         }
-        return settings.nextStepLearning || model.checkpoint["evidenceSuggestion"] != nil
+        verifiedCheckpoint = matches ? request : nil
+        return settings.nextStepLearning || settings.learning
     }
 
     func refresh(_ model:RigState) async {
@@ -196,6 +236,8 @@ final class PersonalPresentationState {
         }
         generation = UUID()
         writing = true
+        snapshot = nil
+        invalidateSuggestions(model)
         let token = generation
         var input = payload.plus(["expectedRevision":revision])
         if taskScoped { input["expectedTaskRevision"] = target.taskRevision }
@@ -249,7 +291,7 @@ final class PersonalPresentationState {
     }
     func dismissNextStep(_ model:RigState,scope target:PersonalPresentationScope,hint:TaskSuggestionSnapshot.Hint) async throws {
         // A pending draft save may finish between the click and this action.
-        guard let latest = TaskSuggestionSnapshot(model), latest.scope == target, latest.nextStep == hint,
+        guard hintsVerified(model), let latest = TaskSuggestionSnapshot(model), latest.scope == target, latest.nextStep == hint,
               !hint.nextStepId.isEmpty, current(model)?.nextStepLearning == true else {
             throw CancellationError()
         }

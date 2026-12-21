@@ -126,6 +126,21 @@ extension RigState {
             response = try await rpc("assistant.drive", fields.plus(["text":text]), project:filter)
         }
         try check()
+        // The only action associated with a draft response is displaying
+        // Files. Keep the handoff typed and local to this live voice turn.
+        if response["codeProposal"] != nil {
+            let connected = response["workCodeAnswer"] as? Bool == true
+            let action = response.obj("action")
+            guard typed == nil, taskVisible, initialScreen != nil,
+                  Set(response.keys).isSubset(of:["summary","detail","tab","action","codeProposal","workCodeAnswer"]),
+                  action.str("phase") == "display_requested", action["automaticRetry"] as? Bool == false,
+                  action["proposalId"] == nil, action["operation"] == nil, action["receiptId"] == nil,
+                  response.str("tab") == "files", !response.str("summary").isEmpty, !response.str("detail").isEmpty,
+                  let copy = VoiceCodeProposal(response.obj("codeProposal"),model:self,connected:connected,route:workCode)
+            else { throw BridgeError.failed }
+            response = ["summary":response.str("summary"),"detail":response.str("detail"),"tab":"files",
+                        "workCodeAnswer":connected,"codeProposal":copy]
+        }
         if response["workCodeAnswer"] as? Bool == true {
             // A connected proposal can show the Files tab. Drop all other
             // navigation and action fields before interpreting the result.
@@ -135,6 +150,7 @@ extension RigState {
                   response["tab"] == nil || response.str("tab") == "files" else { throw BridgeError.failed }
             var proposal:Record = ["summary":response.str("summary"), "detail":response.str("detail"), "workCodeAnswer":true]
             if response.str("tab") == "files" { proposal["tab"] = "files" }
+            if let copy = response["codeProposal"] as? VoiceCodeProposal { proposal["codeProposal"] = copy }
             response = proposal
         }
         if response["workChatAnswer"] as? Bool == true {

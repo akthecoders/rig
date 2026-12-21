@@ -281,6 +281,16 @@ final class RigState {
         if let id = scoped ? source : project { wire["projectId"] = id }
         let generation = epoch
         let encoded = try JSONSerialization.data(withJSONObject: wire, options:.withoutEscapingSlashes)
+        let refreshPreferences = PersonalPresentationState.invalidatingMutations.contains(operation)
+        var hintsChanged = refreshPreferences
+        defer {
+            // A lost write receipt is also a reason to stop showing cached
+            // hints. This only invalidates reads and never repeats the write.
+            if hintsChanged, generation == epoch, selected, wire.str("projectId") == source,
+               fields.str("contextId") == context {
+                sourceFiles.presentation.invalidateSuggestions(self,refreshPreferences:refreshPreferences)
+            }
+        }
         let cancellable = ["goal.options","goal.resourcePreview","context.revisionPreview","research.select","research.answer",
                            "assistant.drive","assistant.command","delivery.changeSuggest","delivery.repairSuggest"]
         let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) :
@@ -292,10 +302,7 @@ final class RigState {
             guard result["managedView"] == nil else {
                 throw RequestError(code:"NOT_AVAILABLE", reason:"This result requires a protected view.")
             }
-            if selected, fields.str("sessionId") == session, wire.str("projectId") == source,
-               result["privateHintsChanged"] as? Bool == true || result["recovered"] as? Bool == true || operation == "journey.review" {
-                sourceFiles.presentation.invalidateSuggestions(self)
-            }
+            hintsChanged = hintsChanged || result["privateHintsChanged"] as? Bool == true || result["recovered"] as? Bool == true
             return result
         }
         throw RequestError(code:data.obj("error").str("code"),reason:data.obj("error").str("message","Local request failed.") + " (\(operation))")
@@ -530,7 +537,7 @@ final class RigState {
         if turnRevision != modelRevision || (historyScope != .plain && historyScope != expectedScope) {
             forgetHistory()
         }
-        if !voice.conversing { voice.cancel() }
+        if !voice.conversing && speechGeneration == nil { voice.cancel() }
         let audioGeneration = voice.generation
         switchProjectID = nil
         workspaceSwitch = nil
@@ -614,7 +621,14 @@ final class RigState {
             let responseText: (text: String, fallbackModel: String?)
             do {
                 let data = try JSONSerialization.data(withJSONObject:input,options:.withoutEscapingSlashes)
-                responseText = try await NativeVoice.textReply("ask",data,revision:modelRevision)
+                if let speechGeneration {
+                    let revision = modelRevision
+                    responseText = try await voice.withSpokenRead(owner:speechGeneration) {
+                        try await NativeVoice.textReply("ask",data,revision:revision)
+                    }
+                } else {
+                    responseText = try await NativeVoice.textReply("ask",data,revision:modelRevision)
+                }
             }
             catch {
                 guard current() else { return }

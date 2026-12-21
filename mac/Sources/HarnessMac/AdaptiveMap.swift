@@ -3,36 +3,46 @@ import SwiftUI
 
 struct AdaptiveResearchView: View {
     private enum Purpose: String, Decodable { case answer, select }
-    private struct EvidencePreview: Decodable {
-        struct Fallback: Decodable {
-            let model, destination: String
+    private struct EvidencePreview {
+        private struct Fields: Decodable {
+            let purpose: Purpose?
+            let version: Int
+            let previewId, previewDigest, question: String
+            let passages: [Passage]
         }
-        let purpose: Purpose?
-        let fallback: Fallback?
         struct Passage: Decodable {
             let ordinal: Int
             let text: String
         }
-        let version: Int
-        let previewId, previewDigest, destination, model, question: String
+        let purpose: Purpose?
+        let route: WorkChatRoute.Endpoints
+        let previewId, previewDigest, question: String
         let passages: [Passage]
 
-        private func displayableRoute(_ destination: String, _ model: String) -> Bool {
-            guard [destination, model].allSatisfy({
-                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.rangeOfCharacter(from: .controlCharacters) == nil
-            }), let url = URLComponents(string: destination), url.user == nil, url.password == nil,
-               url.query == nil, url.fragment == nil,
-               let host = url.host?.lowercased(), !host.isEmpty else { return false }
+        init(_ reply: Record) throws {
+            let fields = try JSONDecoder().decode(Fields.self, from: JSONSerialization.data(withJSONObject: reply))
+            let endpoints = reply.filter { ["model","destination","pin","fallback"].contains($0.key) }
+            guard fields.version == 1, let route = WorkChatRoute.Endpoints(endpoints) else { throw BridgeError.failed }
+            self.route = route
+            purpose = fields.purpose
+            previewId = fields.previewId
+            previewDigest = fields.previewDigest
+            question = fields.question
+            passages = fields.passages
+        }
+
+        private func displayableRoute(_ endpoint: WorkChatRoute.Endpoint) -> Bool {
+            guard let url = URLComponents(string: endpoint.destination), let host = url.host?.lowercased() else { return false }
             let local = ["127.0.0.1", "[::1]", "::1"].contains(host)
             return (local || purpose == .answer) && (url.scheme == "https" || local && url.scheme == "http")
         }
 
         func matches(_ requested: Purpose, _ expected: String, _ hits: [Record]) -> Bool {
-            guard version == 1, (purpose ?? .select) == requested, displayableRoute(destination, model),
+            guard (purpose ?? .select) == requested, displayableRoute(route.primary),
                   [previewId, previewDigest, question].allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
                   question.utf8.elementsEqual(expected.utf8), !hits.isEmpty, passages.count == hits.count else { return false }
-            if let fallback {
-                guard requested == .answer, displayableRoute(fallback.destination, fallback.model) else { return false }
+            if let fallback = route.fallback {
+                guard requested == .answer, displayableRoute(fallback) else { return false }
             }
             return passages.enumerated().allSatisfy { index, passage in
                 passage.ordinal == index + 1 && !passage.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
@@ -129,7 +139,7 @@ struct AdaptiveResearchView: View {
                 let reply = try await c.call("research.review", input)
                 guard try await revalidate(turn, purpose) else { return }
                 guard ContinuousClock.now < deadline else { expirePreview(); return }
-                let preview = try JSONDecoder().decode(EvidencePreview.self, from: JSONSerialization.data(withJSONObject: reply))
+                let preview = try EvidencePreview(reply)
                 guard preview.matches(purpose, expected, result.rows("results")) else { throw BridgeError.failed }
                 review = .preview(preview, deadline)
             } catch {
@@ -148,7 +158,7 @@ struct AdaptiveResearchView: View {
         c.perform {
             guard currentReview(turn, purpose), case .preview(let active, let deadline) = review,
                   active.purpose == preview.purpose, active.previewId == preview.previewId,
-                  active.previewDigest == preview.previewDigest else { return }
+                  active.previewDigest == preview.previewDigest, active.route == preview.route else { return }
             review = .sending(purpose)
             guard try await revalidate(turn, purpose) else { return }
             guard ContinuousClock.now < deadline else { expirePreview(); return }
@@ -166,7 +176,7 @@ struct AdaptiveResearchView: View {
                       ordinals.count <= 3, ordinals.isSubset(of: allowed) else { throw BridgeError.failed }
                 if purpose == .answer {
                     let answer = try JSONDecoder().decode(ChatAnswer.self, from: data)
-                    let model = answer.usedFallback == true ? preview.fallback?.model : preview.model
+                    let model = answer.usedFallback == true ? preview.route.fallback?.model : preview.route.primary.model
                     let quoted = zip(answer.ordinals, answer.quotes).allSatisfy { ordinal, quote in
                         !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                             preview.passages[ordinal - 1].text.range(of:quote, options:.literal) != nil
@@ -191,12 +201,18 @@ struct AdaptiveResearchView: View {
         let answering = preview.purpose == .answer
         Text(answering ? "Review what Chat will receive to answer your question." : "Review what local Chat will receive to select evidence.")
             .font(.headline)
-        Text(verbatim: "Destination · " + preview.destination).textSelection(.enabled)
-        Text(verbatim: "Model · " + preview.model).textSelection(.enabled)
-        if let fallback = preview.fallback {
+        Text(verbatim: "Destination · " + preview.route.primary.destination).textSelection(.enabled)
+        Text(verbatim: "Model · " + preview.route.primary.model).textSelection(.enabled)
+        if let pin = preview.route.primary.pin {
+            Text(verbatim: pin.label).font(.callout.monospaced()).textSelection(.enabled)
+        }
+        if let fallback = preview.route.fallback {
             Text("If the first model is unavailable, the same request may go to this fallback.").foregroundStyle(.orange)
             Text(verbatim: "Fallback destination · " + fallback.destination).textSelection(.enabled)
             Text(verbatim: "Fallback model · " + fallback.model).textSelection(.enabled)
+            if let pin = fallback.pin {
+                Text(verbatim: pin.label).font(.callout.monospaced()).textSelection(.enabled)
+            }
         }
         Text(verbatim: preview.question).bold().textSelection(.enabled)
         ForEach(preview.passages, id: \.ordinal) { passage in
@@ -668,6 +684,11 @@ struct AdaptiveMapView: View {
     @State private var revisionStatus: Record = [:]
 
     private var generation: Int { map.int("generation") }
+    private func environmentLabel(_ row: Record) -> String {
+        let value = row.str("environment").trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !value.isEmpty, value.lowercased() != "unknown" else { return "" }
+        return " · Environment " + value
+    }
     private var source: Record { map.rows("sources").first { $0.str("id") == sourceID } ?? [:] }
     private var localRevisions: Bool {
         !c.model.capabilities.contains("centralBoard.v1") && !c.model.capabilities.contains("teamBoard.v1") &&
@@ -842,13 +863,15 @@ struct AdaptiveMapView: View {
                 if !impact.isEmpty {
                     Text(verbatim:impact.obj("coverage").str("reason")).font(.callout)
                     AdaptiveRows(rows:impact.rows("paths")) { path in
-                        Text(verbatim:path.obj("service").str("name")+" · "+path.str("classification")).bold()
+                        let title = path.obj("service").str("name")+" · "+path.str("classification")
+                        Text(verbatim:title + environmentLabel(path)).bold()
                         AdaptiveRows(rows:path.rows("transitions")) { step in
                             let edge = step.obj("edge")
                             let endpoints = [step.obj("from"),step.obj("to")]
                             let start = endpoints.first { $0.str("id") == edge.str("from") }?.str("name") ?? edge.str("from")
                             let end = endpoints.first { $0.str("id") == edge.str("to") }?.str("name") ?? edge.str("to")
-                            Text(verbatim:start+" → "+end+" · "+step.str("freshness")).font(.caption)
+                            let transition = start+" → "+end+" · "+step.str("freshness")
+                            Text(verbatim:transition + environmentLabel(step)).font(.caption)
                         }
                     }
                     HStack {

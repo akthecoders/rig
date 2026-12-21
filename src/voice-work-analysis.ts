@@ -648,7 +648,7 @@ async function impact(w:VoiceWork,part:string,direction:ImpactDirection='both'):
   const tentative=paths.some(p=>p.classification==='unknown');
   const caveat=warning?' Some calls match only the service host. Verify the method and path.':
     tentative?' Some paths have missing or stale evidence.':'';
-  const services=[...new Set(paths.filter(p=>p.hops===1).map(p=>display(p.service?.name,50)).filter(Boolean))];
+  const services=[...new Set(paths.filter(p=>p.hops===1).map(p=>display(p.service?.name,50)+(p.environment?' in '+display(p.environment,50):'')).filter(Boolean))];
   const relationship=direction==='incoming'?'direct dependents':direction==='outgoing'?'direct dependencies':'directly connected services';
   const description=route&&direction!=='incoming'?' Outgoing paths refer to the owning service.':'';
   const limited=selected.cursor||selected.coverage?.truncated?' Coverage is limited.':'';
@@ -658,7 +658,7 @@ async function impact(w:VoiceWork,part:string,direction:ImpactDirection='both'):
       'I found no supporting impact path for '+subject+' in the saved map.')+description+caveat+limited,
     detail:lines([
       display(selected.coverage?.reason,400),
-      ...paths.map(path=>(path.direction==='incoming'?'Dependent':'Dependency')+' · '+(display(path.service?.name)||'Mapped service')+
+      ...paths.map(path=>(path.direction==='incoming'?'Dependent':'Dependency')+' · '+(display(path.service?.name)||'Mapped service')+(path.environment?' · '+display(path.environment,50):'')+
         ' · '+words(path.classification)+' at '+path.hops+(path.hops===1?' hop.':' hops.')),
       ...(selected.coverage?.sourceGaps??[]).slice(0,3).map((item:Data)=>display(item.gap))
     ])

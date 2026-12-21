@@ -153,6 +153,7 @@ extension RigState {
     func inspect(_ id: String? = nil) async throws {
         let basis = subject, prior = discussionIDs, originalSession = session
         let generation = body.str("generation"), wording = replacement
+        let fallback = id == nil ? rewriteFallbackModel : nil
         func current() -> Bool {
             session == originalSession && body.str("generation") == generation && replacement == wording &&
             body.str("documentId") == prior.str("documentId") && discussion.str("threadId") == prior.str("threadId") &&
@@ -182,51 +183,111 @@ extension RigState {
         discussion = fresh
         suggestion = inspected
         replacement = inspected.str("after")
+        if let fallback, replacement.utf8.elementsEqual(wording.utf8) {
+            discussion["rewriteFallback"] = ["model":fallback,"wording":wording]
+        }
+    }
+    // Local presentation metadata only. A manual edit or new thread must
+    // never inherit the provenance of different wording.
+    var rewriteFallbackModel: String? {
+        let provenance = discussion.obj("rewriteFallback")
+        guard !replacement.isEmpty, provenance.str("wording").utf8.elementsEqual(replacement.utf8) else { return nil }
+        return provenance["model"] as? String
     }
     func draftWithAI() async throws {
         try checkDiscussion()
         let savedSubject = subject
-        let modelRevision = voice.revision
+        let destination = voice.chatDestination
+        let scope = [context, profileID, source, work.str("workItemId"), work.str("taskId"), session, body.str("generation")]
         let passage = discussion.obj("anchor").str("quote")
         let review = discussion.rows("messages").map { $0.str("message") }.joined(separator:"\n")
-        guard voice.canRewrite, discussion.str("status") == "open", discussion.str("attachment") == "attached",
+        guard voice.canRewrite, let modelRevision = voice.revision,
+              discussion.str("status") == "open", discussion.str("attachment") == "attached",
               !passage.isEmpty else { return }
+        guard discussion.str("pendingSuggestionId").isEmpty, suggestion.isEmpty else {
+            throw RequestError(code:"DRAFT_PENDING",reason:"Inspect the pending suggestion before requesting another draft.")
+        }
+        guard discussion["nextCursor"] == nil else {
+            throw RequestError(code:"VOICE_INPUT",reason:"Only part of the discussion is visible. Enter your wording manually.")
+        }
         guard passage.utf16.count <= 3000, !review.isEmpty, review.utf16.count <= 1000 else {
             throw RequestError(code:"VOICE_INPUT",reason:"This passage or discussion is too long for AI drafting. Enter your wording manually.")
         }
-        func validate() async throws {
-            let doc = try await rpc("document.get",documentID,scoped:true)
-            let thread = try await rpc("thread.get",discussionIDs,scoped:true)
-            guard voice.revision == modelRevision, doc.str("revision") == savedSubject.str("expectedRevision"),
-                  thread.str("threadRevision") == savedSubject.str("expectedThreadRevision"),
-                  thread.str("status") == "open", thread.str("attachment") == "attached",
-                  thread.obj("anchor").str("quote") == passage else {
-                throw RequestError(code:"STALE_REVISION",reason:"The passage or discussion changed. Refresh it before drafting.")
-            }
-        }
-        if !voice.chatDestination.isEmpty {
+        if !destination.isEmpty {
             let prompt = NSAlert()
-            prompt.messageText = "Send this passage and its discussion to \(voice.chatDestination)?"
-            prompt.informativeText = passage + "\n\n" + review
+            prompt.messageText = "Send this passage and discussion to Chat?"
+            prompt.informativeText = "Review the destination and full text. A listed fallback may receive the same request if the primary is unavailable."
+            let scroll = NSTextView.scrollableTextView()
+            guard let content = scroll.documentView as? NSTextView else { throw BridgeError.failed }
+            scroll.frame = NSRect(x:0,y:0,width:430,height:225)
+            scroll.hasVerticalScroller = true
+            scroll.hasHorizontalScroller = false
+            scroll.borderType = .bezelBorder
+            content.isRichText = false
+            content.importsGraphics = false
+            content.isEditable = false
+            content.isSelectable = true
+            content.isHorizontallyResizable = false
+            content.textContainer?.widthTracksTextView = true
+            content.isAutomaticLinkDetectionEnabled = false
+            content.isAutomaticDataDetectionEnabled = false
+            content.textContainerInset = NSSize(width:8,height:8)
+            content.font = .systemFont(ofSize:NSFont.systemFontSize)
+            content.setAccessibilityLabel("Chat destination, selected passage and discussion")
+            content.string = "Chat\n\(destination)\n\nPassage\n\(passage)\n\nDiscussion\n\(review)"
+            content.scrollRangeToVisible(NSRange(location:0,length:0))
+            prompt.accessoryView = scroll
             prompt.addButton(withTitle: "Cancel")
             prompt.addButton(withTitle: "Request draft")
             guard prompt.runModal() == .alertSecondButtonReturn else { return }
         }
+        let generation = voice.generation
+        let stale = RequestError(code:"STALE_REVISION",reason:"The passage, discussion or destination changed. Review the current inputs.")
+        func matches(_ thread: Record) -> Bool {
+            thread.str("threadId") == savedSubject.str("threadId") &&
+            thread.str("threadRevision") == savedSubject.str("expectedThreadRevision") &&
+            thread.str("status") == "open" && thread.str("attachment") == "attached" &&
+            thread.str("pendingSuggestionId").isEmpty && thread["nextCursor"] == nil &&
+            thread.obj("anchor").str("quote").utf8.elementsEqual(passage.utf8) &&
+            thread.rows("messages").map { $0.str("message") }.joined(separator:"\n").utf8.elementsEqual(review.utf8)
+        }
+        func current() throws {
+            try Task.checkCancellation()
+            guard generation == voice.generation, guide.foreground,
+                  scope == [context, profileID, source, work.str("workItemId"), work.str("taskId"), session, body.str("generation")],
+                  voice.revision == modelRevision, voice.canRewrite, voice.chatDestination == destination,
+                  body.str("documentId") == savedSubject.str("documentId"), body.str("revision") == savedSubject.str("expectedRevision"),
+                  !pendingDiscussion, suggestion.isEmpty, matches(discussion) else { throw stale }
+        }
+        func validate() async throws {
+            try current()
+            let doc = try await rpc("document.get",documentID,scoped:true)
+            try current()
+            let thread = try await rpc("thread.get",discussionIDs,scoped:true)
+            try current()
+            guard doc.str("documentId") == savedSubject.str("documentId"), doc.str("revision") == savedSubject.str("expectedRevision"),
+                  doc["sourcesCurrent"] as? Bool != false, matches(thread) else { throw stale }
+        }
         try await validate()
-        let draft: String
+        let payload: Record = ["passage":passage,"review":review]
+        let data = try await reviewedSourcePayload(route:"rewrite", revision:modelRevision,
+                                                   selection:savedSubject.plus(["kind":"thread"]), request:payload)
+        try current()
+        let result: (text: String, fallbackModel: String?)
         do {
-            draft = try await NativeVoice.text("rewrite", JSONEncoder().encode(["passage":passage,"review":review]),
-                                               revision: modelRevision).trimmingCharacters(in:.whitespacesAndNewlines)
+            result = try await NativeVoice.textReply("rewrite", data, revision:modelRevision)
         } catch {
             await voice.check()
             throw error
         }
         try await validate()
+        let draft = result.text.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !draft.isEmpty, draft != passage.trimmingCharacters(in:.whitespacesAndNewlines),
               draft.utf16.count <= 1500, !draft.contains(where:\.isNewline) else {
             throw RequestError(code:"VOICE_OUTPUT",reason:"The model returned no usable single-line replacement. Enter your wording manually.")
         }
         replacement = draft
+        discussion["rewriteFallback"] = result.fallbackModel.map { ["model":$0,"wording":draft] }
     }
     func decide(_ accept: Bool) async throws {
         try await leave()

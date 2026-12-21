@@ -1,6 +1,7 @@
 import {fail,stale,type Data} from './contracts.ts';
 import {sensitive} from './local-search.ts';
 import {sensitiveModelInput} from './source-checks.ts';
+import {pinLabel} from './model/identity.ts';
 import type {VoiceWork,VoiceResult} from './voice-work.ts';
 
 type Selection={fileIds:string[];instruction:string;expectedTaskRevision:string};
@@ -48,9 +49,15 @@ function findings(draft:Draft){
 
 function inspect(draft:Draft):VoiceResult{
   const {summary,detail}=findings(draft);
+  const {fileIds,instruction,expectedTaskRevision}=draft.selection;
+  // A copy of the already reviewed text for the private editor. No repair
+  // keys, provider request, approval token or write authority cross over.
+  const codeProposal={version:1 as const,source:draft.connected??'local' as const,basis:draft.basis,
+    previewDigest:draft.previewDigest,selection:{fileIds:[...fileIds],instruction,expectedTaskRevision},
+    edits:draft.files.map(({fileId,text})=>({fileId,text}))};
   const changed=draft.files.filter(f=>f.diff).map(f=>f.name);
   const source=draft.connected==='fallback'?'Connected Code fallback. ':draft.connected?'Connected Code. ':'';
-  return {summary:source+'Proposed changes to '+changed.join(' and ')+'. '+summary,detail,tab:'files',
+  return {summary:source+'Proposed changes to '+changed.join(' and ')+'. '+summary,detail,tab:'files',codeProposal,
     ...(draft.connected&&{workCodeAnswer:true as const})};
 }
 
@@ -131,8 +138,8 @@ export async function coordinatedDraft(w:VoiceWork,action:'propose'|'inspect'|'r
   const contents=[request.text,...files.map((f,i)=>'Source '+(i+1)+' · '+f.name+'\n'+f.text)].join('\n\n');
   if(sensitive(contents)||sensitiveModelInput(contents))return {summary:'Review sensitive text manually in Files. No model was called.'};
   const destination=plan?['Send the instruction and the contents of '+files.length+' selected '+(files.length===1?'file.':'files.')+' File labels stay here.',
-    'Primary · '+plan.model+' · '+plan.destination,plan.fallback?
-      'If unavailable, send the same request to '+plan.fallback.model+' · '+plan.fallback.destination:'No fallback.']:[];
+    'Primary · '+plan.model+' · '+plan.destination+pinLabel(plan.pin),plan.fallback?
+      'If unavailable, send the same request to '+plan.fallback.model+' · '+plan.fallback.destination+pinLabel(plan.fallback.pin):'No fallback.']:[];
   const limits=coverage(language);
   const detail=[label,...destination,limits,'No files will be saved.',contents].join('\n\n');
   currentGrant();

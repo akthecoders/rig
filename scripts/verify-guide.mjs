@@ -175,7 +175,15 @@ try{
   try{
     for(let i=0;i<120&&!existsSync(join(profile,'local.sock'))&&server.exitCode===null;i++)await delay(50);
     assert.ok(server.exitCode===null&&existsSync(join(profile,'local.sock')));
-    const received=[];
+    const received=[],cancelled=[];
+    if(bridge){
+      // One synthetic 16-bit PCM sample. Never open an audio device.
+      const wav=Buffer.alloc(46);
+      wav.write('RIFF');wav.writeUInt32LE(38,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);
+      wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);
+      wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(2,40);wav.writeInt16LE(64,44);
+      writeFileSync(join(profile,'input.wav'),wav);
+    }
     if(mixed||delivery){
       connected=createServer(async(req,res)=>{
         if(req.method!=='POST'||req.url!=='/answer'||Number(req.headers['content-length'])>8192){
@@ -185,6 +193,18 @@ try{
         for await(const part of req)chunks.push(part);
         try{
           const event=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if(bridge&&['chat','transcribe'].includes(event.task)){
+            const request=event.task==='chat'?'ask':'transcribe';
+            cancelled.push([event.task,event.model]);
+            if(event.model.endsWith('-spare')){res.writeHead(400).end();return}
+            const timer=setTimeout(()=>res.writeHead(503).end(),3500);
+            res.once('close',()=>{
+              clearTimeout(timer);
+              if(!res.writableEnded)writeFileSync(join(profile,request+'.closed'),'closed');
+            });
+            writeFileSync(join(profile,request+'.ready'),'ready');
+            return;
+          }
           received.push(event);
           if(delivery){
             const text=received.length===1?'export const limit: number = "wrong";':'export const limit: number = 7;';
@@ -210,6 +230,10 @@ try{
       config.providers=[{id:'probe',label:'Probe',kind:'gateway',url:env.RIG_GUIDE_PROVIDER}];
       config.routes.chat={provider:'probe',model:'probe-model'};
       if(delivery)config.routes.code={provider:'probe',model:'probe-writer'};
+      if(bridge){
+        config.routes.transcribe={provider:'probe',model:'probe-mic'};
+        config.fallbacks={transcribe:{provider:'probe',model:'mic-spare'},chat:{provider:'probe',model:'chat-spare'}};
+      }
       const saved=await localVoice('configure',Buffer.from(JSON.stringify({revision,config,active:['probe']})));
       env.RIG_GUIDE_REVISION=JSON.parse(saved).revision;
     }
@@ -217,6 +241,10 @@ try{
       {env,cwd:stage,encoding:'utf8',timeout:spoken?180000:delivery?90000:45000}).catch(error=>{
         console.error(error.stdout,error.stderr);throw error;
       });
+    if(bridge){
+      assert.deepEqual(cancelled,[['chat','probe-model'],['transcribe','probe-mic']]);
+      console.log('Mac bridge · Stopping a pending spoken question and transcription disconnected both primary requests before fallback.');
+    }
     if(delivery){
       assert.equal(received.length,2,'Only the approved proposal and repair should reach Code.');
       for(const item of received){

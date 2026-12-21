@@ -24,12 +24,17 @@ const answer=(text:unknown,role:Role|'probe')=>{
   if(/<tool_call|<think|<\||[\u202a-\u202e\u2066-\u2069]/i.test(v))throw Error();
   return {text:v};
 };
-export type ResponseObserver = {requestId:string; accept:(headers:Headers, bodyModel?:unknown)=>void};
+export type ResponseObserver = {
+  requestId?:string;
+  accept:(headers:Headers, bodyModel?:unknown)=>void;
+  availability?:(headers:Headers)=>void;
+};
 
 // Only explicit availability failures can hand off an inference request.
 // Refusal, authentication, invalid output, cancellation and uncertain timeouts
 // must never route around a provider's decision.
 export class ProviderUnavailable extends Error {}
+export class ProviderIdentityError extends Error {}
 
 // An availability status may accompany a refusal, an authorization challenge
 // or even a partial completion. Only accept unambiguous availability details.
@@ -95,7 +100,7 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
   const gateway=p.kind==='gateway',ollama=p.kind==='ollama';
   const headers:Record<string,string>={accept:'application/json'};
   if(token)headers.authorization='Bearer '+token;
-  if(observe)headers['Rig-Request-Id']=observe.requestId;
+  if(observe?.requestId)headers['Rig-Request-Id']=observe.requestId;
   let path='',body:string|FormData|undefined;
   if(gateway){
     const {coordinatedSlots:_,...payload}=input;
@@ -138,7 +143,12 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
       throw new ProviderUnavailable('The provider could not be reached.');
     throw error;
   }
-  if([429,502,503,504].includes(res.status))return confirmUnavailable(res,signal);
+  if([429,502,503,504].includes(res.status)){
+    // A strict identity mismatch takes precedence over availability.
+    try{observe?.availability?.(res.headers)}
+    catch(error){await res.body?.cancel();throw error}
+    return confirmUnavailable(res,signal);
+  }
   const bytes=await read(res,role==='speak'?12*1024*1024:1024*1024);
   if(role==='speak'&&!res.headers.get('content-type')?.includes('json')){
     const audio=wav(bytes);
@@ -152,7 +162,7 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
     // same-response identity fields must agree about the model that replied.
     const reportedModel=res.headers.get('Rig-Model');
     if(reportedModel!==null&&result.model!==undefined&&reportedModel!==result.model)
-      throw Error('Conflicting provider model identity.');
+      throw new ProviderIdentityError('Conflicting provider model identity.');
     // Never treat a refusal, tool request or partial answer as usable text.
     const choice=!gateway&&!ollama?result.choices?.[0]:undefined;
     const message=ollama?result.message:choice?.message;

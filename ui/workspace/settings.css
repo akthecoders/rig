@@ -83,6 +83,11 @@ button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
   gap: inherit; align-items: start;
 }
 .route .fallback .wide { grid-column: 2; }
+.route .identityPin { grid-column: 2 / -1; font-size: 13px; min-width: 0; }
+.route .fallback .identityPin { grid-column: 1 / -1; }
+.identityPin summary { color: var(--accent); cursor: pointer; }
+.identityPin > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px,100%), 1fr)); gap: 12px; margin-top: 8px; }
+#route-observations { overflow-wrap: anywhere; }
 .route .inactive { color: #919db5; }
 .row { padding: 16px 23px; border-top: 1px solid var(--line); display: grid; gap: 13px; }
 .row-head { flex-wrap: wrap; }
@@ -186,7 +191,7 @@ dialog .actions { justify-content: flex-end; margin-top: 19px; }
   .panel-head, .route, .row, .empty, .result-row, .timeout, .suggestion { padding-inline: 13px; }
   .panel-body, .discovery { padding-inline: 13px; }
   .route, .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .route > div, .route .wide, .route .fallback, .route .fallback .wide { grid-column: 1 / -1; }
+  .route > div, .route .identityPin, .route .wide, .route .fallback, .route .fallback .wide { grid-column: 1 / -1; }
   .route .fallback { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid .span-two { grid-column: 1 / -1; }
   .panel-head { flex-wrap: wrap; }

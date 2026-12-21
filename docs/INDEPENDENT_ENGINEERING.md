@@ -66,3 +66,29 @@ See the [targeted checks](ACCEPTANCE.md#product-follow-through--21-december-2026
 | Assignment and assistant | Original sessions, follow-up evidence, scoped questions and explicit approvals work with deterministic providers. | Review screen coverage, detached history and device-specific paths. |
 | Reasoning and delivery | Grounding checks reject several fabricated owners, facts and units. Eligibility and routing are separate from measured model quality. | Compare actual provider identity with requested assignment. |
 | Integration | Independent browser, Studio, Mac value, provider and daemon checks passed within the stated boundaries. | Repeat the gap review before claiming engineering completion. |
+
+### Review and recovery
+
+The lead and three contributors worked through the open questions above on local main after `0c08109`. [Targeted results and limits](ACCEPTANCE.md#review-and-recovery--21-december-2026) record the exercised boundaries. The following rows are local engineering records. Only the [completion board](COMPLETION.md) tracks qualification.
+
+| ID | Owner | What changed | Local outcome |
+| --- | --- | --- | --- |
+| R1 | Lead | Bind source reviews and selected resources to the exact session, current catalog and revisions, even between primary and alternate attempts. | Installed Chrome and Studio, held requests and an oversized catalog checked. |
+| R2 | C | Separate environments in impact paths, recheck evidence supporting predictions and mark new incoming work unseen before the first checkpoint. | Three hops, four synthetic incidents, a changed sibling, duplicate intake and late events checked. |
+| R3 | B | Reconcile saved claims across attempts, require matching private draft proofs and separate manual observations from normalized comparisons. | Contradictory outcomes, report withdrawal, clock reversal and explicit private reversal checked. |
+| R4 | A | Keep voice consent valid only for the current action. Support stop, long replies, reviewed handoff, imported page recovery and safe list replay. | Selected Swift cases, native transport and browser exercises checked. Physical voice remains open. |
+| R5 | Lead | Require optional response identities and count validated observations separately. Reconstruct individual comparison results from private ledgers. | Synthetic identities, alternate choices, stale access, timing and reconciliation checked. F18 remains failed. |
+| R6 | Lead | Review the updated entry points and the installed bundle. Keep one maintainer for verification, evidence and commits. | Staged Mac build, package, local installer, private operation inventory, migration and recovery checks passed. |
+
+### Next engineering pass
+
+Use the six [controlled journeys](COMPLETION.md#release-trials) to find uncovered independent work before requesting credentials or a participant. For each new finding record a concrete failure and its affected boundary. Verify the whole affected path in a disposable project. Keep the evaluator's held-out material separate from development exercises.
+
+| ID | Question to resolve | Evidence required |
+| --- | --- | --- |
+| J1 | Can an engineer revise a linked requirement and hand off a multi-repository change without losing the order, the original reviewer context or unrelated edits? | Current and stale comparisons across clients, ordered receipts and interrupted recovery. |
+| J2 | Can a background observation interrupt work without disclosing a withdrawn source, losing a private draft or reopening a reviewed duplicate? | Cross-session interruption with overdue, conflicting and duplicate evidence. |
+| J3 | Can a person bring independent results back through the installed product, identify missing proof and resolve conflicts without hand-editing protocol fields? | Valid and invalid producer input, scope mismatches and a read-back of the approved result. |
+| J4 | Can private workflows and model choices adapt to an unfamiliar, changed source without carrying over the previous trust decision? | Rehearsal with a changed contract, visibly uncertain answers and explicit approval. |
+| J5 | Do voice, manual navigation and terminal commands preserve the same subject and interruption behavior? | Controlled client calls and timing instruments. Physical tests remain separate. |
+| J6 | Do restored work and private learning honor offboarding and expired authority? | Scope-preserving backup, restore and denied access against disposable profiles. |

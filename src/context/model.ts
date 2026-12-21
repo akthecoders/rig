@@ -2,11 +2,12 @@ import {sourceText} from '../source-files.ts';
 import {createHash} from 'node:crypto';
 import {fail,isRecord,only,textField,type Data} from '../contracts.ts';
 
-export const recipe='static-context.v10';
+export const recipe='static-context.v11';
 // Include only the newest grammar needed by this snapshot or individual
 // blob. Updating a router must not invalidate an unrelated Go or Rust map.
 export function sourceRecipe(paths:string[]){
-  if(paths.some(path=>/\.(?:java|kt|pyi?|[cm]?[jt]sx?)$/.test(path)))return recipe;
+  if(paths.some(path=>!/(?:^|\/)(?:pyproject\.toml|setup\.cfg)$|\.(?:java|kt|go|pyi?|[cm]?[jt]sx?|proto|rs)$/.test(path)))return recipe;
+  if(paths.some(path=>/\.(?:java|kt|pyi?|[cm]?[jt]sx?)$/.test(path)))return 'static-context.v10';
   if(paths.some(path=>/\.proto$/.test(path)))return 'static-context.v9';
   if(paths.some(path=>/\.rs$/.test(path)))return 'static-context.v8';
   return 'static-context.v6';

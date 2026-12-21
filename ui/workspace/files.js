@@ -505,6 +505,17 @@ export class FileWorkspace {
     this.#renderModel(mount);
   }
 
+  async #sendCode(mount,request,fields,signal){
+    const pin=({fileId,revision,draftRevision,baseDigest})=>({fileId,revision,draftRevision,baseDigest});
+    const selection={kind:'file',expectedTaskRevision:mount.taskRevision,target:pin(request.file),
+      references:(request.references??[]).map(pin),...(request.previous&&!fields.critique&&{correction:true})};
+    const routeRevision=request.provider.revision;
+    const sourceReview=await mount.call('assistant.reviewSource',{route:'code',routeRevision,selection,request:fields});
+    signal.throwIfAborted();
+    if(!this.#current(mount)||request!==this.#modelDraft||!document.hasFocus()||document.hidden)
+      throw Error('Return to the reviewed file and send again.');
+    return mount.providerCall('code',{...fields,sourceReview},routeRevision,signal);
+  }
   async #checkModelBasis(mount,request){
     const stillHere=()=>this.#canDraft(mount)&&request===this.#modelDraft&&this.#file===request.file&&
       this.#active===request.file.fileId&&this.#text===request.file.text;
@@ -578,12 +589,13 @@ export class FileWorkspace {
       request.step='checking';
       this.#renderModel(mount);
       try{
-        const response=await mount.providerCall('code',{revision:request.provider.revision,text:request.instruction,
-          context:request.file.text,critique:{version:1,candidate:request.candidate}},request.provider.revision,controller.signal);
+        const response=await this.#sendCode(mount,request,{revision:request.provider.revision,text:request.instruction,
+          context:request.file.text,critique:{version:1,candidate:request.candidate}},controller.signal);
         if(!await this.#checkModelBasis(mount,request)||!await this.#checkModelDestination(mount,request))return;
         if(response.version!==1||response.kind!=='candidate_review'||typeof response.observations!=='string'||
           !response.observations.trim()||response.observations.length>1600)throw Error('No usable review returned.');
         request.critique=response.observations;
+        request.critiqueFallback=response.usedFallback?response.model:null;
       }catch(error){
         if(!controller.signal.aborted)throw error;
       }finally{
@@ -642,9 +654,10 @@ export class FileWorkspace {
       this.#renderModel(mount);
       try{
         request.controller=new AbortController();
-        const output=await mount.providerCall('code',{text:request.prompt,context:request.source,revision:request.provider.revision,
+        const output=await this.#sendCode(mount,request,{text:request.prompt,context:request.source,revision:request.provider.revision,
           ...(request.attachments.length?{references:request.attachments}:{}),
-          ...(request.paired?{pairVersion:1}:{})},request.provider.revision,request.controller.signal);
+          ...(request.paired?{pairVersion:1}:{})},request.controller.signal);
+        request.fallback=output.usedFallback?output.model:null;
         if(request.paired){
           if(output.review?.version!==1||typeof output.review.observations!=='string'||!output.review.observations.trim()||
             output.review.observations.length>1600||!['parallel','sequential'].includes(output.review.mode))
@@ -653,7 +666,7 @@ export class FileWorkspace {
         }
         if(!await this.#checkModelBasis(mount,request)||!await this.#checkModelDestination(mount,request))return;
         if(typeof output.text!=='string'||!output.text.isWellFormed()||output.text.length>24000)throw Error('The model did not return a supported text replacement.');
-        const text=unwrapReplacement(output.text);
+        const text=output.text;
         if(text===request.file.text){
           this.#clearModelDraft(mount);
           this.#renderSelection(mount.root,'The model returned the same text.');
@@ -849,13 +862,15 @@ export class FileWorkspace {
       panel.innerHTML=`<h3>Preparing draft</h3>${destination}<p role="status">${request.paired?'Preparing the proposal and test plan…':'Waiting for the coding model…'}</p>${cancel}`;
     }else{
       panel.innerHTML=`<h3 tabindex="-1" data-model-review-heading>Review proposed file edits</h3>${destination}
+        ${request.fallback?'<p>Fallback model · '+esc(request.fallback)+'</p>':''}
         <p>Compare the proposed text with the saved draft. Apply it to the editor to make further edits before saving.</p>
         ${checkView(request.checks)}
         ${request.review?`<details open data-file-review><summary>Independent test plan · ${esc(request.review.mode)}</summary>
+          ${request.review.usedFallback?'<p>Fallback reviewer · '+esc(request.review.model)+'</p>':''}
           <p>Suggestions based on the original snapshot. No test results.</p>
           <pre class="folderText" tabindex="0">${esc(request.review.observations)}</pre></details>`:''}
         <div class="fileModelPatch" tabindex="0">${patchView(request.diff)}</div>
-        ${request.critique?`<details open><summary>Chat review · ${esc(request.provider.pairDestination)}</summary>
+        ${request.critique?`<details open><summary>Chat review · ${request.critiqueFallback?'Fallback model · '+esc(request.critiqueFallback):esc(request.provider.pairDestination)}</summary>
           <pre class="folderText" tabindex="0">${esc(request.critique)}</pre></details>`:request.provider.pairDestination&&JSON.stringify({original:request.file.text,candidate:request.candidate}).length<=6000?
           command('model-critique','Review this change with Chat'):''}
         ${request.candidate.length<=modelFileLimit?`<details><summary>Request a correction to this proposal</summary>

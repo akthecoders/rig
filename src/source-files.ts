@@ -60,10 +60,10 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
   const scope=[p,workItemId,taskId,sessionId];
   const generation=db.prepare('SELECT generation FROM root_identity WHERE project_id=?').get(p)?.generation??0;
   const args=[workItemId,taskId,sessionId,p,principalId,generation,p,workItemId,taskId];
-  const fields=`f.file_id AS fileId,name,kind,CAST(f.revision AS TEXT) AS revision,
+  const metadataFields=`f.file_id AS fileId,name,kind,CAST(f.revision AS TEXT) AS revision,
     f.base_digest AS baseDigest,CAST(COALESCE(d.revision,0) AS TEXT) AS draftRevision,
-    d.content IS NOT NULL AS hasDraft,CASE WHEN d.content IS NULL THEN 0 ELSE d.base_digest<>f.base_digest END AS conflict,
-    CASE WHEN d.content IS NULL THEN 0 ELSE d.content<>f.content END AS changed`;
+    d.content IS NOT NULL AS hasDraft,CASE WHEN d.content IS NULL THEN 0 ELSE d.base_digest<>f.base_digest END AS conflict`;
+  const fields=metadataFields+',CASE WHEN d.content IS NULL THEN 0 ELSE d.content<>f.content END AS changed';
   const visible=`FROM source_entries f LEFT JOIN source_drafts d ON f.project_id=d.project_id AND d.file_id=f.file_id
     AND d.work_item_id=? AND d.task_id=? AND d.session_id=?
     WHERE f.project_id=? AND f.principal_id=? AND f.generation=?
@@ -72,6 +72,14 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
         AND (i.work_item_id<>? OR i.task_id<>?))`;
   const entry=(r:Data):Data=>({...r,hasDraft:!!r.hasDraft,changed:!!r.changed,conflict:!!r.conflict});
   const list=()=>db.prepare('SELECT '+fields+' '+visible+' ORDER BY name').all(...args).map(entry);
+  // Private review checks need only the exact selected revisions. Reuse
+  // the same grant, task, session and generation boundaries as open().
+  function metadata(fileIds:ReadonlySet<string>):Data[]{
+    if(!fileIds.size||fileIds.size>128)return [];
+    const ids=[...fileIds];
+    return db.prepare('SELECT '+metadataFields+' '+visible+' AND f.file_id IN ('+ids.map(()=>'?').join(',')+')')
+      .all(...args,...ids).map(r=>({...r,hasDraft:!!r.hasDraft,conflict:!!r.conflict}));
+  }
   const manifest=(files=list())=>digest([scope,generation,files]);
   // Reuse only the statement. Each open reads the metadata, snapshot and
   // scoped draft together, including after a write or asynchronous pause.
@@ -161,5 +169,5 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
       .run(...scope,fileId,row.baseDigest,row.base,content(a.text),revision);
     return {fileId,revision:String(revision)};
   }
-  return {list,manifest,open,handle,saveRehearsal};
+  return {list,metadata,manifest,open,handle,saveRehearsal};
 }

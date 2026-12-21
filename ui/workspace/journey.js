@@ -20,6 +20,11 @@ const destinations={ticket:'Ticket snapshot',diagnosis:'Incident read',questions
   critique:'Critique review',handover:'Handover'};
 const draftByScope=new Map();
 const maxRemembered=12;
+let closeActive;
+export function leaveJourney(purge=false){
+  closeActive?.();
+  if(purge)draftByScope.clear();
+}
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const button=(action,name,style='',disabled=false)=>`<button type="button" data-action="${action}" class="jr-button ${style}"${disabled?' disabled':''}>${escape(name)}</button>`;
 const stageId=stage=>typeof stage==='string'?stage:stage?.stage??stage?.id;
@@ -74,7 +79,16 @@ export async function openJourney({call,api,current,task,reviewedPlan,go,scopeKe
   dialog.showModal();
   const shell=dialog.querySelector('.jr-shell'),notice=dialog.querySelector('.jr-notice');
   let state,files=[],selected,working=false,mustReload=false,suggestion,sample;
-  const alive=()=>dialog.open&&(typeof current!=='function'||current());
+  const lifetime=new AbortController();
+  const end=()=>{
+    lifetime.abort();
+    if(closeActive===end)closeActive=undefined;
+    if(dialog.open)dialog.close();
+    dialog.remove();
+    suggestion=sample=undefined;
+  };
+  closeActive=end;
+  const alive=()=>!lifetime.signal.aborted&&dialog.open&&(typeof current!=='function'||current());
   const active=()=>stageId(state?.currentStage);
   const record=()=>state?.stages?.find(stage=>stageId(stage)===selected);
   const readDraft=()=>{
@@ -114,10 +128,7 @@ export async function openJourney({call,api,current,task,reviewedPlan,go,scopeKe
   function close(){
     if(beforeLeave())dialog.close();
   }
-  dialog.addEventListener('close',()=>{
-    if(!alive()&&typeof current==='function'&&!current()&&boundScope)draftByScope.delete(boundScope);
-    dialog.remove();
-  });
+  dialog.addEventListener('close',end,{once:true});
   dialog.addEventListener('cancel',event=>{
     event.preventDefault();
     close();
@@ -181,6 +192,7 @@ export async function openJourney({call,api,current,task,reviewedPlan,go,scopeKe
       ${stage.questions?.length?'<div class="jr-detail"><h4>Questions to resolve</h4>'+list(stage.questions)+'</div>':''}
       ${gaps.length?'<div class="jr-detail jr-blockers"><h4>Open blockers</h4>'+list(gaps)+'</div>':''}
       ${stage.note?`<p class="jr-review-note"><strong>Reviewer note</strong> ${escape(stage.note)}</p>`:''}
+      ${stage.testingEvidence?`<p class="jr-review-note"><strong>Test evidence · ${escape(stage.testingEvidence.status)}</strong> ${escape(stage.testingEvidence.reason)}</p>`:''}
       ${requiresVerdict&&stage.verdict?`<p class="jr-review-note"><strong>Recorded outcome</strong> ${escape(verdicts[stage.verdict]??stage.verdict)}</p>`:''}
       ${filesSummary}${evidenceView(analysis)}${diffs}
       ${editable?`<div class="jr-fields">
@@ -201,7 +213,7 @@ export async function openJourney({call,api,current,task,reviewedPlan,go,scopeKe
           ${button('submit','Submit for review','jr-primary')}
         </div>
         ${sample?.stage===key?renderSample():''}
-        ${suggestion?.stage===key?`<div class="jr-detail"><h4>Draft suggestion</h4><pre>${escape(suggestion.text)}</pre>
+        ${suggestion?.stage===key?`<div class="jr-detail"><h4>Draft suggestion</h4>${suggestion.fallback?'<p>Fallback model · '+escape(suggestion.fallback)+'</p>':''}<pre>${escape(suggestion.text)}</pre>
           <div class="jr-actions">${button('apply-suggestion','Append to notes')}${button('dismiss-suggestion','Dismiss')}</div></div>`:''}
       </div>`:stage.text?`<pre>${escape(stage.text)}</pre>`:''}
       ${key==='ticket'?restartFields():''}
@@ -319,12 +331,15 @@ export async function openJourney({call,api,current,task,reviewedPlan,go,scopeKe
     say('');
     render();
     try{
-      const output=request.role==='code'
-        ?await api('code',{revision:request.revision,text,context:request.context})
-        :await api('ask',{text,history:[],context:request.context},request.revision);
-      if(!alive())return;
+      const route=request.role==='code'?'code':'ask';
+      const fields=route==='code'?{revision:request.revision,text,context:request.context}:{text,history:[],context:request.context};
+      const selection={kind:'journey',expectedRevision:state.revision,stage:request.stage};
+      const sourceReview=await call('assistant.reviewSource',{route,routeRevision:request.revision,selection,request:fields});
+      if(!alive()||sample!==request)return;
+      const output=await api(route,{...fields,sourceReview},request.revision,lifetime.signal);
+      if(!alive()||sample!==request)return;
       if(typeof output.text!=='string'||!output.text.trim())throw Error('The model returned no draft text.');
-      suggestion={stage:request.stage,text:output.text.slice(0,4000)};
+      suggestion={stage:request.stage,text:output.text.slice(0,4000),fallback:output.usedFallback?output.model:null};
       sample=undefined;
     }catch(reason){error(reason);}
     finally{working=false;render();}

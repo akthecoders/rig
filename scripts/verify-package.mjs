@@ -39,7 +39,7 @@ function stageRuntime() {
   for (const name of ['rig', 'package.json', 'package-lock.json', 'dependency-inventory.json',
     'THIRD_PARTY_NOTICES.txt', 'install', 'Install.command', 'Makefile', 'ui/workspace',
     'run-mac', 'mac/Package.swift', 'mac/VoiceUsage.plist', 'mac/Sources', 'mac/Tests',
-    'scripts/incident-envelope.ts', 'fixtures/monitoring', 'scripts/walkthrough.ts', 'scripts/walkthrough-evidence.ts', 'scripts/walkthrough-terminal.ts',
+    'scripts/incident-envelope.ts', 'scripts/producer-result.ts', 'fixtures/monitoring', 'scripts/walkthrough.ts', 'scripts/walkthrough-evidence.ts', 'scripts/walkthrough-terminal.ts',
     'scripts/setup.ts', 'scripts/node-runtime.sh', 'scripts/build-folder.mjs', 'scripts/web.ts', 'scripts/private-runtime.ts', 'scripts/voice.ts', 'scripts/voice-models.sh',
     'scripts/natural-voice.ts', 'scripts/kokoro.py', 'scripts/whisper-session.c', 'scripts/waymark.ts', 'fixtures/waymark',
     'docs/previews/voice-heart.wav', 'docs/previews/voice-michael.wav',
@@ -169,6 +169,32 @@ async function exercise() {
   const env = {HOME:home, HARNESS_HOME:home, TMPDIR:scratch, PATH:dirname(process.execPath) + ':/usr/bin:/bin',
     NO_COLOR:'1', NODE_OPTIONS:'--no-global-search-paths --import=data:text/javascript;base64,' + Buffer.from(guard).toString('base64')};
   const executable = join(stage, 'rig');
+  // Exercise the same stdin path as an independent producer. No checkout,
+  // profile data or worker authority goes into a portable comparison.
+  const shared={deliveryId:'10000000-0000-4000-8000-000000000001',revision:'1',
+    manifestDigest:'a'.repeat(64),bundleDigest:'b'.repeat(64)};
+  const attempt={attemptId:'20000000-0000-4000-8000-000000000002',epoch:1,requestedAt:200};
+  const checks=['baseline','candidate','withheld'].map(stage=>({
+    stage,checkId:stage==='withheld'?'negative-case':'unit',contentDigest:(stage==='baseline'?'c':'d').repeat(64)}));
+  const producerPacket={...shared,schemaVersion:2,packetDigest:'e'.repeat(64),createdAt:100,toolchain:'node',checks};
+  const reports=checks.map(({stage,checkId,contentDigest},index)=>({
+    ...shared,schemaVersion:1,kind:'delivery-checks',stage,contentDigest,observer:'offline',
+    checks:[{checkId,checkDigest:(index===2?'8':'9').repeat(64),receiptId:'fixture-'+index,observedAt:210+index,
+      outcome:index===0?'failed':'passed'}]}));
+  const produce=records=>spawnSync(executable,['producer-result'],{env,cwd,timeout:10000,encoding:'utf8',
+    input:JSON.stringify({schemaVersion:2,producerPacket,attempt,completedAt:220,reports:records})});
+  const first=produce(reports),reordered=produce(reports.toReversed()),incomplete=produce(reports.slice(1));
+  assert.equal(first.status,0,first.error?.message||first.stderr);
+  assert.equal(reordered.status,0,reordered.error?.message||reordered.stderr);
+  assert.equal(first.stdout,reordered.stdout);
+  const {resultDigest,...receipt}=JSON.parse(first.stdout);
+  assert.deepEqual(receipt,{schemaVersion:2,kind:'delivery-supplied-result',packetDigest:producerPacket.packetDigest,
+    attemptId:attempt.attemptId,epoch:1});
+  assert.match(resultDigest,/^[a-f0-9]{64}$/);
+  assert.equal(incomplete.status,1);
+  assert.equal(incomplete.stdout,'');
+  assert.match(incomplete.stderr,/Cannot compare supplied results/);
+  console.log('Packaged producer compared a complete v2 packet in both orders and refused missing evidence.');
   const converted=spawnSync(executable,['incident-envelope'],{env,cwd,timeout:10000,input:read('fixtures/monitoring/relay.json')});
   assert.equal(converted.status,0);
   const event=JSON.parse(converted.stdout);

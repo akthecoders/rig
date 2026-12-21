@@ -5,12 +5,12 @@ import {selectionPrompt} from './selection.ts';
 import {differentAccounts} from '../research-answer.ts';
 import {supportsClaims,type CitedSpan} from './claim-support.ts';
 
-type Target={destination:string;model:string};
+import type {ReviewedEndpoint as Target} from '../model/identity.ts';
 export type ResearchRoute=Target&{revision:string;fallback?:Target};
 export type ResearchAdvisor={
   route:()=>ResearchRoute|undefined;
-  answer?:(route:ResearchRoute,input:ReturnType<typeof selectionPrompt>,signal:AbortSignal|undefined,recheck:()=>void)=>Promise<{raw:string;model:string;usedFallback:boolean}>;
-  select:(route:ResearchRoute,input:ReturnType<typeof selectionPrompt>,signal?:AbortSignal)=>Promise<string>;
+  answer?:(route:ResearchRoute,input:ReturnType<typeof selectionPrompt>,signal:AbortSignal|undefined,recheck:()=>void,validate?:(raw:string)=>void)=>Promise<{raw:string;model:string;usedFallback:boolean}>;
+  select:(route:ResearchRoute,input:ReturnType<typeof selectionPrompt>,signal?:AbortSignal,recheck?:()=>void,validate?:(raw:string)=>void)=>Promise<string>;
 };
 
 // Both kinds of model read use the same authorized projection. The original
@@ -38,7 +38,7 @@ export function shortlist(result:Data,question:string,route?:ResearchRoute,answe
     input=selectionPrompt(question,visible);
     if(answer)input.system=answerInstruction;
   }catch{return}
-  const preview={version:1,destination:route.destination,model:route.model,question,
+  const preview={version:1,destination:route.destination,model:route.model,...(route.pin&&{pin:route.pin}),question,
     ...(answer&&{purpose:'answer',...(route.fallback&&{fallback:route.fallback})}),
     passages:visible.map(({id,text})=>({ordinal:Number(id),text}))};
   const basis=digest([answer?'research.answer.v1':'research.selection.v1',route,question,hits,input]);

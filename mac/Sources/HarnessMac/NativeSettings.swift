@@ -9,12 +9,29 @@ struct NativeSettingsSheet: View {
     @State private var settings = NativeSettingsSession()
     @State private var reviewUnavailable = false
 
+    private func finish(review target: GuideTarget? = nil) {
+        if settings.confirmation != nil { settings.respond(false); return }
+        settings.requestClose {
+            if let target, !onReview(target) { reviewUnavailable = true; return }
+            settings.close()
+            dismiss()
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("Rig Settings", systemImage: "gearshape").font(.title2.bold())
                 Spacer()
-                Button("Done") { settings.close(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { finish() }.keyboardShortcut(.cancelAction)
+                    .disabled(settings.checkingClose || settings.confirmation != nil)
+            }
+            if !settings.unavailable {
+                Text("Switching away closes this private session and discards unsaved settings.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !settings.closeNotice.isEmpty {
+                Text(settings.closeNotice).font(.callout).accessibilityAddTraits(.updatesFrequently)
             }
             Divider()
             if reviewUnavailable {
@@ -32,8 +49,8 @@ struct NativeSettingsSheet: View {
                 }
             }
             if let web = settings.web {
-                SettingsWebSurface(web: web).allowsHitTesting(settings.confirmation == nil)
-                    .accessibilityHidden(settings.confirmation != nil)
+                SettingsWebSurface(web: web).allowsHitTesting(settings.confirmation == nil && !settings.checkingClose)
+                    .accessibilityHidden(settings.confirmation != nil || settings.checkingClose)
             } else if settings.unavailable {
                 Text("The private settings session closed. Reopen Settings to try again.")
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -44,13 +61,11 @@ struct NativeSettingsSheet: View {
         .padding(20)
         .frame(minWidth: 730, idealWidth: 815, minHeight: 520, idealHeight: 645)
         .privacySensitive()
+        .interactiveDismissDisabled()
+        .onExitCommand { finish() }
         .background(PrivateWindow(onDeactivate: { settings.close(unavailable: true) }).accessibilityHidden(true))
         .task {
-            await settings.start { target in
-                guard onReview(target) else { reviewUnavailable = true; return }
-                settings.close()
-                dismiss()
-            }
+            await settings.start { finish(review: $0) }
         }
         .onDisappear { settings.close() }
         .onChange(of: phase) { _, value in
@@ -89,6 +104,8 @@ final class NativeSettingsSession {
     private(set) var web: WKWebView?
     private(set) var unavailable = false
     private(set) var confirmation: Confirmation?
+    private(set) var checkingClose = false
+    private(set) var closeNotice = ""
     @ObservationIgnored private var confirmationResponse: (@MainActor (Bool) -> Void)?
     @ObservationIgnored private var child: Process?
     @ObservationIgnored private var stdin: FileHandle?
@@ -176,8 +193,45 @@ final class NativeSettingsSession {
         }
     }
 
+    // Read one status from the trusted settings page in an isolated world.
+    // No provider IDs, credentials or form values cross into the Mac sheet.
+    func requestClose(_ proceed: @escaping @MainActor () -> Void) {
+        guard !checkingClose, confirmation == nil else { return }
+        guard let web, delegate?.loaded == true else { proceed(); return }
+        let ticket = generation
+        checkingClose = true
+        closeNotice = ""
+        Task { @MainActor [self,web] in
+            defer { if generation == ticket { checkingClose = false } }
+            guard generation == ticket, self.web === web, delegate?.visible(web) == true else { return }
+            let state = try? await web.callAsyncJavaScript("""
+                if (document.querySelector('dialog[open]')) return 'review';
+                return document.getElementById('save-state')?.dataset.closeState || 'unknown';
+                """, arguments: [:], in: nil, contentWorld: .defaultClient)
+            guard generation == ticket, self.web === web, confirmation == nil,
+                  delegate?.visible(web) == true else { return }
+            switch state as? String {
+            case "clean": proceed()
+            case "pending": closeNotice = "A save was in progress. Check the outcome, then choose Done again."
+            case "review": closeNotice = "Finish or cancel the open review before closing Settings."
+            default:
+                let dirty = state as? String == "dirty"
+                confirmation = Confirmation(message: dirty ? "Discard unsaved settings and close?" :
+                    "Rig could not verify the save outcome. Close Settings and discard the local edits? Reopen Settings to check the saved configuration.",
+                    accept: dirty ? "Discard changes" : "Close Settings")
+                confirmationResponse = { [weak self, weak web] accepted in
+                    guard accepted, let self, let web, self.generation == ticket, self.web === web,
+                          self.delegate?.visible(web) == true else { return }
+                    proceed()
+                }
+            }
+        }
+    }
+
     func close(unavailable: Bool = false) {
         generation = UUID()
+        checkingClose = false
+        closeNotice = ""
         respond(false)
         timeout?.cancel()
         timeout = nil
@@ -243,7 +297,7 @@ private final class SettingsBrowserDelegate: NSObject, WKNavigationDelegate, WKU
     let confirm: (NativeSettingsSession.ConfirmationRequest) -> Void
     let failed: () -> Void
     private var started = false
-    private var loaded = false
+    private(set) var loaded = false
 
     init(_ url: URL, port: Int, review: @escaping (GuideTarget) -> Void,
          confirm: @escaping (NativeSettingsSession.ConfirmationRequest) -> Void,
@@ -261,12 +315,16 @@ private final class SettingsBrowserDelegate: NSObject, WKNavigationDelegate, WKU
             parts.user == nil && parts.password == nil && parts.query == nil && parts.percentEncodedPath == "/settings.html"
     }
 
-    private func trusted(_ browser: WKWebView, frame: WKFrameInfo) -> Bool {
-        let origin = frame.securityOrigin
+    func visible(_ browser: WKWebView) -> Bool {
         guard loaded, NSApp.isActive, let window = browser.window, window.isKeyWindow, window.isVisible,
               !window.isMiniaturized, window.occlusionState.contains(.visible), !browser.isHiddenOrHasHiddenAncestor else { return false }
+        return isSettings(browser.url)
+    }
+
+    private func trusted(_ browser: WKWebView, frame: WKFrameInfo) -> Bool {
+        let origin = frame.securityOrigin
         return frame.isMainFrame && origin.protocol == "http" && origin.host == "127.0.0.1" && origin.port == port &&
-            isSettings(frame.request.url) && isSettings(browser.url)
+            isSettings(frame.request.url) && visible(browser)
     }
 
     private func acceptedHeaders(_ response: HTTPURLResponse) -> Bool {

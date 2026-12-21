@@ -32,8 +32,21 @@ struct AssistantScreen: View {
     var configure: (() -> Void)?
     @State private var preview: Record = [:]
     @State private var routedPreview = false
-    @State private var approveConversation = false
-    @State private var pendingVoiceGeneration: UUID?
+    private enum VoiceAction: String {
+        case conversation = "Talk to Rig"
+        case dictation = "Start dictation"
+        case speakReplies = "Enable playback"
+        case read = "Read aloud"
+    }
+    private struct VoiceReview: Equatable {
+        let action: VoiceAction
+        let generation: UUID
+        let revision: String
+        let scope, destinations: [String]
+        let sendAfter, speaking, attached: Bool
+        let text: String
+    }
+    @State private var pendingVoice: VoiceReview?
     private var tasks: [Record] { m.assistantTasks }
     private var answered: Bool { !m.answer.isEmpty || !m.choices.isEmpty }
     private func ask(_ input:String? = nil, speech:UUID? = nil) {
@@ -44,6 +57,9 @@ struct AssistantScreen: View {
         let route = m.voice.revision
         m.run {
             // A pending draft save can finish after Submit and refresh the checkpoint.
+            if let speech {
+                guard m.voice.generation == speech, phase == .active, NSApp.isActive else { return }
+            }
             guard attached == m.voice.includeCheckpoint,
                   !attached || (saved == m.checkpoint.str("checkpointRevision") && route == m.voice.revision) else {
                 throw RequestError(code:"STALE",reason:"Review the checkpoint and Chat destination before asking again.")
@@ -63,10 +79,68 @@ struct AssistantScreen: View {
     }
     private func talk() {
         guard canTalk else { return }
-        if !m.voice.talkLocal {
-            pendingVoiceGeneration = m.voice.generation
-            approveConversation = true
-        } else { startConversation() }
+        if m.voice.talkLocal { startConversation() }
+        else { reviewVoice(.conversation) }
+    }
+    private var voiceScope: [String] {
+        [m.context,m.profileID,m.activeProject,m.source,m.work.str("workItemId"),m.work.str("taskId"),
+         m.session,m.taskRevision,m.checkpoint.str("checkpointRevision")]
+    }
+    private func currentReview(_ action: VoiceAction) -> VoiceReview? {
+        let voice = m.voice
+        guard voice.idle, !voice.conversing, !m.runningAction, phase == .active, NSApp.isActive,
+              let revision = voice.revision, voice.talkDestinations.count == 3 else { return nil }
+        switch action {
+        case .conversation:
+            guard canTalk, !voice.talkLocal, voice.transcriptionDestination != nil, voice.playbackDestination != nil
+            else { return nil }
+        case .dictation:
+            guard voice.transcriptionDestination != nil else { return nil }
+        case .speakReplies, .read:
+            guard !voice.speakLocal, voice.playbackDestination != nil, action != .read || !m.narration.isEmpty
+            else { return nil }
+        }
+        return VoiceReview(action:action, generation:voice.generation, revision:revision, scope:voiceScope,
+                           destinations:voice.talkDestinations, sendAfter:voice.sendAfter,
+                           speaking:voice.speaking, attached:voice.includeCheckpoint,
+                           text:action == .read ? m.narration : m.question)
+    }
+    private func reviewVoice(_ action: VoiceAction) {
+        guard let review = currentReview(action) else {
+            m.notice = "Refresh Rig Settings to review the current voice destination."
+            return
+        }
+        search.wrappedValue = false
+        pendingVoice = review
+    }
+    private func confirmVoice(_ review: VoiceReview) {
+        guard pendingVoice == review, currentReview(review.action) == review else { cancelVoice(); return }
+        pendingVoice = nil
+        switch review.action {
+        case .conversation: startConversation()
+        case .dictation: startDictation()
+        case .speakReplies: m.voice.speaking = true
+        case .read: m.voice.read(review.text)
+        }
+    }
+    private func dictate() {
+        if m.voice.recording { m.voice.finish(); return }
+        if !m.voice.transcribeLocal || m.voice.sendAfter && !m.voice.chatDestination.isEmpty {
+            reviewVoice(.dictation)
+        } else { startDictation() }
+    }
+    private func startDictation() {
+        let scope = voiceScope, original = m.question, automatic = m.voice.sendAfter
+        m.voice.begin { text in
+            guard voiceScope == scope else { m.notice = "The workspace changed. Dictate again."; return }
+            let unchanged = m.question.utf8.elementsEqual(original.utf8)
+            let message = (m.question+" "+text).trimmingCharacters(in:.whitespacesAndNewlines)
+            m.setTranscribedQuestion(message)
+            search.wrappedValue = true
+            if message.utf16.count > 1000 { m.notice = "Shorten the transcript before sending." }
+            else if automatic && m.voice.sendAfter && unchanged { ask(speech:m.voice.generation) }
+            else if automatic { m.notice = "The message changed. Review your dictation before sending." }
+        }
     }
     private func startConversation() {
         guard canTalk else { return }
@@ -87,8 +161,7 @@ struct AssistantScreen: View {
         }
     }
     private func cancelVoice() {
-        approveConversation = false
-        pendingVoiceGeneration = nil
+        pendingVoice = nil
         m.voice.cancel()
     }
 
@@ -125,7 +198,10 @@ struct AssistantScreen: View {
                                     if m.narration.isEmpty {
                                         Text("Playback unavailable for this answer.").font(.caption).foregroundStyle(.secondary)
                                     } else {
-                                        Button("Read aloud") { m.voice.read(m.narration) }.disabled(!m.voice.idle)
+                                        Button("Read aloud") {
+                                            if m.voice.speakLocal { m.voice.read(m.narration) }
+                                            else { reviewVoice(.read) }
+                                        }.disabled(!m.voice.idle || m.voice.conversing)
                                     }
                                 }
                                 Spacer()
@@ -151,6 +227,17 @@ struct AssistantScreen: View {
                 .frame(maxWidth:.infinity)
             }
         }
+        // A new sheet deactivates the workspace and invalidates its voice
+        // generation. Keep review inside the owning window instead.
+        .disabled(pendingVoice != nil)
+        .accessibilityHidden(pendingVoice != nil)
+        .overlay {
+            if let pendingVoice {
+                voiceReview(pendingVoice)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .background(.background)
+            }
+        }
         .onDisappear { cancelVoice() }
         .onChange(of: search.wrappedValue) { _, focused in
             voiceScreen?.remember(focused ? "assistant" : nil, model: m)
@@ -158,12 +245,13 @@ struct AssistantScreen: View {
         .onChange(of:phase) { _,state in if state != .active { cancelVoice() } }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in cancelVoice() }
         .onChange(of:m.voice.includeCheckpoint) { _,_ in
-            if approveConversation { cancelVoice() }
+            if pendingVoice != nil { cancelVoice() }
             m.resetConversation()
         }
-        .onChange(of:m.voice.revision) { _,_ in if approveConversation { cancelVoice() } }
-        .onChange(of:m.voice.talkLocal) { _,_ in if approveConversation { cancelVoice() } }
-        .onChange(of:m.voice.talkDestinations) { _,_ in if approveConversation { cancelVoice() } }
+        .onChange(of:m.voice.generation) { _,generation in
+            if let pendingVoice, pendingVoice.generation != generation { self.pendingVoice = nil }
+        }
+        .onChange(of:voiceScope) { _,_ in if pendingVoice != nil { cancelVoice() } }
         .onChange(of:m.activeProject) { _,_ in preview = [:]; cancelVoice() }
         .onChange(of:m.context) { _,_ in preview = [:]; cancelVoice() }
         .sheet(isPresented:Binding(get:{ !preview.isEmpty },set:{ if !$0 { preview = [:] } })) {
@@ -183,33 +271,56 @@ struct AssistantScreen: View {
                 }
             }.padding(25).frame(width:430)
         }
-        .sheet(isPresented:$approveConversation) { conversationReview }
         .onExitCommand {
             if m.voice.conversing { m.voice.endConversation() }
-            else if approveConversation || !m.voice.idle { cancelVoice() }
+            else if pendingVoice != nil || !m.voice.idle { cancelVoice() }
             else if !preview.isEmpty { preview = [:] }
             else { m.clearPrompt(); search.wrappedValue = true }
         }
     }
 
-    // A confirmation dialog can truncate long primary and fallback URLs.
-    private var conversationReview: some View {
-        let labels = ["Transcription · Microphone audio", "Chat · Messages and attached context", "Speech output · Reply text"]
-        let destinations = m.voice.talkDestinations
-        let valid = canTalk && !m.voice.talkLocal && pendingVoiceGeneration == m.voice.generation
+    @ViewBuilder private func destination(_ label: String, _ value: String) -> some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(verbatim:label).font(.subheadline.bold())
+            Text(verbatim:value).font(.caption.monospaced())
+                .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+        }
+    }
+
+    private func voiceReview(_ review: VoiceReview) -> some View {
+        let valid = currentReview(review.action) == review
+        let talk = review.action == .conversation
+        let dictate = review.action == .dictation
+        let message = talk || dictate && review.sendAfter
         return VStack(alignment:.leading, spacing:14) {
             Text("Review voice destinations").font(.headline)
-            Text("Pausing sends each turn automatically for up to \(NativeVoice.conversationLimit) turns. If a primary provider is unavailable, the listed fallback can receive the same input.")
             ScrollView {
                 VStack(alignment:.leading, spacing:12) {
-                    if m.voice.includeCheckpoint { checkpointReview }
-                    if valid && destinations.count == labels.count {
-                        ForEach(labels.indices, id:\.self) { index in
-                            VStack(alignment:.leading, spacing:4) {
-                                Text(verbatim:labels[index]).font(.subheadline.bold())
-                                Text(verbatim:destinations[index]).font(.caption.monospaced())
-                                    .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
-                            }
+                    if valid {
+                        switch review.action {
+                        case .conversation:
+                            Text("Pausing sends each turn automatically for up to \(NativeVoice.conversationLimit) turns.")
+                        case .dictation:
+                            Text(review.sendAfter ?
+                                 "Finishing this recording sends the transcript together with your existing message automatically." :
+                                 "Only microphone audio is sent for transcription. You can edit the message before sending.")
+                            if review.sendAfter && !review.text.isEmpty { destination("Existing message",review.text) }
+                        case .speakReplies:
+                            Text("Send eligible typed and dictated replies for playback until you switch playback off or the route changes. Private answers require on-device playback.")
+                        case .read:
+                            destination("Read this reply once",review.text)
+                        }
+                        if talk || dictate { destination("Transcription · Microphone audio",review.destinations[0]) }
+                        if message && m.voice.canChat {
+                            destination("Chat · Message and recent exchanges",review.destinations[1])
+                            if review.attached { checkpointReview }
+                        }
+                        if !dictate || review.sendAfter && review.speaking && m.voice.canSpeak {
+                            destination("Speech output · Reply text",review.destinations[2])
+                        }
+                        Text("If a primary provider is unavailable, the listed fallback can receive the same input.")
+                        if message && m.voice.canSpeak && !m.voice.speakLocal && (talk || review.speaking) {
+                            Text("Private answers stay on screen and end hands-free playback.")
                         }
                     } else { Text("Voice settings changed. Review the current destinations before starting.") }
                 }.frame(maxWidth:.infinity, alignment:.leading)
@@ -217,17 +328,10 @@ struct AssistantScreen: View {
             HStack {
                 Button("Cancel",role:.cancel,action:cancelVoice).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Talk to Rig") {
-                    guard canTalk, !m.voice.talkLocal, pendingVoiceGeneration == m.voice.generation else {
-                        cancelVoice()
-                        return
-                    }
-                    approveConversation = false
-                    pendingVoiceGeneration = nil
-                    startConversation()
-                }.buttonStyle(.borderedProminent).disabled(!valid)
+                Button(review.action.rawValue) { confirmVoice(review) }
+                    .buttonStyle(.borderedProminent).disabled(!valid)
             }
-        }.padding(24).frame(width:500,height:390)
+        }.padding(20).frame(maxWidth:540,maxHeight:470)
     }
 
     private var privacyStatus: String {
@@ -355,14 +459,19 @@ struct AssistantScreen: View {
                 .disabled(voice.conversing || m.runningAction)
         }
         if voice.canSpeak {
-            Toggle("Speak typed and dictated replies",isOn:$voice.speaking)
-                .onChange(of:voice.speaking){_,enabled in if !enabled && voice.reading { voice.cancel() }}
+            Toggle("Speak typed and dictated replies",isOn:Binding(get:{ voice.speaking },set:{ enabled in
+                if enabled && !voice.speakLocal { reviewVoice(.speakReplies); return }
+                voice.speaking = enabled
+                if !enabled && voice.reading { voice.cancel() }
+            }))
                 .disabled(voice.conversing || m.runningAction)
         }
         if voice.canTranscribe {
             Toggle("Send dictation automatically",isOn:$voice.sendAfter)
-                .onChange(of:voice.sendAfter){_,enabled in if enabled && voice.canSpeak { voice.speaking = true }}
-                .disabled(voice.conversing || m.runningAction)
+                .onChange(of:voice.sendAfter){_,enabled in
+                    if enabled && voice.canSpeak && voice.speakLocal { voice.speaking = true }
+                }
+                .disabled(voice.conversing || !voice.idle || m.runningAction)
         }
     }
 
@@ -389,16 +498,7 @@ struct AssistantScreen: View {
                 .focused(search).accessibilityLabel("Ask about your work")
                 .onSubmit { ask() }
             if m.voice.canTranscribe {
-                Button {
-                    if m.voice.recording {m.voice.finish();return}
-                    m.voice.begin { text in
-                        let message = (m.question+" "+text).trimmingCharacters(in:.whitespacesAndNewlines)
-                        m.setTranscribedQuestion(message)
-                        search.wrappedValue = true
-                        if message.utf16.count > 1000 {m.notice = "Shorten the transcript before sending."}
-                        else if m.voice.sendAfter {ask()}
-                    }
-                } label: {
+                Button(action:dictate) {
                     let title = m.voice.recording ? "Finish dictation" : m.voice.sendAfter ? "Dictate and send" : "Dictate for review"
                     let label = Label(title,systemImage:m.voice.recording ? "stop.circle" : "mic")
                     if compact { label.labelStyle(.iconOnly) } else { label }

@@ -318,6 +318,13 @@ func learnsNextStepFromPrivateActions() async throws {
     #expect(throws:(any Error).self) { try GoalOptionReview(result,goal:goal,compared:false,now:now) }
     let compared=try GoalOptionReview(result,goal:goal,compared:true,now:now)
     #expect(compared.token.isEmpty)
+    var filtered = result
+    filtered["catalog"] = ["status":"compared","sources":["labels"],"matchedResources":0] as Record
+    let empty = try GoalOptionReview(filtered,goal:goal,compared:true,filtered:true,now:now)
+    #expect(empty.matchedResources == 0)
+    #expect(throws:(any Error).self) { try GoalOptionReview(filtered,goal:goal,compared:true,now:now) }
+    filtered["catalog"] = ["status":"compared","sources":["labels"],"matchedResources":3] as Record
+    #expect(throws:(any Error).self) { try GoalOptionReview(filtered,goal:goal,compared:true,filtered:true,now:now) }
     goal["reviewToken"]="superseded"
     #expect(!compared.current(goal,now:now))
     #expect(throws:(any Error).self) { try GoalOptionReview(result,goal:goal,compared:true,now:now) }
@@ -385,4 +392,35 @@ func learnsNextStepFromPrivateActions() async throws {
     #expect(!lines.preservesOutside(selection,candidate:text+"!"))
     #expect(ChangeSourceLines("a\n").count == 1)
     #expect(ChangeSourceLines("").count == 1)
+}
+
+@Test func voiceProposalPreservesSlotsWithoutApprovals() throws {
+    let left="f0000000-0000-4000-8000-000000000001",right="10000000-0000-4000-8000-000000000002"
+    let edits:[Record]=[["fileId":left,"text":"queue = 2\n"],["fileId":right,"text":"# sample\r\n"]]
+    let selection:Record=["fileIds":[left,right],"expectedTaskRevision":"7","instruction":"Increase queue size"]
+    var reply:Record=["version":1,"source":"fallback","basis":String(repeating:"a",count:64),
+        "previewDigest":String(repeating:"f",count:64),"selection":selection,"edits":edits]
+    func check(_ revision:String="7", _ connected:Bool=true, _ fallback:Bool=true) -> Bool {
+        VoiceCodeProposal.payload(reply,taskRevision:revision,connected:connected,fallbackAllowed:fallback) != nil
+    }
+    let current=try #require(VoiceCodeProposal.payload(reply,taskRevision:"7",connected:true,fallbackAllowed:true))
+    #expect(current.0 == .fallback)
+    #expect(current.2 == [left,right])
+    #expect(current.3.last?.text == "# sample\r\n")
+    #expect(!check("8"))
+    #expect(!check("7",true,false))
+    #expect(!check("7",false))
+    reply["source"]="local"
+    #expect(!check())
+    #expect(check("7",false))
+    reply["source"]="primary"
+    #expect(check("7",true,false))
+    reply["repairKey"]="unexpected"
+    #expect(!check())
+    reply["repairKey"]=nil
+    reply["edits"]=Array(edits.reversed())
+    #expect(!check())
+    reply["edits"]=edits
+    reply["selection"]=selection.plus(["fileIds":[left,left]])
+    #expect(!check())
 }

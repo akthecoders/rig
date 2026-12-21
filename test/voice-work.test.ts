@@ -8,12 +8,13 @@ import type {Data} from '../src/contracts.ts';
 import type {LocalCode} from '../src/voice-work.ts';
 import {createVoice} from '../scripts/voice.ts';
 
-async function fixture(t:TestContext,localCode?:LocalCode){
+async function fixture(t:TestContext,localCode?:LocalCode,commandsOnly=false,holdChat?:(signal:AbortSignal)=>Promise<string>){
   const store=newRegistry(':memory:'),dir=mkdtempSync('/tmp/rig-voice-work-');
   const revision=randomUUID(),stream=randomUUID();
   const calls:string[]=[];
-  const dispatch=newWorkspace(store,dir,undefined,undefined,{available:r=>r===revision,localCode:()=>localCode,generate:async(_,role)=>{
+  const dispatch=newWorkspace(store,dir,undefined,undefined,{available:r=>r===revision,localCode:()=>localCode,commandsOnly:()=>commandsOnly,generate:async(_,role,_text,_context,_approval,signal)=>{
     calls.push(role);
+    if(holdChat&&role==='chat'){assert.ok(signal);return holdChat(signal)}
     return role==='code'?'const latency = 320;':'approve';
   }});
   t.after(()=>{dispatch.close();store.close();rmSync(dir,{recursive:true,force:true})});
@@ -46,7 +47,7 @@ async function fixture(t:TestContext,localCode?:LocalCode){
     const {sessionId}=await rpc('session.open',{workItemId,taskId});
     view.focus={workItemId,taskId,sessionId};
   }
-  return {calls,challenge,confirm,create,view,rpc,say};
+  return {calls,challenge,confirm,create,view,rpc,say,dir};
 }
 
 test('voice research keeps the complete grounded passage and abstains on a mismatched measure',async t=>{
@@ -393,8 +394,8 @@ test('delivery voice reviews describe the linked repositories and invalidate whe
 const pairRequest='Draft code for files one and two saying Raise the Inventory count to 3.';
 const inventory='export const count=0;';
 const reader='import {count} from "./inventory";export const total:number=count;';
-async function pairFixture(t:TestContext,generate?:LocalCode['generate']){
-  const f=await fixture(t,generate?{model:'Synthetic',generate}:undefined);
+async function pairFixture(t:TestContext,generate?:LocalCode['generate'],commandsOnly=false){
+  const f=await fixture(t,generate?{model:'Synthetic',generate}:undefined,commandsOnly);
   await f.create('Create feature named Inventory.');
   const add=async(name:string,text:string)=>(await f.rpc('file.import',{...f.view.focus,name,kind:'source',text})).fileId;
   const first=await add('inventory.ts',inventory),second=await add('reader.ts',reader);
@@ -407,6 +408,25 @@ async function pairFixture(t:TestContext,generate?:LocalCode['generate']){
   const decide=async(command:string)=>f.say(await f.challenge(await f.say(command)));
   return {...f,first,second,open,replace,decide};
 }
+
+test('a separate local Code review remains available with general questions off',async t=>{
+  let generated=0;
+  const {say,first,open,decide,calls}=await pairFixture(t,async()=>{
+    generated++;
+    return JSON.stringify({edits:[{slot:1,text:'export const count=3;'},{slot:2,text:reader}]});
+  },true);
+  await say('List files');
+  const result=await decide(pairRequest);
+  assert.equal(generated,1);
+  assert.equal(result.codeProposal.source,'local');
+  assert.equal((await open(first)).text,inventory);
+  assert.match((await say('What is a mutex?')).summary,/Connected questions are off/);
+  assert.deepEqual(calls,[]);
+  const other=await pairFixture(t,undefined,true);
+  await other.say('List files');
+  assert.equal((await other.say(pairRequest)).review,undefined);
+  assert.deepEqual(other.calls,[]);
+});
 
 test('spoken coordinated work reviews selected sources, an eligible correction and the private save separately',async t=>{
   const requests:Data[]=[];
@@ -431,6 +451,9 @@ test('spoken coordinated work reviews selected sources, an eligible correction a
   const preview=await decide(pairRequest);
   assert.equal(preview.permit,undefined);
   assert.match(preview.summary,/TS2322 in reader.ts line 1/);
+  assert.equal(preview.codeProposal.source,'local');
+  assert.deepEqual(preview.codeProposal.selection.fileIds,[first,second]);
+  assert.doesNotMatch(JSON.stringify(preview.codeProposal),/privateSibling|repairKey|sendKey|approval|reader\.ts/);
   assert.match(preview.detail,/\+export const count="3"/);
   assert.match((await say('Show type errors')).detail,/TS2322/);
   assert.equal((await say('Save coordinated draft')).review,undefined);
@@ -444,6 +467,10 @@ test('spoken coordinated work reviews selected sources, an eligible correction a
   const phrase=await challenge(repair);
   const fixed=await say(phrase);
   assert.match(fixed.summary,/No TypeScript errors/);
+  assert.equal(fixed.codeProposal.basis,preview.codeProposal.basis);
+  assert.notEqual(fixed.codeProposal.previewDigest,preview.codeProposal.previewDigest);
+  assert.equal(fixed.codeProposal.edits[0].text,corrected);
+  assert.deepEqual((await say('Show coordinated diff')).codeProposal,fixed.codeProposal);
   assert.match((await say(phrase)).summary,/No approval/);
   assert.equal((await say('Fix type errors')).review,undefined);
   assert.match((await say('Show coordinated diff')).detail,/\+export const count=3/);
@@ -596,6 +623,23 @@ test('typed and spoken assignment selection resumes the original intake and neve
   await confirm(await say('Run assignment investigation'));
   assert.ok((await rpc('goal.get',key)).budget.spentCalls>0);
   assert.equal((await rpc('goal.get',{...view.focus,goalId:decoy.goalId})).budget.spentCalls,0);
+  const first=await rpc('journey.get',view.focus);
+  const ticket=first.stages.find((row:Data)=>row.stage==='ticket');
+  assert.equal(first.revision,'1');
+  await rpc('journey.review',{...view.focus,expectedRevision:first.revision,stage:'ticket',decision:'revise',
+    reviewToken:ticket.reviewToken,note:'Check updated requirements.'});
+  const revised=await rpc('work.get',task);
+  assert.equal(revised.incoming.sessionId,incoming.sessionId);
+  assert.equal(revised.incoming.goalId,incoming.goalId);
+  assert.equal(revised.incoming.summary,incoming.summary);
+  const fileId=ticket.files[0].fileId;
+  const {baseDigest,revision:sourceRevision}=await rpc('file.open',{...view.focus,fileId});
+  await rpc('file.remove',{...view.focus,fileId,baseDigest,expectedRevision:sourceRevision});
+  const after=await rpc('work.get',task);
+  assert.equal(after.incoming.sessionId,incoming.sessionId);
+  assert.equal(after.incoming.goalId,incoming.goalId);
+  assert.match(after.incoming.summary,/Review the available assignment inputs/);
+  assert.ok(!after.sessions.find((s:Data)=>s.sessionId===incoming.sessionId).hasResearch);
   assert.deepEqual(calls,[]);
 });
 
@@ -682,4 +726,79 @@ test('an explicit project named Files cannot intercept an open files command ins
   assert.ok(project.selectProject);
   assert.equal((await say('Open files')).tab,'files');
   assert.equal((await say('Open project Files')).selectProject,project.selectProject);
+});
+
+test('ending Work by voice cancels a non-writing question before it can return a late answer',async t=>{
+  const started=Promise.withResolvers<AbortSignal>();
+  const {say,rpc,view,create,calls}=await fixture(t,undefined,false,async signal=>{
+    started.resolve(signal);
+    return new Promise<string>((_,reject)=>signal.addEventListener('abort',()=>reject(Error('cancelled')),{once:true}));
+  });
+  await create('Create a task named Attendance.');
+  const pending=say('What is a mutex?');
+  const signal=await started.promise;
+  await rpc('assistant.endDrive',{stream:view.stream});
+  assert.ok(signal.aborted);
+  await assert.rejects(pending);
+  assert.deepEqual(calls,['chat']);
+  assert.match((await say('Repeat')).summary,/No earlier answer/);
+});
+
+test('voice and typed lists page, read aloud and revalidate numbered project, task and intake choices',async t=>{
+  const {rpc,view,say,create,calls,dir}=await fixture(t);
+  const projects=new Map<string,string>();
+  for(let i=1;i<=22;i++){
+    const name='Cypress '+i;
+    projects.set(name,(await rpc('project.add',{name,root:mkdtempSync(dir+'/project-')})).id);
+  }
+  await create('Create a feature named Audit export.');
+  const {sampleEvents}=await import('../fixtures/events.ts');
+  const add=async(n:number)=>rpc('trigger.import',{event:{...sampleEvents[1],title:'Meter '+n+' backlog',
+    id:'assignment-'+n,reference:'MTR-'+n,inputs:[sampleEvents[1].inputs[0],sampleEvents[1].inputs[1]]}});
+  for(let n=1;n<=22;n++)await add(n);
+  const tasks=(await rpc('work.list')).items;
+  const {revision,...typed}=view;
+  const command=(text:string)=>rpc('assistant.command',{...typed,text});
+  for(const run of [say,command]){
+    const first=await run('List projects');
+    assert.match(first.summary,/1–20 of 23/);
+    assert.equal((await run('Repeat')).summary,first.summary);
+    assert.match((await run('Read more projects')).summary,/5\. /);
+    const others=await run('Next projects');
+    assert.match(others.summary,/21–23 of 23/);
+    const name=others.detail.split('\n').slice(1).find((s:string)=>s.includes('Cypress '));
+    assert.ok(name);
+    const open=await run('Open project '+name.split('.')[0]);
+    assert.equal(open.selectProject,projects.get(name.slice(3)));
+    assert.equal((await run('Previous projects')).detail,first.detail);
+    const all=await run('List tasks');
+    assert.match(all.summary,/1–20 of 23/);
+    assert.match((await run('Read more tasks')).summary,/5\. /);
+    assert.ok((await run('Read task eleven')).summary.includes(all.detail.split('\n')[11]));
+    const tail=await run('Next tasks');
+    const task=tasks.find((r:Data)=>tail.detail.split('\n')[1].includes(r.title));
+    assert.ok(task);
+    assert.equal((await run('Open task one')).selectTask.taskId,task.taskId);
+    assert.equal((await run('Previous tasks')).detail,all.detail);
+    const filtered=await run('List incidents');
+    assert.match(filtered.summary,/1–20 of 22/);
+    assert.doesNotMatch((await run('Next tasks')).detail,/Audit export/);
+    const assignments=await run('List assignments');
+    assert.match(assignments.summary,/1–20 of 22/);
+    assert.match((await run('Read more assignments')).summary,/4\. /);
+    const last=await run('Next assignments');
+    assert.match(last.summary,/21–22 of 22/);
+    assert.equal((await run('Previous assignments')).detail,assignments.detail);
+    await run('Next assignments');
+    const selected=await run('Open assignment one');
+    const original=await rpc('work.get',{workItemId:selected.selectTask.workItemId,taskId:selected.selectTask.taskId});
+    assert.equal(selected.selectTask.sessionId,original.incoming.sessionId);
+    assert.equal((await run('Open assignment one')).selectTask,undefined);
+  }
+  await say('List tasks');
+  await add(23);
+  const stale=await say('Open task one');
+  assert.equal(stale.selectTask,undefined);
+  assert.match(stale.summary,/unavailable or changed/);
+  assert.deepEqual(calls,[]);
 });

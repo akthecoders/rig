@@ -5,15 +5,40 @@ import {join} from 'node:path';
 import {stateDir} from '../config.ts';
 import {decode,digest,fail,isRecord,only,stale,textField,type Data} from '../contracts.ts';
 import {connectorManifest,createDiscovery} from '../lab/manifest.ts';
-import {contact,ProviderUnavailable,type ResponseObserver} from './transport.ts';
+import {contact,ProviderIdentityError,ProviderUnavailable,type ResponseObserver} from './transport.ts';
 import {alternateRoutes,effectiveRole,localRoleAvailable,readRouteChange,roleNames,routeSummary,summarizeRoutes,type Role} from './route-policy.ts';
+import {pinLabel} from './identity.ts';
 import {routeHistory} from './route-history.ts';
 
 const identifier=z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).refine(v=>!['builtin','constructor','prototype'].includes(v));
 const name=z.string().trim().min(1).max(160).regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const deploymentRevision=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
+// Do not retain arbitrary response fields as provider identifiers. An
+// unrecognized alias remains usable without a pin, with no reported ID.
+const reportedModel=z.string().max(160).regex(/^[\p{L}\p{N}][\p{L}\p{N}._:/@+-]*(?: [\p{L}\p{N}._:/@+-]+)*$/u)
+  .refine(value=>!value.includes('://'));
+const assignmentPin=z.strictObject({reportedModel:reportedModel.optional(),deploymentRevision:deploymentRevision.optional()})
+  .refine(value=>!!(value.reportedModel||value.deploymentRevision));
+export type ProviderIdentity={reportedModel:string|null;deploymentRevision:string|null};
+type OutputValidator=(output:Data|Buffer,receipt:{model:string;usedFallback:boolean;identity:ProviderIdentity})=>
+  void|boolean|Promise<void|boolean>;
+
+// A caller may need an asynchronous scope check. Cancellation releases the
+// route immediately and a late validator cannot publish or record success.
+async function validationResult(result:ReturnType<OutputValidator>,signal:AbortSignal){
+  if(!result||result===true)return result;
+  let cancel:()=>void;
+  const stopped=new Promise<never>((_,reject)=>{
+    cancel=()=>reject(signal.reason);
+    if(signal.aborted)cancel();
+    else signal.addEventListener('abort',cancel,{once:true});
+  });
+  try{return await Promise.race([result,stopped])}
+  finally{signal.removeEventListener('abort',cancel!)}
+}
 const deploymentPin=z.strictObject({
   routeRevision:z.string().uuid(),
-  deploymentRevision:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  deploymentRevision,
   reportedModel:name.optional()
 });
 type DeploymentPin=z.infer<typeof deploymentPin>;
@@ -28,7 +53,7 @@ const provider=z.strictObject({id:identifier,label:name,kind:z.enum(['ollama','c
       return u.href;
     }catch{ctx.addIssue({code:'custom',message:'Use HTTPS or local loopback HTTP.'});return z.NEVER}
   })});
-const assignment=z.strictObject({provider:z.union([identifier,z.literal('builtin')]),model:name,voice:name.optional()});
+const assignment=z.strictObject({provider:z.union([identifier,z.literal('builtin')]),model:name,voice:name.optional(),pin:assignmentPin.optional()});
 const schema=z.strictObject({
   providers:z.array(provider).max(8),timeout:z.number().int().min(5).max(55),
   routes:z.record(z.enum(roleNames),assignment.nullable()),connectors:z.array(z.unknown()).max(8),
@@ -55,6 +80,7 @@ function validate(input:unknown){
       if(!r)continue;
       const kind=r.provider==='builtin'?'builtin':byId.get(r.provider)?.kind;
       if(kind==='builtin'){
+        if(r.pin)throw Error('Provider identity pins require a connected route.');
         if(role==='speak'&&r.model==='Kokoro'){
           if(!['af_heart','am_michael'].includes(r.voice??'af_heart'))throw Error();
         }else if(r.voice||r.model!==(role==='transcribe'?'Whisper':role==='speak'?'macOS':'Qwen'))throw Error();
@@ -115,7 +141,7 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
   const routeState=()=>({revision,...summarizeRoutes(config,currentConnections(),builtin,natural,audioOnly),lastChange});
   const settings=()=>{
     const observations=history.observations();
-    return {version:1,revision,builtin,natural,audioOnly,localRoles:[...localRoles],config,active:[...connections.keys()],
+    return {version:1,revision,builtin,natural,audioOnly,localRoles:[...localRoles],config:structuredClone(config),active:[...connections.keys()],
       authenticated:[...connections].filter(([,token])=>token).map(([id])=>id),routing:routeState(),
       routeHistory:{version:1,observations,recommendations:alternateRoutes(config,currentConnections(),builtin,natural,audioOnly,observations)}};
   };
@@ -128,12 +154,16 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
   function providerPlan(role:Role){
     const assignment=config.routes[effectiveRole(config,role)],backup=config.fallbacks?.[role];
     if(!assignment||assignment.provider==='builtin'||!enabled(role))return;
-    const endpoint=(slot:Assignment)=>({model:slot.model,destination:config.providers.find(p=>p.id===slot.provider)!.url});
+    const endpoint=(slot:Assignment)=>({model:slot.model,destination:config.providers.find(p=>p.id===slot.provider)!.url,
+      ...(slot.pin&&{pin:{...slot.pin}})});
     return {...endpoint(assignment),...(backup&&ready(role,backup)&&{fallback:endpoint(backup)})};
   }
   function destination(role:Role){
     const plan=providerPlan(role);
-    return plan?.fallback?plan.destination+' · '+plan.model+' → fallback '+plan.fallback.destination+' · '+plan.fallback.model:plan?.destination;
+    if(!plan)return;
+    const main=plan.destination+pinLabel(plan.pin);
+    return plan.fallback?main+' · '+plan.model+' → fallback '+plan.fallback.destination+' · '+
+      plan.fallback.model+pinLabel(plan.fallback.pin):main;
   }
   function status(){
     const ids=new Set(roleNames.flatMap(role=>[config.routes[effectiveRole(config,role)],config.fallbacks?.[role]]
@@ -151,7 +181,10 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       const r=config.routes[role];
       if(!r||!enabled(role))return 'Disabled';
       if(r.provider==='builtin')return 'On device · '+(r.model==='Kokoro'?'Kokoro '+(r.voice==='am_michael'?'Michael':'Heart'):r.model);
-      return destination(role)!;
+      const plan=providerPlan(role)!;
+      const describe=(target:typeof plan|NonNullable<typeof plan.fallback>,voice?:string)=>
+        target.destination+' · '+target.model+(voice?' · voice '+voice:'')+pinLabel(target.pin);
+      return describe(plan,r.voice)+(plan.fallback?' → fallback '+describe(plan.fallback,config.fallbacks?.[role]?.voice):'');
     });
     return {revision,codeDestination,chatDestination,talkLocal,talkDestinations,enabled:roleNames.some(enabled),chat:enabled('chat'),speak:enabled('speak'),transcribe:enabled('transcribe'),
       image:enabled('image'),video:enabled('video'),rewrite:enabled('chat'),code:enabled('code'),control:enabled('control'),remote,connectors:config.connectors.length,
@@ -182,8 +215,10 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       nextConnections.set(id,tokens[id]??(same?connections.get(id):undefined)??'');
     }
     const tmp=join(dir,'.providers-'+randomUUID());
+    const settingsBody=JSON.stringify({version:1,config:next,lastChange:receipt});
+    if(Buffer.byteLength(settingsBody)>65536)throw Error('The model settings exceed the saved profile limit.');
     try{
-      writeFileSync(tmp,JSON.stringify({version:1,config:next,lastChange:receipt}),{flag:'wx',mode:0o600,flush:true});
+      writeFileSync(tmp,settingsBody,{flag:'wx',mode:0o600,flush:true});
       renameSync(tmp,path);
     }finally{try{unlinkSync(tmp)}catch{}}
     lifetime.abort();lifetime=new AbortController();
@@ -199,6 +234,10 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     if(q.revision!==revision)stale();
     const {role,assignment}=readRouteChange(q);
     const alternate=q.fallback===true,oldBackup=config.fallbacks?.[role];
+    const replacing=alternate?oldBackup:config.routes[role];
+    // A command carrying only provider/model names cannot review a change
+    // to the identity constraints. Keep those changes in Settings.
+    if(assignment&&replacing?.pin)fail(409,'Review the pinned assignment in Settings.');
     const proposed=alternate?{...config,fallbacks:{...config.fallbacks,[role]:assignment}}:
       {...config,routes:{...config.routes,[role]:assignment},
         ...(oldBackup&&digest(config.routes[role])!==digest(assignment)&&{fallbacks:{...config.fallbacks,[role]:null}}),
@@ -221,7 +260,8 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     const target=alternate?after.fallback:after,slot=role+(alternate?' fallback':'');
     const summary=(target?.provider?
       'Set '+slot+' to '+target.label+' with '+target.model+'.'+(target.state==='inactive'?' The provider is disabled for this session.':''):
-      'Disable the '+slot+' route.')+(!alternate&&oldBackup&&!after.fallback?' This also clears the previous fallback.':'');
+      'Disable the '+slot+' route.')+(replacing?.pin?' This removes its provider pin.':'')+
+      (!alternate&&oldBackup&&!after.fallback?' This also clears the previous fallback'+(oldBackup.pin?' and its provider pin.':'.'):'');
     return {next,preview:{revision,role,before,after,changed,proof,summary}};
   }
   const workSettings={
@@ -246,27 +286,59 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     if(current!==revision||signal.aborted)throw Error();
     return output;
   }
-  async function runTracked(role:Role,input:Data,local:()=>Promise<Data|Buffer>,signal?:AbortSignal,recheckFallback?:()=>void){
+  async function runTracked(role:Role,input:Data,local:()=>Promise<Data|Buffer>,signal?:AbortSignal,recheckFallback?:()=>void,
+    validateOutput?:OutputValidator){
+    const requestStarted=performance.now();
     const via=effectiveRole(config,role),primary=config.routes[via],backup=config.fallbacks?.[role];
     const current=revision,authority=lifetime.signal;
     if(!primary||!enabled(role))throw Error('No active route for this role.');
     const deadline=primary.provider==='builtin'?undefined:AbortSignal.timeout(config.timeout*1000);
+    const expires=deadline?requestStarted+config.timeout*1000:Infinity;
+    const timedOut=()=>!!deadline?.aborted||performance.now()>=expires;
     function checkRequest(){
       signal?.throwIfAborted();
       deadline?.throwIfAborted();
+      if(timedOut())throw Error('The model request timed out.');
       if(current!==revision||authority.aborted)throw Error('Settings changed during the request.');
     }
     async function attempt(assignment:Assignment,usedFallback:boolean){
       checkRequest();
       const started=performance.now();
+      const identity:ProviderIdentity={reportedModel:null,deploymentRevision:null};
+      const details={identity,usedFallback,requestStarted,validated:false,rejected:false,pinFailure:false};
+      const observe=(headers:Headers,bodyModel?:unknown)=>{
+        identity.reportedModel=reportedModel.safeParse(headers.get('Rig-Model')??bodyModel).data??null;
+        identity.deploymentRevision=deploymentRevision.safeParse(headers.get('Rig-Deployment-Revision')).data??null;
+        const pin=assignment.pin;
+        if(pin?.reportedModel&&pin.reportedModel!==identity.reportedModel||
+          pin?.deploymentRevision&&pin.deploymentRevision!==identity.deploymentRevision)
+          throw new ProviderIdentityError('Missing or mismatched provider identity.');
+      };
       try{
-        const output=assignment.provider==='builtin'?await local():await send(assignment.provider,via,input,assignment,signal,undefined,deadline);
+        const output=assignment.provider==='builtin'?await local():
+          await send(assignment.provider,via,input,assignment,signal,{accept:observe,availability:observe},deadline);
         checkRequest();
-        history.record(role,via,assignment,'succeeded',started);
-        return {output,usedFallback,model:assignment.model};
+        if(validateOutput){
+          try{
+            const stop=AbortSignal.any([authority,...(deadline?[deadline]:[]),...(signal?[signal]:[])]);
+            const ok=await validationResult(validateOutput(output,{model:assignment.model,usedFallback,identity:{...identity}}),stop);
+            if(ok!==true&&ok!==undefined)throw Error('The provider output failed validation.');
+            details.validated=true;
+          }catch(error){
+            details.rejected=!timedOut();
+            // Once a response exists even a validator's availability error
+            // must not disclose the request to a second provider.
+            if(error instanceof ProviderUnavailable)throw Error('The provider output failed validation.');
+            throw error;
+          }
+          checkRequest();
+        }
+        history.record(role,via,assignment,'succeeded',started,details);
+        return {output,usedFallback,model:assignment.model,identity};
       }catch(error){
+        details.pinFailure=!!assignment.pin&&error instanceof ProviderIdentityError;
         if(current===revision&&!authority.aborted&&!signal?.aborted)
-          history.record(role,via,assignment,deadline?.aborted?'timed_out':'failed',started);
+          history.record(role,via,assignment,timedOut()?'timed_out':'failed',started,details);
         throw error;
       }
     }
@@ -281,8 +353,9 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     recheckFallback?.();
     return attempt(backup,true);
   }
-  async function run(role:Role,input:Data,local:()=>Promise<Data|Buffer>,signal?:AbortSignal,recheckFallback?:()=>void){
-    const {output,usedFallback,model}=await runTracked(role,input,local,signal,recheckFallback);
+  async function run(role:Role,input:Data,local:()=>Promise<Data|Buffer>,signal?:AbortSignal,recheckFallback?:()=>void,
+    validateOutput?:OutputValidator){
+    const {output,usedFallback,model}=await runTracked(role,input,local,signal,recheckFallback,validateOutput);
     return usedFallback&&!Buffer.isBuffer(output)?{...output,usedFallback,model}:output;
   }
   // Controlled evidence callers must select an active, explicit loopback
@@ -295,6 +368,10 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     if(!roleNames.includes(role)||!assignment||!provider||!connections.has(provider.id)||
       !['127.0.0.1','[::1]'].includes(new URL(provider.url).hostname))
       throw Error('Choose an active loopback provider assigned directly to this role.');
+    const expectedModel=pin.reportedModel??assignment.pin?.reportedModel??assignment.model;
+    if(assignment.pin?.reportedModel&&assignment.pin.reportedModel!==expectedModel||
+      assignment.pin?.deploymentRevision&&assignment.pin.deploymentRevision!==pin.deploymentRevision)
+      throw Error('Trial and configured provider pins disagree.');
 
     const requestId=randomUUID();
     const started=performance.now();
@@ -310,7 +387,6 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       const deployment=headers.get('Rig-Deployment-Revision');
       if(deployment!==pin.deploymentRevision)throw Error('Provider deployment revision did not match.');
       const headerModel=headers.get('Rig-Model');
-      const expectedModel=pin.reportedModel??assignment.model;
       if(headerModel!==null&&headerModel!==expectedModel || bodyModel!==undefined&&bodyModel!==expectedModel ||
           headerModel===null&&bodyModel===undefined)
         throw Error('Provider model did not match.');

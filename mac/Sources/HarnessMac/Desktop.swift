@@ -261,7 +261,8 @@ private struct TaskSuggestions: View {
 
     var body: some View {
         TimelineView(.explicit([Date.now] + hints.expirations)) { timeline in
-            if PersonalPresentationScope(model) == hints.scope, let preference = model.sourceFiles.presentation.current(model) {
+            if PersonalPresentationScope(model) == hints.scope, model.sourceFiles.presentation.hintsVerified(model),
+               let preference = model.sourceFiles.presentation.current(model) {
                 VStack(alignment:.leading,spacing:12) {
                     if let hint = hints.evidence, preference.learning, preference.revision == hint.revision, timeline.date < hint.expiry {
                         description("Private evidence suggestion",hint)

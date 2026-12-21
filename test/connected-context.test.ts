@@ -26,7 +26,9 @@ test('a checkpoint and a source fragment stay bound across delayed model handoff
       await release.promise;
       res.writeHead(503).end();return;
     }
-    const text=body.model==='writer'?JSON.stringify({edits:[{slot:1,text:'quota=2\n'}]}):'Reviewed.';
+    const text=body.model!=='writer'?'Reviewed.':body.input.text.includes('limit = 3')
+      ?'\u0060\u0060\u0060python\nlimit = 4\n\u0060\u0060\u0060'
+      :JSON.stringify({edits:[{slot:1,text:'quota=2\n'}]});
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({text}));
   });
   provider.listen(0,'127.0.0.1');await once(provider,'listening');
@@ -137,4 +139,84 @@ test('a checkpoint and a source fragment stay bound across delayed model handoff
   assert.equal((await call('delivery.changeSave',save)).status,'saved');
   assert.equal((await call('file.open',{...focus,fileId})).text,preview.files[0].text);
   assert.equal(ledger.length,4);
+
+  const reviewSource=(route:string,selection:Data,request:Data)=>call('assistant.reviewSource',
+    {...focus,route,routeRevision,selection,request});
+  const importFile=async(name:string,kind:string,text:string)=>{
+    const {fileId}=await call('file.import',{...focus,name,kind,text});
+    return call('file.open',{...focus,fileId});
+  };
+  const pin=({fileId,revision,draftRevision,baseDigest}:Data)=>({fileId,revision,draftRevision,baseDigest});
+  const target=await importFile('core/quota.py','source','limit = 3\n');
+  const ref=await importFile('spec/quota_test.py','test','assert limit < 5\n');
+  const files={kind:'file',expectedTaskRevision:'1',target:pin(target),references:[pin(ref)]};
+  const fields={text:'Raise the limit.',revision:routeRevision,context:target.text,references:[{kind:ref.kind,text:ref.text}]};
+  await assert.rejects(reviewSource('code',files,{...fields,context:before.slice(-15)}));
+  await assert.rejects(reviewSource('code',files,{...fields,references:[]}));
+  const grant=await reviewSource('code',files,fields);
+  const sendCode=(sourceReview:Data,body:Data=fields)=>post('voice/code',{...body,sourceReview},routeRevision);
+  await assert.rejects(sendCode(grant,{...fields,text:'Different'}));
+  assert.equal(ledger.length,4);
+  const fresh=await reviewSource('code',files,fields);
+  assert.equal((await sendCode(fresh)).text,'limit = 4\n');
+  await assert.rejects(sendCode(fresh));
+  assert.equal(ledger.length,5);
+  assert.doesNotMatch(JSON.stringify(ledger.at(-1)),/quota\.py|quota_test|fileId|draftRevision|reviewId|contextId/);
+  const pair={...fields,pairVersion:1};
+  const checked=await sendCode(await reviewSource('code',files,pair),pair);
+  assert.equal(checked.review.usedFallback,true);
+  assert.equal(checked.review.model,'second');
+  assert.equal(checked.text,'limit = 4\n');
+  assert.equal((await call('file.open',{...focus,fileId:target.fileId})).text,target.text);
+
+  const arm=()=>{
+    entered=Promise.withResolvers<void>();release=Promise.withResolvers<void>();
+  };
+  const wait=()=>Promise.race([entered.promise,delay(4000,undefined,{ref:false}).then(()=>{throw Error('No provider request')})]);
+  arm();
+  const crit={text:'Review the limit.',revision:routeRevision,context:target.text,critique:{version:1,candidate:checked.text}};
+  const oldPin=await reviewSource('code',files,fields);
+  const staleReview=assert.rejects(sendCode(await reviewSource('code',files,crit),crit));
+  await wait();
+  const beforeEdit=ledger.length;
+  await call('file.saveDraft',{...focus,expectedTaskRevision:'1',fileId:ref.fileId,baseDigest:ref.baseDigest,
+    expectedRevision:ref.draftRevision,text:'assert limit < 4\n'});
+  release.resolve();
+  await staleReview;
+  await assert.rejects(sendCode(oldPin));
+  assert.equal(ledger.length,beforeEdit);
+
+  const title='Capacity planning',passage='Use a bounded retry budget.';
+  const {documentId}=await call('document.create',{...focus,title,expectedRevision:'0'});
+  const doc={...focus,documentId};
+  const saved=await call('document.saveDraft',{...doc,title,baseRevision:'1',expectedRevision:'0',
+    blocks:[{type:'paragraph',text:passage}]});
+  await call('document.save',{...doc,expectedRevision:'1',draftId:saved.draftId,draftRevision:saved.revision});
+  const {blocks}=await call('document.get',doc);
+  const review='Please simplify the sentence.';
+  const {threadId}=await call('thread.create',{...doc,expectedRevision:'2',expectedThreadRevision:'0',message:review,
+    anchor:{blockId:blocks[0].id,from:0,to:passage.length,quote:passage}});
+  const selection={kind:'thread',documentId,threadId,expectedRevision:'2',expectedThreadRevision:'1'};
+  const requestText={passage,review};
+  const rewrite=(input:Data)=>post('voice/rewrite',input,routeRevision);
+  await assert.rejects(rewrite(requestText));
+  await assert.rejects(reviewSource('rewrite',selection,{...requestText,review:'different'}));
+  arm();
+  const updating=assert.rejects(rewrite({...requestText,sourceReview:await reviewSource('rewrite',selection,requestText)}));
+  await wait();
+  const message='Also preserve the meaning.';
+  await call('thread.reply',{...doc,threadId,expectedRevision:'2',expectedThreadRevision:'1',message});
+  release.resolve();await updating;
+  assert.equal(ledger.length,beforeEdit+1);
+  const latest={...selection,expectedThreadRevision:'2'};
+  await assert.rejects(reviewSource('rewrite',latest,requestText));
+  const updated={passage,review:review+'\n'+message};
+  const sourceReview=await reviewSource('rewrite',latest,updated);
+  const rewritten=await rewrite({...updated,sourceReview});
+  assert.equal(rewritten.usedFallback,true);
+  assert.equal(rewritten.model,'second');
+  assert.equal(rewritten.text,'Reviewed.');
+  await assert.rejects(rewrite({...updated,sourceReview}));
+  assert.doesNotMatch(JSON.stringify(ledger.at(-1)),/documentId|reviewId|contextId|threadId|Capacity planning/);
+  assert.equal((await call('document.get',doc)).revision,'2');
 });

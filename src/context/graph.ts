@@ -1,15 +1,16 @@
 import {posix} from 'node:path';
 import {citation,compare,mapId,type Citation,type Edge,type EntityKind,type MapGraph,type MappedFile,type Node,type Relation,type Snapshot} from './model.ts';
-import {matchingPathCandidates,moduleCandidates,type StaticFacts,type StaticModule,type StaticReference} from './static.ts';
+import {matchingPathCandidates,moduleCandidates,npmVersionMatches,staticFactRole,type DependencyScope,type StaticFacts,type StaticModule,type StaticReference} from './static.ts';
 import type {ProtoSchema,Rpc} from './protobuf.ts';
 
 const maxNodes=5000,maxEdges=8000,maxProposals=32000;
 const serviceKinds=new Set(['calls','depends','imports','uses','implements','publishes','subscribes','event']);
 type Scoped={snapshot:Snapshot;anchor:Node;keys:Map<string,Set<string>>;files:Map<string,Node>;defaultService:Node|null;
-  serviceDirectories:Map<string,Node|null>;modules:Map<string,StaticModule>};
+  serviceDirectories:Map<string,Node|null>;modules:Map<string,DependencyScope>};
 type Link=Pick<Relation,'kind'|'certainty'|'environment'|'propagation'|'change'>&Pick<Edge,'httpMatch'>;
 type Ownership={node:Node;scope:Scoped;service:string|null;environment:string|null;path:string|null};
 const under=(directory:string,path:string)=>directory==='.'||path===directory||path.startsWith(directory+'/');
+const specificity=(directory:string)=>directory==='.'?0:directory.length;
 
 function index<K,V>(map:Map<K,Set<V>>,key:K,value:V){
   const set=map.get(key)??new Set<V>();
@@ -73,7 +74,7 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
   function addEdge(from:Node,to:Node,relation:Link,citations:Citation[],transition=false,viaEndpoint?:string){
     if(from.id===to.id)return;
     const environment=relation.environment??from.environment??to.environment;
-    if(!relation.environment&&from.environment&&to.environment&&from.environment!==to.environment){
+    if(from.environment&&from.environment!==environment||to.environment&&to.environment!==environment){
       unresolved++;
       return;
     }
@@ -216,7 +217,6 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
       const directory=posix.dirname(file.path);
       const moduleCitation=citation(binding.id,file.path,module.line,null,file.blobId);
       const citations=basis?[moduleCitation,citation(binding.id,basis.path,1,null,basis.blobId)]:[moduleCitation];
-      if(module.ecosystem==='go'||module.ecosystem==='npm')scope.modules.set(module.ecosystem+':'+directory,module);
       if(!services.length&&/^(?:apps|services)\/[^/]+$/.test(directory)&&!scope.serviceDirectories.has(directory)){
         const id=mapId(project,principal,binding.id,'service-directory',directory);
         const derived=base(id,'service-directory:'+directory,posix.basename(directory),'service',binding.id,citations);
@@ -240,11 +240,20 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     }
     const filesByPath=new Map(snapshot.files.map(file=>[file.path,file]));
     for(const file of snapshot.files){
-      for(const module of (file.facts as StaticFacts).modules??[]){
+      const facts=file.facts as StaticFacts;
+      // Private applications need no package name. Their manifest must
+      // still shadow a parent directory's pins and replacement rules.
+      const manifest=posix.basename(file.path);
+      const ecosystem=manifest==='package.json'?'npm':manifest==='go.mod'?'go':null;
+      if(ecosystem){
+        const controls=facts.dependencyScope??facts.modules?.find(m=>m.ecosystem===ecosystem);
+        scope.modules.set(ecosystem+':'+posix.dirname(file.path),controls??{replacementsIncomplete:true});
+      }
+      for(const module of facts.modules??[]){
         if(module.ecosystem!=='python'){addModule(file,module);continue}
         const dir=posix.dirname(file.path),paths=[posix.join(dir,module.name),posix.join(dir,'src',module.name)];
         const markers=paths.flatMap(root=>[root+'.py',root+'/__init__.py']).map(path=>filesByPath.get(path))
-          .filter((row):row is MappedFile=>!!row);
+          .filter((row):row is MappedFile=>!!row&&staticFactRole(row.path,row.language)==='py');
         if(markers.length!==1){unresolved++;continue}
         if(knownPythonRoots.has(markers[0].path))continue;
         knownPythonRoots.add(markers[0].path);
@@ -253,13 +262,15 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     }
     for(const file of snapshot.files){
       const path=/^(?:src\/)?([a-zA-Z_][\w]*)\/__init__\.py$/.exec(file.path);
-      if(path&&!knownPythonRoots.has(file.path))addModule(file,{ecosystem:'python',name:path[1],line:1});
+      if(path&&staticFactRole(file.path,file.language)==='py'&&!knownPythonRoots.has(file.path))
+        addModule(file,{ecosystem:'python',name:path[1],line:1});
     }
   }
   for(const {node,scope,service,environment,path} of ownership){
     const directory=[...scope.serviceDirectories.keys()].filter(dir=>path&&under(dir,path))
-      .sort((a,b)=>b.length-a.length)[0];
+      .sort((a,b)=>specificity(b)-specificity(a))[0];
     const owner=service?resolve(scope,service,environment,true):(directory===undefined?scope.defaultService:scope.serviceDirectories.get(directory));
+    if(owner&&environment&&owner.environment&&environment!==owner.environment){unresolved++;continue}
     if(owner){
       node.serviceIds=[owner.id];
       addEdge(owner,node,service?contains:inferredContains,node.citations);
@@ -272,10 +283,16 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
   function connect(from:Node,to:Node,relation:Link,citations:Citation[]){
     const isService=serviceKinds.has(relation.kind);
     const direct=isService&&from.kind==='service'&&to.kind==='service';
-    addEdge(from,to,relation,citations,direct);
-    if(!isService||direct||from.kind==='topic'||to.kind==='topic')return;
     const origin=from.kind==='service'?from:nodes.get(from.serviceIds[0]??'');
     const target=to.kind==='service'?to:nodes.get(to.serviceIds[0]??'');
+    if(isService){
+      const environments=new Set([relation.environment,from.environment,to.environment,origin?.environment,target?.environment].filter(Boolean));
+      if(environments.size>1){unresolved++;return}
+      const environment=relation.environment??from.environment??to.environment??origin?.environment??target?.environment??null;
+      relation={...relation,environment};
+    }
+    addEdge(from,to,relation,citations,direct);
+    if(!isService||direct||from.kind==='topic'||to.kind==='topic')return;
     if(origin&&target)addEdge(origin,target,relation,citations,true,to.kind==='endpoint'?to.id:undefined);
   }
   function resolveStatic(scope:Scoped,from:string,ref:StaticReference):Node|null{
@@ -316,18 +333,27 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
       if(ecosystem==='go'||ecosystem==='npm'){
         const prefix=ecosystem+':';
         const nearest=[...scope.modules].filter(([dir])=>dir.startsWith(prefix)&&under(dir.slice(prefix.length),from))
-          .sort(([a],[b])=>b.length-a.length)[0]?.[1];
+          .sort(([a],[b])=>specificity(b.slice(prefix.length))-specificity(a.slice(prefix.length)))[0]?.[1];
         if(nearest?.replacementsIncomplete||nearest?.replaced?.some(module=>target===module||target.startsWith(module+'/')))return null;
         requested=nearest?.requires;
       }
       for(const name of moduleCandidates(ecosystem,target)){
         const matching=packageNames.get(ecosystem+':'+name);
         if(matching){
-          const exact=typeof requested?.[name]==='string'?requested[name]:null;
-          const candidates=[...matching].map(id=>nodes.get(id)!).filter(node=>!exact||node.version===exact);
+          const spec=typeof requested?.[name]==='string'?requested[name]:null;
+          const candidates=[...matching].map(id=>nodes.get(id)!).filter(node=>{
+            if(!spec)return true;
+            if(ecosystem!=='npm')return node.version===spec;
+            if(!spec.startsWith('workspace:'))return npmVersionMatches(spec,node.version);
+            return node.sourceIds.includes(scope.snapshot.binding.id)&&
+              (spec==='workspace:*'||npmVersionMatches(spec.slice('workspace:'.length),node.version));
+          });
           return candidates.length===1?candidates[0]:null;
         }
       }
+      // An import cannot fall through to a similarly named service,
+      // file in another repository or package from another ecosystem.
+      return null;
     }
     const exact=resolve(scope,target);
     if(exact)return exact;

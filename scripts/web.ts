@@ -32,7 +32,7 @@ const permitted=new Set([...Object.keys(adaptiveFields),'journey.get','journey.s
   'file.list','file.open','file.previewEdit','file.diff','file.import','file.replace','file.remove','file.saveDraft','file.discardDraft',
   'home.save','session.resume','work.discardDraft','work.rebaseDraft','flow.get','flow.discardDraft',
   'document.getDraft','document.discardDraft','document.history','project.get','knowledge.local','work.list','work.get','work.create','task.create','session.open','work.saveDraft','work.save',
-  'work.review','assistant.select','flow.list','flow.saveDraft','flow.simulate','assistant.preview',
+  'work.review','assistant.select','assistant.reviewSource','flow.list','flow.saveDraft','flow.simulate','assistant.preview',
   'document.create','document.list','document.get','document.saveDraft','document.save',
   'thread.list','thread.get','thread.create','thread.reply','thread.resolve','thread.reopen','suggestion.prepare','suggestion.get','suggestion.decide']);
 async function rpc(q:Data,central:boolean,signal?:AbortSignal){
@@ -235,7 +235,11 @@ export async function startWeb({central,voice,port,stop,manifest,settingsOnly=fa
       if(path==='/api/provider-status')return send(200,await modelState());
       if(['/api/settings','/api/configure','/api/probe','/api/discover','/api/assist','/api/media','/api/code'].includes(path)){
         const action=path.slice(5);
-        const reply=action==='configure'?await localVoice(action,body):await providerRequest(action,body);
+        const revision=action==='code'?req.headers['x-rig-revision']:undefined;
+        if(action==='code'&&q.sourceReview!==undefined&&(typeof revision!=='string'||q.revision!==revision))
+          return send(409,{error:'Review the current coding route before sending.'});
+        const reply=action==='configure'?await localVoice(action,body):
+          await providerRequest(action,body,typeof revision==='string'?revision:undefined);
         return send(200,decode(reply.toString()));
       }
       if(settingsOnly&&!['/api/transcribe','/api/ask','/api/rewrite','/api/speak'].includes(path))

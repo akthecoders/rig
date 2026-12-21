@@ -180,7 +180,21 @@ test('Go receipt revalidates raw bytes and observer before saving and opens one 
   await assert.rejects(command('runner-resume '+checkpoint.fileId));
   await assert.rejects(command('runner-save confirm'),/Inspect/);
   await command('assess '+JSON.stringify({policy,evidenceFileIds:assess.evidenceFileIds}));
-  await command('repair-model '+selection.receiptId);
+  await assert.rejects(command('repair-model '+selection.receiptId),/Assess/);
+  assert.equal((await call('delivery.assessChecks',assess)).evidenceBlock,'unavailable');
+  await assert.rejects(call('delivery.repairSave',{...repair,previewDigest:change.previewDigest}),{status:409});
+  assert.equal(sends,1);
+  // A new independently identified report can be assessed on its own.
+  // Copying the withdrawn receipt under the original ID cannot bypass it.
+  const renewed={...input,selection:{...selection,receiptId:'cart-2',observedAt:Date.now()}};
+  const confirm=await call('delivery.tapPreview',renewed);
+  const fresh=await call('delivery.tapSave',{...renewed,previewDigest:confirm.previewDigest});
+  const evidenceFileIds=[fresh.fileId];
+  const {assessmentDigest}=await call('delivery.assessChecks',{...key,evidenceFileIds});
+  const valid={...repair,evidenceFileIds,assessmentDigest,receiptId:renewed.selection.receiptId};
+  const amended=await call('delivery.repairPreview',valid);
+  await command('assess '+JSON.stringify({policy,evidenceFileIds}));
+  await command('repair-model '+renewed.selection.receiptId);
   assert.equal(sends,1);
   await command('repair-send confirm');
   await assert.rejects(command('repair-send confirm'),/Review the request/);
@@ -188,7 +202,7 @@ test('Go receipt revalidates raw bytes and observer before saving and opens one 
   assert.match(lines.join('\n'),/configured Code fallback/);
   assert.match(lines.join('\n'),/Price = 90/);
   assert.equal((await call('file.open',{...scope,fileId})).text,source+'80\n');
-  const next=await call('delivery.repairSave',{...repair,previewDigest:change.previewDigest});
+  const next=await call('delivery.repairSave',{...valid,previewDigest:amended.previewDigest});
   assert.equal(next.verification,'retest_required');
   assert.equal(next.executionAllowed,false);
   assert.equal((await call('file.open',{...scope,fileId})).text,repair.text);

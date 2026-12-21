@@ -22,6 +22,15 @@ CREATE TABLE task_seen(
 ) STRICT;`;
 
 const clause='project_id=? AND work_item_id=? AND task_id=?';
+// A private intake marker is independent from the checkpoint marker. Losing
+// access must not reveal a prior receipt by making a seen checkpoint unseen.
+export const intakeSeenSchema=`
+CREATE TABLE task_intake_seen(
+ project_id TEXT NOT NULL,work_item_id TEXT NOT NULL,task_id TEXT NOT NULL,
+ principal TEXT NOT NULL,token TEXT NOT NULL,PRIMARY KEY(project_id,work_item_id,task_id,principal),
+ FOREIGN KEY(project_id,work_item_id,task_id) REFERENCES tasks ON DELETE CASCADE
+) STRICT;
+CREATE INDEX incoming_task_files ON incoming_inputs(project_id,work_item_id,task_id,file_id);`;
 type Head={branch:string|null;revision:string;generation:string;observedAt:string};
 export type ObservedHead=(p:string)=>Head|undefined;
 type Keys=[string,string,string];
@@ -66,24 +75,56 @@ export function snapshotContext(db:DatabaseSync,ids:Keys,revision:number,head?:H
     .run(...ids,revision,head?JSON.stringify(head):null,active.length?JSON.stringify(active):null);
 }
 
-export function attention(db:DatabaseSync,ids:Keys,revision:number,principal:string){
-  const active=signals(db,ids);
-  const token=digest([1,ids,principal,revision,active]);
-  const last=db.prepare('SELECT token FROM task_seen WHERE '+clause+' AND principal=?').get(...ids,principal);
-  const unreviewed=(revision>0||active.length>0)&&last?.token!==token;
-  return {active,reviewToken:token,unreviewed};
+// Only a currently visible private receipt may contribute. A native
+// observation has one exact snapshot. An ordinary delivery creates a new
+// task with its own set of incoming files. Never inspect file contents.
+export function intakeAttention(db:DatabaseSync,ids:Keys,principal:string){
+  const rows=db.prepare(`SELECT r.event_key,r.body_hash,r.session_id,r.created,
+      f.file_id,f.base_digest,f.revision,f.generation,owner.generation AS profileGeneration
+    FROM incoming_receipts r
+    JOIN sessions s USING(project_id,work_item_id,task_id,session_id)
+    JOIN store_identity owner ON owner.principal_id=s.principal_id
+    JOIN projects p ON p.id=r.project_id AND p.archived=0
+    JOIN root_identity root ON root.project_id=r.project_id
+    LEFT JOIN provider_incident_observations o ON o.project_id=r.project_id AND o.event_key=r.event_key
+    JOIN incoming_inputs i ON i.project_id=r.project_id AND i.work_item_id=r.work_item_id AND i.task_id=r.task_id
+      AND (o.file_id IS NULL OR i.file_id=o.file_id)
+    JOIN source_entries f ON f.project_id=i.project_id AND f.file_id=i.file_id
+      AND f.principal_id=s.principal_id AND f.generation=root.generation
+    WHERE r.project_id=? AND r.work_item_id=? AND r.task_id=? AND s.principal_id=?
+    ORDER BY r.event_key,f.file_id LIMIT 129`).all(...ids,principal);
+  if(!rows.length||rows.length>128)return;
+  // Receipt identity, not a clock or a reported state, detects updates.
+  // Two admissions can share a millisecond. A late report is still new.
+  const receipts=new Set(rows.map(row=>row.event_key));
+  const token=digest(['intake.seen.v1',ids,principal,rows[0].generation,[...receipts]]);
+  const seen=db.prepare('SELECT token FROM task_intake_seen WHERE '+clause+' AND principal=?').get(...ids,principal);
+  return {token,proof:digest([token,rows]),unreviewed:seen?.token!==token,
+    at:Math.max(...rows.map(row=>Number(row.created)))};
 }
-export function markReviewed(db:DatabaseSync,ids:Keys,revision:number,principal:string,token:unknown){
-  const current=attention(db,ids,revision,principal);
+
+export function attention(db:DatabaseSync,ids:Keys,revision:number,principal:string,canUseIntake=false){
+  const active=signals(db,ids);
+  const checkpointToken=digest([1,ids,principal,revision,active]);
+  const last=db.prepare('SELECT token FROM task_seen WHERE '+clause+' AND principal=?').get(...ids,principal);
+  const checkpointPending=(revision>0||active.length>0)&&last?.token!==checkpointToken;
+  const intake=canUseIntake?intakeAttention(db,ids,principal):undefined;
+  const reviewToken=intake?digest(['task.review.v2',checkpointToken,intake.proof]):checkpointToken;
+  return {active,reviewToken,checkpointToken,checkpointPending,intake,unreviewed:checkpointPending||!!intake?.unreviewed};
+}
+export function markReviewed(db:DatabaseSync,ids:Keys,revision:number,principal:string,token:unknown,canUseIntake=false){
+  const current=attention(db,ids,revision,principal,canUseIntake);
   if(!current.unreviewed||current.reviewToken!==token)stale();
-  db.prepare('INSERT OR REPLACE INTO task_seen VALUES(?,?,?,?,?)').run(...ids,principal,current.reviewToken);
+  db.prepare('INSERT OR REPLACE INTO task_seen VALUES(?,?,?,?,?)').run(...ids,principal,current.checkpointToken);
+  if(current.intake)db.prepare('INSERT OR REPLACE INTO task_intake_seen VALUES(?,?,?,?,?)').run(...ids,principal,current.intake.token);
   return {taskId:ids[2],revision:String(revision)};
 }
 
-export function taskContext(db:DatabaseSync,ids:Keys,revision:number,principal:string,head?:Head){
-  const {active,reviewToken,unreviewed}=attention(db,ids,revision,principal);
+export function taskContext(db:DatabaseSync,ids:Keys,revision:number,principal:string,head?:Head,canUseIntake=false){
+  const {active,reviewToken,unreviewed,intake}=attention(db,ids,revision,principal,canUseIntake);
   const saved=db.prepare('SELECT checkout,signals FROM checkpoint_context WHERE '+clause+' AND revision=?').get(...ids,revision);
   const lines:string[]=[];
+  if(intake?.unreviewed)lines.push('New assignment or observation. Review the incoming evidence.');
   const describe=(h:Head)=>(h.branch??'Detached HEAD')+' @ '+h.revision.slice(0,12);
   if(head){
     const prior:Head|undefined=saved?.checkout?JSON.parse(String(saved.checkout)):undefined;

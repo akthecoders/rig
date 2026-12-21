@@ -18,6 +18,14 @@ In Studio, use `/checkpoint-drafts` or `/document-drafts` to list competing draf
 
 [Observed behavior and open limits](ACCEPTANCE.md#completion-cycle-evidence) · [Operation inventory](evidence/operation-inventory.json)
 
+### Return to an assignment
+
+Incoming work appears in **Unreviewed** even before the first checkpoint. **Mark seen** applies to the visible revision on this device. A new authorized observation, including a late one, reopens the task. A duplicate does not. This never acknowledges a provider alert. Resume the original intake session even if a later journey revision requested changes. When an input has been withdrawn, inspect the available files before continuing.
+
+In private commands or Work by voice, use “List assignments”, “Read more assignments”, “Next assignments”, “Previous assignments” and “Open assignment two”. Lists use the numbers on the current page. Project and task lists also support “Read project eleven” or “Read task five”. Ask for a new list after scope or order changes. In **Goal options**, enter a resource name or source ID to narrow the local selection, or use `/goal options FILTER` in Studio. The filter stays on the device.
+
+Personal evidence and workflow suggestions count only current approved stages across distinct tasks. Changing another file in the stage or an earlier prerequisite can remove a suggestion. Older counts without identifiable approval records stay hidden. Coordinated saves can contribute to private next-step learning if you opted in. Repairs break the sequence.
+
 ### Link an incident to a handoff
 
 On a managed project with an active service enrollment, an administrator with access to the event can choose **On call** and select a source event when assigning work or handing off a previously unlinked assignment. The default leaves it unlinked. Review the event, reading or investigation state and the destination before confirming. A linked event remains attached during rotation. A second assignment cannot claim it. Only viewers with their own current `brief.read` grant see the event, and the original lease must still be active. Choose a non-sensitive assignment title that all project members can see. Private notes stay in the original session.
@@ -287,6 +295,10 @@ Studio supports `/delivery runner POLICY_JSON`, `/delivery runner-reconcile JSON
 
 To inspect a private proposal by speech, try “What are the risks for delivery one?” or “What needs retesting for delivery one?” Say “Cancel that” to retire a pending review. “Resume my coordinated draft” rechecks the proposal. Any model send or save needs a fresh confirmation.
 
+To inspect an eligible resumed comparison in Studio use `/delivery runner-assess`. Different outcomes, altered coverage or conflicting terminal claims for the same attempt require reconciliation. An explicit `/delivery runner-save conflict confirm` records the contradiction without granting a retry. **Testing** distinguishes a manual observation from a complete, current reviewed comparison. A new comparison requires a new testing submission. An unavailable sibling check makes its previous approval stale.
+
+Use `/delivery reversal-status` for a read-only check of the last private reversal. A receipt describes what was restored at that time. Later drafts can differ. The web and Mac clients offer separate preview, review and discard steps for unchanged private drafts even if linked evidence is outdated. A missing or expired review requires a fresh inspection.
+
 ### Take a reviewed patch out of Rig
 
 In a current private delivery review, choose **Preview patch** or **Preview reverse patch**. Inspect the paths, code and SHA-256, including unchanged context that may contain private material. Choose **Download .patch** in the browser or **Save patch** on Mac. The client rechecks the approved revision before offering the copy. Keep the file private. The patch represents edits to existing UTF-8 text files. It carries no file modes, renames, commits or application authority. Review linked reversals in downstream order.
@@ -383,6 +395,10 @@ Open **Settings → Model routing** and choose the primary provider and model fo
 - An inactive primary, a failure to resolve or reach the host, a refused connection or HTTP 429, 502, 503 or 504 with an empty body or a recognized availability error can trigger one attempt within the original deadline. Both destinations may receive the request. Each uses its own configured credentials.
 - Authorization challenges, refusals, cancellation, client timeouts, malformed replies and stale settings stop the request. Ambiguous availability messages, tool requests and error bodies above 16 KiB also stop fallback. A pinned comparison never switches deployments. Assignment labels identify the model requested from the configured provider. A provider may resolve an alias internally.
 
+Settings can require a reported model identity, a deployment revision or both for each connected assignment. A requested alias and the actual reported model can differ. Missing or mismatched required identity stops the request, including on an availability failure. Session history distinguishes transport completion from a response that passed the operation’s validator. It cannot establish that an answer is correct. Selecting an alternative still requires review.
+
+Ordinary **Talk to Rig** can use reviewed connected transcription and speech. **Work by voice** on Mac requires on-device audio. General Chat and Code have independent consent. Stop or leave the foreground to cancel an in-flight connected read. Inspect any unsaved coordinated proposal in the editor before saving. A request for an excerpt, document change or journey draft is bound to the selected inputs. A change or expiry requires a fresh preview.
+
 ## Individual model checks
 
 The [sequential diagnostic](../scripts/compare-interactive.ts) tests the loopback gateway contract on previously scored fictional cases. Run `node --test test/interactive.test.ts` for a self-contained rehearsal with no account. It starts its own temporary gateway and checks the receiving ledger.
@@ -420,7 +436,7 @@ The runner checks archived wording and directory reuse. Copied panels, paraphras
 
 ### Reconcile a completed comparison
 
-Keep the panel directory and both one-use records private and in place. Capture the original report outside the panel directory and retain its SHA-256 independently. An interruption consumes the panel without creating a completion record. Reconciliation runs offline with the original code, Node version, review and inputs.
+The version 3 fresh-panel report binds normalized case decisions and timings to the private one-use records. The verifier reconstructs family results, costs, rejection conditions and rollback from these records. Timing remains locally measured. Keep the panel directory and both one-use records private and in place. Capture the original report outside the panel directory and retain its SHA-256 independently. An interruption consumes the panel without creating a completion record. Reconciliation runs offline with the original code, Node version, review and inputs.
 
 ```sh
 node scripts/reconcile-interactive.ts "$PANEL" "$MANIFEST_SHA256" "$REVIEW" "$REPORT_PATH" "$REPORT_SHA256" < reconciliation.json

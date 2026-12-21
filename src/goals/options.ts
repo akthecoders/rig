@@ -1,11 +1,11 @@
-import type {Data} from '../contracts.ts';
-import {discoveryTerms,normalize} from '../lab/intents.ts';
+import {fail,type Data} from '../contracts.ts';
+import {compareDiscoveryScope,discoveryLabel,discoveryScope,discoveryTerms,normalize} from '../lab/intents.ts';
 import {topicalTerms} from '../research-evidence.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import type {reviewedLessons} from '../skills/index.ts';
 import type {Criterion} from './planner.ts';
 
-type Entry={name:string;source:string;kind:string};
+type Entry={name:string;source:string;kind:string;identity?:string;mimeType?:string};
 type Lessons=ReturnType<typeof reviewedLessons>;
 type Check={number:number;criterion:Criterion;result:Data};
 
@@ -23,7 +23,7 @@ function unrestricted(c:Criterion){
 
 const generic=new Set(('also any available capability connector current data detail discover evidence explain goal help identify '+
   'information investigate latest local mcp more option private research result skill snapshot source task tool trace use using').split(' '));
-function profile(text:string,question=false){
+function profile(text:string,question=false,source=''){
   const {terms,verb,intent}=discoveryTerms(text,question);
   const words=topicalTerms(new Set(terms),[]).filter(term=>!generic.has(term))
     .map(term=>({term,action:discoveryTerms(term).intent}));
@@ -34,7 +34,7 @@ function profile(text:string,question=false){
   const indirect=intent==='change'&&normalize(text).replace(/^please /,'').split(/[^\p{L}]+/u)[0]!==verb;
   const asking=question&&intent==='lookup'&&!verb;
   const ambiguous=indirect||!asking&&words.some(w=>w.action==='change');
-  return {topics,verb,intent,ambiguous};
+  return {topics,verb,intent,ambiguous,scope:discoveryScope(source+' '+text)};
 }
 type Profile=ReturnType<typeof profile>;
 
@@ -49,12 +49,14 @@ export function canDiscover(goal:Data):boolean{
 }
 
 function score(query:Profile,candidate:Profile){
+  const {conflict,matches}=compareDiscoveryScope(query.scope,candidate.scope);
+  if(conflict)return 0;
   if(query.intent==='change'||candidate.intent==='change'){
     if(query.verb!==candidate.verb)return 0;
   }
   const common=candidate.topics.filter(term=>query.topics.includes(term));
   if(!common.some(term=>/\p{L}/u.test(term)))return 0;
-  return common.length*4+Number(query.intent===candidate.intent)+Number(!!query.verb&&query.verb===candidate.verb);
+  return common.length*4+matches*3+Number(query.intent===candidate.intent)+Number(!!query.verb&&query.verb===candidate.verb);
 }
 
 function best<T>(rows:{value:T;score:number;key:string}[]){
@@ -63,18 +65,79 @@ function best<T>(rows:{value:T;score:number;key:string}[]){
     .slice(0,3).map(row=>row.value);
 }
 
-function names(entries:Entry[]){
-  const seen=new Set<string>();
-  return entries.flatMap(({name,source,kind})=>{
+function names<T extends Entry>(entries:T[]){
+  const unique=new Map<string,T|null>();
+  for(const entry of entries){
+    const key=JSON.stringify([discoveryLabel(entry.name),entry.source,entry.kind]);
+    unique.set(key,unique.has(key)?null:entry);
+  }
+  return [...unique].flatMap(([key,entry])=>{
+    if(!entry)return [];
+    const {name,source,kind}=entry;
+    const readable=kind==='resource'&&!!entry.identity&&!!entry.mimeType;
     // Project just the displayed identifier. Do not relay prose, replacement
-    // characters from sanitization, schemes, control text or additional fields.
-    if(!/^[\p{L}\p{N}][\p{L}\p{N}._-]{0,159}$/u.test(name)||sensitive(name)||
+    // characters or schemes. Only allow spaces in a vetted resource title.
+    const safe=readable?/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,95}$/u:/^[\p{L}\p{N}][\p{L}\p{N}._-]{0,159}$/u;
+    if(!safe.test(name)||sensitive(name)||
       !/^[a-z][a-z0-9-]{0,31}$/.test(source)||!['tool','resource','template','prompt','skill'].includes(kind))return [];
-    const key=JSON.stringify([name,source,kind]);
-    if(seen.has(key))return [];
-    seen.add(key);
-    return [{value:{name,source,kind},key,label:profile(name)}];
+    return [{entry,value:{name,source,kind},key,label:profile(name,false,source),sourceTerms:discoveryTerms(source).terms,readable}];
   });
+}
+
+function nameScore(query:Profile,{label,sourceTerms,readable}:ReturnType<typeof names>[number],manual=false){
+  if(label.ambiguous)return 0;
+  const base=score(query,label);
+  if(!base)return 0;
+  const common=label.topics.filter(term=>query.topics.includes(term));
+  const extra=label.topics.length-common.length;
+  // Allow a descriptive suffix on a text title when multiple subject
+  // terms match. A source label alone never establishes relevance.
+  if(extra&&(!readable||common.length<2)){
+    // A single title word can still help locate a manual choice below
+    // closer matches. Do not advertise it as a capability suggestion.
+    return manual&&readable&&common.some(term=>!['production','prod','staging','sandbox','development'].includes(term))?1:0;
+  }
+  const source=sourceTerms.some(term=>query.topics.includes(term)&&!common.includes(term));
+  return base+Number(source)*2+Number(!extra)*2;
+}
+
+export function goalResourceFilter(value:unknown):string|undefined{
+  if(value===undefined)return;
+  if(typeof value!=='string'||value.length>96||value.trim()!==value||!/[\p{L}\p{N}]/u.test(value)||
+    /[^\p{L}\p{N} ._-]/u.test(value))fail(400,'Filter by source or resource name using up to 96 letters, numbers, spaces, dots, underscores or hyphens.');
+  return value;
+}
+
+// Literal matching over visible labels only. A filter can narrow already
+// readable choices. It never searches a URI or any returned resource text.
+function filterScore(entry:Entry,filter:string|undefined){
+  if(!filter)return 1;
+  const title=discoveryLabel(entry.name);
+  const both=entry.source+' '+title;
+  if(title===filter||both===filter)return 2;
+  return filter.split(' ').every(term=>both.includes(term))?1:0;
+}
+
+// The three suggestions for a check may all be tools. Rank readable
+// resources separately and reserve a best match for every eligible check
+// before the daemon applies its choice limit. This never initiates a read.
+export function rankGoalResources<T extends Entry>(goal:Data,entries:T[],resourceFilter?:string):T[]{
+  const queries=unresolved(goal).map(subject).filter(query=>query!==undefined);
+  const filter=resourceFilter&&discoveryLabel(resourceFilter);
+  const rows=names(entries.filter(entry=>entry.kind==='resource')).flatMap(row=>{
+    const choice=row.readable&&filterScore(row.entry,filter);
+    if(!choice)return [];
+    const scores=queries.map(query=>nameScore(query,row,true));
+    return [{entry:row.entry,key:row.key,scores,maximum:Math.max(0,...scores),exact:choice===2}];
+  }).sort((a,b)=>b.maximum-a.maximum||(a.key<b.key?-1:a.key>b.key?1:0));
+  const ordered=new Set<T>();
+  for(const row of rows)if(row.exact)ordered.add(row.entry);
+  for(const i of queries.keys()){
+    const high=Math.max(0,...rows.map(row=>row.scores[i]));
+    if(high)ordered.add(rows.find(row=>row.scores[i]===high)!.entry);
+  }
+  for(const row of rows)ordered.add(row.entry);
+  return [...ordered];
 }
 
 function guidance(goal:Data,{criterion:c,result:r}:Check){
@@ -104,13 +167,11 @@ export function optionChecks(goal:Data,lessons:Lessons,entries:Entry[]=[]){
   return unresolved(goal).map(check=>{
     const query=subject(check);
     const skills=query?best(procedures.map(({value,key,labels})=>{
-      const conflict=labels.some(p=>p.ambiguous||p.intent==='change'&&p.verb!==query.verb);
+      const conflict=labels.some(p=>p.ambiguous||compareDiscoveryScope(query.scope,p.scope).conflict||
+        p.intent==='change'&&p.verb!==query.verb);
       return {value,key,score:conflict?0:Math.max(...labels.map(p=>score(query,p)))};
     })):[];
-    const connectors=query?best(catalog.map(({value,key,label})=>{
-      const related=!label.ambiguous&&label.topics.every(term=>query.topics.includes(term));
-      return {value,key,score:related?score(query,label):0};
-    })):[];
+    const connectors=query?best(catalog.map(row=>({value:row.value,key:row.key,score:nameScore(query,row)}))):[];
     let advice=guidance(goal,check);
     if(skills.length)advice+=' Recheck skill conditions, inputs and controls before use.';
     if(connectors.length)advice+=' MCP names are unverified. They grant no access and provide no evidence.';

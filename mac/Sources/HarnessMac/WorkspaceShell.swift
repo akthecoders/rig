@@ -29,6 +29,12 @@ private struct SwitchTab: Identifiable {
     let target: GuideTarget?
 }
 
+private struct AdaptiveSheet: Identifiable {
+    let id = UUID()
+    let client: AdaptiveClient
+    var voiceProposal: VoiceCodeProposal? = nil
+}
+
 struct RigWorkspace: View {
     @State private var m: RigState
     @State private var voiceWork: VoiceWorkspaceSession
@@ -44,7 +50,8 @@ struct RigWorkspace: View {
     @State private var bootstrapped = false
     @State private var guiding = false
     @State private var importedTeaching: WebGuideImportScope?
-    @State private var adaptive: AdaptiveClient?
+    @State private var adaptiveSheet: AdaptiveSheet?
+    private var adaptive: AdaptiveClient? { adaptiveSheet?.client }
     @State private var adaptiveHost = AdaptiveWindowReference()
     @State private var settings = false
     @State private var navigationReview: NavigationReview?
@@ -407,7 +414,16 @@ struct RigWorkspace: View {
 
     private func closeAdaptive() {
         adaptive?.close()
-        adaptive = nil
+        adaptiveSheet = nil
+    }
+
+    private func openVoiceProposal() {
+        guard adaptive == nil, importedTeaching == nil, !settings, !commands.presented,
+              !home, let selection = adaptiveSelection, selection.work, selection.project == m.source,
+              let host = adaptiveHost.window, NSApp.keyWindow === host, host.attachedSheet == nil,
+              let proposal = voiceWork.takeProposal() else { return }
+        let client = AdaptiveClient(m,project:selection.project,work:true,initial:.delivery,host:host)
+        adaptiveSheet = AdaptiveSheet(client:client,voiceProposal:proposal)
     }
 
     private func openSettings() {
@@ -613,7 +629,8 @@ struct RigWorkspace: View {
             } else if voiceWork.presented {
                 ZStack(alignment: .topTrailing) {
                     Color.black.opacity(0.16).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
-                    VoiceWorkspace(session: voiceWork, workspace: { !home }, navigate: applyVoiceView)
+                    VoiceWorkspace(session: voiceWork, workspace: { !home }, navigate: applyVoiceView,
+                                   openEditor: openVoiceProposal)
                         .padding(14)
                 }
             }
@@ -754,7 +771,13 @@ struct RigWorkspace: View {
     var body: some View {
         @Bindable var state = m
         observedContent
-        .sheet(item:$adaptive) { client in AdaptiveWorkspace(client:client) }
+        .sheet(item:$adaptiveSheet) { sheet in
+            if let proposal = sheet.voiceProposal {
+                VoiceCodeEditor(client:sheet.client,proposal:proposal,close:closeAdaptive)
+            } else {
+                AdaptiveWorkspace(client:sheet.client)
+            }
+        }
         .sheet(isPresented: $settings, onDismiss: { Task { await refreshVoiceSettings() } }) {
             NativeSettingsSheet(onReview: reviewSettingsTarget)
         }
@@ -952,7 +975,7 @@ struct RigWorkspace: View {
                         Button(p.rawValue,systemImage:p.icon) {
                             guard adaptiveSelection == selection, let host = adaptiveHost.window else { return }
                             m.voice.cancel(); m.guide.revoke()
-                            adaptive = AdaptiveClient(m,project:selection.project,work:selection.work,initial:p,host:host)
+                            adaptiveSheet = AdaptiveSheet(client:AdaptiveClient(m,project:selection.project,work:selection.work,initial:p,host:host))
                         }
                     }
                 } label: { Label("Investigate",systemImage:"scope") }

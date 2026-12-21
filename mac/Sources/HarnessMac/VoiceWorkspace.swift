@@ -18,7 +18,14 @@ final class VoiceWorkspaceSession {
     private(set) var review = ""
     private(set) var status = ""
     private(set) var replayAvailable = false
+    private(set) var codeProposal: VoiceCodeProposal?
+    private var proposalScreen: VoiceScreenObservation?
     @ObservationIgnored private var replyScreen:VoiceScreenObservation?
+    private struct ListRead {
+        let screen: VoiceScreenObservation
+        let stream, summary: String
+    }
+    @ObservationIgnored private var listRead: ListRead?
     @ObservationIgnored private var reviewScreen:VoiceScreenObservation?
     @ObservationIgnored private var activeWorkspace:(() -> Bool)?
     @ObservationIgnored private var replyRevision:String?
@@ -64,6 +71,23 @@ final class VoiceWorkspaceSession {
     }
     private var activeConsent: Bool {
         consentedRoute && voice.activeWorkChat == approvedChat && voice.activeWorkCode == approvedCode
+    }
+    var canOpenProposal: Bool {
+        guard let codeProposal, let proposalScreen,
+              current(lifetime), !checking, !clearing, !processing, !model.busy, !model.runningAction,
+              review.isEmpty, reviewScreen == nil, replyWorkspace, replyRevision == voice.revision,
+              (stage == .running && voice.conversing && activeConsent) ||
+                (stage == .paused && consentedRoute && voice.idle && status.isEmpty),
+              codeProposal.ready(model), matchesReply(proposalScreen) else { return false }
+        return true
+    }
+
+    // This is a native button action. No model result or spoken command
+    // can activate the editor or carry an approval into it.
+    func takeProposal() -> VoiceCodeProposal? {
+        guard canOpenProposal, let codeProposal else { return nil }
+        end(close:true)
+        return codeProposal
     }
     func approveQuestions(_ offer: WorkChatRoute, enabled: Bool) {
         guard presented, stage == .introduction || stage == .ended else { return }
@@ -144,6 +168,8 @@ final class VoiceWorkspaceSession {
         voice.trialTimings.reset(enabled:measureTrial)
         activeWorkspace = workspace
         replyScreen = nil
+        listRead = nil
+        codeProposal = nil; proposalScreen = nil
         sessionLocation = location
         stage = .starting
         status = ""
@@ -171,8 +197,7 @@ final class VoiceWorkspaceSession {
     }
 
     // Match the daemon's narrow spoken repeat grammar before sending a turn.
-    // A repeat must use the same authorization as the replay button.
-    private static func replayCommand(_ text:String) -> String {
+    private nonisolated static func replayCommand(_ text:String) -> String {
         text.precomposedStringWithCompatibilityMapping.lowercased()
             .replacingOccurrences(of:"’",with:"'")
             .replacingOccurrences(of:#"\s+"#,with:" ",options:.regularExpression)
@@ -181,6 +206,58 @@ final class VoiceWorkspaceSession {
             .trimmingCharacters(in:.whitespacesAndNewlines)
             .replacingOccurrences(of:#"^(?:(?:hey )?rig[, ]+|please[, ]+|(?:can|could|would|will) you |i (?:want|need) you to |i (?:want|need) to |let's ){1,4}"#,with:"",options:.regularExpression)
             .replacingOccurrences(of:#"[, ]+please$"#,with:"",options:.regularExpression)
+    }
+
+    nonisolated static func isListRead(_ text:String) -> Bool {
+        let command = replayCommand(text)
+        let lists = "(?:projects|tasks|work|features|incidents|alerts|pages|designs)"
+        let ask = "(?:list|show|show me|what are|read|find)"
+        return command.range(of:"^"+ask+" (?:my |all |the |open |available )?"+lists+"$",options:.regularExpression) != nil ||
+            command.range(of:"^(?:"+ask+" )?(?:the )?(?:next|previous|more)(?: page of)? "+lists+"$",options:.regularExpression) != nil ||
+            command.range(of:#"^read (?:project|task) (?:number )?(?:[1-9][0-9]?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)$"#,options:.regularExpression) != nil
+    }
+
+    // Accept only plain answers. A permit, proposal, model answer or UI
+    // instruction cannot pass through this path, even as an extra field.
+    static func listSummary(_ reply:Record, matching expected:String? = nil) -> String? {
+        let action = reply.obj("action")
+        let text = reply.str("summary")
+        guard Set(reply.keys).isSubset(of:["summary","detail","action"]),
+              reply["detail"] == nil || reply["detail"] is String,
+              Set(action.keys) == ["version","phase","automaticRetry"],
+              let version = action["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
+              action.str("phase") == "answered",
+              let retry = action["automaticRetry"] as? NSNumber, CFGetTypeID(retry) == CFBooleanGetTypeID(), !retry.boolValue,
+              !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              expected.map({ text.utf8.elementsEqual($0.utf8) }) ?? true else { return nil }
+        return text
+    }
+
+    private func repeatList(_ list:ListRead, lifetime id:UUID, generation:UUID) async throws -> String? {
+        func check() throws {
+            guard !Task.isCancelled, current(id), stage == .running, voice.conversing, activeConsent,
+                  voice.generation == generation, replyRevision == voice.revision, model.workVoiceStream == list.stream,
+                  matchesReply(list.screen), !model.busy, model.pendingTitle.isEmpty, model.question.isEmpty,
+                  !model.pendingDiscussion, !model.dirtyNote, !model.dirtyFlow, !model.sourceFiles.hasPendingChanges,
+                  model.webGuide.attachmentID == nil else { throw CancellationError() }
+        }
+        try check()
+        try await model.verifyVoiceReplay(list.screen)
+        try check()
+        guard let revision = replyRevision else { throw CancellationError() }
+        let taskVisible = model.selected && (replyWorkspace || list.screen.surface == "document")
+        let project = taskVisible ? model.source : model.activeProject
+        var fields:Record = ["text":"repeat","revision":revision,"stream":list.stream,"workspace":replyWorkspace,
+                             "panel":taskVisible ? model.taskTab : "overview","screen":list.screen.fields]
+        if taskVisible { fields["focus"] = model.target }
+        if let chat = voice.activeWorkChat { fields["workChatApproval"] = chat.approval }
+        if let code = voice.activeWorkCode { fields["workCodeApproval"] = code.approval }
+        // Never reissue a listing command or invoke the general handler,
+        // which can follow a permit. The daemon rechecks the original view
+        // and read epoch; a stale list has no reusable answer.
+        let reply = try await model.rpc("assistant.drive",fields,project:project.isEmpty ? nil : project)
+        try check()
+        return Self.listSummary(reply,matching:list.summary)
     }
 
     private func submit(_ words: String, workspace: @escaping () -> Bool, navigate: @escaping (Record) -> Void) {
@@ -193,6 +270,7 @@ final class VoiceWorkspaceSession {
         // daemon. A cached spoken reply cannot restore a stale or dismissed review.
         let reviewRepeat = repeatRequested && !review.isEmpty
         let repeatScreen = repeatRequested ? replyScreen : nil
+        let repeatListRead = repeatRequested && !reviewRepeat ? listRead : nil
         let repeatedSummary = repeatScreen == nil ? "" : summary
         let repeatedDetail = repeatScreen == nil ? "" : detail
         if !review.isEmpty {
@@ -203,7 +281,9 @@ final class VoiceWorkspaceSession {
         }
         processing = true
         replyScreen = nil
+        listRead = nil
         reviewScreen = nil
+        codeProposal = nil; proposalScreen = nil
         heard = words
         summary = ""; detail = ""; review = ""
         lastReply = voice.turnsLeft == 0
@@ -217,6 +297,7 @@ final class VoiceWorkspaceSession {
                 }
                 let result: Record
                 var verifiedRepeat:VoiceScreenObservation?
+                var verifiedList:ListRead?
                 if model.busy {
                     if reviewed != nil {
                         end(message:"The workspace is updating. Request a fresh review when it is ready.")
@@ -230,6 +311,10 @@ final class VoiceWorkspaceSession {
                               replyRevision == voice.revision, matchesReply(repeatScreen) else { throw CancellationError() }
                         result = ["summary":repeatedSummary,"detail":repeatedDetail]
                         verifiedRepeat = repeatScreen
+                    } else if repeatScreen == nil, let repeatListRead,
+                              let spoken = try await repeatList(repeatListRead,lifetime:id,generation:generation) {
+                        result = ["summary":spoken]
+                        verifiedList = repeatListRead
                     } else {
                         result = ["summary":"Ask the original question again so Rig can check its current sources."]
                     }
@@ -258,11 +343,31 @@ final class VoiceWorkspaceSession {
                 context = model.context
                 let chatAnswer = result["workChatAnswer"] as? Bool == true
                 let connectedAnswer = chatAnswer || result["workCodeAnswer"] as? Bool == true
-                if !chatAnswer { navigate(result) }
+                if !chatAnswer && repeatListRead == nil { navigate(result.filter { $0.key != "codeProposal" }) }
+                if let proposal = result["codeProposal"] as? VoiceCodeProposal {
+                    // Opening Files may mount an existing selected tab and
+                    // reload its saved draft. Bind only the settled view.
+                    let deadline = ContinuousClock.now + .seconds(2)
+                    repeat {
+                        try await Task.sleep(for:.milliseconds(40))
+                        guard current(id), voice.generation == generation, voice.conversing, activeConsent,
+                              workspace(), proposal.sameReply(model) else { throw CancellationError() }
+                        if !model.sourceFiles.checking, let visible = screen.capture(model,workspace:true),
+                           visible.surface == "task", proposal.ready(model),
+                           model.sourceFiles.file == nil || visible.file != nil {
+                            codeProposal = proposal.boundToEditor(model)
+                            proposalScreen = visible
+                            break
+                        }
+                    } while ContinuousClock.now < deadline
+                }
                 sessionLocation = location
                 replyWorkspace = workspace()
                 summary = result.str("summary")
                 detail = result.str("detail")
+                if result["codeProposal"] != nil, codeProposal == nil {
+                    detail += "\n\nThe Files view is unavailable for editing. When the saved files are visible, say “Resume my coordinated draft” to check the same proposal again."
+                }
                 review = result.str("review")
                 if !review.isEmpty && summary.count > 720 {
                     end(message:"That review could not be spoken in full. Inspect the change in the editor.")
@@ -300,6 +405,11 @@ final class VoiceWorkspaceSession {
                     let visible = screen.capture(model,workspace:replyWorkspace)
                     if review.isEmpty {
                         if !connectedAnswer, let verifiedRepeat, visible == verifiedRepeat { replyScreen = verifiedRepeat }
+                        else if let verifiedList, visible == verifiedList.screen { listRead = verifiedList }
+                        else if !connectedAnswer, let visible, Self.isListRead(words),
+                                let value = Self.listSummary(result) {
+                            listRead = ListRead(screen:visible,stream:model.workVoiceStream,summary:value)
+                        }
                         else if !connectedAnswer, let visible,
                            command.range(of:#"^(?:read|show) (?:me )?(?:my |the |this )?(?:selection|selected (?:text|code))$"#,options:.regularExpression) != nil,
                            visible.matchesSelectionRead(result,snapshot:model.sourceFiles.file) {
@@ -342,6 +452,8 @@ final class VoiceWorkspaceSession {
         guard presented, stage == .running, !voice.conversing else { return }
         if voice.interruptedWithoutRequest, !processing, review.isEmpty, !summary.isEmpty,
            current(lifetime), consentedRoute, voice.revision == replyRevision, replyLocation == location {
+            codeProposal = nil; proposalScreen = nil
+            listRead = nil
             stage = .paused
             replayAvailable = replyScreen.map(matchesReply) ?? false
             if replayAvailable {
@@ -415,7 +527,9 @@ final class VoiceWorkspaceSession {
         replayAvailable = false
         activeWorkspace = nil
         replyScreen = nil
+        listRead = nil
         reviewScreen = nil
+        codeProposal = nil; proposalScreen = nil
         replyRevision = nil
         replyLocation = []
         sessionLocation = []
@@ -449,16 +563,23 @@ struct VoiceWorkspace: View {
     @Bindable var session: VoiceWorkspaceSession
     let workspace: () -> Bool
     let navigate: (Record) -> Void
+    var openEditor: (() -> Void)? = nil
     @FocusState private var recoveryFocused:Bool
     private var active: Bool { session.stage == .running || session.stage == .starting }
 
+    @ViewBuilder private func endpoint(_ target: WorkChatRoute.Endpoint, title: String) -> some View {
+        Text(verbatim: title + " · " + target.model).font(.subheadline.bold())
+        Text(verbatim: target.destination).font(.caption.monospaced())
+        if let pin = target.pin {
+            Text(verbatim: pin.label).font(.caption.monospaced())
+        }
+    }
+
     private func destinations(_ offer: WorkChatRoute, role: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: "Connected \(role) · Primary · \(offer.model)").font(.subheadline.bold())
-            Text(verbatim: offer.destination).font(.caption.monospaced())
+            endpoint(offer.primary, title: "Connected \(role) · Primary")
             if let fallback = offer.fallback {
-                Text(verbatim: "Fallback · " + fallback.model).font(.subheadline.bold())
-                Text(verbatim: fallback.destination).font(.caption.monospaced())
+                endpoint(fallback, title: "Fallback")
                 Text("If the primary model is unavailable, Rig can send the same request to this fallback.")
                     .font(.caption)
             }
@@ -563,6 +684,15 @@ struct VoiceWorkspace: View {
                                 .textSelection(.enabled)
                         }
                         if !session.summary.isEmpty { Text(verbatim: session.summary).textSelection(.enabled) }
+                        if let openEditor, let proposal = session.codeProposal {
+                            Text(verbatim:proposal.source.label + " · Unsaved proposal")
+                                .font(.callout).foregroundStyle(.secondary)
+                            Button("End voice and review in editor",action:openEditor)
+                                .accessibilityIdentifier("rig.voiceWork.openProposal")
+                                .disabled(!session.canOpenProposal)
+                            Text("Recheck the selected files locally. Opening the editor sends nothing and saves no changes.")
+                                .font(.caption)
+                        }
                         if session.voice.interruptionsUnavailable {
                             Text("Interruptions are unavailable on this audio route. Wait for Listening or use Escape.")
                                 .font(.caption).foregroundStyle(.secondary)

@@ -3,17 +3,17 @@ const scope='workItemId taskId sessionId ';
 const edit=scope+'expectedTaskRevision ';
 const change=edit+'fileIds requirementFileId instruction design focus';
 const tap=edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId selection raw';
-const repairBasis=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest';
+const repairBasis=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest runner';
 const repair=repairBasis+' text';
 const runner=edit+'deliveryId expectedRevision policy packetDigest attempt observations evidenceFileIds checkpointFileId record';
 const goal=scope+'goalId expectedRevision';
 const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
 export const adaptiveFields:Record<string,string>={
   'goal.list':scope,'goal.get':scope+'goalId','goal.brief':scope+'fileId','goal.open':edit+'outcome criteria budget brief intakeBasis',
-  'goal.resourcePreview':goal+' reviewToken resourceToken',
+  'goal.resourcePreview':goal+' reviewToken resourceToken resourceFilter',
   'goal.resourceSave':goal+' reviewToken expectedTaskRevision previewId previewDigest',
   'goal.resourceForget':goal+' reviewToken expectedTaskRevision resourceId resourceRevision',
-  'goal.options':goal+' reviewToken connectorToken','goal.report':goal+' format advice','goal.revise':goal+' outcome criteria brief reviewToken','goal.preview':goal+' proposal','goal.start':goal+' previewId',
+  'goal.options':goal+' reviewToken connectorToken resourceFilter','goal.report':goal+' format advice','goal.revise':goal+' outcome criteria brief reviewToken','goal.preview':goal+' proposal','goal.start':goal+' previewId',
   'goal.decide':goal+' criterionId verdict reason reviewToken','goal.pause':goal,'goal.resume':goal,'goal.stop':goal,
   'trigger.import':'event','context.list':'generation','context.preview':'kind name reference scope generation','context.apply':'previewId generation',
   'context.refresh':'sourceId version generation revision files entities relations gaps expiresAt remote deployment',
@@ -54,7 +54,7 @@ export const adaptiveFields:Record<string,string>={
   'delivery.reversalApply':edit+'deliveryId expectedRevision reviewId',
   'delivery.reversalStatus':scope+'deliveryId reviewId',
   'delivery.runnerPacket':edit+'deliveryId expectedRevision policy evidenceFileIds',
-  'delivery.runnerReconcile':runner,'delivery.runnerSave':runner+' checkpointDigest',
+  'delivery.runnerReconcile':runner,'delivery.runnerSave':runner+' checkpointDigest conflictDigest',
   'delivery.correlate':edit+'deliveryId expectedRevision branchPolicyFileId pipelineFileId releaseFileId metricFileIds forgeFileId forgeLedgerFileId'
 };
 export const adaptiveChanges=new Set([

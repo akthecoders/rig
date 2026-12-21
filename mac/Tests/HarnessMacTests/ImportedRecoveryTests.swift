@@ -7,6 +7,29 @@ struct ImportedRecoveryTests {
         try WebGuideImportedPage.parse(Data("<html><body>\(body)</body></html>".utf8)).named("orders")
     }
 
+    @Test func lessonPreflightRequiresEachPageAndRestartsAfterReplacingCompletedSteps() throws {
+        let a=try page("<button id='orders'>Orders</button><button id='stock'>Stock</button>")
+        let b=try page("<button id='stock'>Stock</button><button id='orders'>Order list</button>")
+        let rows=WebGuideOutlineReview(previous:a.targets,page:b).rows
+        #expect(rows.map(\.state) == [.replacement,.exact])
+        let next=try page("<button id='approve'>Review</button>").named("queue")
+        let one=try #require(a.targets.first)
+        let two=try #require(next.targets.first)
+        let anchor=WebGuideImportedAnchor(pageID:a.id,target:one)
+        let other=WebGuideImportedAnchor(pageID:next.id,target:two)
+        let lesson=WebGuideLessonReview(steps:[anchor,other,other],pages:[b],previous:[a.id:a.targets])
+        #expect(lesson.rows.map(\.state) == [.replacement,.missingPage,.missingPage])
+        #expect(lesson.missingPageIDs == ["queue"])
+        #expect(lesson.exactCount == 0)
+        #expect(lesson.restartRequired(at:1,replacing:[a.id]))
+        #expect(!lesson.restartRequired(at:1,replacing:[next.id]))
+        let restored=WebGuideLessonReview(steps:[anchor,other],pages:[a,next])
+        #expect(restored.exactCount == 2)
+        let duplicate=try page("<button>Orders</button><button>Orders</button>")
+        let match=WebGuideOutlineReview(previous:duplicate.targets,page:a)
+        #expect(match.rows.filter { $0.state == .ambiguous }.count == 2)
+    }
+
     @Test func changedLabelSuggestsOnlyAfterComparingTheOldControl() throws {
         let old = try page("<button id='orders'>Orders</button>")
         let original = try #require(old.targets.first)

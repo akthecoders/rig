@@ -374,6 +374,8 @@ export function tapView(s,t){
 }
 
 export async function tapAction(s,action,form,call,target){
+  if(action!=='tap-close'&&(!s.checkReport||s.checkReport.evidenceBlock||s.checkReport.runner))
+    throw Error('Open a separate assessment of the current reports before importing more evidence.');
   const current=()=>({...target(),policy:s.manifest.policy,evidenceFileIds:s.checkIds??[],previousDeliveryId:s.previousCheckDelivery||undefined});
   switch(action){
     case 'tap-start':s.tap={};return;

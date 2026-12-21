@@ -454,6 +454,52 @@ async function studioExercise(){
     console.log('Studio · Reviewed a proposal, requested a correction, kept the private draft and cancelled a later request.');
   }finally{provider.closeAllConnections();provider.close()}
 }
+async function routingExercise(){
+  // Never enable or call a provider in this exercise. The endpoint is only
+  // here so the installed Settings client can edit its saved assignments.
+  const {config,revision}=await settingsApi('settings');
+  config.providers=['alpha','beta','spare'].map(id=>({id,label:'Gateway '+id,kind:'gateway',url:origin+'/unavailable/'+id}));
+  config.routes.chat={provider:'beta',model:'read',pin:{reportedModel:'report-1'}};
+  config.routes.code={provider:'alpha',model:'write'};
+  config.fallbacks={chat:{provider:'spare',model:'other',pin:{deploymentRevision:'stable-2'}}};
+  await settingsApi('configure',{revision,config,active:[],tokens:{}});
+  const {page,errors}=await openBrowser();
+  await page.goto(origin+'/settings.html#key='+key);
+  const renamed=page.locator('[data-provider="0"][data-field=id]');
+  await renamed.fill('beta');
+  await renamed.pressSequentially('-two');
+  const primary=role=>page.locator('select[data-role="'+role+'"][data-field=provider]');
+  assert.equal(await primary('chat').inputValue(),'beta');
+  assert.equal(await primary('code').inputValue(),'beta-two');
+  assert.equal(await page.locator('select[data-fallback=chat]').inputValue(),'spare');
+  const field=(role,which,key)=>page.locator('[data-pin-role="'+role+'"][data-assignment="'+which+'"][data-pin-field="'+key+'"]');
+  assert.equal(await field('chat','routes','reportedModel').inputValue(),'report-1');
+  assert.equal(await field('chat','fallbacks','deploymentRevision').inputValue(),'stable-2');
+  await field('chat','routes','deploymentRevision').fill('stable-1');
+  await field('chat','fallbacks','reportedModel').fill('report-2');
+  const code=field('code','routes','reportedModel');
+  await code.locator('xpath=ancestor::details/summary').click();
+  await code.fill('write-v2');
+  await page.locator('input[data-role=code][data-field=model]').fill('writer');
+  assert.equal(await code.inputValue(),'');
+  await code.fill('writer-v2');
+  await page.setViewportSize({width:375,height:700});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await page.locator('#save').click();
+  const review=page.locator('#consent-summary');
+  await review.waitFor();
+  for(const name of ['report-1','report-2','stable-1','stable-2','writer-v2'])assert.ok((await review.innerText()).includes(name));
+  const saved=page.waitForResponse(r=>r.url()===origin+'/api/configure');
+  await page.locator('#consent button[value=save]').click();
+  assert.ok((await saved).ok());
+  const after=await settingsApi('settings');
+  assert.deepEqual(after.active,[]);
+  assert.deepEqual(after.config.routes.chat,{provider:'beta',model:'read',pin:{reportedModel:'report-1',deploymentRevision:'stable-1'}});
+  assert.deepEqual(after.config.routes.code,{provider:'beta-two',model:'writer',pin:{reportedModel:'writer-v2'}});
+  assert.deepEqual(after.config.fallbacks.chat,{provider:'spare',model:'other',pin:{reportedModel:'report-2',deploymentRevision:'stable-2'}});
+  assert.deepEqual(errors,[]);
+  console.log('Settings · Temporary ID collision, unrelated assignments, primary and fallback model identity, narrow layout and saved readback passed. No provider enabled.');
+}
 async function openBrowser(){
   const {chromium}=createRequire(process.env.RIG_PLAYWRIGHT?realpathSync(process.env.RIG_PLAYWRIGHT):import.meta.url)('playwright');
   browser=await chromium.launch({headless:true,channel:'chrome',env,
@@ -1287,6 +1333,32 @@ async function browserExercise(route){
     for(const id of fileIds)assert.ok((await patch.innerText()).includes(stored.bundle.files.find(row=>row.fileId===id).name));
     assert.deepEqual(errors,[]);
     console.log('Chrome · The repaired Todo review retained all six observations after refresh and opened the matching two-file Git patch.');
+    // An unavailable supporting report blocks the checkout patch. The
+    // separately reviewed, exact private draft reversal is still safe.
+    await act('delivery-patch-close');
+    const evidenceId=revised.evidenceFileIds.at(-1);
+    const evidence=await call('file.open',{...scope,fileId:evidenceId});
+    await call('file.remove',{...scope,fileId:evidenceId,baseDigest:evidence.baseDigest,expectedRevision:evidence.revision});
+    const stale=await call('delivery.get',{...scope,deliveryId:revised.deliveryId});
+    assert.equal(stale.status,'stale');
+    assert.ok(stale.canPreviewReversal);
+    await act('delivery-refresh');
+    await page.locator('[data-ad-action=delivery-patch-forward]').waitFor({state:'hidden'});
+    await act('prep-reversal-open');
+    await act('prep-reversal-review');
+    for(const id of fileIds)assert.ok((await call('file.open',{...scope,fileId:id})).hasDraft);
+    await act('prep-reversal-apply');
+    await page.locator('[data-reversal-history]').getByText(/Restored 2 private snapshots/).waitFor();
+    await act('delivery-refresh');
+    await page.locator('[data-reversal-history]').getByText(/still match this receipt/).waitFor();
+    assert.equal(await page.locator('[data-ad-action=prep-reversal-open]').count(),0);
+    for(const id of fileIds){
+      const restored=await call('file.open',{...scope,fileId:id});
+      assert.equal(restored.hasDraft,false);
+      assert.equal(restored.text,restored.base);
+    }
+    assert.deepEqual(errors,[]);
+    console.log('Chrome · A stale report blocked patch export. The separately reviewed private draft reversal retained its receipt after refresh.');
   }catch(error){
     console.error('Delivery status:',await page.locator('.ad-banner').first().textContent({timeout:400}).catch(()=>'Unavailable'));
     throw error;
@@ -1294,10 +1366,10 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--learning','--sources'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--learning','--sources','--routing','--review','--audio-review'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --sources, --learning, --links, --types, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --sources, --routing, --review, --audio-review, --learning, --links, --types, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
@@ -1305,6 +1377,15 @@ try{
   else if(modes[0]==='--sources'){
     const {verifySources}=await import('./verify-sources.mjs');
     await verifySources({env,origin,key,call,assignment,project:()=>projectId,settingsApi,openBrowser});
+  }
+  else if(modes[0]==='--routing')await routingExercise();
+  else if(modes[0]==='--audio-review'){
+    const {verifyVoiceReview}=await import('./verify-voice-review.mjs');
+    await verifyVoiceReview({origin,key,settingsApi,openBrowser});
+  }
+  else if(modes[0]==='--review'){
+    const {verifyInputs}=await import('./verify-reviewed-inputs.mjs');
+    await verifyInputs({assignment,origin,key,project:()=>projectId,openBrowser,call,env,localCodeRoute});
   }
   else if(modes[0]==='--studio')await studioExercise();
   else if(modes[0]==='--research')await evidenceExercise();

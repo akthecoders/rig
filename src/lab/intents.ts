@@ -53,9 +53,43 @@ function singular(word:string){
 
 // Names are lexical hints only. Descriptions, annotations and schemas never
 // participate in matching or in deciding whether an effect is permitted.
+export const discoveryLabel=(name:string)=>name.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim()
+
+// Scope is independent of the sixteen topic terms. Keep only keyed hashes
+// when a discovery session will reuse a search on a later catalog refresh.
+export function discoveryScope(text:string,key:(word:string)=>string=word=>word){
+  const scope=new Map<string,Set<string>>()
+  const add=(family:string,value:string)=>{
+    const group=key(family)
+    const values=scope.get(group)??new Set<string>()
+    values.add(key(value))
+    scope.set(group,values)
+  }
+  const split=text.normalize('NFKC').replace(/(\p{Ll})(\p{Lu})/gu,'$1 $2').toLowerCase()
+  for(const [word] of normalize(split).matchAll(/\b(?:prod|production|staging|sandbox|development)\b/g))
+    add('environment',word==='prod'?'production':word)
+  for(const [,family,id] of split.matchAll(/(?:^|[^\p{L}\p{N}])([a-z][a-z0-9]{1,15})[-_\u2010-\u2015](\d+[a-z]?)(?![\p{L}\p{N}])/gu))
+    add('reference:'+family,id)
+  return scope
+}
+type Scope=ReturnType<typeof discoveryScope>
+export function compareDiscoveryScope(requested:Scope,advertised:Scope){
+  let matches=0
+  for(const [family,values] of advertised){
+    const wanted=requested.get(family)
+    if(!wanted)continue
+    for(const value of values){
+      if(!wanted.has(value))return {conflict:true,matches:0}
+      matches++
+    }
+  }
+  return {conflict:false,matches}
+}
+
 export function discoveryTerms(text:string,question=false){
   const split=text.normalize('NFKC').replace(/(\p{Lu})(\p{Lu}\p{Ll}{2})/gu,'$1 $2')
   const normalized=normalize(split).replace(/\bpull requests?\b/g,'pr').replace(/\bservice level objectives?\b/g,'slo')
+    .replace(/\bprod\b/g,'production')
   const words=normalized.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)??[]
   const first=words.findIndex(word=>lookupVerbs.has(word)||changeVerbs.has(word))
   const compound=first>=0&&lookupVerbs.has(words[first])?

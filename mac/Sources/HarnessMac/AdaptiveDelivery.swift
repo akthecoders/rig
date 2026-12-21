@@ -177,6 +177,7 @@ struct AdaptiveDeliveryView: View {
         files = snapshots.rows("files")
     }
     private func choose(_ r:Record) {
+        refreshID = UUID()
         draft = r
         let plan = r.obj("plan"), critique = r.obj("critique"), pr = r.obj("pr")
         summary = plan.str("summary"); checks = (plan["checks"] as? [String] ?? []).joined(separator:"\n")
@@ -356,11 +357,14 @@ struct AdaptiveDeliveryView: View {
                          ? "Review the updated evidence below. Saving a new revision requires a fresh review."
                          : "Review the current task, drafts and linked evidence before preparing a new bundle.")
                 }
+                if !draft.str("evidenceBlock").isEmpty { RunnerEvidenceBlock(reason:draft.str("evidenceBlock")) }
                 HStack {
                     if draft["canReviseEvidence"] as? Bool == true {
                         Button("Edit plan and PR text") { editing = true }
                     }
-                    if !draft.str("reviewDigest").isEmpty { Button("Review bundle") { review = true } }
+                    if !draft.str("reviewDigest").isEmpty, draft.str("evidenceBlock").isEmpty {
+                        Button("Review bundle") { review = true }
+                    }
                 }
             }
             if !draft.obj("reviewedChecks").isEmpty {
@@ -378,6 +382,14 @@ struct AdaptiveDeliveryView: View {
             }
             if draft.str("status") == "reviewed", draft.obj("proof")["current"] as? Bool == true {
                 ReviewedPatchView(c:c,draft:draft).id(draft.obj("proof").str("proofId"))
+            }
+            if draft.str("status") != "unavailable" {
+                AdaptiveReversalView(c:c, draft:draft) {
+                    let id = draft.str("deliveryId")
+                    choose(try await c.call("delivery.get",["deliveryId":id],task:true))
+                    try await load()
+                    if !c.model.sourceFiles.hasPendingChanges { try await c.model.sourceFiles.load(c.model) }
+                }.id(draft.str("deliveryId") + "/" + draft.str("revision") + "/" + refreshID.uuidString)
             }
             if !["stale","unavailable"].contains(draft.str("status")) {
                 AdaptiveVerificationView(c:c,draft:draft,files:$files,deliveries:list,refreshID:refreshID) { deliveryId in
@@ -459,6 +471,10 @@ private struct AdaptiveVerificationView: View {
                     let repair = draft.obj("repair")
                     if !repair.isEmpty {
                         Text("Recheck this private repair against the earlier delivery.").font(.callout)
+                        if !repair.str("runnerKey").isEmpty {
+                            Text("The original runner attempt remains linked. Conflicting history can block a retest review even if the selected reports are unchanged.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
                         Button("Use original verification policy") { c.perform {
                             manifest = try await c.call("delivery.manifest",target.plus(["policy":repair.obj("policy")]),task:true)
                             previousDelivery = repair.str("previousDeliveryId")
@@ -520,12 +536,20 @@ private struct AdaptiveVerificationView: View {
                     }
                     checkEvidence
                 }
-                SuppliedAttemptView(c:c, target:target, policy:manifest.obj("policy"), evidence:evidence.sorted(), files:files)
-                    .id(manifest.str("manifestDigest") + evidence.sorted().joined() + refreshID.uuidString)
+                SuppliedAttemptView(c:c, target:target, policy:manifest.obj("policy"), evidence:evidence.sorted(),
+                                    manualComparison:!previousDelivery.isEmpty && draft.obj("repair").isEmpty,
+                                    reviewDigest:draft.str("reviewDigest"), didRepair:didRepair) {
+                    // Saving a conflicting sibling can invalidate a previously
+                    // passing report selection without changing its file IDs.
+                    assessment = [:]
+                    reviewingPin = ""
+                    evidenceNotice = "Reassess your reports against the updated checkpoint history."
+                }.id(manifest.str("manifestDigest") + previousDelivery + evidence.sorted().joined() + refreshID.uuidString)
             }
         }.onChange(of: refreshID) {
             // The delivery revision can stay the same while its report snapshots change.
             assessment = [:]
+            reviewingPin = ""
             evidenceNotice = ""
         }
     }
@@ -589,6 +613,8 @@ private struct AdaptiveVerificationView: View {
                 evidenceSelection
                 if !assessment.isEmpty {
                     Text(verbatim: assessment.str("status").replacingOccurrences(of: "_", with: " ").capitalized).font(.headline)
+                    let allowed = assessment.str("evidenceBlock").isEmpty
+                    if !allowed { RunnerEvidenceBlock(reason:assessment.str("evidenceBlock")) }
                     AdaptiveRows(rows: assessment.rows("observations")) { row in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(verbatim: [row.str("trial"), row.str("stage"), row.str("checkId"), row.str("outcome")].joined(separator: " · "))
@@ -596,7 +622,7 @@ private struct AdaptiveVerificationView: View {
                             if !diagnostic.isEmpty {
                                 Text(verbatim: "\(diagnostic.str("name")) line \(diagnostic.int("line")) · \(diagnostic.str("message"))")
                                     .font(.callout).foregroundStyle(.secondary)
-                                if previousDelivery.isEmpty, draft.obj("repair").isEmpty, row.str("outcome") == "failed",
+                                if allowed, previousDelivery.isEmpty, draft.obj("repair").isEmpty, row.str("outcome") == "failed",
                                    ["candidate","withheld"].contains(row.str("stage")) {
                                     AdaptiveRepairView(c:c, fields:target.plus(["policy":manifest.obj("policy"),
                                         "evidenceFileIds":evidence.sorted(), "receiptId":row.str("receiptId"),
@@ -607,7 +633,7 @@ private struct AdaptiveVerificationView: View {
                         }
                     }
                     let selected = assessment.obj("checkReview")
-                    if !selected.str("pin").isEmpty && !draft.str("reviewDigest").isEmpty {
+                    if allowed, !selected.str("pin").isEmpty && !draft.str("reviewDigest").isEmpty {
                         if reviewingPin == selected.str("pin") {
                             Text("Record the private review with these reports? Changes or expiry will invalidate it.")
                             HStack {
@@ -958,10 +984,17 @@ private struct AdaptiveRepairView: View {
         } else if failure.isEmpty {
             Button("Prepare repair") { c.perform {
                 let detail = try await c.call("delivery.repairPreview",fields,task:true)
+                guard detail.str("previousDeliveryId") == fields.str("deliveryId"),
+                      detail.str("previousRevision") == fields.str("expectedRevision"),
+                      detail.str("assessmentDigest") == fields.str("assessmentDigest"),
+                      detail.str("receiptId") == fields.str("receiptId"),
+                      !detail.str("fileId").isEmpty, detail.int("line") > 0 else { throw BridgeError.failed }
                 text = detail.str("original")
                 failure = detail
             } }
         } else {
+            Text(verbatim:"\(failure.str("stage")) · \(failure.str("checkId")) · \(failure.str("name")) line \(failure.int("line"))")
+            Text(verbatim:failure.str("diagnostic")).font(.callout).textSelection(.enabled)
             if let review {
                 reviewView(review)
             } else if preview.isEmpty {
@@ -970,7 +1003,7 @@ private struct AdaptiveRepairView: View {
                 Button("Preview repair") { c.perform {
                     let candidate = text
                     let result = try await c.call("delivery.repairPreview",fields.plus(["text":candidate]),task:true)
-                    guard text.utf8.elementsEqual(candidate.utf8) else { return }
+                    guard text.utf8.elementsEqual(candidate.utf8), matchesFailure(result) else { throw BridgeError.failed }
                     preview = result
                 } }
                 if failure.str("stage") == "candidate", !failure.obj("modelRequest").isEmpty {
@@ -994,16 +1027,108 @@ private struct AdaptiveRepairView: View {
                 if issues.isEmpty, !preview.str("previewDigest").isEmpty {
                     Text("Update the saved draft and create a new private bundle for review and retesting. No checkout changes.").font(.callout)
                     Button("Save draft and new delivery") { c.perform {
-                        guard !submitted else { return }
+                        guard !submitted, !c.model.sourceFiles.hasPendingChanges else { return }
                         submitted = true
                         let input = fields.plus(["text":text,"previewDigest":preview.str("previewDigest")])
                         let saved = try await c.call("delivery.repairSave",input,task:true)
                         try await didRepair(saved.str("deliveryId"))
-                    } }
+                    } }.disabled(c.model.sourceFiles.hasPendingChanges)
+                    if c.model.sourceFiles.hasPendingChanges {
+                        Text("Finish pending edits in Files before replacing this saved draft.").foregroundStyle(.orange)
+                    }
                 }
                 Button("Edit repair") { preview = [:] }
             }
             Button("Cancel repair") { text = ""; preview = [:]; review = nil; failure = [:] }
+        }
+    }
+}
+
+private struct RunnerEvidenceBlock: View {
+    let reason: String
+    var body: some View {
+        Label(reason == "conflict"
+              ? "Conflicting runner receipts block review and repair with these reports. Compare the saved checkpoints. Do not retry this attempt."
+              : "A checkpoint or report is unavailable. Inspect the original evidence or start a separate comparison. Do not retry this attempt.",
+              systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
+    }
+}
+
+// Runner recommendations are bound to the comparison that produced them.
+// A second assessment supplies observations for display only. Its pin must
+// never replace the runner-specific pin, even when every check still passes.
+private struct RunnerRecommendationView: View {
+    let c: AdaptiveClient
+    let target, result: Record
+    let reviewDigest: String
+    let didRepair: @MainActor (String) async throws -> Void
+    @State private var observations: [Record] = []
+    @State private var submitted = false
+
+    private func matches(_ item: Record, selection: Record) -> Bool {
+        ["deliveryId","expectedRevision","expectedTaskRevision"].allSatisfy {
+            !target.str($0).isEmpty && item.str($0) == target.str($0)
+        } && !selection.obj("runner").isEmpty &&
+        (selection["evidenceFileIds"] as? [String]) == (result["evidenceFileIds"] as? [String])
+    }
+
+    private func inspect(_ selection: Record) {
+        let fields = selection.filter { ["policy","evidenceFileIds","previousDeliveryId"].contains($0.key) }
+        c.perform {
+            observations = []
+            let report = try await c.call("delivery.assessChecks",target.plus(fields),task:true)
+            guard report.int("version") == 1, report.str("mode") == "supplied_check_evidence",
+                  report["executionAllowed"] as? Bool == false, report["applicationAllowed"] as? Bool == false,
+                  !report.obj("checkReview").str("pin").isEmpty, report.str("evidenceBlock").isEmpty,
+                  !report.rows("observations").isEmpty, !report.str("assessmentDigest").isEmpty,
+                  report.str("assessmentDigest") == result.str("assessmentDigest") else {
+                throw RequestError(code:"STALE_REVISION",reason:"The reports changed or became blocked. Reconcile the same attempt again.")
+            }
+            observations = report.rows("observations")
+        }
+    }
+
+    @ViewBuilder private func checkReview(_ fields: Record) -> some View {
+        let selection = fields.obj("checkReview")
+        if matches(fields,selection:selection), !reviewDigest.isEmpty, fields.str("reviewDigest") == reviewDigest,
+           !selection.str("pin").isEmpty {
+            if submitted {
+                Text("Refresh the delivery to check whether the review was recorded.")
+            } else if observations.isEmpty {
+                Button("Inspect checks for this attempt") { inspect(selection) }
+                    .accessibilityIdentifier("rig.delivery.runnerInspect")
+            } else {
+                Text("Compare the patch above with each supplied observation. Rig ran no tests. Changes or expiry invalidate the private review.")
+                AdaptiveRows(rows:observations) { row in
+                    Text(verbatim:["trial","stage","checkId","outcome","observer","receiptId"].map { row.str($0) }.joined(separator:" · "))
+                        .textSelection(.enabled)
+                }
+                HStack {
+                    Button("Confirm private review with these checks") { c.perform {
+                        guard !submitted, !observations.isEmpty else { return }
+                        submitted = true
+                        let saved = try await c.call("delivery.review",fields,task:true)
+                        guard saved.str("deliveryId") == target.str("deliveryId") else { throw BridgeError.failed }
+                        try await didRepair(saved.str("deliveryId"))
+                    } }.accessibilityIdentifier("rig.delivery.runnerReview")
+                    Button("Cancel") { observations = [] }
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        let next = result.obj("next")
+        if next.str("action") == "review_checks" {
+            checkReview(next.obj("review"))
+        } else if next.str("action") == "review_repair" {
+            AdaptiveRows(rows:next.rows("repairs")) { item in
+                if matches(item,selection:item), !item.str("receiptId").isEmpty, !item.str("assessmentDigest").isEmpty {
+                    Text(verbatim:"Failed receipt · " + item.str("receiptId")).textSelection(.enabled)
+                    AdaptiveRepairView(c:c, fields:item, didRepair:didRepair)
+                        .id(item.str("assessmentDigest") + item.str("receiptId"))
+                }
+            }
         }
     }
 }
@@ -1020,13 +1145,20 @@ private struct SuppliedAttemptView: View {
     let c: AdaptiveClient
     let target, policy: Record
     let evidence: [String]
-    let files: [Record]
+    let manualComparison: Bool
+    let reviewDigest: String
+    let didRepair: @MainActor (String) async throws -> Void
+    let historyChanged: @MainActor () -> Void
     @State private var packet: Record = [:]
     @State private var review: Review?
     @State private var record = ""
     @State private var savedID = ""
     @State private var checkpoint = ""
     @State private var extraReports = ""
+    @State private var checkpoints: [Record] = []
+    @State private var comparison: Review?
+    @State private var acknowledged: UUID?
+    @State private var savePending = false
 
     private var fields: Record { target.plus(["policy":policy, "evidenceFileIds":evidence]) }
     private var resumed: Bool { !checkpoint.isEmpty && !packet.isEmpty }
@@ -1036,15 +1168,10 @@ private struct SuppliedAttemptView: View {
         let input = resumed ? "{\"checkpointFileId\":\"\(checkpoint)\",\"observations\":\(record)}" : record
         return base.plus(["packetDigest":packet.str("packetDigest"),"record":input])
     }
-    private var checkpoints: [Record] {
-        files.filter { $0.str("kind") == "rehearsal" &&
-            $0["hasDraft"] as? Bool == false && $0["conflict"] as? Bool == false &&
-            $0.str("revision") == "1" && $0.str("draftRevision") == "0" }
-    }
 
     private func reset(_ id: String) {
         checkpoint = id.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-        packet = [:]; review = nil; savedID = ""; record = ""; extraReports = ""
+        packet = [:]; review = nil; savedID = ""; record = ""; extraReports = ""; acknowledged = nil; comparison = nil
     }
 
     private func inspect(_ result: Record, input: Record) throws -> Review {
@@ -1053,7 +1180,9 @@ private struct SuppliedAttemptView: View {
               result["retryAllowed"] as? Bool == false, !result.str("packetDigest").isEmpty,
               !result.str("checkpointDigest").isEmpty, !result.obj("policy").isEmpty,
               !result.obj("attempt").isEmpty, result["observations"] is [Record],
-              result["evidenceFileIds"] is [String] else { throw BridgeError.failed }
+              result["evidenceFileIds"] is [String], result.obj("attemptHistory").int("version") == 1,
+              ["consistent","conflict","unavailable"].contains(result.obj("attemptHistory").str("status"))
+        else { throw BridgeError.failed }
         let keys = ["deliveryId","revision","packetDigest","policy","attempt","observations","evidenceFileIds","assessmentDigest"]
         let data = try JSONSerialization.data(withJSONObject:result.filter { keys.contains($0.key) },
                                                options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])
@@ -1079,7 +1208,7 @@ private struct SuppliedAttemptView: View {
     private func reconcile() {
         let input = request
         c.perform {
-            review = nil; savedID = ""
+            review = nil; savedID = ""; comparison = nil
             let result = try await c.call("delivery.runnerReconcile",input,task:true)
             guard request.str("record").utf8.elementsEqual(input.str("record").utf8),
                   (request["evidenceFileIds"] as? [String]) == (input["evidenceFileIds"] as? [String]),
@@ -1088,16 +1217,39 @@ private struct SuppliedAttemptView: View {
         }
     }
 
+    private func inspectCheckpoint(_ id: String) {
+        guard UUID(uuidString:id) != nil else { return }
+        c.perform {
+            comparison = nil; acknowledged = nil
+            let input = target.plus(["checkpointFileId":id])
+            let result = try await c.call("delivery.runnerReconcile",input,task:true)
+            guard result["checkpointUnchanged"] as? Bool == true else { throw BridgeError.failed }
+            comparison = try inspect(result,input:input)
+        }
+    }
+
     private func save(_ approved: Review) {
-        guard approved.result["checkpointUnchanged"] as? Bool != true else { return }
+        guard !savePending, approved.result["checkpointUnchanged"] as? Bool != true,
+              approved.result.int("resultVersion") == 2, review?.id == approved.id else { return }
         let digest = approved.result.str("checkpointDigest")
-        let input = approved.input.plus(["checkpointDigest":digest])
+        var input = approved.input.plus(["checkpointDigest":digest])
+        switch approved.result.obj("attemptHistory").str("status") {
+        case "conflict":
+            guard acknowledged == approved.id, !approved.result.str("conflictDigest").isEmpty else { return }
+            input["conflictDigest"] = approved.result.str("conflictDigest")
+        case "consistent": guard approved.result.str("conflictDigest").isEmpty else { return }
+        default: return
+        }
         c.perform {
             guard review?.id == approved.id else { throw BridgeError.failed }
-            review = nil
+            review = nil; acknowledged = nil
+            savePending = true
+            historyChanged()
             let receipt = try await c.call("delivery.runnerSave",input,task:true)
             guard receipt.str("status") == "saved", receipt.str("checkpointDigest") == digest,
+                  receipt.str("deliveryId") == target.str("deliveryId"),
                   UUID(uuidString:receipt.str("fileId")) != nil else { throw BridgeError.failed }
+            checkpoints = []; savePending = false
             reset(receipt.str("fileId"))
             savedID = receipt.str("fileId")
         }
@@ -1105,9 +1257,28 @@ private struct SuppliedAttemptView: View {
 
     @ViewBuilder private func confirmation(_ reviewed: Review) -> some View {
         let result = reviewed.result
+        let history = result.obj("attemptHistory")
+        let status = history.str("status")
         Text(verbatim:result.obj("next").str("message")).bold()
         Text(verbatim:result.obj("attempt").str("attemptId")).textSelection(.enabled)
         Text(verbatim:"Supplied observations · \(result.rows("observations").count)  •  \(result.str("resultStatus"))")
+        Text(verbatim:"Attempt history · \(status) · \(history.int("checkpointCount")) accessible checkpoints")
+        if status != "consistent" {
+            RunnerEvidenceBlock(reason:status)
+            ForEach(history["reasons"] as? [String] ?? [],id:\.self) { reason in
+                Text(verbatim:reason.replacingOccurrences(of:"_",with:" ").capitalized).font(.callout)
+            }
+        }
+        checkpointList(history.rows("checkpoints"), title:"Compare checkpoints for this attempt")
+        AdaptiveRows(rows:result.obj("next").rows("pending")) { item in
+            Text(verbatim:["trial","stage","checkId","outcome"].map { item.str($0) }.joined(separator:" · "))
+        }
+        let gaps = result["gaps"] as? [String] ?? []
+        if !gaps.isEmpty {
+            DisclosureGroup("Evidence gaps · \(gaps.count)") {
+                ForEach(gaps.indices,id:\.self) { i in Text(verbatim:gaps[i]) }
+            }
+        }
         if result["legacyCheckpoint"] as? Bool == true {
             Text("Legacy checkpoint · read-only comparison. Prepare a new packet for a new commitment.")
         }
@@ -1118,12 +1289,70 @@ private struct SuppliedAttemptView: View {
         DisclosureGroup("Review policy, attempt, observations and report references") {
             Text(verbatim:reviewed.details).font(.caption.monospaced()).textSelection(.enabled)
         }
-        if result["checkpointUnchanged"] as? Bool == true {
+        if status == "consistent", result.str("resultStatus") == "matched" {
+            RunnerRecommendationView(c:c, target:target, result:result, reviewDigest:reviewDigest,
+                                     didRepair:didRepair).id(reviewed.id)
+        }
+        if status == "unavailable" {
+            Text("Saving is blocked until the saved history can be checked.").foregroundStyle(.orange)
+        } else if result["checkpointUnchanged"] as? Bool == true {
             Text("The checkpoint is unchanged. Add reports or observations to review a new checkpoint.")
-        } else {
+        } else if result.int("resultVersion") == 2, !savePending {
             Text("Keep the attempt, observations and report references in your private project Files. They are accessible to your other tasks.")
+            if status == "conflict" {
+                Toggle("I understand that saving these conflicting records can invalidate private reviews. The conflict will remain unresolved.",
+                       isOn:Binding(get:{ acknowledged == reviewed.id },set:{ acknowledged = $0 ? reviewed.id : nil }))
+                    .accessibilityIdentifier("rig.delivery.runnerConflict")
+            }
             Button("Save private rehearsal checkpoint") { save(reviewed) }
                 .accessibilityIdentifier("rig.delivery.runnerSave")
+                .disabled(status == "conflict" && (acknowledged != reviewed.id || result.str("conflictDigest").isEmpty))
+        }
+    }
+
+    @ViewBuilder private func checkpointList(_ rows: [Record], title: String) -> some View {
+        if !rows.isEmpty {
+            DisclosureGroup(title) {
+                AdaptiveRows(rows:rows) { row in
+                    let id = row.str("fileId")
+                    VStack(alignment:.leading, spacing:4) {
+                        Text(verbatim:"\(row.str("attemptId")) · Epoch \(row.int("epoch")) · \(row.str("state"))")
+                        Text(verbatim:"v\(row.int("version")) · \(row.int("observations")) observations · \(row.int("selectedReports")) reports")
+                        Text(verbatim:id).font(.caption.monospaced()).textSelection(.enabled)
+                        HStack {
+                            Button("Inspect saved record") { inspectCheckpoint(id) }
+                                .accessibilityIdentifier("rig.delivery.runnerHistory")
+                            Button("Select checkpoint") { reset(id) }
+                                .disabled(checkpoint == id || hasInput)
+                        }
+                        if let comparison, comparison.input.str("checkpointFileId") == id {
+                            Text(verbatim:comparison.result.obj("next").str("message"))
+                            Text(verbatim:comparison.details).font(.caption.monospaced())
+                            Button("Close saved record") { self.comparison = nil }
+                        }
+                    }.textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    private var hasInput: Bool {
+        !extraReports.isEmpty || (!record.isEmpty && !(resumed && record == "[]"))
+    }
+
+    private func preparePacket() {
+        guard !manualComparison else { return }
+        c.perform {
+            reset("")
+            checkpoints = []
+            let value = try await c.call("delivery.runnerPacket",fields,task:true)
+            guard value.str("deliveryId") == target.str("deliveryId"),
+                  value.str("revision") == target.str("expectedRevision"),
+                  !value.str("packetDigest").isEmpty,
+                  value["executionAllowed"] as? Bool == false, value["applicationAllowed"] as? Bool == false,
+                  value["retryAllowed"] as? Bool == false else { throw BridgeError.failed }
+            checkpoints = value.rows("runnerCheckpoints")
+            packet = value
         }
     }
 
@@ -1131,29 +1360,36 @@ private struct SuppliedAttemptView: View {
         DisclosureGroup("Reconcile a supplied attempt") {
             VStack(alignment:.leading, spacing:10) {
                 Text("Resume a checkpoint for this delivery revision with its saved policy. Rig compares supplied records. No worker will start.")
-                if !checkpoints.isEmpty {
-                    Menu("Choose a project checkpoint") {
-                        ForEach(checkpoints.map { $0.str("fileId") }, id:\.self) { id in
-                            Button(id) { reset(id) }
-                        }
+                if savePending {
+                    Text("Checkpoint save unconfirmed. Refresh the delivery and inspect its checkpoint history before saving again.")
+                        .foregroundStyle(.orange)
+                }
+                checkpointList(checkpoints, title:"Saved checkpoints for this delivery revision · \(checkpoints.count)")
+                if hasInput {
+                    Text("Inspect saved records alongside your input. Clear the input before switching checkpoints or preparing a new packet.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button("Clear supplied input",role:.destructive) {
+                        review = nil; acknowledged = nil
+                        extraReports = ""; record = resumed ? "[]" : ""
                     }
                 }
                 TextField("Checkpoint file ID", text:Binding(get:{ checkpoint }, set:{ reset($0) }))
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.roundedBorder).disabled(hasInput)
                 Button("Resume saved checkpoint") { resume() }
-                    .accessibilityIdentifier("rig.delivery.runnerResume").disabled(UUID(uuidString:checkpoint) == nil)
+                    .accessibilityIdentifier("rig.delivery.runnerResume").disabled(UUID(uuidString:checkpoint) == nil || hasInput)
                 if !savedID.isEmpty { Text(verbatim:"Saved checkpoint · " + savedID).textSelection(.enabled) }
-                if !policy.isEmpty {
+                if manualComparison {
+                    Text("Clear the earlier delivery selection before preparing a new packet. Rehearsal packets follow saved repair links.")
+                } else if !policy.isEmpty {
                     Text("For a new packet, select reports under Assess saved check evidence.")
-                    Button("Prepare packet") { c.perform {
-                        reset("")
-                        packet = try await c.call("delivery.runnerPacket",fields,task:true)
-                    } }.accessibilityIdentifier("rig.delivery.runner")
+                    Button("Prepare packet and list checkpoints",action:preparePacket)
+                        .accessibilityIdentifier("rig.delivery.runner").disabled(hasInput)
                 } else if packet.isEmpty {
                     Text("Preview a verification manifest to prepare a new packet.")
                 }
                 if !packet.isEmpty {
                     if !resumed { Text(verbatim:packet.obj("next").str("message")) }
+                    if !packet.str("evidenceBlock").isEmpty { RunnerEvidenceBlock(reason:packet.str("evidenceBlock")) }
                     Text(verbatim:packet.str("packetDigest")).font(.caption.monospaced()).textSelection(.enabled)
                     if !packet.obj("producerPacket").isEmpty,
                        let data = try? JSONSerialization.data(withJSONObject:packet.obj("producerPacket"),options:[.prettyPrinted,.sortedKeys]) {

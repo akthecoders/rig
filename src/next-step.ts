@@ -27,6 +27,7 @@ const owner='project_id=? AND principal=?';
 const actions=new Map([
   ['goal.open','set a goal'],['goal.start','check the goal against current sources'],['goal.decide','review the goal criteria'],
   ['file.import','add a source'],['folder.import','add a source'],['file.saveDraft','draft a file change'],
+  ['delivery.changeSave','draft a file change'],
   ['document.create','create a document'],['document.save','revise a document'],
   ['thread.create','open a discussion'],['thread.reply','respond to a discussion'],
   ['work.save','save a checkpoint'],
@@ -37,7 +38,7 @@ const actions=new Map([
 // Corrections interrupt the sequence. Do not learn a shortcut from work the
 // engineer withdrew, or join actions on opposite sides of a correction.
 const corrections=new Set(['goal.stop','goal.revise','file.remove','file.discardDraft','file.replace',
-  'skill.withdraw','skill.correct','delivery.reversalApply','guide.template.remove','work.discardDraft','document.discardDraft']);
+  'skill.withdraw','skill.correct','delivery.repairSave','delivery.reversalApply','guide.template.remove','work.discardDraft','document.discardDraft']);
 export function clearSteps(db:DatabaseSync,p:string,actor:string){
   db.prepare('DELETE FROM private_step_events WHERE '+owner).run(p,actor);
   db.prepare('DELETE FROM private_step_hidden WHERE '+owner).run(p,actor);

@@ -5,9 +5,10 @@ const {InterruptionDetector}=await import(new URL('../ui/workspace/interruption.
 
 test('hands-free stop requires a complete command, including common speech recognition variants',async()=>{
   const {isEndRequest}=await import(new URL('../ui/workspace/speech.js',import.meta.url).href);
-  for(const phrase of ['End conversation.', 'and conversation.', 'and the conversation.', 'Please stop listening.'])
+  for(const phrase of ['End conversation.', 'and conversation.', 'and the conversation.', 'Please stop listening.',
+    "Hey Rig, please stop it.", "That's enough!", "Never mind.", "Okay, I'm done.", "Can we end this voice session now?", "Stop. Stop talking."])
     assert.equal(isEndRequest(phrase),true,phrase);
-  for(const phrase of ['How do I end conversation?', "Don't stop.", 'What is the end conversation button?', 'Stop a deployment.'])
+  for(const phrase of ['How do I end conversation?', "Don't stop.", 'What is the end conversation button?', 'Stop a deployment.',"I'm done with the review", 'That’s enough for the example.', 'Why did it stop?', 'Is the chat done?', 'Stop talking and publish.'])
     assert.equal(isEndRequest(phrase),false,phrase);
 });
 
@@ -77,4 +78,53 @@ test('only a settled on-device turn reuses its early transcript, resumed soft sp
   }finally{
     for(const field of ['AudioWorkletProcessor','registerProcessor','sampleRate'])Reflect.deleteProperty(globalThis,field);
   }
+});
+
+test('local playback keeps whole answers, separates utterances and cancels pending and remaining audio',async t=>{
+  const {createSpeech,speechParts}=await import(new URL('../ui/workspace/speech.js',import.meta.url).href);
+  const long='A bounded sentence. '.repeat(76);
+  assert.deepEqual(speechParts(long,false),[long]);
+  const parts=speechParts(long,true);
+  assert.ok(parts.length>1&&parts.every((part:string)=>part.length<=540));
+  assert.equal(parts.join(''),long);
+  assert.deepEqual(speechParts('💡'.repeat(1600),false),['💡'.repeat(1600)]);
+  assert.equal(speechParts('z'.repeat(1601),false),undefined);
+  const unicode='z'.repeat(539)+'🌲'+'y'.repeat(571);
+  const chunks=speechParts(unicode,true);
+  assert.ok(chunks.every((part:string)=>part.isWellFormed()&&part.length<=540));
+  assert.equal(chunks.join(''),unicode);
+  assert.equal(speechParts('x'.repeat(8193),true),undefined);
+  const requested:string[]=[],errors:Error[]=[];
+  let stop=false,pending=false,active:AbortSignal|undefined;
+  const before=['window','Audio'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)] as const);
+  t.after(()=>{
+    for(const [key,desc] of before){
+      if(desc)Object.defineProperty(globalThis,key,desc);
+      else Reflect.deleteProperty(globalThis,key);
+    }
+  });
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{addEventListener(){}}});
+  const speech=createSpeech(async(_role:string,{text}:{text:string},signal:AbortSignal)=>{
+    requested.push(text);active=signal;
+    if(pending)await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('cancelled')),{once:true}));
+    return new Blob([text]);
+  },(e:Error)=>errors.push(e),()=>true);
+  Object.defineProperty(globalThis,'Audio',{configurable:true,value:class {
+    onended?:()=>void;
+    pause(){}
+    removeAttribute(){}
+    async play(){queueMicrotask(()=>stop?speech.cancel():this.onended?.())}
+  }});
+  assert.equal(await speech.play(long,true),true);
+  assert.deepEqual(requested,parts);
+  requested.length=0;stop=true;
+  assert.equal(await speech.play(long,true),false);
+  assert.deepEqual(requested,[parts[0]]);
+  pending=true;stop=false;
+  const held=speech.play(long,true);
+  speech.cancel();
+  await held;
+  assert.ok(active?.aborted);
+  assert.equal(requested.length,2);
+  assert.deepEqual(errors,[]);
 });

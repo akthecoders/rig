@@ -316,7 +316,7 @@ export async function studio(){
     if(rich)print(current.objective===task!.title?'Checkpoint '+checkpoint.checkpointRevision+'  ·  '+task!.kind:current.objective,'muted');
     else say('Checkpoint',checkpoint.checkpointRevision,' · ',current.objective);
     if(checkpoint.contextSummary)for(const line of checkpoint.contextSummary.split('\n'))say(line);
-    if(checkpoint.unreviewed)say('New checkpoint or fixture updates · /reviewed to mark seen');
+    if(checkpoint.unreviewed)say('New checkpoint, assignment or evidence updates · /reviewed to mark seen');
     if(current.nextStep&&!rich)say('Next',current.nextStep);
     if(current.blocker)say('Blocked by',current.blocker);
     if(current.failedApproaches)say('Tried',current.failedApproaches);
@@ -1193,6 +1193,7 @@ export async function studio(){
       aiDraft=undefined;
       const current=await paper('document.get');
       const discussion=await pages(a=>chat('thread.get',a),'messages');
+      if(current.sourcesCurrent===false)throw Error('Reopen the original session and check the document sources before sending.');
       const passage=discussion.anchor.quote,review=discussion.messages.map((m:Data)=>m.message).join('\n');
       if(discussion.status!=='open'||discussion.attachment!=='attached'||!passage||discussion.pendingSuggestionId)
         throw Error('Choose an open passage discussion without a pending proposal.');
@@ -1209,7 +1210,12 @@ export async function studio(){
         }
         rewriteConsent=undefined;
       }
-      const result=await modelCall('rewrite',{passage,review},route.revision);
+      const request={passage,review};
+      const selection={kind:'thread',documentId:current.documentId,expectedRevision:current.revision,
+        threadId:discussion.threadId,expectedThreadRevision:discussion.threadRevision};
+      const sourceReview=await scoped('assistant.reviewSource',{route:'rewrite',routeRevision:route.revision,selection,request});
+      const result=await modelCall('rewrite',{...request,sourceReview},route.revision);
+      if(result.usedFallback)say('Fallback model',result.model);
       const latest=await paper('document.get'),latestThread=await chat('thread.get');
       if(latest.revision!==current.revision||latestThread.threadRevision!==discussion.threadRevision)
         throw Error('The document or discussion changed. Refresh before drafting again.');

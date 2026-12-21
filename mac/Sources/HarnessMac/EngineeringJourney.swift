@@ -42,6 +42,20 @@ private struct JourneySnapshot: Decodable {
             let fileId, name, diff: String
             var id: String { fileId }
         }
+        struct TestingEvidence: Decodable {
+            enum Status: String, Decodable { case manual, reported, conflict, incomplete }
+            let status: Status
+            let reason: String
+            var label: String {
+                switch status {
+                case .manual: "Manual observations"
+                case .reported: "Matched supplied comparison"
+                case .conflict: "Conflicting test evidence"
+                case .incomplete: "Incomplete test evidence"
+                }
+            }
+            var blocked: Bool { status == .conflict || status == .incomplete }
+        }
 
         let stage: JourneyStage
         let status: Status
@@ -50,6 +64,7 @@ private struct JourneySnapshot: Decodable {
         let text, verdict, note, approvalDigest, reviewToken: String?
         let files: [File]?
         let analysis: Analysis?
+        let testingEvidence: TestingEvidence?
         let diffs: [Diff]?
         var id: JourneyStage { stage }
     }
@@ -213,7 +228,9 @@ struct EngineeringJourneyView: View {
     }
 
     private func detail(_ stage: JourneySnapshot.Stage, _ snapshot: JourneySnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let testing = stage.stage == .testing ? stage.testingEvidence : nil
+        let blockers = stage.blockers.filter { $0 != testing?.reason }
+        return VStack(alignment: .leading, spacing: 12) {
             Text(stage.stage.label).font(.title3.bold()).accessibilityAddTraits(.isHeader)
             Text(stage.nextAction).foregroundStyle(.secondary)
             if !stage.questions.isEmpty {
@@ -232,13 +249,22 @@ struct EngineeringJourneyView: View {
                 }
             }
             if let verdict = stage.verdict { Text("Recorded outcome · \(verdictLabel(verdict))").font(.headline) }
-            if !stage.blockers.isEmpty {
-                GroupBox("Before acceptance") { staticRows(stage.blockers).foregroundStyle(.orange) }
+            if let testing {
+                GroupBox {
+                    Text(verbatim:testing.reason).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                } label: {
+                    Label(testing.label,systemImage:testing.blocked ? "exclamationmark.triangle" : "doc.text")
+                        .foregroundStyle(testing.blocked ? Color.orange : Color.primary)
+                }
+            }
+            if !blockers.isEmpty {
+                GroupBox("Before acceptance") { staticRows(blockers).foregroundStyle(.orange) }
             }
             if let note = stage.note, !note.isEmpty {
                 GroupBox("Review note") { Text(verbatim: note).textSelection(.enabled) }
             }
-            if stage.approvalDigest != nil { Label("Accepted in this session", systemImage: "checkmark.seal") }
+            if stage.status == .accepted, stage.approvalDigest != nil { Label("Accepted in this session", systemImage: "checkmark.seal") }
             if let token = stage.reviewToken {
                 review(stage, snapshot, token)
             } else if stage.stage != .ticket, snapshot.currentStage == stage.stage,
@@ -282,7 +308,7 @@ struct EngineeringJourneyView: View {
                         .disabled(note.isEmpty || busy || needsRefresh)
                     Button("Accept \(stage.stage.label.lowercased())") { decide("accept", stage, snapshot, token, note) }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!stage.blockers.isEmpty || hasGaps && note.isEmpty || busy || needsRefresh)
+                        .disabled(!stage.blockers.isEmpty || stage.testingEvidence?.blocked == true || hasGaps && note.isEmpty || busy || needsRefresh)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -308,6 +334,10 @@ struct EngineeringJourneyView: View {
                     Picker("Observed result", selection: $verdict) {
                         ForEach(["not_run", "passed", "failed", "blocked"], id: \.self) { Text(verdictLabel($0)).tag($0) }
                     }
+                    if stage.stage == .testing {
+                        Text("Attach your test observations or the current results for these drafts. Rig checks supplied evidence and does not execute tests.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 }
                 DisclosureGroup("Attach private snapshots (\(selectedFiles.count)/10)") {
                     if available.isEmpty { Text("No eligible snapshots are available.").foregroundStyle(.secondary) }
@@ -315,7 +345,7 @@ struct EngineeringJourneyView: View {
                         Toggle(isOn: Binding(get: { selectedFiles.contains(file.id) }, set: { value in
                             if value { selectedFiles.insert(file.id) } else { selectedFiles.remove(file.id) }
                         })) {
-                            Text(verbatim: "\(file.name) · Revision \(file.revision)")
+                            Text(verbatim: "\(file.name) · \(file.kind) · Revision \(file.revision)")
                         }
                         .toggleStyle(.checkbox)
                         .disabled(!selectedFiles.contains(file.id) && selectedFiles.count >= 10)

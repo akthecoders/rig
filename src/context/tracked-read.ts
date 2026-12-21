@@ -6,7 +6,7 @@ import {digest,stale} from '../contracts.ts';
 import {readPinnedHead} from '../delivery/basis.ts';
 import {readPinnedFile,statIdentity,type SafeReader} from '../delivery/git-read.ts';
 import {sourceName} from '../source-files.ts';
-import {pathField,sourceRecipe,type LocalCheckout} from './model.ts';
+import {pathField,recipe,sourceRecipe,type LocalCheckout} from './model.ts';
 
 // This record is daemon-local. Only scanApply can issue it, from the subset
 // whose contents were actually admitted. Clients cannot supply stored paths.
@@ -39,7 +39,7 @@ export function withTrackedRead<T>(p:string,actor:string,grant:TrackingGrant,pre
       }finally{closeSync(file)}
     }
     const stamps=grant.paths.map(stamp);
-    const signature=digest([sourceRecipe(grant.paths),head.headVersion,grant.paths,stamps]);
+    const signature=digest([recipe,sourceRecipe(grant.paths),head.headVersion,grant.paths,stamps]);
     function recheck(){
       if(!pin.valid()||grant.paths.some((path,i)=>stamp(path)!==stamps[i])||
         readPinnedHead(git).headVersion!==head.headVersion||!pin.valid())stale();

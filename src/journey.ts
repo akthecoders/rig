@@ -2,6 +2,9 @@ import type {DatabaseSync} from 'node:sqlite';
 import {digest, expected, fail, id, isRecord, missing, stale, textField, type Data} from './contracts.ts';
 import {sourceWorkspace, unified} from './source-files.ts';
 import {snapshotEvidenceId} from './snapshot-evidence.ts';
+import {delivery} from './delivery/index.ts';
+import {readCheckReport} from './delivery/check-evidence.ts';
+import {Fault} from './registry.ts';
 
 export const journeySchema = `
 CREATE TABLE engineering_journey_events (
@@ -17,6 +20,7 @@ const phases = ['ticket', 'questions', 'evidence', 'design', 'implementation', '
 type Phase = typeof phases[number] | 'diagnosis';
 type Kind = 'feature' | 'incident';
 type Verdict = 'passed' | 'failed' | 'blocked' | 'not_run';
+type TestingEvidence = {status:'manual'|'incomplete'|'conflict'|'reported';reason:string;pin?:string};
 type FileProof = {fileId:string; name:string; kind:string; revision:string; baseDigest:string; draftRevision:string; baseOnly:boolean};
 type Analysis = {
   investigationId:string; purpose:string; title:string; summary:string; text:string; gaps:string[];
@@ -25,6 +29,7 @@ type Analysis = {
 };
 type Step = {
   text:string; files:FileProof[]; links:Data[]; analysis?:Analysis; verdict?:Verdict;
+  testingPin?:string;
   diffs?:{fileId:string; name:string; diff:string}[];
   decision?:'accept'|'revise'; note?:string; approvalDigest?:string;
 };
@@ -32,6 +37,7 @@ type Journey = {kind:Kind; steps:Partial<Record<Phase, Step>>};
 type Stored = {revision:string; state?:Journey};
 type Action = 'started'|'restarted'|'submitted'|'accepted'|'changes_requested'|'diagnosis_prepared'|'research_prepared';
 type Status = 'ready'|'waiting'|'pending'|'accepted'|'changes_requested'|'stale';
+export type JourneyApprovals=Map<string,{proof:string;kinds:Set<string>}>;
 
 const where='project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=?';
 const order=(kind:Kind):Phase[]=>kind==='incident'?['ticket','diagnosis',...phases.slice(1)]:[...phases];
@@ -59,16 +65,28 @@ const suggestions:Record<Phase,string[]>={
 };
 const reviewVerdicts = new Set(['passed','failed','blocked','not_run']);
 const trim = (value:unknown, limit:number) => Array.from(String(value??'')).slice(0,limit).join('').toWellFormed();
+const incomplete:TestingEvidence={status:'incomplete',
+  reason:'Attach a current candidate, withheld or retest report from a reviewed comparison for these exact drafts. Then resubmit testing.'};
+const conflict:TestingEvidence={status:'conflict',
+  reason:'A reported failure or conflicting observation prevents a pass. Review the results and attach the corrected comparison.'};
+
+function checkRecord(text:string) {
+  if(!text.trimStart().startsWith('{'))return false;
+  // Keep damaged exports and duplicate keys out of the free-form notes path.
+  if(/"kind"\s*:\s*"delivery-checks"/u.test(text))return true;
+  try{return JSON.parse(text)?.kind==='delivery-checks'}catch{return false}
+}
 
 function proof(file:Data):FileProof {
   const {fileId,name,kind,revision,baseDigest,draftRevision}=file;
   return {fileId,name,kind,revision,baseDigest,draftRevision,baseOnly:!file.hasDraft};
 }
 
-function backend(db:DatabaseSync,ctx:Data) {
+function backend(db:DatabaseSync,ctx:Data,approvalOnly=false) {
   const keys=[ctx.projectId,ctx.workItemId,ctx.taskId,ctx.sessionId,ctx.principalId];
   const workspace=sourceWorkspace(db,ctx.projectId,ctx);
-  const files=new Map<string,Data>(workspace.list().map(file=>[file.fileId,file]));
+  const files=new Map<string,Data>();
+  if(!approvalOnly)for(const file of workspace.list())files.set(file.fileId,file);
   const sourceAllowed=(source:Data,current:boolean)=>isRecord(source)&&ctx.sourceAllowed(source,current);
   const latest=():Stored=>{
     const row=db.prepare('SELECT revision,body FROM engineering_journey_events WHERE '+where+' ORDER BY revision DESC LIMIT 1').get(...keys);
@@ -103,10 +121,68 @@ function backend(db:DatabaseSync,ctx:Data) {
     return !!now&&file.revision===now.revision&&file.baseDigest===now.baseDigest&&
       (baseline&&file.baseOnly||!now.conflict&&file.draftRevision===now.draftRevision);
   }
-  function valid(phase:Phase,step:Step,current:boolean) {
+  function testEvidence(step:Step,state:Journey,selected?:Data[]):TestingEvidence {
+    if(step.files.some(file=>!exact(file)))return incomplete;
+    const reports:{fileId:string;deliveryId:string;revision:string;bundleDigest:string}[]=[];
+    let invalid=false,manual=false,candidate=false;
+    for(const file of step.files){
+      if(!['ci','logs','metrics'].includes(file.kind))continue;
+      const current=selected?.find(row=>row.fileId===file.fileId)??workspace.open(file.fileId);
+      if(!/^Checks\/[0-9a-f]{32}\.json$/u.test(file.name)&&!checkRecord(current.base)&&
+        !(current.hasDraft&&checkRecord(current.text))){
+        manual=true;
+        continue;
+      }
+      if(file.kind!=='ci'||current.hasDraft){invalid=true;continue}
+      let report:ReturnType<typeof readCheckReport>;
+      try{report=readCheckReport(current.base)}
+      catch(error){
+        if(!(error instanceof Fault&&error.status===400))throw error;
+        invalid=true;
+        continue;
+      }
+      if(report.stage!=='baseline'){
+        if(report.checks.some(row=>row.outcome==='failed'))return conflict;
+        candidate=true;
+      }
+      if(report.checks.some(row=>row.outcome==='unavailable'))invalid=true;
+      reports.push({fileId:file.fileId,deliveryId:report.deliveryId,revision:report.revision,bundleDigest:report.bundleDigest});
+    }
+    if(!invalid&&!reports.length&&manual)return {status:'manual',
+      reason:'The engineer supplied these findings. Rig has no reviewed test comparison for this attachment.'};
+    if(invalid||!candidate)return incomplete;
+    const first=reports[0];
+    if(reports.some(r=>r.deliveryId!==first.deliveryId||r.revision!==first.revision||r.bundleDigest!==first.bundleDigest))
+      return {status:'conflict',reason:'Choose results from a single reviewed delivery revision.'};
+    const implementation=state.steps.implementation;
+    const changed=implementation?.files.filter(file=>implementation.diffs?.some(diff=>diff.fileId===file.fileId))??[];
+    if(!changed.length||changed.some(file=>!exact(file)))return incomplete;
+    try{
+      if(ctx.canReviewGoal?.()!==true)return incomplete;
+      const proof=delivery(db,ctx.projectId,ctx).testingProof(first.deliveryId,reports,changed,state.steps.ticket?.files[0]?.fileId);
+      if(proof?.conflict)return conflict;
+      if(proof?.pin)return {status:'reported',pin:proof.pin,
+        reason:'The supplied results match the reviewed comparison for these drafts. Rig did not execute the tests.'};
+    }catch(error){
+      if(!(error instanceof Fault&&[400,403,404,409].includes(error.status)))throw error;
+    }
+    return incomplete;
+  }
+  // A synchronous journey read validates the same testing step for display,
+  // blockers and any later stage. Never reuse this across RPCs.
+  const assessed=new WeakMap<Step,TestingEvidence>();
+  function testing(step:Step,state:Journey){
+    const cached=assessed.get(step);
+    if(cached)return cached;
+    const observed=testEvidence(step,state);
+    const current=observed.status==='reported'&&observed.pin!==step.testingPin?incomplete:observed;
+    assessed.set(step,current);
+    return current;
+  }
+  function valid(phase:Phase,step:Step,current:boolean,state?:Journey) {
     const reviewed=[...step.files,...(step.analysis?.reviewed??[])];
     const baseline=phase==='evidence'||phase==='diagnosis';
-    return [...step.links,...(step.analysis?.links??[])].every(source=>{
+    const available=[...step.links,...(step.analysis?.links??[])].every(source=>{
       if(sourceAllowed(source,current))return true;
       if(!current)return false;
       // The research stages can retain an approved base observation while a
@@ -115,6 +191,50 @@ function backend(db:DatabaseSync,ctx:Data) {
         snapshotEvidenceId(file,ctx.sessionId)===source.evidenceId);
       return !!file&&exact(file,true)&&sourceAllowed(source,false);
     })&&(!current||reviewed.every(file=>exact(file,baseline)));
+    if(!available||!current||phase!=='testing')return available;
+    if(!state)return false;
+    const evidence=testing(step,state);
+    return evidence.pin===step.testingPin&&(step.decision!=='accept'||evidence.status==='manual'||evidence.status==='reported');
+  }
+  // A saved decision alone does not mean this stage is still accepted.
+  // Recheck only the prefix needed by this read, including the original
+  // investigation links and any testing proof. Never return work content.
+  function approvals(requested:ReadonlySet<string>):JourneyApprovals {
+    const result:JourneyApprovals=new Map();
+    const {state}=latest();
+    if(!state||(state.kind==='incident')!==(ctx.kind==='incident'))return result;
+    const sequence=order(state.kind);
+    const last=sequence.findLastIndex(stage=>requested.has(stage));
+    const prefix=sequence.slice(0,last+1);
+    const ids=new Set<string>();
+    for(const stage of prefix){
+      const step=state.steps[stage];
+      if(step?.decision!=='accept')break;
+      for(const file of [...step.files,...(step.analysis?.reviewed??[])])ids.add(file.fileId);
+    }
+    for(const file of workspace.metadata(ids))files.set(file.fileId,file);
+    for(const stage of prefix){
+      const step=state.steps[stage];
+      if(!step||step.decision!=='accept'||!step.approvalDigest||
+        !valid(stage,step,false)||!valid(stage,step,true,state))break;
+      if(requested.has(stage))result.set(stage,{proof:step.approvalDigest,kinds:new Set(step.files.map(file=>file.kind))});
+    }
+    return result;
+  }
+  // Revising a stage drops its successors, and restarting may select another
+  // ticket. Only the ingress event describes the original assignment. Never
+  // return its historical review token or restore steps to the live journey.
+  function intakeSummary() {
+    if(ctx.kind!=='incident'&&ctx.kind!=='feature')return;
+    const target=ctx.kind==='incident'?'diagnosis':'evidence';
+    const action=target==='diagnosis'?'diagnosis_prepared':'research_prepared';
+    const row=db.prepare('SELECT body FROM engineering_journey_events WHERE '+where+' AND revision=1 AND stage=? AND action=?')
+      .get(...keys,target,action);
+    if(!row)return;
+    const state:Journey=JSON.parse(String(row.body));
+    const ticket=state.steps.ticket,step=state.steps[target];
+    if(state.kind!==ctx.kind||!ticket||!step?.analysis||!valid('ticket',ticket,true)||!valid(target,step,true))return;
+    return {summary:step.analysis.summary,gaps:step.analysis.gaps};
   }
   function reviewToken(revision:string, phase:Phase, step:Step) {
     return digest(['engineering-journey.v1',keys,ctx.taskRevision,revision,phase,step]);
@@ -123,7 +243,8 @@ function backend(db:DatabaseSync,ctx:Data) {
     const stops:string[]=[];
     if(phase==='testing'){
       if(step.verdict!=='passed')stops.push('Record a passing outcome before accepting testing.');
-      if(!step.files.some(file=>['ci','logs','metrics'].includes(file.kind)))stops.push('Attach a recorded test result.');
+      const evidence=testing(step,state);
+      if(evidence.status==='conflict'||evidence.status==='incomplete')stops.push(evidence.reason);
     }
     if(phase==='critique'){
       if(step.verdict!=='passed')stops.push('Resolve or review remaining critique findings.');
@@ -141,7 +262,7 @@ function backend(db:DatabaseSync,ctx:Data) {
     const stages=order(state.kind).map(stage=>{
       const step=state.steps[stage];
       const allowed=disclosable&&(!step||valid(stage,step,false));
-      const current=allowed&&(!step||valid(stage,step,true));
+      const current=allowed&&(!step||valid(stage,step,true,state));
       const canReview=preceding&&current&&step&&!step.decision;
       const status:Status=!allowed||!current?'stale':!preceding?'waiting':!step?'ready':
         step.decision==='accept'?'accepted':step.decision==='revise'?'changes_requested':'pending';
@@ -157,7 +278,9 @@ function backend(db:DatabaseSync,ctx:Data) {
         investigationId:step.analysis.investigationId,purpose:step.analysis.purpose,title:step.analysis.title,
         summary:step.analysis.summary,text:step.analysis.text,gaps:step.analysis.gaps,citations:step.analysis.citations,
       }:undefined;
+      const evidence=stage==='testing'?testing(step,state):undefined;
       return {...base,text,files,diffs,verdict,note,analysis,approvalDigest,
+        ...(evidence&&{testingEvidence:{status:evidence.status,reason:evidence.reason}}),
         ...(canReview?{reviewToken:reviewToken(saved.revision,stage,step)}:{})};
     });
     return {schemaVersion:1,kind:state.kind,revision:saved.revision,currentStage,stages,history};
@@ -206,6 +329,11 @@ function backend(db:DatabaseSync,ctx:Data) {
       step.diffs=diffs;
     }
     if(stage==='testing'&&!chosen.length)fail(400,'Attach the snapshots used to record testing findings.');
+    if(stage==='testing'){
+      const evidence=testEvidence(step,state,chosen);
+      if(evidence.pin)step.testingPin=evidence.pin;
+      assessed.set(step,evidence);
+    }
     if(stage==='testing'||stage==='critique'){
       if(!reviewVerdicts.has(a.verdict))fail(400,'Record the outcome of this review.');
       step.verdict=a.verdict as Verdict;
@@ -221,7 +349,7 @@ function backend(db:DatabaseSync,ctx:Data) {
     const next:Journey={kind:state.kind,steps:{}};
     for(const key of before){
       const step=state.steps[key];
-      if(!step||step.decision!=='accept'||!valid(key,step,true))stale();
+      if(!step||step.decision!=='accept'||!valid(key,step,true,state))stale();
       next.steps[key]=step;
     }
     return next;
@@ -248,7 +376,7 @@ function backend(db:DatabaseSync,ctx:Data) {
     }
     if(op!=='journey.review')missing();
     const step=state.steps[stage];
-    if(!step||step.decision||!valid(stage,step,true)||a.reviewToken!==reviewToken(saved.revision,stage,step))stale();
+    if(!step||step.decision||!valid(stage,step,true,state)||a.reviewToken!==reviewToken(saved.revision,stage,step))stale();
     const decision=a.decision;
     if(decision!=='accept'&&decision!=='revise')fail(400,'Accept the proposal or request changes.');
     if(decision==='accept'&&blockers(stage,step,state).length)fail(409,'Resolve the stage’s stop conditions before accepting.', 'JOURNEY_BLOCKED');
@@ -283,7 +411,15 @@ function backend(db:DatabaseSync,ctx:Data) {
     state.steps[target]={text:analysis.summary,files:chosen.map(proof),links:chosen.map(link),analysis};
     return record(state,saved,target,target==='diagnosis'?'diagnosis_prepared':'research_prepared');
   }
-  return {handle,incident};
+  return {handle,incident,intakeSummary,approvals};
+}
+
+export function currentJourneyApprovals(db:DatabaseSync,ctx:Data,stages:ReadonlySet<string>) {
+  return backend(db,ctx,true).approvals(stages);
+}
+
+export function incomingSummary(db:DatabaseSync,ctx:Data) {
+  return backend(db,ctx).intakeSummary();
 }
 
 export function journey(db:DatabaseSync,op:string,ctx:Data,input:Data,trusted?:{card?:unknown}) {

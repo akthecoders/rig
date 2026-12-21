@@ -1,19 +1,19 @@
 import type {DatabaseSync} from 'node:sqlite';
 import type {Data} from './contracts.ts';
-import {providerUpdateAt} from './incoming.ts';
 import {attention} from './task-context.ts';
 import {sources} from './assistant.ts';
 
 const reasons=[
   'Checkpoint conflict','Stale review','Suggestion awaiting review','Open discussion',
   'Review changed file base','Document draft','Incident','Blocked','Unstable checks','Failed checks','Missing checks',
-  'Handover preview','Unfinished checkpoint','Unfinished workflow','Resume saved file draft','Checkpoint updated','Available'
+  'Handover preview','Assignment received','Unfinished checkpoint','Unfinished workflow','Resume saved file draft','Checkpoint updated','Available'
 ] as const;
 type Reason=typeof reasons[number];
 
 // Called in the same read transaction as workList. Each task gets the most
 // urgent visible reason. No contact with providers, marking read or changing focus.
-export function briefing(db:DatabaseSync,p:string|undefined,items:Data[],inbox?:string,usable:(project:string)=>boolean=()=>false){
+export function briefing(db:DatabaseSync,p:string|undefined,items:Data[],inbox?:string,usable:(project:string)=>boolean=()=>false,
+  intakeAllowed:(project:string)=>boolean=()=>false){
   const principal=db.prepare('SELECT principal_id FROM store_identity').get()?.principal_id;
   if(typeof principal!=='string')return {items:[],summary:'No available tasks'};
   const task='project_id=? AND work_item_id=? AND task_id=?';
@@ -53,7 +53,8 @@ export function briefing(db:DatabaseSync,p:string|undefined,items:Data[],inbox?:
   const blocked=db.prepare(`SELECT length(trim(json_extract(body,'$.blocker'))) AS n,saved_at
     FROM checkpoints JOIN sessions USING(${keys},session_id) WHERE ${task} AND revision=? AND principal_id=?`);
   const schedule=db.prepare('SELECT schedule FROM private_preferences WHERE project_id=? AND principal=?');
-  const onCall=new Map<string,boolean>(),hour=new Date().getHours();
+  const onCall=new Map<string,boolean>(),hour=new Date(Date.now()).getHours();
+  const access=new Map<string,boolean>();
   const onDuty=(projectId:string)=>{
     const cached=onCall.get(projectId);
     if(cached!==undefined)return cached;
@@ -79,6 +80,9 @@ export function briefing(db:DatabaseSync,p:string|undefined,items:Data[],inbox?:
     const state=checkpoints.get(principal,...ids);
     if(!state)continue;
     const privateSources=usable(projectId);
+    if(!access.has(projectId))access.set(projectId,privateSources&&intakeAllowed(projectId));
+    const checkpoint=blocked.get(...ids,state.head,principal);
+    const {active,checkpointPending,intake}=attention(db,ids,checkpoint?Number(state.head):0,principal,access.get(projectId));
     const {sourceAllowed,resolveSource}=sources(db,projectId,()=>privateSources);
     const allowed=(s:Data,current=false)=>s&&typeof s.routeId==='string'&&s.routeId.length>0&&sourceAllowed(s,current);
     const permits=(links:Data[],current=false)=>links.every(link=>allowed(JSON.parse(link.source_json),current));
@@ -86,16 +90,19 @@ export function briefing(db:DatabaseSync,p:string|undefined,items:Data[],inbox?:
     function offer(reason:Reason,time:number){
       // An explicit on-call schedule may promote an incident ahead of routine
       // draft retrieval while preserving priority for unresolved reviews.
-      const index=reason==='Incident'&&privateSources&&onDuty(projectId)
-        ?reasons.indexOf('Document draft')-0.5:reasons.indexOf(reason);
+      let index=reasons.indexOf(reason);
+      if(reason==='Incident'&&intake){
+        // Seen pages remain in attention without permanently pushing
+        // unseen assignments or unresolved checkpoints off the brief.
+        if(!intake.unreviewed)index=reasons.indexOf('Checkpoint updated')+0.5;
+        else index=onDuty(projectId)?reasons.indexOf('Document draft')-0.5:index-0.5;
+      }
       if(index<priority||index===priority&&time>at){
         priority=index;
         at=time;
         selected=reason;
       }
     }
-    const checkpoint=blocked.get(...ids,state.head,principal);
-    const {active,unreviewed:pending}=attention(db,ids,checkpoint?Number(state.head):0,principal);
     const visible=active.filter(signal=>{
       try{
         return signal.refs.length>0&&signal.refs.every(ref=>{
@@ -104,15 +111,17 @@ export function briefing(db:DatabaseSync,p:string|undefined,items:Data[],inbox?:
         });
       }catch{return false}
     });
-    const unreviewed=pending&&!!(checkpoint||visible.length);
+    const pending=checkpointPending&&!!(checkpoint||visible.length);
+    const unreviewed=pending||!!intake?.unreviewed;
     if(checkpoint?.n)offer('Blocked',Number(checkpoint.saved_at));
-    if(unreviewed){
+    if(pending){
       if(checkpoint)offer('Checkpoint updated',Number(checkpoint.saved_at));
       for(const s of visible)if(reasons.includes(s.reason as Reason))offer(s.reason as Reason,0);
     }
     if(state.conflict)offer('Checkpoint conflict',Number(state.conflictAt));
     if(state.drafts)offer('Unfinished checkpoint',Number(state.updated));
-    if(row.kind==='incident')offer('Incident',privateSources?providerUpdateAt(db,projectId,workItemId,taskId,principal)??0:0);
+    if(row.kind==='incident')offer('Incident',intake?.at??0);
+    else if(intake?.unreviewed)offer('Assignment received',intake.at);
     for(const r of reviews.all(...ids,principal)){
       const docIds=[...ids,r.document_id];
       const links=bodyLinks.all(...docIds,r.head);

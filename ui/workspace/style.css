@@ -596,3 +596,5 @@ dialog.aCompanion::backdrop {background:#03060e58;backdrop-filter:none}
   #studio .aTalkButton {padding:7px 12px;font-size:13px}
   .aConversing .aTalk {flex-direction:column;align-items:center;text-align:center}
 }
+dialog .voiceDestination { min-width:0; overflow-wrap:anywhere }
+dialog .voiceDestination p { margin:4px 0; color:var(--muted) }

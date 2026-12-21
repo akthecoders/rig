@@ -7,7 +7,7 @@ const filename=(hash:string)=>'Checks/Runner-'+hash+'.json';
 // A checkpoint is an explicit private file of supplied inputs, never an
 // authority or a stored verdict. Leave out diagnostics, raw output, model
 // requests, review tokens and suggested actions. The packet binds the scope.
-function checkpoint(scope:string[],result:Data,schemaVersion:1|2){
+export function checkpoint(scope:string[],result:Data,schemaVersion:1|2){
   const {deliveryId,revision,packetDigest,policy,attempt,observations,evidenceFileIds,assessmentDigest}=result;
   const record={schemaVersion,kind:'delivery-runner-observations',deliveryId,revision,packetDigest,
     policy,attempt,observations,evidenceFileIds,assessmentDigest};
@@ -20,8 +20,11 @@ export function runnerCheckpoint(scope:string[],result:Data){
   return checkpoint(scope,result,result.resultVersion);
 }
 
-export function saveRunnerCheckpoint(workspace:Workspace,scope:string[],reviewed:Data,expected:unknown){
+export function saveRunnerCheckpoint(workspace:Workspace,scope:string[],reviewed:Data,expected:unknown,conflict:unknown){
   if(reviewed.resultVersion!==2)fail(409,'This legacy checkpoint is read-only.','LEGACY_CHECKPOINT');
+  if(reviewed.resultStatus==='history_unavailable')
+    fail(409,'The saved attempt history is unavailable. Start a separate comparison.','RUNNER_HISTORY');
+  if(reviewed.conflictDigest!==conflict)stale();
   const {checkpointDigest,record}=runnerCheckpoint(scope,reviewed);
   if(checkpointDigest!==expected)stale();
   // Checkpoints are create-only. A lost acknowledgment is resolved through

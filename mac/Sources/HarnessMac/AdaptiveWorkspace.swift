@@ -229,6 +229,7 @@ struct GoalOptionReview: Identifiable {
     let expiry: Date
     let resources: [GoalResourceChoice]
     let omittedResources: Int
+    let matchedResources: Int?
 
     static func available(_ goal:Record) -> Bool {
         ["open","partial","blocked","preview"].contains(goal.str("status")) &&
@@ -238,7 +239,7 @@ struct GoalOptionReview: Identifiable {
         Self.available(goal) && goal.str("goalId") == goalId && goal.str("revision") == revision &&
             goal.str("reviewToken") == reviewToken && expiry > now
     }
-    init(_ result:Record, goal:Record, compared:Bool, now:Date = .now) throws {
+    init(_ result:Record, goal:Record, compared:Bool, filtered:Bool = false, now:Date = .now) throws {
         let catalog = result.obj("catalog")
         guard result.int("version") == 1, let ms = result["expiresAt"] as? Double, ms > 0,
               ms <= 9_007_199_254_740_991, ms.rounded() == ms,
@@ -258,6 +259,14 @@ struct GoalOptionReview: Identifiable {
             guard compared, let count = value as? Int, count >= 0 else { throw BridgeError.failed }
             omittedResources = count
         } else { omittedResources = 0 }
+        if compared && filtered {
+            guard let count = catalog["matchedResources"] as? Int, count >= choices.count,
+                  count - choices.count == omittedResources else { throw BridgeError.failed }
+            matchedResources = count
+        } else {
+            guard catalog["matchedResources"] == nil else { throw BridgeError.failed }
+            matchedResources = nil
+        }
         status = catalog.str("status")
         token = compared ? "" : catalog.str("token")
         goalId = result.str("goalId")
@@ -297,6 +306,34 @@ private struct GoalOptionsView: View {
     @State private var review: GoalOptionReview?
     @State private var resource = ""
     @State private var pending: GoalResourceReview?
+    @State private var resourceFilter = ""
+    @State private var filterRevision = UUID()
+
+    private var query: String { resourceFilter.trimmingCharacters(in:.whitespacesAndNewlines) }
+
+    private var validFilter: Bool {
+        let text = query
+        if text.isEmpty { return true }
+        guard text.utf16.count <= 96 else { return false }
+        var hasWord = false
+        for scalar in text.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .decimalNumber, .letterNumber, .otherNumber:
+                hasWord = true
+            default:
+                if !" ._-".unicodeScalars.contains(scalar) { return false }
+            }
+        }
+        return hasWord
+    }
+
+    private func editFilter(_ text: String) {
+        guard !resourceFilter.utf8.elementsEqual(text.utf8) else { return }
+        filterRevision = UUID()
+        clearReview()
+        resourceFilter = text
+    }
 
     private func clearReview() {
         review = nil
@@ -305,18 +342,21 @@ private struct GoalOptionsView: View {
     }
 
     private func find(comparing previous:GoalOptionReview? = nil) {
-        guard c.current, !c.busy, GoalOptionReview.available(goal) else { return }
+        guard c.current, !c.busy, validFilter, GoalOptionReview.available(goal) else { return }
+        let filter = query, revision = filterRevision
         var fields: Record = ["goalId":goal.str("goalId"),"expectedRevision":goal.str("revision"),"reviewToken":goal.str("reviewToken")]
+        if !filter.isEmpty { fields["resourceFilter"] = filter }
         if let previous {
             guard review?.id == previous.id, previous.current(goal), !previous.token.isEmpty else { review = nil; return }
             fields["connectorToken"] = previous.token
         }
         clearReview()
         c.perform {
-            guard goal.str("goalId") == fields.str("goalId"), goal.str("revision") == fields.str("expectedRevision"),
+            guard filterRevision == revision, goal.str("goalId") == fields.str("goalId"), goal.str("revision") == fields.str("expectedRevision"),
                   goal.str("reviewToken") == fields.str("reviewToken"), previous?.current(goal) != false else { return }
             let response = try await c.call("goal.options",fields,task:true)
-            let result = try GoalOptionReview(response,goal:goal,compared:previous != nil)
+            guard filterRevision == revision else { return }
+            let result = try GoalOptionReview(response,goal:goal,compared:previous != nil,filtered:!filter.isEmpty)
             if let previous {
                 guard previous.current(goal), previous.sources == result.sources else {
                     throw RequestError(code:"STALE_REVISION",reason:"Refresh this goal before comparing sources again.")
@@ -326,13 +366,16 @@ private struct GoalOptionsView: View {
         }
     }
     private func read(_ choice: GoalResourceChoice, from options: GoalOptionReview) {
-        guard c.current, !c.busy, options.current(goal), review?.id == options.id, resource == choice.id else { return }
+        guard c.current, !c.busy, validFilter, options.current(goal), review?.id == options.id, resource == choice.id else { return }
+        let filter = query, revision = filterRevision
         clearReview()
         c.perform {
-            guard options.current(goal) else { return }
-            let fields: Record = ["goalId":options.goalId,"expectedRevision":options.revision,
+            guard filterRevision == revision, options.current(goal) else { return }
+            var fields: Record = ["goalId":options.goalId,"expectedRevision":options.revision,
                                   "reviewToken":options.reviewToken,"resourceToken":choice.id]
+            if !filter.isEmpty { fields["resourceFilter"] = filter }
             let row = try await c.call("goal.resourcePreview",fields,task:true)
+            guard filterRevision == revision, options.current(goal) else { return }
             pending = try GoalResourceReview(row,choice:choice,options:options,goal:goal)
         }
     }
@@ -344,8 +387,15 @@ private struct GoalOptionsView: View {
         }
     }
     @ViewBuilder private func resourcePicker(_ options: GoalOptionReview) -> some View {
-        if options.omittedResources > 0 {
-            Text("Showing \(options.resources.count) text resources, with closer matches first. Other resources omitted · \(options.omittedResources)")
+        if let count = options.matchedResources {
+            if count == 0 {
+                Text("No matching text resources. Try fewer terms or clear the filter and find options again.")
+            } else {
+                Text("Showing \(options.resources.count) of \(count) matches, with exact titles first.")
+                if options.omittedResources > 0 { Text("Add another term to narrow the list.") }
+            }
+        } else if options.omittedResources > 0 {
+            Text("Showing \(options.resources.count) text resources, with closer matches first. Filter by source or title to find \(options.omittedResources) more.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         if !options.resources.isEmpty {
@@ -409,7 +459,21 @@ private struct GoalOptionsView: View {
             HStack {
                 Text("Options for open checks").font(.headline)
                 Spacer()
-                if pending == nil { Button("Find options") { find() }.accessibilityIdentifier("rig.goal.findOptions") }
+                if pending == nil {
+                    Button("Find options") { find() }.disabled(!validFilter).accessibilityIdentifier("rig.goal.findOptions")
+                }
+            }
+            TextField("Filter MCP text resources by source or title (optional)",
+                      text:Binding(get:{resourceFilter},set:editFilter))
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("rig.goal.resourceFilter")
+                .onSubmit { find() }
+            if validFilter {
+                Text("Each term must match. Rig filters names on this device. Editing clears the current options and preview.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text("Use up to 96 characters with at least one letter or number. Spaces, dots, hyphens and underscores are allowed.")
+                    .font(.callout)
             }
             if let pending, pending.expiry > .now {
                 preview(pending)
@@ -443,7 +507,11 @@ private struct GoalOptionsView: View {
             }
         }
         .onChange(of:c.busy) { _,busy in if busy { clearReview() } }
-        .onDisappear(perform:clearReview)
+        .onDisappear {
+            filterRevision = UUID()
+            resourceFilter = ""
+            clearReview()
+        }
     }
 }
 

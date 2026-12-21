@@ -8,6 +8,7 @@ import {sampleEvents} from '../fixtures/events.ts';
 import {join} from 'node:path';
 import {newRegistry} from '../src/registry.ts';
 import {newWorkspace} from '../src/rpc.ts';
+import {digest} from '../src/contracts.ts';
 import type {Data} from '../src/contracts.ts';
 
 async function setup(t:TestContext){
@@ -272,6 +273,12 @@ test('scoped feed prepares a PRD and a diagnosis before opening, fences reviews 
   await send('feed.stop',{contextId});
   const ids=()=>store.db.prepare('SELECT task_id taskId,work_item_id workItemId,session_id sessionId FROM incoming_receipts ORDER BY rowid').all();
   const [prd,page]=ids();
+  const unreviewed=async()=>(await call('inbox.list',{state:'unreviewed'})).items.map((row:Data)=>row.taskId);
+  assert.deepEqual((await unreviewed()).sort(),[prd.taskId,page.taskId].sort());
+  const original=await call('work.get',{workItemId:prd.workItemId,taskId:prd.taskId});
+  assert.equal(original.checkpointRevision,'0');
+  await call('work.review',{...prd,reviewToken:original.reviewToken});
+  assert.deepEqual(await unreviewed(),[page.taskId]);
   assert.equal((await call('file.list',one)).files.length,0);
   const incident=await call('journey.get',page);
   assert.match(incident.stages[1].analysis.text,/1800/);
@@ -301,6 +308,45 @@ test('scoped feed prepares a PRD and a diagnosis before opening, fences reviews 
   await draft('testing',{verdict:'not_run',fileIds:[source.fileId]});
   await assert.rejects(accept('testing'),{status:409});
   const ci=await call('file.import',{...prd,kind:'ci',name:'ci.txt',text:'Synthetic results. Checked the 8 MiB boundary and one byte above. Passed.'});
+  await draft('testing',{verdict:'passed',fileIds:[ci.fileId]});
+  const testing=()=>view.stages.find((r:Data)=>r.stage==='testing');
+  assert.equal(testing().testingEvidence.status,'manual');
+  const ticketId=files.find(f=>f.kind==='ticket')!.fileId;
+  const proposal=await call('delivery.prepare',{...prd,expectedTaskRevision:'1',repository:'receipts/editor',base:'main',head:'upload/size',
+    fileIds:[source.fileId],plan:{requirementFileId:ticketId,summary:'Raise the limit',risks:['Large files'],checks:['unit']},
+    critique:{findings:[],openQuestions:[]},pr:{title:'Receipt limit',body:'Update the cap',rollback:'Restore the original cap'}});
+  const key={...prd,deliveryId:proposal.deliveryId,expectedTaskRevision:'1',expectedRevision:proposal.revision};
+  const policy={toolchain:'node',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:16384};
+  const evidenceFileIds:string[]=[];
+  const assess=()=>call('delivery.assessChecks',{...key,policy,evidenceFileIds});
+  const storeReport=async({checks,...target}:Data,failed:boolean,label:string)=>{
+    const checkId=checks[0],observer=target.stage==='withheld'?'independent':'author';
+    const report={...target,observer,checks:[{receiptId:label,checkId,checkDigest:digest(checkId),observedAt:Date.now(),
+      outcome:failed?'failed':'passed'}]};
+    return (await call('file.import',{...prd,kind:'ci',name:label+'.json',text:JSON.stringify(report)})).fileId;
+  };
+  const initialReports=(await assess()).reportTargets;
+  const failed=await storeReport(initialReports[1],true,'prior-failure');
+  for(const r of initialReports)evidenceFileIds.push(await storeReport(r,r.stage==='baseline','result-'+r.stage));
+  await draft('testing',{verdict:'passed',fileIds:[failed]});
+  assert.equal(testing().testingEvidence.status,'conflict');
+  await assert.rejects(accept('testing'),{status:409});
+  const submitReport=()=>draft('testing',{verdict:'passed',fileIds:[evidenceFileIds[1]]});
+  await submitReport();
+  assert.equal(testing().testingEvidence.status,'incomplete');
+  await assert.rejects(accept('testing'),{status:409});
+  await call('delivery.review',{...key,reviewDigest:proposal.reviewDigest,checkReview:(await assess()).checkReview});
+  const pendingEvidence=(await call('journey.get',prd)).stages.find((s:Data)=>s.stage==='testing');
+  assert.equal(pendingEvidence.testingEvidence.status,'incomplete');
+  assert.ok(pendingEvidence.blockers.length);
+  await assert.rejects(accept('testing'),{status:409});
+  await submitReport();
+  assert.equal(testing().testingEvidence.status,'reported');
+  assert.equal(testing().testingEvidence.pin,undefined);
+  await accept('testing');
+  const hidden=await call('file.open',{...prd,fileId:evidenceFileIds[2]});
+  await call('file.remove',{...prd,fileId:hidden.fileId,baseDigest:hidden.baseDigest,expectedRevision:hidden.revision});
+  assert.equal((await call('journey.get',prd)).stages.find((s:Data)=>s.stage==='testing').status,'stale');
   await draft('testing',{verdict:'passed',fileIds:[ci.fileId]});await accept('testing');
   const critique=await runPlan(call,prd,'review',{fileIds:[source.fileId,ci.fileId]});
   await draft('critique',{verdict:'passed',fileIds:[source.fileId],investigationId:critique.cardId});
@@ -555,4 +601,79 @@ test('withdrawing a reviewed skill elsewhere removes the teaching session from p
   const removed=await call('skill.withdraw',{...one,expectedTaskRevision:'1',skillId:origin.skillId,expectedRevision:origin.revision});
   assert.ok(removed.privateHintsChanged);
   assert.equal(await hint(),undefined);
+});
+
+test('personal evidence and workflow suggestions require three live approved journeys including sibling sources',async t=>{
+  const {call,restart,store}=await setup(t);
+  await call('preference.configure',{expectedRevision:'0',learning:true,patternLearning:true});
+  async function incident(i:number){
+    const event={...sampleEvents[1],title:'Bay '+i+' delay',reference:'BAY-'+i,id:'bay-'+i};
+    await call('trigger.import',{event});
+    const {workItemId,taskId}=(await call('work.list')).items.find((item:Data)=>item.reference===event.reference);
+    const {incoming}=await call('work.get',{workItemId,taskId});
+    const scope={workItemId,taskId,sessionId:incoming.sessionId};
+    const accept=async()=>{
+      let view=await call('journey.get',scope);
+      for(const stage of ['ticket','diagnosis']){
+        const row=view.stages.find((s:Data)=>s.stage===stage);
+        assert.ok(row.reviewToken,JSON.stringify(view.stages.map((s:Data)=>[s.stage,s.status])));
+        view=await call('journey.review',{...scope,stage,expectedRevision:view.revision,decision:'accept',
+          reviewToken:row.reviewToken,note:'Reviewed the fictional observations.'});
+      }
+    };
+    const read=()=>call('work.get',scope);
+    const file=async(kind:string)=>{
+      const {fileId}=(await call('file.list',scope)).files.find((s:Data)=>s.kind===kind);
+      return call('file.open',{...scope,fileId});
+    };
+    return {scope,accept,read,file};
+  }
+  const tasks=await Promise.all([1,2,3,4].map(incident));
+  const patterns=async()=>(await call('preference.list')).patterns;
+  for(const item of tasks.slice(0,3))await item.accept();
+  await restart();
+  const suggested=async()=>(await tasks[3].read()).evidenceSuggestion;
+  assert.deepEqual(await patterns(),[{patternId:'incident.compare-signals',tasks:3}]);
+  assert.equal((await suggested()).tasks,3);
+  await tasks[3].accept();
+  assert.ok(!(await suggested()));
+  const replace=async(i:number,kind:string)=>{
+    const {fileId,baseDigest,revision}=await tasks[i].file(kind);
+    await call('file.replace',{...tasks[i].scope,fileId,baseDigest,expectedRevision:revision,text:'New observation to review.'});
+  };
+  // An invalidated acceptance is neither a suppression nor a contribution.
+  await replace(3,'logs');
+  assert.equal((await suggested()).tasks,3);
+  const {fileId,baseDigest}=await tasks[0].file('metrics');
+  await call('file.saveDraft',{...tasks[0].scope,fileId,baseDigest,expectedRevision:'0',expectedTaskRevision:'1',text:'My private annotation.'});
+  assert.equal((await suggested()).tasks,3);
+  await replace(0,'logs');
+  assert.equal(await suggested(),undefined);
+  assert.deepEqual(await patterns(),[]);
+  const prefs=await call('preference.list');
+  await call('preference.forget',{expectedRevision:prefs.revision,what:'history'});
+  for(const table of ['private_evidence_reviews','private_pattern_reviews','private_patterns'])
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM '+table).get()?.n,0);
+});
+
+test('opted-in next-step predictions count approved coordinated drafts without copying the changes',async t=>{
+  const {call,store}=await setup(t);
+  await call('preference.configure',{expectedRevision:'0',nextStepLearning:true});
+  for(let n=1;n<=4;n++){
+    const {workItemId}=await call('work.create',{kind:'feature',title:'Plan capacity '+n});
+    const {taskId}=await call('task.create',{workItemId,target:'checkout',objective:'Set the capacity',expectedRevision:'1'});
+    const {sessionId}=await call('session.open',{workItemId,taskId});
+    const scope={workItemId,taskId,sessionId};
+    const {fileId}=await call('file.import',{...scope,name:'count-'+n+'.ts',kind:'source',text:'export const n=1;'});
+    await call('goal.open',{...scope,expectedTaskRevision:'1',outcome:'Plan capacity for venue '+n});
+    const hint=(await call('work.get',scope)).nextStepSuggestion;
+    if(n===4)assert.match(hint.suggestion,/draft a file change/);
+    else assert.equal(hint,undefined);
+    const input={...scope,expectedTaskRevision:'1',fileIds:[fileId]};
+    const {basis}=await call('delivery.changeOpen',input);
+    const change={...input,basis,edits:[{fileId,text:'export const n=2;'}]};
+    const preview=await call('delivery.changePreview',change);
+    await call('delivery.changeSave',{...change,previewDigest:preview.previewDigest});
+  }
+  assert.doesNotMatch(JSON.stringify(store.db.prepare('SELECT * FROM private_step_events').all()),/export|\.ts|capacity|venue/);
 });

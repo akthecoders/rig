@@ -285,13 +285,27 @@ private struct DiscussionDetail: View {
                 TextField("Your proposed wording",text:$m.replacement,axis:.vertical)
                     .lineLimit(2...10).focused(focus,equals:.wording).id(DiscussionFocus.wording)
                     .onKeyPress(keys:[.tab, KeyEquivalent("\u{19}")]) { tab($0,from:.wording) }
+                    .onChange(of:m.replacement) { _,_ in
+                        if m.discussion["rewriteFallback"] != nil && m.rewriteFallbackModel == nil {
+                            m.discussion["rewriteFallback"] = nil
+                        }
+                    }
+                if let fallback = m.rewriteFallbackModel {
+                    Text(verbatim:"Chat fallback · " + fallback).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
                 let labExample = m.relayTask && m.isFeature && m.body.rows("blocks").contains { $0.str("type") == "retry" }
-                if m.voice.canRewrite {
+                if m.body["sourcesCurrent"] as? Bool == false {
+                    Text("Reopen the original session and check the document sources before sending.").font(.caption)
+                } else if m.voice.canRewrite {
                     Button("Draft with AI",systemImage:"sparkles") {
                         m.run { try await m.draftWithAI(); focus.wrappedValue = .wording }
                     }.help(!m.voice.chatDestination.isEmpty ? "Send the saved passage and discussion to \(m.voice.chatDestination) for a draft" :
                              "Draft wording on this device from the saved passage and discussion")
-                        .disabled(m.pendingDiscussion || !m.suggestion.isEmpty)
+                        .disabled(m.pendingDiscussion || !m.suggestion.isEmpty || pendingID != nil || thread["nextCursor"] != nil)
+                    if thread["nextCursor"] != nil {
+                        Text("Only part of the discussion is visible. Enter your wording manually.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Button(labExample && m.replacement.isEmpty ? "Lab retry suggestion" : "Preview wording",systemImage:"text.quote") {
                     m.run { try await m.inspect() }

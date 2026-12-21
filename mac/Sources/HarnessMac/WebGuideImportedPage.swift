@@ -229,6 +229,7 @@ struct WebGuideImportedPage: Identifiable {
         }
 
         static func label(_ element: XMLElement, section: Bool = false) -> String? {
+            guard !skipped(element) else { return nil }
             if let label = element.attribute(forName: "aria-label")?.stringValue.flatMap(clean) { return label }
             if section {
                 let tags = ["h1", "h2", "h3", "h4", "h5", "h6"]
@@ -288,16 +289,12 @@ struct WebGuideImportedAnchor: Codable, Equatable {
         let copies = pages.filter { $0.id == pageID }
         guard let page = copies.first else { return .missing }
         guard copies.count == 1 else { return .ambiguous }
-        let exact = page.targets.filter { $0.role == role && $0.fingerprint == fingerprint }
-        if let target = exact.first {
-            guard exact.count == 1, isDistinct(target, in: page.targets) else { return .ambiguous }
-            return .exact(target)
-        }
+        let exact = match(in: page.targets)
+        guard exact == .missing else { return exact }
         // No ordinal matching. A previous label or element ID may suggest a new
         // highlight for review, but neither can resolve the original step.
-        let prior = previous.filter { $0.role == role && $0.fingerprint == fingerprint }
-        guard let original = prior.first else { return .missing }
-        guard prior.count == 1, isDistinct(original, in: previous) else { return .ambiguous }
+        let prior = match(in: previous)
+        guard case let .exact(original) = prior else { return prior }
         let proposed = page.targets.filter {
             $0.role == role && ($0.label == original.label ||
                 (original.elementKey != nil && $0.elementKey == original.elementKey))
@@ -307,9 +304,103 @@ struct WebGuideImportedAnchor: Codable, Equatable {
         return .replacement(target)
     }
 
+    func match(in targets: [WebGuideImportedPage.Target]) -> Recovery {
+        let matches = targets.filter { $0.role == role && $0.fingerprint == fingerprint }
+        guard let target = matches.first else { return .missing }
+        guard matches.count == 1, isDistinct(target, in: targets) else { return .ambiguous }
+        return .exact(target)
+    }
+
     private func isDistinct(_ target: WebGuideImportedPage.Target, in targets: [WebGuideImportedPage.Target]) -> Bool {
         guard let key = target.elementKey else { return true }
         return targets.filter { $0.elementKey == key }.count == 1
+    }
+}
+
+// Compare only projected targets from two user-selected copies. These
+// results carry no rendered page, load ticket, path or replay permission.
+struct WebGuideOutlineReview {
+    typealias Target = WebGuideImportedPage.Target
+    enum State: Equatable { case exact, replacement, missing, ambiguous, unmatched }
+    struct Row: Identifiable {
+        let state: State
+        let before, after: Target?
+        var id: String { before.map { "before/" + $0.id } ?? "after/" + (after?.id ?? "") }
+    }
+    let rows: [Row]
+
+    init(previous: [Target], page: WebGuideImportedPage) {
+        var matches = Set<String>()
+        var results: [Row] = []
+        for original in previous {
+            let anchor = WebGuideImportedAnchor(pageID:page.id,target:original)
+            guard case .exact = anchor.match(in:previous) else {
+                results.append(Row(state:.ambiguous,before:original,after:nil))
+                continue
+            }
+            let state: State
+            let current: Target?
+            switch anchor.recovery(in:[page],previous:previous) {
+            case .exact(let target): state = .exact; current = target
+            case .replacement(let target): state = .replacement; current = target
+            case .ambiguous: state = .ambiguous; current = nil
+            case .missing: state = .missing; current = nil
+            }
+            results.append(Row(state:state,before:original,after:current))
+        }
+        // One current control cannot account for two previous controls.
+        let candidates = Dictionary(grouping:results.compactMap(\.after),by:\.id)
+        for index in results.indices {
+            guard let target = results[index].after else { continue }
+            if results[index].state == .replacement, candidates[target.id]?.count != 1 {
+                results[index] = Row(state:.ambiguous,before:results[index].before,after:nil)
+            } else {
+                matches.insert(target.id)
+            }
+        }
+        for target in page.targets where !matches.contains(target.id) {
+            results.append(Row(state:.unmatched,before:nil,after:target))
+        }
+        rows = results
+    }
+}
+
+// Match each step independently of the visible page and of its position
+// within the outline. Only an exact step can be offered for live verification.
+struct WebGuideLessonReview {
+    typealias Target = WebGuideImportedPage.Target
+    enum State: Equatable { case exact, replacement, missing, ambiguous, missingPage }
+    struct Row: Identifiable {
+        let id: Int
+        let step: WebGuideImportedAnchor
+        let state: State
+        let target: Target?
+    }
+    let rows: [Row]
+    var exactCount: Int { rows.filter { $0.state == .exact }.count }
+    var missingPageIDs: [String] {
+        Set(rows.filter { $0.state == .missingPage }.map { $0.step.pageID }).sorted()
+    }
+
+    init(steps: [WebGuideImportedAnchor], pages: [WebGuideImportedPage], previous: [String:[Target]] = [:]) {
+        rows = steps.enumerated().map { index,step in
+            let state: State
+            let current: Target?
+            switch step.recovery(in:pages,previous:previous[step.pageID] ?? []) {
+            case .exact(let target): state = .exact; current = target
+            case .replacement(let target): state = .replacement; current = target
+            case .ambiguous: state = .ambiguous; current = nil
+            case .missing:
+                state = pages.contains(where:{ $0.id == step.pageID }) ? .missing : .missingPage
+                current = nil
+            }
+            return Row(id:index,step:step,state:state,target:current)
+        }
+    }
+
+    func restartRequired(at index: Int, replacing ids: Set<String>) -> Bool {
+        guard rows.indices.contains(index) else { return true }
+        return rows.prefix(index).contains { ids.contains($0.step.pageID) }
     }
 }
 

@@ -1,9 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
-import {contextSchema,taskContext,markReviewed,snapshotContext,type ObservedHead} from './task-context.ts';
+import {contextSchema,intakeSeenSchema,taskContext,markReviewed,snapshotContext,type ObservedHead} from './task-context.ts';
 import {installCatalog} from './lab/catalog.ts';
-import {preferenceSchema,patternSchema,evidenceChoiceSchema} from './preferences.ts';
+import {preferenceSchema,patternSchema,evidenceChoiceSchema,patternReviewSchema} from './preferences.ts';
 import {templateSchema} from './guide-templates.ts';
 import {journeySchema} from './journey.ts';
 import {fileSchema} from './source-files.ts';
@@ -19,7 +19,7 @@ import {contextSchema as mapSchema} from './context/index.ts';
 import {skillSchema} from './skills/index.ts';
 import {requirementLinksSchema} from './delivery/requirement-links.ts';
 import {designLinksSchema} from './delivery/design-links.ts';
-import {deliverySchema,reversalSchema} from './delivery/index.ts';
+import {deliverySchema,reversalSchema,runnerHistorySchema,backfillRunnerHistory} from './delivery/index.ts';
 
 const T='project_id,work_item_id,task_id';
 const where='project_id=? AND work_item_id=? AND task_id=?';
@@ -90,7 +90,10 @@ nextStepSchema,
 designLinksSchema,
 requirementLinksSchema,
 goalResourceSchema,
-documentGoalSchema
+documentGoalSchema,
+runnerHistorySchema,
+patternReviewSchema,
+intakeSeenSchema
 ];
 export const workspaceSchemaVersion=migrations.length;
 export function transaction<T>(db:DatabaseSync,fn:()=>T):T{
@@ -108,6 +111,7 @@ export function upgrade(db:DatabaseSync) {
   const prior=validateSchema(db);
   for(let i=prior.length;i<migrations.length;i++)transaction(db,()=>{
     if(i===4)installDocuments(db);else if(i===5)installCatalog(db);else db.exec(migrations[i]);
+    if(migrations[i]===runnerHistorySchema)backfillRunnerHistory(db);
     if(i===0)db.prepare('INSERT INTO store_identity VALUES(?,?,?,?)').run(randomUUID(),randomUUID(),randomUUID(),randomUUID());
     if(i===1){
       const owner=db.prepare('SELECT principal_id FROM store_identity').get()!;
@@ -162,7 +166,7 @@ export function session(db:DatabaseSync,p:string,a:Data,principal:string,open=fa
   return {sessionId:sid,taskRevision:String(task.revision),checkpointRevision:String(task.head)};
 }
 const fields='objective failedApproaches blocker nextStep unresolved';
-export function work(db:DatabaseSync,op:string,p:string,a:Data,principal:string,lastHead?:ObservedHead):Data{
+export function work(db:DatabaseSync,op:string,p:string,a:Data,principal:string,lastHead?:ObservedHead,canUseIntake=false):Data{
   if(op==='work.create')return createWork(db,p,a.title,a.kind??'feature',a.reference);
   if(op==='task.create'){
     const w=id(a.workItemId);
@@ -200,10 +204,10 @@ export function work(db:DatabaseSync,op:string,p:string,a:Data,principal:string,
       sessionId:d.session_id,draftId:d.draft_id,revision:String(d.revision),baseRevision:String(d.base),...compare(d,head),conflict:d.base!==task.head
     }));
     return {taskId:a.taskId,workItemId:a.workItemId,taskRevision:String(task.revision),checkpointRevision:String(task.head),checkpoint:head,sessions,drafts,
-      ...taskContext(db,keys,Number(task.head),principal,observed())};
+      ...taskContext(db,keys,Number(task.head),principal,observed(),canUseIntake)};
   }
   session(db,p,a,principal);
-  if(op==='work.review')return markReviewed(db,keys,Number(task.head),principal,a.reviewToken);
+  if(op==='work.review')return markReviewed(db,keys,Number(task.head),principal,a.reviewToken,canUseIntake);
   const dkey=[...keys,a.sessionId,a.draftId===undefined&&op==='work.saveDraft'?randomUUID():id(a.draftId)];
   const query=where+' AND session_id=? AND draft_id=?';
   const d=db.prepare('SELECT * FROM drafts WHERE '+query).get(...dkey);

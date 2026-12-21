@@ -1,4 +1,5 @@
-import {decode,digest,expected,fail,id,isRecord,only,textField,type Data} from '../contracts.ts';
+import {decodeIntegerRecord,digest,expected,fail,id,isRecord,only,textField,type Data} from '../contracts.ts';
+import {Fault} from '../registry.ts';
 import {digestText,type PatchTarget} from './patch.ts';
 import {summarize,type Summary} from './json-test-reports.ts';
 
@@ -53,7 +54,16 @@ function diagnostic(input:unknown):Finding|undefined{
   return {fileId:id(input.fileId),line:input.line,message};
 }
 export function readCheckReport(text:string):Report{
-  return validateCheckReport(decode(text));
+  return validateCheckReport(decodeIntegerRecord(text));
+}
+// A historical receipt may predate strict integer tokens. Never reinterpret
+// a rounded value as an exact observation or prevent opening the workspace.
+export function retainedCheckReport(text:string):Report|undefined{
+  try{return readCheckReport(text)}
+  catch(error){
+    if(error instanceof Fault&&error.status===400)return;
+    throw error;
+  }
 }
 export function validateCheckReport(input:unknown):Report{
   if(!isRecord(input))fail(400,'Choose a version 1 delivery check report.');

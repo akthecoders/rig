@@ -1,6 +1,7 @@
 import {normalizeResearch,researchAnchorMatches,researchAnchors} from './runtime-rank.ts';
 import {prepareResponsibility} from './responsibility.ts';
 import {prepareQuantity} from './quantity.ts';
+import {prepareDurationClaim} from './duration-support.ts';
 
 export type CitedSpan={source:string;quote:string};
 
@@ -91,14 +92,22 @@ export function supportsClaims(question:string,answer:string,spans:CitedSpan[],l
   const anchors=researchAnchors(question);
   if(spans.some(({quote})=>anchors.some(anchor=>!researchAnchorMatches(anchor,quote))))return false;
   const copied=spans.length===1&&answer.trim()===spans[0].source.trim()&&spans[0].quote.trim()===spans[0].source.trim();
+  const duration=prepareDurationClaim(question);
   if(qualified(answer)||spans.some(span=>qualified(span.source))){
-    const request=prepareResponsibility(question)??prepareQuantity(question);
+    const request=prepareResponsibility(question)??prepareQuantity(question)??duration;
     return copied&&(!request||researchAnchorMatches({type:'quote',text:request.subject},answer));
   }
   if(!copied&&/^(?:yes|no|true|false)\b/i.test(answer.trim()))return false;
   // Unrecognized numeric spellings and concatenated units must not evade
   // comparison merely because the recognizer did not match them.
   if(!copied&&/\p{N}/u.test(answer.replace(literal,'')))return false;
+  if(duration){
+    // Parse the complete answer and each complete quotation independently.
+    // Only the answer can omit the requested subject or metric.
+    const claim=duration.read(answer,true);
+    return !!claim&&spans.length>0&&spans.every(({source,quote})=>
+      source.trim()===quote.trim()&&duration.read(quote)===claim);
+  }
   const facts=(text:string)=>[...text.matchAll(literal)].map(([value])=>value.replace(/[ \t]/g,''));
   const request=prepareQuantity(question);
   if(request){

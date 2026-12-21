@@ -871,9 +871,24 @@ test('runner denies dispatch, fences mixed reports and reconciles one reviewed p
   const other=await file('unsaved.md','a');
   const open=(fileId:string)=>call('file.open',{...scope,fileId});
   await call('file.saveDraft',{...edit,fileId:other,baseDigest:(await open(other)).baseDigest,expectedRevision:'0',text:'b'});
+  const lookup=()=>call('delivery.get',{...scope,deliveryId:key.deliveryId});
+  assert.equal((await lookup()).reversal,undefined);
   const preview=await call('delivery.reversalPreview',key);
   await assert.rejects(call('delivery.reversalReview',{...key,previewDigest:digest('unrelated')}));
   const {reviewId}=await call('delivery.reversalReview',{...key,previewDigest:preview.previewDigest});
+  assert.equal((await lookup()).reversal.reviewId,reviewId);
+  assert.equal((await lookup()).reversal.status,'reviewed');
+  assert.equal((await lookup()).canPreviewReversal,true);
+  const {reviewedAt,expiresAt}=(await lookup()).reversal;
+  const time=t.mock.method(Date,'now',()=>reviewedAt-1);
+  try{
+    assert.equal((await lookup()).reversal.status,'stale');
+    await assert.rejects(call('delivery.reversalApply',{...key,reviewId}),{status:409});
+    assert.notEqual((await open(fileId)).text,before);
+    time.mock.mockImplementation(()=>expiresAt);
+    assert.equal((await lookup()).reversal.status,'expired');
+    await assert.rejects(call('delivery.reversalApply',{...key,reviewId}),{status:409});
+  }finally{time.mock.restore()}
   const request=randomUUID();
   const reversed=await call('delivery.reversalApply',{...key,reviewId},false,request);
   assert.equal(reversed.status,'reversed');
@@ -882,6 +897,14 @@ test('runner denies dispatch, fences mixed reports and reconciles one reviewed p
   assert.deepEqual((await call('delivery.reversalStatus',{...scope,deliveryId:key.deliveryId,reviewId})).receipt,reversed.receipt);
   assert.equal((await open(fileId)).text,before);
   assert.equal((await open(other)).text,'b');
+  const completed=(await lookup()).reversal;
+  assert.equal(completed.status,'reversed');
+  assert.equal(completed.draftsCurrent,true);
+  assert.equal((await lookup()).canPreviewReversal,false);
+  assert.deepEqual(completed.receipt,reversed.receipt);
+  const then=await open(fileId);
+  await call('file.saveDraft',{...edit,fileId,baseDigest:then.baseDigest,expectedRevision:then.draftRevision,text:'let replicas=4;'});
+  assert.equal((await lookup()).reversal.draftsCurrent,false);
 });
 
 test('live folder and loose HEAD are bound to reviewed bytes and movement blocks a preview without writes',async t=>{
@@ -2536,7 +2559,7 @@ test('tracked source rechecks the approved selection after restart and retires w
 test('one reviewed MCP resource stays with its goal, never becomes executable, public or design input',async t=>{
   const uri='catalog://local/stock',name='Stock demand',mimeType='text/plain';
   const methods:string[]=[],requests:string[]=[];
-  let version='1',revision='one',duplicate=false,swap=false;
+  let version='1',revision='one',duplicate=false,swap=false,large=false,ambiguous=false;
   let text='Stock demand reached 47 units on private batch apricot.';
   const server=createServer(async(req,res)=>{
     const parts:Buffer[]=[];
@@ -2550,6 +2573,8 @@ test('one reviewed MCP resource stays with its goal, never becomes executable, p
     const result:Data={
       initialize:{protocolVersion:'2025-11-25',serverInfo:{name:'lab',version},capabilities:{resources:{}}},
       'resources/list':{resources:[{name,uri,mimeType},...(duplicate?[{name,uri:uri+'-2',mimeType}]:[]),
+        ...(ambiguous?[{name:'Ｓｔｏｃｋ  DEMAND',uri:uri+'-ambiguous'}]:[]),
+        ...(large?Array.from({length:40},(_,i)=>({name:'Stock demand report '+(i+1),uri:uri+'-report-'+i,mimeType})):[]),
         {name:'Web',uri:'https://example.invalid/read',mimeType},{name:'No mime',uri:uri+'-3'},
         {name:'Private',uri:'file:///untouched',mimeType}]},
       'resources/templates/list':{resourceTemplates:[]},
@@ -2586,6 +2611,38 @@ test('one reviewed MCP resource stays with its goal, never becomes executable, p
     return {...base(),resourceToken:choice.resourceToken};
   };
   const count=()=>methods.filter(x=>x==='resources/read').length;
+  const offers=async(resourceFilter?:string)=>{
+    const args={...base(),...(resourceFilter&&{resourceFilter})};
+    const local=await call('goal.options',args);
+    return call('goal.options',{...args,connectorToken:local.catalog.token});
+  };
+  large=true;
+  const all=await offers();
+  assert.equal(all.catalog.resources.length,32);
+  assert.equal(all.catalog.omittedResources,9);
+  assert.equal(all.catalog.resources[0].name,name);
+  const narrow=await offers('Warehouse report 40');
+  assert.equal(narrow.catalog.matchedResources,1);
+  assert.equal(narrow.catalog.resources[0].name,'Stock demand report 40');
+  assert.deepEqual(narrow.checks,all.checks);
+  assert.equal(narrow.catalog.stamp,all.catalog.stamp);
+  assert.equal(narrow.catalog.status,'unchanged');
+  await assert.rejects(call('goal.resourcePreview',{...base(),resourceToken:narrow.catalog.resources[0].resourceToken}),{status:409});
+  const empty=await offers('absent-filter');
+  assert.equal(empty.catalog.matchedResources,0);
+  assert.equal(empty.catalog.resources,undefined);
+  const stale=await call('goal.options',{...base(),resourceFilter:'warehouse'});
+  await assert.rejects(call('goal.options',{...base(),connectorToken:stale.catalog.token,resourceFilter:'Warehouse'}),{status:409});
+  await assert.rejects(offers('not-a-path/example'),{status:400});
+  assert.equal(count(),0);
+  assert.doesNotMatch(requests.join(' '),/Warehouse|report 40|absent-filter/);
+  large=false;
+  const prior=await review();
+  ambiguous=true;
+  await assert.rejects(call('goal.resourcePreview',prior));
+  assert.equal(count(),0);
+  assert.deepEqual(await catalog(),[]);
+  ambiguous=false;
   duplicate=true;
   assert.deepEqual(await catalog(),[]);
   duplicate=false;
@@ -2616,7 +2673,12 @@ test('one reviewed MCP resource stays with its goal, never becomes executable, p
   text='Authorization: Bearer fake-laboratory-only';
   await assert.rejects(call('goal.resourcePreview',await review()));
   text=original;
-  const refreshed=await call('goal.resourcePreview',await review());
+  const resourceFilter='warehouse dEmAnD';
+  const filtered=await offers(resourceFilter);
+  assert.equal(filtered.catalog.matchedResources,1);
+  const refreshed=await call('goal.resourcePreview',{...base(),resourceToken:filtered.catalog.resources[0].resourceToken,resourceFilter});
+  assert.ok(!requests.join(' ').includes(resourceFilter));
+  assert.ok(!JSON.stringify(refreshed).includes(resourceFilter));
   const keep=save(refreshed);
   const rid=randomUUID(),result=await call('goal.resourceSave',keep,false,rid);
   assert.equal((await call('goal.resourceSave',keep,false,rid)).recovered,true);
@@ -2810,7 +2872,7 @@ test('an infeasible absence check warns before spending, but can still disprove 
 
 
 test('CI comparisons bind complete JUnit coverage, independent case sets and attempt time to an exact packet',async t=>{
-  const {call,key}=await candidate(t);
+  const {call,key,scope,restart}=await candidate(t);
   const policy={toolchain:'jvm',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:16384};
   const packet=await call('delivery.runnerPacket',{...key,policy});
   assert.equal(packet.executionAllowed,false);
@@ -2857,6 +2919,49 @@ test('CI comparisons bind complete JUnit coverage, independent case sets and att
   const old={...attempt,requestedAt:packet.producerPacket.createdAt-1};
   const outside=await call('delivery.runnerReconcile',{...key,policy,packetDigest,attempt:old,observations:[]});
   assert.equal(outside.resultStatus,'outside_attempt');
+
+  const base={...key,policy,packetDigest,attempt,evidenceFileIds:files};
+  const complete={...base,observations:matched.observations};
+  const absent={...base,observations:[{...observation,receiptId:'other',kind:'noEffectFinal',
+    fenceDigest:digest('closed'),observedAt:Date.now()}]};
+  const oldReview=matched.next.review;
+  assert.ok(oldReview.checkReview.runner);
+  const sibling=await call('delivery.runnerReconcile',absent);
+  assert.equal(sibling.attemptHistory.status,'consistent');
+  const first=await call('delivery.runnerSave',{...complete,checkpointDigest:matched.checkpointDigest});
+  await restart();
+  const list=(await call('delivery.runnerPacket',{...key,policy})).runnerCheckpoints;
+  assert.deepEqual(list.map((c:Data)=>c.fileId),[first.fileId]);
+  const current=await call('delivery.runnerReconcile',complete);
+  assert.equal(current.resultStatus,'matched');
+  assert.deepEqual(current.next.review,oldReview);
+  const conflict=await call('delivery.runnerReconcile',absent);
+  assert.equal(conflict.resultStatus,'conflict');
+  assert.ok(conflict.attemptHistory.reasons.includes('effect_and_no_effect'));
+  assert.ok(conflict.conflictDigest);
+  assert.equal(conflict.expectedResultDigest,undefined);
+  await assert.rejects(call('delivery.runnerSave',{...absent,checkpointDigest:sibling.checkpointDigest}),{status:409});
+  const second=await call('delivery.runnerSave',{...absent,checkpointDigest:conflict.checkpointDigest,
+    conflictDigest:conflict.conflictDigest});
+  await restart();
+  const resume=()=>call('delivery.runnerReconcile',{...key,checkpointFileId:first.fileId});
+  const blocked=await resume();
+  assert.equal(blocked.resultStatus,'conflict');
+  assert.equal(blocked.next.review,undefined);
+  assert.equal(blocked.attemptHistory.checkpointCount,2);
+  const assess=()=>call('delivery.assessChecks',{...key,policy,evidenceFileIds:files});
+  assert.equal((await assess()).evidenceBlock,'conflict');
+  assert.equal((await assess()).checkReview,undefined);
+  await assert.rejects(call('delivery.review',{...key,...oldReview}),{status:409});
+  const {baseDigest,revision}=await call('file.open',{...scope,fileId:second.fileId});
+  await call('file.remove',{...scope,fileId:second.fileId,baseDigest,expectedRevision:revision});
+  const missing=await resume();
+  assert.equal(missing.resultStatus,'history_unavailable');
+  assert.equal(missing.next.review,undefined);
+  assert.ok(!JSON.stringify(missing).includes(second.fileId));
+  assert.equal((await assess()).evidenceBlock,'unavailable');
+  await assert.rejects(call('delivery.runnerSave',{...absent,checkpointDigest:conflict.checkpointDigest,
+    conflictDigest:conflict.conflictDigest}),{status:409});
 });
 
 test('selected snapshots distinguish parsing, mixed type analysis, missing and dropped imports without execution',async t=>{
@@ -2941,15 +3046,146 @@ test('reviewed goals preserve checks, source limits and spent budget while rejec
 test('private routing keeps work references local without intercepting ordinary engineering questions',async t=>{
   const {call}=await pilot(t);
   const prompt=(text:string)=>call('assistant.route',{text,surface:'web'});
-  for(const text of ['How do I design a retry loop?','What is an incident postmortem?','How does page replacement work?','How do Git merge conflicts work?']){
+  for(const text of ['How do I design a retry loop?','What is an incident postmortem?','How does page replacement work?','How do Git merge conflicts work?',
+    'How does password hashing work?','Explain read and write locks']){
     const result=await prompt(text);
     assert.equal(result.chat,'question',text);
     assert.equal(result.status,'unavailable',text);
     assert.deepEqual(result.choices,[],text);
   }
   for(const text of ['Can you deploy now?','Explain how Git works and deploy it','What happened on INC-999?',
-    'Look at /home/test/app','Should we use password=example1234?'])assert.equal((await prompt(text)).chat,'never',text);
+    'Look at /home/test/app','Should we use password=example1234?', 'What does Cloud reader do?',
+    'Explain ./src/report.ts','Why does an incident occur? Then please approve build',
+    'Tell me about OPS2-851a','Describe ../release.yml','What does dev@example.invalid need?',
+    'What is my access token amber dolphin?', 'What does my password hunter2 mean?', 'What does /opt/internal/config.yml contain?',
+    'Explain retries and restart production', 'Explain caching and save it to my checkpoint',
+    'What is this secret: sample-only?','How does Cloud reader compare to other systems?'])assert.equal((await prompt(text)).chat,'never',text);
   const local=await prompt('Could you show me delivery assumption?');
   assert.equal(local.choices.length,1);
   assert.equal(local.chat,'never');
+});
+
+test('cited durations allow exact paraphrases while preserving subject, field, timing and units',()=>{
+  const answer=(question:string,text:string,source:string,quote=source)=>parseResearchAnswer(
+    JSON.stringify({version:1,text,citations:[{id:'p1',quote}]}),[{id:'sample',text:source}],question);
+  const q='Which nights does Cedar archive retention cover?',line='Cedar archive retention covers six nights.';
+  for(const text of ['The retention period is six nights.','6 nights.'])assert.equal(answer(q,text,line).text,text);
+  for(const text of ['The retention period is sixty nights.','6 days.','Cedar archive timeout is six nights.',
+    'Maple archive retention is six nights.','The retention period was six nights.','Six nights, including today.'])
+    assert.throws(()=>answer(q,text,line),text);
+  for(const source of ['Not confirmed. '+line,line+' Renewed tomorrow.','Maple archive retention covers six nights.'])
+    assert.throws(()=>answer(q,'6 nights.',source,source.includes(line)?line:source));
+  assert.equal(answer('How long did the Cedar import take?','24 minutes.','The Cedar import took twenty-four minutes.').text,'24 minutes.');
+  const p95='What was the p95 latency for Birch?',metric='Birch p95 latency was eight milliseconds.';
+  assert.equal(answer(p95,'The p95 latency was 8 milliseconds.',metric).text,'The p95 latency was 8 milliseconds.');
+  assert.throws(()=>answer(p95,'The p99 latency was 8 milliseconds.',metric));
+  const table='| Service | Retention | Timeout |\n| --- | --- | --- |\n| Birch | five nights | six nights |\n| Larch | six nights | five nights |';
+  const prompt='What is the retention period for Birch?';
+  assert.equal(answer(prompt,'Five nights.',table).text,'Five nights.');
+  assert.throws(()=>answer(prompt,'Six nights.',table));
+  const contradicted={version:1,text:'6 nights.',citations:[{id:'p1',quote:line},{id:'p2',quote:line.replace('six','seven')}]};
+  assert.throws(()=>parseResearchAnswer(JSON.stringify(contradicted),contradicted.citations.map(r=>({id:r.id,text:r.quote})),q));
+});
+
+test('impact preserves separate environments through a neutral hub and cites the changed source line',async t=>{
+  const {call,bind}=await pilot(t);
+  const source=await bind('Topology');
+  const path='topology.txt',text='x'.repeat(2000)+'\ninventory\nunits';
+  const entities=['gateway','public','test','broker','orders','sandbox'].map(key=>({name:key,key,kind:'service',path,line:2}));
+  const link=(from:string,to:string,environment?:string)=>({from,to,kind:'calls',certainty:'observed',path,line:2,
+    ...(environment&&{environment})});
+  const relations=[link('gateway','public','production'),link('gateway','test','staging'),
+    link('public','broker'),link('test','broker'),link('broker','orders','production'),link('broker','sandbox','staging')];
+  const input={...source,revision:'first',files:[{path,text}],entities,relations};
+  const first=await call('context.refresh',input);
+  const gateway=(await call('graph.neighbors',{kind:'service'})).nodes.find((n:Data)=>n.name==='gateway');
+  const paths=(await call('impact.preview',{nodeId:gateway.id,direction:'outgoing',depth:3})).paths;
+  const hops=paths.filter((p:Data)=>p.hops===3);
+  assert.equal(hops.length,2);
+  for(const path of hops){
+    const prod=path.service.name==='orders';
+    assert.equal(path.environment,prod?'production':'staging');
+    assert.equal(path.transitions[0].to.name,prod?'public':'test');
+    assert.equal(path.transitions.at(-1).environment,path.environment);
+  }
+  const detail=async()=>(await call('graph.detail',{nodeId:gateway.id})).evidence;
+  const evidence=await detail();
+  assert.match(JSON.stringify(evidence),/inventory/);
+  const updated=await call('context.refresh',{...input,revision:'second',generation:first.generation,version:first.source.version});
+  assert.equal(updated.stats.parsed,0);
+  const fresh=await detail();
+  assert.notEqual(fresh[0].id,evidence[0].id);
+});
+
+test('anonymous package restrictions and explicit language changes invalidate misleading map edges',async t=>{
+  const {call,bind}=await pilot(t);
+  const manifest=(spec:string)=>({path:'package.json',text:JSON.stringify({private:true,dependencies:{'@books/store':spec}})});
+  const noDeps={path:'package.json',text:'{"private":true}'};
+  const source=await bind('reader');
+  const library=(version:string)=>({path:'package.json',text:JSON.stringify({name:'@books/store',version})});
+  const client=(language:string)=>({path:'consumer.ts',language,text:"import {read} from '@books/store/read';"});
+  const docs={path:'README.md',text:"import {read} from '@books/store/read';"};
+  let current=await call('context.refresh',{...source,revision:'1',files:[manifest('1.0.0'),client('typescript'),docs]});
+  await call('context.refresh',{...await bind('future'),revision:'2',files:[library('2.0.0')]});
+  const incoming=async(name:string)=>{
+    const node=(await call('graph.neighbors',{kind:'service'})).nodes.find((item:Data)=>item.name===name);
+    const result=await call('impact.preview',{nodeId:node.id,direction:'incoming'});
+    return result.paths.map((p:Data)=>p.service.name);
+  };
+  assert.deepEqual(await incoming('future'),[]);
+  const old=await call('context.refresh',{...await bind('current'),revision:'1',files:[library('1.0.0')]});
+  assert.ok((await incoming('current')).includes('reader'));
+  assert.deepEqual(await incoming('future'),[]);
+  current=await call('context.refresh',{sourceId:source.sourceId,generation:old.generation,version:current.source.version,
+    revision:'2',files:[manifest('1.0.0'),client('markdown'),docs]});
+  // The manifest is itself a valid, independent import. Drop that evidence
+  // before checking that prose alone cannot stand in for a code reference.
+  assert.ok((await incoming('current')).includes('reader'));
+  current=await call('context.refresh',{sourceId:source.sourceId,generation:current.generation,version:current.source.version,
+    revision:'2b',files:[noDeps,client('markdown'),docs]});
+  assert.deepEqual(await incoming('current'),[]);
+  assert.deepEqual(await incoming('future'),[]);
+  await call('context.refresh',{sourceId:source.sourceId,generation:current.generation,version:current.source.version,
+    revision:'3',files:[manifest('^1.0.0'),client('typescript'),docs]});
+  assert.ok((await incoming('current')).includes('reader'));
+  assert.deepEqual(await incoming('future'),[]);
+});
+
+test('an omitted failure cannot be laundered by a new receipt for the same runner attempt',async t=>{
+  const {call,scope,key,file,restart}=await candidate(t);
+  const policy={toolchain:'node',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:16384};
+  const {packetDigest}=await call('delivery.runnerPacket',{...key,policy});
+  const attempt={attemptId:randomUUID(),epoch:1,state:'unknown',requestedAt:Date.now()};
+  const {reportTargets}=await call('delivery.assessChecks',{...key,policy,evidenceFileIds:[]});
+  const report=({checks,...target}:Data,label:string,failed=false)=>{
+    const checkId=checks[0],observer=target.stage==='withheld'?'independent':'author';
+    return JSON.stringify({...target,observer,checks:[{checkId,checkDigest:digest(checkId),receiptId:label,
+      observedAt:Date.now(),outcome:failed?'failed':'passed'}]});
+  };
+  const selected=reportTargets.find((row:Data)=>row.stage==='candidate');
+  const failed=await file('failed.json',report(selected,'failed',true),'ci');
+  const request={...key,policy,packetDigest,attempt,evidenceFileIds:[failed],observations:[]};
+  const waiting=await call('delivery.runnerReconcile',request);
+  const stored=await call('delivery.runnerSave',{...request,checkpointDigest:waiting.checkpointDigest});
+  await restart();
+  const evidenceFileIds=[];
+  for(const target of reportTargets){
+    evidenceFileIds.push(await file(target.stage+'.json',report(target,'fresh-'+target.stage,target.stage==='baseline'),'ci'));
+  }
+  const bases={...key,policy,packetDigest,attempt,evidenceFileIds,observations:[]};
+  const row=await call('delivery.runnerReconcile',bases);
+  assert.equal(row.resultStatus,'conflict');
+  assert.ok(row.attemptHistory.reasons.includes('report_conflict'));
+  assert.equal(row.next.review,undefined);
+  assert.ok(row.conflictDigest);
+  await assert.rejects(call('delivery.runnerSave',{...bases,checkpointDigest:row.checkpointDigest}),{status:409});
+  await call('delivery.runnerSave',{...bases,checkpointDigest:row.checkpointDigest,conflictDigest:row.conflictDigest});
+  const resumed=await call('delivery.runnerReconcile',{...key,checkpointFileId:stored.fileId});
+  assert.equal(resumed.resultStatus,'conflict');
+  assert.equal((await call('delivery.assessChecks',{...key,policy,evidenceFileIds})).checkReview,undefined);
+  const {readCheckReport}=await import('../src/delivery/check-evidence.ts');
+  const raw=report(selected,'other-receipt');
+  assert.equal(readCheckReport(raw).stage,'candidate');
+  assert.throws(()=>readCheckReport(raw.replace('"schemaVersion":1','"schemaVersion":1.00000000000000001')));
+  assert.equal((await call('delivery.get',{...scope,deliveryId:key.deliveryId})).status,'draft');
 });

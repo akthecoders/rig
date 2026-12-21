@@ -1,4 +1,5 @@
 import {adaptiveFields} from './adaptive-operations.ts';
+import {pinLabel} from './model/identity.ts';
 import {decode,decodeIntegerRecord,digest,isRecord,only,type Data} from './contracts.ts';
 
 const capabilities:Record<string,string>={
@@ -11,7 +12,7 @@ const commands:Record<string,string>={
 };
 export const adaptiveHelp=[
   'Goals        /goals   /goal N   /goal new OUTCOME   /goal preview   /goal run confirm',
-  'Options      /goal options (local)   /goal connectors (compare MCP names after reviewing sources)',
+  'Options      /goal options [RESOURCE FILTER] (local)   /goal connectors (compare MCP names after reviewing sources)',
   'Skills       /adaptive skill.list   /adaptive skill.get {"skillId":"..."}',
   'Requirement  /goal brief FILE_ID   /goal brief confirm   /proposal-files lists file IDs',
   'Evidence     /goal compare QUESTION   /goal checks {"outcome":"...","criteria":[...]}   /goal decide N satisfied|disproved REASON',
@@ -34,6 +35,7 @@ export const adaptiveHelp=[
   'Draft set    /delivery change-open help   /delivery change-preview JSON   /delivery change-save confirm',
   'Test receipt  /delivery tap-preview help   /delivery tap-preview JSON   /delivery tap-save confirm   /delivery cancel-preview',
   'Preparation  /delivery runner POLICY_JSON   /delivery runner-reconcile JSON   /delivery runner-save confirm',
+  'Check review /delivery runner-assess   /delivery runner-save conflict confirm',
   'Recovery     /delivery runner-resume FILE_ID   /delivery patch remaining   /delivery patch undo-partial   /delivery correlate JSON',
   'Local undo   /delivery preview-reversal   /delivery review-reversal confirm   /delivery apply-reversal confirm   /delivery reversal-status',
   'More         /research widen   /research stop   /research compare relay|work|media QUESTION   /adaptive [OPERATION [JSON]]'
@@ -47,7 +49,7 @@ type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
 type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[]};
 type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>;passages:string[];
   answering:boolean;model:string;fallbackModel?:string};
-type ConnectorReview={projectId:string;goalId:string;revision:string;reviewToken:string;expiresAt:number;sources:string[];token:string};
+type ConnectorReview={projectId:string;goalId:string;revision:string;reviewToken:string;expiresAt:number;sources:string[];token:string;resourceFilter?:string};
 const shortlistOperations=new Set(['research.review','research.cancel','research.select','research.answer']);
 function validChatRoute(route:unknown){
   if(!isRecord(route)||![route.destination,route.model].every(value=>typeof value==='string'&&value.trim()&&
@@ -155,13 +157,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     else if(result.nodes?.length)say('Use /goal preview to review proposed reads.');
     if(canFindOptions(result))say('Use /goal options for local suggestions about open checks.');
   }
-  async function goalOptions(selected:Data,compare:boolean,review?:ConnectorReview){
+  async function goalOptions(selected:Data,compare:boolean,review?:ConnectorReview,query=''){
+    const resourceFilter=compare?review?.resourceFilter:query.trim()||undefined;
     const {goalId,revision,reviewToken}=selected,projectId=project(),epoch=reviewEpoch;
     if(!projectId||!canFindOptions(selected))throw Error('Open an active goal with unresolved checks first.');
     if(compare&&(!review||review.projectId!==projectId||review.goalId!==goalId||review.revision!==revision||
       review.reviewToken!==reviewToken||review.expiresAt<=Date.now()))
       throw Error('Use /goal options first and review the MCP sources before comparing names.');
-    const result=await call('goal.options',{goalId,expectedRevision:revision,reviewToken,
+    const result=await call('goal.options',{goalId,expectedRevision:revision,reviewToken,...(resourceFilter&&{resourceFilter}),
       ...(compare&&review&&{connectorToken:review.token})});
     const {checks,catalog,expiresAt}=result;
     if(epoch!==reviewEpoch||projectId!==project()||goal!==selected||result.version!==1||
@@ -189,14 +192,16 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       for(const item of check.connectors)say('Advertised MCP name',visible(item.name),'·',item.kind,'·',visible(item.source));
     }
     if(checks.some(row=>row.skills.length))say('Recheck skill conditions and controls with /adaptive skill.get {"skillId":"..."}.');
+    if(resourceFilter)say('Local resource filter',compare?'· '+catalog.matchedResources+' matches':'· Applied to names and source IDs on this device.');
     if(compare&&catalog.resources?.length){
       for(const [i,r] of catalog.resources.entries())
         say('Resource',i+1,visible(r.name),'·',visible(r.source),'·',visible(r.endpoint),'·',visible(r.mimeType));
       say('Use /goal resource N next to request one text resource from its endpoint. Rig sends no goal text and invokes no tools.');
       if(catalog.omittedResources)say('Other text resources outside this list',catalog.omittedResources);
-      pendingResource={projectId,selected,expiresAt,choices:catalog.resources};
+      pendingResource={projectId,selected,expiresAt,choices:catalog.resources,resourceFilter};
     }
-    if(offer)connectorReview={projectId,goalId,revision,reviewToken,expiresAt,sources:[...catalog.sources],token:catalog.token};
+    if(compare&&(catalog.omittedResources||resourceFilter))say('Use /goal options FILTER to narrow names, or /goal options to see the full selection again.');
+    if(offer)connectorReview={projectId,goalId,revision,reviewToken,expiresAt,resourceFilter,sources:[...catalog.sources],token:catalog.token};
   }
   async function goalResult(operation:string,input:Data){
     const result=await call(operation,input);
@@ -221,7 +226,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       throw Error('Review the current goal and the selected resource again.');
     if(action==='resource'&&pending.choices){
       const choice=itemAt(pending.choices,rest,'a resource');
-      const preview=await call('goal.resourcePreview',{...base,resourceToken:choice.resourceToken});
+      const preview=await call('goal.resourcePreview',{...base,resourceToken:choice.resourceToken,
+        ...(pending.resourceFilter&&{resourceFilter:pending.resourceFilter})});
       const {previewId,previewDigest,expiresAt}=preview;
       if(epoch!==reviewEpoch||goal!==selected||project()!==projectId||preview.goalId!==base.goalId||
         preview.revision!==base.expectedRevision||preview.verification!=='supplied_text_only'||
@@ -289,7 +295,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     const base={goalId:goal.goalId,expectedRevision:goal.revision};
     if(!action)return presentGoal(await call('goal.get',{goalId:goal.goalId}));
     if(['resource','keep-resource','forget-resource'].includes(action))return resourceCommand(goal,action,rest,resource);
-    if((action==='options'||action==='connectors')&&!rest)return goalOptions(goal,action==='connectors',review);
+    if(action==='options'||action==='connectors'&&!rest)return goalOptions(goal,action==='connectors',review,rest);
     if((action==='report'||action==='design')&&!rest){
       report=await call('goal.report',{...base,...(action==='design'&&{format:'design'})});
       say(report.title);
@@ -512,10 +518,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       depth:depth?Number(depth):1,direction:direction||'both'});
     say('Impact for',result.node.name,'·',result.coverage.reason);
     for(const path of result.paths){
-      say(path.service.name,'·',path.classification,'·',path.direction,'·',path.hops,'hop(s)');
+      say(path.service.name+(path.environment?' · '+path.environment:''),'·',path.classification,'·',path.direction,'·',path.hops,'hop(s)');
       for(const step of path.transitions){
         const [from,to]=step.edge.from===step.from.id?[step.from,step.to]:[step.to,step.from];
-        say(from.name,'→',to.name,'·',step.edge.kind,step.edge.certainty,'·',step.flow);
+        say(from.name,'→',to.name,'·',step.edge.kind,step.edge.certainty,'·',step.flow+(step.environment?' · '+step.environment:''));
         for(const cite of step.evidence??[])say('Source',cite.path??cite.sourceId,cite.line?'· line '+cite.line:'',
           cite.revision?'· revision '+cite.revision:'');
       }
@@ -563,8 +569,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         ordinals.add(row.ordinal);
       }
       say(answering?'Review Chat answer request · nothing sent yet':'Experimental evidence selection · nothing sent yet');
-      say('Destination',visible(destination),'· Chat model',visible(model));
-      if(fallback)say('If unavailable, the same request may go to',visible(fallback.destination),'· Fallback model',visible(fallback.model));
+      say('Destination',visible(destination),'· Chat model',visible(model+pinLabel(preview.pin)));
+      if(fallback)say('If unavailable, the same request may go to',visible(fallback.destination),'· Fallback model',visible(fallback.model+pinLabel(fallback.pin)));
       say('Question',visible(question));
       for(const row of passages)say('Passage',row.ordinal,visible(row.text));
       say('Use /research '+(answering?'answer':'select')+' confirm to send this question and these passages once. Any other command cancels.');
@@ -988,6 +994,12 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(modelSend===controller)modelSend=undefined;
     }
   }
+  function printAttempts(rows:Data[]=[]){
+    if(!rows.length)return;
+    say('Saved private runner checkpoints · /delivery runner-resume FILE_ID');
+    for(const entry of rows)say(entry.fileId,'·',visible(entry.attemptId),'epoch',entry.epoch,'·',entry.state,
+      '·',entry.observations,'observations ·',entry.selectedReports,'reports ·',new Date(entry.requestedAt).toLocaleString());
+  }
   async function deliveryCommand(cmd:string,arg:string){
     if(cmd==='/deliveries'){
       delivery=undefined;
@@ -1011,6 +1023,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       const {bundle}=delivery;
       say('Delivery',delivery.deliveryId,'· revision',delivery.revision,'·',delivery.status);
       if(!bundle)return;
+      if(delivery.evidenceBlock)say('Delivery evidence',visible(delivery.evidenceBlock),'· Inspect a runner packet before continuing.');
+      if(delivery.reversal){
+        const {status,reviewId,draftsCurrent}=delivery.reversal;
+        say('Last private reversal',status,'·',reviewId,'· /delivery reversal-status');
+        if(status==='reversed')say(draftsCurrent?'The reversed draft revisions are current.':'Drafts have changed since this receipt.');
+        if(status==='reviewed')say('Use /delivery preview-reversal to inspect the current diff before any action.');
+      }
       say(bundle.repository,'·',bundle.base,'→',bundle.head);
       if(bundle.requirement)say('Requirement',bundle.requirement.fileId,'· revision',bundle.requirement.source.revision);
       if(bundle.after)say('Follows',visible(bundle.after.repository),'· private review order',...bundle.after.order);
@@ -1117,7 +1136,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='runner-save'){
       const reviewed=pendingRunner;
       pendingRunner=undefined;
-      if(body!=='confirm'||!reviewed||reviewed.deliveryId!==base.deliveryId||reviewed.expectedRevision!==base.expectedRevision)
+      if(!reviewed||body!==(reviewed.conflictDigest?'conflict confirm':'confirm')||reviewed.deliveryId!==base.deliveryId||reviewed.expectedRevision!==base.expectedRevision)
         throw Error('Inspect a reconciliation before saving a private checkpoint.');
       const saved=await call('delivery.runnerSave',reviewed);
       if(!saved.fileId||saved.status!=='saved'||saved.checkpointDigest!==reviewed.checkpointDigest)
@@ -1127,7 +1146,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if(action==='runner'&&body){
-      runner=pendingRunner=undefined;
+      runner=pendingRunner=checkReview=failureBasis=repair=undefined;
       const {evidenceFileIds,...policy}=decodeIntegerRecord(body);
       runner={...await call('delivery.runnerPacket',{...base,policy,evidenceFileIds}),policy};
       say('Runner packet',runner.packetDigest,'·',runner.admission.reason);
@@ -1135,6 +1154,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         say('Portable check packet · v2 · ./rig producer-result compares reports offline. No worker runs.');
         say(JSON.stringify(runner.producerPacket));
       }
+      printAttempts(runner.runnerCheckpoints);
       say('Recorded gate',runner.runtime.gate.state,'·',runner.runtime.gate.reason);
       say('Toolchain',runner.recipe.toolchain,'·',runner.recipe.runtimeQualification);
       for(const [key,value] of Object.entries(runner.recipe.ceilings))say(key,value);
@@ -1144,7 +1164,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if((action==='runner-reconcile'||action==='runner-resume')&&body){
-      pendingRunner=undefined;
+      pendingRunner=checkReview=failureBasis=repair=undefined;
       const resume=action==='runner-resume';
       if(!runner&&!resume)throw Error('Prepare the exact packet with /delivery runner POLICY_JSON.');
       const input=resume?{checkpointFileId:body}:decodeIntegerRecord(body);
@@ -1159,10 +1179,16 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         say(key,visible(JSON.stringify(result[key])));
       if(result.legacyCheckpoint)say('Legacy checkpoint · read-only. Use a new packet for a new commitment.');
       if(result.checkpointUnchanged)say('The supplied records are already saved.');
-      if(result.checkpointDigest&&!result.checkpointUnchanged){
-        say('Use /delivery runner-save confirm to keep these supplied records in private project Files. No worker will run.');
-        pendingRunner={...fields,checkpointDigest:result.checkpointDigest};
+      const history=result.attemptHistory;
+      printAttempts(history?.checkpoints);
+      if(history&&history.status!=='consistent')
+        say('Attempt history',history.status,'·',history.reasons.map((r:string)=>r.replaceAll('_',' ')).join(', '));
+      if(result.checkpointDigest&&!result.checkpointUnchanged&&history?.status!=='unavailable'){
+        if(result.conflictDigest)say('Use /delivery runner-save conflict confirm only to preserve this contradiction. It cannot authorize review, repair or retry.');
+        else say('Use /delivery runner-save confirm to keep these supplied records in private project Files. No worker will run.');
+        pendingRunner={...fields,checkpointDigest:result.checkpointDigest,...(result.conflictDigest&&{conflictDigest:result.conflictDigest})};
       }
+      if(result.next?.review||result.next?.repairs?.length)say('Use /delivery runner-assess to inspect the supplied checks and diff.');
       say('Supplied rehearsal',result.reportedStatus.replaceAll('_',' '),'·',result.admission.reason);
       if(result.next?.message)say('Evidence',result.resultStatus,'·',visible(result.next.message));
       if(result.expectedResultDigest)say('Expected result digest',result.expectedResultDigest);
@@ -1196,13 +1222,36 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Private delivery review recorded. Reopen the delivery to inspect the attached reports.');
       return;
     }
+    if(action==='runner-assess'&&!body){
+      checkReview=failureBasis=repair=undefined;
+      const next=runner?.next;
+      if(!runner||(!next?.review&&!next?.repairs?.length))throw Error('Inspect a matched runner reconciliation first.');
+      const {policy,evidenceFileIds,previousDeliveryId}=runner;
+      const report=await call('delivery.assessChecks',{...base,policy,evidenceFileIds,previousDeliveryId});
+      say('Supplied checks · no execution or checkout approval');
+      for(const row of report.observations)say(row.trial,row.stage,row.checkId,row.outcome,visible(row.observer??''),visible(row.receiptId??''));
+      for(const gap of report.gaps)say(visible(gap));
+      if(report.evidenceBlock)throw Error('Runner evidence changed. Inspect the attempt history again.');
+      for(const file of delivery.bundle.files)say(visible(file.diff));
+      if(next.review){
+        if(!report.checkReview||delivery.reviewDigest!==next.review.reviewDigest)throw Error('The delivery changed. Reopen it before reviewing.');
+        checkReview=next.review.checkReview;
+        say('Use /delivery review-checks confirm after inspecting this exact private review.');
+      }else{
+        const {receiptId,...assessment}=next.repairs[0];
+        failureBasis=assessment;
+        for(const row of next.repairs)say('Failed receipt',visible(row.receiptId));
+        say('Use /delivery repair {"receiptId":"failed-receipt","text":"complete replacement"} or /delivery repair-model RECEIPT_ID.');
+      }
+      return;
+    }
     if(action==='assess'&&body){
       checkReview=undefined;
       const {policy,evidenceFileIds,previousDeliveryId=delivery.repair?.previousDeliveryId}=decode(body);
       failureBasis=repair=undefined;
       const assessment={...base,policy:policy??manifest?.policy??delivery.repair?.policy,evidenceFileIds};
       const report=await call('delivery.assessChecks',{...assessment,previousDeliveryId});
-      if(!previousDeliveryId&&!delivery.repair&&report.observations.some((row:Data)=>row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage))){
+      if(!report.evidenceBlock&&!previousDeliveryId&&!delivery.repair&&report.observations.some((row:Data)=>row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage))){
         failureBasis={...assessment,expectedTaskRevision:delivery.bundle.taskRevision,assessmentDigest:report.assessmentDigest};
         say('Use /delivery repair {"receiptId":"failed-receipt","text":"complete replacement"} to preview an edit.');
         if(report.observations.some((row:Data)=>row.diagnostic&&row.outcome==='failed'&&row.stage==='candidate'))
@@ -1245,11 +1294,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Use /delivery review-reversal confirm to record review of these exact draft removals.');
       return;
     }
-    const showReversal=(status:Data)=>{
-      reversalReview=status;
-      reversalPending=false;
+    const showReversal=(status:Data,reviewedHere=true)=>{
+      if(reviewedHere){
+        reversalReview=status;
+        reversalPending=false;
+      }
       say('Private reversal',status.status,'·',status.reviewId);
-      if(status.status==='reviewed')say('Use /delivery apply-reversal confirm to discard the reviewed drafts.');
+      if(status.status==='reviewed')say(reviewedHere?'Use /delivery apply-reversal confirm to discard the reviewed drafts.':
+        'Use /delivery preview-reversal to inspect the current diff and review it again.');
       if(status.receipt)say('Receipt verified against',status.receipt.files.length,'local draft result(s).');
     };
     if(action==='review-reversal'&&body==='confirm'){
@@ -1266,9 +1318,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return showReversal(result.recovered?await call('delivery.reversalStatus',{deliveryId:base.deliveryId,reviewId}):result);
     }
     if(action==='reversal-status'){
-      const reviewId=body||reversalReview?.reviewId;
+      const reviewId=body||reversalReview?.reviewId||delivery.reversal?.reviewId;
       if(!reviewId)throw Error('Supply the prior review ID or record the exact reversal review.');
-      return showReversal(await call('delivery.reversalStatus',{deliveryId:base.deliveryId,reviewId}));
+      const status=await call('delivery.reversalStatus',{deliveryId:base.deliveryId,reviewId});
+      return showReversal(status,!!reversal&&reviewId===reversalReview?.reviewId&&status.previewDigest===reversal.previewDigest);
     }
     if(action==='review-reversal'||action==='apply-reversal')throw Error('Use /delivery '+action+' confirm after reviewing the exact diff.');
     if(action==='manifest'&&body){
@@ -1362,7 +1415,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     researchAction:()=>researchReview?(researchReview.answering?'answer-confirm':'confirm'):
       researchTurn?.answerBasis?'answer':researchTurn?.reviewBasis?'review':undefined,
     async command(cmd:string,arg:string){
-      if(cmd!=='/delivery'||arg!=='runner-save confirm')pendingRunner=undefined;
+      if(cmd!=='/delivery'||!['runner-save confirm','runner-save conflict confirm'].includes(arg))pendingRunner=undefined;
       const reviewed=cmd==='/research'&&(arg==='select confirm'||arg==='answer confirm')?researchReview:undefined;
       const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
       const resource=pendingResource,revision=pendingRevision,intake=pendingIntake;

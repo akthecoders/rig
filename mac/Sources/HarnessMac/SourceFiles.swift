@@ -537,12 +537,12 @@ struct SourceFilesView: View {
             do { try await state.load(model) }
             catch { if !Task.isCancelled { model.handle(error) } }
         }
-        .task(id:PersonalPresentationScope(model)) {
-            guard let scope = PersonalPresentationScope(model) else {
+        .task(id:state.presentation.preferenceRequest(model)) {
+            guard let request = state.presentation.preferenceRequest(model) else {
                 state.presentation.clear()
                 return
             }
-            while !Task.isCancelled && PersonalPresentationScope(model) == scope {
+            while !Task.isCancelled && state.presentation.preferenceRequest(model) == request {
                 await state.presentation.refresh(model)
                 do { try await Task.sleep(for:.seconds(45)) } catch { return }
             }

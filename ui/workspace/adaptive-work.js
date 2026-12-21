@@ -64,6 +64,14 @@ const currentOptions=(goal,result)=>canFindOptions(goal)&&result?.version===1&&r
 const canCompareNames=result=>!result.compared&&typeof result.catalog.token==='string'&&
   !!result.catalog.token.trim()&&result.catalog.sources.length>0;
 
+function filterFields(filter){
+  const resourceFilter=filter?.text.trim()??'';
+  if(!resourceFilter)return {};
+  if(resourceFilter.length>96||!/^[\p{L}\p{N} ._-]+$/u.test(resourceFilter)||!/[\p{L}\p{N}]/u.test(resourceFilter))
+    throw Error('Use up to 96 characters with at least one letter or number. Spaces, dots, hyphens and underscores are allowed.');
+  return {resourceFilter};
+}
+
 function goalOptionsView(s,{esc,btn}){
   const result=s.goalOptions;
   if(!currentOptions(s.goal,result))return '';
@@ -91,8 +99,10 @@ function goalOptionsView(s,{esc,btn}){
     ${catalog.sources.length?'<small>MCP sources · '+esc(catalog.sources.join(', '))+'</small>':''}
     ${canCompareNames(result)?`<p>Request metadata from these sources and compare names locally. Your goal text stays in Rig.</p>
       <div class="ad-actions">${btn('goal-connectors','Compare MCP names')}</div>`:''}
+    ${result.compared&&catalog.matchedResources===0?'<p role="status">No matching text resources. Try fewer terms or clear the filter and find options again.</p>':''}
     ${result.compared&&catalog.resources?.length?`<h4>Available text resources</h4>
-      ${catalog.omittedResources?`<p>Showing the first ${catalog.resources.length}, with goal matches first. ${esc(catalog.omittedResources)} other text resources are outside this list.</p>`:''}
+      ${catalog.matchedResources!==undefined?`<p role="status">Showing ${catalog.resources.length} of ${esc(catalog.matchedResources)} matches, with exact titles first.${catalog.omittedResources?' Add another term to narrow the list.':''}</p>`:
+        catalog.omittedResources?`<p>Showing the first ${catalog.resources.length}, with goal matches first. Filter by source or title to find ${esc(catalog.omittedResources)} more.</p>`:''}
       <p>Preview reads one resource from the displayed endpoint. Only the resource request leaves Rig. No tool runs.</p>
       ${catalog.resources.map((item,i)=>`<article class="ad-card"><strong>${esc(item.name)}</strong>
         <small>${esc(item.source)} · ${esc(item.endpoint)} · ${esc(item.mimeType)}</small>
@@ -147,9 +157,14 @@ function goalDetail(s,t){
       <h3>${esc(goal.outcome)}</h3><p>${esc(goal.reason)}</p>
       <small>${budget.spentCalls} of ${budget.calls} reads · ${budget.spentBytes.toLocaleString()} of ${budget.bytes.toLocaleString()} bytes</small>
       <div class="ad-actions">${active&&!goal.intake?btn('goal-edit','Revise goal'):''}${active?btn('goal-pause','Pause'):''}
-        ${canFindOptions(goal)&&!decision&&!s.stopGoal?btn('goal-options','Find options'):''}
         ${paused?btn('goal-resume','Resume',{primary:true}):''}${!stopped?btn('goal-stop-prompt','Stop goal'):''}
         ${stale&&goal.brief?btn('goal-brief','Review updated requirement',{id:goal.brief.fileId}):stopped||stale?'':btn('goal-report','Prepare report')+btn('goal-design','Draft design')}</div>
+      ${canFindOptions(goal)&&!decision&&!s.stopGoal?`<form class="ad-fields" data-ad-form="goal-options">
+        ${t.field('resourceFilter','Filter MCP text resources by source or title (optional)',s.goalFilter?.text??'',
+          'autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="payments runbook"')}
+        <small>Each term must match. Rig filters names on this device. Editing clears the current options and preview.</small>
+        <div class="ad-actions">${btn('goal-options','Find options')}</div>
+      </form>`:''}
     </div>${intakeView(goal.intake,t,goal)}${goalOptionsView(s,t)}${savedResources(s,t)}${priorityView(s,t)}
     ${s.stopGoal?`<section class="ad-card"><h3>Stop this goal?</h3><p>Keep the recorded observations and close the goal to further reads.</p>
       <div class="ad-actions">${btn('goal-stop','Stop and keep history',{primary:true})}${btn('goal-stop-cancel','Continue goal')}</div></section>`:''}
@@ -407,6 +422,22 @@ function repairView(s,t){
     </form></section>`;
 }
 
+function reversalHistory(record,t){
+  const reversal=record.reversal;
+  if(!reversal||reversal.deliveryId!==record.deliveryId||reversal.mode!=='private_snapshot_reversal')return '';
+  const {status,reviewId,receipt,draftsCurrent,expiresAt}=reversal;
+  const message=receipt?(draftsCurrent===true?'The restored drafts still match this receipt.':
+    draftsCurrent===false?'The task or drafts have since changed. This is a historical receipt.':'Refresh to check the restored drafts.'):
+    status==='reviewed'?'Review expires '+new Date(expiresAt).toLocaleString()+'. Open the private reversal again to inspect the exact diff.':
+    'This review can no longer be applied. Inspect the current delivery before opening another reversal.';
+  return `<article class="ad-card" data-reversal-history>
+    <h3>Private reversal · ${t.esc(pretty(status))}</h3>
+    ${receipt?`<p>Restored ${receipt.files.length} private snapshots on ${t.esc(new Date(receipt.reversedAt).toLocaleString())}. The checkout was untouched.</p>`:''}
+    <p>${t.esc(message)}</p><small class="ad-wrap">Review ${t.esc(reviewId)}</small>
+    ${receipt?`<details><summary>Reversal receipt</summary><pre tabindex="0">${t.esc(t.json(receipt))}</pre></details>`:''}
+  </article>`;
+}
+
 function deliveryDetail(s,t){
   if(s.repair)return repairView(s,t);
   const {esc,btn,lineList}=t,record=s.delivery;
@@ -416,10 +447,12 @@ function deliveryDetail(s,t){
     <article class="ad-card ad-accent"><div class="ad-row"><h3>${esc(pr.title)}</h3><span class="ad-status">${esc(pretty(record.status))}</span></div>
       <p>${esc(bundle.repository)} · ${esc(bundle.base)} ← ${esc(bundle.head)}</p>
       <small>${bundle.files.length} changed ${bundle.files.length===1?'file':'files'} · Revision ${esc(record.revision)}</small>
-      ${record.status==='stale'?'<p>'+(record.canReviseEvidence?'Update evidence in Edit review. Saving a revision requires a fresh review.':'Prepare a new bundle from current drafts.')+'</p>':''}
+      ${record.evidenceBlock?`<p>${record.evidenceBlock==='conflict'?'Saved runner records conflict.':'The saved runner history is unavailable.'} The affected review is stale.</p>`:''}
+      ${record.status==='stale'&&!record.reversal?.receipt?'<p>'+(record.canReviseEvidence?'Update evidence in Edit review. Saving a revision requires a fresh review.':'Prepare a new bundle from current drafts.')+'</p>':''}
       <div class="ad-actions">${record.canReviseEvidence?btn('delivery-edit','Edit review'):''}${record.status!=='stale'&&!record.repair?btn('delivery-manifest-open','Check evidence and rehearsal'):''}
       ${record.repair&&record.status!=='stale'?btn('delivery-retest','Compare with failed delivery'):''}
       ${record.reviewDigest?btn('delivery-review-open','Record review',{primary:true}):''}</div></article>
+    ${reversalHistory(record,t)}
     ${deliveryLinks(record,t)}
     ${proof?.current&&record.status==='reviewed'?`<article class="ad-card" data-patch-panel>
       <h3>Git patch</h3>
@@ -496,32 +529,33 @@ const manifestRows=policy=>verificationStages.flatMap(stage=>(stage==='withheld'
 
 function deliveryChecks(s,t){
   const {esc,select,btn,submit}=t,report=s.checkReport;
-  if(!s.checkFiles)return btn('delivery-checks-open','Assess saved check evidence');
+  if(!s.checkFiles&&!report?.runner)return btn('delivery-checks-open','Assess saved check evidence');
   const pin=s.delivery.repair;
-  const choices=s.checkFiles.filter(file=>file.kind==='ci'&&!file.hasDraft&&!file.conflict);
+  const choices=(s.checkFiles??[]).filter(file=>file.kind==='ci'&&!file.hasDraft&&!file.conflict);
   const available=new Set(choices.map(file=>file.fileId));
   for(const fileId of s.checkIds??[]){
     if(available.has(fileId))continue;
-    const unavailable=s.checkFiles.find(file=>file.fileId===fileId);
+    const unavailable=s.checkFiles?.find(file=>file.fileId===fileId);
     choices.push({fileId,name:(unavailable?.name??fileId)+' · Unavailable'});
   }
-  const earlier=s.checkDeliveries.filter(d=>d.deliveryId!==s.delivery.deliveryId)
+  const earlier=(s.checkDeliveries??[]).filter(d=>d.deliveryId!==s.delivery.deliveryId)
     .map(d=>[d.deliveryId,d.deliveryId+' · Revision '+d.revision]);
   if(s.previousCheckDelivery&&!earlier.some(([id])=>id===s.previousCheckDelivery))
     earlier.push([s.previousCheckDelivery,s.previousCheckDelivery+' · Unavailable']);
   return `<section class="ad-card ad-fields"><h4>Check evidence for this patch</h4>
-    <form data-ad-form="delivery-assess-checks" class="ad-fields">
+    ${report?.runner?`<p class="ad-wrap">Attempt ${esc(report.runner.attempt.attemptId)} · epoch ${esc(report.runner.attempt.epoch)}</p>
+      <p>${esc(report.runner.next.message)}</p>`:`<form data-ad-form="delivery-assess-checks" class="ad-fields">
       ${pin?`<p>Original failure · ${esc(pin.previousDeliveryId)} · ${esc(pin.checkId)}</p>`:select('previousDeliveryId','Earlier failed delivery for a repair',[
         ['','Assess this candidate'],...earlier],s.previousCheckDelivery??'')}
       <fieldset class="ad-checklist"><legend>Saved CI reports</legend>
         ${choices.length?choices.map(f=>`<label><input type="checkbox" name="evidenceFileIds" value="${esc(f.fileId)}"
           ${pin?.evidenceFileIds.includes(f.fileId)?'checked disabled':s.checkIds?.includes(f.fileId)?'checked':''}><span>${esc(f.name)}</span></label>`).join(''):
           '<p>Import a CI snapshot in Files to add supplied evidence.</p>'}</fieldset>
-      <div class="ad-actions">${submit('Assess selected reports')}${btn('delivery-checks-open','Refresh reports')}</div></form>
-    ${report?`<div data-check-report><h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
-      ${testReportFormats[s.manifest.policy.toolchain]?btn('tap-start','Import '+testReportFormats[s.manifest.policy.toolchain]+(['swift','jvm'].includes(s.manifest.policy.toolchain)?'':' or JUnit XML')):''}
+      <div class="ad-actions">${submit('Assess selected reports')}${btn('delivery-checks-open','Refresh reports')}</div></form>`}
+    ${report?`<div data-check-report tabindex="-1"><h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
+      ${!report.runner&&!report.evidenceBlock&&testReportFormats[s.manifest.policy.toolchain]?btn('tap-start','Import '+testReportFormats[s.manifest.policy.toolchain]+(['swift','jvm'].includes(s.manifest.policy.toolchain)?'':' or JUnit XML')):''}
       ${t.lineList(report.gaps)}
-      ${report.checkReview&&s.delivery.reviewDigest?(s.checkedPin===report.checkReview.pin?`<article class="ad-card">
+      ${!report.evidenceBlock&&report.checkReview&&s.delivery.reviewDigest?(s.checkedPin===report.checkReview.pin?`<article class="ad-card">
         <h4>Record the private review with these reports?</h4>
         <p>${esc(s.delivery.bundle.repository)} · Revision ${esc(s.delivery.revision)} · ${report.observations.length} supplied observations. Any change or expiry invalidates this review.</p>
         <div class="ad-actions">${btn('delivery-checked-save','Confirm review with reports')}${btn('delivery-checked-close','Cancel')}</div></article>`:
@@ -531,7 +565,8 @@ function deliveryChecks(s,t){
       <ol class="ad-plan">${report.observations.map(row=>`<li><strong>${esc(pretty(row.trial)+' '+row.stage+' · '+row.checkId)}</strong>
         <small>${esc(pretty(row.outcome))}${row.receiptId?' · '+esc(row.observer)+' · '+esc(row.receiptId):''}</small>
         ${row.diagnostic?`<p>${esc(row.diagnostic.name)} · Line ${esc(row.diagnostic.line)} · ${esc(row.diagnostic.message)}</p>`:''}
-        ${row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage)&&!s.previousCheckDelivery&&!s.delivery.repair?
+        ${!report.evidenceBlock&&(!report.runner||report.runner.next.repairs?.some(r=>r.receiptId===row.receiptId))&&
+          row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage)&&!s.previousCheckDelivery&&!s.delivery.repair?
           btn('delivery-repair-open','Prepare repair',{id:row.receiptId}):''}</li>`).join('')}</ol>
       <details><summary>Report format and exact patch digests</summary>
         <p>Save one JSON report per stage and observer as a CI snapshot in Files. Copy the matching header below. Set observer to a short identifier.
@@ -656,20 +691,26 @@ function guideInput(lesson,form,prefix,t){
 }
 
 async function findGoalOptions(s,previous,compare,call){
-  const goal=s.goal;
-  if(!canFindOptions(goal)||s.goalDecision||s.stopGoal||compare&&(!currentOptions(goal,previous)||!canCompareNames(previous)))
+  const goal=s.goal,filter=s.goalFilter;
+  if(!canFindOptions(goal)||s.goalDecision||s.stopGoal||compare&&(!currentOptions(goal,previous)||
+      previous.filter!==filter||!canCompareNames(previous)))
     throw Error('Refresh the goal and find options again.');
   const {goalId,revision:expectedRevision,reviewToken}=goal;
-  const result=await call('goal.options',{goalId,expectedRevision,reviewToken,
+  const fields=filterFields(filter);
+  const result=await call('goal.options',{goalId,expectedRevision,reviewToken,...fields,
     ...(compare?{connectorToken:previous.catalog.token}:{})});
   const sources=catalog=>JSON.stringify([...catalog.sources].sort());
-  if(s.goal!==goal||!currentOptions(goal,result)||!Array.isArray(result.catalog?.sources)||
+  if(s.goalFilter!==filter||s.goal!==goal||!currentOptions(goal,result)||!Array.isArray(result.catalog?.sources)||
     result.catalog.sources.some(source=>typeof source!=='string'||!source.trim())||
     !Array.isArray(result.checks)||result.checks.some(check=>!Number.isInteger(check.number)||!goal.criteria[check.number-1]||
       !Array.isArray(check.skills)||!Array.isArray(check.connectors))||
     compare&&(!currentOptions(goal,previous)||sources(result.catalog)!==sources(previous.catalog)))
     throw Error('The goal or MCP sources changed. Refresh and find options again.');
-  s.goalOptions={...result,compared:compare};
+  const {matchedResources,omittedResources=0,resources=[]}=result.catalog;
+  if(!Array.isArray(resources)||resources.length>32||!Number.isSafeInteger(omittedResources)||omittedResources<0||
+     (compare&&fields.resourceFilter?(!Number.isSafeInteger(matchedResources)||matchedResources!==resources.length+omittedResources):
+       matchedResources!==undefined))throw Error('The resource list changed. Find options again.');
+  s.goalOptions={...result,compared:compare,filter};
 }
 
 async function resourceAction(s,action,id,previous,forget,call,binding){
@@ -681,17 +722,18 @@ async function resourceAction(s,action,id,previous,forget,call,binding){
   s.goalDecision=s.stopGoal=s.report=s.designRoute=s.document=undefined;
   if(action==='goal-resource-read'){
     const item=previous?.catalog?.resources?.[id];
-    if(!item?.resourceToken||!previous.compared||!currentOptions(goal,previous))stale();
-    const preview=await call('goal.resourcePreview',{...base,resourceToken:item.resourceToken});
-    if(s.goal!==goal||!currentOptions(goal,previous)||preview?.goalId!==goal.goalId||preview.revision!==goal.revision||
+    if(!item?.resourceToken||!previous.compared||previous.filter!==s.goalFilter||!currentOptions(goal,previous))stale();
+    const preview=await call('goal.resourcePreview',{...base,resourceToken:item.resourceToken,...filterFields(previous.filter)});
+    if(s.goalFilter!==previous.filter||s.goal!==goal||!currentOptions(goal,previous)||preview?.goalId!==goal.goalId||preview.revision!==goal.revision||
       preview.verification!=='supplied_text_only'||typeof preview.text!=='string'||!Number.isSafeInteger(preview.expiresAt)||
       Date.now()>=preview.expiresAt||['name','source','endpoint','protocol','mimeType'].some(key=>item[key]!==preview[key]))stale();
     s.goalOptions={...previous,catalog:{sources:[]},expiresAt:preview.expiresAt,preview};
     return;
   }
   if(action==='goal-resource-save'){
-    if(!previous?.preview||!currentOptions(goal,previous))stale();
+    if(!previous?.preview||previous.filter!==s.goalFilter||!currentOptions(goal,previous))stale();
     const {previewId,previewDigest}=previous.preview;
+    delete s.goalFilter;
     await call('goal.resourceSave',{...edit,previewId,previewDigest});
   }else{
     const item=goal.resources?.find(r=>r.resourceId===id);
@@ -958,7 +1000,8 @@ async function deliveryAction(s,action,id,form,call,t,binding){
     case 'delivery-checked-open':s.deliveryReview=false;s.checkedPin=s.checkReport?.checkReview?.pin;return;
     case 'delivery-checked-save':{
       const {checkReview}=s.checkReport??{};
-      if(!checkReview||checkReview.pin!==s.checkedPin||!s.delivery.reviewDigest)throw Error('Assess the exact reports again.');
+      if(!checkReview||s.checkReport.evidenceBlock||checkReview.pin!==s.checkedPin||!s.delivery.reviewDigest||
+        s.checkReport.runner&&!checkReview.runner)throw Error('Assess the exact reports again.');
       s.checkedPin=undefined;
       s.delivery=await call('delivery.review',{...target(),reviewDigest:s.delivery.reviewDigest,checkReview});
       s.deliveryReview=false;clearRehearsal();return;
@@ -971,6 +1014,33 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       if(s.delivery.repair)return deliveryAction(s,'delivery-retest',id,form,call,t,binding);
       clearRehearsal();s.deliveryRehearsal=true;return;
     case 'delivery-manifest-close':clearRehearsal();return;
+    case 'delivery-runner-assess':{
+      const opened=s.prepReconciled,input=s.prepRunnerInput,base=target();
+      s.prepReconciled=s.prepRunnerInput=s.prepConflict=s.checkedPin=s.checkReport=undefined;
+      if(!input||!opened||input.deliveryId!==base.deliveryId||input.expectedRevision!==base.expectedRevision||
+         opened.resultStatus!=='matched'||opened.attemptHistory?.status!=='consistent')
+        throw Error('Reconcile this attempt again before inspecting its checks.');
+      const result=await call('delivery.runnerReconcile',input);
+      if(result.checkpointDigest!==opened.checkpointDigest||result.assessmentDigest!==opened.assessmentDigest||
+         result.resultStatus!=='matched'||result.attemptHistory?.status!=='consistent'||result.executionAllowed!==false||
+         result.applicationAllowed!==false||result.retryAllowed!==false||result.next?.action!==opened.next.action)
+        throw Error(result.next?.message??'The attempt changed. Reconcile the supplied observations again.');
+      const {policy,evidenceFileIds,previousDeliveryId,next,attempt}=result;
+      const approval=next.action==='review_checks'?next.review:undefined;
+      if(approval?(!approval.checkReview?.runner||approval.reviewDigest!==s.delivery.reviewDigest||
+          approval.checkReview.pin!==opened.next.review?.checkReview?.pin):
+          (next.action!=='review_repair'||!next.repairs?.length||!next.repairs.every(item=>item.runner)))
+        throw Error('The suggested review changed. Refresh the delivery before continuing.');
+      const manifest=await call('delivery.manifest',{...base,policy});
+      const report=await call('delivery.assessChecks',{...base,policy,evidenceFileIds,previousDeliveryId});
+      if(manifest.manifestDigest!==result.manifestDigest||report.assessmentDigest!==result.assessmentDigest||
+         report.evidenceBlock||approval&&!report.checkReview)
+        throw Error('The selected reports changed. Reconcile this attempt again.');
+      clearRehearsal();
+      Object.assign(s,{deliveryReview:false,deliveryRehearsal:true,manifest,checkIds:evidenceFileIds,previousCheckDelivery:previousDeliveryId,
+        checkReport:{...report,checkReview:approval?.checkReview,runner:{attempt,next}}});
+      return;
+    }
     case 'delivery-manifest':{
       const {toolchain,maxSeconds,maxOutputBytes}=Object.fromEntries(form);
       const checks=form.getAll('checks').map(check=>check==='toolchain'?['go','swift','jvm'].includes(toolchain)?'build':'typecheck':check);
@@ -1003,9 +1073,13 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       return;
     }
     case 'delivery-repair-open':{
-      if(s.previousCheckDelivery||s.delivery.repair)throw Error('Select a failed candidate before preparing a repair.');
-      const input={...target(),policy:s.manifest.policy,evidenceFileIds:s.checkIds,assessmentDigest:s.checkReport.assessmentDigest,receiptId:id};
+      const report=s.checkReport,choice=report?.runner?.next.repairs?.find(row=>row.receiptId===id);
+      if(!report||report.evidenceBlock||report.runner&&!choice?.runner||s.previousCheckDelivery||s.delivery.repair)
+        throw Error('Select a current failed candidate before preparing a repair.');
+      const input={...target(),policy:s.manifest.policy,evidenceFileIds:s.checkIds,receiptId:id,
+        assessmentDigest:choice?choice.assessmentDigest:report.assessmentDigest,...(choice&&{runner:choice.runner})};
       const failure=await call('delivery.repairPreview',input);
+      if(failure.assessmentDigest!==input.assessmentDigest||failure.receiptId!==id)throw Error('Review the current failure again.');
       s.repair={input,failure,text:failure.original};
       return;
     }
@@ -1073,6 +1147,9 @@ export function workAction(pane,s,action,id,form,call,t,binding){
     const previous=s.goalOptions,forget=s.forgetCopy;
     delete s.goalOptions;
     delete s.forgetCopy;
+    if(action==='goal-options'&&form?.has('resourceFilter'))s.goalFilter={text:String(form.get('resourceFilter'))};
+    if(!['goal-options','goal-connectors','goal-resource-read','goal-resource-save','goal-resource-dismiss'].includes(action))
+      delete s.goalFilter;
     if(action.startsWith('goal-resource-'))return resourceAction(s,action,id,previous,forget,call,binding);
     if(action==='goal-options'||action==='goal-connectors')return findGoalOptions(s,previous,action==='goal-connectors',call);
   }

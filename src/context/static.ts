@@ -1,4 +1,5 @@
 import {posix} from 'node:path';
+import {decodeProvider} from '../contracts.ts';
 import {rustHttpFacts} from './rust-http.ts';
 import {goHttpFacts} from './go-http.ts';
 import {springHttpFacts} from './spring-http.ts';
@@ -7,51 +8,70 @@ import {grpcCalls,protobufFacts,type ProtoSchema,type Rpc} from './protobuf.ts';
 import type {Facts,Reference} from './model.ts';
 
 export type Ecosystem='npm'|'go'|'python';
-export type StaticModule={ecosystem:Ecosystem;name:string;line:number;version?:string;requires?:Record<string,string>;
-  replaced?:string[];replacementsIncomplete?:boolean};
+export type DependencyScope={requires?:Record<string,string>;replaced?:string[];replacementsIncomplete?:boolean};
+export type StaticModule=DependencyScope&{ecosystem:Ecosystem;name:string;line:number;version?:string};
 export type StaticReference=Reference&{ecosystem?:Ecosystem;dependency?:boolean;method?:string;constructionLine?:number;
   grpc?:Rpc['shape']|'any';protoImport?:true};
-export type StaticFacts=Omit<Facts,'references'>&{references:StaticReference[];modules?:StaticModule[];routes?:RouteFact[];proto?:ProtoSchema};
+export type StaticFacts=Omit<Facts,'references'>&{references:StaticReference[];modules?:StaticModule[];dependencyScope?:DependencyScope;
+  routes?:RouteFact[];proto?:ProtoSchema};
 
 const limit=80;
 const npmName=/^(?:@[a-z\d][\w.-]*\/)?[a-z\d][\w.-]*$/i;
 const npmVersion=/^\d{1,10}\.\d{1,10}\.\d{1,10}(?:[-+][\w.+-]{1,60})?$/;
+const stableVersion=/^(?:0|[1-9]\d{0,9})\.(?:0|[1-9]\d{0,9})\.(?:0|[1-9]\d{0,9})$/;
 const goName=/^[a-z\d][a-z\d.-]*(?:\/[a-z\d][a-z\d._~+-]*)+$/i;
 const pythonName=/^[a-z_][\w]*(?:\.[a-z_][\w]*)*$/i;
 const moduleReference=/\b(?:from\s*|import\s*\(\s*|import\s+|require\s*\(\s*)['"]([^'"\s]{1,180})['"]/g;
 const callReference=/\b(?:fetch|callService|serviceClient|grpcClient)\s*\(\s*['"]([^'"\s]{1,180})['"]/g;
 const fieldReference=/(?:^|[,{]\s*)["']?(?:\$ref|schema|contract|service|endpoint|topic|dependency)["']?\s*[:=]\s*["']?([\w@./#:-]{1,180})(?=["',}\s]|$)/g;
 
+// Only compare exact pins and full stable triplets with a single ^ or ~.
+// Tags, aliases, unsupported expressions and replacements never identify
+// a provider merely because one snapshot happens to have the same name.
+export function npmVersionMatches(spec:string,version:string|null){
+  if(!version)return false;
+  if(npmVersion.test(spec))return spec===version;
+  if(!/^[~^]/.test(spec)||!stableVersion.test(spec.slice(1))||!stableVersion.test(version))return false;
+  const lower=spec.slice(1).split('.').map(Number),candidate=version.split('.').map(Number);
+  const fixed=spec[0]==='~'?2:lower[0]!==0?1:lower[1]!==0?2:3;
+  for(let i=0;i<3;i++){
+    if(candidate[i]!==lower[i])return i>=fixed&&candidate[i]>lower[i];
+  }
+  return true;
+}
+
 function npmFacts(text:string,lines:string[]):StaticFacts{
   try{
-    const pkg:unknown=JSON.parse(text);
-    if(!pkg||typeof pkg!=='object'||Array.isArray(pkg))return {references:[],partial:true};
-    const {name,version,dependencies,optionalDependencies}=pkg as Record<string,unknown>;
+    const {name,version,dependencies,optionalDependencies}=decodeProvider(text);
     const declared=typeof name==='string'&&name.length<=180&&npmName.test(name)?name:null;
     const modules:StaticModule[]=declared?[{ecosystem:'npm',name:declared,line:Math.max(1,lines.findIndex(line=>line.includes('"name"')&&line.includes(JSON.stringify(declared)))+1)}]:[];
     const targets=new Set<string>(),replaced=new Set<string>(),requires=new Map<string,string>();
+    let incomplete=false,partial=false;
     for(const group of [dependencies,optionalDependencies]){
-      if(!group||typeof group!=='object'||Array.isArray(group))continue;
+      if(group===undefined)continue;
+      if(!group||typeof group!=='object'||Array.isArray(group)){incomplete=true;continue}
       for(const [target,spec] of Object.entries(group)){
-        if(target.length>180||!npmName.test(target)||typeof spec!=='string')continue;
-        if(/^(?:npm:|https?:|git(?:\+|:)|file:|link:|\.\.?\/)/i.test(spec))replaced.add(target);
-        else{
-          targets.add(target);
-          if(npmVersion.test(spec))requires.set(target,spec);
-          else requires.delete(target);
+        if(target.length>180||!npmName.test(target))continue;
+        const raw=typeof spec==='string'?spec.trim():'';
+        const constraint=raw.replace(/^workspace:/,'');
+        if(constraint!=='*'&&!npmVersion.test(constraint)&&!(/^[~^]/.test(constraint)&&stableVersion.test(constraint.slice(1)))){
+          replaced.add(target);
+          partial=true;
+          continue;
         }
+        targets.add(target);
+        if(raw==='*')requires.delete(target);
+        else requires.set(target,raw);
       }
     }
     const references=[...targets].filter(target=>!replaced.has(target)).slice(0,limit).map((target):StaticReference=>({
       kind:'imports',dependency:true,ecosystem:'npm',target,line:Math.max(1,lines.findIndex(line=>line.includes(JSON.stringify(target)))+1)
     }));
-    if(modules[0]){
-      if(typeof version==='string'&&npmVersion.test(version))modules[0].version=version;
-      modules[0].requires=Object.fromEntries([...requires].slice(0,limit));
-      modules[0].replaced=[...replaced].slice(0,limit);
-      modules[0].replacementsIncomplete=replaced.size>limit;
-    }
-    return {modules,references,partial:targets.size>limit||replaced.size>limit};
+    if(modules[0]&&typeof version==='string'&&npmVersion.test(version))modules[0].version=version;
+    incomplete||=replaced.size>limit||requires.size>limit;
+    const dependencyScope={requires:Object.fromEntries([...requires].slice(0,limit)),
+      replaced:[...replaced].slice(0,limit),replacementsIncomplete:incomplete};
+    return {modules,references,dependencyScope,partial:partial||incomplete||targets.size>limit};
   }catch{return {references:[],partial:true}}
 }
 
@@ -75,11 +95,8 @@ function goModFacts(lines:string[]):StaticFacts{
     }
   }
   if(modules.length>1)return {references:[],partial:true};
-  if(modules[0]){
-    modules[0].replaced=[...replaced].slice(0,limit);
-    modules[0].replacementsIncomplete=replaced.size>limit;
-  }
-  return {modules,references:references.filter(ref=>!replaced.has(ref.target)),partial:partial||replaced.size>limit};
+  const dependencyScope={replaced:[...replaced].slice(0,limit),replacementsIncomplete:replaced.size>limit};
+  return {modules,dependencyScope,references:references.filter(ref=>!replaced.has(ref.target)),partial:partial||replaced.size>limit};
 }
 
 function pythonManifest(lines:string[],file:string):StaticFacts{
@@ -100,13 +117,26 @@ function pythonManifest(lines:string[],file:string):StaticFacts{
 
 // The role is also the cache discriminator. Preserve the exact manifest and
 // extension case so a cached file and a cold parse select the same grammar.
-export function staticFactRole(path:string){
+export function staticFactRole(path:string,language?:string){
   const name=posix.basename(path);
-  return /^(?:go\.mod|package\.json|pyproject\.toml|setup\.cfg)$/i.test(name)?name:path.match(/\.(proto|go|rs|java|kt|pyi?|[cm]?[jt]sx?)$/i)?.[1]??'';
+  const role=/^(?:go\.mod|package\.json|pyproject\.toml|setup\.cfg)$/.test(name)?name:
+    path.match(/\.(proto|go|rs|java|kt|pyi?|[cm]?[jt]sx?|json|ya?ml|toml|graphql)$/)?.[1];
+  // A language hint can restrict parsing. It cannot turn a prose file or
+  // arbitrary filename into executable code or a package manifest.
+  if(!role)return 'unsupported';
+  if(!language||language===role||language===name.split('.').at(-1))return role;
+  if(/^[cm]?tsx?$/.test(role)&&['typescript','typescriptreact','ts','tsx'].includes(language))return role;
+  if(/^[cm]?jsx?$/.test(role)&&['javascript','javascriptreact','js','jsx'].includes(language))return role;
+  if(/^pyi?$/.test(role)&&['python','py'].includes(language))return role;
+  if((role==='go'||role==='go.mod')&&['go','golang'].includes(language))return role;
+  if(role==='rs'&&language==='rust'||role==='kt'&&language==='kotlin'||role==='proto'&&language==='protobuf'||
+    role==='setup.cfg'&&language==='ini'||/^ya?ml$/.test(role)&&/^ya?ml$/.test(language))return role;
+  return 'unsupported';
 }
 
-export function extractFacts(text:string,path=''):StaticFacts{
-  const lines=text.split(/\r\n|\n|\r/),role=staticFactRole(path);
+export function extractFacts(text:string,path='',language?:string):StaticFacts{
+  const lines=text.split(/\r\n|\n|\r/),role=staticFactRole(path,language);
+  if(role==='unsupported')return {references:[],partial:staticFactRole(path)!=='unsupported'};
   if(role==='proto')return protobufFacts(lines.join('\n'),limit);
   if(role==='rs'){
     const {routes,calls,partial}=rustHttpFacts(text,limit);
@@ -151,6 +181,7 @@ export function extractFacts(text:string,path=''):StaticFacts{
     }
     for(const [kind,pattern] of patterns){
       if(kind==='imports'&&(python||go))continue;
+      if(kind!=='uses'&&!http&&!go&&!spring)continue;
       for(const match of line.matchAll(pattern)){
         if(http&&!http.positions[index][match.index])continue;
         if(kind==='calls'&&calls.some(call=>call.target===match[1]))continue;

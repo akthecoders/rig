@@ -4,7 +4,7 @@ import {renderReport} from './reports.js';
 import {createSpeech,isEndRequest} from './speech.js';
 import {FileWorkspace} from './files.js';
 import {planFields,previewPlan,progressView,cardView} from './engineering.js';
-import {openJourney} from './journey.js';
+import {openJourney,leaveJourney} from './journey.js';
 import {TeamBoard} from './board.js';
 import {AdaptiveWorkspace} from './adaptive.js';
 import {preferencePanel,preferenceFields,preferenceNotice,evidenceControls,taskEvidenceNotice,taskNextStepNotice} from './preferences.js';
@@ -54,19 +54,51 @@ async function api(path,body={},reviewedRevision,signal){
   afterChange?.(result);
   return result;
 }
-let conversation,audioEpoch=0,interruptions=false,audioRequests=new AbortController();
+let conversation,audioReview,audioEpoch=0,interruptions=false,audioRequests=new AbortController();
 let dictation,dictationSend;
 const foreground=()=>!document.hidden&&document.hasFocus();
 function pauseAudio(){
   audioEpoch++;
+  audioReview?.close();
   clearTimeout(dictationSend);
   audioRequests.abort();
   audioRequests=new AbortController();
   endConversation();
   speech.cancel();
 }
-const speech=createSpeech((path,body)=>api(path,body,mode.revision,audioRequests.signal),
-  e=>{if(conversation)endConversation();error(e)});
+const speech=createSpeech((path,body,signal)=>api(path,body,mode.revision,signal?
+  AbortSignal.any([signal,audioRequests.signal]):audioRequests.signal),
+  e=>{if(conversation)endConversation();error(e)},()=>mode.speakLocal===true);
+
+// Keep long provider labels visible, including pins and configured fallbacks.
+// Losing focus, changing the active work or changing Settings voids the review.
+async function reviewAudio(title,description,roles,action){
+  if(!foreground()||audioReview||sheet.open||!mode.revision)return false;
+  const before=[mode.revision,audioEpoch,run,screen,task,sessionId,tab,query,attach,checkpoint,spoken,talk];
+  const items=roles.map(([index,label])=>[label,mode.talkDestinations?.[index]]);
+  if(items.some(([,to])=>typeof to!=='string'||!to.trim()||to==='Disabled')){
+    note('Choose a voice destination in Settings before continuing.');return false;
+  }
+  const dialog=audioReview=document.createElement('dialog');
+  dialog.className=screen==='assistant'||night?'night':'';
+  dialog.setAttribute('aria-labelledby','voice-review-title');
+  dialog.innerHTML='<form method="dialog" class="stack"><h2 id="voice-review-title">'+esc(title)+'</h2><p>'+esc(description)+'</p>'+
+    items.map(([label,to])=>'<div class="voiceDestination"><strong>'+esc(label)+'</strong><p>'+esc(to)+'</p></div>').join('')+
+    '<div class="actions"><button value="cancel" autofocus>Cancel</button><button class="primary" value="send">'+esc(action)+'</button></div></form>';
+  const closed=new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+  document.body.append(dialog);
+  try{
+    dialog.showModal();
+    await closed;
+    const now=[mode.revision,audioEpoch,run,screen,task,sessionId,tab,query,attach,checkpoint,spoken,talk];
+    return dialog.returnValue==='send'&&foreground()&&!sheet.open&&before.every((value,i)=>now[i]===value);
+  }finally{dialog.remove();audioReview=undefined}
+}
+async function playOnce(message,revision){
+  if(!mode.speakLocal&&!await reviewAudio('Read this reply aloud?','The selected reply will be sent once to the configured speech service.',
+    [[2,'Reply text']],'Read aloud'))return;
+  if(foreground()&&mode.revision===revision)void speech.play(message);
+}
 function endConversation(redraw=true){
   if(!conversation)return;
   conversation=undefined;
@@ -77,11 +109,9 @@ function endConversation(redraw=true){
 async function converse(){
   if(conversation)return endConversation();
   if(query.trim())return note('Send or clear your typed message before starting hands-free.');
-  if(!mode.talkLocal){
-    const [mic,chatRoute,out]=mode.talkDestinations??[mode.description,mode.description,mode.description];
-    if(!confirm(['Start a hands-free conversation?','Microphone audio → '+mic,'Message and attached context → '+chatRoute,
-      'Reply text → '+out,'Pausing sends automatically. Rig speaks and listens again for up to five turns. Escape stops.'].join('\n')))return;
-  }
+  if(!mode.talkLocal&&!await reviewAudio('Start a hands-free conversation?',
+    'Pause to send. Rig speaks and listens again for up to five turns. Press Escape to stop.',
+    [[0,'Microphone audio'],...(mode.chat?[[1,'Message, recent replies and any attached checkpoint']]:[]),[2,'Reply text']],'Start conversation'))return;
   if(!foreground())return;
   const turn=conversation={left:5,local:mode.talkLocal,interruptions:mode.talkLocal&&interruptions};
   if(turn.local||mode.speakLocal||mode.chatLocal)void api('warm',{},mode.revision,audioRequests.signal).catch(()=>{});
@@ -239,6 +269,7 @@ function resetChat(){
   endConversation(false);cancelQuestion();chat=[];result=undefined;query='';attach=false;speech.cancel();visual.voice=false;
 }
 function lockWorkspace(reason){
+  leaveJourney(true);
   sheet.close();sheet.replaceChildren();board.close();adaptive.close(false);clearTask();files.clear();engineeringJobs.clear();
   scope=project=personal=undefined;rows=[];account={};inbox=[];recent=[];requests=[];searchItems=[];
   editing=false;tempSelection=undefined;selected=-1;
@@ -246,7 +277,7 @@ function lockWorkspace(reason){
   error(reason);
 }
 function clearTask(){
-  cancelStepRead();
+  leaveJourney();cancelStepRead();
   adaptive.close(false);
   resetChat();hits=[];investigation=undefined;task=sessionId=paper=checkpoint=checkpointDraft=documentDraft=flow=policy=check=lab=series=undefined;
   askPanel=false;editorTarget=undefined;filesAvailable=false;fileId=fileLine=fileBasis=undefined;files.hide();
@@ -641,22 +672,30 @@ async function savePaper(){
 function proposalButtons(t,i){
   if(t.status!=='open'||t.attachment!=='attached'||!t.anchor.quote)return '';
   if(t.pendingSuggestionId)return btn('inspect','Review suggestion','',i);
+  if(paper?.sourcesCurrent===false)return '<small>Reopen the original session and check the document sources before suggesting changes.</small>';
   return btn('propose','Suggest wording','',i)+(mode.rewrite?btn('rewrite','Draft with AI','primary',i):'');
 }
 async function propose(t,generate){
   const {documentId,revision:expectedRevision}=paper;
   const {threadId,threadRevision:expectedThreadRevision,anchor}=t;
-  let wording=anchor.quote;
+  let wording=anchor.quote,credit='';
   if(generate){
     const review=t.messages.map(m=>m.message).join('\n');
     if(anchor.quote.length>3000||review.length>1000)throw Error('This discussion is too long for AI drafting. Suggest wording manually.');
     if(mode.chatDestination&&!confirm('Send this saved passage and discussion to '+mode.chatDestination+' for a wording draft?\n\n'+anchor.quote+'\n\n'+review))return;
     note('Drafting from the selected passage and discussion with the configured model…');
-    const result=await api('rewrite',{passage:anchor.quote,review});
+    const routeRevision=mode.revision,request={passage:anchor.quote,review};
+    const selection={kind:'thread',documentId,threadId,expectedRevision,expectedThreadRevision};
+    const current=()=>paper?.documentId===documentId&&paper.revision===expectedRevision&&mode.revision===routeRevision&&foreground();
+    const sourceReview=await scoped('assistant.reviewSource',{route:'rewrite',routeRevision,selection,request});
+    if(!current())return;
+    const result=await api('rewrite',{...request,sourceReview},routeRevision);
+    if(!current())return;
+    if(result.usedFallback)credit='<p>Fallback model · '+esc(result.model)+'</p>';
     wording=result.text;
     if(result.unchanged){note('The model repeated the selection. No proposal was saved.');return}
   }
-  modal(generate?'Edit AI draft':'Suggest wording',`<small>Current passage</small><p>${esc(anchor.quote)}</p>
+  modal(generate?'Edit AI draft':'Suggest wording',`${credit}<small>Current passage</small><p>${esc(anchor.quote)}</p>
     <label>Proposed replacement<textarea name="replacement" maxlength="1500" rows="5" required>${esc(wording)}</textarea></label>
     <small>Submitting records your proposal for separate review. The document stays unchanged.</small>`,'Submit proposal',async({replacement})=>{
       if(replacement===anchor.quote||/[\r\n]/.test(replacement))throw Error('Use one line of new wording.');
@@ -723,37 +762,45 @@ function cancelStepRead(){
   clearTimeout(stepTimer);
   return ++stepEpoch;
 }
-function learningSteps(){
+function personalWorkspace(){
   return screen==='workspace'&&supportsPreferences(project)&&!project.detached&&task?.projectId===project.id&&
-    personal?.projectId===project.id&&personal.state.nextStepLearning===true&&!!sessionId&&!!checkpoint;
+    personal?.projectId===project.id&&!!sessionId&&!!checkpoint;
 }
 function activeNextStep(){
-  if(!learningSteps())return '';
+  if(!personalWorkspace()||!personal.state.nextStepLearning)return '';
   return taskNextStepNotice(personal.state,checkpoint?.nextStepSuggestion,task.taskRevision,sessionId);
 }
+const evidenceMutations=new Set(['journey.start','journey.submit','journey.review','file.import','folder.import',
+  'file.replace','file.remove','file.saveDraft','file.discardDraft','delivery.changeSave','delivery.repairSave',
+  'delivery.reversalApply','delivery.tapSave','delivery.runnerSave','delivery.prepare','delivery.update','delivery.review',
+  'assistant.commandConfirm']);
 function watchTaskChange({op,projectId,input}){
-  if(!learningSteps()||projectId!==project.id||input?.contextId!==account.contextId)return;
-  // The daemon signals changes without exposing which pattern it saw.
+  if(!personalWorkspace()||projectId!==project.id||input?.contextId!==account.contextId)return;
+  const evidence=evidenceMutations.has(op)&&(personal.state.learning||personal.state.patternLearning);
   const command=op==='assistant.commandConfirm',ids=command?input.focus:input;
-  if(ids?.sessionId!==sessionId||ids.taskId!==task.taskId||ids.workItemId!==task.workItemId)return;
+  const selected=ids?.sessionId===sessionId&&ids.taskId===task.taskId&&ids.workItemId===task.workItemId;
+  if(!evidence&&!(selected&&personal.state.nextStepLearning))return;
   const key=jobKey(),context=account.contextId,revision=task.taskRevision,preference=personal.state.revision;
-  const current=()=>learningSteps()&&context===account.contextId&&key===jobKey()&&
+  const current=()=>personalWorkspace()&&context===account.contextId&&key===jobKey()&&
     revision===task.taskRevision&&preference===personal.state.revision;
   return result=>{
-    if(!current()||!(result.privateHintsChanged===true||result.recovered||command&&result.action?.phase==='committed'))return;
+    if(!current()||!(evidence||result.privateHintsChanged===true||result.recovered||command&&result.action?.phase==='committed'))return;
     const epoch=cancelStepRead();
-    if(checkpoint.nextStepSuggestion){
-      delete checkpoint.nextStepSuggestion;
-      displayTaskEvidence();
-    }
-    // Never treat a recovered receipt as a new snapshot or replay the write.
+    delete checkpoint.nextStepSuggestion;
+    if(evidence)delete checkpoint.evidenceSuggestion;
+    displayTaskEvidence();
+    // Re-read just the projections. Never replace open editor contents,
+    // interpret a recovered receipt as a fresh snapshot, or repeat a write.
     stepTimer=setTimeout(async()=>{
       if(epoch!==stepEpoch||!current())return;
       try{
         const fresh=await scoped('work.get');
         if(epoch!==stepEpoch||!current()||fresh.taskId!==task.taskId||fresh.workItemId!==task.workItemId||
-          fresh.taskRevision!==revision||!taskNextStepNotice(personal.state,fresh.nextStepSuggestion,revision,sessionId))return;
-        checkpoint.nextStepSuggestion=fresh.nextStepSuggestion;
+          fresh.taskRevision!==revision)return;
+        if(taskNextStepNotice(personal.state,fresh.nextStepSuggestion,revision,sessionId))
+          checkpoint.nextStepSuggestion=fresh.nextStepSuggestion;
+        if(taskEvidenceNotice(personal.state,fresh.evidenceSuggestion,revision))
+          checkpoint.evidenceSuggestion=fresh.evidenceSuggestion;
         displayTaskEvidence();
       }catch(e){
         if(e.accessLost&&epoch===stepEpoch&&current())lockWorkspace(e);
@@ -874,6 +921,8 @@ function content(){
   const inbound=checkpoint?.incoming;
   if(inbound&&canPlan()&&['signals','checkpoint','investigate'].includes(tab)&&!series){
     const received=inbound.sessionId===sessionId;
+    const researched=checkpoint.sessions?.find(s=>s.sessionId===inbound.sessionId)?.hasResearch;
+    const intakeHeading=researched?(inbound.kind==='incident'?'Initial diagnosis':'Initial research'):'Assignment intake';
     const history=inbound.providerHistory;
     const update=received?history?.assessment:undefined;
     const currentAssessment=update?`<section aria-label="Latest provider assessment"><h3>Latest provider assessment</h3>
@@ -886,7 +935,7 @@ function content(){
       <h3>Provider reports · ${esc(history.total)}</h3>
       <p class="hint">Latest ${history.observations.length} received, newest receipt first. Times are from the provider. A late report may describe an earlier state.</p>
       <ol>${history.observations.map(row=>`<li>${esc(row.transition)} · ${esc(row.reportedAt)}</li>`).join('')}</ol></section>`:'';
-    const summary='<div class="stack"><h2>'+(inbound.kind==='incident'?'Initial diagnosis':'Initial research')+'</h2><p>'+esc(inbound.summary)+'</p>'+currentAssessment+observations+
+    const summary='<div class="stack"><h2>'+intakeHeading+'</h2><p>'+esc(inbound.summary)+'</p>'+currentAssessment+observations+
       '<p class="hint">Prepared from incoming records · Review required · '+inbound.gaps.length+' evidence gaps</p><div class="actions">'+
       (received?btn('inbound-review','Review evidence','primary'):btn('inbound-open','Resume intake session'))+
       (received&&inbound.requirementGoalId?btn('inbound-plan','Review requirement checks'):'')+
@@ -1051,7 +1100,7 @@ async function ask(explicit){
       if(turn)endConversation();
       return note('Read this private answer in Rig. Playback requires on-device speech.');
     }
-    if(!turn)return speech.play(message);
+    if(!turn)return playOnce(message,speechRevision);
     assistant();
     $('#speech-status').textContent='Preparing voice · Microphone off';
     const monitor=turn.interruptions&&turn.left>1?{onState:speechState,onText:receiveTranscript(turn,audio)}:null;
@@ -1095,7 +1144,7 @@ async function ask(explicit){
       }
       if(mode.speak&&(spoken||turn)){
         const titles=result.choices.slice(0,3).map(t=>t.title).filter(title=>!result.summary.includes(title)).join('. ');
-        await narrate((result.summary+' '+titles).trim().slice(0,1600),route.contextual||result.choices.length>0);
+        await narrate((result.summary+' '+titles).trim(),route.contextual||result.choices.length>0);
       }
     }else{
       chat.push({role:'user',content:text});assistant();
@@ -1143,10 +1192,17 @@ async function ask(explicit){
     if(assistantActive()&&current===run){assistant();$('#query')?.focus({preventScroll:true})}
   }
 }
-function record(turn){
+async function record(turn){
   if(turn&&(turn!==conversation||document.hidden||!document.hasFocus()))return endConversation();
   if(recording)return speech.stop();
   speech.silence();
+  if(!turn&&(!mode.transcribeLocal||talk&&mode.chat&&!mode.chatLocal)){
+    const automatic=talk&&mode.chat;
+    if(!await reviewAudio(automatic?'Record and send this message?':'Dictate a message?',
+      automatic?'Stopping sends the full message, including any typed text and attached checkpoint.':'Review the transcript before sending.',
+      [[0,'Microphone audio'],...(automatic?[[1,'Message and recent replies']]:[])],'Start recording'))return;
+  }
+  if(!foreground()||!$('#query')||starting||recording||transcribing||thinking&&!turn)return;
   starting=true;
   lockCaptureOptions(true);
   const audio=audioEpoch;
@@ -1998,7 +2054,7 @@ async function action(id,i){
     case 'silence':audioEpoch++;return speech.silence();
     case 'listen':
       if(!canReadReply(chat[i],mode))return note('Playback is unavailable for this answer.');
-      return speech.play(chat[i].content);
+      return playOnce(chat[i].content,chat[i].speechRevision);
     case 'clear':resetChat();requests=[];recent=[];assistant();break;
     case 'apply':case 'append':{
       const text=chat[i].content;
@@ -2070,7 +2126,7 @@ async function handle(b){
   }
   finally{
     if(locked){working=false;view.inert=false}
-    if(b.isConnected&&id!=='record'&&!(id==='send'&&thinking))b.disabled=false;
+    if(b.isConnected&&!(id==='record'&&(starting||transcribing||conversation))&&!(id==='send'&&thinking))b.disabled=false;
     if(sheet.open)sheet.querySelector('[autofocus]')?.focus();
   }
 }
@@ -2135,7 +2191,7 @@ window.addEventListener('hashchange',e=>{
     if(working)note('Wait for the current action to finish.');
     return;
   }
-  sheet.close();pauseAudio();cancelQuestion();
+  sheet.close();leaveJourney();pauseAudio();cancelQuestion();
   let restore=rememberView(),flushed=false;
   working=view.inert=true;
   (async()=>{
@@ -2167,7 +2223,7 @@ async function updateProviders(){
   const routing=await api('provider-status');
   if(check!==providerCheck)return;
   if(mode.revision&&mode.revision!==routing.revision)clearProviderConsent();
-  Object.assign(mode,{revision:undefined,chatDestination:undefined,workChat:undefined,speakLocal:false,talkLocal:false,chatLocal:false},
+  Object.assign(mode,{revision:undefined,chatDestination:undefined,workChat:undefined,workCode:undefined,transcribeLocal:false,speakLocal:false,talkLocal:false,chatLocal:false,talkDestinations:undefined},
     routing,{voice:routing.chat,mcp:!mode.central&&(mode.launchMcp||routing.connectors>0)});
 }
 async function settingsChanged(){
@@ -2175,7 +2231,7 @@ async function settingsChanged(){
   // new status. A failed refresh cannot restore the previous permissions.
   clearProviderConsent();
   Object.assign(mode,{voice:false,revision:undefined,chat:false,speak:false,transcribe:false,code:false,rewrite:false,
-    speakLocal:false,talkLocal:false,chatLocal:false,audioLocal:false,chatDestination:undefined,workChat:undefined,workCode:undefined});
+    transcribeLocal:false,speakLocal:false,talkLocal:false,chatLocal:false,audioLocal:false,talkDestinations:undefined,chatDestination:undefined,workChat:undefined,workCode:undefined});
   if(assistantActive())assistant();
   await updateProviders();
   if(assistantActive())assistant();
@@ -2260,7 +2316,7 @@ function adaptivePanel(pane,initialGoalId){
     })});
 }
 function leaveForeground(){
-  files.cancelModel();
+  leaveJourney();files.cancelModel();
   if(commandActive)void resetCommands()?.catch(()=>{});
   if(sheet.querySelector('#private-command,[data-act=private-compare]')){
     if(sheet.open)sheet.close();

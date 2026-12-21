@@ -1,7 +1,9 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {clearSteps,dismissStep} from './next-step.ts';
+import {intakeAttention} from './task-context.ts';
 import {expected,fail,missing,only,type Data} from './contracts.ts';
-export {evidenceChoiceSchema,rememberAcceptedEvidence,privateEvidenceSuggestion} from './evidence-interests.ts';
+import {currentWorkflowCounts,type ReviewLookup} from './evidence-interests.ts';
+export {evidenceChoiceSchema,patternReviewSchema,rememberAcceptedEvidence,privateEvidenceSuggestion,type ReviewLookup} from './evidence-interests.ts';
 
 export const preferenceSchema=`CREATE TABLE private_preferences(
  project_id TEXT NOT NULL REFERENCES projects(id),principal TEXT NOT NULL,revision INTEGER NOT NULL,
@@ -30,7 +32,8 @@ const hour=(n:number)=>Number.isInteger(n)&&n>=0&&n<24;
 
 // One profile represents one device and principal. No source text, client
 // identifiers, inferred defaults or prompts form part of a choice.
-export function preference(db:DatabaseSync,p:string,actor:string,op:string,a:Data,ctx?:Data,now=Date.now()):Data{
+export function preference(db:DatabaseSync,p:string,actor:string,op:string,a:Data,ctx?:Data,now=Date.now(),lookup?:ReviewLookup,
+  canUseIntake=false):Data{
   const key=[p,actor];
   const current=()=>db.prepare('SELECT * FROM private_preferences WHERE '+where).get(...key);
   function snapshot():Data{
@@ -41,8 +44,11 @@ export function preference(db:DatabaseSync,p:string,actor:string,op:string,a:Dat
     if(db.prepare('SELECT 1 FROM private_step_consent WHERE '+where).get(...key))result.nextStepLearning=true;
     if(db.prepare('SELECT 1 FROM pattern_consent WHERE '+where).get(...key)){
       result.patternLearning=true;
-      result.patterns=db.prepare('SELECT pattern AS patternId,count(*) AS tasks FROM private_patterns WHERE '+where+
-        ' AND observed>? AND observed<=? GROUP BY pattern HAVING count(*)>=3 ORDER BY pattern').all(...key,now-horizon,now);
+      const guide=db.prepare('SELECT count(*) AS tasks FROM private_patterns WHERE '+where+
+        " AND pattern='guide.query-logs' AND observed>? AND observed<=?").get(...key,now-horizon,now);
+      const patterns=lookup?currentWorkflowCounts(db,p,actor,now,lookup):[];
+      if(guide&&Number(guide.tasks)>=3)patterns.push({patternId:'guide.query-logs',tasks:Number(guide.tasks)});
+      result.patterns=patterns.sort((a,b)=>a.patternId.localeCompare(b.patternId));
     }
     if(expiresAt>now&&row?.style){result.style=row.style;result.expiresAt=expiresAt}
     if(learning&&Number(row?.dismissed??0)<=now&&result.style==='default'){
@@ -61,8 +67,13 @@ export function preference(db:DatabaseSync,p:string,actor:string,op:string,a:Dat
       const h=new Date(now).getHours(),{quietStart:start,quietEnd:end}=schedule;
       const quiet=start<=end?h>=start&&h<end:h>=start||h<end;
       if(!quiet){
-        const {n,incidents}=db.prepare(`SELECT count(*) AS n, count(*) FILTER(WHERE kind='incident') AS incidents
-          FROM work_items JOIN tasks USING(project_id,work_item_id) WHERE project_id=?`).get(p)!;
+        const {n}=db.prepare('SELECT count(*) AS n FROM tasks WHERE project_id=?').get(p)!;
+        let incidents=0;
+        if(schedule.onCall&&canUseIntake){
+          const pages=db.prepare(`SELECT DISTINCT r.work_item_id,r.task_id FROM incoming_receipts r
+            JOIN work_items w USING(project_id,work_item_id) WHERE r.project_id=? AND w.kind='incident'`).all(p);
+          for(const page of pages)if(intakeAttention(db,[p,String(page.work_item_id),String(page.task_id)],actor)?.unreviewed)incidents++;
+        }
         const urgent=schedule.onCall&&Number(incidents)>0;
         if(urgent||h===schedule.hour&&Number(n)>0)
           result.reminder={day:day(now),reason:urgent?'On-call review':'Scheduled briefing',count:Number(urgent?incidents:n)};
@@ -81,6 +92,7 @@ export function preference(db:DatabaseSync,p:string,actor:string,op:string,a:Dat
   };
   db.prepare('DELETE FROM private_choices WHERE '+where+' AND (observed<=? OR observed>?)').run(...key,now-horizon,now);
   db.prepare('DELETE FROM private_evidence_reviews WHERE '+where+' AND (observed<=? OR observed>?)').run(...key,now-horizon,now);
+  db.prepare('DELETE FROM private_pattern_reviews WHERE '+where+' AND (observed<=? OR observed>?)').run(...key,now-horizon,now);
   if(op==='preference.configure'){
     if(a.learning!==undefined){
       if(typeof a.learning!=='boolean')fail(400,'Choose whether to learn.');

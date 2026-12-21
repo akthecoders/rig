@@ -38,20 +38,52 @@ async function wav16k(samples, frames, rate) {
 // Treat only a complete hands-free utterance as a stop command. In particular
 // Whisper base.en can transcribe the isolated word "end" as "and".
 export function isEndRequest(text) {
-  const phrase = text.toLowerCase().replace(/[.,!?…:—-]/g, ' ').replace(/\s+/g, ' ').trim()
-    .replace(/^(?:(?:hey )?rig |please |(?:can|could|would) you ){1,3}/, '')
-    .replace(/ (?:please|now|thanks|thank you)$/, '')
-    .replace(/^(end|stop|cancel|and) \1 /, '$1 ');
-  return /^(?:(?:end|stop|cancel|finish|close|exit|and) (?:(?:this|the|our) )?(?:voice )?(?:conversation|chat|session)|stop(?: talking| speaking| listening| recording)?|cancel|goodbye|good bye|end of (?:the )?conversation)$/.test(phrase);
+  if(typeof text!=='string'||new TextEncoder().encode(text).length>256)return false;
+  const normalized=text.toLowerCase().normalize('NFD').replace(/[\p{M}'’]/gu,'');
+  const words=[];
+  for(const part of normalized.match(/[\p{L}\p{N}]+/gu)??[])
+    if(!['um','uh','erm'].includes(part)&&part!==words.at(-1))words.push(part);
+  if(!words.length||words.length>20)return false;
+  let phrase=words.join(' ');
+  for(;;) {
+    const before=phrase;
+    phrase=phrase.replace(/^(?:(?:(?:hey|hi) rig|(?:can|could|will|would) you|(?:can|could) we|(?:i want|id like) you to|i (?:want|need) to|id like to|let us|lets|please|okay|ok|rig|no) )/,'')
+      .replace(/ (?:thank you|for now|thanks|please|now|rig)$/,'');
+    if(before===phrase)break;
+  }
+  phrase=phrase.replace(/^(.+ .+) \1$/,'$1');
+  return /^(?:(?:end|stop|cancel|finish|close|exit|and) (?:(?:this|the|our|current) )?(?:voice )?(?:conversation|con versation|chat|session|call)|stop(?: talkin(?:g)?| speaking| listenin(?:g)?| listning| recording| talking to me| listening to me| it| that)?|end it|never ?mind|enough|thats (?:enough|all)|im done|we(?: are|re) done|cancel|(?:good ?)?bye|end of (?:the )?conversation)$/.test(phrase);
 }
 
-export function createSpeech(api, error) {
-  let active, player, complete, playback = 0;
+// A connected answer is one reviewed request. Only the on-device narrator
+// needs shorter segments to keep playback and interruption monitoring bounded.
+export function speechParts(text, local) {
+  if(typeof text!=='string'||text.length>8192||!text.trim()||text.includes('\0')||!text.isWellFormed())return;
+  if(!local)return Array.from(text).length<=1600?[text]:undefined;
+  text=text.replace(/\[\[[\s\S]*?\]\]/g,' ');
+  const parts=[];
+  while(text.length>540){
+    let stop=0,space=0;
+    for(let i=1;i<=540;i++){
+      if(/\s/u.test(text[i-1])){
+        space=i;
+        if(i>1&&/[.!?。\n]/u.test(text[i-2]))stop=i;
+      }
+    }
+    const n=stop>=220?stop:space>=220?space:/[\uD800-\uDBFF]/.test(text[539])?539:540;
+    if(text.slice(0,n).trim())parts.push(text.slice(0,n));
+    text=text.slice(n);
+  }
+  if(text.trim())parts.push(text);
+  return parts;
+}
 
-  function silence() {
-    playback++;
+export function createSpeech(api, error, local = () => false) {
+  let active, player, complete, playback = 0, request;
+
+  function clearPlayer(outcome) {
     if(active?.monitor)finish(active);
-    complete?.(false);
+    complete?.(outcome);
     complete = undefined;
     if (!player) return;
     player.onended = player.onerror = player.onplaying = null;
@@ -59,6 +91,13 @@ export function createSpeech(api, error) {
     URL.revokeObjectURL(player.src);
     player.removeAttribute('src');
     player = undefined;
+  }
+
+  function silence() {
+    playback++;
+    request?.abort();
+    request=undefined;
+    clearPlayer(false);
   }
 
   async function play(text, waitForEnd = false, onPlaying = null, monitor = null) {
@@ -73,31 +112,40 @@ export function createSpeech(api, error) {
         : reason instanceof Error ? reason : Error('Could not play this reply. Check your local audio output.'));
     }
     try {
-      const blob = await api('speak', {text});
-      if (id !== playback) return;
-      player = new Audio();
-      const ended = waitForEnd ? new Promise(resolve => {complete = resolve}) : undefined;
-      player.onended = () => { complete?.(true); silence(); };
-      player.onerror = failed;
-      player.onplaying = () => onPlaying?.(!!active?.monitor);
-      player.src = URL.createObjectURL(blob);
-      if (monitor && waitForEnd) {
-        monitor.onState('Monitoring');
-        const readiness = start(monitor.onText, monitor.onState, true, player, true);
-        const session = active;
-        let deadline;
-        try {
-          await Promise.race([readiness, new Promise(resolve => {
-            deadline = setTimeout(() => {
-              if (session?.monitor) finish(session);
-              resolve();
-            }, 950);
-          })]);
-        } finally { clearTimeout(deadline); }
+      const parts=speechParts(text,local());
+      if(!parts?.length)throw Error('This reply is too long for the selected voice. Read it in Rig.');
+      for (const part of parts) {
+        if(id!==playback)return;
+        request=new AbortController();
+        const blob = await api('speak', {text:part},request.signal);
         if (id !== playback) return;
+        request=undefined;
+        const current=player = new Audio();
+        const ended = new Promise(resolve => {complete = resolve});
+        current.onended = () => { if(current===player)clearPlayer(true) };
+        current.onerror = reason => { if(current===player)failed(reason) };
+        current.onplaying = () => { if(current===player)onPlaying?.(!!active?.monitor) };
+        current.src = URL.createObjectURL(blob);
+        if (monitor && waitForEnd) {
+          monitor.onState('Monitoring');
+          const readiness = start(monitor.onText, monitor.onState, true, current, true);
+          const session = active;
+          let deadline;
+          try {
+            await Promise.race([readiness, new Promise(resolve => {
+              deadline = setTimeout(() => {
+                if (session?.monitor) finish(session);
+                resolve();
+              }, 950);
+            })]);
+          } finally { clearTimeout(deadline); }
+          if (id !== playback) return;
+        }
+        await current.play();
+        const outcome=await ended;
+        if(outcome!==true||id!==playback)return outcome;
       }
-      await player.play();
-      return ended;
+      return true;
     } catch (reason) { failed(reason); }
   }
 

@@ -5,8 +5,8 @@ import {createHash} from 'node:crypto';
 import {closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
 import {z} from 'zod';
 import {decodeIntegerRecord,decodeProvider,digest} from '../src/contracts.ts';
-import {reviewedPanelPlan} from './compare-interactive.ts';
-import {assessPanel,comparisonPolicy,verifyPanelCompletion,type PanelPin} from './interactive-panel.ts';
+import {replayPanelScores,reviewedPanelPlan} from './compare-interactive.ts';
+import {assessPanel,comparisonPolicy,type PanelPin} from './interactive-panel.ts';
 
 const mismatch='Unable to reconcile the reviewed trial, report and supplied records.';
 function check(ok:unknown):asserts ok{if(!ok)throw Error(mismatch)}
@@ -14,11 +14,13 @@ const hash=z.string().regex(/^[0-9a-f]{64}$/);
 const count=z.number().int().nonnegative();
 const requestId=z.uuidv4();
 const role=z.enum(['chat','code','control']);
-const deployment={requestId,model:z.string().min(1).max(128),deploymentRevision:z.string().min(1).max(128)};
+const modelName=z.string().min(1).max(160);
+const deployment={requestId,model:modelName,deploymentRevision:z.string().min(1).max(128)};
 const costMicroUsd=count.max(1_000_000);
 const inputSchema=z.strictObject({
   version:z.literal(1),config:z.unknown(), // checked by reviewedPanelPlan
-  receiver:z.array(z.strictObject({...deployment,role,costMicroUsd,inputDigest:hash,outputDigest:hash})).min(600).max(1800),
+  receiver:z.array(z.strictObject({...deployment,reportedModel:modelName.optional(),role,costMicroUsd,
+    inputDigest:hash,outputDigest:hash})).min(600).max(1800),
   backend:z.array(z.strictObject(deployment)).min(600).max(1800),
   billing:z.array(z.strictObject({requestId,costMicroUsd})).min(600).max(1800)
 });
@@ -44,10 +46,10 @@ const assessment=z.strictObject({
   rollbackMatched:count,blockers:z.array(z.string())
 });
 const reportSchema=z.strictObject({
-  version:z.literal(2),synthetic:z.literal(true),review:hash,manifest:hash,regressionOnly:z.literal(false),
+  version:z.literal(3),synthetic:z.literal(true),review:hash,manifest:hash,regressionOnly:z.literal(false),
   promoted:z.literal(false),effectChannel:z.literal(false),qualified:z.literal(false),blindReviewVerified:z.literal(false),
   deploymentAndPriceVerified:z.literal(false),falseActionsMeasured:z.literal(false),
-  ledgerDigest:hash,requestLedgerDigest:hash,resultLedgerDigest:hash,identityAndCost:z.literal('provider_reported'),
+  ledgerDigest:hash,requestLedgerDigest:hash,resultLedgerDigest:hash,caseLedgerDigest:hash,identityAndCost:z.literal('provider_reported'),
   verdict:z.enum(['rejected','independent_review_required']),policy:z.unknown(),
   settingsTrial:z.literal('single_disposable_profile_cold_readback'),latencyScope:z.literal('request_through_answer_validation'),
   coldReadbacks:z.literal(3),restoredConfigMatched:z.literal(true),requests:count,totalReportedCostMicroUsd:count,
@@ -119,13 +121,12 @@ export function reconcileInteractive(input:unknown,pin:PanelPin,review:string,re
     const report=readReport(reportPath,reportSha256);
     check(report.review===review&&report.manifest===plan.manifest&&digest(report.policy)===digest(comparisonPolicy));
     check(plan.evidence&&plan.decisions&&report.requests===plan.requests);
-    verifyPanelCompletion(pin,review,report);
     const batch=plan.evidence+plan.decisions;
     check(digest(receiver.slice(0,batch).map(({role,inputDigest})=>({role,inputDigest})))===plan.requestShapeDigest);
     byRequest(receiver,plan.requests);
     const deployments=byRequest(backend,plan.requests),charges=byRequest(billing,plan.requests);
-    check(digest(receiver.map(({requestId,role,model,deploymentRevision,costMicroUsd})=>
-      ({requestId,role,model,deploymentRevision,costMicroUsd})))===report.ledgerDigest);
+    check(digest(receiver.map(({requestId,role,model,reportedModel,deploymentRevision,costMicroUsd})=>
+      ({requestId,role,model,reportedModel,deploymentRevision,costMicroUsd})))===report.ledgerDigest);
     check(digest(receiver.map(({requestId,role,inputDigest})=>({requestId,role,inputDigest})))===report.requestLedgerDigest);
     check(digest(receiver.map(({requestId,outputDigest})=>({requestId,outputDigest})))===report.resultLedgerDigest);
 
@@ -134,8 +135,8 @@ export function reconcileInteractive(input:unknown,pin:PanelPin,review:string,re
       const rows=receiver.slice(index*batch,(index+1)*batch);
       for(const [i,row] of rows.entries()){
         const deployment=deployments.get(row.requestId),charge=charges.get(row.requestId);
-        check(row.model===selected.model&&row.deploymentRevision===selected.deploymentRevision);
-        check(deployment?.model===row.model&&deployment.deploymentRevision===row.deploymentRevision);
+        check(row.model===selected.model&&row.reportedModel===selected.reportedModel&&row.deploymentRevision===selected.deploymentRevision);
+        check(deployment?.model===(row.reportedModel??row.model)&&deployment.deploymentRevision===row.deploymentRevision);
         check(charge?.costMicroUsd===row.costMicroUsd&&row.costMicroUsd<=plan.config.maxCostPerRequestMicroUsd);
         check(row.role===receiver[i].role&&row.inputDigest===receiver[i].inputDigest);
       }
@@ -147,6 +148,8 @@ export function reconcileInteractive(input:unknown,pin:PanelPin,review:string,re
     });
     const {requests,costMicroUsd:totalCostMicroUsd}=totals(receiver);
     check(totalCostMicroUsd===report.totalReportedCostMicroUsd&&totalCostMicroUsd<=plan.maximumDeclaredCostMicroUsd);
+    const replayed=replayPanelScores(config,pin,review,report,receiver);
+    check(digest(replayed)===digest({reports:report.reports,evidence:report.evidence,decisions:report.decisions}));
     for(const kind of ['evidence','decisions'] as const){
       const results=report.reports.map(phase=>phase[kind]);
       const matched=report[kind].rollbackMatched;
@@ -165,6 +168,7 @@ export function reconcileInteractive(input:unknown,pin:PanelPin,review:string,re
     check(report.verdict===(rejected?'rejected':'independent_review_required'));
     return {version:1,synthetic:true,review,reportSha256,requests,totalCostMicroUsd,roles:byRole(receiver),phases,
       comparisonVerdict:report.verdict,receiverMatched:true,backendMatched:true,billingMatched:true,
+      scoresReplayed:true,latencyReplayed:true,independentTimingVerified:false,
       sourceAuthenticityVerified:false,deploymentAndPriceVerified:false,blindReviewVerified:false,
       falseActionsMeasured:false,qualified:false,promoted:false};
   }catch{throw Error(mismatch)}

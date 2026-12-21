@@ -55,8 +55,11 @@ if(!window.opener){
   $('.exit').hidden=true;
   $('.brand').removeAttribute('href');
 }
-let saved,draft,original,pending=false,saveUnknown=false,suggestion,noticeTimer,audioURL;
-let modelChoices=new Map();
+let saved,draft,original,pending=false,refreshing=false,saveUnknown=false,suggestion,noticeTimer,audioURL;
+let draftGeneration=0;
+// IDs are editable and can temporarily collide with an unrelated provider.
+// Keep row identity out of the wire format, including during a rename.
+const routeOwners=new WeakMap(),modelChoices=new WeakMap(),probes=new WeakMap();
 let diagnosticRequest;
 const cancelDiagnostic=document.createElement('button');
 cancelDiagnostic.type='button';
@@ -87,6 +90,22 @@ function error(reason){
   notice(reason instanceof Error?reason.message:'The request failed.');
 }
 
+function draftRoute(route,providers=draft.providers){
+  if(!route)return null;
+  const next={...route};
+  if(route.provider!=='builtin'){
+    const rows=providers.filter(p=>p.id===route.provider);
+    if(rows.length!==1)throw Error('Choose a provider with a unique ID.');
+    routeOwners.set(next,rows[0]);
+  }
+  return next;
+}
+
+function distinctProviderIDs(){
+  return draft.providers.every(p=>idPattern.test(p.id)&&!['builtin','constructor','prototype'].includes(p.id))&&
+    new Set(draft.providers.map(p=>p.id)).size===draft.providers.length;
+}
+
 function editorState(settings){
   const {config}=settings;
   for(const [role,fallback] of Object.entries(config.fallbacks??{})){
@@ -96,10 +115,11 @@ function editorState(settings){
     if(!assigned(config.routes[role])||!assigned(fallback))
       throw Error('The saved fallback has an incomplete provider assignment. Refresh Settings before editing.');
   }
+  const providers=config.providers.map(p=>({...p,enabled:settings.active.includes(p.id),token:'',forget:false}));
   return {
-    providers:config.providers.map(p=>({...p,enabled:settings.active.includes(p.id),token:'',forget:false})),
-    routes:Object.fromEntries(Object.keys(roles).map(role=>[role,config.routes[role]?{...config.routes[role]}:null])),
-    fallbacks:Object.fromEntries(Object.keys(roles).map(role=>[role,config.fallbacks?.[role]?{...config.fallbacks[role]}:null])),
+    providers,
+    routes:Object.fromEntries(Object.keys(roles).map(role=>[role,draftRoute(config.routes[role],providers)])),
+    fallbacks:Object.fromEntries(Object.keys(roles).map(role=>[role,draftRoute(config.fallbacks?.[role],providers)])),
     controlFallback:config.controlFallback===true,
     connectors:config.connectors.map(c=>({...c})),
     timeout:String(config.timeout)
@@ -109,12 +129,14 @@ function editorState(settings){
 function isDirty(){return !!draft&&JSON.stringify(draft)!==original;}
 
 function setSaveState(){
+  draftGeneration++;
   const dirty=isDirty();
-  els.saveState.textContent=saveUnknown?'Refresh to inspect the save outcome':pending?'Saving…':dirty?'Unsaved changes':'Saved';
+  els.saveState.dataset.closeState=pending?'pending':saveUnknown?'unknown':dirty?'dirty':'clean';
+  els.saveState.textContent=saveUnknown?'Refresh to inspect the save outcome':pending?'Saving…':refreshing?'Refreshing…':dirty?'Unsaved changes':'Saved';
   els.saveState.classList.toggle('dirty',dirty||saveUnknown);
-  els.save.disabled=pending||saveUnknown||!dirty;
-  els.refresh.disabled=pending;
-  els.config.inert=pending;
+  els.save.disabled=pending||refreshing||saveUnknown||!dirty;
+  els.refresh.disabled=pending||refreshing;
+  els.config.inert=pending||refreshing;
   for(const button of $('#route-alternates').querySelectorAll('[data-alternate]')){
     button.disabled=!canStageAlternate(button.dataset.alternate);
   }
@@ -127,7 +149,6 @@ function accept(settings){
   draft=next;
   original=JSON.stringify(draft);
   saveUnknown=false;
-  modelChoices=new Map();
   els.startup.hidden=true;
   els.content.hidden=false;
   els.savebar.hidden=false;
@@ -140,11 +161,20 @@ function accept(settings){
 }
 
 async function refresh(){
-  if(pending||isDirty()&&!saveUnknown&&!confirm('Discard unsaved settings and load the saved configuration?'))return;
-  els.refresh.disabled=true;
-  try{accept(await api('settings'));}
+  if(pending||refreshing||els.consent.open||isDirty()&&!confirm('Discard unsaved settings and load the saved configuration?'))return;
+  refreshing=true;
+  setSaveState();
+  const initial=draftGeneration;
+  try{
+    const settings=await api('settings');
+    if(initial!==draftGeneration||pending||els.consent.open){
+      notice('The draft changed while refreshing. Your edits were kept.');
+      return;
+    }
+    accept(settings);
+  }
   catch(reason){error(reason);}
-  finally{setSaveState();}
+  finally{refreshing=false;setSaveState();}
 }
 
 function availableProvider(role,id){
@@ -165,10 +195,21 @@ function providersFor(role,alternate=false){
   return names;
 }
 
+function pinFields(role,route,backup=false){
+  const input=(field,label,length)=>`<label>${label}
+    <input autocomplete="off" spellcheck="false" data-pin-role="${role}" data-assignment="${backup?'fallbacks':'routes'}"
+      data-pin-field="${field}" maxlength="${length}" value="${escape(route.pin?.[field])}" placeholder="Optional"></label>`;
+  return `<details class="identityPin" ${route.pin?'open':''}>
+    <summary>${backup?'Fallback':'Primary'} model identity</summary>
+    <small>Require the provider to report the values you enter. A missing or different value stops the request.
+      Provider reports alone cannot prove which model ran.</small>
+    <div>${input('reportedModel','Reported model',160)}${input('deploymentRevision','Deployment revision',128)}</div></details>`;
+}
+
 function fallbackFields(role){
   const primary=draft.routes[role],route=draft.fallbacks[role];
   if(!primary||primary.provider==='builtin')return '';
-  const choices=modelChoices.get(route?.provider)??[];
+  const choices=modelChoices.get(routeOwners.get(route))??[];
   return `<label>Fallback provider<select data-fallback="${role}" data-field="provider" aria-describedby="fallback-policy">
       ${options(providersFor(role,true),route?.provider??'')}</select></label>
     ${route?`<label>Fallback model<input maxlength="160" data-fallback="${role}" data-field="model" required
@@ -176,7 +217,7 @@ function fallbackFields(role){
         ${choices.length?`<datalist id="fallback-models-${role}">${choices.map(model=>`<option value="${escape(model)}"></option>`).join('')}</datalist>`:''}
       </label>
       ${role==='speak'?`<label class="wide">Fallback voice <small>Optional</small>
-        <input maxlength="160" data-fallback="speak" data-field="voice" value="${escape(route.voice)}"></label>`:''}`:''}`;
+        <input maxlength="160" data-fallback="speak" data-field="voice" value="${escape(route.voice)}"></label>`:''}${pinFields(role,route,true)}`:''}`;
 }
 
 function clearFallback(role){
@@ -185,16 +226,35 @@ function clearFallback(role){
   notice(roles[role][0]+' fallback cleared in the draft. Review the new assignment before choosing another fallback.');
 }
 
+function voiceReadiness(){
+  const role=name=>saved.routing?.roles?.find(row=>row.role===name);
+  const ready=name=>role(name)?.state==='ready'||role(name)?.fallback?.state==='ready';
+  const device=name=>role(name)?.state==='ready'&&role(name).transport==='on-device';
+  const audio=['transcribe','speak'].every(ready);
+  const local=['transcribe','speak'].every(device);
+  const talk=audio&&ready('chat')?'Ready for questions and spoken replies.':audio?
+    'Choose an active Chat model for spoken answers.':ready('transcribe')?'Dictation is available. Enable speech output for spoken replies.':
+    ready('speak')?'Read aloud is available. Enable transcription to dictate.':'Enable transcription and speech output for conversation.';
+  const work=local?'Private commands are ready.'+(ready('chat')?' Questions use the selected Chat route.':' Questions are off.')+
+    (ready('code')?' Code drafts require a separate review.':' Code drafting is off.'):
+    'Requires on-device transcription and speech output. Connected audio can still be used for ordinary conversation.';
+  return '<div class="subtle" data-voice-readiness><p><strong>Talk to Rig</strong> · '+talk+
+    '</p><p><strong>Mac Work by voice</strong> · '+work+'</p></div>';
+}
 function renderRoutes(){
+  if(!distinctProviderIDs()){
+    els.routes.innerHTML='<p class="subtle" role="status">Give each provider a valid, unique ID to continue editing routes.</p>';
+    return;
+  }
   const activeMode=modelModes[saved.routing?.activeMode];
   const configuredMode=modelModes[saved.routing?.configuredMode];
   const overview=activeMode?'<p class="subtle" role="status">Saved session · '+escape(activeMode)+
     (configuredMode&&configuredMode!==activeMode?' · Configured · '+escape(configuredMode):'')+
     (saved.audioOnly?' · Local audio only. Choose a connected Chat model for answers.':'')+'</p>':'';
-  els.routes.innerHTML=overview+Object.entries(roles).map(([role,[label,details]])=>{
+  els.routes.innerHTML=overview+voiceReadiness()+Object.entries(roles).map(([role,[label,details]])=>{
     const route=draft.routes[role],fallback=role==='control'&&draft.controlFallback&&!route;
     const selected=route?.provider??(fallback?chatControl:'');
-    const choices=modelChoices.get(route?.provider)??[];
+    const choices=modelChoices.get(routeOwners.get(route))??[];
     const assigned=saved.config.fallbacks?.[role];
     const enabled=id=>saved.active.includes(id)?'enabled':'inactive';
     const state=assigned?'Primary '+enabled(saved.config.routes[role].provider)+' · Fallback '+enabled(assigned.provider):
@@ -209,14 +269,15 @@ function renderRoutes(){
         ${choices.length?`<datalist id="models-${role}">${choices.map(model=>`<option value="${escape(model)}"></option>`).join('')}</datalist>`:''}
       </label>`}
       ${route&&role==='speak'&&selected!=='builtin'?'<label class="wide">Voice <small>Optional</small><input maxlength="160" data-role="speak" data-field="voice" value="'+escape(route.voice)+'"></label>':''}
-      ${route&&selected!=='builtin'?`<div class="fallback" data-fallback-fields="${role}">${fallbackFields(role)}</div>`:''}
+      ${route&&selected!=='builtin'?`${pinFields(role,route)}<div class="fallback" data-fallback-fields="${role}">${fallbackFields(role)}</div>`:''}
     </div>`;
   }).join('');
 }
 
 function providerSaved(provider){return saved.config.providers.find(p=>p.id===provider.id&&p.kind===provider.kind&&p.url===provider.url);}
 
-const sameAssignment=(a,b)=>a?.provider===b?.provider&&a?.model===b?.model&&a?.voice===b?.voice;
+const sameAssignment=(a,b)=>a?.provider===b?.provider&&a?.model===b?.model&&a?.voice===b?.voice&&
+  a?.pin?.reportedModel===b?.pin?.reportedModel&&a?.pin?.deploymentRevision===b?.pin?.deploymentRevision;
 const observedRoute=a=>a.provider==='builtin'?'On-device · '+a.model:
   (saved.config.providers.find(p=>p.id===a.provider)?.label??a.provider)+' · '+a.model;
 const outcomes={succeeded:'Completed',failed:'Failed',timed_out:'Timed out'};
@@ -224,7 +285,7 @@ const recommendation=role=>saved?.routeHistory?.recommendations.find(r=>r.role==
 
 function canStageAlternate(role){
   const r=recommendation(role);
-  if(!r||pending||saveUnknown||!sameAssignment(draft.routes[role],saved.config.routes[role])||
+  if(!r||pending||refreshing||saveUnknown||!distinctProviderIDs()||!sameAssignment(draft.routes[role],saved.config.routes[role])||
     !sameAssignment(draft.fallbacks[role],saved.config.fallbacks?.[role])||
     role==='control'&&(draft.controlFallback!==(saved.config.controlFallback===true)||
       !draft.routes.control&&!sameAssignment(draft.routes.chat,saved.config.routes.chat)))return false;
@@ -250,8 +311,8 @@ function renderHistory(){
     const p=document.createElement('p'),button=document.createElement('button');
     const reason=r.reason==='unavailable'?'The saved route is unavailable.':r.reason==='timed_out'?
       'The last request timed out.':'The last request failed.';
-    p.textContent=label+' · '+reason+' '+observedRoute(r.assignment)+' completed '+r.succeeded+' of '+r.count+
-      ' requests for this capability. Last completed '+new Date(r.lastAt).toLocaleString()+'. ';
+    p.textContent=label+' · '+reason+' '+observedRoute(r.assignment)+' validated '+r.validated+' of '+r.count+
+      ' requests for this capability. Last checked '+new Date(r.lastAt).toLocaleString()+'. ';
     button.type='button';button.className='button secondary';button.dataset.alternate=r.role;
     button.textContent='Stage alternate for '+label.toLowerCase();button.disabled=!canStageAlternate(r.role);
     p.append(button);alternatives.append(p);
@@ -261,9 +322,13 @@ function renderHistory(){
   for(const o of [...data.observations].sort((a,b)=>b.lastAt-a.lastAt)){
     const item=document.createElement('li');
     const median=o.medianSuccessMs===null?'':' · Median completed '+o.medianSuccessMs+' ms';
+    const checked=o.validated?' · Validated p50 '+o.p50ValidatedMs+' ms, p95 '+o.p95ValidatedMs+' ms':'';
+    const identity=o.assignment.provider==='builtin'?'':' · Provider report · '+(o.identity?.reportedModel??'model unknown')+
+      ' · '+(o.identity?.deploymentRevision??'revision unknown')+' · '+o.identityChanges+' changes · '+o.pinFailures+' pin failures';
     item.textContent=(roles[o.role]?.[0]??o.role)+(o.via!==o.role?' via '+o.via:'')+' · '+observedRoute(o.assignment)+
       (o.assignment.voice?' · '+o.assignment.voice:'')+' · '+o.count+' attempts · '+o.succeeded+' completed · '+o.failed+
-      ' failed ('+o.timedOut+' timed out)'+median+' · Last · '+outcomes[o.lastOutcome]+' in '+o.lastElapsedMs+' ms at '+
+      ' failed ('+o.timedOut+' timed out)'+median+' · '+o.validated+' validated · '+o.rejected+' rejected · '+
+      o.fallbackAttempts+' fallback attempts'+checked+identity+' · Last · '+outcomes[o.lastOutcome]+' in '+o.lastElapsedMs+' ms at '+
       new Date(o.lastAt).toLocaleString();
     list.append(item);
   }
@@ -290,7 +355,7 @@ $('#route-alternates').onclick=async event=>{
     if(!await refreshHistory())return;
     if(!canStageAlternate(role)||!sameAssignment(reviewed,recommendation(role)?.assignment))
       throw Error('The available alternate changed. Review the latest observations.');
-    draft.routes[role]={...reviewed};
+    draft.routes[role]=draftRoute(reviewed);
     clearFallback(role);
     if(role==='control')draft.controlFallback=false;
     render();notice('Alternate staged. Review and save the routing change.');els.save.focus();
@@ -362,13 +427,19 @@ function primaryRoute(config,role){
 
 function savedRoute(role){return primaryRoute(saved.config,role);}
 
+function describePin(pin){
+  return [pin.reportedModel&&'reported model '+pin.reportedModel,
+    pin.deploymentRevision&&'deployment '+pin.deploymentRevision].filter(Boolean).join(' · ');
+}
+
 function describeAssignment(settings,route){
   if(!route)return 'Disabled';
   if(route.provider==='builtin')return 'On-device model · '+route.model+(route.model==='Kokoro'?' · '+(route.voice==='am_michael'?'Michael':'Heart'):'');
   const provider=settings.config.providers.find(p=>p.id===route.provider);
   if(!provider)return 'Unavailable provider';
   return provider.label+' ('+provider.id+') · '+route.model+(route.voice?' · '+route.voice:'')+' · '+provider.url+
-    (settings.active.includes(provider.id)?' · Enabled':' · Disabled for this session');
+    (settings.active.includes(provider.id)?' · Enabled':' · Disabled for this session')+
+    (route.pin?' · Pinned '+describePin(route.pin):'');
 }
 
 function describeTarget(role){
@@ -417,12 +488,15 @@ function render(){
 }
 
 function forgetChangedEndpoint(provider,index){
+  modelChoices.delete(provider);
+  probes.delete(provider);
   provider.enabled=false;
   provider.token='';
   provider.forget=false;
   const row=els.providers.querySelector(`[data-provider-row="${index}"]`);
   row.querySelector('[data-field="enabled"]').checked=false;
   row.querySelector('[data-probe]').disabled=true;
+  row.querySelector('[data-probe-result]').hidden=true;
   const token=row.querySelector('[data-field="token"]');
   token.value='';
   token.disabled=false;
@@ -434,17 +508,36 @@ function forgetChangedEndpoint(provider,index){
   status.textContent='Edited destination · enable again';
 }
 
+function changeAssignment(route,field,value){
+  if(route[field]!==value&&route.pin){
+    delete route.pin;
+    for(const field of els.routes.querySelectorAll('[data-pin-role]')){
+      if(draft[field.dataset.assignment][field.dataset.pinRole]===route)field.value='';
+    }
+    notice('Changing the assignment cleared its model pin. Check the new destination before saving.');
+  }
+  route[field]=value;
+}
+
 els.config.addEventListener('input',event=>{
   const target=event.target;
   if(target===els.timeout)draft.timeout=target.value;
-  else if(target.dataset.fallback){
+  else if(target.dataset.pinRole){
+    const {pinRole,assignment,pinField}=target.dataset;
+    const route=draft[assignment][pinRole],pin={...route.pin};
+    const value=target.value.trim();
+    if(value)pin[pinField]=value;
+    else delete pin[pinField];
+    if(Object.keys(pin).length)route.pin=pin;
+    else delete route.pin;
+  }else if(target.dataset.fallback){
     const {fallback:role,field}=target.dataset;
     if(field==='provider'){
-      draft.fallbacks[role]=target.value?{provider:target.value,model:''}:null;
+      draft.fallbacks[role]=draftRoute(target.value?{provider:target.value,model:''}:null);
       const group=target.closest('[data-fallback-fields]');
       group.innerHTML=fallbackFields(role);
       group.querySelector(draft.fallbacks[role]?'input':'select').focus({preventScroll:true});
-    }else draft.fallbacks[role][field]=target.value;
+    }else changeAssignment(draft.fallbacks[role],field,target.value);
   }else if(target.dataset.role){
     const {role,field}=target.dataset;
     if(draft.fallbacks[role]&&draft.routes[role]?.[field]!==target.value){
@@ -456,29 +549,28 @@ els.config.addEventListener('input',event=>{
     }else if(field==='provider'){
       const selected=target.value;
       if(role==='control')draft.controlFallback=selected===chatControl;
-      draft.routes[role]=selected&&selected!==chatControl?
-        {provider:selected,model:selected==='builtin'?(role==='speak'&&saved.natural?'Kokoro':builtinModels[role]):''}:null;
+      draft.routes[role]=draftRoute(selected&&selected!==chatControl?
+        {provider:selected,model:selected==='builtin'?(role==='speak'&&saved.natural?'Kokoro':builtinModels[role]):''}:null);
       renderRoutes();
       const next=els.routes.querySelector(`[data-role="${role}"][data-field="${selected==='builtin'&&role==='speak'?'localVoice':draft.routes[role]?'model':'provider'}"]`);
       next?.focus({preventScroll:true});
       if(selected==='builtin')next?.select?.();
-    }else draft.routes[role][field]=target.value;
+    }else changeAssignment(draft.routes[role],field,target.value);
   }else if(target.dataset.provider!==undefined){
     const index=Number(target.dataset.provider),p=draft.providers[index],field=target.dataset.field;
     const previous=p[field];
     p[field]=target.type==='checkbox'?target.checked:target.value;
     if(['id','url','kind'].includes(field)&&p[field]!==previous){
       forgetChangedEndpoint(p,index);
-      const oldId=field==='id'?previous:p.id;
-      modelChoices.delete(oldId);
       for(const role of Object.keys(roles)){
-        if(draft.routes[role]?.provider===oldId||draft.fallbacks[role]?.provider===oldId)clearFallback(role);
-      }
-      if(field==='id'&&p.id!==previous){
-        for(const route of Object.values(draft.routes))if(route?.provider===previous)route.provider=p.id;
+        const route=draft.routes[role],owned=routeOwners.get(route)===p;
+        if(owned||routeOwners.get(draft.fallbacks[role])===p)clearFallback(role);
+        if(!owned)continue;
+        if(field==='id')route.provider=p.id;
+        else if(field==='kind'&&!capabilities[p.kind]?.includes(role))draft.routes[role]=null;
+        else delete route.pin;
       }
       if(field==='kind'){
-        for(const role of Object.keys(roles))if(draft.routes[role]?.provider===p.id&&!availableProvider(role,p.id))draft.routes[role]=null;
         renderProviders();
         els.providers.querySelector(`[data-provider="${index}"][data-field="kind"]`)?.focus();
       }
@@ -514,6 +606,7 @@ els.addProvider.onclick=()=>{
   const i=draft.providers.length;
   draft.providers.push({id:nextId('provider',draft.providers),label:'',kind:'ollama',url:'',enabled:false,token:'',forget:false});
   renderProviders();
+  renderRoutes();
   els.providers.querySelector(`[data-provider="${i}"][data-field="id"]`)?.focus();
   setSaveState();
 };
@@ -531,10 +624,9 @@ els.providers.onclick=async event=>{
   const button=event.target.closest('button');
   if(button?.dataset.removeProvider!==undefined){
     const [removed]=draft.providers.splice(Number(button.dataset.removeProvider),1);
-    modelChoices.delete(removed.id);
     for(const role of Object.keys(roles)){
-      if(draft.routes[role]?.provider===removed.id)draft.routes[role]=null;
-      if(!draft.routes[role]||draft.fallbacks[role]?.provider===removed.id)clearFallback(role);
+      if(routeOwners.get(draft.routes[role])===removed)draft.routes[role]=null;
+      if(!draft.routes[role]||routeOwners.get(draft.fallbacks[role])===removed)clearFallback(role);
     }
     renderProviders();
     renderRoutes();
@@ -545,18 +637,21 @@ els.providers.onclick=async event=>{
     if(!probeAvailable(provider))return;
     const revision=saved.revision;
     const result=els.providers.querySelector(`[data-probe-result="${i}"]`);
+    const ticket=Symbol();
+    probes.set(provider,ticket);
+    const current=()=>probes.get(provider)===ticket&&saved.revision===revision&&result.isConnected;
     result.hidden=false;
     result.textContent='Fetching available models…';
     button.disabled=true;
     try{
       const data=await api('probe',{revision,provider:provider.id});
-      if(saved.revision!==revision||!result.isConnected)return;
+      if(!current())return;
       const models=Array.isArray(data.models)?data.models.filter(model=>typeof model==='string').slice(0,150):[];
-      modelChoices.set(provider.id,models);
+      modelChoices.set(provider,models);
       renderRoutes();
       result.textContent=data.message||`${models.length} models available. You can also enter a model ID manually.`;
-    }catch(reason){result.textContent=reason.message;error(reason);}
-    finally{button.disabled=!probeAvailable(provider);}
+    }catch(reason){if(current()){result.textContent=reason.message;error(reason);}}
+    finally{if(current())button.disabled=!probeAvailable(provider);}
   }
 };
 
@@ -602,12 +697,14 @@ function configuration(){
   }));
   function assignment(role,route){
     if(!route)return null;
+    if(route.provider!=='builtin'&&routeOwners.get(route)!==draft.providers.find(p=>p.id===route.provider))
+      throw Error('Review the provider for '+roles[role][0]+'.');
     if(route.provider==='builtin'&&!availableProvider(role,'builtin')&&
        JSON.stringify(route)===JSON.stringify(saved.config.routes[role]))return route;
     if(!availableProvider(role,route.provider))throw Error('Choose a provider that supports '+roles[role][0].toLowerCase()+'.');
     const model=route.model.trim(),voice=route.voice?.trim();
     if(!model)throw Error('Enter a model for '+roles[role][0].toLowerCase()+'.');
-    return {provider:route.provider,model,...(role==='speak'&&voice?{voice}:{})};
+    return {provider:route.provider,model,...(role==='speak'&&voice?{voice}:{}),...(route.pin&&{pin:route.pin})};
   }
   const routes={},fallbacks={};
   const endpoint=assignment=>providers.find(p=>p.id===assignment.provider)?.url;
@@ -666,8 +763,11 @@ function consentText(next){
     };
     if(after)line(inputs);
     line('Primary · '+describeAssignment(next,after));
+    if(before?.pin&&!after?.pin)line('Primary pin removed · '+describePin(before.pin));
     if(fallback)line('Fallback · '+describeAssignment(next,fallback));
     if(removed)line('Fallback removed');
+    const priorPin=saved.config.fallbacks?.[role]?.pin;
+    if(priorPin&&!fallback?.pin)line('Fallback pin removed · '+describePin(priorPin));
     els.consentSummary.append(section);
   }
   if(next.active.length){
@@ -691,14 +791,19 @@ function consentText(next){
 
 els.config.onsubmit=event=>{
   event.preventDefault();
-  if(!isDirty()||pending||saveUnknown||els.consent.open)return;
+  if(!isDirty()||pending||refreshing||saveUnknown||els.consent.open)return;
   try{
     const next=configuration();
+    const reviewed=draftGeneration;
     consentText(next);
     els.consent.returnValue='';
     els.consent.showModal();
     els.consent.onclose=async()=>{
       if(els.consent.returnValue!=='save')return;
+      if(reviewed!==draftGeneration||refreshing||pending||saveUnknown){
+        notice('The draft changed. Review the current settings before saving.');
+        return;
+      }
       pending=true;
       setSaveState();
       try{
@@ -879,7 +984,7 @@ els.assistant.onsubmit=async event=>{
 
 $('#dismiss-suggestion').onclick=clearSuggestion;
 els.apply.onclick=()=>{
-  if(!suggestion||pending||saveUnknown)return;
+  if(!suggestion||pending||refreshing||saveUnknown)return;
   const action=suggestion;
   try{
     if(action.action==='navigate'){
@@ -894,9 +999,11 @@ els.apply.onclick=()=>{
         return;
       }
     }else if(action.action==='route'){
-      if(!availableProvider(action.role,action.provider)||typeof action.model!=='string'||!action.model.trim())
+      if(!distinctProviderIDs()||!availableProvider(action.role,action.provider)||typeof action.model!=='string'||!action.model.trim())
         throw Error('The suggested provider and model cannot be applied to this draft.');
-      const route={provider:action.provider,model:action.model};
+      const prior=draft.routes[action.role];
+      const route=draftRoute(prior?.provider===action.provider&&prior.model===action.model?
+        prior:{provider:action.provider,model:action.model});
       if(!sameAssignment(route,draft.routes[action.role]))clearFallback(action.role);
       draft.routes[action.role]=route;
       if(action.role==='control')draft.controlFallback=false;
@@ -919,7 +1026,7 @@ els.apply.onclick=()=>{
 };
 
 window.addEventListener('beforeunload',event=>{
-  if(!isDirty()&&!pending)return;
+  if(!isDirty()&&!pending&&!saveUnknown)return;
   event.preventDefault();
   event.returnValue='';
 });

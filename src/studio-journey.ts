@@ -13,6 +13,7 @@ export function studioJourney(call:Call,say:(...parts:unknown[])=>void){
       if(entry.status==='waiting'&&!entry.analysis)continue;
       if(entry.nextAction)say(entry.nextAction);
       for(const q of entry.questions??[])say('?',q);
+      if(entry.testingEvidence)say('Test evidence ·',entry.testingEvidence.status,'·',entry.testingEvidence.reason);
       if(entry.text)say(entry.text);
       if(entry.analysis?.text)say(entry.analysis.text);
       for(const diff of entry.diffs??[])for(const line of diff.diff.split('\n'))say(line);

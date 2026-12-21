@@ -15,7 +15,7 @@ import {listen,providers} from '../../fixtures/lab/services.ts'
 import {datasets,seed,sourceFor} from '../../fixtures/lab/seeds.ts'
 import {mcpClient} from './broker.ts'
 import {toolTopics} from './catalog.ts'
-import {discoveryTerms,relatedKinds} from './intents.ts'
+import {compareDiscoveryScope,discoveryLabel,discoveryScope,discoveryTerms,relatedKinds} from './intents.ts'
 
 const fields={
   id:z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
@@ -164,6 +164,9 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
       const skills=new SkillsClient(client)
       const authority=metadataStamp([entry,client.getServerVersion(),caps])
       const seen=new Set<string>()
+      // Count raw labels before sanitizing, including ineligible resources on
+      // later pages. A displayed choice must be unambiguous on both visits.
+      const resourceNames=new Map<string,number>()
       const collect=(kind:string,rows:Data[])=>{
         for(const row of rows){
           const meta=kind==='skill'?row.frontmatter:row
@@ -173,6 +176,10 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
           const id=digest([kind,identity])
           if(seen.has(id))return fail()
           seen.add(id)
+          if(kind==='resource'){
+            const label=discoveryLabel(name)
+            resourceNames.set(label,(resourceNames.get(label)??0)+1)
+          }
           // Only bounded names are displayed. URIs, schemas, descriptions and
           // instructions are neither ranked nor returned to a user or model.
           const stamp=metadataStamp([authority,kind,row])
@@ -210,10 +217,10 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
         if(listing.nextCursor!==undefined&&listing.nextCursor!==null)return fail()
         collect('skill',listing.skills)
       }
+      for(const item of items)if(item.mimeType&&resourceNames.get(discoveryLabel(item.name))!==1)delete item.mimeType
       if(read){
         await budget.check()
-        if(!selected||items.filter(item=>item.kind==='resource'&&
-          item.name.toLowerCase()===selected!.name.toLowerCase()).length!==1)return fail()
+        if(!selected||resourceNames.get(discoveryLabel(selected.name))!==1)return fail()
         read.uri=selected.uri
         const result:Data=await client.request({method:'resources/read',params:{uri:selected.uri}},{timeout:4000})
         await budget.check()
@@ -253,11 +260,13 @@ export type DiscoveryResult={
     usefulness:{useful:number,lessUseful:number}}[]
 }
 
-const normalizedName=(name:string)=>name.normalize('NFKC').toLowerCase().trim()
 function prepareQuery(phrase:string,salt:string){
   const identity=(value:string)=>digest([salt,value])
   const {terms,verb,intent}=discoveryTerms(phrase,true)
-  return {salt,exact:identity(normalizedName(phrase)),topic:digest([salt,intent,[...terms].sort()]),words:new Set(terms.map(identity)),
+  const scope=discoveryScope(phrase,identity)
+  const qualifiers=[...scope].map(([family,values])=>digest([family,[...values].sort()])).sort()
+  const topic=digest([salt,intent,intent==='change'?verb:null,[...terms].sort(),qualifiers])
+  return {salt,scope,exact:identity(discoveryLabel(phrase)),topic,words:new Set(terms.map(identity)),
     verb:verb===undefined?undefined:identity(verb),intent,sources:new Set(relatedKinds(phrase).map(sourceFor))}
 }
 
@@ -273,8 +282,9 @@ function rank(items:Item[],query:ReturnType<typeof prepareQuery>,votes:Map<strin
     feedback.set(v.stamp,stats)
   }
   return items.map(item=>{
-    const name=normalizedName(item.name)
-    const exact=query.exact===identity(name)||query.exact===identity(item.source+'.'+name)
+    const name=discoveryLabel(item.name)
+    const scope=compareDiscoveryScope(query.scope,discoveryScope(item.source+' '+item.name,identity))
+    const exact=!scope.conflict&&(query.exact===identity(name)||query.exact===identity(item.source+'.'+name))
     const profile=discoveryTerms(item.name)
     const intent=['tool','skill'].includes(item.kind)?profile.intent:'unknown'
     const remaining=new Set(query.words)
@@ -285,17 +295,20 @@ function rank(items:Item[],query:ReturnType<typeof prepareQuery>,votes:Map<strin
     const fixtureMatch=overlap(topic?.words??[])>0||topic?.source!==undefined&&query.sources.has(topic.source)
     const actionMatch=intent!=='unknown'&&profile.verb!==undefined&&query.verb===identity(profile.verb)
     const relevance=nameMatches*3+sourceMatches*2+Number(fixtureMatch)*3
-    const related=relevance>0||query.words.size===0&&actionMatch
+    const related=!scope.conflict&&(relevance>0||query.words.size===0&&actionMatch)
     const match:Match=exact?'exact':related?'related':'other'
-    const opposite=related&&intent!=='unknown'&&query.intent!=='unknown'&&intent!==query.intent
-    const score=relevance+Number(related&&actionMatch)*2+Number(related&&intent!=='unknown'&&intent===query.intent)
+    const opposite=related&&intent!=='unknown'&&query.intent!=='unknown'&&
+      (intent!==query.intent||intent==='change'&&!actionMatch)
+    const score=scope.conflict?0:relevance+scope.matches*3+Number(related&&actionMatch)*2+Number(related&&intent!=='unknown'&&intent===query.intent)
     const reasons:string[]=[]
     if(exact)reasons.push('Exact advertised name')
+    else if(scope.conflict)reasons.push('An advertised qualifier differs from the search')
     else if(related){
       if(nameMatches)reasons.push('Search terms match the advertised name')
       if(sourceMatches)reasons.push('Search terms match the source label')
       if(fixtureMatch)reasons.push('Matches a known fixture topic')
       if(actionMatch)reasons.push('The requested action appears in the name')
+      if(scope.matches)reasons.push('Matches an environment or reference in the search')
     }
     if(intent==='lookup')reasons.push('Name suggests a lookup')
     if(intent==='change')reasons.push('Name suggests a change')

@@ -1,6 +1,26 @@
 import AppKit
 import SwiftUI
 
+extension RigState {
+    // Source identifiers stay in the local review. Only the one-use receipt
+    // accompanies the exact request through the voice transport.
+    func reviewedSourcePayload(route: String, revision: String, selection: Record, request: Record) async throws -> Data {
+        try Task.checkCancellation()
+        guard UUID(uuidString: revision)?.uuidString.lowercased() == revision, selected, !context.isEmpty else {
+            throw BridgeError.failed
+        }
+        let receipt = try await rpc("assistant.reviewSource", ["route": route, "routeRevision": revision,
+                                                              "selection": selection, "request": request], scoped: true)
+        try Task.checkCancellation()
+        guard Set(receipt.keys) == Set(["version", "contextId", "reviewId"]), receipt.int("version") == 1,
+              receipt.str("contextId") == context,
+              UUID(uuidString: receipt.str("reviewId"))?.uuidString.lowercased() == receipt.str("reviewId") else {
+            throw BridgeError.failed
+        }
+        return try JSONSerialization.data(withJSONObject: request.plus(["sourceReview": receipt]), options: .withoutEscapingSlashes)
+    }
+}
+
 struct CodeDraftBasis: Identifiable {
     let id = UUID()
     let snapshot: SourceFileSnapshot
@@ -24,6 +44,17 @@ struct CodeDraftBasis: Identifiable {
 
     @MainActor func current(_ model: RigState, _ state: SourceFileState) -> Bool {
         Self.currentScope(model) == scope && model.taskRevision == taskRevision && state.matchesCodeBasis(snapshot)
+    }
+
+    func selection(references: [SourceFileSnapshot], correction: Bool) -> Record {
+        func pin(_ file: SourceFileSnapshot) -> Record {
+            let entry = file.entry
+            return ["fileId": entry.id, "revision": entry.revision, "draftRevision": entry.draftRevision, "baseDigest": entry.baseDigest]
+        }
+        var value: Record = ["kind": "file", "target": pin(snapshot), "expectedTaskRevision": taskRevision]
+        if !references.isEmpty { value["references"] = references.map(pin) }
+        if correction { value["correction"] = true }
+        return value
     }
 
     @MainActor func verify(_ model: RigState, _ state: SourceFileState) async throws {
@@ -115,10 +146,15 @@ struct SourceCodeDraftView: View {
             let version: Int
             let observations: String
             let mode: Mode
+            let usedFallback: Bool?
+            let model: String?
         }
 
         let text: String
         let review: Review?
+        let usedFallback: Bool?
+        let model: String?
+        var fallbackModel: String? { usedFallback == true ? model ?? "Model unavailable" : nil }
     }
     private struct Proposal {
         let id = UUID()
@@ -128,11 +164,14 @@ struct SourceCodeDraftView: View {
         let requestedReview: Bool
         let review: DraftResponse.Review?
         let references: [SourceFileSnapshot]
-        var critique: String?
+        let fallbackModel: String?
+        var critique: CritiqueResponse?
     }
     private struct CritiqueResponse: Decodable {
         let version: Int
         let kind, observations: String
+        let usedFallback: Bool?
+        let model: String?
     }
     private struct CritiqueComparison: Encodable {
         let original, candidate: String
@@ -164,8 +203,10 @@ struct SourceCodeDraftView: View {
             if let proposal, let followUp {
                 followUpView(followUp, for: proposal)
             } else if let proposal {
+                if let model = proposal.fallbackModel { fallbackLabel("Code", model: model) }
                 if let review = proposal.review {
                     Text("Independent checks from Chat").font(.headline)
+                    if review.usedFallback == true { fallbackLabel("Independent checks", model: review.model) }
                     Text(review.mode == .parallel ? "Suggestions generated in parallel for you to verify." :
                         "Suggestions generated separately for you to verify.").foregroundStyle(.secondary)
                     ScrollView { inputText(review.observations) }.frame(maxHeight: 140)
@@ -173,8 +214,9 @@ struct SourceCodeDraftView: View {
                     Text("Independent checks were unavailable for this draft.").foregroundStyle(.secondary)
                 }
                 if let critique = proposal.critique {
+                    if critique.usedFallback == true { fallbackLabel("Chat review", model: critique.model) }
                     DisclosureGroup("Chat review of the proposed change") {
-                        ScrollView { inputText(critique) }.frame(maxHeight: 140)
+                        ScrollView { inputText(critique.observations) }.frame(maxHeight: 140)
                     }
                 }
                 if !proposal.references.isEmpty {
@@ -333,6 +375,11 @@ struct SourceCodeDraftView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func fallbackLabel(_ role: String, model: String?) -> some View {
+        Text(verbatim: role + " · Fallback · " + (model ?? "Model unavailable"))
+            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+    }
+
     private func run(_ operation: @escaping @MainActor (UUID) async throws -> Void) {
         guard active && !busy else { return }
         busy = true
@@ -378,6 +425,43 @@ struct SourceCodeDraftView: View {
         issue = "This review closed when the window lost focus. Reopen it from Files."
     }
 
+    private func send(_ fields: DraftRequest, to reviewed: Provider, id: UUID,
+                      references files: [SourceFileSnapshot], candidate: Proposal? = nil) async throws -> Data {
+        try eligible(id)
+        guard fields.revision == reviewed.revision,
+              let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(fields)) as? Record else {
+            throw BridgeError.failed
+        }
+        let correction = candidate != nil && fields.critique == nil
+        let selection = basis.selection(references: files, correction: correction)
+        let data = try await model.reviewedSourcePayload(route: "code", revision: reviewed.revision,
+                                                         selection: selection, request: payload)
+        try eligible(id)
+        guard provider == reviewed, proposal?.id == candidate?.id else { throw CancellationError() }
+        if let critique = fields.critique {
+            // Pins for the original references invalidate a stale proposal.
+            // Their contents are never included in this Chat request.
+            guard case .critique(let shown)? = followUp, shown == reviewed, let candidate,
+                  candidate.text.utf8.elementsEqual(critique.candidate.utf8),
+                  fields.context.utf8.elementsEqual(basis.snapshot.text.utf8) else { throw CancellationError() }
+        } else {
+            guard references.elementsEqual(files, by: { a, b in
+                a.entry.id == b.entry.id && a.entry.revision == b.entry.revision &&
+                a.entry.draftRevision == b.entry.draftRevision && a.entry.baseDigest == b.entry.baseDigest &&
+                a.text.utf8.elementsEqual(b.text.utf8)
+            }) else { throw CancellationError() }
+            if let candidate {
+                guard case .reviewCorrection(let shown, let request, _, _)? = followUp, shown == reviewed,
+                      request.text.utf8.elementsEqual(fields.text.utf8), fields.context.utf8.elementsEqual(candidate.text.utf8)
+                else { throw CancellationError() }
+            } else {
+                guard followUp == nil, pairReview == (fields.pairVersion == 1),
+                      fields.text.utf8.elementsEqual(prompt.utf8) else { throw CancellationError() }
+            }
+        }
+        return try await Bridge.transport(data, voice: "code", revision: reviewed.revision)
+    }
+
     private func generate(_ reviewed: Provider) {
         let approvedPrompt = prompt
         let paired = pairReview
@@ -395,7 +479,7 @@ struct SourceCodeDraftView: View {
             }
             let request = DraftRequest(revision: reviewed.revision, text: approvedPrompt, context: basis.snapshot.text,
                                        pairVersion: paired ? 1 : nil, references: referenceInputs(reviewedReferences))
-            let data = try await Bridge.transport(JSONEncoder().encode(request), voice: "code", revision: reviewed.revision)
+            let data = try await send(request, to: reviewed, id: id, references: reviewedReferences)
             try eligible(id)
             let response = try JSONDecoder().decode(DraftResponse.self, from: data)
             let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -417,7 +501,8 @@ struct SourceCodeDraftView: View {
             let comparison = try await basis.preview(response.text, model)
             try eligible(id)
             proposal = Proposal(text: response.text, instruction: instructions.trimmingCharacters(in: .whitespacesAndNewlines),
-                                comparison: comparison, requestedReview: paired, review: review, references: reviewedReferences)
+                                comparison: comparison, requestedReview: paired, review: review, references: reviewedReferences,
+                                fallbackModel: response.fallbackModel)
             references = []
         }
     }
@@ -513,7 +598,7 @@ struct SourceCodeDraftView: View {
                                   critique: .init(candidate: candidate.text))
         run { id in
             try await verifyFollowUp(candidate, with: reviewed, id: id)
-            let data = try await Bridge.transport(JSONEncoder().encode(fields), voice: "code", revision: reviewed.revision)
+            let data = try await send(fields, to: reviewed, id: id, references: candidate.references, candidate: candidate)
             try eligible(id)
             let reply = try JSONDecoder().decode(CritiqueResponse.self, from: data)
             guard reply.version == 1, reply.kind == "candidate_review", reply.observations.utf16.count <= 1600,
@@ -521,7 +606,7 @@ struct SourceCodeDraftView: View {
                 throw RequestError(code: "CODE_DRAFT", reason: "Chat did not return a usable review.")
             }
             try await verifyFollowUp(candidate, with: reviewed, id: id)
-            proposal?.critique = reply.observations
+            proposal?.critique = reply
             dismissFollowUp()
         }
     }
@@ -554,7 +639,7 @@ struct SourceCodeDraftView: View {
         run { id in
             try await verifyReferences(reviewedReferences, id: id)
             try await verifyFollowUp(candidate, with: reviewed, id: id)
-            let data = try await Bridge.transport(JSONEncoder().encode(fields), voice: "code", revision: reviewed.revision)
+            let data = try await send(fields, to: reviewed, id: id, references: reviewedReferences, candidate: candidate)
             try eligible(id)
             let reply = try JSONDecoder().decode(DraftResponse.self, from: data)
             guard !reply.text.isEmpty, reply.text.utf16.count <= 12000, !reply.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("```") else {
@@ -564,13 +649,13 @@ struct SourceCodeDraftView: View {
             try await verifyReferences(reviewedReferences, id: id)
             if reply.text.utf8.elementsEqual(candidate.text.utf8) {
                 dismissFollowUp()
-                issue = "Code returned the same proposal."
+                issue = "Code returned the same proposal." + (reply.fallbackModel.map { " Fallback · " + $0 } ?? "")
                 return
             }
             let comparison = try await basis.preview(reply.text, model)
             try eligible(id)
             proposal = Proposal(text: reply.text, instruction: correction, comparison: comparison, requestedReview: false,
-                                review: nil, references: reviewedReferences)
+                                review: nil, references: reviewedReferences, fallbackModel: reply.fallbackModel)
             dismissFollowUp()
         }
     }

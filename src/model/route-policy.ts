@@ -41,6 +41,7 @@ export function routeSummary(config:PolicyConfig,role:Role,active:ReadonlySet<st
   else if(local)state=localRoleAvailable(via,builtin,audioOnly)&&(assignment.model!=='Kokoro'||natural)?'ready':'unavailable';
   else state=provider&&active.has(provider.id)?'ready':'inactive';
   return {role,via,provider:assignment?.provider??null,model:assignment?.model??null,voice:assignment?.voice??null,
+    ...(assignment?.pin&&{pin:{...assignment.pin}}),
     label:local?'On-device':provider?.label??'Disabled',
     transport:local?'on-device' as const:provider?transport(provider):'disabled' as const,
     destination:provider?.url??null,state,inputs:payload[role]};
@@ -72,28 +73,30 @@ export function summarizeRoutes(config:PolicyConfig,active:ReadonlySet<string>,b
 
 export function alternateRoutes(config:PolicyConfig,active:ReadonlySet<string>,builtin:boolean,natural:boolean,
   audioOnly:boolean,observations:Observation[]){
-  const same=(left:Assignment,right:Assignment)=>left.provider===right.provider&&left.model===right.model&&left.voice===right.voice;
+  const same=(left:Assignment,right:Assignment)=>left.provider===right.provider&&left.model===right.model&&left.voice===right.voice&&
+    left.pin?.reportedModel===right.pin?.reportedModel&&left.pin?.deploymentRevision===right.pin?.deploymentRevision;
   return roleNames.flatMap(role=>{
     const current=routeSummary(config,role,active,builtin,natural,audioOnly);
     const assignment=config.routes[current.via];
-    if(!assignment)return [];
+    if(!assignment||assignment.pin)return [];
     const last=observations.find(o=>o.role===role&&o.via===current.via&&same(o.assignment,assignment));
     if(current.state==='ready'&&(!last||last.lastOutcome==='succeeded'))return [];
     const choices=observations.filter(o=>{
       // A control request passed to chat can use a different adapter payload.
       // Require an actual successful call through the candidate's direct role.
-      if(o.role!==role||o.via!==role||o.lastOutcome!=='succeeded'||same(o.assignment,assignment))return false;
+      if(o.role!==role||o.via!==role||!o.lastValidated||o.identityChanges||o.pinFailures||same(o.assignment,assignment))return false;
       const candidate=routeSummary({...config,routes:{...config.routes,[role]:o.assignment}},role,active,builtin,natural,audioOnly);
       if(candidate.state!=='ready')return false;
       return candidate.transport==='on-device'||candidate.transport==='loopback'&&current.transport!=='on-device'||
         candidate.provider===current.provider&&candidate.destination!==null&&candidate.destination===current.destination;
     });
-    choices.sort((a,b)=>(b.succeeded*a.count-a.succeeded*b.count)||b.succeeded-a.succeeded||
+    choices.sort((a,b)=>(b.validated*a.count-a.validated*b.count)||b.validated-a.validated||
       b.lastAt-a.lastAt||a.assignment.provider.localeCompare(b.assignment.provider));
     const choice=choices[0];
     if(!choice)return [];
     const reason=current.state!=='ready'?'unavailable':last?.lastOutcome==='timed_out'?'timed_out':'failed';
-    return [{role,reason,assignment:{...choice.assignment},lastAt:choice.lastAt,succeeded:choice.succeeded,count:choice.count}];
+    return [{role,reason,assignment:{...choice.assignment},lastAt:choice.lastAt,succeeded:choice.succeeded,
+      validated:choice.validated,count:choice.count}];
   });
 }
 

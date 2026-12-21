@@ -20,7 +20,7 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
     const received=[];
     for await(const chunk of req)received.push(chunk);
     const body=Buffer.concat(received).toString(),{method,id,params}=JSON.parse(body);
-    assert.doesNotMatch(body,/Daylist|TODO-17|confidential|history|projectId|workItemId/i);
+    assert.doesNotMatch(body,/Daylist|TODO-17|confidential|history|projectId|workItemId|no-matches|catalog retention/i);
     methods.push(method);
     if(method==='notifications/initialized')return res.writeHead(202).end();
     const uri='catalog://local/retention',mimeType='text/plain';
@@ -101,6 +101,16 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
     await openTab();
     await page.locator('[data-act=adaptive-goals]').first().click();
     await act('goal-open',goal.goalId);
+    const filter=page.locator('[name=resourceFilter]');
+    await filter.fill('no-matches');
+    await act('goal-options');await act('goal-connectors');
+    await page.getByText(/No matching text resources/).waitFor();
+    assert.equal(await ad('goal-resource-read').count(),0);
+    await filter.fill('  Catalog retention  ');
+    await act('goal-options');await act('goal-connectors');
+    await ad('goal-resource-read').waitFor();
+    await filter.fill('catalog retention terms');
+    await ad('goal-resource-read').waitFor({state:'detached'});
     await act('goal-options');
     await act('goal-connectors');
     await ad('goal-resource-read').waitFor();
@@ -182,7 +192,7 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
     const order=kind=>sources.findIndex(r=>r.kind===kind)+1;
     const focus={version:1,ranges:[{fileId,startLine:3,endLine:4}]};
     const commands=['open Daylist tasks','/do list assignments','/do open assignment one','/do review my assignment',
-      '/goals','/goal 1','/goal options','/goal connectors','/goal resource 1','/goal keep-resource confirm',
+      '/goals','/goal 1','/goal options catalog retention','/goal connectors','/goal resource 1','/goal keep-resource confirm',
       '/goal forget-resource 1','/goal forget-resource confirm','/context-map',
       '/context-map revisions '+order('service')+' '+order('repo')+' '+port+' main watch 20 45',
       '/context-map revisions-apply confirm','/context-map revisions-status','/context-map revisions-stop confirm',

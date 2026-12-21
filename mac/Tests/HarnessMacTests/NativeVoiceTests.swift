@@ -330,6 +330,23 @@ func nativeVoiceConsentExpiresOnRouteChangeAndDisconnect() {
     let next=try #require(WorkChatRoute(config,revision:version))
     #expect(next != first)
     #expect(next.fallback?.model=="two")
+    config["pin"]=["reportedModel":"named:1","deploymentRevision":"blue-2"]
+    config["fallback"]=["model":"two","destination":"http://127.0.0.1:8791/v1","pin":["reportedModel":"spare"]] as Record
+    let pinned=try #require(WorkChatRoute(config,revision:version))
+    #expect(pinned != next)
+    #expect(pinned.primary.pin?.label.contains("named:1")==true)
+    #expect(pinned.primary.pin?.label.contains("blue-2")==true)
+    #expect(pinned.fallback?.pin?.reportedModel=="spare")
+    let valid=config
+    for broken:Record in [[:],["reportedModel":"a\nb"],["model":"anything"],["deploymentRevision":"a b"],["reportedModel":"https://bad.invalid"]] {
+        config=valid
+        config["pin"]=broken
+        #expect(WorkChatRoute(config,revision:version)==nil)
+        config=valid
+        config["fallback"]=["model":"two","destination":"http://127.0.0.1:8791/v1","pin":broken] as Record
+        #expect(WorkChatRoute(config,revision:version)==nil)
+    }
+    config=valid
     for url in ["http://external.invalid/","https://relay.invalid/?key=sensitive","https://user@relay.invalid/"] {
         config["fallback"]=["model":"two","destination":url]
         #expect(WorkChatRoute(config,revision:version) == nil)
@@ -362,12 +379,15 @@ func connectedCodeConsentIsSeparateFromChatAndRequiresLocalAudio() throws {
     let voice = NativeVoice()
     let chat: Record = ["model":"reader","destination":"https://reader.invalid/v1","approval":String(repeating:"a",count:64)]
     let code: Record = ["model":"writer","destination":"https://writer.invalid/v1","approval":String(repeating:"b",count:64),
-                        "fallback":["model":"second","destination":"http://127.0.0.1:9900/v1"]]
+                        "pin":["deploymentRevision":"green-2"],
+                        "fallback":["model":"second","destination":"http://127.0.0.1:9900/v1","pin":["reportedModel":"writer-backup"]] as Record]
     var state: Record = ["revision":UUID().uuidString.lowercased(),"transcribe":true,"speak":true,
                          "audioLocal":true,"chat":true,"code":true,"workChat":chat,"workCode":code]
     voice.applyStatus(state)
     let chatOffer = try #require(voice.workChat)
     let codeOffer = try #require(voice.workCode)
+    #expect(codeOffer.primary.pin?.deploymentRevision == "green-2")
+    #expect(codeOffer.fallback?.pin?.reportedModel == "writer-backup")
     #expect(voice.activeWorkCode == nil)
     #expect(voice.admitsWorkCode(nil))
     #expect(voice.admitsWorkCode(codeOffer))
@@ -390,4 +410,96 @@ func connectedCodeConsentIsSeparateFromChatAndRequiresLocalAudio() throws {
     voice.applyStatus(state)
     #expect(voice.workCode == nil)
     #expect(!voice.admitsWorkCode(refreshed))
+}
+
+@Test func voiceSpeechReviewPreservesCompleteAnswers() throws {
+    let long = String(repeating:"A short answer. ",count:93)
+    #expect(NativeVoice.speechParts(long,local:false)==[long])
+    let parts = try #require(NativeVoice.speechParts(long,local:true))
+    #expect(parts.count>1 && parts.allSatisfy { $0.utf16.count<=540 })
+    #expect(parts.joined()==long)
+    let unicode = String(repeating:"🌲",count:1601)
+    let extended = try #require(NativeVoice.speechParts(unicode,local:false))
+    #expect(extended.count==2 && extended.joined()==unicode)
+    #expect(NativeVoice.speechParts(String(repeating:"x",count:8193),local:false)==nil)
+    #expect(NativeVoice.speechParts("Confirm blue one",local:true)==["Confirm blue one"])
+    #expect(NativeVoice.speechParts("  ",local:false)==nil)
+}
+
+@Test @MainActor
+func cancelledVoiceReadsCannotOutliveConsentOrClearTheNextRequest() async throws {
+    let voice=NativeVoice()
+    let original=voice.generation
+    var started=false, crossed=false
+    let first=Task { @MainActor in
+        try await voice.withSpokenRead(owner:original) {
+            started=true
+            try await Task.sleep(for:.seconds(5))
+            crossed=true
+            return 1
+        }
+    }
+    for _ in 0..<1000 where !started { await Task.yield() }
+    try #require(started)
+    #expect(!voice.idle)
+    voice.cancel()
+    do {
+        _ = try await first.value
+        Issue.record("A cancelled read returned a result")
+    } catch is CancellationError {}
+    #expect(!crossed && voice.idle)
+    do {
+        _ = try await voice.withSpokenRead(owner:original) { crossed=true;return 2 }
+        Issue.record("A stale read was accepted")
+    } catch is CancellationError {}
+    #expect(!crossed)
+
+    var stale: CheckedContinuation<Int,Never>?
+    let second=Task { @MainActor in
+        try await voice.withSpokenRead(owner:voice.generation) {
+            await withCheckedContinuation { stale=$0 }
+        }
+    }
+    for _ in 0..<1000 where stale == nil { await Task.yield() }
+    try #require(stale != nil)
+    voice.applyStatus(["revision":UUID().uuidString.lowercased(),"speak":true,"transcribe":true])
+    #expect(voice.idle)
+    var live: CheckedContinuation<Int,Never>?
+    let third=Task { @MainActor in
+        try await voice.withSpokenRead(owner:voice.generation) {
+            await withCheckedContinuation { live=$0 }
+        }
+    }
+    for _ in 0..<1000 where live == nil { await Task.yield() }
+    try #require(live != nil)
+    stale?.resume(returning:3)
+    do {
+        _ = try await second.value
+        Issue.record("The old route returned after consent changed")
+    } catch is CancellationError {}
+    #expect(!voice.idle)
+    live?.resume(returning:4)
+    let current=try await third.value
+    #expect(current == 4 && voice.idle)
+}
+
+@Test @MainActor
+func repeatListReadsAdmitOnlyVerifiedPlainAnswers() {
+    for phrase in ["Please list projects","Next tasks","Read project eleven"] {
+        #expect(VoiceWorkspaceSession.isListRead(phrase))
+    }
+    for phrase in ["Open task one","List assignments","Approve","Read selected code"] {
+        #expect(!VoiceWorkspaceSession.isListRead(phrase))
+    }
+    let text="List · Café"
+    let action:Record=["version":1,"phase":"answered","automaticRetry":false]
+    let answer:Record=["summary":text,"detail":"Other bounded labels","action":action]
+    #expect(VoiceWorkspaceSession.listSummary(answer,matching:text)==text)
+    #expect(VoiceWorkspaceSession.listSummary(answer,matching:text.decomposedStringWithCanonicalMapping)==nil)
+    for key in ["permit","selectTask","review","workCodeAnswer","home","display"] {
+        #expect(VoiceWorkspaceSession.listSummary(answer.plus([key:"unused"]),matching:text)==nil)
+    }
+    for patch:Record in [["proposalId":"unknown"],["phase":"committed"],["automaticRetry":0]] {
+        #expect(VoiceWorkspaceSession.listSummary(answer.plus(["action":action.plus(patch)]),matching:text)==nil)
+    }
 }

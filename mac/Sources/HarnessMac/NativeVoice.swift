@@ -407,12 +407,42 @@ enum VoiceIssue: LocalizedError {
 
 // Chat and Code use the same endpoint format, with independent approvals.
 struct WorkChatRoute: Equatable {
+    // These are requirements on a provider's reply, distinct from the
+    // requested model name. The daemon verifies the actual response.
+    struct Pin: Equatable {
+        let reportedModel, deploymentRevision: String?
+
+        init?(_ fields: Record) {
+            guard !fields.isEmpty, Set(fields.keys).isSubset(of: ["reportedModel", "deploymentRevision"]) else { return nil }
+            if let raw = fields["reportedModel"] {
+                guard let value = raw as? String, value.utf16.count <= 160, !value.contains("://"),
+                      value.range(of: #"\A[\p{L}\p{N}][\p{L}\p{N}._:/@+-]*(?: [\p{L}\p{N}._:/@+-]+)*\z"#,
+                                  options: .regularExpression) != nil else { return nil }
+                reportedModel = value
+            } else { reportedModel = nil }
+            if let raw = fields["deploymentRevision"] {
+                guard let value = raw as? String, value.utf8.count <= 128,
+                      value.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._:-]*\z"#,
+                                  options: .regularExpression) != nil else { return nil }
+                deploymentRevision = value
+            } else { deploymentRevision = nil }
+        }
+
+        var label: String {
+            [reportedModel.map { "Required reported model · " + $0 },
+             deploymentRevision.map { "Required deployment revision · " + $0 }]
+                .compactMap { $0 }.joined(separator: "\n")
+        }
+    }
+
     struct Endpoint: Equatable {
         let model, destination: String
+        let pin: Pin?
 
         init?(_ record: Record) {
             let model = record.str("model"), destination = record.str("destination")
-            guard !model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, model.count <= 160,
+            guard Set(record.keys).isSubset(of: ["model", "destination", "pin"]),
+                  !model.isEmpty, model == model.trimmingCharacters(in:.whitespacesAndNewlines), model.utf16.count <= 160,
                   model.rangeOfCharacter(from:.controlCharacters) == nil,
                   destination.utf8.count <= 2048, !destination.contains("\\"), destination.rangeOfCharacter(from:.whitespacesAndNewlines) == nil,
                   destination.rangeOfCharacter(from:.controlCharacters) == nil,
@@ -420,8 +450,29 @@ struct WorkChatRoute: Equatable {
                   url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
                   url.scheme == "https" || url.scheme == "http" && ["localhost","127.0.0.1","[::1]","::1"].contains(host)
             else { return nil }
+            if let raw = record["pin"] {
+                guard let fields = raw as? Record, let value = Pin(fields) else { return nil }
+                pin = value
+            } else { pin = nil }
             self.model = model
             self.destination = destination
+        }
+    }
+
+    struct Endpoints: Equatable {
+        let primary: Endpoint
+        let fallback: Endpoint?
+
+        init?(_ record: Record) {
+            guard let primary = Endpoint(record.filter { $0.key != "fallback" }) else { return nil }
+            // Reject the entire offer if either endpoint or its required
+            // identity is malformed. A pin alone does not create a new route.
+            if let raw = record["fallback"] {
+                guard let fields = raw as? Record, let alternate = Endpoint(fields),
+                      alternate.destination != primary.destination || alternate.model != primary.model else { return nil }
+                fallback = alternate
+            } else { fallback = nil }
+            self.primary = primary
         }
     }
 
@@ -432,18 +483,13 @@ struct WorkChatRoute: Equatable {
     var destination: String { primary.destination }
 
     init?(_ record: Record?, revision: String?) {
-        guard let record, let revision, let primary = Endpoint(record) else { return nil }
+        guard let record, let revision, let endpoints = Endpoints(record.filter { $0.key != "approval" }) else { return nil }
         let approval = record.str("approval")
         guard approval.utf8.count == 64, approval.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { return nil }
-        // Reject the entire offer if a supplied alternate cannot be shown.
-        if let raw = record["fallback"] {
-            guard let fields = raw as? Record, let alternate = Endpoint(fields), alternate != primary,
-                  fields.keys.allSatisfy({ $0 == "model" || $0 == "destination" }) else { return nil }
-            self.fallback = alternate
-        } else { self.fallback = nil }
         self.revision = revision
-        self.primary = primary
+        self.primary = endpoints.primary
+        self.fallback = endpoints.fallback
         self.approval = approval
     }
 }
@@ -479,7 +525,16 @@ final class NativeVoice {
     // label can include a second provider and must be shown in full.
     private(set) var talkDestinations: [String] = []
     var canReviewConversation: Bool { revision != nil && talkDestinations.count == 3 }
+    var transcriptionDestination: String? {
+        guard canTranscribe, canReviewConversation, talkDestinations[0] != "Disabled" else { return nil }
+        return talkDestinations[0]
+    }
+    var playbackDestination: String? {
+        guard canSpeak, canReviewConversation, talkDestinations[2] != "Disabled" else { return nil }
+        return talkDestinations[2]
+    }
     private(set) var audioLocal = false
+    private(set) var transcribeLocal = false
     private(set) var workCommandsLocal = false
     private(set) var speakLocal = false
     private var chatLocal = false
@@ -507,6 +562,7 @@ final class NativeVoice {
     private(set) var conversationEnded = false
     private(set) var generation = UUID()
     private var timer:Task<Void,Never>?
+    @ObservationIgnored private var spokenRead: (id: UUID, cancel: () -> Void)?
     private var engine:AVAudioEngine?
     private var capture:VoiceSamples?
     private var transcription:TranscriptJob?
@@ -563,6 +619,8 @@ final class NativeVoice {
         let stamp = fields.str("revision")
         let newRevision = UUID(uuidString: stamp)?.uuidString.lowercased() == stamp ? stamp : nil
         let newAudioLocal = fields["audioLocal"] as? Bool == true
+        let newTranscribeLocal = newRevision != nil && transcribe &&
+            (newAudioLocal || newTalkLocal || fields["transcribeLocal"] as? Bool == true)
         let newChatLocal = newRevision != nil && chat && fields["chatLocal"] as? Bool == true
         let newSpeakLocal = newRevision != nil && speak && fields["speakLocal"] as? Bool == true
         let commandsLocal = !newTalkLocal && newAudioLocal && newSpeakLocal && transcribe &&
@@ -581,7 +639,8 @@ final class NativeVoice {
         }
         let destinations = complete ? labels : []
         if changedWorkRoute || revision != newRevision || canChat != chat || chatLocal != newChatLocal || chatDestination != destination || talkDestinations != destinations ||
-            canTranscribe != transcribe || canSpeak != speak || speakLocal != newSpeakLocal || remote != newRemote || talkLocal != newTalkLocal {
+            canTranscribe != transcribe || transcribeLocal != newTranscribeLocal || canSpeak != speak ||
+            speakLocal != newSpeakLocal || remote != newRemote || talkLocal != newTalkLocal {
             cancel()
             // Sharing and automatic send/playback consent belong to this route only.
             includeCheckpoint = false
@@ -593,6 +652,7 @@ final class NativeVoice {
         revision = newRevision
         canChat = knownRoute && chat
         canTranscribe = knownRoute && transcribe
+        transcribeLocal = newTranscribeLocal
         canSpeak = knownRoute && speak
         canRewrite = knownRoute && rewrite
         chatDestination = destination
@@ -614,11 +674,44 @@ final class NativeVoice {
         }
         engine = nil; capture = nil
     }
+
+    // Only the read itself belongs to the microphone turn. Stopping audio
+    // can abort a provider request without cancelling an unrelated save.
+    func withSpokenRead<Value: Sendable>(owner: UUID,
+        _ perform: @escaping @MainActor () async throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        guard generation == owner, spokenRead == nil else { throw CancellationError() }
+        let id = UUID()
+        let job = Task<Value,Error> { @MainActor [weak self] in
+            try Task.checkCancellation()
+            guard let self, self.generation == owner, self.spokenRead?.id == id else { throw CancellationError() }
+            return try await perform()
+        }
+        spokenRead = (id, { job.cancel() })
+        // Keep Escape and the stop button available during a dictated
+        // question as well as during transcription and playback.
+        if idle { phase = "Waiting for reply" }
+        defer {
+            if spokenRead?.id == id {
+                spokenRead = nil
+                if phase == "Waiting for reply" { phase = "Idle" }
+            }
+        }
+        let value = try await withTaskCancellationHandler {
+            try await job.value
+        } onCancel: { job.cancel() }
+        try Task.checkCancellation()
+        guard generation == owner, spokenRead?.id == id else { throw CancellationError() }
+        return value
+    }
+
     private func stopAudio() {
         generation = UUID()
         timer?.cancel(); timer = nil
-        // Abandon the result but keep the in-flight job occupied until it
-        // settles. The daemon only admits one transcription at a time.
+        spokenRead?.cancel()
+        spokenRead = nil
+        // Keep the single local transcription slot occupied until the
+        // worker settles. A connected transcription is cancelled above.
         earlyTranscript = nil
         rejectedEarlyMarker = nil
         if replyPlayer != nil { closeReplyInput() } else { releaseInput() }
@@ -810,7 +903,12 @@ final class NativeVoice {
                   !builtinOnly || self.localConversationAudio && modelRevision != nil else { throw CancellationError() }
             let wav = try await Task.detached(priority:.userInitiated) { try input.wav() }.value
             guard self.transcriptionIsCurrent(token,revision:modelRevision) else { throw CancellationError() }
-            return try await Self.text("transcribe",wav,revision:modelRevision)
+            if self.transcribeLocal {
+                return try await Self.text("transcribe",wav,revision:modelRevision)
+            }
+            return try await self.withSpokenRead(owner:token) {
+                try await Self.text("transcribe",wav,revision:modelRevision)
+            }
         }
         let job = TranscriptJob(id:id,task:task)
         transcription = job
@@ -952,7 +1050,7 @@ final class NativeVoice {
         input.installTap(onBus:0,bufferSize:1024,format:format){ buffer,time in samples.add(buffer, at:time) }
     }
 
-    private func playWithInterruptions(_ data:Data,token:UUID,revision modelRevision:String?) async throws -> Bool {
+    private func playWithInterruptions(_ data:Data,token:UUID,revision modelRevision:String?, final:Bool) async throws -> Bool {
         guard interruptThisConversation,localConversationAudio,allowInterruptions,turnsLeft>0,
               AVCaptureDevice.authorizationStatus(for:.audio) == .authorized else { return false }
         let measuring = workConversation && trialTimings.enabled
@@ -967,7 +1065,7 @@ final class NativeVoice {
         var observedPlayback = false
         let deadline = ContinuousClock.now + .seconds(reference.count/ReplySpeechGate.rate+2)
         while true {
-            guard generation == token,revision == modelRevision,NSApp.isActive else {
+            guard !Task.isCancelled,generation == token,revision == modelRevision,NSApp.isActive else {
                 if generation == token { cancel() }
                 throw CancellationError()
             }
@@ -1005,6 +1103,12 @@ final class NativeVoice {
                     }
                     break
                 }
+            }
+            if update.finished && !interrupted && !final {
+                // Close the microphone while synthesizing the next part.
+                // Only the end of the full reply starts an ordinary turn.
+                closeReplyInput()
+                return true
             }
             if interrupted || update.finished {
                 replyPlayer?.stop()
@@ -1076,6 +1180,43 @@ final class NativeVoice {
         }
     }
 
+    // Connected speech accepts 1,600 Unicode scalars per request. The local
+    // engines measure UTF-16 and need a shorter echo reference for barge-in.
+    nonisolated static func speechParts(_ answer:String, local:Bool) -> [String]? {
+        guard !answer.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              !answer.utf8.contains(0), answer.utf16.count <= 8192 else { return nil }
+        let limit = local ? 540 : 1600
+        if (local ? answer.utf16.count : answer.unicodeScalars.count) <= limit { return [answer] }
+        let text = local ? answer.replacingOccurrences(of:#"\[\[[\s\S]*?\]\]"#,with:" ",options:.regularExpression) : answer
+        var parts:[String] = []
+        var start = text.startIndex
+        while start < text.endIndex {
+            var end = start, word = start, sentence = start, length = 0
+            while end < text.endIndex {
+                let character = text[end]
+                let width = local ? character.utf16.count : character.unicodeScalars.count
+                if length + width > limit { break }
+                length += width
+                end = text.index(after:end)
+                if length >= limit/2 {
+                    if character.isWhitespace { word = end }
+                    if character.isNewline || (".?!…".contains(character) && (end == text.endIndex || text[end].isWhitespace)) {
+                        sentence = end
+                    }
+                }
+            }
+            guard end > start else { return nil }
+            if end < text.endIndex {
+                if sentence > start { end = sentence }
+                else if word > start { end = word }
+            }
+            let part = String(text[start..<end])
+            if !part.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { parts.append(part) }
+            start = end
+        }
+        return parts.isEmpty ? nil : parts
+    }
+
     private func play(_ answer:String,continueConversation:Bool, allowInterruption:Bool = true) {
         guard canSpeak, !answer.isEmpty, NSApp.isActive else {return}
         if continueConversation { stopAudio() } else { cancel() }
@@ -1084,36 +1225,49 @@ final class NativeVoice {
         phase = "Preparing audio"
         timer = Task { [weak self] in
             do{
-                guard !Task.isCancelled,self?.generation == token,self?.revision == modelRevision,NSApp.isActive
+                guard let self else { return }
+                guard let parts = Self.speechParts(answer,local:self.speakLocal) else { throw VoiceIssue.output }
+                @MainActor func checkOwner() throws {
+                    guard !Task.isCancelled, self.generation == token, self.revision == modelRevision,
+                          self.canSpeak, NSApp.isActive, !continueConversation || self.conversing
                     else { throw CancellationError() }
-                let request = try JSONEncoder().encode(["text":String(answer.prefix(750))])
-                let data = try await Bridge.transport(request,voice:"speak",revision:modelRevision)
-                guard let self, self.generation == token,self.revision == modelRevision,NSApp.isActive else {return}
-                if continueConversation,allowInterruption,try await self.playWithInterruptions(data,token:token,revision:modelRevision) { return }
-                guard self.generation == token,NSApp.isActive else { return }
-                let player = try AVAudioPlayer(data:data)
-                let signal = self.workConversation && self.trialTimings.enabled ? Self.firstSignalTime(data) : nil
-                guard player.play() else {throw VoiceIssue.output}
-                self.player = player; self.phase = "Speaking"
-                if let signal {
-                    while player.isPlaying {
-                        let played = player.currentTime
-                        if played > 0, played >= signal {
-                            self.trialTimings.playbackObserved(at:voiceHostSeconds() - (played-signal))
-                            break
-                        }
-                        try await Task.sleep(for:.milliseconds(10))
-                    }
                 }
-                while player.isPlaying {try await Task.sleep(for:.milliseconds(120))}
-                guard self.generation == token else { return }
-                if continueConversation && self.conversing && self.turnsLeft > 0 {
-                    self.stopAudio()
-                    self.listenForTurn()
-                } else { self.cancel() }
+                for (index, part) in parts.enumerated() {
+                    try checkOwner()
+                    let final = index == parts.count - 1
+                    self.phase = "Preparing audio"
+                    let request = try JSONEncoder().encode(["text":part])
+                    let data = try await Bridge.transport(request,voice:"speak",revision:modelRevision)
+                    try checkOwner()
+                    if continueConversation,allowInterruption,try await self.playWithInterruptions(data,token:token,revision:modelRevision,final:final) {
+                        if final || self.recording { return }
+                        continue
+                    }
+                    try checkOwner()
+                    let player = try AVAudioPlayer(data:data)
+                    var signal = self.workConversation && self.trialTimings.enabled ? Self.firstSignalTime(data) : nil
+                    guard player.play() else {throw VoiceIssue.output}
+                    self.player = player; self.phase = "Speaking"
+                    while player.isPlaying {
+                        try checkOwner()
+                        let played = player.currentTime
+                        if let first = signal, played > 0, played >= first {
+                            self.trialTimings.playbackObserved(at:voiceHostSeconds() - (played-first))
+                            signal = nil
+                        }
+                        try await Task.sleep(for:.milliseconds(signal == nil ? 60 : 10))
+                    }
+                    try checkOwner()
+                    self.player = nil
+                    if continueConversation && self.conversing && self.turnsLeft > 0 && final {
+                        self.stopAudio()
+                        self.listenForTurn()
+                    } else if final { self.cancel() }
+                }
             }catch{
                 guard let self,self.generation == token else {return}
                 self.cancel()
+                if error is CancellationError { return }
                 self.issue = VoiceIssue.output.localizedDescription
                 await self.check()
             }

@@ -9,7 +9,7 @@ import {
 import {buildGraph} from './graph.ts';
 import {deploymentObservation, remoteObservation, revisionComparisons} from './revisions.ts';
 import {contextSchema as mapSchema,impactRunSchema} from './schema.ts';
-import {extractFacts,staticFactRole} from './static.ts';
+import {extractFacts,staticFactRole,type StaticFacts} from './static.ts';
 
 export const contextSchema=mapSchema+impactRunSchema;
 const cursorKey=randomBytes(32);
@@ -77,8 +77,18 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       FROM adaptive_map_files f JOIN adaptive_map_blobs b
       ON b.project_id=f.project_id AND b.principal=f.principal AND b.source_id=f.source_id AND b.id=f.blob_id
       WHERE f.project_id=? AND f.principal=? AND f.source_id=? ORDER BY f.path`).all(...scoped,sourceId)
-      .map(r=>({path:String(r.path),language:String(r.language),service:r.service===null?null:String(r.service),
-        blobId:String(r.blobId),facts:JSON.parse(String(r.facts))}));
+      .map(r=>{
+        const path=String(r.path),language=String(r.language);
+        let facts:StaticFacts=JSON.parse(String(r.facts));
+        // A different source may trigger the first graph rebuild after an
+        // upgrade. Do not carry a legacy manifest without its resolution
+        // controls, or code references from a document, into the new graph.
+        const role=staticFactRole(path,language);
+        if(role==='unsupported')facts=extractFacts('',path,language);
+        else if((role==='package.json'||role==='go.mod')&&!facts.dependencyScope)facts={references:[],partial:true};
+        else if(/^(?:json|ya?ml|toml|graphql)$/.test(role))facts.references=facts.references.filter(ref=>ref.kind==='uses');
+        return {path,language,service:r.service===null?null:String(r.service),blobId:String(r.blobId),facts};
+      });
   }
 
   function publish(previous:number){
@@ -195,15 +205,22 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     const source=sources.get(sourceId);
     if(!source)missing();
     const expired=source.expiresAt!==null&&source.expiresAt<=asOf;
-    const meta={id:cite.id,sourceId,path,line,note:excerpt&&!expired?note:null,revision:source.revision,checkedAt:source.checkedAt,
-      freshness:expired?'stale':source.revision?'snapshot':'reference'};
+    // Identical bytes can be withdrawn and later re-admitted. Keep graph
+    // addresses stable while binding displayed citations to this admission.
+    const meta={id:mapId('citation.v2',cite.id,source.version),sourceId,path,line,note:excerpt&&!expired?note:null,revision:source.revision,checkedAt:source.checkedAt,
+      freshness:expired?'stale':source.mode==='snapshot'&&source.revision?'snapshot':'reference'};
     if(!excerpt||!path||!cite.artifact||expired)return meta;
     const row=db.prepare(`SELECT b.content FROM adaptive_map_files f JOIN adaptive_map_blobs b
       ON b.project_id=f.project_id AND b.principal=f.principal AND b.source_id=f.source_id AND b.id=f.blob_id
       WHERE f.project_id=? AND f.principal=? AND f.source_id=? AND f.path=? AND b.id=?`).get(...scoped,sourceId,path,cite.artifact);
     if(!row)return meta;
     const lines=String(row.content).split(/\r\n|\n|\r/);
-    return {...meta,excerpt:lines.slice(Math.max(0,(line??1)-2),(line??1)+1).join('\n').slice(0,1200)};
+    const index=(line??1)-1;
+    if(index>=lines.length)return meta;
+    const selected=lines.slice(Math.max(0,index-1),index+2).join('\n');
+    // A minified preceding line must never displace the cited line.
+    const focus=selected.length<=1200?selected:lines[index];
+    return {...meta,excerpt:focus.length<=1200?focus:focus.slice(0,1199).toWellFormed()+'…'};
   }
   function detail(a:Data,generation:number){
     only(a,'nodeId edgeId generation');
@@ -246,8 +263,13 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     const isRoute=!!selected.httpRoute||selected.kind==='endpoint'&&selected.key.startsWith('grpc-route:/');
     const origins=(selected.kind==='service'?[selected.id]:selected.serviceIds).map(node).filter((n):n is Node=>n!==null);
     const adjacency=new Map<string,Edge[]>();
+    function sourceState(id:string):'current'|'stale'|'unknown'{
+      const source=sources.get(id);
+      if(expired.has(id))return 'stale';
+      return source?.revision&&source.mode==='snapshot'?'current':'unknown';
+    }
     let remainingRows=800, adjacencyLimited=false;
-    const impactResult=inspectImpact({origins:origins.slice(0,20),direction,depth,change,node,
+    const impactResult=inspectImpact({origins:origins.slice(0,20),direction,depth,change,node,environment:effectiveEnvironment,
       edges(id,direction,limit){
         // For a route's callers the first leg must actually use that route.
         // Later legs follow the callers' service dependencies as usual.
@@ -268,18 +290,21 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
         adjacency.set(key,edges);
         return edges;
       },
-      state(cite){
-        const source=sources.get(cite.sourceId);
-        if(expired.has(cite.sourceId))return 'stale';
-        return source?.revision&&source.mode==='snapshot'?'current':'unknown';
+      state:cite=>sourceState(cite.sourceId),
+      nodeState(service){
+        const states=service.sourceIds.map(sourceState);
+        if(selected.serviceIds.includes(service.id))states.push(...selected.sourceIds.map(sourceState));
+        return states.includes('stale')?'stale':states.length&&states.every(s=>s==='current')?'current':'unknown';
       }
     });
     const head=db.prepare('SELECT unresolved,truncated FROM adaptive_map_heads WHERE '+keyWhere).get(...scoped);
+    const compiled=db.prepare('SELECT recipe FROM adaptive_map_generations WHERE '+keyWhere+' AND generation=?').get(...scoped,generation);
+    const oldRecipe=compiled?.recipe!==recipe;
     const sourceGaps=[...sources.values()].flatMap(source=>source.gaps.slice(0,3).map(gap=>({sourceId:source.id,gap}))).slice(0,20);
     const referenceSources=[...sources.values()].filter(b=>b.mode==='reference').map(b=>b.id);
     const paths=impactResult.paths.slice(offset,offset+limit).map(({path,classification})=>{
       const ownerLevel=isRoute&&path.direction==='outgoing';
-      const verdict=ownerLevel&&classification!=='unknown'?'potential impact':classification;
+      const verdict=oldRecipe?'unknown':ownerLevel&&classification!=='unknown'?'potential impact':classification;
       const result=impactPath(path,verdict,cite=>evidenceFor(cite,sources,false,now));
       if(!isRoute)return result;
       return {...result,originBasis:ownerLevel?'owning_service':'matched_route_caller'};
@@ -294,11 +319,12 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     }
     if(paths.some(path=>path.transitions.some(step=>step.edge.httpMatch==='host_only')))
       reason+=' At least one HTTP call matches only the service host. Verify its method and path against the current routes.';
+    if(oldRecipe)reason+=' This map used an older dependency reader. Refresh the selected snapshots to recheck the paths.';
     return {generation,node:nodeSummary(selected),change,baseline,candidate,depth,direction,environment:effectiveEnvironment,paths,
       ...(isRoute&&{originServices:origins.slice(0,20).map(nodeSummary)}),
       coverage:{basis:'authorized local snapshots',serviceCount:impactResult.services,relationshipsChecked:impactResult.relationships,
         unresolved:Number(head?.unresolved??0),sourceGaps,staleSources,referenceSources,
-        truncated:origins.length>20||impactResult.truncated||adjacencyLimited||head?.truncated===1,
+        truncated:oldRecipe||origins.length>20||impactResult.truncated||adjacencyLimited||head?.truncated===1,
         status:origins.length===0?'unknown':'partial',
         reason},
       cursor:offset+limit<impactResult.paths.length?makeCursor(generation,query,offset+limit):null};
@@ -386,7 +412,8 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       if(recordCheck||source.version!==current.version)
         db.prepare('UPDATE adaptive_map_sources SET binding=?'+fingerprint+' WHERE '+keyWhere+' AND id=?')
           .run(JSON.stringify(source),...scoped,sourceId);
-      if(source.version!==current.version)({generation,invalidated}=publish(generation));
+      const compiled=db.prepare('SELECT recipe FROM adaptive_map_generations WHERE '+keyWhere+' AND generation=?').get(...scoped,generation);
+      if(source.version!==current.version||compiled?.recipe!==recipe)({generation,invalidated}=publish(generation));
       return {generation,source,stats:{parsed,reused,invalidated}};
     };
     if(!supplied&&revision===current.revision&&a.gaps===undefined){
@@ -404,7 +431,8 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     // A user can report an observation. Only an independently checked
     // adapter may promote it to an observed incompatibility or a safe stop.
     for(const relation of input.relations)if(relation.certainty==='observed')relation.certainty='declared';
-    const fingerprint=hash(sourceRecipe(input.files.map(f=>f.path)),revision,supplied,input);
+    const parser=input.files.some(f=>staticFactRole(f.path,f.language)==='unsupported')?recipe:sourceRecipe(input.files.map(f=>f.path));
+    const fingerprint=hash(parser,revision,supplied,input);
     if(fingerprint===row.fingerprint){
       return saveMetadata(input.files.length);
     }
@@ -419,13 +447,14 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     const putFile=db.prepare(`INSERT INTO adaptive_map_files VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(project_id,principal,source_id,path)
       DO UPDATE SET blob_id=excluded.blob_id,language=excluded.language,service=excluded.service`);
     for(const file of input.files){
-      const blobId=hash(sourceRecipe([file.path]),file.language,staticFactRole(file.path),file.text);
+      const role=staticFactRole(file.path,file.language);
+      const blobId=hash(role==='unsupported'?recipe:sourceRecipe([file.path]),file.language,role,file.text);
       const prior=previous.get(file.path);
       remaining.delete(file.path);
       if(prior&&prior.blob_id===blobId&&prior.language===file.language&&prior.service===file.service){reused++;continue}
       if(blob.get(...scoped,sourceId,blobId))reused++;
       else{
-        const facts:Facts=extractFacts(file.text,file.path);
+        const facts:Facts=extractFacts(file.text,file.path,file.language);
         putBlob.run(...scoped,sourceId,blobId,file.text,JSON.stringify(facts));
         parsed++;
       }

@@ -5,9 +5,39 @@ import SwiftUI
 
 // Only --delivery-bridge selects this entry point. It runs without NSApplication.
 enum DeliveryBridgeMain {
+    @MainActor static func cancelSpokenReads() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let home = env["HARNESS_HOME"], let revision = env["RIG_GUIDE_REVISION"] else { throw BridgeError.setup }
+        let voice = NativeVoice()
+        for action in ["ask", "transcribe"] {
+            let input = action == "ask" ? Data(#"{"text":"What is a mutex?","context":"","history":[]}"#.utf8)
+                : try Data(contentsOf:URL(fileURLWithPath:home + "/input.wav"))
+            let owner = voice.generation
+            let pending = Task { @MainActor in
+                try await voice.withSpokenRead(owner:owner) {
+                    try await NativeVoice.textReply(action,input,revision:revision).text
+                }
+            }
+            func waitFor(_ marker:String) async throws {
+                for _ in 0..<200 {
+                    if FileManager.default.fileExists(atPath:home + "/" + action + marker) { return }
+                    try await Task.sleep(for:.milliseconds(10))
+                }
+                throw BridgeError.failed
+            }
+            try await waitFor(".ready")
+            voice.cancel()
+            do { _ = try await pending.value; throw BridgeError.failed }
+            catch is CancellationError {}
+            try await waitFor(".closed")
+            guard voice.idle else { throw BridgeError.failed }
+        }
+    }
+
     @MainActor static func main() async {
         do {
             try await Launcher().runDelivery(bridgeOnly:true)
+            try await cancelSpokenReads()
             print("Passed native delivery bridge")
         } catch {
             print("Native delivery bridge failed", error)

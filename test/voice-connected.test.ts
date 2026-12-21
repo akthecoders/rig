@@ -19,6 +19,7 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
   const reader='import {stock} from "./count";export const total:number=stock;';
   let delayCode=false;
   const held=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+  const chatHeld=Promise.withResolvers<void>(),chatRelease=Promise.withResolvers<void>();
   let cancellation:ReturnType<typeof Promise.withResolvers<void>>|undefined;
   let received:ReturnType<typeof Promise.withResolvers<void>>|undefined;
   const provider=createServer(async(req,res)=>{
@@ -26,6 +27,10 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
     for await(const chunk of req)chunks.push(chunk);
     const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
     ledger.push(data);
+    if(data.model==='waiting'){
+      chatHeld.resolve();await chatRelease.promise;
+      res.writeHead(503,{'Rig-Model':'canonical','Rig-Deployment-Revision':'blue-1'}).end();return;
+    }
     if(data.input.text.includes('long response')){
       const cancelled=cancellation!;
       res.once('close',()=>{if(!res.writableEnded)cancelled.resolve()});
@@ -107,6 +112,7 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
   assert.equal(status.talkLocal,false);
   assert.equal(status.audioLocal,true);
   assert.equal(status.speakLocal,true);
+  assert.equal(status.transcribeLocal,true);
   assert.equal(status.workChat.destination,url);
   assert.equal(status.workChat.model,'connected-model');
   const view={contextId,stream:randomUUID(),revision:status.revision,panel:'overview',workspace:true};
@@ -170,6 +176,7 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
   assert.equal(remote.workCommandsLocal,false);
   await assert.rejects(rpc('assistant.drive',{...view,revision:remote.revision,text:'List projects'},projectId));
   assert.equal(remote.speakLocal,false);
+  assert.equal(remote.transcribeLocal,true);
   assert.equal(remote.workCode,undefined);
   assert.equal(ledger.length,4);
 
@@ -295,6 +302,8 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
     assert.match(one.detail,/1 selected file/);
     const proposal=await say(await phrase(one));
     assert.equal(proposal.workCodeAnswer,true);
+    assert.equal(proposal.codeProposal.source,'fallback');
+    assert.doesNotMatch(JSON.stringify(proposal.codeProposal),/privateSibling|repairKey|sendKey|approval/);
     assert.match(proposal.detail,/stock=9/);
     assert.deepEqual(ledger.slice(10).map(r=>r.model),['writer','backup']);
     assert.doesNotMatch(ledger[10].input.text,/total|privateSibling|File 2/);
@@ -308,6 +317,27 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
     assert.doesNotMatch(six.detail,/privateSibling/);
     await say('Dismiss review');
     assert.equal(ledger.length,12);
+
+    // Even an explicitly approved, correctly identified fallback cannot
+    // receive the original question once the focused work has changed.
+    const pin={reportedModel:'canonical',deploymentRevision:'blue-1'};
+    const backup={reportedModel:'spare'};
+    await post('voice/configure',{revision:(await post('voice/status')).revision,
+      config:{...settings,routes:{...settings.routes,chat:{provider:'lab',model:'waiting',pin}},
+        fallbacks:{chat:{provider:'lab',model:'alternate',pin:backup}}},
+      active:['lab'],tokens:{lab:'synthetic'}});
+    const pinned=await post('voice/status');
+    assert.deepEqual(pinned.workChat.pin,pin);
+    assert.deepEqual(pinned.workChat.fallback.pin,backup);
+    const asked=call('assistant.drive',{...view,stream:randomUUID(),focus,revision:pinned.revision,
+      workChatApproval:pinned.workChat.approval,text:'What is a mutex?'}).then(()=>false,()=>true);
+    try{
+      await Promise.race([chatHeld.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Question missing')),3000)})]);
+      const next=await call('work.saveDraft',{...focus,expectedRevision:'0',baseRevision:'0',patch:{nextStep:'Check synthetic observations'}});
+      await call('work.save',{...focus,expectedRevision:'0',draftId:next.draftId,draftRevision:next.revision});
+    }finally{chatRelease.resolve();if(timer)clearTimeout(timer)}
+    assert.ok(await asked);
+    assert.deepEqual(ledger.slice(12).map(r=>r.model),['waiting']);
   });
 });
 

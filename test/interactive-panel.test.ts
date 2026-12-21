@@ -1,7 +1,7 @@
 import {test,type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,writeFileSync,rmSync,existsSync,symlinkSync,unlinkSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync,symlinkSync,unlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
@@ -165,6 +165,26 @@ test('panel CLI reconciles receiver ledger, rejects rollback disagreement, seals
   assert.ok(!result.stdout.includes(receiver[0].requestId));
   const wrong=(changes:Data={},hash=pinReport)=>assert.throws(()=>
     reconcileInteractive({...records,...changes},pin,plan.review,path,hash),/Unable to reconcile/);
+  assert.equal(reconciled.scoresReplayed,true);
+  assert.equal(reconciled.latencyReplayed,true);
+  assert.equal(reconciled.independentTimingVerified,false);
+  const ledgerFile=join(pin.directory,'.rig-panel-completed.json');
+  const original=readFileSync(ledgerFile,'utf8'),sealed=JSON.parse(original);
+  assert.equal(sealed.samples.length,ledger.length);
+  assert.doesNotMatch(original,/Flag number|Withheld|real-t1|127\.0\.0\.1|left-v1|requestId|outputDigest/);
+  const shifted=structuredClone(sealed);
+  shifted.samples[0].ms+=50;
+  writeFileSync(ledgerFile,JSON.stringify(shifted));
+  wrong();
+  const edited=structuredClone(report);
+  edited.reports[0].evidence.total.p95Ms++;
+  sealed.reportDigest=digest(edited);
+  const forged=JSON.stringify(edited)+'\n';
+  writeFileSync(path,forged);
+  writeFileSync(ledgerFile,JSON.stringify(sealed));
+  wrong({},sha(forged));
+  writeFileSync(path,raw);
+  writeFileSync(ledgerFile,original);
   wrong({},sha(raw.trim()));
   wrong({billing:[billing[0],...billing.slice(0,-1)]});
   wrong({billing:[{...billing[0],costMicroUsd:4},...billing.slice(1)]});

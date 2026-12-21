@@ -61,6 +61,14 @@ export function studioFiles(
   const printText=(label:string,text:string)=>say(label,quoted(text));
   type ModelReview = {file:Data; scope:string; generation:number; taskRevision:string; instruction:string;
     revision:string; codeDestination:string; pairDestination?:string; candidate?:string; source?:string; critic?:string;references?:Data[]};
+  async function sendCode(review:ModelReview,request:Data){
+    const pin=({fileId,revision,draftRevision,baseDigest}:Data)=>({fileId,revision,draftRevision,baseDigest});
+    const selection={kind:'file',expectedTaskRevision:review.taskRevision,target:pin(review.file),
+      references:(review.references??[]).map(pin),...(review.source!==undefined&&!request.critique&&{correction:true})};
+    const sourceReview=await scoped('assistant.reviewSource',{route:'code',routeRevision:review.revision,selection,request});
+    assertModelSelection(review.file,review.scope,review.generation);
+    return modelCall('code',{...request,sourceReview},review.revision);
+  }
   let modelReview:ModelReview|undefined;
   let modelGeneration=0;
   function cancelModel(){modelReview=undefined;modelGeneration++}
@@ -174,8 +182,9 @@ export function studioFiles(
       }
       if(arg!=='confirm'||review.critic!==status.pairDestination)throw Error('Review the request with /file-model-check first.');
       await checkReview(review);
-      const report=await modelCall('code',{revision:review.revision,text:review.instruction,context:review.file.text,
-        critique:{version:1,candidate:review.candidate}},review.revision);
+      const report=await sendCode(review,{revision:review.revision,text:review.instruction,context:review.file.text,
+        critique:{version:1,candidate:review.candidate}});
+      if(report.usedFallback)say('Fallback reviewer',report.model);
       await checkReview(review);
       if(report.version!==1||report.kind!=='candidate_review'||typeof report.observations!=='string'||
         report.observations.length>1600||!report.observations.trim())throw Error('No usable critique was returned.');
@@ -196,9 +205,10 @@ export function studioFiles(
     if(review.candidate!==undefined)throw Error('Review the proposed change and use /file-model-keep confirm.');
     await checkReview(review);
     const {revision,pairDestination}=review;
-    const result=await modelCall('code',{text:review.instruction,context:review.source??review.file.text,revision,
+    const result=await sendCode(review,{text:review.instruction,context:review.source??review.file.text,revision,
       ...(review.references?.length?{references:review.references.map(({kind,text})=>({kind,text}))}:{}),
-      ...(pairDestination?{pairVersion:1}:{})},revision);
+      ...(pairDestination?{pairVersion:1}:{})});
+    if(result.usedFallback)say('Fallback model',result.model);
     await checkReview(review);
     const candidate=result.text;
     if(typeof candidate!=='string'||!candidate.isWellFormed()||candidate.length>24000)
@@ -208,6 +218,7 @@ export function studioFiles(
       if(other?.version!==1||!['sequential','parallel'].includes(other.mode)||typeof other.observations!=='string'||
         !other.observations.trim()||!other.observations.isWellFormed()||other.observations.length>24000)
         throw Error('The paired review was incomplete. Review a new request.');
+      if(other.usedFallback)say('Fallback reviewer',other.model);
       printText('Chat reviewer observations ('+other.mode+')',other.observations);
     }
     if(candidate===review.file.text){say('The coding model returned the saved file unchanged.');return}

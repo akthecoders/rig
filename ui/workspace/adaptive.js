@@ -97,17 +97,66 @@ function evidenceForm(s){
     </article>`).join('')}</div>`:''}`;
 }
 
+function runnerHistoryView(s){
+  const {btn}=tool,items=s.prepCheckpoints??[];
+  if(!items.length)return '';
+  return `<details class="ad-card" data-runner-checkpoints ${s.prepPacket?'':'open'}>
+    <summary>Saved checkpoints for this revision · ${items.length}</summary>
+    <ol class="ad-plan">${items.map(row=>`<li>
+      <strong class="ad-wrap">Attempt ${esc(row.attemptId)} · epoch ${esc(row.epoch)}</strong>
+      <small>Requested ${esc(new Date(row.requestedAt).toLocaleString())} · ${esc(phrase(row.state))} · v${esc(row.version)}</small>
+      <p>${esc(row.observations)} observations · ${esc(row.selectedReports)} reports</p>
+      ${btn('prep-runner-pick','Resume '+row.fileId.slice(0,8),{id:row.fileId})}</li>`).join('')}</ol></details>`;
+}
+
+function runnerResultView(s){
+  const {btn,lineList,json}=tool,result=s.prepReconciled;
+  if(!result)return '';
+  const {next,attemptHistory:history,resultStatus,conflictDigest,legacyCheckpoint,checkpointUnchanged}=result;
+  const conflict=history?.status==='conflict'&&resultStatus==='conflict'&&!!conflictDigest;
+  const consistent=history?.status==='consistent'&&!conflictDigest&&!['history_unavailable','conflict'].includes(resultStatus);
+  const reviewing=conflict&&s.prepConflict===conflictDigest;
+  const record={attempt:result.attempt,observations:result.observations,evidenceFileIds:result.evidenceFileIds,packetDigest:result.packetDigest};
+  const actionable=consistent&&resultStatus==='matched'&&
+    (next.action==='review_checks'&&next.review?.checkReview?.runner||next.action==='review_repair'&&next.repairs?.length);
+  return `<div data-runner-result tabindex="-1"><h4>Supplied rehearsal · ${esc(phrase(resultStatus))}</h4>
+    <p role="status">${esc(next.message)}</p>
+    <small>${esc(phrase(result.reportedStatus))} · ${esc(history?.checkpointCount??0)} readable checkpoints at comparison</small>
+    ${lineList(history?.reasons?.map(phrase))}
+    ${legacyCheckpoint?'<p>Legacy checkpoint · read-only comparison.</p>':''}
+    ${result.expectedResultDigest?`<small class="ad-wrap">Expected result digest ${esc(result.expectedResultDigest)}</small>`:''}
+    <details ${reviewing?'open':''}><summary>Records for this checkpoint</summary><pre tabindex="0">${esc(json(record))}</pre></details>
+    ${actionable?btn('delivery-runner-assess',next.review?'Inspect checks for review':'Inspect failed checks for repair'):''}
+    ${!consistent&&!conflict?'<p>Saving and follow-up actions are unavailable. Check the original records.</p>':
+      checkpointUnchanged||s.prepSaved?'These records are already saved.':legacyCheckpoint?'':
+      conflict&&!reviewing?btn('prep-runner-conflict','Review conflicting records'):
+      `<p>Saving keeps these supplied records in your private project Files, accessible to your other tasks. No tests run.</p>
+      ${reviewing?`<article class="ad-card"><h4>Keep this unresolved conflict?</h4>
+        <p>Conflicting records block reviews and repairs using this evidence. Saving preserves both accounts and leaves the conflict open.</p>
+        ${history.checkpoints.map(row=>`<div class="ad-wrap">${btn('prep-runner-inspect','Inspect '+row.fileId.slice(0,8),{id:row.fileId})}
+          · ${esc(row.observations)} observations · ${esc(row.selectedReports)} reports
+          ${s.prepSibling?.fileId===row.fileId&&s.prepSibling.digest===conflictDigest?
+            `<pre tabindex="0" data-runner-sibling>${esc(json(s.prepSibling.record))}</pre>`:''}</div>`).join('')}
+        <div class="ad-actions">${btn('prep-runner-save','Save conflicting checkpoint')}${btn('prep-runner-conflict','Cancel')}</div></article>`:
+        btn('prep-runner-save','Save private rehearsal checkpoint')}`}</div>`;
+}
+
+function canReverse(record){
+  return record?.bundle&&!record.reversal?.receipt&&
+    (record.canPreviewReversal===true||record.canPreviewReversal===undefined&&record.status!=='stale');
+}
+
 function preparationView(s){
   const {area,btn,submit,json}=tool,record=s.delivery;
-  if(!record?.bundle||s.deliveryEdit||record.status==='stale'&&!s.prepReview?.receipt)return '';
-  const preview=s.prepReversal,review=s.prepReview,packet=s.prepPacket,reconciled=s.prepReconciled;
+  if(!record?.bundle||s.deliveryEdit||s.repair||record.status==='stale'&&!s.prepReview?.receipt&&!canReverse(record))return '';
+  const preview=s.prepReversal,review=s.prepReview,packet=s.prepPacket;
   return `<section class="ad-section">
     <h3>Prepare delivery</h3><div class="ad-actions">
       ${record.status!=='stale'?btn('prep-mode','Runner packet',{id:'runner',selected:s.prepMode==='runner'})+
-        btn('prep-mode','Correlate evidence',{id:'evidence',selected:s.prepMode==='evidence'})+
-        btn('prep-reversal-open','Review private reversal',{selected:s.prepMode==='reversal'}):''}
+        btn('prep-mode','Correlate evidence',{id:'evidence',selected:s.prepMode==='evidence'}):''}
+      ${canReverse(record)?btn('prep-reversal-open','Review private reversal',{selected:s.prepMode==='reversal'}):''}
     </div>
-    ${s.prepMode==='runner'?`<form class="ad-card ad-fields" data-ad-form="prep-runner-resume">
+    ${record.status!=='stale'&&s.prepMode==='runner'?`${runnerHistoryView(s)}<form class="ad-card ad-fields" data-ad-form="prep-runner-resume">
       ${area('checkpointFileId','Private rehearsal checkpoint ID','','required maxlength="64"')}
       <div class="ad-actions">${submit('Resume checkpoint')}</div></form>
       <form class="ad-card ad-fields" data-ad-form="prep-runner">
@@ -117,7 +166,7 @@ function preparationView(s){
       <div class="ad-actions">${submit('Prepare packet')}</div></form>
       ${packet?`<article class="ad-card" data-runner-packet><strong>${esc(packet.admission.reason)}</strong>
         <p>${esc(packet.runtime.gate.reason)}</p><small class="ad-wrap">Packet ${esc(packet.packetDigest)}</small>
-        <p>${esc(packet.next?.message??'')}</p>
+        ${!packet.attempt?`<p>${esc(packet.next?.message??'')}</p>`:''}
         ${packet.producerPacket?`<details><summary>Portable check packet · v2</summary>
           <p>Compare an independently supplied result with <code>./rig producer-result</code>. This identifies the checks and revision. It carries no authority to run tests.</p>
           <pre tabindex="0">${esc(json(packet.producerPacket))}</pre></details>`:''}
@@ -126,15 +175,10 @@ function preparationView(s){
           <p>Supply an attempt and its observations, or resume from a private checkpoint ID. New observations can be added to a checkpoint.</p>
           ${area('observations','Supplied records as JSON',s.prepRunnerObservation??'','required maxlength="24000" placeholder=\'{"checkpointFileId":"…"}\'')}
           <div class="ad-actions">${submit('Reconcile supplied observations')}</div>
-        </form>${reconciled?`<div data-runner-result><p>Supplied rehearsal · ${esc(phrase(reconciled.reportedStatus))}</p>
-          <p>${esc(reconciled.next.message)}</p>
-          ${reconciled.legacyCheckpoint?'<p>Legacy checkpoint · read-only comparison. Use a new packet for new commitments.</p>':''}
-          ${reconciled.expectedResultDigest?`<small class="ad-wrap">Expected result digest ${esc(reconciled.expectedResultDigest)}</small>`:''}
-          <details><summary>Records for this checkpoint</summary><pre tabindex="0">${esc(json({attempt:reconciled.attempt,observations:reconciled.observations,evidenceFileIds:reconciled.evidenceFileIds}))}</pre></details>
-          <p>Saving keeps these supplied records in your private project Files, accessible to your other tasks. No tests run.</p>
-          ${reconciled.checkpointUnchanged?'These records are already saved.':btn('prep-runner-save','Save private rehearsal checkpoint')}</div>`:''}
-          ${s.prepSaved?`<p class="ad-wrap" data-runner-saved>Saved checkpoint · ${esc(s.prepSaved)}</p>`:''}</article>`:''}`:
-      s.prepMode==='evidence'?evidenceForm(s):
+        </form>${runnerResultView(s)}
+          ${s.prepSaved?`<div data-saved-result><p class="ad-wrap" data-runner-saved>Saved checkpoint · ${esc(s.prepSaved)}</p>
+            ${btn('prep-runner-pick','Resume saved checkpoint',{id:s.prepSaved})}</div>`:''}</article>`:''}`:
+      record.status!=='stale'&&s.prepMode==='evidence'?evidenceForm(s):
       s.prepMode==='reversal'&&preview?`<article class="ad-card ad-accent">
         <h3>Private draft reversal</h3><p>Discard the exact selected drafts and restore their imported snapshot contents.</p>
         ${preview.files.map(file=>`<details open><summary>${esc(file.path)}</summary><pre tabindex="0">${esc(file.diff)}</pre></details>`).join('')}
@@ -150,57 +194,122 @@ function preparationView(s){
 
 function clearPreparation(s){
   for(const key of ['prepMode','prepFiles','prepEvidenceInput','prepCorrelation','prepPacket','prepRunnerPolicy','prepRunnerObservation',
-    'prepReconciled','prepSaved','prepReversal','prepReview','prepApplying'])delete s[key];
+    'prepCheckpoints','prepRunnerInput','prepConflict','prepSibling','prepReconciled','prepSaved','prepReversal','prepReview','prepApplying'])delete s[key];
+}
+
+function runnerResult(s,input,result){
+  if(result.deliveryId!==input.deliveryId||result.revision!==input.expectedRevision||!result.checkpointDigest||
+    result.executionAllowed!==false||result.applicationAllowed!==false||result.retryAllowed!==false||
+    !result.attempt||!result.packetDigest||input.packetDigest&&result.packetDigest!==input.packetDigest)
+    throw Error('Reopen the exact runner packet for this delivery.');
+  const {attempt,attemptHistory}=result;
+  if(attemptHistory?.status!=='consistent')s.checkedPin=s.checkReport=undefined;
+  s.prepCheckpoints=[...(attemptHistory?.checkpoints??[]),...(s.prepCheckpoints??[]).filter(
+    row=>row.attemptId!==attempt.attemptId||row.epoch!==attempt.epoch)];
+  s.prepRunnerInput=input;s.prepReconciled=result;
 }
 
 async function preparationAction(s,action,id,form,call,binding){
   const record=s.delivery;
-  if(!record?.bundle||record.status==='stale'&&action!=='prep-reversal-status')throw Error('Refresh the current delivery before opening preparation.');
+  const reversalAction=['prep-reversal-open','prep-reversal-review','prep-reversal-apply'].includes(action);
+  if(!record?.bundle||reversalAction&&!canReverse(record)||
+      record.status==='stale'&&!reversalAction&&action!=='prep-reversal-status')
+    throw Error('Refresh the current delivery before opening preparation.');
   const {deliveryId,revision}=record,base={deliveryId,expectedRevision:revision,expectedTaskRevision:binding.taskRevision};
+  if(action!=='prep-runner-inspect')s.prepSibling=undefined;
   const showReversal=result=>{
+    if(result.deliveryId!==deliveryId||result.previewDigest!==s.prepReversal?.previewDigest||
+        result.mode!=='private_snapshot_reversal'||result.applicationAllowed!==false)
+      throw Error('Refresh the delivery to inspect its saved private reversal.');
     s.prepReview=result;s.prepApplying=false;
-    if(result.receipt){s.delivery={...record,status:'stale',reviewDigest:undefined};s.deliveryReview=false;}
+    if(result.receipt){
+      s.delivery={...record,status:'stale',reviewDigest:undefined,proof:record.proof&&{...record.proof,current:false},
+        reviewedChecks:undefined,canReviseEvidence:false,reversal:result};
+      s.checkedPin=s.checkReport=s.match=s.portable=s.manifest=undefined;
+      s.deliveryReview=s.deliveryRehearsal=false;
+    }
   };
   const readStatus=reviewId=>call('delivery.reversalStatus',{deliveryId,reviewId});
   if(action==='prep-mode'&&['runner','evidence'].includes(id)){
+    if(s.prepApplying)throw Error('Check the private reversal receipt before continuing.');
     if(id==='evidence')s.prepFiles=(await call('file.list')).files.filter(row=>!row.hasDraft&&!row.conflict);
+    else{
+      const policy=record.repair?.policy??s.manifest?.policy??defaultRunnerPolicy;
+      const index=await call('delivery.runnerPacket',{...base,policy});
+      s.prepCheckpoints=index.runnerCheckpoints??[];
+      s.prepPacket=s.prepReconciled=s.prepSaved=s.prepRunnerInput=s.prepRunnerObservation=s.prepConflict=undefined;
+      s.prepRunnerPolicy=policy;
+    }
     s.prepMode=id;return;
   }
-  if(action==='prep-runner-resume'){
-    s.prepPacket=s.prepReconciled=s.prepSaved=undefined;
-    const checkpointFileId=String(form.get('checkpointFileId')).trim();
-    const result=await call('delivery.runnerReconcile',{...base,checkpointFileId});
+  if(action==='prep-runner-resume'||action==='prep-runner-pick'){
+    const checkpointFileId=action==='prep-runner-pick'?id:String(form.get('checkpointFileId')).trim();
+    if(action==='prep-runner-pick'&&s.prepSaved!==id&&!s.prepCheckpoints?.some(row=>row.fileId===id))
+      throw Error('Refresh the saved checkpoint list.');
+    s.prepPacket=s.prepReconciled=s.prepSaved=s.prepRunnerInput=s.prepConflict=undefined;
+    const input={...base,checkpointFileId};
+    const result=await call('delivery.runnerReconcile',input);
+    runnerResult(s,input,result);
     s.prepRunnerObservation=JSON.stringify({checkpointFileId},null,2);
     s.prepRunnerPolicy=result.policy;
-    s.prepPacket=s.prepReconciled=result;
+    s.prepPacket=result;
     return;
   }
   if(action==='prep-runner'){
-    s.prepPacket=s.prepReconciled=s.prepSaved=undefined;
+    s.prepPacket=s.prepReconciled=s.prepSaved=s.prepRunnerInput=s.prepConflict=undefined;
     const policy=tool.parse(form.get('policy'),'the verification policy');
     const ids=String(form.get('evidenceFileIds')??'').split(/\s+/).filter(Boolean);
     s.prepPacket=await call('delivery.runnerPacket',{...base,policy,evidenceFileIds:ids.length?ids:undefined});
+    s.prepCheckpoints=s.prepPacket.runnerCheckpoints??[];
     s.prepRunnerPolicy=policy;s.prepReconciled=undefined;return;
   }
   if(action==='prep-runner-reconcile'){
-    s.prepReconciled=s.prepSaved=undefined;
+    s.prepReconciled=s.prepSaved=s.prepRunnerInput=s.prepConflict=undefined;
     s.prepRunnerObservation=form.get('observations');
     const packet=s.prepPacket;
-    s.prepReconciled=await call('delivery.runnerReconcile',{...base,policy:s.prepRunnerPolicy,
-      packetDigest:packet.packetDigest,evidenceFileIds:packet.evidenceFileIds,record:s.prepRunnerObservation});
+    const input={...base,policy:s.prepRunnerPolicy,packetDigest:packet.packetDigest,
+      evidenceFileIds:packet.evidenceFileIds,record:s.prepRunnerObservation};
+    runnerResult(s,input,await call('delivery.runnerReconcile',input));
+    return;
+  }
+  if(action==='prep-runner-conflict'){
+    const result=s.prepReconciled;
+    if(!result?.conflictDigest||result.attemptHistory?.status!=='conflict'||result.resultStatus!=='conflict')
+      throw Error('Reconcile the conflicting records again.');
+    s.prepConflict=s.prepConflict?undefined:result.conflictDigest;
+    return;
+  }
+  if(action==='prep-runner-inspect'){
+    const selected=s.prepReconciled,digest=s.prepConflict;
+    if(!digest||selected?.conflictDigest!==digest||!selected.attemptHistory.checkpoints.some(row=>row.fileId===id))
+      throw Error('Review the current conflict first.');
+    s.prepSibling=undefined;
+    const saved=await call('delivery.runnerReconcile',{...base,checkpointFileId:id});
+    if(!saved.checkpointUnchanged||saved.deliveryId!==deliveryId||saved.revision!==revision||
+       saved.attempt?.attemptId!==selected.attempt.attemptId||saved.attempt?.epoch!==selected.attempt.epoch||
+       saved.attemptHistory?.status==='unavailable'||saved.retryAllowed!==false||saved.executionAllowed!==false||
+       saved.applicationAllowed!==false)throw Error('This checkpoint changed. Reconcile the supplied records again.');
+    const {attempt,observations,evidenceFileIds,packetDigest}=saved;
+    s.prepSibling={fileId:id,digest,record:{attempt,observations,evidenceFileIds,packetDigest}};
     return;
   }
   if(action==='prep-runner-save'){
-    const reviewed=s.prepReconciled,packet=s.prepPacket;
-    s.prepReconciled=undefined;
-    if(!reviewed?.checkpointDigest||reviewed.checkpointUnchanged||!packet||reviewed.packetDigest!==packet.packetDigest)
+    const reviewed=s.prepReconciled,packet=s.prepPacket,input=s.prepRunnerInput,conflictDigest=s.prepConflict;
+    s.prepReconciled=s.prepRunnerInput=s.prepConflict=undefined;
+    if(!reviewed?.checkpointDigest||s.prepSaved||reviewed.checkpointUnchanged||reviewed.legacyCheckpoint||!packet||
+      input?.deliveryId!==deliveryId||input.expectedRevision!==revision||reviewed.packetDigest!==packet.packetDigest||
+      reviewed.conflictDigest!==conflictDigest||reviewed.resultStatus==='history_unavailable'||
+      reviewed.attemptHistory?.status!==(conflictDigest?'conflict':'consistent')||
+      (reviewed.resultStatus==='conflict')!==!!conflictDigest)
       throw Error('Review the current supplied records first.');
-    const saved=await call('delivery.runnerSave',{...base,policy:s.prepRunnerPolicy,packetDigest:packet.packetDigest,
-      evidenceFileIds:packet.evidenceFileIds,record:s.prepRunnerObservation,checkpointDigest:reviewed.checkpointDigest});
+    if(conflictDigest)s.checkedPin=s.checkReport=undefined;
+    const saved=await call('delivery.runnerSave',{...input,checkpointDigest:reviewed.checkpointDigest,conflictDigest});
     if(saved.status!=='saved'||saved.checkpointDigest!==reviewed.checkpointDigest||!saved.fileId)
       throw Error('Check project Files before trying another save.');
     s.prepSaved=saved.fileId;
     s.prepRunnerObservation=JSON.stringify({checkpointFileId:saved.fileId},null,2);
+    s.prepReconciled=reviewed;
+    s.prepRunnerInput={...base,checkpointFileId:saved.fileId};
     return;
   }
   if(action==='prep-correlate'){
@@ -223,7 +332,8 @@ async function preparationAction(s,action,id,form,call,binding){
     showReversal(result.recovered?await readStatus(result.reviewId):result);return;
   }
   if(action==='prep-reversal-apply'&&s.prepReview?.status==='reviewed'){
-    if(s.prepApplying)throw Error('Check the receipt for the previous confirmation before trying again.');
+    if(s.prepApplying||!s.prepReversal||s.prepReversal.previewDigest!==s.prepReview.previewDigest)
+      throw Error('Check the receipt for the previous confirmation before trying again.');
     const {reviewId}=s.prepReview;
     s.prepApplying=true;
     const result=await call('delivery.reversalApply',{...base,reviewId});
@@ -287,11 +397,21 @@ export class AdaptiveWorkspace {
     });
     dialog.addEventListener('input',event=>{
       const form=event.target.closest('[data-ad-form]')?.dataset.adForm;
+      if(this.#pane==='goals'&&form==='goal-options'&&event.target.name==='resourceFilter'){
+        // A new selection is required even if the user changes the filter
+        // back to its old spelling while catalog discovery is in flight.
+        this.#state.goalFilter={text:event.target.value};
+        delete this.#state.goalOptions;
+        this.#selectionController?.abort();
+        this.#removeGoalOptions();
+        this.#message=undefined;this.#banner();
+        return;
+      }
       if(!form?.startsWith('prep-runner'))return;
       const state=this.#state;
-      state.prepReconciled=state.prepSaved=undefined;
+      state.prepReconciled=state.prepSaved=state.prepRunnerInput=state.prepConflict=state.prepSibling=undefined;
       dialog.querySelector('[data-runner-result]')?.remove();
-      dialog.querySelector('[data-runner-saved]')?.remove();
+      dialog.querySelector('[data-saved-result]')?.remove();
       if(form!=='prep-runner-reconcile'){
         state.prepPacket=undefined;
         dialog.querySelector('[data-runner-packet]')?.remove();
@@ -300,6 +420,7 @@ export class AdaptiveWorkspace {
     dialog.addEventListener('change',event=>{
       if(event.target.closest('[data-ad-form="delivery-assess-checks"]')){
         delete this.#state.checkReport;
+        delete this.#state.checkedPin;
         dialog.querySelector('[data-check-report]')?.remove();
         return;
       }
@@ -367,9 +488,12 @@ export class AdaptiveWorkspace {
       const replacement=active.action==='change-design-list'?body.querySelector('[name=designDocumentId]'):
         active.action==='change-design-read'?body.querySelector('[name=designBlockIds]'):
         active.action==='change-design-clear'?body.querySelector('[data-ad-action="change-design-list"]'):
+        active.action==='delivery-runner-assess'?body.querySelector('[data-check-report]'):
+        active.action==='prep-runner-inspect'?body.querySelector('[data-runner-sibling]'):
+        ['prep-runner-pick','prep-runner-conflict'].includes(active.action)?body.querySelector('[data-runner-result]'):
         ['research-review','research-answer'].includes(active.action)?body.querySelector('[data-research-preview]'):
         active.action==='research-cancel'?body.querySelector('[data-ad-action="research-answer"], [data-ad-action="research-review"]'):null;
-      if(active.action?.startsWith('change-design-')&&replacement)replacement.focus();
+      if((active.action?.startsWith('change-design-')||active.action?.includes('runner'))&&replacement)replacement.focus();
       else (control??replacement??body).focus({preventScroll:true});
     }
     if(researchDraft){
@@ -473,6 +597,9 @@ export class AdaptiveWorkspace {
     if(this.#busy||!this.#dialog)return;
     if(!this.#binding.current()){this.close();return}
     const sequence=this.#sequence,binding=this.#binding,pane=this.#pane;
+    const catalogRead=pane==='goals'&&['goal-options','goal-connectors','goal-resource-read'].includes(action);
+    const filter=pane==='goals'&&this.#dialog.querySelector('[name=resourceFilter]');
+    const query=filter?.value;
     if(pane==='goals'&&this.#state.goalOptions)this.#removeGoalOptions();
     if(pane==='delivery'&&(action==='prep-correlate'||action==='prep-mode'&&id==='evidence'))this.#clearEvidenceResult();
     if(pane==='delivery'&&['delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action)){
@@ -481,7 +608,8 @@ export class AdaptiveWorkspace {
     }
     const freeze=pane==='context'&&action==='revision-preview'||pane==='delivery'&&['change-design-list','change-design-read','change-open','change-focus-open','change-unfocus','change-preview','change-model','tap-preview',
       'delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model','prep-runner','prep-runner-resume','prep-runner-reconcile'].includes(action);
-    const fields=action.startsWith('prep-runner')?[...this.#dialog.querySelectorAll('[data-ad-form^=prep-runner] textarea')]:freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
+    const fields=filter&&!catalogRead?[filter]:action.startsWith('prep-runner')||action==='delivery-runner-assess'?
+      [...this.#dialog.querySelectorAll('[data-ad-form^=prep-runner] textarea')]:freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
     for(const field of fields){
       if(field.tagName==='TEXTAREA')field.readOnly=true;
       else field.disabled=true;
@@ -544,17 +672,24 @@ export class AdaptiveWorkspace {
             throw Error('Evidence could not be verified.');
           requireCurrent();
         }
-        if(pane==='delivery'&&state.delivery!==previous)clearPreparation(state);
+        if(pane==='delivery'&&(state.delivery!==previous||action==='delivery-runner-assess'))clearPreparation(state);
       }
       if(privateSearch&&state.research?.turnId&&state.research.results?.length)this.#leaseResearch(state.research.turnId,start,wall);
       repaint=true;
     }catch(error){
       if(sequence!==this.#sequence)return;
       if(error.accessLost){this.close(false);binding.accessLost(error);return}
+      if(catalogRead&&filter&&filter.value!==query)return;
       if(pane==='delivery'&&['prep-runner-save','delivery-compare-confirm','delivery-patch-download','delivery-finish-partial','delivery-reverse-partial','change-send','change-save','tap-save','delivery-repair-send','delivery-repair-save','delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action))repaint=true;
       if(pane==='delivery'&&action.startsWith('prep-runner')){
-        this.#dialog.querySelector(['prep-runner','prep-runner-resume'].includes(action)?'[data-runner-packet]':'[data-runner-result]')?.remove();
+        this.#state.prepReconciled=this.#state.prepConflict=this.#state.prepSibling=this.#state.prepRunnerInput=undefined;
+        this.#dialog.querySelector(['prep-runner','prep-runner-resume','prep-runner-pick'].includes(action)?'[data-runner-packet]':'[data-runner-result]')?.remove();
+        if(['prep-runner-pick','prep-runner-resume','prep-runner-inspect'].includes(action)){
+          this.#state.prepCheckpoints=undefined;
+          this.#dialog.querySelector('[data-runner-checkpoints]')?.remove();
+        }
       }
+      if(pane==='delivery'&&['delivery-runner-assess','delivery-checked-save','prep-reversal-apply','prep-reversal-status'].includes(action))repaint=true;
       if(pane==='context'&&action.startsWith('revision-')||pane==='goals'&&action.startsWith('goal-resource-'))repaint=true;
       if(pane==='research'){
         this.#cancelResearchLease();

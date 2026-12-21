@@ -205,14 +205,14 @@ function graphView(s,t){
     ${impact.coverage.truncated?'<p class="ad-caution">The analysis reached its traversal limit.</p>':''}
     ${t.lineList([...gapCounts].map(([gap,sources])=>sources.size>1?sources.size+' sources · '+gap:gap))}
     ${impact.paths.length?`<div class="ad-impact-grid"><div class="ad-stack" aria-label="Impact paths">
-        ${impact.paths.map((entry,index)=>btn('impact-path',entry.service.name+' · '+entry.hops+' '+(entry.hops===1?'hop':'hops'),{id:index,selected:selected===entry})).join('')}
+        ${impact.paths.map((entry,index)=>btn('impact-path',entry.service.name+(entry.environment?' · '+entry.environment:'')+' · '+entry.hops+' '+(entry.hops===1?'hop':'hops'),{id:index,selected:selected===entry})).join('')}
         ${impact.cursor?btn('impact-more','More paths'):''}</div>
       <div class="ad-stack"><strong>${esc(selected.classification)}</strong>
         ${selected.transitions.map(step=>{
           const source=step.edge.from===step.from.id?step.from:step.to;
           const target=step.edge.to===step.to.id?step.to:step.from;
           return `<div class="ad-transition">${nodeLabel(source)}<span aria-hidden="true">→</span>${nodeLabel(target)}
-            <small>${esc(step.edge.kind)} · ${esc(step.freshness)} · ${esc(step.flow)}</small></div>`;
+            <small>${esc(step.edge.kind)} · ${esc(step.freshness)} · ${esc(step.flow)}${step.environment?' · '+esc(step.environment):''}</small></div>`;
         }).join('')}
         ${citations(selected.transitions.flatMap(step=>step.evidence),t)}</div></div>`:'<p>No service paths found in this scope.</p>'}
     </section>`:'';
@@ -240,6 +240,11 @@ function graphView(s,t){
   </div>`;
 }
 
+function identityLabel(route){
+  const pin=route.pin;
+  return route.model+(pin?.reportedModel?' · reported model '+pin.reportedModel:'')+
+    (pin?.deploymentRevision?' · deployment '+pin.deploymentRevision:'');
+}
 function validChatRoute(route){
   if(!route||![route.destination,route.model].every(value=>typeof value==='string'&&value.trim()&&
     value.isWellFormed()&&!/[\p{Cc}\p{Cf}]/u.test(value)))return false;
@@ -273,8 +278,8 @@ function shortlistView(s,{btn,esc}){
   return `<section class="ad-card" data-research-preview tabindex="-1" aria-label="Review Chat ${answering?'answer':'shortlist'} request">
     <h4>Send this evidence to Chat?</h4>
     <p class="ad-wrap">Destination · <bdi>${esc(preview.destination)}</bdi></p>
-    <p class="ad-wrap">Model · <bdi>${esc(preview.model)}</bdi></p>
-    ${preview.fallback?`<p class="ad-wrap">Fallback model · <bdi>${esc(preview.fallback.model)}</bdi><br>
+    <p class="ad-wrap">Model · <bdi>${esc(identityLabel(preview))}</bdi></p>
+    ${preview.fallback?`<p class="ad-wrap">Fallback model · <bdi>${esc(identityLabel(preview.fallback))}</bdi><br>
       Fallback destination · <bdi>${esc(preview.fallback.destination)}</bdi></p>
       <small>If the first model is unavailable, the fallback can receive the same question and passages.</small>`:''}
     <small>${answering?'Chat will use these passages to draft a cited answer. You can check each citation.':

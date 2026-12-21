@@ -78,7 +78,7 @@ test('one-click conversation requires all three built-in routes and an available
   assert.equal(modelRoutes(true,dir,false).status().speak,false);
   save({provider:'speech',model:'custom'},[{id:'speech',label:'Local HTTP',kind:'compatible',url:'http://127.0.0.1:9012/v1'}],['speech']);
   assert.equal(model.status().talkLocal,false);
-  assert.equal(model.status().talkDestinations[2],'http://127.0.0.1:9012/v1');
+  assert.equal(model.status().talkDestinations[2],'http://127.0.0.1:9012/v1 · custom');
   save({provider:'builtin',model:'macOS'});
   assert.equal(modelRoutes(true,dir,true).status().talkDestinations[2],'On device · macOS');
   model.close();
@@ -314,4 +314,76 @@ test('only explicit fallbacks receive eligible requests, once, within the origin
   configure(alternate,[]);
   await assert.rejects(run());
   assert.equal(calls.length,0);
+});
+
+test('model pins fail closed and only validated replies influence alternatives and request timing',async t=>{
+  const dir=mkdtempSync('/tmp/rig-reported-'),router=modelRoutes(false,dir);
+  const calls:string[]=[];
+  let status=200,reportedModel:string|undefined='chat-canonical',deploymentRevision:string|undefined='blue-1';
+  const server=createServer(async(req,res)=>{
+    const parts=[];for await(const part of req)parts.push(part);
+    const primary=JSON.parse(Buffer.concat(parts).toString()).model==='alias';
+    calls.push(primary?'writer':'spare');
+    if(!primary)return res.writeHead(200,{'content-type':'application/json','Rig-Model':'spare-v1'})
+      .end(JSON.stringify({text:'checked'}));
+    const headers={'content-type':'application/json',...(reportedModel&&{'Rig-Model':reportedModel}),
+      ...(deploymentRevision&&{'Rig-Deployment-Revision':deploymentRevision})};
+    res.writeHead(status,headers).end(status===200?JSON.stringify({text:'fixture only'}):undefined);
+  });
+  t.after(()=>{router.close();server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const providers=['writer','spare'].map(id=>({id,kind:'gateway',label:id,url:'http://127.0.0.1:'+addr.port+'/'+id}));
+  const {config}=router.settings();
+  const pin={reportedModel:'chat-canonical',deploymentRevision:'blue-1'};
+  const configure=(strict=true)=>router.configure({revision:router.settings().revision,
+    config:{...config,providers,routes:{...config.routes,chat:{provider:'writer',model:'alias',...(strict&&{pin})}},
+      fallbacks:{chat:{provider:'spare',model:'second',pin:{reportedModel:'spare-v1'}}}},
+    active:['writer','spare'],tokens:{}});
+  configure();
+  const validate=(accepted=true,signal?:AbortSignal)=>router.runTracked('chat',{text:'fixture input'},async()=>assert.fail(),
+    signal,undefined,(output,receipt)=>{
+      assert.equal(receipt.model,receipt.usedFallback?'second':'alias');
+      assert.equal(receipt.identity.reportedModel,receipt.usedFallback?'spare-v1':'chat-canonical');
+      return !Buffer.isBuffer(output)&&!!output.text&&accepted;
+    });
+  const history=()=>router.settings().routeHistory;
+  const observe=(provider:string)=>history().observations.find(row=>row.assignment.provider===provider)!;
+  assert.deepEqual(router.providerPlan('chat')?.pin,pin);
+  assert.deepEqual((await validate()).identity,pin);
+  await assert.rejects(validate(false));
+  assert.equal(observe('writer').rejected,1);
+  assert.equal(observe('writer').validated,1);
+  assert.equal(observe('writer').lastValidated,false);
+  assert.deepEqual(calls.splice(0),['writer','writer']);
+  deploymentRevision='blue-2';
+  await assert.rejects(validate());
+  status=503;
+  deploymentRevision=undefined;reportedModel=undefined;
+  await assert.rejects(validate());
+  assert.deepEqual(calls.splice(0),['writer','writer']);
+  assert.equal(observe('writer').pinFailures,2);
+  reportedModel='chat-canonical';deploymentRevision='blue-1';
+  const spare=await router.runTracked('chat',{text:'fixture input'},async()=>assert.fail());
+  assert.equal(spare.usedFallback,true);
+  assert.deepEqual(history().recommendations,[]);
+  assert.equal(observe('spare').p95ValidatedMs,null);
+  assert.equal((await validate()).usedFallback,true);
+  assert.equal(observe('spare').fallbackAttempts,2);
+  assert.equal(observe('spare').validated,1);
+  assert.equal(typeof observe('spare').p50ValidatedMs,'number');
+  assert.deepEqual(history().recommendations,[],'never recommend replacing a pinned primary');
+  configure(false);
+  assert.equal((await validate()).usedFallback,true);
+  assert.equal(history().recommendations.at(0)?.assignment.provider,'spare');
+  assert.doesNotMatch(JSON.stringify(history()),/fixture input|fixture only|127\.0\.0\.1/);
+  status=200;reportedModel=undefined;deploymentRevision=undefined;
+  const unknown=await router.runTracked('chat',{text:'fixture input'},async()=>assert.fail());
+  assert.deepEqual(unknown.identity,{reportedModel:null,deploymentRevision:null});
+  const stop=new AbortController(),started=Promise.withResolvers<void>(),later=Promise.withResolvers<boolean>();
+  const pending=router.runTracked('chat',{text:'fixture input'},async()=>assert.fail(),stop.signal,undefined,()=>{
+    started.resolve();return later.promise;
+  });
+  await started.promise;stop.abort();await assert.rejects(pending);later.resolve(true);
+  assert.deepEqual(history().observations.filter(o=>!o.assignment.pin).map(o=>o.count),[2]);
 });

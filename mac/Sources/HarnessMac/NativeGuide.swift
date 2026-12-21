@@ -347,6 +347,7 @@ struct NativeGuideBar: View {
     let model: RigState
     let attached: Bool
     let close: () -> Void
+    @State private var reviewingMicrophone: UUID?
 
     private func enable(_ mode:GuideMode) {
         guard let scope = GuideScope(model:model), !model.busy else { return }
@@ -401,15 +402,38 @@ struct NativeGuideBar: View {
                         .textFieldStyle(.roundedBorder).onSubmit(ask)
                         .onExitCommand { guide.revoke() }
                     if guide.voice.canTranscribe {
-                        Button(guide.voice.recording ? "Finish recording" : "Dictate request",
+                        Button(guide.voice.recording ? "Finish recording" : guide.voice.transcribeLocal ? "Dictate request" : "Review dictation…",
                                systemImage:guide.voice.recording ? "stop.circle" : "mic") {
                             if guide.voice.recording { guide.voice.finish() }
-                            else { guide.voice.begin { guide.admitTranscript($0,grantID:grant.id) } }
+                            else if guide.voice.transcribeLocal { guide.voice.begin { guide.admitTranscript($0,grantID:grant.id) } }
+                            else { reviewingMicrophone = guide.voice.generation }
                         }.disabled(!guide.voice.idle && !guide.voice.recording)
                     }
                     Button(grant.mode == .guide ? "Show control" : "Request navigation",action:ask)
                         .disabled(guide.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !guide.voice.idle)
                 }.disabled(guide.pending != nil || model.busy)
+                if let ticket = reviewingMicrophone, ticket == guide.voice.generation, !guide.voice.transcribeLocal {
+                    if let destination = guide.voice.transcriptionDestination {
+                        Text("Microphone audio for one request goes to the transcription provider. A listed fallback may receive the same recording.")
+                            .font(.caption)
+                        ScrollView {
+                            Text(verbatim:destination).font(.caption.monospaced()).textSelection(.enabled)
+                                .frame(maxWidth:.infinity,alignment:.leading)
+                        }.frame(maxHeight:72)
+                        HStack {
+                            Button("Cancel") { reviewingMicrophone = nil }
+                            Button("Record once") {
+                                guard reviewingMicrophone == ticket else { return }
+                                reviewingMicrophone = nil
+                                guard guide.grant == grant, grant.scope == GuideScope(model:model),
+                                      grant.deadline > ContinuousClock.now, guide.foreground, !model.busy,
+                                      guide.pending == nil, guide.voice.generation == ticket, guide.voice.idle,
+                                      guide.voice.transcriptionDestination == destination else { return }
+                                guide.voice.begin { guide.admitTranscript($0,grantID:grant.id) }
+                            }.disabled(guide.pending != nil || model.busy)
+                        }
+                    } else { Text("Refresh Rig Settings to review the transcription destination.") }
+                }
             }
             if !guide.status.isEmpty || !guide.voice.idle {
                 Text(guide.voice.idle ? guide.status : guide.voice.phase)
@@ -419,6 +443,8 @@ struct NativeGuideBar: View {
         }.padding(.horizontal,28).padding(.vertical,12)
             .background(.thinMaterial)
             .task { await guide.voice.check() }
+            .onChange(of:guide.grant?.id) { _,_ in reviewingMicrophone = nil }
+            .onChange(of:guide.voice.generation) { _,_ in reviewingMicrophone = nil }
             .onDisappear { guide.revoke() }
     }
 }

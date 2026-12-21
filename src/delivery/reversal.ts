@@ -17,6 +17,39 @@ CREATE TABLE adaptive_delivery_reversals (
   FOREIGN KEY(project_id,work_item_id,task_id,session_id) REFERENCES sessions ON DELETE CASCADE
 ) STRICT;`;
 
+const where = 'project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=? AND delivery_id=?';
+const reviewLifetime = 10 * 60_000;
+function reviewStatus(row:Data,now=Date.now()){
+  if(row.receipt)return 'reversed';
+  const {reviewed_at:start,expires_at:end}=row;
+  if(!Number.isSafeInteger(now)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||
+     start<1||start>now||end<=start||end-start>reviewLifetime)return 'stale';
+  return now<end?'reviewed':'expired';
+}
+
+// Discover only the latest scoped review. A receipt describes a past
+// transaction even if the same files have since been edited or cleared again.
+export function discoverReversal(
+  db: DatabaseSync, exact: PatchTarget, ctx: Data, scope: string[], deliveryId: string, revision: string,
+  workspace: ReturnType<typeof sourceWorkspace>, currentPatch: () => void,
+): Data | undefined {
+  const row = db.prepare('SELECT review_id FROM adaptive_delivery_reversals WHERE '+where+
+    ' ORDER BY (receipt IS NOT NULL) DESC,rowid DESC LIMIT 1').get(...scope, deliveryId);
+  if (!row) return;
+  const status = snapshotReversal(db, 'delivery.reversalStatus', {reviewId: row.review_id}, exact, ctx,
+    scope, deliveryId, revision, workspace, currentPatch);
+  if (!status.receipt) return status;
+  const {files} = status.receipt;
+  const draftsCurrent = String(ctx.taskRevision) === exact.taskRevision && files.length === exact.files.length &&
+    exact.files.every((file, index) => {
+      const current = workspace.open(file.fileId), saved = files[index];
+      return saved.fileId === file.fileId && saved.resultDigest === file.beforeDigest &&
+        saved.draftRevision === current.draftRevision && current.revision === file.revision &&
+        !current.hasDraft && !current.conflict && current.name === file.name && digest(current.base) === file.beforeDigest;
+    });
+  return {...status, draftsCurrent};
+}
+
 export function snapshotReversal(
   db: DatabaseSync, op: string, a: Data, exact: PatchTarget, ctx: Data,
   scope: string[], deliveryId: string, revision: string,
@@ -24,11 +57,9 @@ export function snapshotReversal(
 ): Data {
   verifyPatch(exact, scope);
   const bindings = [...scope, deliveryId];
-  const where = 'project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=? AND delivery_id=?';
-  const now = Date.now();
   const common = {schemaVersion: 1, mode: 'private_snapshot_reversal',
     deliveryId, bundleDigest: exact.bundleDigest, applicationAllowed: false, externalEffects: []};
-  const report = (row: Data, status = row.receipt ? 'reversed' : row.expires_at <= now ? 'expired' : 'reviewed') =>
+  const report = (row: Data, status = reviewStatus(row)) =>
     ({...common, reviewId: row.review_id, previewDigest: row.preview_digest,
       reviewedAt: row.reviewed_at, reviewedBy: ctx.principalId, expiresAt: row.expires_at, status,
       ...(row.receipt && {receipt: JSON.parse(String(row.receipt))})});
@@ -53,9 +84,10 @@ export function snapshotReversal(
   }
   if (op === 'delivery.reversalStatus') {
     const status = read(id(a.reviewId));
-    if (status.receipt || Number(status.expires_at) <= now) return report(status);
+    const current = reviewStatus(status);
+    if (current !== 'reviewed') return report(status,current);
     try {
-      return report(status, prepare().previewDigest === status.preview_digest ? 'reviewed' : 'stale');
+      return report(status, prepare().previewDigest === status.preview_digest ? reviewStatus(status) : 'stale');
     } catch (error) {
       if (error instanceof Fault && (error.code === 'STALE_REVISION' || error.code === 'NOT_AVAILABLE' ||
           error.code === 'REVERSAL_ORDER')) return report(status, 'stale');
@@ -70,18 +102,21 @@ export function snapshotReversal(
   }
   if (op === 'delivery.reversalReview') {
     if (a.previewDigest !== previewDigest) stale();
+    const now = Date.now();
+    if (!Number.isSafeInteger(now) || now < 1 || !Number.isSafeInteger(now + reviewLifetime)) stale();
     const prior = db.prepare('SELECT * FROM adaptive_delivery_reversals WHERE '+where+
-      ' AND preview_digest=? AND expires_at>? AND receipt IS NULL ORDER BY reviewed_at DESC LIMIT 1')
-      .get(...bindings, previewDigest, now);
+      ' AND preview_digest=? AND reviewed_at BETWEEN 1 AND ? AND expires_at>? AND expires_at-reviewed_at<=?'+
+      ' AND receipt IS NULL ORDER BY reviewed_at DESC LIMIT 1')
+      .get(...bindings, previewDigest, now, now, reviewLifetime);
     if (prior) return report(prior);
     const count = db.prepare('SELECT count(*) AS n FROM adaptive_delivery_reversals WHERE '+where).get(...bindings)?.n;
     if (Number(count) >= 32) fail(413, 'Snapshot reversal history limit reached.');
-    const reviewId = randomUUID(), expiresAt = now + 10 * 60_000;
+    const reviewId = randomUUID(), expiresAt = now + reviewLifetime;
     db.prepare('INSERT INTO adaptive_delivery_reversals VALUES (?,?,?,?,?,?,?,?,?,?,NULL)')
       .run(...bindings, reviewId, previewDigest, now, expiresAt);
     return report(read(reviewId));
   }
-  if (!review || Number(review.expires_at) <= Date.now() || review.preview_digest !== previewDigest) stale();
+  if (!review || reviewStatus(review) !== 'reviewed' || review.preview_digest !== previewDigest) stale();
   // The daemon holds an immediate transaction over every selected draft and
   // the receipt. Ambiguous replies can be looked up without repeating a write.
   const ids = new Set(selected.map(file => file.fileId));
@@ -107,8 +142,12 @@ export function snapshotReversal(
   });
   if (unaffected() !== unaffectedDigest) stale();
   const reversedAt=Date.now(),receipt = {reviewId: review.review_id, previewDigest, reversedAt, files, unaffectedDigest, downstream};
-  const wrote = db.prepare('UPDATE adaptive_delivery_reversals SET receipt=? WHERE '+where+' AND review_id=? AND receipt IS NULL AND expires_at>?')
-    .run(JSON.stringify(receipt), ...bindings, review.review_id,reversedAt);
+  // If the clock jumps during removal, the surrounding transaction must roll
+  // every draft back together with the unconfirmed receipt.
+  if (reviewStatus(review,reversedAt) !== 'reviewed') stale();
+  const wrote = db.prepare('UPDATE adaptive_delivery_reversals SET receipt=? WHERE '+where+
+    ' AND review_id=? AND receipt IS NULL AND reviewed_at=? AND expires_at=?')
+    .run(JSON.stringify(receipt), ...bindings, review.review_id,review.reviewed_at,review.expires_at);
   if (Number(wrote.changes) !== 1) stale();
   return report(read(String(review.review_id)));
 }

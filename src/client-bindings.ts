@@ -42,7 +42,7 @@ function group(scope:string, specification:string){
   }
 }
 group('Rig for Mac',String.raw`
-rig.goal.editChecks = @form
+rig.goal.editChecks rig.goal.resourceFilter = @form
 rig.goal.saveChecks = goal.open goal.revise goal.list file.list goal.get
 rig.goal.findOptions rig.goal.compareMCPNames = goal.options
 rig.goal.intakeOpen = goal.open goal.list file.list goal.get
@@ -71,6 +71,14 @@ rig.delivery.checkReview = delivery.review
 rig.delivery.runner = delivery.runnerPacket
 rig.delivery.runnerReconcile rig.delivery.runnerResume = delivery.runnerReconcile
 rig.delivery.runnerSave = delivery.runnerSave
+rig.delivery.runnerHistory = delivery.runnerReconcile
+rig.delivery.runnerConflict = @form
+rig.delivery.runnerInspect = delivery.assessChecks
+rig.delivery.runnerReview = delivery.review delivery.list file.list delivery.get
+rig.delivery.reversalPreview = delivery.reversalPreview
+rig.delivery.reversalReview = delivery.reversalReview
+rig.delivery.reversalApply = delivery.reversalApply delivery.get delivery.list file.list file.open
+rig.delivery.reversalStatus = delivery.reversalStatus delivery.get delivery.list file.list file.open
 rig.delivery.patchForward rig.delivery.patchReverse = delivery.patch
 rig.delivery.patchSave = @patchCopy delivery.patch delivery.recoveryPatch
 rig.delivery.finishPartial rig.delivery.reversePartial = delivery.recoveryPatch
@@ -86,9 +94,11 @@ rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.codeConsent = @workCode
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
 rig.voiceWork.end = @playback assistant.endDrive
+rig.voiceWork.openProposal = @playback assistant.endDrive project.get delivery.changeOpen delivery.changePreview
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize
 rig.fixture.replay.service.\(replacement.rawValue) = @form
 rig.incident.intake rig.incident.providerHistory rig.imported.page = @view
+rig.imported.recheck = guide.template.list
 rig.workspace.askRig rig.workspace.switchReview rig.workspace.workByVoice rig.webGuide.route.\(route.rawValue) = @view
 `);
 group('Web',`
@@ -151,14 +161,17 @@ rebase-checkpoint = work.rebaseDraft
 discard = work.get
 save = work.save
 save-doc = document.saveDraft document.save
-propose rewrite = suggestion.prepare @provider
+propose = suggestion.prepare
+rewrite = suggestion.prepare assistant.reviewSource @provider
 inspect = suggestion.get
 private-compare = suggestion.get assistant.command assistant.commandConfirm @form
 comment-selected comment = thread.create
 reply = thread.reply
 resolve = thread.resolve
 reopen = thread.reopen
-record listen silence conversation = @playback
+record conversation = @playback @provider assistant.route
+listen = @playback @provider
+silence = @playback
 stop = @device
 evidence-forget preference-forget = preference.forget
 evidence-style = preference.observe
@@ -270,13 +283,15 @@ delivery-repair-model = @provider delivery.repairPreview
 delivery-repair-send = @provider delivery.repairPreview delivery.repairSuggest
 delivery-repair-edit delivery-repair-close = @form
 delivery-repair-save = delivery.repairSave delivery.get
-prep-mode = file.list @view
+prep-mode = file.list delivery.runnerPacket @view
 prep-reversal-open = delivery.reversalPreview
 prep-reversal-review = delivery.reversalReview
 prep-reversal-apply = delivery.reversalApply
 prep-reversal-status = delivery.reversalStatus
 prep-runner = delivery.runnerPacket
-prep-runner-reconcile prep-runner-resume = delivery.runnerReconcile
+prep-runner-reconcile prep-runner-resume prep-runner-pick prep-runner-inspect = delivery.runnerReconcile
+prep-runner-conflict = @form
+delivery-runner-assess = delivery.runnerReconcile delivery.manifest delivery.assessChecks file.list delivery.list
 prep-runner-save = delivery.runnerSave
 prep-correlate = delivery.correlate
 pane = @view
@@ -301,7 +316,11 @@ post = thread.create thread.reattach
 save = document.saveDraft document.save
 `);
 group('adaptive-knowledge.js','load = context.list graph.neighbors');
-group('adaptive-work.js','load = goal.list goal.get delivery.list skill.list');
+group('adaptive.js','review_checks review_repair = @value');
+group('adaptive-work.js',`
+load = goal.list goal.get delivery.list skill.list
+review_checks = @value
+`);
 group('board.js',`
 assign handoff withdraw propose promote pattern pattern-promote pattern-withdraw catalog catalog-withdraw = @form
 commit = team.assign team.handoff team.propose team.promote team.withdraw team.pattern
@@ -328,8 +347,8 @@ folder-close = folder.revoke
 model-feedback = @form work.get file.open
 model-start model-review model-revise model-critique = @form work.get file.open @provider
 model-cancel = @form
-model-send = @provider work.get file.open file.previewEdit
-model-check = @provider work.get file.open
+model-send = @provider work.get file.open assistant.reviewSource file.previewEdit
+model-check = @provider work.get file.open assistant.reviewSource
 model-back = @form
 model-apply = @form work.get file.open @provider
 `);
@@ -339,7 +358,7 @@ start restart = journey.start
 accept revise = journey.review
 submit = journey.submit
 prepare = assistant.prepare
-run-sample = @provider
+run-sample = @provider assistant.reviewSource
 sample settings dismiss-sample dismiss-suggestion apply-suggestion docs files close = @view
 `);
 group('Studio',`
@@ -397,7 +416,7 @@ group('Studio',`
 /resolve = thread.resolve
 /reopen = thread.reopen
 /reply = thread.reply
-/draft-ai = document.get thread.get @provider
+/draft-ai = document.get thread.get assistant.reviewSource @provider
 /suggest = suggestion.prepare
 /inspect = suggestion.get
 /accept /reject = suggestion.decide
@@ -415,8 +434,9 @@ group('Studio',`
 /file-compare = work.get file.open file.diff
 /file-edit /file-save = file.saveDraft
 /file-rebase = work.get file.open file.saveDraft
-/file-model /file-model-check /file-model-correct = @form work.get file.open @provider
-/file-model-send = @provider work.get file.open file.previewEdit
+/file-model /file-model-correct = @form work.get file.open @provider
+/file-model-check = @form work.get file.open assistant.reviewSource @provider
+/file-model-send = @provider work.get file.open assistant.reviewSource file.previewEdit
 /file-model-keep = @provider work.get file.open file.saveDraft
 /file-model-cancel = @form
 /file-discard = file.discardDraft
@@ -469,13 +489,13 @@ export function clientBinding(client:string,path:string,name:string){
 // share the enclosing component's scope. Each reviewed source file must be
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
-  ['AdaptiveDelivery.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
+  ['AdaptiveDelivery.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
   ['AdaptiveMap.swift','Explore project sources and review bounded revision observations','authorized snapshots, local source grants, selected loopback bridge and reviewed Chat evidence','recheck source revisions and review excerpts before a new selection'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],
   ['AdaptiveWorkspace.swift GoalCriteriaEditor.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Review goals, selected MCP text, context sources, skills and deliveries','selected project, work session, reviewed local resource or provider input','reopen the selected item and reconcile its revision'],
   ['AssistantHome.swift PrivateCommands.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
-  ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected local HTML in the current private task','reopen the page and verify the saved procedure revision'],
+  ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected local HTML in the current private task','reopen the page and verify the saved procedure revision'],
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
   ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],
   ['LabDiscoveryPanel.swift sources.js','Rank permitted sources or inspect authorized reads','current catalog and source grant','refresh the scoped inventory and run status'],
@@ -484,7 +504,7 @@ const componentPolicies=[
   ['settings.intake.js intake.js','Review a subscription or import supplied evidence','current local project and one reviewed request','inspect intake status and refresh the inbox'],
   ['PersonalPresentation.swift preferences.js','Review local presentation and learning choices','current person and selected scope','reload preferences and revision'],
   ['ReviewScreen.swift review.js index.html','Navigate, edit or review a document and its discussions','current document, thread and session revisions','reopen draft or check the document and discussion history'],
-  ['VoiceWorkspace.swift speech.js voice-service.ts voice-client.ts','Control a local conversation or invoke a selected voice route','opted-in session and current input route','check microphone, cancel and inspect the current receipt'],
+  ['VoiceWorkspace.swift VoiceCodeProposal.swift speech.js voice-service.ts voice-client.ts','Control a local conversation or invoke a selected voice route','opted-in session and current input route','check microphone, cancel and inspect the current receipt'],
   ['reports.js','Inspect selected evidence','authorized project snapshots','refresh the report and its citations'],
   ['studio-terminal.ts cli.ts daemon.ts web.ts','Route a device command or render a result','authenticated local session with operation-specific authority','use the original request ID or reopen the current view'],
   ['pattern-catalog.ts tasks.ts team-access.ts team-intake.ts team-investigation.ts team-runs.ts team-work.ts teams.ts','Validate, project or transition scoped service state','tenant, actor and operation-specific permission','inspect durable state, current grant and event or request ID']

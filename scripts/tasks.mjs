@@ -3,12 +3,14 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync, writeFileSync, renameSync, rmSync, lstatSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {strict as assert} from 'node:assert';
+import {changes as productChanges} from './progress.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const page=root+'Rig-tasks.html';
 const git=(...args)=>execFileSync('git',['--no-optional-locks',...args],{cwd:root,encoding:'utf8'}).trim();
 const help=`node scripts/tasks.mjs                         Summary and next engineering tasks
 node scripts/tasks.mjs --dev | --open | --all   Development remaining, open work or all tasks
+node scripts/tasks.mjs --needs                   First unmet requirements for blocked development
 node scripts/tasks.mjs F18 | F18.4              One feature or detailed task
 node scripts/tasks.mjs update HEAD 'ID=stage,ID=stage' 'Short heading' 'What changed and what remains'
 Use a reviewed commit on local main. Stages for development are ready, active and built.
@@ -53,12 +55,15 @@ function read(html){
     if(visited.has(t.id))return;
     assert(!visiting.has(t.id),'Circular dependency at '+t.id);
     visiting.add(t.id);
-    t.pending=[];
+    t.pending=[];t.first=new Set();
     for(const id of t.needs){
       const dep=tasks.get(id);
       assert(dep&&(t.kind==='idea'||dep.kind!=='idea'),'Invalid prerequisite '+t.id+' → '+id);
       visit(dep);
-      if(!done(dep))t.pending.push(id);
+      if(!done(dep)){
+        t.pending.push(id);
+        for(const first of dep.first.size?dep.first:[id])t.first.add(first);
+      }
     }
     assert(!(done(t)||t.stage==='active')||!t.pending.length,'Open prerequisites for '+t.id+' '+t.pending.join(' '));
     t.state=t.stage==='ready'&&t.pending.length?'blocked':t.stage;
@@ -117,6 +122,20 @@ function main([command,...args]){
   const remaining=dev.filter(t=>!done(t));
   console.log(`${data.ref} · Development ${count('built')}/${dev.length} implemented · ${remaining.length} open (${count('active')} active, ${count('ready')} ready, ${count('blocked')} blocked)`);
   console.log(`${list.filter(t=>!['dev','idea'].includes(t.kind)&&!done(t)).length} other open checks and decisions · ${list.filter(t=>t.kind==='idea').length} proposals excluded · Source status only`);
+  // The revision records a review, not a live estimate. Warn when the
+  // worktree has advanced, without exposing local paths or changing counts.
+  try{
+    const {pending}=productChanges(data.ref,'worktree');
+    if(pending.length)console.log(`Source review needed · ${pending.length} product files differ from ${data.ref}. Counts reflect the recorded review.`);
+  }catch{console.log('Source freshness unknown. Counts reflect the recorded review.')}
+  if(command==='--needs'){
+    const entries=list.map(t=>[t,remaining.filter(d=>d.state==='blocked'&&d.first.has(t.id))])
+      .filter(([,items])=>items.length).sort((a,b)=>b[1].length-a[1].length);
+    if(!entries.length){console.log('No development tasks are blocked.');return}
+    console.log('First unmet requirements · A blocked task may depend on more than one.');
+    for(const [t,items] of entries)console.log(t.id,t.kind,t.title,'→',items.length,items.map(d=>d.id).join(' '));
+    return;
+  }
   const show=!command?remaining.filter(t=>!t.pending.length):
     command==='--dev'?remaining:command==='--open'?list.filter(t=>!done(t)&&t.kind!=='idea'):
     command==='--all'?list:list.filter(t=>t.id===command||t.id.startsWith(command+'.'));
@@ -124,7 +143,10 @@ function main([command,...args]){
   if(command?.startsWith('--'))assert(['--dev','--open','--all'].includes(command),help);
   for(const t of show){
     console.log(t.id,t.state,t.title,t.pending.length?'← '+t.pending.join(' '):'');
-    if(t.id===command)console.log(' ',t.criterion,'\n  Requires',t.needs.join(' ')||'none','· Reference',t.ref||'feature source');
+    if(t.id===command){
+      console.log(' ',t.criterion,'\n  Requires',t.needs.join(' ')||'none','· Reference',t.ref||'feature source');
+      if(t.first.size)console.log('  First unmet requirements',[...t.first].join(' '));
+    }
   }
 }
 try{main(process.argv.slice(2))}catch(error){console.error(error.message);process.exitCode=1}

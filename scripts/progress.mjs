@@ -14,7 +14,7 @@ function git(...args){
   return execFileSync('git',['--no-optional-locks','--no-pager','-c','core.fsmonitor=false',...args],
     {cwd:root,encoding:'utf8',maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe']}).trimEnd();
 }
-function changes(base,scope){
+export function changes(base,scope){
   const current=git('rev-parse','--verify','HEAD');
   git('merge-base','--is-ancestor',base,current);
   const files=git('ls-tree','-r','--name-only','-z',base,'--',...product).split('\0').filter(Boolean);

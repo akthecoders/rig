@@ -56,13 +56,62 @@ struct ImportedLessonOutcome: Equatable {
     }
 }
 
+// One immutable review for this set of copies. The replay cursor advances
+// through the visits in order, including a separate visit for each result.
+struct ImportedLessonChecks: Equatable {
+    typealias Plan = ImportedLessonPlan
+    typealias Check = ImportedLessonOutcome
+    struct Visit: Equatable {
+        let step:Plan.Step
+        let result:Check?
+        var pageID:String { result?.pageID ?? step.pageID }
+        var presentation:UUID { result?.presentation ?? step.presentation }
+    }
+
+    let plan:Plan
+    let outcomes:[Int:Check]
+    let visits:[Visit]
+    var uncovered:[Int] { plan.steps.indices.filter { outcomes[$0] == nil } }
+
+    init?(plan:Plan, pages:[Plan.Page], outcomes:[Check] = []) {
+        guard outcomes.count <= plan.steps.count,
+              plan.matches(steps:plan.steps.map(\.source),pages:pages,origins:plan.copies.origins) else { return nil }
+        var byStep:[Int:Check] = [:]
+        var assigned = Set<Plan.Anchor>()
+        for result in outcomes {
+            guard byStep[result.step] == nil, result.isCurrent(plan:plan,pages:pages),
+                  assigned.insert(Plan.Anchor(pageID:result.pageID,target:result.target)).inserted else { return nil }
+            byStep[result.step] = result
+        }
+        var visits:[Visit] = []
+        for step in plan.steps {
+            visits.append(Visit(step:step,result:nil))
+            if let check = byStep[step.id] { visits.append(Visit(step:step,result:check)) }
+        }
+        self.plan = plan
+        self.outcomes = byStep
+        self.visits = visits
+    }
+
+    func updating(step:Int, with check:Check?, pages:[Plan.Page]) -> Self? {
+        guard check?.step == step || check == nil && outcomes[step] != nil else { return nil }
+        var next = outcomes
+        next[step] = check
+        return Self(plan:plan,pages:pages,outcomes:Array(next.values))
+    }
+
+    func isCurrent(steps:[Plan.Anchor], pages:[Plan.Page], origins:Plan.Origins) -> Bool {
+        plan.matches(steps:steps,pages:pages,origins:origins) &&
+            outcomes.values.allSatisfy { $0.isCurrent(plan:plan,pages:pages) }
+    }
+}
+
 struct ImportedLessonOutcomeEditor: View {
     typealias Plan = ImportedLessonPlan
     typealias Check = ImportedLessonOutcome
-    let plan:Plan
+    let review:ImportedLessonChecks
     let pages:[Plan.Page]
-    let previous:Check?
-    let save:(Check?) -> Void
+    let save:(ImportedLessonChecks) -> Void
     let cancel:() -> Void
     @State private var step = -1
     @State private var pageID = ""
@@ -70,23 +119,38 @@ struct ImportedLessonOutcomeEditor: View {
     @State private var expected = ""
     @State private var overflow = false
 
+    private var plan:Plan { review.plan }
+    private var previous:Check? { review.outcomes[step] }
     private var page:Plan.Page? { pages.first { $0.id == pageID } }
     private var preflight:Check.Preflight {
         Check.evaluate(plan:plan,pages:pages,step:step,pageID:pageID,targetID:targetID,expected:expected)
     }
-    private var result:Check? {
-        if case .ready(let result) = preflight, !overflow { return result }
+    private var result:ImportedLessonChecks? {
+        if case .ready(let result) = preflight, !overflow {
+            return review.updating(step:step,with:result,pages:pages)
+        }
         return nil
     }
 
+    private func select(_ next:Int) {
+        guard next != step else { return }
+        step = next
+        let saved = review.outcomes[next]
+        pageID = saved?.pageID ?? ""
+        targetID = saved?.target.id ?? ""
+        expected = saved?.target.label ?? ""
+        overflow = false
+    }
+
     var body:some View {
-        Text("Check a separate result after one step").font(.headline)
+        Text("Choose a step and a separate expected result").font(.headline)
         ScrollView {
             VStack(alignment:.leading,spacing:8) {
-                Picker("After step",selection:$step) {
+                Picker("After step",selection:Binding(get:{ step },set:select)) {
                     Text("Choose a step").tag(-1)
                     ForEach(plan.steps) { step in
-                        Text(verbatim:"\(step.id+1). "+step.pageID+" · "+step.target.label).tag(step.id)
+                        let action = review.outcomes[step.id] == nil ? "Add" : "Edit"
+                        Text(verbatim:"\(step.id+1). "+action+" · "+step.pageID+" · "+step.target.label).tag(step.id)
                     }
                 }.accessibilityIdentifier("rig.imported.outcome.step")
                 Picker("Result page",selection:Binding(get:{ pageID },set:{ id in
@@ -122,24 +186,26 @@ struct ImportedLessonOutcomeEditor: View {
                 if let result { save(result) }
             }.disabled(result == nil).accessibilityIdentifier("rig.imported.outcome.add")
             if previous != nil {
-                Button("Remove check") { save(nil) }.accessibilityIdentifier("rig.imported.outcome.remove")
+                Button("Remove check") {
+                    if let updated = review.updating(step:step,with:nil,pages:pages) { save(updated) }
+                }.accessibilityIdentifier("rig.imported.outcome.remove")
             }
             Button("Cancel",action:cancel).accessibilityIdentifier("rig.imported.outcome.cancel")
         }
         .onAppear {
-            if let previous {
-                step = previous.step
-                pageID = previous.pageID
-                targetID = previous.target.id
-                expected = previous.target.label
-            }
+            if review.outcomes.count == 1, let prior = review.outcomes.keys.first { select(prior) }
         }
         .onDisappear { expected = "" }
     }
 
     @ViewBuilder private var feedback:some View {
         switch preflight {
-        case .ready: Text("Exact label match in the copy. Verify the display during replay.").foregroundStyle(.secondary)
+        case .ready(let check):
+            if let other = review.outcomes.values.first(where:{ $0.step != step && $0.pageID == check.pageID && $0.target == check.target }) {
+                Text("Step \(other.step+1) already uses this result. Choose a different result.").foregroundStyle(.orange)
+            } else {
+                Text("Exact label match in the copy. Verify the display during replay.").foregroundStyle(.secondary)
+            }
         case .missing: Text("This result is unavailable.").foregroundStyle(.orange)
         case .sameTarget: Text("Choose a separate result from the step highlight.").foregroundStyle(.orange)
         case .ambiguous: Text("Ambiguous result. Choose a unique control.").foregroundStyle(.orange)

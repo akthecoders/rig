@@ -4,7 +4,7 @@ import Foundation
 
 struct WebGuideImportedPage: Identifiable {
     struct Target: Identifiable, Equatable {
-        enum Role: String, Codable {
+        enum Role: String, Codable, Hashable {
             case heading, section, link, button
 
             init?(tag: String) {
@@ -331,7 +331,7 @@ struct WebGuideImportedPage: Identifiable {
     }
 }
 
-struct WebGuideImportedAnchor: Codable, Equatable {
+struct WebGuideImportedAnchor: Codable, Hashable {
     let pageID: String
     let role: WebGuideImportedPage.Target.Role
     let fingerprint: String
@@ -356,6 +356,11 @@ struct WebGuideImportedAnchor: Codable, Equatable {
     }
 
     func recovery(in pages: [WebGuideImportedPage], previous: [WebGuideImportedPage.Target] = []) -> Recovery {
+        if previous.isEmpty { return candidate(in:pages,previous:[]) }
+        return WebGuideTargetMapping(steps:[self],pages:pages,previous:[pageID:previous]).recovery(for:self)
+    }
+
+    fileprivate func candidate(in pages: [WebGuideImportedPage], previous: [WebGuideImportedPage.Target]) -> Recovery {
         let copies = pages.filter { $0.id == pageID }
         guard let page = copies.first else { return .missing }
         guard copies.count == 1 else { return .ambiguous }
@@ -387,6 +392,47 @@ struct WebGuideImportedAnchor: Codable, Equatable {
     }
 }
 
+// All claims are scoped by page, role and fingerprint. Element ordinals
+// repeat across pages and a procedure can intentionally revisit a control.
+private struct WebGuideTargetMapping {
+    typealias Anchor = WebGuideImportedAnchor
+    typealias Page = WebGuideImportedPage
+    private var candidates: [Anchor:Anchor.Recovery] = [:]
+    private var owners: [Anchor:Set<Anchor>] = [:]
+
+    init(steps:[Anchor], pages:[Page], previous:[String:[Page.Target]]) {
+        var originals = Set(steps)
+        // A suggested replacement must survive the same ambiguity checks
+        // as the whole outline, even if just one old control was taught.
+        for id in Set(steps.map(\.pageID)) {
+            for target in previous[id] ?? [] { originals.insert(Anchor(pageID:id,target:target)) }
+        }
+        for original in originals {
+            let result = original.candidate(in:pages,previous:previous[original.pageID] ?? [])
+            candidates[original] = result
+            switch result {
+            case .exact(let target), .replacement(let target):
+                let key = Anchor(pageID:original.pageID,target:target)
+                owners[key,default:[]].insert(original)
+            case .missing, .ambiguous: break
+            }
+        }
+    }
+
+    func recovery(for step:Anchor) -> Anchor.Recovery {
+        guard let result = candidates[step] else { return .missing }
+        // An exact identity survives. A competing suggestion never does.
+        if case .replacement(let target) = result,
+           owners[Anchor(pageID:step.pageID,target:target)]?.count != 1 { return .ambiguous }
+        return result
+    }
+
+    func available(_ replacement:Anchor, for original:Anchor, steps:[Anchor]) -> Bool {
+        let claimed = owners[replacement] ?? []
+        return claimed.count <= 1 && !steps.contains { $0 != original && claimed.contains($0) }
+    }
+}
+
 // Compare only projected targets from two user-selected copies. These
 // results carry no rendered page, load ticket, path or replay permission.
 struct WebGuideOutlineReview {
@@ -402,31 +448,23 @@ struct WebGuideOutlineReview {
     init(previous: [Target], page: WebGuideImportedPage) {
         var matches = Set<String>()
         var results: [Row] = []
-        for original in previous {
-            let anchor = WebGuideImportedAnchor(pageID:page.id,target:original)
+        let anchors = previous.map { WebGuideImportedAnchor(pageID:page.id,target:$0) }
+        let mapping = WebGuideTargetMapping(steps:anchors,pages:[page],previous:[page.id:previous])
+        for (original,anchor) in zip(previous,anchors) {
             guard case .exact = anchor.match(in:previous) else {
                 results.append(Row(state:.ambiguous,before:original,after:nil))
                 continue
             }
             let state: State
             let current: Target?
-            switch anchor.recovery(in:[page],previous:previous) {
+            switch mapping.recovery(for:anchor) {
             case .exact(let target): state = .exact; current = target
             case .replacement(let target): state = .replacement; current = target
             case .ambiguous: state = .ambiguous; current = nil
             case .missing: state = .missing; current = nil
             }
+            if let current { matches.insert(current.id) }
             results.append(Row(state:state,before:original,after:current))
-        }
-        // One current control cannot account for two previous controls.
-        let candidates = Dictionary(grouping:results.compactMap(\.after),by:\.id)
-        for index in results.indices {
-            guard let target = results[index].after else { continue }
-            if results[index].state == .replacement, candidates[target.id]?.count != 1 {
-                results[index] = Row(state:.ambiguous,before:results[index].before,after:nil)
-            } else {
-                matches.insert(target.id)
-            }
         }
         for target in page.targets where !matches.contains(target.id) {
             results.append(Row(state:.unmatched,before:nil,after:target))
@@ -435,10 +473,11 @@ struct WebGuideOutlineReview {
     }
 }
 
-// Match each step independently of the visible page and of its position
-// within the outline. Only an exact step can be offered for live verification.
+// Match across the whole procedure, independently of the visible page.
+// Only an exact step can be offered for display verification.
 struct WebGuideLessonReview {
     typealias Target = WebGuideImportedPage.Target
+    typealias Anchor = WebGuideImportedAnchor
     enum State: Equatable { case exact, replacement, missing, ambiguous, missingPage }
     struct Row: Identifiable {
         let id: Int
@@ -447,16 +486,23 @@ struct WebGuideLessonReview {
         let target: Target?
     }
     let rows: [Row]
+    private let mapping:WebGuideTargetMapping
+    private let pageIDs:[String]
+    private let presentations:[UUID]
     var exactCount: Int { rows.filter { $0.state == .exact }.count }
     var missingPageIDs: [String] {
         Set(rows.filter { $0.state == .missingPage }.map { $0.step.pageID }).sorted()
     }
 
     init(steps: [WebGuideImportedAnchor], pages: [WebGuideImportedPage], previous: [String:[Target]] = [:]) {
+        let mapping = WebGuideTargetMapping(steps:steps,pages:pages,previous:previous)
+        self.mapping = mapping
+        pageIDs = pages.map(\.id)
+        presentations = pages.map(\.presentation)
         rows = steps.enumerated().map { index,step in
             let state: State
             let current: Target?
-            switch step.recovery(in:pages,previous:previous[step.pageID] ?? []) {
+            switch mapping.recovery(for:step) {
             case .exact(let target): state = .exact; current = target
             case .replacement(let target): state = .replacement; current = target
             case .ambiguous: state = .ambiguous; current = nil
@@ -466,6 +512,19 @@ struct WebGuideLessonReview {
             }
             return Row(id:index,step:step,state:state,target:current)
         }
+    }
+
+    func recovery(for anchor:Anchor) -> Anchor.Recovery { mapping.recovery(for:anchor) }
+
+    // A correction is one explicit choice for every occurrence of the
+    // original identity. Never turn two different steps into a repeated one.
+    func correcting(_ original:Anchor, with replacement:Anchor, in pages:[WebGuideImportedPage]) -> [Anchor]? {
+        let steps = rows.map(\.step)
+        guard pageIDs == pages.map(\.id), presentations == pages.map(\.presentation),
+              steps.contains(original), !steps.contains(replacement), original.role == replacement.role,
+              recovery(for:original) != .ambiguous, replacement.resolve(in:pages) != nil,
+              mapping.available(replacement,for:original,steps:steps) else { return nil }
+        return steps.map { $0 == original ? replacement : $0 }
     }
 
     func restartRequired(at index: Int, replacing ids: Set<String>) -> Bool {

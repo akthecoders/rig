@@ -404,7 +404,7 @@ struct WebGuideImportedTeaching: View {
             if !pages.contains(where: { $0.id == step.pageID }) {
                 Text(verbatim: "Choose a file or review a local test URL and assign page ID \(step.pageID) to check this step.")
             } else if recovery == .ambiguous {
-                Text("Several targets could match this step. Replay stopped. Import a revision with distinct targets.")
+                Text("This step has no unique match. Replay stopped. Import a revision with distinct targets.")
             } else if case let .replacement(target) = recovery {
                 Text(verbatim: "Possible replacement · \(target.label). Review the change before continuing.")
             } else if recovery == .missing {
@@ -571,9 +571,17 @@ struct WebGuideImportedTeaching: View {
 
     @ViewBuilder private func replacementControls(_ review: Remap) -> some View {
         let original = review.original
-        let valid = page.map { review.replacement?.matches(canvas.observation, on: $0) == true } ?? false
+        let affected = lesson.indices.filter { lesson[$0] == original }
+        let valid = page.map { page in
+            guard let observed = review.replacement, observed.matches(canvas.observation,on:page) else { return false }
+            return correction(review,on:page,target:observed.target) != nil
+        } ?? false
         Text("Review replacement for step \(review.position + 1)").font(.headline)
         Text(verbatim: "Taught \(original.role.rawValue) · \(targetLabel(original)) · Page ID \(original.pageID)")
+        if affected.count > 1 {
+            Text(verbatim:"This control repeats in steps "+affected.map { String($0+1) }.joined(separator:", ")+". The replacement applies to all \(affected.count) steps. Review each highlight again from step \(affected[0]+1).")
+                .font(.callout).foregroundStyle(.orange)
+        }
         if valid, let replacement = review.replacement {
             Text(verbatim: "Highlighted \(replacement.target.role.rawValue) · \(replacement.target.label) · Page ID \(replacement.pageID)")
         } else {
@@ -585,7 +593,9 @@ struct WebGuideImportedTeaching: View {
             Text("Click a replacement \(original.role.rawValue) on a reviewed page to inspect it.")
         }
         HStack {
-            Button(review.procedure == nil ? "Use reviewed replacement" : "Save reviewed revision") {
+            let single = review.procedure == nil ? "Use reviewed replacement" : "Save reviewed revision"
+            let grouped = review.procedure == nil ? "Use replacement for \(affected.count) steps" : "Save revision for \(affected.count) steps"
+            Button(affected.count > 1 ? grouped : single) {
                 Task { await saveRemap(review) }
             }.buttonStyle(.borderedProminent).disabled(!available || !valid)
             Button("Cancel remap") { remap = nil; status = "" }.disabled(checking)
@@ -630,7 +640,17 @@ struct WebGuideImportedTeaching: View {
 
     private func pageTitle(_ id: String) -> String { pages.first { $0.id == id }?.title ?? id }
     private func recovery(for anchor: WebGuideImportedAnchor) -> WebGuideImportedAnchor.Recovery {
-        anchor.recovery(in: pages, previous: priorTargets[anchor.pageID] ?? [])
+        WebGuideLessonReview(steps:lesson,pages:pages,previous:priorTargets).recovery(for:anchor)
+    }
+
+    private func correction(_ review:Remap, on page:WebGuideImportedPage,
+                            target:WebGuideImportedPage.Target) -> [WebGuideImportedAnchor]? {
+        guard replayPosition == review.position, lesson.indices.contains(review.position),
+              lesson[review.position] == review.original, replayOrigin == review.procedure,
+              self.page?.presentation == page.presentation, page.targets.contains(target) else { return nil }
+        let replacement = WebGuideImportedAnchor(pageID:page.id,target:target)
+        return WebGuideLessonReview(steps:lesson,pages:pages,previous:priorTargets)
+            .correcting(review.original,with:replacement,in:pages)
     }
 
     private func targetLabel(_ anchor: WebGuideImportedAnchor) -> String {
@@ -722,6 +742,10 @@ struct WebGuideImportedTeaching: View {
         }
         if let observedRemap, observedRemap.original.role != anchor.role {
             status = "Choose a replacement \(observedRemap.original.role.rawValue)."
+            return
+        }
+        if let observedRemap, correction(observedRemap,on:page,target:target) == nil {
+            status = "This target overlaps another step or has an ambiguous match. Choose a distinct target."
             return
         }
         let ticket = operation
@@ -835,11 +859,10 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func saveRemap(_ review: Remap) async {
-        guard available, remap == review, replayPosition == review.position, lesson.indices.contains(review.position),
-              lesson[review.position] == review.original, recovery(for: review.original) != .ambiguous,
-              let page, let observed = review.replacement, observed.target.role == review.original.role,
-              WebGuideImportedAnchor(pageID:page.id,target:observed.target) != review.original,
-              replayOrigin == review.procedure, saved == review.procedure else { return }
+        guard available, remap == review, let page, let observed = review.replacement,
+              observed.matches(canvas.observation,on:page), saved == review.procedure,
+              let revised = correction(review,on:page,target:observed.target),
+              let first = lesson.firstIndex(of:review.original) else { return }
         let ticket = operation
         checking = true
         defer { if operation == ticket { checking = false } }
@@ -851,13 +874,12 @@ struct WebGuideImportedTeaching: View {
                 remap == review && replayPosition == review.position && saved == review.procedure
         })
         guard operation == ticket, remap == review else { return }
-        guard verified, foreground, !Task.isCancelled, observed.matches(canvas.observation, on: page) else {
+        guard verified, foreground, !Task.isCancelled, observed.matches(canvas.observation, on: page),
+              correction(review,on:page,target:observed.target) == revised else {
             remap?.replacement = nil
             status = "The highlighted replacement is no longer verified. Select it again to review."
             return
         }
-        var revised = lesson
-        revised[review.position] = WebGuideImportedAnchor(pageID: page.id, target: observed.target)
         if let procedure = review.procedure {
             do {
                 let data = try JSONEncoder().encode(revised)
@@ -882,6 +904,7 @@ struct WebGuideImportedTeaching: View {
             }
         } else { localLesson = revised }
         remap = nil
+        replayPosition = first
         updateDrift()
         status = review.procedure == nil ? "Replacement reviewed. Confirm the step to continue." :
             "Reviewed revision saved. Confirm the step to continue."

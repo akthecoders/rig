@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='efe11904ad398c99fe2853f7c8127693dfe1b733';
+export const revision='a727f92841fdace67d95300342fdafb40aabdebc';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -85,9 +85,9 @@ export const register=[
     'The packet cannot execute. A worker and real project tests are F21 and F22.',
     'src/isolation/preparation.ts src/delivery/manifest.ts src/delivery/runner-checkpoint.ts src/delivery/runner-decision.ts src/delivery/producer-result.ts'),
   row('F20',delivery,'Checkout preparation','built',
-    'Compare saved snapshots, export patches and preview partial recovery. On Mac, Web and Studio, approve a one-time check of the exact paths against Git HEAD and the index, then recheck.',
+    'Compare saved snapshots, export patches and preview partial recovery. Mac, Web and Studio compare reviewed proposal bytes, Git HEAD, index and executable modes with selected files, then recheck on request.',
     'Coverage is limited to the selected files. Applying and reversing changes in a checkout belong to F23.',
-    'src/delivery/checkout-preview.ts src/delivery/compare-files.ts src/delivery/portable.ts src/delivery/git-selection.ts src/delivery/checkout-review.ts src/delivery/checkout-selection.ts src/delivery/basis.ts src/folder-grant.ts src/folder-helper.c src/client-bindings.ts src/studio-adaptive.ts ui/workspace/adaptive-work.js mac/Sources/HarnessMac/SelectedCheckout.swift'),
+    'src/delivery/checkout-readback.ts ui/workspace/checkout-readback.js src/delivery/checkout-preview.ts src/delivery/compare-files.ts src/delivery/portable.ts src/delivery/git-selection.ts src/delivery/checkout-review.ts src/delivery/checkout-selection.ts src/delivery/basis.ts src/folder-grant.ts src/folder-helper.c src/client-bindings.ts src/studio-adaptive.ts ui/workspace/adaptive-work.js mac/Sources/HarnessMac/SelectedCheckout.swift'),
   row('F21',delivery,'Admitted project worker','missing',
     'The product always denies agent writes. Probe evidence alone cannot change that.',
     'Obtain independent review and scoped authority, then implement and qualify a supervisor for actual project commands.',
@@ -97,9 +97,9 @@ export const register=[
     'Run the project tests and independent checks under F21, diagnose a failure and retest a repair inside the worker.',
     'src/delivery/index.ts src/delivery/change.ts src/delivery/typecheck.ts src/delivery/check-evidence.ts src/isolation/'),
   row('F23',delivery,'Approved checkout writes','missing',
-    'Private draft reversal and forward and reverse patch exports are available.',
+    'Export forward or reverse patches. A separate read distinguishes matching, mixed and conflicting results on disk without inferring who applied a change.',
     'Implement a separately authorized broker to apply, verify and reverse a change without damaging unrelated edits.',
-    'src/delivery/checkout-preview.ts src/delivery/patch.ts src/delivery/reversal.ts src/delivery/portable.ts src/checkout.ts'),
+    'src/delivery/checkout-readback.ts src/delivery/checkout-preview.ts src/delivery/patch.ts src/delivery/reversal.ts src/delivery/portable.ts src/checkout.ts'),
   row('F24',delivery,'CI and release correlation','built',
     'Compare supplied attempts, deployments and forge receipts. Preserve earlier CI failures and bind the latest job to the exact commit, build, artifact and deployment window.',
     'GitHub Actions imports require same-repository PR evidence and complete history. These are supplied snapshots. Publication belongs to F29.',

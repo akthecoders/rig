@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='88a7c5d9e2d03156352101398e9ff3d398a39efd';
+export const revision='4b86b3c4dc5c324be78347d84438a5363eb6bf78';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -41,9 +41,9 @@ export const register=[
     'An independent reviewer must inspect sleep, relaunch and restored windows for protected data.',
     'scripts/walkthrough.ts src/teams/ ui/workspace/board.js mac/Sources/HarnessMac/ManagedTeamBoard.swift'),
   row('F09',reason,'General goals and planning','built',
-    'Turn assignments, text or speech into private checks. Compose versioned playbooks with dependencies and evidence, reopen steps and preserve stopped runs.',
+    'Turn assignments, text or speech into private checks. Compose versioned playbooks with dependencies and evidence, reopen steps and preserve stopped runs. Check current session progress and open task discussions together.',
     'The planner can request bounded reads. Running project commands is F22.',
-    'src/goals/ src/playbooks.ts src/studio-playbooks.ts ui/workspace/playbooks.js mac/Sources/HarnessMac/PrivatePlaybooks.swift src/incoming.ts src/journey.ts src/voice-work-analysis.ts src/engineering.ts'),
+    'src/goals/ src/task-progress.ts src/assistant-context.ts src/playbooks.ts src/studio-playbooks.ts ui/workspace/playbooks.js mac/Sources/HarnessMac/PrivatePlaybooks.swift src/incoming.ts src/journey.ts src/voice-work-analysis.ts src/engineering.ts'),
   row('F10',reason,'Model and modality settings','built',
     'Assign company, local or mixed providers by role with explicit fallbacks, consent and cancellation.',
     'Performance and a real company deployment need separate evaluation.',
@@ -61,11 +61,11 @@ export const register=[
     'Extend beyond top-level controls into selected research passages, delivery details and nested dialogs.',
     'src/observed-screen.ts src/panel-guidance.ts mac/Sources/HarnessMac/AdaptivePanelVoice.swift src/voice-work.ts mac/Sources/HarnessMac/VoiceScreen.swift mac/Sources/HarnessMac/IncidentTrends.swift src/incident-trends.ts ui/workspace/app.js ui/workspace/views.js'),
   row('F14',client,'Hands-free operation','partial',
-    'Converse, interrupt playback and open five panels. Mac can switch visible panels, focus, dictate and correct a private research question without submitting it.',
-    'Extend voice to playbook decisions, selection and nested controls. Keep shared actions out of scope. Device measurements are F31.',
-    'src/panel-guidance.ts mac/Sources/HarnessMac/PanelVoiceAction.swift mac/Sources/HarnessMac/AdaptivePanelVoice.swift src/voice-work.ts src/voice-work-analysis.ts src/voice-work-artifacts.ts mac/Sources/HarnessMac/NativeVoice.swift mac/Sources/HarnessMac/VoiceWorkspace.swift mac/Sources/HarnessMac/VoiceDrive.swift mac/Sources/HarnessMac/PrivateCommands.swift mac/Sources/HarnessMac/WorkspaceShell.swift ui/workspace/speech.js src/studio.ts ui/workspace/app.js'),
+    'Review a private playbook decision by voice, converse, interrupt playback and open five panels. Mac can switch visible panels, focus, dictate and correct a private research question without submitting it.',
+    'Extend voice to selections and nested controls. Keep shared actions out of scope. Device measurements are F31.',
+    'src/panel-guidance.ts mac/Sources/HarnessMac/PanelVoiceAction.swift mac/Sources/HarnessMac/AdaptivePanelVoice.swift src/voice-work.ts src/voice-playbooks.ts src/voice-work-analysis.ts src/voice-work-artifacts.ts mac/Sources/HarnessMac/NativeVoice.swift mac/Sources/HarnessMac/VoiceWorkspace.swift mac/Sources/HarnessMac/VoiceDrive.swift mac/Sources/HarnessMac/PrivateCommands.swift mac/Sources/HarnessMac/WorkspaceShell.swift ui/workspace/speech.js src/studio.ts ui/workspace/app.js'),
   row('F15',client,'Browser teaching and replay','built',
-    'Map pages, check visible outcomes and compare the same key across two offline tables, even when columns move. Store aliases and fingerprints without the selected key or row values.',
+    'Reject merged targets after interface changes, review per-step results and compare a chosen key across two offline tables. Store aliases and fingerprints without the selected key or row values.',
     'A checked label on an offline copy only confirms what was displayed. Live website actions belong to F27.',
     'src/guide-templates.ts src/skills/ mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/WebGuideImportedTeaching.swift mac/Sources/HarnessMac/ImportedTableLookup.swift mac/Sources/HarnessMac/ImportedTableLookupView.swift mac/Sources/HarnessMac/ImportedLessonReplay.swift mac/Sources/HarnessMac/ImportedLessonOutcome.swift mac/Sources/HarnessMac/WebGuideImportedCanvas.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift mac/Sources/HarnessMac/GuidePageReadReview.swift'),
   row('F16',reason,'Knowledge and private learning','built',
@@ -77,9 +77,9 @@ export const register=[
     'Updates are based on enrolled evidence. Private monitoring requires an active feed. Provider coverage and real service recovery are tracked under F28 and F30.',
     'src/incident-feed.ts src/incident-signals.ts src/incident-trends.ts src/incoming.ts src/investigation-intake.ts src/investigation-timeline.ts src/investigation-updates.ts src/task-context.ts ui/workspace/incident-updates.js mac/Sources/HarnessMac/IncidentNotifications.swift src/investigations.ts server/team-investigation.ts mac/Sources/HarnessMac/IncidentReview.swift'),
   row('F18',reason,'Answer quality and latency','partial',
-    'Check saved heads, authority and consulted content without repeated ranking at each send. Withhold answers when a consulted source has gaps, even with zero readable files. Focused chat rechecks session heads without loading drafts, and drops private history on detachment.',
+    'Recheck every saved head before reusing matched positions. Reject mismatched table cells, reversed relationships and unsupported compact references. Clear private chat history on detachment.',
     'Interactive latency missed its target. Improve the path, then independently verify model identity, cost and fresh outcomes.',
-    'src/retrieval/ src/research.ts src/context/index.ts src/workspace.ts src/rpc.ts ui/workspace/app.js mac/Sources/HarnessMac/RigState.swift src/model/transport.ts src/model/replacement.ts scripts/voice.ts src/voice-service.ts src/model/route-history.ts src/model/routes.ts src/research-answer.ts scripts/compare-interactive.ts scripts/interactive-panel.ts'),
+    'src/retrieval/ src/local-search.ts src/research.ts src/context/index.ts src/workspace.ts src/rpc.ts ui/workspace/app.js mac/Sources/HarnessMac/RigState.swift src/model/transport.ts src/model/replacement.ts scripts/voice.ts src/voice-service.ts src/model/route-history.ts src/model/routes.ts src/research-answer.ts scripts/compare-interactive.ts scripts/interactive-panel.ts'),
   row('F19',delivery,'Execution preparation','built',
     'Prepare denied runner packets, inspect budgets, compare supplied runtime records and flag overlapping work or missing controls.',
     'The packet cannot execute. A worker and real project tests are F21 and F22.',

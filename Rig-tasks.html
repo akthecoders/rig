@@ -121,7 +121,7 @@ F09.1|dev|built||Plan from a task, event or question|Let the engineer revise che
 F09.2|dev|built||Link related work across a project|Create a second task while preserving the original objective, session and task context.|51448e5
 F09.3|dev|built||Create reusable, editable playbooks|Review a definition, change prerequisites, select evidence and start a versioned run without code execution.|85a2445
 F09.4|dev|built||Reopen steps and preserve stopped runs|A revision change invalidates affected evidence. Reopening clears only dependent decisions and stopped runs stay read-only.|85a2445
-F09.5|dev|active|F09.4|Answer “What is left on this task?”|Use the focused session’s checklist, goals, discussions and deliveries. Identify gaps without mixing another task’s progress.
+F09.5|dev|built|F09.4|Answer “What is left on this task?”|Use the focused session’s checklist, goals, discussions and deliveries. Identify gaps without mixing another task’s progress.|c24db48
 F09.6|check|hold|F09.5|Check flexible work without a fixed journey|Use reordered steps on independent tasks, including stale evidence, skipped optional steps and a stopped run on a deleted template.
 F10.1|dev|built||Choose models per modality|Support one company gateway or separate Chat, Control, Code, audio, image and video assignments.
 F10.2|dev|built||Honor explicit fallback selection|Only a configured fallback may answer after the selected provider fails. Never silently select a local model.
@@ -141,13 +141,16 @@ F13.5|dev|ready|F13.4|Explain unsupported views and request a bounded selection|
 F13.6|check|hold|F13.3 F13.4 F13.5|Verify descriptions against the actual visible UI|Compare spoken and visual targets after resizing, changing focus, navigating nested controls and withdrawing access.
 F14.1|dev|built||Talk, listen and interrupt in the foreground|Use opt-in recording, speech playback, turn limits, noise filtering and explicit stop.
 F14.2|dev|built||Navigate private panels and dictate a question|Open a supported panel, switch it, focus, dictate, correct or close. Keep submission separate.|302c5ad
-F14.3|dev|active|F09.4 F14.2|Run a private playbook by voice|Use a fresh spoken list, choose a step, explain a decision and confirm only the selected private change.
+F14.3|dev|built|F09.4 F14.2|Run a private playbook by voice|Use a fresh spoken list, choose a step, explain a decision and confirm only the selected private change.|c24db48
 F14.4|dev|ready|F13.3 F14.2|Select the result the engineer can see|Resolve a visible numbered result or ask for clarification. Do not follow a stale list or an ambiguous command.
 F14.5|dev|ready|F13.4|Extend voice coverage to remaining safe controls|Map unhandled private navigation, review and correction controls to the same operations used by clicks. Keep shared effects disabled.
 F14.6|check|hold|F14.3 F14.4 F14.5|Review voice stop, denial and target changes|Exercise confirmation, expiry, interrupted requests, switched tasks and loss of focus. Leave real device observations separate.
 F15.1|dev|built||Teach a procedure inside the private browser|Store a parameterized demonstration on offline pages with reviewed inputs and expected outcomes.
 F15.2|dev|built||Pause when a taught page changes|Show mismatches for user correction. Do not update a trusted workflow silently.
 F15.3|dev|built||Compare a selected row across page copies|Keep aliases and fingerprints private without retaining the selected key or row values.|b7a1207
+F15.4|dev|built|F15.2|Prevent two taught targets merging after an interface change|Require a distinct reviewed replacement for each original target. Explicitly confirm the full set of steps when the same anchor was used more than once.|4b86b3c
+F15.5|dev|built|F15.2|Check intermediate outcomes in an offline lesson|Let each step specify its own expected result. Bind checks to the exact page copies. Report uncovered steps and invalidate changed lessons.|4b86b3c
+F15.6|check|hold|F15.4 F15.5|Verify drift and per-step outcomes|Exercise exact and ambiguous controls, changes to reviewed pages, repeats, missing results and stale or interrupted replay.
 F16.1|dev|built||Search without choosing a project|Start with permitted private evidence and follow up on the same subject.
 F16.2|dev|built||Expand research with explicit scope choices|Allow staged team, organization and fictional service comparisons. Recheck previous authorization and freshness.|d567380
 F16.3|dev|built||Keep individual learning private|Use optional local preferences and reviewed neutral patterns for team recommendations. Never upload raw user notes by default.
@@ -158,11 +161,11 @@ F17.3|dev|built||Recover private intake after interruption|Keep enrollment, sour
 F18.1|dev|built||Reject incomplete model replies|Withhold incomplete answers and proposals combining unexpected wrappers or tool requests.|e343c28
 F18.2|dev|built||Avoid ranking the same sources repeatedly|Recheck grants, saved heads and consulted content at send time. Withhold an answer on missing coverage.|3d58be5
 F18.3|dev|built||Keep focused chat bound to one session|Check the current question against saved heads and clear private context after detachment.|6ee7d50
-F18.4|dev|active|F18.2|Find and remove remaining avoidable answer delays|Review repeated source loading and model requests. Preserve evidence, authority and cancellation checks when reducing work.
-F18.5|dev|active|F18.2|Improve answers on competing evidence|Check directed relationships and table cells against the correct subject. Preserve competing evidence and abstain when it cannot settle the answer.
+F18.4|dev|built|F18.2|Find and remove remaining avoidable answer delays|Review repeated source loading and model requests. Preserve evidence, authority and cancellation checks when reducing work.|d3163ce
+F18.5|dev|built|F18.2|Improve answers on competing evidence|Check directed relationships and table cells against the correct subject. Preserve competing evidence and abstain when it cannot settle the answer.|d3163ce
 F18.6|check|hold|F18.4 F18.5 F18.8|Compare a fresh held-out question panel|Use at least 100 independent requests. Capture per-family accuracy, abstention, false actions, latency, model identity and cost.
 F18.7|approval|hold|F18.6|Decide whether to change the default route|Retain the current default unless the new route passes the agreed thresholds with a demonstrated rollback path.
-F18.8|dev|ready|F18.5|Reduce repeated evidence in model output|Let the model cite an exact reviewed passage without regenerating its text. Revalidate attribution, competing claims and scope before display.
+F18.8|dev|built|F18.5|Reduce repeated evidence in model output|Let the model cite an exact reviewed passage without regenerating its text. Revalidate attribution, competing claims and scope before display.|d3163ce
 F19.1|dev|built||Prepare an inert test packet|Review the exact patch, checks, input bindings and resource budget without starting a worker.
 F19.2|dev|built||Track supplied runner checkpoints|Bind attempts to the current delivery. Detect conflicting receipts and prevent silent retry after an uncertain result.
 F19.3|dev|built||Reconcile resource, cancellation and cleanup reports|Reject reused runtime identities across attempts and withhold next steps until required evidence is consistent.|88a7c5d
@@ -192,7 +195,7 @@ F24.1|dev|built||Correlate a private delivery with branch and CI evidence|Bind p
 F24.2|dev|built||Preserve workflow reruns and prior failures|Distinguish the latest job from earlier failures and reject incomplete or duplicate attempts.|e62d2c8
 F24.3|dev|built||Compare independent staging reports|Keep observers separate, flag repeated receipts, missing samples and conflicting objectives. A report cannot authorize a rollout.|88a7c5d
 F24.4|check|hold|F24.3|Check comparison of supplied rollout reports|Cover healthy, degraded, conflicting, undersampled, unbound and stale reports with matching and mismatching lineage.
-F25.1|check|hold|F01.3 F09.6 F13.6 F14.6 F18.6 F19.5 F24.4 F28.4 F29.3|Freeze one controlled build for integration|After development, pin one candidate and its independent expected results. Keep old measurements separate.
+F25.1|check|hold|F01.3 F09.6 F13.6 F14.6 F15.6 F18.6 F19.5 F24.4 F28.4 F28.14 F29.3|Freeze one controlled build for integration|After development, pin one candidate and its independent expected results. Keep old measurements separate.
 F25.2|check|hold|F25.1|Install cleanly and upgrade an older profile|Compare setup, continuity, rollback and recovery on the pinned candidate.
 F25.3|check|hold|F25.2|Follow a changed product request across services|Research, revise a cited design after feedback, prepare linked changes and inspect their evidence.
 F25.4|check|hold|F25.2|Interrupt a feature with an incident|Deduplicate the page, reconcile evidence, change the on-call owner and recover the precise feature draft.
@@ -221,6 +224,8 @@ F28.9|dev|ready|F28.5|Query live logs with bounded permissions|Use a sanctioned 
 F28.10|dev|ready|F28.5|Query live metrics and deployment signals|Compare current and baseline windows. Flag incomplete, stale or conflicting observations from different providers.
 F28.11|dev|ready|F28.5|Connect an enterprise MCP gateway|Use the approved user context for capability lists and authorized calls. Handle expiry, pagination, tool changes and rate limits.
 F28.12|pilot|hold|F28.6 F28.7 F28.8 F28.9 F28.10 F28.11|Observe an investigation before engineer response|Verify each provider independently, then compare the first cited diagnosis against real source timestamps and permissions.
+F28.13|dev|active|F28.2|Compare consecutive intervals in one approved metrics read|Compare the last reported values of two equal windows before trimming the display. Suppress direction if coverage is sparse or missing.
+F28.14|check|hold|F28.13|Verify interval coverage across clients|Compare missing windows, gaps, boundary samples and exact decimal values. Legacy requests must keep their old response shape.
 F29.1|dev|built||Compare a reviewed pull request and workflow|Keep reported checks, changed heads, reruns and submission authority separate.|e62d2c8
 F29.2|dev|built||Read required base branch checks once|Compare names against a current selected policy. A match cannot prove effective protection or grant submission.|88a7c5d
 F29.3|check|hold|F29.2|Verify protection changes on a controlled relay|Cover nested branches, a moved base, ambiguous app restrictions, invalid counts, expiry and reused confirmation.
@@ -268,6 +273,10 @@ K02.6|idea|proposal|K02.5|Learn which tools help on a task|Rank authorized choic
 K02.7|idea|proposal|K02.6|Verify discovery against an independent inventory|Measure missed tools, false matches, stale entries, authorized coverage and top results. A metadata scan cannot count as successful use.
 </script>
 <script type="text/plain" id="changes">
+2026-12-21|4b86b3c|F15.4 F15.5|Browser lesson review|Two different controls cannot silently merge on a changed page. Repeated anchors use a grouped correction and separate result checks cover individual steps. These changes operate on reviewed offline copies.
+2026-12-21|c24db48|F09.5 F14.3|Task progress and spoken playbook decisions|Focused progress reconciles local goals, checkpoints, stages, discussions and delivery records. Voice can review a numbered playbook step before one private change. Runtime confirmation remains open.
+2026-12-21|d3163ce|F15.4 F15.5 F15.6 F28.13 F28.14|Scope review added three development tasks and two checks|The prior breakdown missed changed browser targets, per-step result coverage and metrics lost when trimming large series. Development scope changed from 100 to 103 tasks. These additions do not grant live access.
+2026-12-21|d3163ce|F18.4 F18.5 F18.8|Citations and research review|Recheck all source heads, rank just the earlier matches and expand compact references against reviewed passages. Reject reversed relationships and mismatched table cells. Quality and latency still require independent measurement.
 2026-12-21|88a7c5d|F19.3 F19.4 F24.3 F29.2|Runner, staging and branch comparisons|Reviewed the local code for these paths. Builds and runtime checks remain pending. External execution remains disabled.
 2026-12-21|85a2445|F09.3 F09.4|Private playbooks|Added editable templates, step evidence, reopening and stopped history. Client verification remains pending.
 2026-12-21|302c5ad|F14.2|Local panel voice controls|Added visible panel switching, question focus, dictation and corrections. No automatic submission.

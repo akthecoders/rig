@@ -169,16 +169,43 @@ export function createForgeMap(db:DatabaseSync,actor:string,authority:(project:s
   // A tracking stop does not necessarily advance the graph generation.
   // Include the exact prior source and grant identity, but no paths or
   // transient poll timers. Recheck this selection ahead of every GET.
+  function checkoutRoots(p:string,principal:string){
+    return db.prepare(`SELECT r.source_id,r.identity,t.grant_id,t.status
+      FROM adaptive_map_roots r LEFT JOIN adaptive_map_tracking t
+      ON t.project_id=r.project_id AND t.principal=r.principal AND t.source_id=r.source_id
+      WHERE r.project_id=? AND r.principal=? ORDER BY r.source_id`).all(p,principal);
+  }
+  // A manual operator reference is valid only for this checkout generation.
+  // Do not include source names, labels, branches, session grants or paths.
+  function pairing(p:string,current:string,candidate:unknown){
+    const generation=numberField(candidate,0,Number.MAX_SAFE_INTEGER);
+    const principal=mapAuthority(db,p,actor);
+    if(closed||principal!==actor+'@'+current)stale();
+    const list=projectContext(db,p,actor).handle('context.list',{generation});
+    const roots=checkoutRoots(p,principal),now=Date.now();
+    let until=now+60_000;
+    const sources:Array<{sourceId:string;kind:'repo'|'service';checkoutInstance?:string}>=[];
+    for(const row of list.sources as Binding[]){
+      if(row.expiresAt!==null&&row.expiresAt<=now)continue;
+      if(row.kind==='service'&&row.mode==='reference'){
+        sources.push({kind:'service',sourceId:id(row.id)});
+      }else if(row.kind==='repo'&&row.mode==='snapshot'&&row.checkout&&hex(row.checkout.instance)&&
+        isGitObjectId(row.checkout.commit)&&hex(row.checkout.selectionDigest)&&row.checkedAt!==null&&
+        instant(row.checkedAt)&&row.checkedAt<=now&&roots.some(r=>r.source_id===row.id&&r.status!=='waiting')){
+        sources.push({kind:'repo',sourceId:id(row.id),checkoutInstance:row.checkout.instance});
+      }else continue;
+      if(row.expiresAt!==null)until=Math.min(until,row.expiresAt);
+    }
+    const validForMs=until-Date.now();
+    if(validForMs<=0||validForMs>60_000)stale();
+    return {generation,sources,validForMs};
+  }
   function inventory(p:string,generation:number,approved:Grant){
     const principal=mapAuthority(db,p,actor);
     if(principal!==actor+'@'+approved.sources[0].checkoutGeneration)return;
     const list=projectContext(db,p,actor).handle('context.list',{generation});
     const bindings=new Map<string,Binding>(list.sources.map((b:Binding)=>[b.id,b]));
-    const roots=db.prepare(`SELECT r.source_id,r.identity,t.grant_id,t.status
-      FROM adaptive_map_roots r LEFT JOIN adaptive_map_tracking t
-      ON t.project_id=r.project_id AND t.principal=r.principal AND t.source_id=r.source_id
-      WHERE r.project_id=? AND r.principal=? ORDER BY r.source_id`).all(p,principal);
-    const now=Date.now();
+    const roots=checkoutRoots(p,principal),now=Date.now();
     const selected=approved.sources.flatMap(s=>{
       if(!roots.some(r=>r.source_id===s.sourceId&&r.status!=='waiting'))return [];
       const item=selection(s,bindings,now);
@@ -340,5 +367,5 @@ export function createForgeMap(db:DatabaseSync,actor:string,authority:(project:s
       }finally{discard(row)}
     };
   }
-  return {review,read,apply,clear,close};
+  return {review,read,apply,pairing,clear,close};
 }

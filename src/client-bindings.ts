@@ -108,6 +108,8 @@ rig.journey.read = work.get project.get guide.template.list guide.journeyPolicy 
 rig.journey.heading rig.journey.outline.heading rig.journey.finish rig.journey.restore rig.journey.reteach rig.journey.fixedRoute rig.journey.confirmPrefix = work.get project.get guide.template.list guide.journeyPolicy
 rig.journey.confirmPromotion rig.journey.save = work.get project.get guide.template.list guide.template.save guide.journeyPolicy
 rig.journey.confirmRemove = work.get project.get guide.template.list guide.template.remove guide.journeyPolicy
+rig.pairing.show = context.pairing
+rig.pairing.hide = @view
 rig.forge.review = context.forgeReview
 rig.forge.read = context.forgeRead
 rig.forge.apply = context.forgeApply context.list
@@ -245,6 +247,8 @@ relay-clear = @view
 group('Web',`
 onboard = @view
 discover-tools = @view discovery.list
+pairing-show = context.pairing
+pairing-hide = @view
 forge-review = context.forgeReview
 forge-read = context.forgeRead
 forge-apply = context.forgeApply context.list
@@ -660,6 +664,7 @@ group('Studio',`
 /library = onboarding.list onboarding.get onboarding.preview onboarding.withdraw onboarding.compareReview onboarding.compare @provider
 /tools = discovery.list discovery.scan discovery.inspect discovery.save discovery.forget discovery.feedback
 /git /repos = @value
+/pairing = context.list context.pairing
 /context-map = context.forgeReview context.forgeRead context.forgeApply context.revisionPreview context.revisionApply context.revisionStatus context.revisionStop context.list context.preview context.apply context.scanPreview context.scanApply context.import context.trackStop context.remove
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel

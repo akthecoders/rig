@@ -2061,7 +2061,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     // parsing fails, a mapping is cancelled or a write reply is lost.
     if(operation==='delivery.prepare')clearDeliverySelection();
     if(!operation){
-      for(const name of Object.keys(adaptiveFields))if(!/^(playbook\.|goal\.resource|context\.(?:revision|forge))/.test(name)&&!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
+      for(const name of Object.keys(adaptiveFields))if(!/^(playbook\.|goal\.resource|context\.(?:revision|forge|pairing))/.test(name)&&!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
         !shortlistOperations.has(name)&&!resourceOperations.has(name)&&!gitOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
       say('Use /adaptive OPERATION JSON for an available operation.');
       return;
@@ -2071,6 +2071,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(operation==='research.directReview'||operation==='research.directRead')throw Error('Use /research direct and review the exact GET first.');
     if(resourceOperations.has(operation))throw Error('Use /research sources to review configured endpoints before selecting a resource.');
     if(gitOperations.has(operation))throw Error('Use /delivery git and review the displayed scope before each local read.');
+    if(operation==='context.pairing')throw Error('Type /pairing by itself in a private terminal.');
     if(operation.startsWith('context.forge'))throw Error('Use /context-map forge to review the exact repository reads and service bindings first.');
     if(/^(goal\.resource|context\.revision)/.test(operation))throw Error('Use /goal or /context-map to review the selected source and its scope first.');
     if(operation==='goal.open'&&body&&decode(body).intakeBasis!==undefined)throw Error('Use /goals to review later observations before creating a follow-up.');

@@ -16,6 +16,7 @@ export type Action={cmd:string,label:string,edit?:string};
 export type View={
   project:string; identity:string; kind?:string; title:string; status:string; revision:string;
   lines:Line[]; actions:Action[]; shortcuts:string; focused?:boolean;
+  redrawAt?:number; // Monotonic deadline for a transient display. Preserve the active editor.
 };
 const paint=(tone:Tone,s:string)=>'\x1b['+(['head','title'].includes(tone)?'1;':'')+'38;5;'+palette[tone]+'m'+s+'\x1b[22;39m';
 const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
@@ -116,6 +117,7 @@ export async function terminal(view:()=>View,execute:(line:string)=>Promise<void
   const input=process.stdin,output=process.stdout;
   const state:Editor={input:'',cursor:0,selected:0,scroll:0,busy:false};
   let screen=view(),finished=false,paste=false,room=1,max=0;
+  let redrawTimer:ReturnType<typeof setTimeout>|undefined;
   const draw=()=>{
     if(finished)return;
     if(output.columns<32||output.rows<11){
@@ -149,7 +151,10 @@ export async function terminal(view:()=>View,execute:(line:string)=>Promise<void
     finally{
       state.busy=false;
       state.scroll=0;
+      clearTimeout(redrawTimer);
       screen=view();draw();
+      if(!finished&&screen.redrawAt!==undefined)
+        redrawTimer=setTimeout(draw,Math.max(1,Math.ceil(screen.redrawAt-performance.now())+1));
     }
   };
 
@@ -201,6 +206,7 @@ export async function terminal(view:()=>View,execute:(line:string)=>Promise<void
   const leave=()=>{
     if(finished)return;
     finished=true;
+    clearTimeout(redrawTimer);
     input.off('keypress',keypress);input.off('end',stop);output.off('resize',draw);
     process.off('exit',leave);
     for(const signal of signals)process.off(signal,stop);

@@ -23,6 +23,7 @@ export const adaptiveFields:Record<string,string>={
   'context.refresh':'sourceId version generation revision files entities relations gaps expiresAt remote deployment',
   'context.remove':'sourceId version generation',
   'context.scanPreview':'sourceId version generation root','context.scanApply':'previewId files track',
+  'context.pairing':'generation workItemId taskId sessionId',
   'context.forgeReview':'generation','context.forgeRead':'reviewId','context.forgeApply':'previewId',
   'context.revisionPreview':'sourceId version generation repositorySourceId port ref service environment watch',
   'context.revisionApply':'previewId','context.revisionStatus':'','context.revisionStop':'watchId',

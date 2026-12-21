@@ -47,3 +47,39 @@ import Testing
         }
     }
 }
+
+@Suite struct ProjectPairingTests {
+    @Test func referencesRequireExactLocalCheckoutAndSession() throws {
+        func id() -> String { UUID().uuidString.lowercased() }
+        let profile = id(), project = id(), repo = id(), service = id()
+        let target = ["taskId":id(),"workItemId":id(),"sessionId":id()]
+        let instance = String(repeating:"1",count:64)
+        let sources:[Record] = [
+            ["kind":"repo","sourceId":repo,"checkoutInstance":instance],
+            ["kind":"service","sourceId":service]
+        ]
+        let local:[Record] = [
+            ["id":repo,"name":"Same","kind":"repo","mode":"snapshot","checkout":["instance":instance]],
+            ["id":service,"name":"Same","kind":"service","mode":"reference"]
+        ]
+        let map:Record = ["generation":4,"sources":local]
+        let raw:Record = ["version":1,"profileId":profile,"projectId":project,"generation":4,
+                          "checkoutGeneration":"2","sources":sources,"validForMs":5000,
+                          "journey":target.merging(["projectId":project]){a,_ in a}]
+        func check(_ changes:Record = [:]) throws -> ProjectPairingReference {
+            try ProjectPairingReference(raw.merging(changes){_,value in value},map:map,profileID:profile,
+                projectID:project,checkoutGeneration:"2",target:target)
+        }
+        #expect(try check().sources.map(\.id) == [repo,service])
+        let changes:[Record] = [["profileId":id()],["projectId":id()],["generation":3],["validForMs":60001],
+            ["unexpected":"data"],["journey":target],["sources":[sources[0],sources[0]]],
+            ["sources":[["kind":"repo","sourceId":repo,"checkoutInstance":String(repeating:"a",count:64)]]]]
+        for change in changes {
+            #expect(throws: (any Error).self) { try check(change) }
+        }
+        #expect(throws: (any Error).self) {
+            try ProjectPairingReference(raw,map:map,profileID:profile,projectID:project,
+                checkoutGeneration:"2",target:target,began:Date().addingTimeInterval(-8))
+        }
+    }
+}

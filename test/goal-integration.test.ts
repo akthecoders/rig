@@ -5409,6 +5409,12 @@ test('remote references need two reviews, compare only the selected service, and
   const list=async()=>call('context.list');
   const find=(result:Data,id:string)=>result.sources.find((s:Data)=>s.id===id);
   const before=await list(),entry=find(before,repo.sourceId);
+  const reference=await call('context.pairing',{generation:before.generation});
+  assert.deepEqual(reference.sources.find((s:Data)=>s.kind==='repo'),{
+    kind:'repo',sourceId:repo.sourceId,checkoutInstance:entry.checkout.instance});
+  assert.deepEqual(reference.sources.find((s:Data)=>s.sourceId===service.sourceId),
+    {kind:'service',sourceId:service.sourceId});
+  assert.doesNotMatch(JSON.stringify(reference),/loans|Library|Reservations|Dispatch|refs|\/tmp|contextId|sessionId/);
   const pair=(await import('../src/forge/map.ts')).pairForgeMap;
   const history:string[]=[];
   let branch=saved,limit=false;
@@ -5598,4 +5604,35 @@ test('direct tool votes and proven usage belong to exactly one current relay pai
   assert.equal(find(await list()).stale,true);
   assert.equal(reads,1);
   assert.doesNotMatch(JSON.stringify([ended,last]),new RegExp(bearer+'|orbit/queue|tickets|requests'));
+});
+
+test('manual connection references require a private current map and the exact optional session',async t=>{
+  const {call,bind,p,scope,account}=await pilot(t);
+  assert.ok(account.capabilities.includes('connectionReference.v1'));
+  const {generation}=await call('context.list');
+  const result=await call('context.pairing',{generation,...scope});
+  assert.deepEqual(result,{version:1,profileId:account.profileId,projectId:p,checkoutGeneration:'1',generation,
+    validForMs:result.validForMs,sources:[],journey:{projectId:p,...scope}});
+  assert.ok(result.validForMs>0&&result.validForMs<=60000);
+  await assert.rejects(call('context.pairing',{}));
+  await assert.rejects(call('context.pairing',{generation,taskId:scope.taskId}));
+  await assert.rejects(call('context.pairing',{generation,...scope,sessionId:randomUUID()}));
+  await assert.rejects(call('context.pairing',{generation,profileId:account.profileId}));
+  await assert.rejects(call('context.pairing',{generation},true));
+  await bind('Empty reference','repo');
+  await assert.rejects(call('context.pairing',{generation,...scope}));
+  const fresh=await call('context.pairing',{generation:(await call('context.list')).generation});
+  assert.deepEqual(fresh.sources,[]);
+  assert.ok(!('journey' in fresh));
+  const dir=realpathSync(mkdtempSync('/tmp/rig-connection-'));
+  const store=newRegistry(join(dir,'registry.sqlite'),'fixture');
+  t.after(()=>{store.close();rmSync(dir,{recursive:true,force:true})});
+  const root=join(dir,'project');mkdirSync(root);
+  const projectId=store.add(root,'Test').id;
+  const dispatch=newWorkspace(store,dir,{origin:'http://127.0.0.1:32499',token:randomUUID()});
+  t.after(()=>dispatch.close());
+  const profile=await dispatch({version:2,operation:'project.list',requestId:randomUUID(),input:{}});
+  assert.ok(!profile.capabilities.includes('connectionReference.v1'));
+  await assert.rejects(dispatch({version:2,operation:'context.pairing',requestId:randomUUID(),projectId,
+    input:{contextId:profile.contextId,generation:0}}));
 });

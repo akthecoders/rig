@@ -70,6 +70,9 @@ test('operation discovery fails shut on drift and cannot dispatch unknown verbs 
   const rows=await rpc('assistant.capabilities');
   assert.equal(rows.version,1);
   assert.equal(rows.actions.length,inventory().length);
+  const pairing=rows.actions.find((r:Data)=>r.operation==='context.pairing');
+  assert.equal(pairing?.assistant,'manual');
+  assert.equal(pairing?.effect,'inspect');
   assert.ok(rows.actions.every((r:Data)=>r.authority&&r.recovery&&r.postcondition&&!r.automaticRetry));
   for(const op of ['document.publish','thread.release','constructor','__proto__','worker.launch','voice.newTask'])
     await assert.rejects(rpc(op));

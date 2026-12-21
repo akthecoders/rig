@@ -2796,6 +2796,9 @@ function adaptivePanel(pane,initialGoalId){
     finally{working=view.inert=false}
   };
   adaptive.open(pane,{current,panes:available,projectLabel:target?.name,taskLabel:ids?task.title:undefined,taskKind:ids?task.kind:undefined,
+    pairingCurrent:()=>!thinking&&!recording&&!starting&&!transcribing&&!conversation,
+    pairingScope:!mode.central&&canMap(target)&&supportsAdaptive('connectionReference.v1')?
+      {profileId,projectId,checkoutGeneration:target.checkoutGeneration,...(ids??{})}:undefined,
     operatorScope:!mode.central&&ids&&adaptiveProject(target)?{profileId,projectId,...ids,taskRevision}:undefined,
     canReadPull:!mode.central&&supportsAdaptive('deliveryReadback.v1'),
     canReadBranch:!mode.central&&supportsAdaptive('deliveryBranchReadback.v1'),

@@ -99,6 +99,23 @@ export async function verifyConnections({home,call,openBrowser,settingsApi,proje
     await page.goto(origin+'/#workspace/'+[projectId,workItemId,taskId,sessionId].join('/')+'?tab=plan');
     await page.locator('[data-act=adaptive-context]:visible').first().click();
     const act=key=>page.locator('[data-ad-action="'+key+'"]:visible').first();
+    const visible=page.locator('[data-pairing-ids]');
+    const sourceName=page.locator('[data-ad-form="source-preview"] [name=name]');
+    await act('source-add').click();await sourceName.fill('Review only');
+    await act('pairing-show').click();await visible.waitFor({timeout:5000});
+    const reference=await visible.innerText();
+    for(const expected of [profileId,projectId,workItemId,taskId,sessionId,id,slot,checkoutInstance])
+      assert.ok(reference.includes(expected),'Missing selected pairing identifier');
+    for(const hidden of [bearer,root,'contextId','list.ts'])assert.ok(!reference.includes(hidden));
+    await fit(412);await fit(1180);
+    await act('pairing-hide').click();await visible.waitFor({state:'detached'});
+    assert.equal(await sourceName.inputValue(),'Review only');
+    await act('pairing-show').click();await visible.waitFor();
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    await visible.waitFor({state:'detached'});assert.equal(refs,0);assert.equal(upstream,3);
+    if(!await act('pairing-show').count())await page.locator('[data-act=adaptive-context]:visible').first().click();
+    if(await sourceName.count())await sourceName.fill('');
+    console.log('Private pairing · Only selected IDs. Form survived hide, blur removed IDs, no provider read.');
     const panel=page.locator('[data-forge-review]');
     const consent=async()=>{
       assert.match(await panel.locator('[data-forge-count]').innerText(),/Up to 6 GETs/);

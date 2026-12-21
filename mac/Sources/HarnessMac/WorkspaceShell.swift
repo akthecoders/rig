@@ -129,7 +129,11 @@ struct RigWorkspace: View {
                 return
             }
             if request.page == .knowledge || request.page == .discovery {
+                // Both command sessions revoke Guide on entry. Close its idle
+                // bar only after verifying this handoff, before the sheet gate.
+                guiding = false
                 openKnowledge(tools:request.page == .discovery)
+                if knowledge == nil { m.notice = "The panel is unavailable. Return to the private workspace and try again." }
                 return
             }
             if let section = request.page.settingsSection {

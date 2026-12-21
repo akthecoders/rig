@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {spawn,spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {once} from 'node:events';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -157,4 +157,65 @@ test('Rig entry points · terminal, stdin Mac transport, abrupt restart and rece
     assert.equal(edits().find((d:Data)=>d.draftId===firstEdits[1].draftId).revision,'3');
     assert.equal(readFileSync(join(outside,'canary'),'utf8'),'unrelated');
   }finally{await stop();rmSync(dir,{recursive:true,force:true})}
+});
+
+test('private pairing IDs require an explicit interactive command and clear from the rich terminal',async t=>{
+  const binary=['/opt/homebrew/bin/tmux','/usr/local/bin/tmux','/usr/bin/tmux'].find(path=>existsSync(path));
+  if(!binary)return t.skip('Requires a private tmux server.');
+  const home=mkdtempSync('/tmp/rig-pair-'),root=join(home,'project');
+  mkdirSync(root);
+  const env={HOME:home,PATH:process.env.PATH,LANG:'en_US.UTF-8',LC_ALL:'en_US.UTF-8',
+    SHELL:'/bin/sh',TMUX_TMPDIR:home,HARNESS_HOME:join(home,'rig')};
+  const daemon=spawn(rig,['daemon'],{env,cwd:home});
+  try{
+    await Promise.race([once(daemon.stdout,'data'),once(daemon,'exit').then(()=>{throw Error('Daemon failed to start')})]);
+    const project=spawnSync(rig,['add',root,'Reading list'],{env,cwd:home,encoding:'utf8',timeout:10000});
+    assert.equal(project.status,0);
+    const projectId=JSON.parse(project.stdout).id;
+    assert.ok(typeof projectId==='string');
+    const pipe=spawnSync(rig,['studio'],{env,cwd:home,encoding:'utf8',timeout:15000,
+      input:'/project 1\n/pairing\n/quit\n'});
+    assert.equal(pipe.status,0);
+    assert.match(pipe.stdout,/private interactive terminal/);
+    assert.ok(!pipe.stdout.includes(projectId));
+    for(const mode of ['plain','rich']){
+      const socket=join(home,mode+'.sock');
+      const tmux=(...args:string[])=>{
+        const run=spawnSync(binary,['-S',socket,'-f','/dev/null',...args],{env,cwd:home,encoding:'utf8',timeout:4000});
+        assert.equal(run.status,0,'Temporary terminal unavailable');
+        return run.stdout;
+      };
+      async function wait(step:string,ok:(s:string)=>boolean){
+        for(let n=0;n<100;n++){
+          const output=tmux('capture-pane','-p','-t',mode);
+          if(!output.includes('Working…')&&ok(output))return output;
+          await new Promise(resolve=>setTimeout(resolve,40));
+        }
+        throw Error(mode+' terminal did not reach '+step);
+      }
+      const send=(value:string)=>{tmux('send-keys','-t',mode,'-l',value);tmux('send-keys','-t',mode,'Enter')};
+      try{
+        tmux('new-session','-d','-x','116','-y','46','-s',mode,'-c',home,
+          '/usr/bin/env',...(mode==='plain'?['RIG_PLAIN=1']:[]),rig,'studio');
+        await wait('ready',text=>text.includes(mode==='rich'?'Ctrl+D quit':'›'));
+        if(mode==='plain')send('/new 1 feature Retain the order');
+        await wait('assigned',text=>text.includes('Retain the order')&&text.includes(mode==='rich'?'opens or resumes':'/work N to resume'));
+        send('/open 1');
+        await wait('selected',text=>text.includes(mode==='rich'?'· session':'Checkpoint'));
+        send('/pairing');
+        const result=await wait('IDs',text=>text.includes('profileId ')&&text.includes('sessionId '));
+        assert.ok(result.includes(projectId)&&result.includes('checkoutGeneration 1'));
+        assert.ok(!result.includes('contextId')&&!result.includes(root));
+        if(mode==='rich'){
+          tmux('send-keys','-t',mode,'Escape');
+          await wait('clear',text=>!text.includes('profileId ')&&!text.includes(projectId));
+        }else assert.ok(result.includes('scrollback'));
+      }finally{if(existsSync(socket))tmux('kill-session','-t',mode)}
+    }
+  }finally{
+    if(daemon.exitCode===null&&daemon.signalCode===null){
+      const done=once(daemon,'exit');daemon.kill('SIGTERM');await done;
+    }
+    rmSync(home,{recursive:true,force:true});
+  }
 });

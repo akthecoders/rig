@@ -883,9 +883,12 @@ struct AdaptiveMapView: View {
         !c.model.capabilities.contains("centralBoard.v1") && !c.model.capabilities.contains("teamBoard.v1") &&
             map.rows("sources").contains { $0.str("kind") == "service" && $0.str("mode") == "reference" }
     }
+    private var canReviewMap: Bool {
+        !c.model.capabilities.contains("centralBoard.v1") && !c.model.capabilities.contains("teamBoard.v1") &&
+            scan.isEmpty && preview.isEmpty && selectedSaved.isEmpty && impact.isEmpty && !removing
+    }
     private var canCompareCommits: Bool {
-        guard !c.model.capabilities.contains("centralBoard.v1"), !c.model.capabilities.contains("teamBoard.v1"),
-              scan.isEmpty, preview.isEmpty, selectedSaved.isEmpty, impact.isEmpty, !removing else { return false }
+        guard canReviewMap else { return false }
         let now = Int(Date().timeIntervalSince1970 * 1000)
         return map.rows("sources").contains { row in
             row.str("kind") == "repo" && (row["expiresAt"] as? Int ?? Int.max) > now
@@ -933,6 +936,10 @@ struct AdaptiveMapView: View {
                 .panelVoiceControl(.reloadMap)
         }
         if !c.model.capabilities.contains("centralBoard.v1") { AdaptiveEventImport(c:c) }
+        if canReviewMap, c.model.capabilities.contains("connectionReference.v1"), map["generation"] != nil {
+            ProjectPairingView(c:c,map:map)
+                .id(["pairing",c.project,String(generation),sourceID])
+        }
         if canCompareCommits {
             ForgeMapView(c:c,map:map,reload:load)
                 .id([c.project,String(generation),sourceID])

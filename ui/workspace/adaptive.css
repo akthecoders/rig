@@ -142,6 +142,18 @@ details.ad-card[open] > *+* { margin-top: 9px; }
 .ad-row { justify-content: space-between; }
 .ad-row > *, .ad-actions > * { min-width: 0; }
 .ad-section-tabs { margin-bottom: 17px; }
+[data-pairing-ids] { margin-bottom: 17px; }
+[data-pairing-values] {
+  max-height: min(42dvh, 380px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  text-align: left;
+}
+[data-pairing-values] code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .ad-button {
   border: 1px solid #3b4965;
   border-radius: 8px;

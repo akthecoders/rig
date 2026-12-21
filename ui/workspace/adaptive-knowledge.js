@@ -9,6 +9,55 @@ const liveSource=source=>source.expiresAt==null||source.expiresAt>Date.now();
 // here. The daemon independently checks the grant and actual repository.
 const forgeCommit=value=>typeof value==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)&&!/^[0]+$/.test(value);
 const forgeId=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+const journeyKeys=['workItemId','taskId','sessionId'];
+const exactKeys=(record,keys)=>!!record&&typeof record==='object'&&!Array.isArray(record)&&
+  Object.keys(record).length===keys.length&&keys.every(key=>Object.hasOwn(record,key));
+
+// Only the visible map supplies display labels. The reply is a short-lived
+// reference for the operator, never an input to research or a saved draft.
+export async function pairingPanel(map,{pairingScope:scope,call},signal,esc){
+  const {profileId,projectId,checkoutGeneration}=scope;
+  const task=journeyKeys.some(key=>scope[key]!==undefined);
+  const {generation}=map;
+  if(!forgeId(profileId)||!forgeId(projectId)||typeof checkoutGeneration!=='string'||
+     !/^[1-9]\d{0,18}$/.test(checkoutGeneration)||!Number.isSafeInteger(generation)||generation<0||
+     task&&!journeyKeys.every(key=>forgeId(scope[key])))throw Error();
+  const input={generation};
+  if(task)for(const key of journeyKeys)input[key]=scope[key];
+  const result=await call('context.pairing',input,signal);
+  if(!exactKeys(result,['version','profileId','projectId','checkoutGeneration','generation','validForMs','sources',...(task?['journey']:[])])||
+     result.version!==1||result.profileId!==profileId||result.projectId!==projectId||
+     result.checkoutGeneration!==checkoutGeneration||result.generation!==generation||
+     !Number.isSafeInteger(result.validForMs)||result.validForMs<1||result.validForMs>60000||
+     !Array.isArray(result.sources)||result.sources.length>24||
+     task&&(!exactKeys(result.journey,['projectId',...journeyKeys])||result.journey.projectId!==projectId||
+       !journeyKeys.every(key=>result.journey[key]===input[key])))throw Error();
+  const seen=new Set();
+  let expires=Infinity;
+  const field=(key,value)=>`<div><small>${key}</small><code>${esc(value)}</code></div>`;
+  const sources=result.sources.map(row=>{
+    const repo=row.kind==='repo',matches=map.sources.filter(s=>s.id===row.sourceId);
+    const source=matches[0];
+    if(!exactKeys(row,repo?['kind','sourceId','checkoutInstance']:['kind','sourceId'])||
+       !forgeId(row.sourceId)||seen.has(row.sourceId)||matches.length!==1||source.kind!==row.kind||!liveSource(source)||
+       (repo?source.mode!=='snapshot'||source.tracking?.status==='waiting'||typeof row.checkoutInstance!=='string'||
+         !/^[0-9a-f]{64}$/.test(row.checkoutInstance)||source.checkout?.instance!==row.checkoutInstance:
+         row.kind!=='service'||source.mode!=='reference'))throw Error();
+    seen.add(row.sourceId);
+    expires=Math.min(expires,source.expiresAt??Infinity);
+    const ref=map.sourceRefs?.[source.id];
+    return `<h4>Source ${map.sources.indexOf(source)+1} · ${repo?'Repository':'Service'} · ${esc(source.name)}${ref?' · #'+esc(ref):''}</h4>
+      ${field('sourceId',row.sourceId)}${repo?field('checkoutInstance',row.checkoutInstance):''}`;
+  });
+  return {validForMs:result.validForMs,expires,html:`<section class="ad-card ad-accent" data-pairing-ids>
+    <h3>Private pairing IDs</h3>
+    <p>Keep these IDs on this device. They identify the current selection and grant no access. This view closes within a minute or when you leave it.</p>
+    <div class="ad-stack ad-wrap" data-pairing-values tabindex="0" role="region" aria-label="Private operator references">
+      ${field('profileId',profileId)}${field('projectId',projectId)}${field('checkoutGeneration',checkoutGeneration)}${field('generation',generation)}
+      ${task?'<h4>Selected task</h4>'+journeyKeys.map(key=>field(key,input[key])).join(''):''}
+      ${sources.join('')||'<small>No eligible repository snapshots or service references in this map.</small>'}
+    </div></section>`};
+}
 const forgePath=value=>typeof value==='string'&&value.split('/').every(part=>/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(part));
 function matchesForgeMap(map,review){
   const port=/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(review.origin)?.[1];
@@ -193,8 +242,8 @@ function matchingReview(s,input,review){
 function sourcesView(s,t){
   const {esc,btn,field,select,submit}=t;
   const listing=s.list.sources;
-  const cards=listing.map(source=>`<article class="ad-card">
-    <div class="ad-row"><div><strong>${esc(source.name)}</strong><small>${esc(sourceKinds.find(([kind])=>kind===source.kind)?.[1]??source.kind)}${s.list.sourceRefs?.[source.id]?' · #'+esc(s.list.sourceRefs[source.id]):''}</small></div>
+  const cards=listing.map((source,index)=>`<article class="ad-card">
+    <div class="ad-row"><div><strong>${esc(source.name)}</strong><small>${t.pairingAvailable?'Source '+(index+1)+' · ':''}${esc(sourceKinds.find(([kind])=>kind===source.kind)?.[1]??source.kind)}${s.list.sourceRefs?.[source.id]?' · #'+esc(s.list.sourceRefs[source.id]):''}</small></div>
       <span class="ad-status">${source.mode==='snapshot'?'Snapshot':'Reference only'}</span></div>
     ${source.reference?`<p class="ad-wrap">${esc(source.reference)}</p>`:''}
     ${source.revision?`<small class="ad-wrap">Revision ${esc(source.revision)}</small>`:''}
@@ -773,7 +822,9 @@ export function knowledgeView(pane,state,t) {
   if(pane==='research')return researchView(state,t);
   if(!state.list)return `<p class="ad-empty">Load project sources and the latest map.</p>${t.btn('load','Load project knowledge')}`;
   return `<div class="ad-actions ad-section-tabs">${t.btn('sources','Sources',{selected:state.mode!=='graph'})}
-    ${t.btn('graph','Map and impact',{selected:state.mode==='graph'})}${t.btn('load','Refresh project context')}</div>
+    ${t.btn('graph','Map and impact',{selected:state.mode==='graph'})}${t.btn('load','Refresh project context')}
+    ${t.pairingAvailable?t.btn('pairing-show','Show private pairing IDs'):''}</div>
+    ${t.pairingAvailable?'<div data-pairing-slot></div>':''}
     ${state.mode==='graph'?graphView(state,t):sourcesView(state,t)}`;
 }
 

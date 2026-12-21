@@ -1,7 +1,7 @@
 import {createInterface} from 'node:readline';
 import {randomUUID} from 'node:crypto';
 import {invoke} from './client.ts';
-import type {Data} from './contracts.ts';
+import {id,only,revisionText,type Data} from './contracts.ts';
 import {describe,type Block} from './documents/model.ts';
 import {adaptiveFields} from './adaptive-operations.ts';
 import {diagnosticInput} from './service-recovery.ts';
@@ -386,6 +386,58 @@ export async function studio(){
     if(!rich)say(relay()?(task!.kind==='incident'?'Relay lab · /read   /update   /message TEXT   /home':'Relay lab · /read   /try exponential 2   /design   /docs   /home'):'/note TEXT   /save   /blank TITLE   /docs   /home');
   }
   const scopeFor=(t:Data)=>({workItemId:t.workItemId,taskId:t.taskId});
+  let pairing:{visible:()=>boolean;redrawAt:number}|undefined;
+  function dismissPairing(){
+    if(pairing){pairing=undefined;lines.length=0}
+  }
+  async function showPairing(){
+    if(!process.stdin.isTTY||!process.stdout.isTTY)throw Error('Use /pairing in a private interactive terminal.');
+    const project=privateProjectFor(),selected=task,sid=sessionId,account=profile;
+    if(!project||!adaptiveEnabled('connectionReference.v1')||!!selected!==!!sid)
+      throw Error('Select a private local project with /projects and /project N first.');
+    const p=id(project.id),profileId=id(account.profileId),context=account.contextId;
+    const session=selected?{workItemId:id(selected.workItemId),taskId:id(selected.taskId),sessionId:id(sid)}:undefined;
+    const current=()=>!modelSession.signal.aborted&&profile===account&&profile.contextId===context&&
+      privateProjectFor()===project&&task===selected&&sessionId===sid&&adaptiveEnabled('connectionReference.v1');
+    const changed=()=>Error('Pairing details changed or expired. Refresh /projects and review /context-map.');
+    const map=await ask('context.list',{},p);
+    if(!current()||!Number.isSafeInteger(map.generation)||map.generation<0||!Array.isArray(map.sources))throw changed();
+    const start=Date.now(),clock=performance.now();
+    const reference=await ask('context.pairing',{generation:map.generation,...session},p);
+    only(reference,'version profileId projectId checkoutGeneration generation validForMs sources journey');
+    const {checkoutGeneration,generation,validForMs,sources,journey}=reference;
+    if(reference.version!==1||reference.profileId!==profileId||reference.projectId!==p||
+       revisionText(checkoutGeneration)!==project.checkoutGeneration||generation!==map.generation||
+       !Number.isInteger(validForMs)||validForMs<1||validForMs>60000||
+       !Array.isArray(sources)||sources.length>map.sources.length)throw changed();
+    const rows=['profileId '+profileId,'projectId '+p,'checkoutGeneration '+checkoutGeneration,'generation '+generation];
+    if(session){
+      only(journey,'projectId workItemId taskId sessionId');
+      if(journey.projectId!==p||Object.entries(session).some(([key,value])=>journey[key]!==value))throw changed();
+      for(const [key,value] of Object.entries(session))rows.push(key+' '+value);
+    }else if(journey!==undefined)throw changed();
+    const seen=new Set<string>();
+    for(const row of sources){
+      only(row,'kind sourceId checkoutInstance');
+      const sourceId=id(row.sourceId),index=map.sources.findIndex((s:Data)=>s.id===sourceId);
+      const source=map.sources[index],repo=row.kind==='repo';
+      if(seen.has(sourceId)||index<0||map.sources.findLastIndex((s:Data)=>s.id===sourceId)!==index||
+         (!repo&&row.kind!=='service')||source.kind!==row.kind||
+         (repo?typeof row.checkoutInstance!=='string'||!/^[a-f0-9]{64}$/.test(row.checkoutInstance)||
+           source.checkout?.instance!==row.checkoutInstance:row.checkoutInstance!==undefined))throw changed();
+      seen.add(sourceId);
+      rows.push('/context-map '+(index+1)+' · '+row.kind,'sourceId '+sourceId);
+      if(repo)rows.push('checkoutInstance '+row.checkoutInstance);
+    }
+    const expires=start+validForMs;
+    const visible=()=>current()&&Date.now()>=start&&Date.now()<expires&&performance.now()-clock<validForMs;
+    if(!visible())throw changed();
+    pairing={visible,redrawAt:clock+validForMs};
+    say('Private setup · Keep these IDs on this device. Terminal scrollback may retain them.');
+    say('Snapshot valid until',new Date(expires).toISOString(),'· Run /pairing again after changes.');
+    for(const row of rows)say(row);
+    if(!sources.length)say('No eligible repository or service sources.');
+  }
   async function choose(t:Data){
     if(!t?.taskId)throw Error('Choose an available task number.');
     if(!turn)return t;
@@ -708,7 +760,7 @@ export async function studio(){
     if(answer.workspace&&answer.tab)return command('/go '+(answer.tab==='overview'?'checkpoint':answer.tab));
     if(answer.workspace)return command(task?'/task':'/work');
   }
-  async function command(line:string):Promise<void>{
+  async function command(line:string,manual=false):Promise<void>{
     const [cmd,...words]=line.split(/\s+/),arg=line.slice(cmd.length).trim(),n=Number(words[0])-1,rest=words.slice(1).join(' ');
     if(!line)return;
     // The file model handler consumes and revalidates each review, including
@@ -736,6 +788,7 @@ export async function studio(){
         adaptiveHelp.forEach(s=>say(s));
       else if(adaptiveEnabled('research.v1'))say('Research     /research QUESTION   /research follow QUESTION   /research sources [FILTER]   /adaptive');
       if(adaptiveEnabled('incidentUpdates.v1'))say('Project      /updates   Unread incidents and their sources');
+      if(adaptiveEnabled('connectionReference.v1'))say('Setup        /pairing   Show private setup IDs in this terminal');
       if(['deliveryReadback.v1','deliveryBranchReadback.v1','deliveryActionsReadback.v1','incidentPager.v1','incidentLogs.v1','incidentMetrics.v1'].some(key=>adaptiveEnabled(key)))observationHelp.forEach(s=>say(s));
       help.forEach(s=>say(s));
       if(task?.kind==='incident')say('Incident     /message TEXT   (private, unsent)');
@@ -759,6 +812,10 @@ export async function studio(){
         say('Review       /preferences dismiss   /preferences forget setting|history|all');
       }
       return;
+    }
+    if(cmd==='/pairing'){
+      if(!manual||arg)throw Error('Type /pairing by itself in a private terminal.');
+      return showPairing();
     }
     if(cmd==='/observe')return observations.command(arg);
     if(isAdaptiveCommand(cmd))return adaptive.command(cmd,arg);
@@ -1518,6 +1575,16 @@ export async function studio(){
     say('Unknown command. Type /help.');
   }
   function view():View{
+    if(pairing){
+      const page=pairing;
+      return {actions:[],project:'Private workspace',identity:'Local setup',title:'Pairing identifiers',
+        status:'Local daemon',revision:'Private',shortcuts:'/context-map   /help',redrawAt:page.redrawAt,
+        get lines(){
+          if(page===pairing&&page.visible())return lines;
+          if(page===pairing)dismissPairing();
+          return [{text:'Pairing details closed. Use /pairing again.'}];
+        }};
+    }
     const actions:Action[]=[];
     const add=(cmd:string,label:string,edit?:string)=>actions.push({cmd,label,edit});
     const all=(pairs:[string,string][])=>pairs.forEach(([cmd,label])=>add(cmd,label));
@@ -1671,6 +1738,7 @@ export async function studio(){
     };
   }
   async function run(line:string){
+    dismissPairing();
     if(line!=='/adaptive delivery.prepare confirm')adaptive.cancelMapping();
     if(!/^\/observe(?:\s|$)/.test(line))observations.reset();
     if(!/^\/resume\s+\d+$/.test(line))sessionChoices=undefined;
@@ -1681,7 +1749,7 @@ export async function studio(){
     if(closingReview||adaptive.researchAction()==='confirm'||adaptive.researchAction()==='answer-confirm'||!/^\/focus(?:\s|$)/.test(line))lines.length=0;
     if(closingReview&&/^\/focus(?:\s|$)/.test(line))say('Private review closed. Request a fresh review before confirming.');
     if(closingReview||!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();
-    try{await command(line)}
+    try{await command(line,true)}
     catch(e){
       sessionChoices=undefined;
       if(/^\/do(?:\s|$)/.test(line))abandonSelection();
@@ -1705,12 +1773,12 @@ export async function studio(){
     await closePanel();
   }
   await home();
-  if(rich)try{return await terminal(view,run,()=>{library.clear();adaptive.cancelResearchReview();observations.reset();sessionChoices=undefined;abandonSelection()})}
+  if(rich)try{return await terminal(view,run,()=>{dismissPairing();library.clear();adaptive.cancelResearchReview();observations.reset();sessionChoices=undefined;abandonSelection()})}
   finally{await closeStudio()}
   const rl=createInterface({input:process.stdin,output:process.stdout,terminal:!!process.stdin.isTTY,historySize:0,crlfDelay:Infinity});
   rl.once('SIGINT',()=>{library.clear();modelSession.abort();files?.cancelModel();rl.close()});
   try{
-    const prompt=()=>{if(process.stdin.isTTY)process.stdout.write('  '+plain(task?.reference??'Rig')+' › ')};
+    const prompt=()=>{if(process.stdin.isTTY)process.stdout.write('  '+plain(pairing?'Rig':task?.reference??'Rig')+' › ')};
     prompt();
     for await(const raw of rl){
       const line=raw.trim();

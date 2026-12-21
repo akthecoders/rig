@@ -2,7 +2,7 @@ import {esc} from './views.js';
 import {rolloutSummary,runtimeSummary} from './evidence-summary.js';
 import {mountObservation,relayScopeMessage} from './observations.js';
 import {ic} from './art.js';
-import {knowledgeView,knowledgeAction,directFields,directRemaining,forgeRemaining,DirectFormError} from './adaptive-knowledge.js';
+import {knowledgeView,knowledgeAction,directFields,directRemaining,forgeRemaining,DirectFormError,pairingPanel} from './adaptive-knowledge.js';
 import {workView,workAction,gitView,deliveryPaths} from './adaptive-work.js';
 import {playbookView,playbookAction,bindPlaybooks} from './playbooks.js';
 
@@ -34,6 +34,7 @@ const tool={
 const phrase=value=>String(value??'').replaceAll('_',' ');
 const defaultRunnerPolicy={toolchain:'node',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:8192};
 const privateLeaseMs=5000;
+const pairingUnavailable='Pairing IDs are unavailable. Refresh project context and check the selected project and task.';
 
 function revisionView(s){
   const sources=s.list?.sources??[],comparisons=s.list?.revisionComparisons??[];
@@ -481,6 +482,7 @@ export class AdaptiveWorkspace {
   #directTurn;
   #forgeExpiry;
   #forgeController;
+  #pairingController;
   #gitExpiry;
   #referenceExpiry;
   #gitTrigger;
@@ -507,13 +509,16 @@ export class AdaptiveWorkspace {
       <div class="ad-body" tabindex="-1"></div>`;
     this.#dialog=dialog;
     document.body.append(dialog);
+    window.addEventListener('pagehide',()=>this.#clearPairing(),{signal});
     document.addEventListener('visibilitychange',()=>{
+      if(document.hidden)this.#clearPairing();
       if(!document.hidden&&this.#pane==='skills')this.#checkSkillExpiry();
       if(document.hidden&&this.#pane==='research'){this.#clearResource();this.#clearDirect(true)}
       if(document.hidden&&this.#pane==='delivery'){this.#clearGit();this.#clearReference()}
       if(document.hidden&&this.#pane==='context')this.#clearForge();
     },{signal});
     window.addEventListener('blur',()=>{
+      this.#clearPairing();
       if(this.#pane==='research'){this.#clearResource();this.#clearDirect(true)}
       if(this.#pane==='delivery'){this.#clearGit();this.#clearReference()}
       if(this.#pane==='context')this.#clearForge();
@@ -525,6 +530,8 @@ export class AdaptiveWorkspace {
       const action=button.dataset.adAction,id=button.dataset.id;
       if(action==='close')return this.close();
       if(action==='pane')return this.#switch(id);
+      if(action==='pairing-show')return void this.#showPairing(button);
+      if(action==='pairing-hide')return this.#clearPairing();
       if(action==='research-resource-dismiss'||action==='research-resource-cancel'){
         this.#clearResource();
         dialog.querySelector('[data-ad-form="research-sources"] input')?.focus();
@@ -619,6 +626,7 @@ export class AdaptiveWorkspace {
 
   close(restore=true){
     if(!this.#dialog)return;
+    this.#clearPairing();
     this.#clearForge();
     this.#clearReference();
     this.#clearGit();
@@ -640,6 +648,7 @@ export class AdaptiveWorkspace {
 
   #switch(pane){
     if(!this.#binding?.panes.includes(pane)||this.#busy&&!this.#directController)return;
+    this.#clearPairing();
     this.#clearForge();
     this.#clearReference();
     this.#clearGit();
@@ -656,6 +665,7 @@ export class AdaptiveWorkspace {
   }
 
   #paint(researchDraft){
+    this.#clearPairing();
     const pane=this.#pane,state=this.#state,dialog=this.#dialog,binding=this.#binding;
     const active=dialog.querySelector('.ad-body').contains(document.activeElement)?{
       action:document.activeElement.dataset.adAction,id:document.activeElement.dataset.id
@@ -681,8 +691,8 @@ export class AdaptiveWorkspace {
         this.#banner();
       },remaining);
     }
-    const presentation=pane==='delivery'&&binding.current()&&!document.hidden&&document.hasFocus()?
-      {...tool,operatorScope:binding.operatorScope}:tool;
+    const presentation=pane==='context'?{...tool,pairingAvailable:!!binding.pairingScope&&!!binding.pairingCurrent}:
+      pane==='delivery'&&binding.current()&&!document.hidden&&document.hasFocus()?{...tool,operatorScope:binding.operatorScope}:tool;
     body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:pane==='playbooks'?playbookView:workView)(pane,state,presentation)+
       (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
     clearTimeout(this.#referenceExpiry);
@@ -839,6 +849,62 @@ export class AdaptiveWorkspace {
     this.#dialog?.querySelector('[data-operator-reference]')?.remove();
   }
 
+  #clearPairing(){
+    this.#pairingController?.abort();
+    this.#pairingController=undefined;
+  }
+
+  async #showPairing(button){
+    const dialog=this.#dialog,binding=this.#binding,map=this.#state?.list;
+    const slot=dialog?.querySelector('[data-pairing-slot]');
+    if(!slot||this.#busy||this.#pairingController||this.#pane!=='context'||!binding.pairingScope||!map)return;
+    const controller=this.#pairingController=new AbortController();
+    const start=performance.now(),wall=Date.now();
+    let lifetime=60000,expires=Infinity,timer;
+    const remaining=()=>Math.min(start+lifetime-performance.now(),wall+lifetime-Date.now(),expires-Date.now());
+    const live=()=>this.#pairingController===controller&&dialog.open&&slot.isConnected&&
+      this.#state?.list===map&&!document.hidden&&document.hasFocus()&&Date.now()>=wall&&remaining()>0&&
+      binding.current()&&binding.pairingCurrent?.()===true;
+    // This is a local visibility check, never a background refresh. Keep
+    // the reference out of pane state and leave unfinished source forms intact.
+    const guard=()=>{
+      clearTimeout(timer);
+      if(!live()){
+        if(this.#pairingController===controller)this.#clearPairing();
+        return false;
+      }
+      timer=setTimeout(guard,Math.min(250,Math.ceil(remaining())));
+      return true;
+    };
+    controller.signal.addEventListener('abort',()=>{
+      clearTimeout(timer);
+      const restore=slot.contains(document.activeElement);
+      slot.replaceChildren();
+      button.dataset.adAction='pairing-show';
+      button.textContent='Show private pairing IDs';
+      button.setAttribute('aria-expanded','false');
+      if(restore&&document.hasFocus())button.focus({preventScroll:true});
+    },{once:true});
+    if(!guard())return;
+    button.dataset.adAction='pairing-hide';
+    button.textContent='Cancel pairing ID request';
+    try{
+      const panel=await pairingPanel(map,binding,controller.signal,esc);
+      lifetime=panel.validForMs;expires=panel.expires;
+      if(!guard())return;
+      button.textContent='Hide private pairing IDs';
+      button.setAttribute('aria-expanded','true');
+      slot.innerHTML=panel.html;
+      if(this.#message===pairingUnavailable){this.#message=undefined;this.#banner()}
+    }catch(error){
+      if(this.#pairingController!==controller)return;
+      this.#clearPairing();
+      if(error?.accessLost){this.close(false);binding.accessLost(error);return}
+      this.#message=pairingUnavailable;
+      this.#banner();
+    }
+  }
+
   #clearForge(){
     clearTimeout(this.#forgeExpiry);
     this.#forgeController?.abort();
@@ -990,6 +1056,7 @@ export class AdaptiveWorkspace {
   }
 
   async #run(action,id,data,form){
+    this.#clearPairing();
     if(this.#directController&&['research-ask','research-widen','research-stop','research-compare'].includes(action))this.#clearDirect(true);
     if(this.#busy||!this.#dialog)return;
     if(!this.#binding.current()){this.close();return}

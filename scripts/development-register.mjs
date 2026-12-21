@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='5cace8d0489c8004458e660506bf16326214adfa';
+export const revision='225b12d5f680d895b22c2986171a78866f208035';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -52,10 +52,10 @@ export const register=[
     'Attach selected files, reuse unchanged maps and inspect three hops. Compare local revisions with data from a configured bridge.',
     'A direct remote service adapter belongs to F28. Coverage depends on the supported language and available facts.',
     'src/context/ src/impact/ src/map-reader.ts src/checkout.ts'),
-  row('F12',ops,'Connector discovery and use','partial',
-    'Discover and rank loopback MCP capabilities. Review an exact GitHub issue, pull request, GitLab issue or Jira issue through a local relay.',
-    'Join direct records to the reviewed discovery and ranking path. A listed operation alone cannot run.',
-    'src/lab/manifest.ts src/goals/options.ts src/goals/resources.ts src/research-connectors.ts src/research-resources.ts src/direct/ mac/Sources/HarnessMac/ResearchResources.swift mac/Sources/HarnessMac/DirectResearch.swift src/controlled-research.ts src/service-inputs.ts src/rpc.ts'),
+  row('F12',ops,'Connector discovery and use','built',
+    'Rank MCP capabilities and saved GitHub, GitLab and Jira routes for a private question. Require reviewed reads, recheck the catalog and withhold conflicting replies.',
+    'Direct reads are limited to four record types through an approved loopback relay. F28 tracks provider integration.',
+    'src/lab/manifest.ts src/goals/options.ts src/goals/resources.ts src/research-connectors.ts src/research-resources.ts src/direct/ src/model/routes.ts ui/workspace/settings.js src/studio-adaptive.ts ui/workspace/adaptive-knowledge.js mac/Sources/HarnessMac/ResearchResources.swift mac/Sources/HarnessMac/DirectResearch.swift src/controlled-research.ts src/service-inputs.ts src/rpc.ts'),
   row('F13',client,'Screen understanding','partial',
     'Describe structured selections, discussions, diffs and selected points in reported incident charts, including baseline and window.',
     'Extend verified control coverage to more views and dialogs, including research and delivery reviews.',
@@ -65,9 +65,9 @@ export const register=[
     'Extend voice to remaining operations and verify current selections after interruptions. Device measurements are F31.',
     'src/voice-work.ts src/voice-work-analysis.ts src/voice-work-artifacts.ts mac/Sources/HarnessMac/NativeVoice.swift mac/Sources/HarnessMac/VoiceWorkspace.swift ui/workspace/speech.js'),
   row('F15',client,'Browser teaching and replay','partial',
-    'Replay the training site. Teach from a saved page or one approved HTML read from a local site. Compare changed controls on a new copy.',
-    'Support variable steps and outcome checks on arbitrary local workflows. Live website actions belong to F27.',
-    'src/guide-templates.ts src/skills/ mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/WebGuideImportedTeaching.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift mac/Sources/HarnessMac/GuidePageReadReview.swift'),
+    'Teach from imported pages or approved local HTML. Reuse a lesson with different offline copies after reviewing every exact match and verifying each highlight.',
+    'Verify the expected page result independently of the highlight. Live website actions belong to F27.',
+    'src/guide-templates.ts src/skills/ mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/WebGuideImportedTeaching.swift mac/Sources/HarnessMac/ImportedLessonReplay.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift mac/Sources/HarnessMac/GuidePageReadReview.swift'),
   row('F16',reason,'Knowledge and private learning','partial',
     'Search private evidence, consult one approved connector, ask connected Chat about reviewed local passages and promote patterns under team policies.',
     'Support a continuous question across permission boundaries and recheck stale evidence without sharing restricted sources.',
@@ -100,10 +100,10 @@ export const register=[
     'Private draft reversal and forward and reverse patch exports are available.',
     'Implement a separately authorized broker to apply, verify and reverse a change without damaging unrelated edits.',
     'src/delivery/checkout-preview.ts src/delivery/patch.ts src/delivery/reversal.ts src/delivery/portable.ts src/checkout.ts'),
-  row('F24',delivery,'CI and release correlation','partial',
-    'Compare supplied attempts, deployments and forge receipts. Import same-repository GitHub Actions runs and reject missing job pages, ambiguous tests and unmatched commits.',
-    'Handle exported rerun history and verify build-to-artifact links across those attempts. Live submission belongs to F29.',
-    'src/delivery/correlation.ts src/delivery/github-actions.ts src/delivery/evidence.ts src/delivery/forge.ts src/delivery/check-import.ts mac/Sources/HarnessMac/AdaptiveDelivery.swift mac/Sources/HarnessMac/DeliveryCorrelation.swift'),
+  row('F24',delivery,'CI and release correlation','built',
+    'Compare supplied attempts, deployments and forge receipts. Preserve earlier CI failures and bind the latest job to the exact commit, build, artifact and deployment window.',
+    'GitHub Actions imports require same-repository PR evidence and complete history. These are supplied snapshots. Publication belongs to F29.',
+    'src/delivery/correlation.ts src/delivery/github-actions.ts src/delivery/github-history.ts src/delivery/evidence.ts src/delivery/forge.ts src/delivery/check-import.ts mac/Sources/HarnessMac/AdaptiveDelivery.swift mac/Sources/HarnessMac/DeliveryCorrelation.swift'),
   row('F25',qual,'Controlled integration','observation',
     'Individual installation, upgrade, recovery and interrupted task exercises exist.',
     'Run six independent journeys on one qualified candidate. Their component implementations are tracked separately.',

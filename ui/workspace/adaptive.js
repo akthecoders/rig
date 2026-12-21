@@ -860,7 +860,8 @@ export class AdaptiveWorkspace {
     const privateSearch=pane==='research'&&(action==='research-ask'||action==='research-widen');
     const sending=action==='research-select'||action==='research-answer-confirm';
     const reviewing=pane==='research'&&(sending||['research-review','research-answer','research-cancel'].includes(action));
-    const turn=reviewing||browsing||direct?this.#state.research:undefined;
+    const handingOff=pane==='research'&&action==='research-team';
+    const turn=reviewing||browsing||direct||handingOff?this.#state.research:undefined;
     if(pane==='research'&&['research-ask','research-widen','research-stop','research-compare'].includes(action)){
       this.#cancelResearchLease();
       this.#removeResearchHits();
@@ -874,7 +875,9 @@ export class AdaptiveWorkspace {
       if(direct&&(directController.signal.aborted||!this.#dialog.contains(form)||
         JSON.stringify([...new FormData(form)])!==JSON.stringify([...data])))
         throw Error('The local read was cancelled or changed.');
-      if(reviewing||browsing||direct){
+      if(handingOff&&this.#dialog.querySelector('[data-ad-form="research-ask"] textarea')?.value.trim())
+        throw Error('Ask or clear the unsent follow-up before continuing.');
+      if(reviewing||browsing||direct||handingOff){
         const lease=this.#researchLease;
         if(!this.active||this.#pane!=='research'||document.hidden||!document.hasFocus()||
           !turn||this.#state.research!==turn||!lease||lease.turnId!==turn.turnId||this.#researchRemaining(lease)<=0)
@@ -935,7 +938,7 @@ export class AdaptiveWorkspace {
         }
         if(pane==='delivery'&&(state.delivery!==previous||action==='delivery-runner-assess'||action==='delivery-manifest'&&state.prepMode==='runner'))clearPreparation(state);
       }
-      if(privateSearch&&state.research?.turnId&&(state.research.results?.length||state.research.canBrowseResources||state.research.canReadDirect===true))
+      if(privateSearch&&state.research?.turnId&&(state.research.results?.length||state.research.canBrowseResources||state.research.canReadDirect===true||state.teamSearch))
         this.#leaseResearch(state.research.turnId,start,wall);
       repaint=true;
     }catch(error){

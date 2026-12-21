@@ -339,13 +339,51 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
       };
       await promote(visible.knowledge[0].knowledgeId);
       await hidden(stage(pending.turnId,'check'));
-      const published=async()=>browser('workspace',stage((await seedSearch()).turnId,'widen',{scope:'team'}));
+      const unrelated=await browser('workspace',stage((await seedSearch()).turnId,'widen',{scope:'team'}));
+      assert.deepEqual(unrelated.results,[],'a shared word cannot substitute for the missing subject');
+      const published=async()=>browser('workspace',stage((await seedSearch('worksheet')).turnId,'widen',{scope:'team'}));
       const teamHit=await published();
       assert.ok(teamHit.results[0].excerpt.includes(canary));
       await hidden({...stage(teamHit.turnId,'check'),projectId:randomUUID()});
       await hidden({op:'research.ask',input:{contextId:account.contextId,turnId:teamHit.turnId,question:'worksheet'}});
       const proof=await browser('workspace',stage(teamHit.turnId,'check'));
       assert.equal(proof.checked,true);assert.ok(!('results' in proof));
+      // Widen a question from one private project. No local project name,
+      // excerpt or query belongs in the team response or on the server.
+      async function keepPrivate(name:string,note:string){
+        const contextId=account.contextId;
+        const {id}=await browser('workspace',{op:'project.add',input:{contextId,name}});
+        const run=(op:string,fields:Data)=>browser('workspace',{projectId:id,op,input:{contextId,...fields}});
+        const {workItemId}=await run('work.create',{kind:'feature',title:'Check the latest evidence'});
+        const {taskId}=await run('task.create',{workItemId,expectedRevision:'1',target:'checkout',objective:'Read the logs'});
+        const {sessionId}=await run('session.open',{workItemId,taskId});
+        const scope={workItemId,taskId,sessionId};
+        const checkpoint=async(nextStep:string,baseRevision:string)=>{
+          const draft=await run('work.saveDraft',{...scope,baseRevision,expectedRevision:'0',patch:{nextStep}});
+          return run('work.save',{...scope,expectedRevision:baseRevision,draftId:draft.draftId,draftRevision:draft.revision});
+        };
+        await checkpoint(note,'0');
+        return {id,checkpoint,run};
+      }
+      const local=await keepPrivate('Spruce','privateorchid worksheet for secretcedar');
+      const excluded=await keepPrivate('Alder','carboniferous estimates for planner');
+      const narrowed=await local.run('research.open',{question:'worksheet'});
+      assert.ok(narrowed.results.some((r:Data)=>r.excerpt.includes('secretcedar')));
+      const both=await browser('workspace',stage(narrowed.turnId,'widen',{scope:'team'}));
+      assert.deepEqual(both.coverage.map((r:Data)=>[r.scope,r.matches]),[['private',1],['team',1]]);
+      assert.equal(both.compareScopes,true);
+      assert.equal(both.answer.kind,'abstain');
+      assert.doesNotMatch(JSON.stringify(both),/Spruce|secretcedar|privateorchid/);
+      assert.ok(!JSON.stringify(both).includes(local.id)&&!JSON.stringify(both).includes(excluded.id));
+      const filtered=await browser('workspace',stage(both.turnId,'ask',{question:'carboniferous'}));
+      assert.equal(filtered.coverage[0].matches,0);
+      assert.equal(filtered.compareScopes,false);
+      const again=await browser('workspace',stage(filtered.turnId,'ask',{question:'privateorchid worksheet'}));
+      assert.equal(again.coverage[0].matches,1);
+      await local.checkpoint('privateorchid worksheet for revisedcedar','1');
+      await hidden(stage(again.turnId,'check'));
+      await hidden(stage(again.turnId,'ask',{question:'worksheet'}));
+      assert.equal(disclosedQuestion,false);
       const update=await command('propose',{expectedRevision:(await command('list',{})).revision,kind:'fact',
         taskId:assigned.taskId,sourceId,sourceRevision:'1',replaces:teamHit.results[0].knowledgeId,
         title:'Updated worksheet',text:'A corrected worksheet observation.'});
@@ -400,7 +438,7 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
           pcm.writeUInt32LE(16000,24);pcm.writeUInt32LE(32000,28);pcm.writeUInt16LE(2,32);
           pcm.writeUInt16LE(16,34);pcm.write('data',36);pcm.writeUInt32LE(pcm.length-44,40);
           const speech:string[]=[];
-          await page.route(base+'/api/provider-status',(route:any)=>route.fulfill({json:{chat:true,speak:true,talkLocal:true}}));
+          await page.route(base+'/api/provider-status',(route:any)=>route.fulfill({json:{chat:true,speak:true,speakLocal:true,chatLocal:true,talkLocal:true,revision:'7'.repeat(64)}}));
           await page.route(base+'/api/ask',(route:any)=>route.fulfill({json:{text:'No open work.'}}));
           await page.route(base+'/api/speak',(route:any)=>{
             speech.push(route.request().postData());
@@ -435,6 +473,19 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
             assert.equal(speech.length,1);
             await page.evaluate('window.dispatchEvent(new Event("blur"))');
             assert.equal(await page.locator('dialog [data-act=team-board]').count(),0);
+            await page.locator('[data-act=adaptive-research]').first().click();
+            const ask=page.locator('[data-ad-form=research-ask]');
+            await ask.locator('[name=question]').fill('privateorchid worksheet');
+            await ask.locator('[type=submit]').click();
+            await page.locator('[data-ad-action=research-team]').click();
+            await page.getByRole('button',{name:'Search Dispatch',exact:true}).click();
+            const widened=page.locator('[data-stage=team]');
+            await widened.waitFor();
+            assert.match(await widened.innerText(),/Private work · 1 match/);
+            assert.doesNotMatch(await widened.innerText(),/revisedcedar|privateorchid/);
+            await page.locator('[data-board-act=close]').click();
+            assert.equal(disclosedQuestion,false);
+            assert.equal(speech.length,1);
             await open();
             assert.ok(!(await page.locator('body').innerText()).includes(canary));
             assert.ok(!(await page.locator('body').ariaSnapshot()).includes(canary));

@@ -1936,18 +1936,7 @@ async function action(id,i){
         scope=r.projectId;await load(scope);
         await enter(rows.find(t=>t.reference==='INC-42'));
       });
-    case 'directory':{
-      if(!mode.central||!account.capabilities?.includes('teamBoard.v1'))throw Error('Shared projects are unavailable.');
-      // No capture, pending synthesis or playback may overlap the protected view.
-      pauseAudio();
-      const {contextId,profileId}=account;
-      const current=()=>mode.central&&account.profileId===profileId&&account.contextId===contextId;
-      board.open({current,call:()=>api('workspace',{op:'team.directory',input:{contextId}}),
-        select:projectId=>board.open({current,projectId,contextId,
-          privateCall:(op,input={})=>api('workspace',{op,input:{contextId,...input}}),
-          call:(op,input={})=>api('workspace',{op,projectId,input:{contextId,...input}})})});
-      return;
-    }
+    case 'directory':return sharedDirectory();
     case 'scope':return popup('Project scope',`<div class="dialoglist">
       ${item('scope-set','stack','All projects','',-1)}
       ${account.projects.map((p,i)=>item('scope-set','folder',p.name,p.lab?'Fictional lab':'Filter Assistant',i)).join('')}
@@ -2443,6 +2432,19 @@ function journeyPanel(){
       if(target==='docs'||target==='files')return action('tab',target);
     }});
 }
+function sharedDirectory(study,filter){
+  if(!mode.central||!account.capabilities?.includes('teamBoard.v1'))throw Error('Shared projects are unavailable.');
+  // Queries and excerpts never travel in the directory or board request.
+  // The private project is pinned separately from the managed project.
+  pauseAudio();
+  const {contextId,profileId}=account;
+  const current=()=>mode.central&&account.profileId===profileId&&account.contextId===contextId;
+  const privateCall=(op,input={})=>api('workspace',{op,projectId:filter,input:{contextId,...input}});
+  board.open({current,study,privateCall,call:()=>api('workspace',{op:'team.directory',input:{contextId}}),
+    select:(projectId,turn)=>board.open({current,study:turn,privateCall,projectId,contextId,
+      call:(op,input={})=>api('workspace',{op,projectId,input:{contextId,...input}})})});
+}
+
 function adaptivePanel(pane,initialGoalId){
   const chosen=screen==='workspace'?project:displayProject();
   const target=chosen||project;
@@ -2480,6 +2482,9 @@ function adaptivePanel(pane,initialGoalId){
       const sessionBound=/^(goal|skill|delivery|file|document)\./.test(op)||op==='context.import';
       return api('workspace',{op,projectId:research?researchId:projectId,input:{contextId,...(sessionBound?ids:{}),...input}},undefined,signal);
     },
+    continueTeam:mode.central&&supportsAdaptive('teamBoard.v1')?
+      (turnId,scope)=>navigateFromPanel(()=>sharedDirectory({turnId,scope:'private',nextScope:'team'},
+        scope==='project'?researchProject?.id:undefined)):undefined,
     openHit:hit=>navigateFromPanel(async()=>{hits=[hit];await action('open-hit',0)}),
     openInbox:()=>navigateFromPanel(()=>action('inbox')),
     openDocument:documentId=>navigateFromPanel(async()=>{

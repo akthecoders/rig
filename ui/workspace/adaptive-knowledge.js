@@ -555,6 +555,10 @@ function researchView(s,t){
       ${result.answer?.kind==='passage'&&result.results.length?`<blockquote>${esc(result.answer.text)}</blockquote><small>From evidence ${esc(result.answer.citations.join(', '))}</small>`:
         result.answer?.kind==='abstain'&&!s.shortlist?.answer?'<strong>No supported answer yet</strong>':''}
       <small>${esc(result.checked.join(' · '))}${result.truncated?' · Bounded results':''}</small></div>
+      ${s.teamSearch&&result.turnId&&!s.shortlist?.preview?`<article class="ad-card">
+        <h4>Continue with team knowledge</h4>
+        <p>Choose a shared project to check its published guidance. Rig matches this question locally and clears private excerpts when you leave.</p>
+        ${btn('research-team','Choose a shared project')}</article>`:''}
       ${researchSources(s,t)}
       ${directView(s,t)}
       <div class="ad-cards">${result.results.map((hit,index)=>{
@@ -603,6 +607,7 @@ export function knowledgeView(pane,state,t) {
 export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
   if(pane==='research'){
     if(action==='load'){
+      s.teamSearch=!!binding.continueTeam;
       s.comparisonAvailable=binding.comparisonAvailable;s.researchLabel=binding.researchLabel;
       s.researchScope=s.researchLabel?'project':'all';
       return;
@@ -634,6 +639,12 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
     if(action==='research-compare-stop'){
       if(Date.now()-s.comparisonStarted<55_000)await call('research.stop',{turnId:s.comparison.turnId});
       s.comparison=s.comparisonQuestion=undefined;
+    }
+    if(action==='research-team'){
+      if(!s.teamSearch||!s.research?.turnId||s.shortlist?.preview)throw Error('Review the current question first.');
+      const {turnId}=s.research;
+      if((await call('research.check',{turnId})).current!==true)throw Error('Refresh the private search.');
+      return binding.continueTeam(turnId,s.researchScope);
     }
     if(action==='research-open-hit')await binding.openHit(s.research.results[Number(id)]);
     return;

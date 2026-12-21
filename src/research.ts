@@ -12,10 +12,21 @@ export {researchAnchors,researchAnchorMatches,researchPassage,type ResearchAncho
 // Carry search context and proofs across turns. Revalidate visibility and inputs every time.
 // The protected board has its own leased, non-printing presentation channel.
 type Scope={id:string;name:string;generation:string};
+export type ResearchCoverage={matches:number;truncated:boolean;conflict:boolean};
 export type ResearchTurn=Focus&{namedSubject?:string;restriction?:Restriction;filter?:string;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];question:string;mode:string;basis:Scope[];
-  scopeTruncated:boolean;evidenceBasis:Record<string,string>;localBasis:string;localProof?:Record<string,{input:string;hits:string;bound?:boolean}>};
+  scopeTruncated:boolean;evidenceBasis:Record<string,string>;localBasis:string;localProof?:Record<string,{input:string;hits:string;bound?:boolean}>;
+  privateCoverage?:ResearchCoverage;consultedSnapshots?:boolean};
 export type ResearchBasis=Pick<ResearchTurn,'filter'|'lookup'|'anchors'|'focus'|'facet'|'subjects'|'scopeTruncated'|'evidenceBasis'|'localBasis'|'localProof'>&{
-  basis:Pick<Scope,'id'|'generation'>[]};
+  basis:Pick<Scope,'id'|'generation'>[];consultedSnapshots?:boolean};
+
+// Keep the original private filter separate from the selected team board.
+// Drop project names, answer subjects, question text and any pending reviews.
+export function privateResearchBasis(turn:ResearchTurn):ResearchBasis{
+  const {filter,lookup,anchors,focus,facet,subjects,scopeTruncated,localBasis,localProof,evidenceBasis,consultedSnapshots}=turn;
+  const basis=turn.basis.map(({id,generation})=>({id,generation}));
+  if(filter!==undefined&&(basis.length!==1||basis[0].id!==filter))missing();
+  return {filter,lookup,anchors,focus,facet,subjects,scopeTruncated,localBasis,localProof,evidenceBasis,basis,consultedSnapshots};
+}
 
 export function researchSubject(value:unknown,previousWords?:string[],previousAnchors:ResearchAnchor[]=[]){
   const subject=prepareResearchQuestion(textField(value,300),previousWords,previousAnchors);
@@ -74,8 +85,9 @@ function checkSnapshots(selected:Scope[],reader:ReturnType<typeof snapshotReader
 }
 
 type Search=Pick<ResearchTurn,'lookup'|'anchors'|'focus'|'facet'|'subjects'>;
+export type ResearchRequest=Search&Pick<ResearchTurn,'question'|'words'|'restriction'>;
 const searchKey=(q:Search)=>digest([q.lookup,q.anchors,q.focus??[],q.facet??null,q.subjects??null]);
-function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search,previous?:ResearchBasis,reader?:Reader){
+function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search,previous?:ResearchBasis,reader?:Reader,strict=false){
   type Hit=Data&{title:string;terms?:number};
   const results:Hit[]=[],legacy:Hit[]=[],oldHashes:string[]=[],newHashes:string[]=[];
   const localProof:NonNullable<ResearchTurn['localProof']>={};
@@ -85,6 +97,9 @@ function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search
   for(const project of selected){
     const projection=savedProjection(db,project.id,actor);
     const input=digest([project.name,project.generation,projection.stamp()]);
+    // Managed continuity depends on every earlier scope. A changed private
+    // input invalidates the thread even if the newest predicate misses it.
+    if(strict&&previous?.localProof?.[project.id]?.input!==input)stale();
     const read=(q:Search,relation?:Reader)=>{
       const local=projection.search(q.lookup,q.anchors,q.focus,q,relation);
       const hits=local.results.map(hit=>({...hit,projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,tier:'private'}));
@@ -121,10 +136,29 @@ function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search
   return {results,truncated,localBasis:request?digest([searchKey(request),newHashes]):'',localProof};
 }
 
-export function verifyResearchBasis(db:DatabaseSync,actor:string,previous:ResearchBasis,eligible:()=>Scope[],mapped:(projectId:string)=>Data[]){
-  const {selected}=select(eligible(),previous,previous.filter);
+export function verifyResearchBasis(db:DatabaseSync,actor:string,previous:ResearchBasis,eligible:()=>Scope[],mapped:(projectId:string)=>Data[],strict=false){
+  const {selected,scopeTruncated}=select(eligible(),previous,previous.filter);
+  if(strict&&scopeTruncated!==previous.scopeTruncated)stale();
   checkSnapshots(selected,snapshotReader(mapped),previous);
-  savedWork(db,actor,selected,undefined,previous);
+  savedWork(db,actor,selected,undefined,previous,undefined,strict);
+}
+
+// A managed follow-up may repeat only the private tiers already consulted.
+// Match locally using the same prepared question as the managed tiers. No
+// previous answer, named-subject substitution or excerpt crosses this API.
+export function followPrivateResearch(db:DatabaseSync,actor:string,previous:ResearchBasis,request:ResearchRequest,
+  eligible:()=>Scope[],mapped:(projectId:string)=>Data[]){
+  const {filter}=previous;
+  const {selected,scopeTruncated}=select(eligible(),previous,filter);
+  if(scopeTruncated!==previous.scopeTruncated)stale();
+  const reader=snapshotReader(mapped);
+  checkSnapshots(selected,reader,previous);
+  // A narrower private follow-up may still hold old snapshot proofs for
+  // revocation. Those proofs do not authorize searching that tier again.
+  if(previous.consultedSnapshots&&selected.some(project=>previous.evidenceBasis[project.id]===undefined))stale();
+  const {turn}=projectResearch(db,actor,filter,eligible,previous,selected,scopeTruncated,reader,
+    request,previous.consultedSnapshots?'context':'private',true);
+  return {basis:privateResearchBasis(turn),coverage:turn.privateCoverage};
 }
 
 export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:string|undefined,
@@ -140,15 +174,26 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   const {question,words,lookup,anchors}=reprojection||op==='research.widen'?previous!:researchSubject(input,previous?.words,previous?.anchors);
   const priorRestriction=previous?.restriction??(previous&&answerRestriction(previous.question,previous.anchors));
   const restriction=reprojection||op==='research.widen'?priorRestriction:answerRestriction(question,anchors,priorRestriction);
-  const absence=restriction==='absence';
   const policy=reprojection||op==='research.widen'?{facet:previous!.facet,subjects:previous!.subjects}:contextFocus(question,anchors,previous);
-  const focus=reprojection||op==='research.widen'?previous?.focus??[]:previous||absence||policy.facet?evidenceFocus(question,anchors,policy.facet,policy.subjects):[];
+  const focus=reprojection||op==='research.widen'?previous?.focus??[]:previous||restriction==='absence'||policy.facet?evidenceFocus(question,anchors,policy.facet,policy.subjects):[];
   const mode=op==='research.widen'?'context':a.mode??previous?.mode??'auto';
   if(!['auto','private','context'].includes(mode))fail(400,'Choose a research scope.');
+  const {turn,result}=projectResearch(db,actor,filter,eligible,previous,selected,scopeTruncated,reader,
+    {question,words,lookup,anchors,focus,...policy,restriction},mode);
+  return {turnId:save(turn),...result};
+}
+
+function projectResearch(db:DatabaseSync,actor:string,filter:string|undefined,eligible:()=>Scope[],
+  previous:ResearchBasis|undefined,selected:Scope[],scopeTruncated:boolean,reader:ReturnType<typeof snapshotReader>,
+  request:ResearchRequest,mode:string,strict=false){
+  const {question,words,lookup,anchors,focus=[],restriction,facet,subjects}=request;
+  const policy={facet,subjects};
+  const absence=restriction==='absence';
   const needLive=restriction==='coverage'||absence;
   const readClaim=needLive?undefined:privateReader(question,policy);
-  const {results,localBasis,localProof,truncated:localTruncated}=savedWork(db,actor,selected,{lookup,anchors,focus,...policy},previous,readClaim);
+  const {results,localBasis,localProof,truncated:localTruncated}=savedWork(db,actor,selected,{lookup,anchors,focus,...policy},previous,readClaim,strict);
   let truncated=scopeTruncated||localTruncated;
+  let incompleteSnapshot=false;
   const checked=['Private saved work'];
   const factual=/\?|^\s*(?:please\s+)?(?:tell me\s+)?(?:who|what|when|where|why|how|which|is|are|was|were|can|could|did|does|do|should)\b|\b(?:whether|why|how many)\b/i.test(question);
   const direct=results.length===1&&results[0].match==='phrase'&&!needLive&&!factual&&!truncated&&
@@ -161,6 +206,7 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
     for(const project of selected){
       let bytes=0;
       for(const r of reader.snapshots(project)){
+        if(r.complete!==true)incompleteSnapshot=true;
         bytes+=r.bytes??Buffer.byteLength(r.text);
         if(bytes>snapshotByteLimit){truncated=true;break}
         if(sensitive(r.name))continue;
@@ -211,7 +257,10 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   if(answer.kind==='passage')reason='Passage '+answer.citations[0]+' records the requested detail in the cited revision.';
   const namedSubject=filter&&!anchors.length&&answer.kind==='passage'&&readClaim&&
     /^[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+){0,6}$/u.test(readClaim.subject)?readClaim.subject:undefined;
-  const turnId=save({question,filter,mode,words,lookup,anchors,focus,...policy,restriction,namedSubject,basis:selected,scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis,localProof});
-  return {turnId,status,reason,answer,checked,truncated,terms:lookup,results:displayed,
-    canWiden:checked.length===1,externalReads:0};
+  const privateCoverage={matches:displayed.length,truncated:truncated||incompleteSnapshot,
+    conflict:!!competing.length||!!inside.length||differentAccounts(displayed)};
+  const turn={question,filter,mode,words,lookup,anchors,focus,...policy,restriction,namedSubject,basis:selected,
+    scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis,localProof,privateCoverage,consultedSnapshots:checked.length>1};
+  return {turn,result:{status,reason,answer,checked,truncated,terms:lookup,results:displayed,
+    canWiden:checked.length===1,externalReads:0}};
 }

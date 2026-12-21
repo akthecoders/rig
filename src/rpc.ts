@@ -20,7 +20,7 @@ import {privateConnectors} from './research-connectors.ts';
 import {directResearch} from './direct/research.ts';
 import {parseSelection} from './retrieval/selection.ts';
 import {shortlist,parseResearchAnswer} from './retrieval/shortlist.ts';
-import {research,verifyResearchBasis,type ResearchTurn} from './research.ts';
+import {research,verifyResearchBasis,followPrivateResearch,type ResearchTurn} from './research.ts';
 import {stagedResearch,isStagedResearch,type StagedResearchTurn} from './context/research-stages.ts';
 import {createRevisionMonitor} from './context/revision-monitor.ts';
 import {createRepoTracking} from './context/tracking.ts';
@@ -1607,7 +1607,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(isStagedResearch(prior)&&prior.projectId!==projectId)missing();
       const {result,next}=await stagedResearch(q.input,projectId,prior as ResearchTurn|StagedResearchTurn,{
         readBoard:()=>device.board(projectId,'list',{},randomUUID(),contextId,false,checkAccess),
-        checkPrivate:seed=>verifyResearchBasis(db,actor,seed,()=>eligibleResearchProjects(),key=>mapped(key,contextId)),
+        checkPrivate:seed=>verifyResearchBasis(db,actor,seed,()=>eligibleResearchProjects(seed.filter),key=>mapped(key,contextId),true),
+        searchPrivate:(seed,request)=>followPrivateResearch(db,actor,seed,request,
+          ()=>eligibleResearchProjects(seed.filter),key=>mapped(key,contextId)),
         checkAccess
       }).catch(error=>{
         if(error?.code==='STALE_REVISION'||error?.code==='NOT_AVAILABLE')handles.delete(turnId);

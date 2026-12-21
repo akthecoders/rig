@@ -1,7 +1,9 @@
 import {digest,fail,isRecord,missing,stale,type Data} from '../contracts.ts';
 import {compareServiceEvidence,controlledEvidenceBasis,type FixtureAgreement} from '../controlled-research.ts';
 import {sensitive} from '../local-search.ts';
-import {researchSubject,type ResearchAnchor,type ResearchBasis,type ResearchTurn} from '../research.ts';
+import {privateResearchBasis,researchSubject,type ResearchAnchor,type ResearchBasis,type ResearchCoverage,
+  type ResearchRequest,type ResearchTurn} from '../research.ts';
+import {differences,statement} from '../evidence-comparison.ts';
 import {supportsContext,supportsTopic,topicalTerms} from '../research-evidence.ts';
 import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,type Focus,type Restriction} from '../research-answer.ts';
 import {procedure} from '../../server/pattern-catalog.ts';
@@ -26,11 +28,19 @@ const revision=(value:unknown):value is string=>value==='0'||typeof value==='str
 type View={incarnation:string;policyVersion:string;visibilityVersion:string;generation:string};
 type BoardSnapshot={board:Data;view:View;basis:string;until:number;checkedAt:number};
 export type StagedResearchTurn=Focus&{restriction?:Restriction;kind:'staged-research';projectId:string;scope:Stage;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];
-  boardBasis:string;view:View;privateBasis:ResearchBasis;dataset?:Dataset;connectedBasis?:string;agreement?:FixtureAgreement};
+  boardBasis:string;view:View;privateBasis:ResearchBasis;privateCoverage:ResearchCoverage;dataset?:Dataset;connectedBasis?:string;agreement?:FixtureAgreement};
 export function isStagedResearch(value:unknown):value is StagedResearchTurn{
   return isRecord(value)&&value.kind==='staged-research';
 }
-type Access={readBoard:()=>Promise<Data>;checkAccess:()=>void;checkPrivate:(basis:ResearchBasis)=>void};
+type Access={readBoard:()=>Promise<Data>;checkAccess:()=>void;checkPrivate:(basis:ResearchBasis)=>void;
+  searchPrivate?:(basis:ResearchBasis,request:ResearchRequest)=>{basis:ResearchBasis;coverage:ResearchCoverage}};
+type Coverage=ResearchCoverage&{scope:Stage|'private'};
+
+function summarize(scope:Stage,results:Data[],truncated:boolean):Coverage{
+  const conflict=results.some(hit=>hit.competingPassages)||differentAccounts(results)||
+    differences(results.map(hit=>statement(hit.excerpt))).length>0;
+  return {scope,matches:results.length,truncated,conflict};
+}
 
 async function freshBoard(access:Access,previous?:StagedResearchTurn):Promise<BoardSnapshot>{
   access.checkAccess();
@@ -94,7 +104,7 @@ function sharedHits(projectId:string,stage:'team'|'organization',board:Data,look
 export async function stagedResearch(a:Data,projectId:string,previous:ResearchTurn|StagedResearchTurn,access:Access):
   Promise<{result:Data;next?:StagedResearchTurn}>{
   const prior=isStagedResearch(previous)?previous:undefined;
-  const privateBasis=prior?.privateBasis??privateSeed(previous);
+  let privateBasis=prior?.privateBasis??privateSeed(previous);
   if(prior&&projectId!==prior.projectId)missing();
   const {action,scope,dataset,question}=a;
   if(!['widen','ask','check','stop'].includes(action)||action!=='widen'&&(scope!==undefined||dataset!==undefined)||
@@ -105,6 +115,10 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
   const approvedScope=prior?phases[phases.indexOf(prior.scope)+1]:phases[0];
   if(action==='widen'&&(!approvedScope||scope!==approvedScope||
     (scope==='connected'?!datasets.includes(dataset):dataset!==undefined)))fail(400,'Approve the next research scope.');
+  // Reject unsafe or malformed questions before even requesting a board
+  // refresh. Board transport never receives the question or derived terms.
+  const follow=action==='ask'?researchSubject(question,prior!.words,prior!.anchors):undefined;
+  const searchPrivate=follow?access.searchPrivate??missing():undefined;
   access.checkPrivate(privateBasis);
   const start=await freshBoard(access,prior);
   const lease=(until:number)=>{
@@ -122,12 +136,37 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
   }
 
   const nextScope=action==='widen'?approvedScope:prior!.scope;
-  const {words,lookup,anchors}=action==='ask'?researchSubject(question,prior!.words,prior!.anchors):previous;
+  const {words,lookup,anchors}=follow??previous;
   const policy=action==='ask'?contextFocus(question,anchors,prior!):{facet:previous.facet,subjects:previous.subjects};
   const request=action==='ask'?question:isStagedResearch(previous)?'':previous.question;
   const priorRestriction=previous.restriction??(!isStagedResearch(previous)?answerRestriction(previous.question,previous.anchors):undefined);
   const restriction=action==='ask'?answerRestriction(question,anchors,priorRestriction):priorRestriction;
   const focus=action==='ask'?evidenceFocus(question,anchors,policy.facet,policy.subjects):previous.focus??[];
+  // The initial private projection has already been checked. Reuse only
+  // its aggregate when widening. A new question needs a new private search
+  // against the same inputs, never a count borrowed from the original ask.
+  let privateCoverage=previous.privateCoverage;
+  if(searchPrivate){
+    const refreshed=searchPrivate(privateBasis,{question,words,lookup,anchors,focus,...policy,restriction});
+    privateBasis=refreshed.basis;
+    privateCoverage=refreshed.coverage;
+  }
+  if(!privateCoverage){
+    if(privateBasis.basis.length)stale();
+    privateCoverage={matches:0,truncated:privateBasis.scopeTruncated,conflict:false};
+  }
+  const {matches,truncated,conflict}=privateCoverage;
+  const coverage:Coverage[]=[{scope:'private',matches,truncated,conflict}];
+  // Earlier scopes are recomputed in this one currently authorized board
+  // read. Only the current tier can contribute rows or quoted passages.
+  let current:Data[]=[];
+  for(const stage of ['team','organization'] as const){
+    const hits=sharedHits(projectId,stage,start.board,lookup,anchors,focus,policy);
+    current=hits.slice(0,maxResults);
+    coverage.push(summarize(stage,current,hits.length>maxResults));
+    if(stage===nextScope)break;
+  }
+  check();
   const connectedDataset=nextScope==='connected'?(prior?.dataset??dataset) as Dataset:undefined;
   let result:Data,until=start.until,connectedBasis:string|undefined,agreement:FixtureAgreement|undefined;
   if(connectedDataset){
@@ -144,31 +183,37 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
     until=Math.min(until,latest.until);
     connectedBasis=comparison.basis;
     agreement=comparison.agreement;
-    result={...comparison.result,synthetic:true,answer:{kind:'abstain',citations:[]}};
+    const {terms,...visible}=comparison.result;
+    coverage.push(summarize('connected',visible.results,visible.truncated));
+    result={...visible,synthetic:true,answer:{kind:'abstain',citations:[]}};
   }else{
     if(nextScope==='connected')missing();
-    const hits=sharedHits(projectId,nextScope,start.board,lookup,anchors,focus,policy),results=hits.slice(0,maxResults);
-    const answer=groundedAnswer(request,lookup,anchors,results,!!restriction||hits.length>maxResults,policy.facet,focus);
+    const results=current;
+    const blocked=!!restriction||coverage.some(row=>row.truncated||row.conflict||
+      row.scope!==nextScope&&row.matches>0);
+    const answer=groundedAnswer(request,lookup,anchors,results,blocked,policy.facet,focus);
     const reason=answer.kind==='passage'?'Passage '+answer.citations[0]+' records the requested detail in the published revision.':differentAccounts(results)?
       'The published passages give distinct accounts. Compare the cited revisions.':results.some(hit=>hit.competingPassages)?
       'Published passages contain competing or qualified observations. Review the cited revision.':results.some(hit=>hit.correction)?'A published correction matched. Check the cited revision.':
       results.length?'Published evidence matched. Check the cited revisions before reaching a conclusion.':
       'No matching published evidence was visible in this scope.';
-    result={status:results.length?'partial':'unknown',reason,answer,checked:[labels[nextScope]],terms:lookup,
-      results,truncated:hits.length>maxResults,externalReads:0};
+    result={status:results.length?'partial':'unknown',reason,answer,checked:[labels[nextScope]],
+      results,truncated:coverage.at(-1)!.truncated,externalReads:0};
   }
   access.checkPrivate(privateBasis);
+  const compareScopes=coverage.filter(row=>row.matches>0).length>1;
+  if(compareScopes)result.reason+=' More than one scope matched. Compare their revisions separately before drawing a conclusion.';
+  if(coverage.some(row=>row.scope!==nextScope&&row.truncated))result.reason+=' An earlier search had incomplete coverage.';
+  if(coverage.some(row=>row.scope!==nextScope&&row.conflict))result.reason+=' Review the differing accounts in the earlier scope.';
   const nextStage=phases[phases.indexOf(nextScope)+1];
-  const next:StagedResearchTurn={kind:'staged-research',projectId,scope:nextScope,words,lookup,anchors,focus,...policy,restriction,privateBasis,
+  const next:StagedResearchTurn={kind:'staged-research',projectId,scope:nextScope,words,lookup,anchors,focus,...policy,restriction,privateBasis,privateCoverage,
     boardBasis:start.basis,view:start.view,dataset:connectedDataset,connectedBasis,agreement};
-  return {next,result:{...result,checkedAt:start.checkedAt,scope:nextScope,canWiden:!!nextStage,nextScope:nextStage,...lease(until)}};
+  return {next,result:{...result,coverage,compareScopes,checkedAt:start.checkedAt,scope:nextScope,canWiden:!!nextStage,nextScope:nextStage,...lease(until)}};
 }
 
 function privateSeed(previous:ResearchTurn|StagedResearchTurn):ResearchBasis{
-  if(isStagedResearch(previous)||previous.filter!==undefined||!Array.isArray(previous.basis)||
+  if(isStagedResearch(previous)||previous.filter!==undefined&&!uuid(previous.filter)||!Array.isArray(previous.basis)||
     !Array.isArray(previous.lookup)||!Array.isArray(previous.words)||!Array.isArray(previous.anchors)||
     !isRecord(previous.evidenceBasis)||typeof previous.localBasis!=='string')missing();
-  const {lookup,anchors,focus,facet,subjects,scopeTruncated,localBasis,localProof,evidenceBasis}=previous;
-  const basis=previous.basis.map(({id,generation})=>({id,generation}));
-  return {lookup,anchors,focus,facet,subjects,scopeTruncated,localBasis,localProof,evidenceBasis,basis};
+  return privateResearchBasis(previous);
 }

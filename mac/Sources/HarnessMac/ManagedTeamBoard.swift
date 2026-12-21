@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private struct TeamReply<Result: Decodable>: Decodable {
+struct TeamReply<Result: Decodable>: Decodable {
     let result: Result
 }
 
@@ -12,9 +12,10 @@ struct TeamProject: Decodable, Identifiable, Equatable {
 
 private typealias TeamBoardLease = ManagedTeamLease<TeamBoardSnapshot>
 
-private struct ManagedTeamLease<Content: Decodable & Equatable>: Decodable {
+struct ManagedTeamLease<Content: Decodable & Equatable>: Decodable {
     struct Authority: Decodable, Equatable {
         let contextId, scopeId, incarnation, policyVersion, visibilityVersion: String
+        let generation:String?
         var stamp: String { [incarnation, policyVersion, visibilityVersion].joined(separator: ":") }
     }
 
@@ -335,7 +336,7 @@ private struct TeamPatternChange: Equatable {
     }
 }
 
-private func teamUUID(_ text: String) -> Bool {
+func teamUUID(_ text: String) -> Bool {
     UUID(uuidString: text)?.uuidString.lowercased() == text
 }
 
@@ -349,14 +350,18 @@ private func teamCounter(_ value: String) -> Bool {
 }
 
 private struct TeamScope: Equatable {
-    let context, profile, workspaceProject: String
+    let context, profile, workspaceProject, session: String
+    let research:Bool
 
     @MainActor init?(_ m: RigState) {
         guard m.capabilities.contains("macTeamBoard.v1"), teamUUID(m.context), !m.profileID.isEmpty,
-              !m.busy, !m.legacy, !m.making else { return nil }
+              !m.busy, !m.legacy, !m.making, m.voice.idle, !m.voice.conversing,
+              m.workVoice.idle, !m.workVoice.conversing, m.guide.voice.idle else { return nil }
         context = m.context
         profile = m.profileID
         workspaceProject = m.activeProject
+        session = m.session
+        research = m.capabilities.contains("centralBoard.v1") && m.capabilities.contains("research.v1")
     }
 }
 
@@ -453,12 +458,13 @@ private struct TeamChange {
 @MainActor @Observable
 private final class TeamBoardOverlay: PrivateOverlay {
     enum Stage: Equatable {
-        case hidden, loading, directory, board, rechecking, sending, unavailable, expired, changed, saved, uncertain
+        case hidden, loading, directory, board, searching, study, rechecking, sending, unavailable, expired, changed, saved, uncertain
 
         var message: String {
             switch self {
             case .hidden: "Choose Show shared projects to check your current access."
             case .loading: "Checking access…"
+            case .searching: "Checking evidence and current access…"
             case .rechecking: "Checking the board before sending your change…"
             case .sending: "Sending your confirmed change…"
             case .unavailable: "Rig could not verify access. Check the shared projects to try again."
@@ -466,11 +472,11 @@ private final class TeamBoardOverlay: PrivateOverlay {
             case .changed: "The board or your access changed. Check the shared projects and review the current board."
             case .saved: "Change recorded. Check the shared projects to see the current board."
             case .uncertain: "Rig could not confirm the outcome. Reopen the board and reconcile the current state before making another change."
-            case .directory, .board: ""
+            case .directory, .board, .study: ""
             }
         }
 
-        var working: Bool { self == .loading || self == .rechecking || self == .sending }
+        var working: Bool { self == .loading || self == .searching || self == .rechecking || self == .sending }
     }
 
     private(set) var stage: Stage = .hidden
@@ -480,6 +486,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
     var board: TeamBoardSnapshot? { lease?.board }
     var edit: TeamEdit?
     private(set) var preview: TeamChange?
+    private(set) var study:ManagedResearchSession?
     var search = ""
     var steps: [String] = []
     private(set) var editError = false
@@ -509,6 +516,8 @@ private final class TeamBoardOverlay: PrivateOverlay {
         edit = nil
         editError = false
         preview = nil
+        study?.clear()
+        study = nil
         directory = []
         search = ""; steps = []
         project = nil
@@ -519,7 +528,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
     }
 
     func visible(_ m: RigState) -> Bool {
-        (stage == .board || stage == .directory) && valid(m, request)
+        (stage == .board || stage == .directory || stage == .study) && valid(m, request)
     }
 
     private func valid(_ m: RigState, _ id: UUID) -> Bool {
@@ -597,11 +606,20 @@ private final class TeamBoardOverlay: PrivateOverlay {
         heartbeat = Task { [weak self, weak m] in
             // No renewal can restore a hidden board or outlive an existing lease.
             while !Task.isCancelled {
-                guard let self, let m, stage == .board, valid(m, id) else { return }
+                guard let self, let m, stage == .board || stage == .study, valid(m, id) else { return }
                 let wait = min(.milliseconds(800), ContinuousClock.now.duration(to: deadline) / 3)
                 do {
                     try await Task.sleep(for: wait)
-                    guard stage == .board, valid(m, id) else { return }
+                    guard valid(m, id) else { return }
+                    if stage == .study, let study, let turn = study.turn {
+                        let expires = try await study.pin.check(turn)
+                        guard !Task.isCancelled, stage == .study, self.study === study, study.turn == turn,
+                              valid(m,id) else { return }
+                        guard ContinuousClock.now < expires else { clear(to:.expired); return }
+                        setDeadline(expires,id:id)
+                        continue
+                    }
+                    guard stage == .board else { return }
                     let (response, expires) = try await Self.fetch(scope, project)
                     guard stage == .board, valid(m, id), !Task.isCancelled else { return }
                     guard lease?.matches(response) == true else { clear(to: .changed); return }
@@ -619,8 +637,79 @@ private final class TeamBoardOverlay: PrivateOverlay {
         clear(to: stage == .sending ? .uncertain : .unavailable)
     }
 
+    func beginResearch(_ m:RigState) {
+        guard stage == .board, visible(m), let scope, scope.research, let project, let lease,
+              study == nil, edit == nil, preview == nil else { return }
+        search = ""
+        steps = []
+        // Retain the board heartbeat while composing the initial question.
+        // No turn exists yet for a managed research check.
+        study = ManagedResearchSession(pin:.init(context:scope.context,project:project.id,
+                                                  stamp:lease.authority.stamp,revision:lease.board.revision))
+    }
+
+    func submit(_ action:ManagedResearchAction, study:ManagedResearchSession, model m:RigState) {
+        guard self.study === study, visible(m), let current = scope, current.research,
+              let project, study.pin.project == project.id, study.pin.context == current.context else { return }
+        let previous = study.turn
+        let target:ManagedResearchScope
+        switch action {
+        case .ask(let question):
+            guard question.utf8.elementsEqual(study.question.utf8),
+                  !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
+            target = previous?.scope ?? .personal
+        case .widen(let dataset):
+            guard let next = previous?.scope.next, study.question.isEmpty,
+                  dataset == (next == .connected ? study.dataset : nil) else { return }
+            target = next
+        case .check, .stop: return
+        }
+        // Supersede any in-flight renewal, retaining its *existing* hard
+        // deadline until this replacement earns a fresh managed lease.
+        heartbeat?.cancel()
+        heartbeat = nil
+        request = UUID()
+        let id = request
+        setDeadline(deadline,id:id)
+        stage = .searching
+        study.question = ""
+        study.reply = nil
+        lease = nil
+        surface?.clear()
+        let pin = study.pin
+        requestTask = Task { [weak self, weak m, weak study] in
+            var unclaimed:ManagedResearchTurn?
+            defer { pin.forget(unclaimed) }
+            do {
+                guard let self, let m, let study, valid(m,id), !Task.isCancelled else { return }
+                let sent = ContinuousClock.now
+                let data = try await Bridge.managedResearch(context:pin.context,project:pin.project,turn:previous,action:action)
+                let reply = try ManagedResearchReply.read(data,scope:target,replacing:previous?.id)
+                let next = ManagedResearchTurn(id:reply.turnId,scope:target)
+                unclaimed = next
+                guard !Task.isCancelled, valid(m,id), self.study === study, study.turn == previous else { return }
+                let expires:ContinuousClock.Instant
+                if target == .personal {
+                    expires = try await pin.check(next)
+                } else {
+                    expires = try pin.expiry(data,turn:next,checking:false,sent:sent)
+                }
+                guard !Task.isCancelled, valid(m,id), self.study === study, study.turn == previous else { return }
+                guard ContinuousClock.now < expires else { clear(to:.expired); return }
+                study.turn = next
+                study.reply = reply
+                unclaimed = nil
+                setDeadline(expires,id:id)
+                stage = .study
+                monitor(m,scope:current,id:id,project:pin.project)
+            } catch {
+                self?.failed(id)
+            }
+        }
+    }
+
     func start(_ action: TeamAction, _ m: RigState) {
-        guard visible(m), let board else { return }
+        guard study == nil, visible(m), let board else { return }
         switch action {
         case .assign:
             guard board.roles.contains(.admin) else { return }
@@ -836,13 +925,14 @@ private struct TeamBoardHost: NSViewRepresentable {
     let m: RigState
     let overlay: TeamBoardOverlay
     let shown: Bool
+    let turn: ManagedResearchTurn?
     @Environment(\.colorScheme) private var scheme
 
     func makeNSView(context: Context) -> TeamBoardSurface { TeamBoardSurface() }
 
     func updateNSView(_ surface: TeamBoardSurface, context: Context) {
         overlay.surface = surface
-        if shown, overlay.visible(m) {
+        if shown, overlay.visible(m), turn == overlay.study?.turn {
             surface.show(AnyView(TeamBoardContent(m: m, overlay: overlay)
                 .environment(\.colorScheme, scheme)
                 .privacySensitive().textSelection(.disabled)
@@ -858,6 +948,7 @@ private struct TeamBoardHost: NSViewRepresentable {
 extension RigState {
     func prepareForTeamBoard() {
         voice.cancel()
+        workVoice.cancel()
         guide.revoke()
     }
 }
@@ -885,7 +976,7 @@ private struct TeamBoardSheet: View {
 
     var body: some View {
         let stage = overlay.stage
-        let shown = stage == .board || stage == .directory
+        let shown = stage == .board || stage == .directory || stage == .study
         VStack(alignment: .leading, spacing: 14) {
             Label("Team board", systemImage: "lock.shield").font(.title2.bold())
             Text("Shared work in the test organization").foregroundStyle(.secondary)
@@ -894,7 +985,7 @@ private struct TeamBoardSheet: View {
                 if stage.working { ProgressView(stage.message) }
                 else { Text(stage.message).foregroundStyle(.secondary) }
             }
-            TeamBoardHost(m: m, overlay: overlay, shown: shown)
+            TeamBoardHost(m: m, overlay: overlay, shown: shown, turn:overlay.study?.turn)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack {
                 if shown || stage.working {
@@ -926,7 +1017,14 @@ private struct TeamBoardContent: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if overlay.stage == .directory { projects }
-                    if let project = overlay.project, let board = overlay.board {
+                    if let project = overlay.project, let study = overlay.study {
+                        let shown = study.turn
+                        Text(verbatim:project.shareLabel).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                        ManagedResearchPanel(session:study,
+                            current:{ overlay.visible(m) && overlay.study === study && study.turn == shown },
+                            submit:{ if study.turn == shown { overlay.submit($0,study:study,model:m) } },
+                            end:{ if overlay.study === study, study.turn == shown { overlay.invalidate() } })
+                    } else if let project = overlay.project, let board = overlay.board {
                         Text(verbatim: project.shareLabel).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                         if let preview = overlay.preview { confirmation(preview, project) }
                         else if let edit = overlay.edit { editor(edit, board) }
@@ -953,6 +1051,10 @@ private struct TeamBoardContent: View {
     private func overview(_ board: TeamBoardSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
+                if TeamScope(m)?.research == true {
+                    Button("Research across scopes") { overlay.beginResearch(m) }
+                        .accessibilityIdentifier("rig.team.research.start")
+                }
                 if board.roles.contains(.admin) {
                     Button("Assign work") { overlay.start(.assign, m) }
                 }
@@ -1257,7 +1359,7 @@ private struct TeamBoardContent: View {
     }
 }
 
-private struct TeamTextInput: NSViewRepresentable {
+struct TeamTextInput: NSViewRepresentable {
     let label: String
     @Binding var value: String
     let limit: Int

@@ -96,7 +96,9 @@ export class TeamBoard {
     dialog.oncancel=event=>{event.preventDefault();this.close()};
     dialog.addEventListener('close',()=>{if(this.#dialog===dialog)this.close()});
     document.body.append(dialog);
-    this.#binding=binding;
+    const {study,...session}=binding;
+    this.#binding=session;
+    this.#study=study;
     this.#dialog=dialog;
     this.#message('Checking current access…');
     dialog.showModal();
@@ -164,6 +166,12 @@ export class TeamBoard {
       this.#timer=setTimeout(()=>this.#invalidate('The team view expired. Reload to verify access.'),remaining);
       const renewalDelay=Math.max(0,remaining-Math.min(800,Math.floor(record.validForMs/3)));
       this.#renew=setTimeout(()=>void this.#list(true),renewalDelay);
+      if(!refresh&&this.#study?.turnId&&!binding.select){
+        this.#study.signature=this.#studySignature(record.managedView,record.revision);
+        // The directory selection explicitly requested this particular
+        // team. Only the opaque private turn crosses into the leased view.
+        return this.#research('widen');
+      }
       if(!refresh)this.#render();
     }catch{
       if(sequence===this.#sequence&&this.active)this.#invalidate('Team access could not be verified. Reload the board to continue.');
@@ -172,9 +180,11 @@ export class TeamBoard {
 
   #render(){
     if(this.#binding.select){
+      const continuing=!!this.#study?.turnId;
       const rows=this.#record.projects.map(({projectId,shareLabel})=>
-        `<button type="button" data-board-act="select" data-act="team-board" data-id="${esc(projectId)}">${esc(shareLabel)}</button>`);
-      this.#frame('Shared project directory',`<div class="boardBody stack"><p>Local task text stays on this computer.</p>
+        `<button type="button" data-board-act="select" data-act="team-board" data-id="${esc(projectId)}">${continuing?'Search ':''}${esc(shareLabel)}</button>`);
+      this.#frame(continuing?'Continue your question':'Shared project directory',`<div class="boardBody stack">
+        <p>${continuing?'Select a project to search its published knowledge. Your question stays on this device. Only results from the selected scope are shown.':'Local task text stays on this computer.'}</p>
         <div class="dialoglist">${rows.join('')||'<p>No visible shared projects.</p>'}</div></div>`);
       return;
     }
@@ -250,12 +260,16 @@ export class TeamBoard {
   #renderStudy(reply){
     const {scope,nextScope}=this.#study;
     const names={private:'Private work',team:'Team publications',organization:'Approved organization patterns',connected:'Fictional services'};
+    const coverage=(reply?.coverage??[]).map(row=>`<li>${esc(names[row.scope])} · ${esc(row.matches)} ${row.matches===1?'match':'matches'}${row.truncated?' · limited coverage':''}${row.conflict?' · differing accounts':''}</li>`);
     const rows=(reply?.results??[]).map((row,index)=>`<article><strong>${index+1} · ${esc(row.title)}</strong>
       <p>${esc(row.excerpt)}</p><small>${esc([row.projectName,row.sourceId,row.revision&&'Revision '+row.revision,row.capability].filter(Boolean).join(' · '))}</small></article>`);
     this.#frame('Research across scopes',`<div class="boardBody stack" data-stage="${scope}">
       <div class="boardToolbar"><h3>${names[scope]}</h3>${button('research-end','End research')}</div>
       <p>Questions stay on this device. Each search replaces the previous view. Closing this window clears the results.</p>
-      <form data-research>${field('question',reply?'Ask a follow-up':'What do you want to find?', '',300)}
+      ${coverage.length?`<section><h3>Checked for this question</h3><ul>${coverage.join('')}</ul>
+        <small>Only the current scope’s excerpts are shown. Earlier matches are counted again for each follow-up.</small></section>`:''}
+      <form data-research autocomplete="off"><label>${reply?'Ask a follow-up':'What do you want to find?'}
+        <input name="question" maxlength="300" required autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none"></label>
         <button type="submit" class="primary">Search</button></form>
       <p role="status">${esc(reply?.reason??'Start with your saved work and repository context.')}${reply?.truncated?' Some results were omitted.':''}</p>
       ${reply?.answer?.kind==='passage'&&rows.length?`<blockquote>${esc(reply.answer.text)}</blockquote>
@@ -304,7 +318,17 @@ export class TeamBoard {
       const {managedView:view,validForMs}=proof,expires=proofStart+validForMs,wallExpires=proofWall+validForMs;
       const remaining=Math.min(expires-performance.now(),wallExpires-Date.now());
       const signature=this.#studySignature(view);
-      if(view.scopeId!==binding.projectId||view.contextId!==binding.contextId||proof.scope!==target||
+      if(!renew&&target!=='private'){
+        const order=['private','team','organization','connected'],levels=order.indexOf(target)+1;
+        if(!Array.isArray(reply.coverage)||reply.coverage.length!==levels||
+           reply.coverage.some((row,index)=>row.scope!==order[index]||!Number.isSafeInteger(row.matches)||row.matches<0||
+             typeof row.truncated!=='boolean'||typeof row.conflict!=='boolean')||
+           reply.nextScope!==order[levels]||reply.coverage.at(-1).matches!==reply.results.length||
+           reply.compareScopes!==(reply.coverage.filter(row=>row.matches>0).length>1)||
+           reply.results.some(row=>row.tier!==(target==='connected'?'fictional':target))||
+           reply.answer?.kind==='passage'&&reply.coverage.some(row=>row.conflict||row.truncated||row.scope!==target&&row.matches>0))throw Error();
+      }
+      if(view.scopeId!==binding.projectId||view.contextId!==binding.contextId||proof.scope!==target||view.validForMs!==validForMs||
         study.signature&&signature!==study.signature||!Number.isSafeInteger(validForMs)||validForMs<1||validForMs>5000||
         remaining<=0||proof.turnId!==reply.turnId||(!staged||renew)&&proof.checked!==true||
         renew&&reply.turnId!==turnId)throw Error();
@@ -640,7 +664,11 @@ export class TeamBoard {
     if(!this.#usable())return;
     if(this.#binding.select){
       const row=this.#record.projects.find(project=>project.projectId===control.dataset.id);
-      if(id==='select'&&row)this.#binding.select(row.projectId);
+      if(id==='select'&&row){
+        const handoff=this.#study;
+        this.#study=undefined;
+        this.#binding.select(row.projectId,handoff);
+      }
       return;
     }
     if(id==='research-start'&&this.#binding.privateCall&&!this.#study){

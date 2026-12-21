@@ -43,6 +43,11 @@ function group(scope:string, specification:string){
   }
 }
 group('Rig for Mac',String.raw`
+rig.team.research.start = @view
+rig.team.research.question rig.team.research.dataset = @form
+rig.team.research.ask = research.open research.ask research.stage @managed
+rig.team.research.widen = research.stage @managed
+rig.team.research.end = research.stop research.stage @managed
 rig.goal.editChecks rig.goal.resourceFilter = @form
 rig.goal.saveChecks = goal.open goal.revise goal.list file.list goal.get
 rig.goal.findOptions rig.goal.compareMCPNames = goal.options
@@ -227,6 +232,7 @@ research-ask = research.open research.ask research.check
 research-compare = research.compare
 research-compare-stop research-stop = research.stop
 research-widen = research.widen research.check
+research-team = research.check @managed
 research-open-hit = document.get file.open
 map-mode impact-open impact-close impact-path intake-open source-add scan-open remove-open = @view
 sources = @view context.list
@@ -366,11 +372,12 @@ review_checks = @value
 group('board.js',`
 assign handoff withdraw propose promote pattern pattern-promote pattern-withdraw catalog catalog-withdraw = @form
 commit = team.assign team.handoff team.propose team.promote team.withdraw team.pattern
-team-board reload = team.list @managed
+team-board reload = team.list research.stage @managed
 research-start = @form
 widen check = research.stage @managed
 research-next research-end = research.stage research.open research.ask research.stop @managed
-close back search-detail = @view
+close = research.stop research.stage @view
+back search-detail = @view
 `);
 group('files.js',`
 cancel edit import replace = @form
@@ -548,7 +555,7 @@ const componentPolicies=[
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
   ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],
   ['LabDiscoveryPanel.swift sources.js','Rank permitted sources or inspect authorized reads','current catalog and source grant','refresh the scoped inventory and run status'],
-  ['ManagedTeamBoard.swift ResolutionPanel.swift board.js TransientMetric.swift','Read a leased projection or submit an authorized team operation','current tenant, member and source permissions','clear on access loss and reconcile against the service'],
+  ['ManagedTeamBoard.swift ManagedResearch.swift ResolutionPanel.swift board.js TransientMetric.swift','Read a leased projection or submit an authorized team operation','current tenant, member and source permissions','clear on access loss and reconcile against the service'],
   ['NativeSettings.swift settings.html settings.js adaptive-priority.js','Review provider settings or request a scoped model result','saved route and explicit sample or labels','inspect the active configuration and revision'],
   ['settings.intake.js intake.js','Review a subscription or import supplied evidence','current local project and one reviewed request','inspect intake status and refresh the inbox'],
   ['PersonalPresentation.swift preferences.js','Review local presentation and learning choices','current person and selected scope','reload preferences and revision'],

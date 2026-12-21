@@ -26,10 +26,15 @@ extension Bridge {
         case promote = "team.promote"
         case withdraw = "team.withdraw"
         case pattern = "team.pattern"
+        case researchOpen = "research.open"
+        case researchAsk = "research.ask"
+        case researchStop = "research.stop"
+        case researchStage = "research.stage"
 
         var path: String {
             switch self {
-            case .resume, .assign, .handoff, .propose, .promote, .withdraw, .pattern: "/v2/rpc"
+            case .resume, .assign, .handoff, .propose, .promote, .withdraw, .pattern,
+                 .researchOpen, .researchAsk, .researchStop: "/v2/rpc"
             case .confirm: "/v2/resolution"
             default: "/v2/view"
             }
@@ -38,6 +43,7 @@ extension Bridge {
         var responseLimit: Int {
             switch self {
             case .resume, .directory, .teamBoard: 1_048_576
+            case .researchOpen, .researchAsk, .researchStage: 262_144
             default: 8192
             }
         }
@@ -65,6 +71,38 @@ extension Bridge {
 
     static func managedBoard(context: String, project: String) async throws -> Data {
         try await managedTeamRequest(.teamBoard, context: context, project: project)
+    }
+
+    // The private seed has no project filter. Only the local daemon's
+    // managed view route receives the selected shared project identifier.
+    static func managedResearch(context:String, project:String, turn:ManagedResearchTurn?,
+                                action:ManagedResearchAction) async throws -> Data {
+        var fields:[String:String] = [:]
+        if let turn { fields["turnId"] = turn.id }
+        switch action {
+        case .ask(let question):
+            fields["question"] = question
+            if turn == nil || turn?.scope == .personal {
+                return try await managedTeamRequest(turn == nil ? .researchOpen : .researchAsk,
+                                                    context:context,fields:fields)
+            }
+            fields["action"] = "ask"
+        case .widen(let dataset):
+            guard let target = turn?.scope.next, (target == .connected) == (dataset != nil) else { throw BridgeError.failed }
+            fields["action"] = "widen"
+            fields["scope"] = target.rawValue
+            fields["dataset"] = dataset?.rawValue
+        case .check:
+            guard turn != nil else { throw BridgeError.failed }
+            fields["action"] = "check"
+        case .stop:
+            guard let turn else { throw BridgeError.failed }
+            if turn.scope == .personal {
+                return try await managedTeamRequest(.researchStop,context:context,fields:fields)
+            }
+            fields["action"] = "stop"
+        }
+        return try await managedTeamRequest(.researchStage,context:context,project:project,fields:fields)
     }
 
     static func managedTeamChange(_ operation: String, context: String, project: String, fields: [String:String],
@@ -129,7 +167,10 @@ extension Bridge {
         } onCancel: {
             io.cancel()
         }
-        try Task.checkCancellation()
+        // A cancelled search can already have consumed its previous turn.
+        // Only its replacement ID may be needed for best-effort cleanup.
+        let research = route == .researchOpen || route == .researchAsk || route == .researchStage
+        if !research { try Task.checkCancellation() }
         guard let reply = try JSONSerialization.jsonObject(with: data) as? Record,
               reply.int("version") == 2, reply.str("requestId") == id,
               let ok = reply["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(),
@@ -137,6 +178,17 @@ extension Bridge {
         if ok.boolValue {
             guard let result = reply["result"] as? Record, reply["error"] == nil,
                   (result["managedView"] != nil) == (route.path == "/v2/view") else { throw BridgeError.failed }
+            if research, Task.isCancelled {
+                let prior = query.obj("input")
+                let next = result.str("turnId")
+                if next != prior.str("turnId"), teamUUID(next),
+                   let scope = route == .researchStage ? ManagedResearchScope(rawValue:result.str("scope")) : .personal {
+                    let context = prior.str("contextId"), project = query.str("projectId")
+                    let turn = ManagedResearchTurn(id:next,scope:scope)
+                    Task { _ = try? await managedResearch(context:context,project:project,turn:turn,action:.stop) }
+                }
+                throw CancellationError()
+            }
         } else {
             let error = reply.obj("error")
             guard route == .resume, (400...599).contains(status), reply["result"] == nil,

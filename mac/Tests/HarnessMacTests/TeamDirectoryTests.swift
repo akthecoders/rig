@@ -11,6 +11,35 @@ struct TeamDirectoryTests {
         #expect(!model.voice.conversing)
     }
 
+    @Test func researchBindsEveryScopeToAnUnchangedBoard() throws {
+        func id()->String { UUID().uuidString.lowercased() }
+        let context = id(), project = id(), incarnation = id(), turn = ManagedResearchTurn(id:id(),scope:.team)
+        let start = ContinuousClock.now
+        let pin = ManagedResearchPin(context:context,project:project,stamp:incarnation+":1:2",revision:"0")
+        func read(_ replace:Record = [:], authority:Record = [:], elapsed:Int = 0, prior:String? = nil) throws -> ManagedResearchReply {
+            let view:Record = ["contextId":context,"scopeId":project,"incarnation":incarnation,"policyVersion":"1",
+                               "visibilityVersion":"2","validForMs":1200,"generation":"0"]
+            let projection:Record = ["turnId":turn.id,"checkedAt":1,"validForMs":1200,"managedView":view.merging(authority){ _,new in new },
+                "status":"partial","checked":["Team"],"scope":"team","nextScope":"organization","canWiden":true,"truncated":false,
+                "reason":"Compare current excerpts","answer":["kind":"abstain","citations":[]] as Record,"compareScopes":true,
+                "results":[["tier":"team","revision":"1","title":"A","projectName":"X","excerpt":"Team revision."]],
+                "coverage":["private","team"].map{ ["scope":$0,"matches":1,"conflict":false,"truncated":false] as Record }]
+            let data = try JSONSerialization.data(withJSONObject:["result":projection.merging(replace){ _,new in new }])
+            _ = try pin.expiry(data,turn:turn,checking:false,sent:start,now:start + .milliseconds(elapsed))
+            return try ManagedResearchReply.read(data,scope:.team,replacing:prior)
+        }
+        #expect(try read(elapsed:1199).coverage?.count == 2)
+        #expect(throws:(any Error).self) { try read(elapsed:1200) }
+        #expect(throws:(any Error).self) { try read(["turnId":id()]) }
+        #expect(throws:(any Error).self) { try read(prior:turn.id) }
+        #expect(throws:(any Error).self) { try read(["scope":"organization"]) }
+        #expect(throws:(any Error).self) { try read(["coverage":[]]) }
+        #expect(throws:(any Error).self) { try read(authority:["visibilityVersion":"3"]) }
+        #expect(throws:(any Error).self) { try read(authority:["incarnation":id()]) }
+        #expect(throws:(any Error).self) { try read(authority:["generation":"1"]) }
+        #expect(throws:(any Error).self) { try read(["answer":["kind":"passage","text":"X","citations":[2]] as Record]) }
+    }
+
     @Test func onlyCurrentDirectoryCanRender() throws {
         let context = UUID().uuidString.lowercased(), start = ContinuousClock.now
         let row = ["projectId": UUID().uuidString.lowercased(), "shareLabel": "Waymark"]
@@ -58,6 +87,31 @@ func heldManagedDirectoryAndRevokedReopen() async throws {
         try #require(exact)
     }
     try await checkBoard()
+    // Use the actual private and short-lived managed transports before
+    // the fixture withdraws access. No decoded text leaves the process.
+    let seed = try await Bridge.managedResearch(context:context,project:project,turn:nil,action:.ask("worksheet"))
+    let first = try ManagedResearchReply.read(seed,scope:.personal)
+    try #require(!first.results.isEmpty)
+    var previous = ManagedResearchTurn(id:first.turnId,scope:.personal)
+    var pin: ManagedResearchPin?
+    for target in [ManagedResearchScope.team, .organization, .connected, .connected] {
+        let action:ManagedResearchAction = previous.scope == .connected ? .ask("INC-42 latency") : .widen(target == .connected ? .relay : nil)
+        let sent = ContinuousClock.now
+        let data = try await Bridge.managedResearch(context:context,project:project,turn:previous,action:action)
+        let reply = try ManagedResearchReply.read(data,scope:target,replacing:previous.id)
+        previous = ManagedResearchTurn(id:reply.turnId,scope:target)
+        if pin == nil {
+            let result = try #require((JSONSerialization.jsonObject(with:data) as? Record)?.obj("result"))
+            let proof = result.obj("managedView")
+            let stamp = ["incarnation","policyVersion","visibilityVersion"].map{ proof.str($0) }.joined(separator:":")
+            pin = ManagedResearchPin(context:context,project:project,stamp:stamp,revision:proof.str("generation"))
+        }
+        let proof = try #require(pin)
+        _ = try proof.expiry(data,turn:previous,checking:false,sent:sent)
+        _ = try await proof.check(previous)
+        if case .ask = action { try #require(!reply.results.isEmpty) }
+    }
+    _ = try await Bridge.managedResearch(context:context,project:project,turn:previous,action:.stop)
     // No board body crosses the barrier, even for an assertion failure.
     let denied = (try? await Bridge.managedDirectory(context:context)) == nil
     try #require(denied)

@@ -137,6 +137,14 @@ On Mac open **Investigate** within a private task. For profile-wide research cho
 
 Use `/goals` and `/goal N` to resume a goal. Use `/goal pause` or `/goal resume` to control it. For explicit fields, `/adaptive goal.open help` lists the accepted arguments. A command displaying an operation name never supplies permission to invoke it.
 
+### Find options for an open check
+
+In a private project on Mac or web, open a goal and choose **Find options**. In Studio use `/goal options`. You can also say or type “What tools can help with this goal?” for local guidance. Rig checks the current goal and evidence, flags missing prerequisites and offers up to three private, reviewed skills per eligible research check. A suggestion still requires current inputs, conditions and controls. A pending correction hides the skill from suggestions. In **Private skills** you can inspect the previous approval separately from the candidate.
+
+For an unrestricted research check in an unlinked profile, review the displayed connector IDs. **Compare MCP names** or the next Studio command `/goal connectors` requests a fresh catalog from the listed loopback or fixture sources. The one-use review lasts at most 60 seconds. A changed goal, evidence basis or configuration requires a new review. A source failing partway through cancels the comparison. No goal text goes to the servers. Rig compares names locally and can flag a changed catalog on a subsequent comparison. Names may miss synonyms or unfamiliar naming conventions. They establish neither access nor evidence. Rig calls no tools through this control.
+
+If new, changed or expired evidence appears after a match, reopen the goal and review the newly proposed reads. Unchanged sources deferred at a prior stop ordinarily stay deferred. Rig may propose additional checks for older goals with no recorded source set. The approved preview reserves its entire budget even when a later read is skipped. An engineer can still decline the proposed reads.
+
 ## Review a private code change
 
 1. In a private project, open a task and import a nonempty source, test or contract snapshot into **Files**. Save your edits first. Model review is limited to 5,400 UTF-16 units of saved text. Check the file for credentials and other private data. The daemon blocks common key formats, but it cannot recognize every secret.

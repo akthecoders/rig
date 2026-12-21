@@ -1,18 +1,19 @@
 import type {Data} from './contracts.ts';
-import {normalizeResearch,prepareSubject,researchAnchors,sensitive,type ResearchAnchor} from './retrieval/runtime-rank.ts';
-import {absenceQuestion,followUpFocus,researchPassage,researchWords,supportsTopic,topicalTerms} from './research-evidence.ts';
+import {normalizeResearch,prepareSubject,researchAnchorMatches,researchAnchors,sensitive,type ResearchAnchor} from './retrieval/runtime-rank.ts';
+import {absenceQuestion,followUpFocus,relatedPassage,researchPassage,researchWords,supportsContext,topicalTerms} from './research-evidence.ts';
 
-const ownerQuestion=/\b(?:who|which team|what team|what about|how about)\b[^?\n]{0,100}\b(?:owns?|owned|owners?|ownership|maintain(?:s|er)?)\b|\b(?:who is responsible for|who was responsible for|its owner)\b/i;
+const ownerQuestion=/\b(?:who|which team|what team|what about|how about)\b[^?\n]{0,100}\b(?:owns?|owned|owners?|ownership|maintain(?:s|ed|er)?)\b|\b(?:who is responsible for|who was responsible for|its owner)\b/i;
 const quantityQuestion=/\b(?:how (?:long|many|much)|what (?:was|is|were|are|about)|how about)\b/i;
 const measurement=/\b(?:latency|duration|timeout|limit|threshold|capacity|size|p\d{2,3}|budget|count|retries|attempts|depth|rate|requests)\b/i;
-const stateQuestion=/^\s*(?:is|was|are|were|did|can|does|what (?:was|is) the (?:state|status))\b/i;
-const causeQuestion=/^\s*(?:why\b|what (?:caused|was the (?:root )?cause)\b)/i;
+const stateQuestion=/^\s*(?:is|was|are|were|did|can|does|has|have|what (?:was|is) the (?:state|status|(?:final )?disposition))\b/i;
+const causeQuestion=/^\s*(?:why\b|what (?:caused|made|triggered|led to|was the (?:root )?cause)\b)/i;
 const referent=/\b(?:it|its|this (?:issue|incident|service|project)|that (?:issue|incident|service|project))\b/i;
-const separable=/\b(?:owner|owners|owns|owned|ownership|maintainer|maintains|maintain)\b/gi;
+const separable=/\b(?:owner|owners|owns|owned|ownership|maintainer|maintains|maintain|maintained|belongs to|responsible for)\b/gi;
 const ownerWords=['owner','owners','owns','owned','ownership','maintainer','maintains','maintain'];
 const opposedStates=new Map<string,string>([
   ['enabled','disabled'],['passing','failing'],['passed','failed'],['available','unavailable'],
-  ['healthy','unhealthy'],['allowed','denied'],['active','inactive']
+  ['healthy','unhealthy'],['allowed','denied'],['active','inactive'],['paused','resumed'],['approved','rejected'],
+  ['open','closed'],['accepted','declined'],['started','stopped'],['completed','cancelled']
 ].flatMap(([a,b]):[string,string][]=>[[a,b],[b,a]]));
 export type Facet='owner'|'quantity'|'state'|'cause';
 export type Restriction='absence'|'coverage';
@@ -35,7 +36,13 @@ export function prepareResearchQuestion(question:string,prior?:string[],anchors:
   if(explicit.some(a=>a.type==='quote'))return prepareSubject(question,prior,anchors);
   const owner=questionFacet(question)==='owner';
   let subject=owner?question.replace(/\b(?:which|what) team\b|\bwho (?:is|was) responsible for\b/gi,' owner ').replace(separable,'owner'):question;
-  if(questionFacet(question)==='quantity')subject=subject.replace(/\bhow (?:long|many|much)\b/gi,' ').replace(/\b(?:was|were|did|take)\b/gi,' ');
+  subject=subject.replace(/['’]s\b/gi,'');
+  if(questionFacet(question)==='cause')subject=subject.replace(/^\s*what (?:made|triggered|led to)\b/i,'why');
+  if(questionFacet(question)==='state')subject=subject.replace(/\b(?:final )?disposition of\b/i,'status of');
+  if(questionFacet(question)==='quantity'){
+    subject=subject.replace(/\bhow (?:long|many|much)\b/gi,' ').replace(/\b(?:was|were|did|take)\b/gi,' ');
+    if(/\bhow long\b/i.test(question))subject=subject.replace(/\blast\s*\??$/i,'');
+  }
   const implicit=referent.test(question)&&!explicit.some(a=>a.type==='reference');
   if(implicit)subject=subject.replace(/\b(?:it|its|this (?:issue|incident|service|project)|that (?:issue|incident|service|project))\b/gi,' ');
   if(prior&&implicit&&!/^\s*(?:what about|how about)\b/i.test(subject))subject='What about '+subject;
@@ -50,55 +57,81 @@ function explicitSubject(question:string,lookup:string[],anchors:ResearchAnchor[
   return {topics,missing:!topics.length&&!anchors.length&&referent.test(question)};
 }
 export type Focus={facet?:Facet;subjects?:string[]};
-export function contextFocus(question:string,anchors:ResearchAnchor[],previous?:string[]):Focus{
+type PreviousSubject=Focus&{words:string[];anchors:ResearchAnchor[]};
+export function contextFocus(question:string,anchors:ResearchAnchor[],previous?:PreviousSubject):Focus{
   const facet=questionFacet(question);
-  const subjects=referent.test(question)&&!anchors.length?explicitSubject(question,previous??[],anchors).topics:undefined;
+  const identifies=(a:ResearchAnchor)=>a.type==='reference'||a.type==='quote';
+  if(researchAnchors(question).some(identifies))return {facet};
+  if(!referent.test(question)){
+    if(!previous||!facet||!/^\s*(?:and\s+)?(?:what|how) about\b/i.test(question)||anchors.some(identifies))return {facet};
+    const newTerms=evidenceFocus(question,anchors,facet);
+    if(newTerms.some(word=>word!=='owner'&&!measurement.test(word)&&!opposedStates.has(word)))return {facet};
+  }
+  // A clock or environment constrains a subject but cannot stand in for one.
+  // Strip the old predicate when changing facets ("is it enabled?" → "who owns it?").
+  const prior=previous?.subjects??explicitSubject(question,previous?.words??[],previous?.anchors??[]).topics;
+  const subjects=prior.filter(word=>!opposedStates.has(word)&&!measurement.test(word)&&!['now','currently','latest','today'].includes(word));
+  if(!subjects.length&&anchors.some(identifies))return {facet};
   return {facet,subjects};
 }
-export function evidenceFocus(question:string,anchors:ResearchAnchor[],facet?:Facet){
+export function evidenceFocus(question:string,anchors:ResearchAnchor[],facet?:Facet,subjects:string[]=[]){
   if(!facet)return followUpFocus(question,anchors);
   const fresh=prepareResearchQuestion(question);
   const topics='error' in fresh?[]:explicitSubject(question,fresh.lookup,anchors).topics;
-  return facet==='owner'?['owner',...topics]:topics;
+  return [...new Set([...(facet==='owner'?['owner']:[]),...subjects,...topics])];
 }
 type EvidenceMatch={line:number;excerpt:string;terms:number;canQuote?:boolean;competingPassages?:boolean};
 export function focusedPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[],focus:string[],policy:Focus):EvidenceMatch|undefined{
   if(policy.subjects?.length===0||sensitive(name))return;
   const {facet}=policy;
-  const subjects=policy.subjects?new Set(policy.subjects):undefined;
+  const describesSubject=(text:string)=>{
+    if(!policy.subjects)return true;
+    const words=researchWords(text);
+    return policy.subjects.every(term=>words.has(term));
+  };
   const fallback=()=>{
     const base=researchPassage(name,text,lookup,anchors,focus,facet==='owner');
-    return base&&(!subjects||supportsTopic(base.excerpt,subjects))?base:undefined;
+    if(base)return describesSubject(base.excerpt)?base:undefined;
+    if(anchors.length||policy.subjects)return;
+    return relatedPassage(text,focus.length?focus:topicalTerms(lookup,anchors));
   };
   if(!facet)return fallback();
-  const other=(word:string)=>opposedStates.get(word)??word;
-  const alternate=facet==='state'&&focus.some(word=>opposedStates.has(word))
-    ?{terms:new Set([...lookup].map(other)),focus:focus.map(other)}:undefined;
+  const topics=focus.filter(word=>word!=='owner');
+  const identity=anchors.filter(a=>a.type==='reference'||a.type==='quote');
+  const needsIdentity=!topics.some(word=>!opposedStates.has(word));
   const lines=text.split(/\r\n|\r|\n/);
-  let best:EvidenceMatch|undefined,prior:string|undefined,competing=false;
+  let best:EvidenceMatch|undefined,qualified:EvidenceMatch|undefined,prior:string|undefined,competing=false;
   for(const [i,line] of lines.entries()){
     if(!looksRelevant(facet,line)&&!uncertain.test(line)||sensitive(lines.slice(Math.max(0,i-1),i+2).join('\n')))continue;
-    const hit=researchPassage(name,line,lookup,anchors,focus,facet==='owner')??
-      (alternate?researchPassage(name,line,alternate.terms,anchors,alternate.focus):undefined);
-    if(!hit||subjects&&!supportsTopic(hit.excerpt,subjects))continue;
-    if(!looksRelevant(facet,hit.excerpt)){
-      if(uncertain.test(hit.excerpt))competing=true;
+    const report=line.trim();
+    if(!describesSubject(report)||!supportsContext(anchors,report,[name]))continue;
+    if(needsIdentity&&(!identity.length||!identity.every(anchor=>researchAnchorMatches(anchor,report))))continue;
+    // A weak topical match remains a search result, never a second answer.
+    // Keep complete but qualified or oversized claims blocking a conclusion.
+    if(!matchesFocus(facet,report,focus))continue;
+    if(!candidatePassage(facet,report)||report.length>320){
+      competing=true;
+      // A qualified inflection may have no exact fallback hit. Keep its
+      // presence visible even when the full sentence exceeds the quote limit.
+      const excerpt=report.length>320?report.slice(0,319).toWellFormed()+'…':report;
+      qualified??={excerpt,line:i+1,terms:0,canQuote:false,competingPassages:true};
       continue;
     }
-    const report=hit.excerpt.trim();
-    if(prior!==undefined&&prior!==report||!candidatePassage(facet,hit.excerpt)||line.trim()!==hit.excerpt)competing=true;
+    if(!boundClaim(facet,report,focus,anchors))continue;
+    if(prior!==undefined&&prior!==report)competing=true;
     prior=report;
-    if(!best||hit.terms>best.terms)best={...hit,line:i+1};
+    const body=researchWords(report);
+    const terms=[...lookup].filter(term=>body.has(term)).length;
+    if(!best||terms>best.terms)best={excerpt:report,terms,line:i+1};
   }
   if(best)return {...best,canQuote:!competing,competingPassages:competing};
-  const base=fallback();
-  return base&&competing?{...base,canQuote:false,competingPassages:true}:base;
+  return qualified??fallback();
 }
 const reported={
-  owner:/\b(?:owner|maintainer|responsible team)\s*(?:is\s+|was\s+|[:=]\s*)[\p{L}@]|\b(?:owned|maintained) by\s+[\p{L}@]|\b[\p{L}@][\p{L}\p{N}_.-]*\s+(?:owns|maintains)\s+\S/iu,
-  state:/\b(?:enabled|disabled|passing|failing|failed|passed|available|unavailable|healthy|unhealthy|allowed|denied|active|inactive)\b/gi,
-  quantity:/\b\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|minutes?|hours?|days?|requests?|retries|attempts?|items?|entries|bytes?|[kmg]b|percent)\b|\b\d+(?:\.\d+)?\s*%|\b(?:depth|count|limit|threshold|capacity|retries|attempts|requests|items|entries)\s*(?:is\s+|was\s+|[:=]\s*)\d+(?:\.\d+)?\b/gi,
-  cause:/\b(?:root cause\s*[:=]|caused by |because |due to )\s*\S/i
+  owner:/\b(?:owner|maintainer|responsible team)\s*(?:is\s+|was\s+|[:=]\s*)[\p{L}@]|\b(?:(?:owned|maintained) by|belongs to|responsible for)\s+[\p{L}@]|\b[\p{L}@][\p{L}\p{N}_.-]*\s+(?:owns|maintains)\s+\S/iu,
+  state:/\b(?:enabled|disabled|passing|failing|failed|passed|available|unavailable|healthy|unhealthy|allowed|denied|active|inactive|paused|resumed|approved|rejected|open|closed|accepted|declined|started|stopped|completed|cancelled|withdrawn|restored|drained|suspended)\b/gi,
+  quantity:/\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|requests?|retries|attempts?|items?|entries|events?|messages?|records?|errors?|connections?|jobs?|files?|rows?|bytes?|[kmgt]i?b|percent)\b|\b\d+(?:\.\d+)?\s*%|\b(?:depth|count|limit|threshold|capacity|retries|attempts|requests|items|entries)\s*(?:is\s+|was\s+|[:=]\s*)\d+(?:\.\d+)?\b/gi,
+  cause:/\b(?:root cause\s*[:=]|caused by |because |due to |caused |triggered |led to |resulted in |attributed to )\s*\S/i
 };
 const uncertain=/\?|\b(?:may|might|maybe|possibly|probably|could|should|must|would|if|whether|propos\w*|planned|pending|expected|suspect\w*|unknown|unconfirmed|unverified|todo|investigate|hypothesis|not|never|without|cannot|no longer|ruled out)\b|n['’]t\b/i;
 function looksRelevant(facet:Facet,text:string){
@@ -116,7 +149,7 @@ export function differentAccounts(results:Data[]){
   return new Set(results.filter(r=>r.canQuote).map(r=>r.excerpt.trim())).size>1;
 }
 
-const countNouns=new Set(['retries','attempts','requests','items','entries']);
+const countNouns=new Set(['retries','attempts','requests','items','entries','events','messages','records','errors','connections','jobs','files','rows']);
 function describesCount(text:string,focus:string[]){
   const nouns=focus.filter(word=>countNouns.has(word));
   if(nouns.length>1)return false;
@@ -130,23 +163,61 @@ function describesCount(text:string,focus:string[]){
   return label.test(value)||amount.test(value);
 }
 
-function stateEvidence(text:string,focus:string[],topics:string[],anchors:ResearchAnchor[]){
+// Normalize only grammatical variants of event verbs. Keep names, identifiers,
+// numeric units and the excerpt itself untouched.
+const actions=new Map<string,string>();
+for(const group of ['fail failed fails','rise rose rises','increase increased increases','drop dropped drops',
+  'stop stopped stops','stall stalled stalls','reject rejected rejects','crash crashed crashes',
+  'block blocked blocks','start started starts','break broke breaks','expire expired expires',
+  'delay delayed delays','freeze froze freezes','decrease decreased decreases','restart restarted restarts',
+  'retry retried retries','run ran runs','time timed times','hang hung hangs','return returned returns']){
+  const [root,...forms]=group.split(' ');
+  for(const form of forms)actions.set(form,root);
+}
+function matchesFocus(facet:Facet,text:string,focus:string[]){
+  const body=researchWords(facet==='owner'?text.replace(separable,'owner'):text);
+  const inflected=facet==='cause'||facet==='quantity';
+  if(inflected)for(const word of body)body.add(actions.get(word)??word);
+  return focus.every(word=>body.has(word)||inflected&&body.has(actions.get(word)??word)||
+    facet==='state'&&body.has(opposedStates.get(word)??word));
+}
+function boundClaim(facet:Facet,text:string,focus:string[],anchors:ResearchAnchor[]){
+  if(facet==='state')return !!stateEvidence(text,focus,anchors);
+  if(facet==='quantity')return true;
+  const value=normalizeResearch(text);
+  // For "A caused B" only B is the effect. "A owns B" cannot
+  // establish who owns A. Keep an anchor supplied only by the title.
+  const direction=facet==='cause'
+    ?/\b(caused by|due to|because|attributed to|root cause\s*[:=]|caused|triggered|led to|resulted in)\s*/.exec(value)
+    :/\b(owned by|maintained by|belongs to|owner|maintainer|responsible team|owns|maintains|responsible for)\b/.exec(value);
+  if(!direction)return false;
+  const after=['caused','triggered','led to','resulted in','owns','maintains','responsible for'].includes(direction[1]);
+  const part=after?value.slice(direction.index+direction[0].length):value.slice(0,direction.index);
+  const terms=facet==='owner'?focus.filter(term=>term!=='owner'):focus;
+  if(!matchesFocus(facet,part,terms))return false;
+  return anchors.every(anchor=>!['reference','quote'].includes(anchor.type)||
+    !researchAnchorMatches(anchor,value)||researchAnchorMatches(anchor,part));
+}
+
+function stateEvidence(text:string,focus:string[],anchors:ResearchAnchor[]){
   const value=normalizeResearch(text);
   const state=value.matchAll(reported.state).next().value;
   if(!state)return;
-  const requested=focus.filter(word=>opposedStates.has(word));
+  const requested=focus.filter(word=>opposedStates.has(word)||word===state[0]);
   const opposite=opposedStates.get(state[0]);
   if(requested.length>1||requested.length===1&&requested[0]!==state[0]&&requested[0]!==opposite)return;
   // The subject has to name the thing in this state, not just occur somewhere
   // in the same line ("billing uses the enabled archive").
-  const named=focus.filter(word=>!opposedStates.has(word));
-  const subject=named.length?named:topics.filter(word=>!opposedStates.has(word));
-  const prefix=value.slice(0,state.index).trim().replace(/[\s:=]+$/,'')
-    .replace(/\b(?:is|was|are|were)$/,'').trim().replace(/\b(?:status|state)$/,'').trim();
+  const subject=focus.filter(word=>!requested.includes(word));
+  let prefix=value.slice(0,state.index).trim().replace(/[\s:=]+$/,'')
+    .replace(/\b(?:is|was|are|were|remains?|has been|have been|had been)$/,'').trim().replace(/\b(?:status|state)$/,'').trim();
+  prefix=prefix.replace(/['’]s\b/g,'');
+  for(const anchor of anchors)if(anchor.type==='environment')
+    prefix=prefix.replace(new RegExp('\\b(?:(?:in|on|against|within) (?:the )?)?'+anchor.text+'\\b','g'),'');
+  prefix=prefix.replace(/\s+/g,' ').trim();
   const names=subject.length?[subject.join(' ')]:anchors.filter(a=>a.type==='reference'||a.type==='quote').map(a=>a.text);
   if(!names.some(name=>prefix===name||prefix.endsWith(' '+name)))return;
-  // Use the opposite only to match the question. Always quote the original.
-  return requested.length&&requested[0]===opposite?value.replace(reported.state,requested[0]):value;
+  return true;
 }
 export function groundedAnswer(question:string,lookup:string[],anchors:ResearchAnchor[],results:Data[],blocked:boolean,
   facet=questionFacet(question),focus=evidenceFocus(question,anchors,facet)){
@@ -160,14 +231,13 @@ export function groundedAnswer(question:string,lookup:string[],anchors:ResearchA
     const text=r.excerpt.trim();
     if(r.competingPassages||uncertain.test(text))return abstain;
     if(!r.canQuote||!candidatePassage(facet,text)||normalizeResearch(text)===normalizeResearch(r.title))continue;
-    const matched=facet==='state'?stateEvidence(text,focus,topics,anchors):text;
-    if(!matched)continue;
-    const body=researchWords(facet==='owner'?matched.replace(separable,'owner'):matched);
-    if(focus.some(t=>!body.has(t)))continue;
+    if(!matchesFocus(facet,text,focus)||!boundClaim(facet,text,focus,anchors))continue;
     if(facet==='quantity'&&/\b(?:how long|latency|duration|timeout)\b/i.test([question,...focus].join(' '))&&
-      !/\b\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|minutes?|hours?|days?)\b/i.test(text))continue;
+      !/\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?)\b/i.test(text))continue;
     if(facet==='quantity'&&/\b(?:how many|count)\b/i.test(question)&&!describesCount(text,focus))continue;
-    if(!anchors.length&&!supportsTopic(matched,new Set(topics)))continue;
+    if(!anchors.some(a=>a.type==='reference'||a.type==='quote')&&
+      !focus.some(word=>word!=='owner'&&!opposedStates.has(word)&&!measurement.test(word))&&
+      (facet==='owner'||facet==='state'||facet==='cause'))continue;
     // Separately worded reports are left for comparison. An identical copy
     // can be cited but cannot establish an independent confirmation.
     const key=text;

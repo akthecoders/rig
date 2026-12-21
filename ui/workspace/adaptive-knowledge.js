@@ -152,6 +152,52 @@ function graphView(s,t){
   </div>`;
 }
 
+function shortlistView(s,{btn,esc}){
+  if(s.research?.canReview!==true||!s.research.results.length)return '';
+  const {preview,ordinals}=s.shortlist??{};
+  if(ordinals)return `<div class="ad-card" role="status" data-research-shortlist>
+    <h4>Experimental Chat shortlist</h4>
+    ${ordinals.length?`<p>Chat suggested evidence ${esc(ordinals.join(', '))}. Check the highlighted passages and their revisions before relying on them.</p>`:
+      '<p>Chat abstained. No passages were selected.</p>'}</div>`;
+  if(!preview)return `<div class="ad-actions">${btn('research-review','Review Chat shortlist request')}
+    <small>Experimental · Review the question and passages before sending.</small></div>`;
+  return `<section class="ad-card" data-research-preview tabindex="-1" aria-label="Review Chat shortlist request">
+    <h4>Send this evidence to Chat?</h4>
+    <p class="ad-wrap">Destination · <bdi>${esc(preview.destination)}</bdi></p>
+    <p class="ad-wrap">Model · <bdi>${esc(preview.model)}</bdi></p>
+    <small>Chat will receive this question and these numbered passages once. Its suggestions only highlight evidence for review.</small>
+    <strong>Question</strong><blockquote class="ad-wrap">${esc(preview.question)}</blockquote>
+    ${preview.passages.map(({ordinal,text})=>`<div><strong>Evidence ${ordinal}</strong><blockquote class="ad-wrap">${esc(text)}</blockquote></div>`).join('')}
+    <div class="ad-actions">${btn('research-cancel','Cancel')}${btn('research-select','Send once to Chat',{primary:true})}</div>
+  </section>`;
+}
+
+async function shortlistAction(s,action,call){
+  const {turnId,canReview,results}=s.research;
+  if(canReview!==true||!results.length)throw Error('Search again for eligible evidence.');
+  if(action==='research-cancel'){delete s.shortlist;return}
+  if(action==='research-review'&&!s.shortlist){
+    const preview=await call('research.review',{turnId});
+    if(preview?.version!==1||![preview.previewId,preview.previewDigest,preview.destination,preview.model]
+      .every(value=>typeof value==='string'&&value.trim())||
+      preview.question!==s.question||!Array.isArray(preview.passages)||preview.passages.length!==results.length||
+      preview.passages.some((p,i)=>p?.ordinal!==i+1||typeof p.text!=='string'||!p.text.trim()||p.text!==results[i].excerpt))
+      throw Error('The preview does not match this evidence.');
+    s.shortlist={preview};return;
+  }
+  if(action==='research-select'&&s.shortlist?.preview){
+    const {previewId,previewDigest,passages}=s.shortlist.preview;
+    delete s.shortlist;
+    const selection=await call('research.select',{turnId,previewId,previewDigest});
+    const allowed=new Set(passages.map(p=>p.ordinal));
+    if(selection?.version!==1||!Array.isArray(selection.ordinals)||selection.ordinals.length>3||
+      selection.ordinals.some(n=>!allowed.has(n))||new Set(selection.ordinals).size!==selection.ordinals.length)
+      throw Error('Chat returned an invalid selection.');
+    s.shortlist={ordinals:selection.ordinals};return;
+  }
+  throw Error('Review the current request before sending.');
+}
+
 function researchView(s,t){
   const {esc,btn,area,select,submit}=t;
   const result=s.research,comparison=s.comparison;
@@ -163,12 +209,16 @@ function researchView(s,t){
       ${result.answer?.kind==='passage'&&result.results.length?`<blockquote>${esc(result.answer.text)}</blockquote><small>From evidence ${esc(result.answer.citations.join(', '))}</small>`:
         result.answer?.kind==='abstain'?'<strong>No supported answer yet</strong>':''}
       <small>${esc(result.checked.join(' · '))}${result.truncated?' · Bounded results':''}</small></div>
-      <div class="ad-cards">${result.results.map((hit,index)=>`<article class="ad-card">
+      ${shortlistView(s,t)}
+      <div class="ad-cards">${result.results.map((hit,index)=>{
+        const suggested=result.canReview===true&&s.shortlist?.ordinals?.includes(index+1);
+        return `<article class="ad-card${suggested?' ad-accent':''}">
         <div class="ad-row"><strong>${index+1} · ${esc(hit.title)}</strong><span class="ad-status">${hit.tier==='private'?'Saved work':'Project snapshot'}</span></div>
+        ${suggested?'<strong data-research-suggested>Suggested by Chat · Unverified</strong>':''}
         <small>${esc(hit.projectName)} · Revision ${esc(hit.revision)}${hit.line?' · line '+esc(hit.line):''}</small>
         ${hit.excerpt?`<blockquote>${esc(hit.excerpt)}</blockquote>`:''}
         ${hit.taskId?btn('research-open-hit','Open cited work',{id:index}):''}
-      </article>`).join('')}</div>
+      </article>`}).join('')}</div>
     </div>`:''}
     <form class="ad-card ad-fields" data-ad-form="research-ask">
       <h3>${result?'Ask a follow-up':'Research across projects'}</h3>
@@ -204,6 +254,7 @@ export function knowledgeView(pane,state,t) {
 export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
   if(pane==='research'){
     if(action==='load'){s.comparisonAvailable=binding.comparisonAvailable;return}
+    if(['research-review','research-select','research-cancel'].includes(action))return shortlistAction(s,action,call);
     if(action==='research-ask'){
       const question=form.get('question'),mode=form.get('mode');
       const result=await call(s.research?'research.ask':'research.open',{question,mode,...(s.research&&{turnId:s.research.turnId})});

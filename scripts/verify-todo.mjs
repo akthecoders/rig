@@ -349,7 +349,7 @@ async function studioExercise(){
     console.log('Studio · Reviewed a proposal, requested a correction, kept the private draft and cancelled a later request.');
   }finally{provider.closeAllConnections();provider.close()}
 }
-async function browserExercise(route){
+async function openBrowser(){
   const {chromium}=createRequire(process.env.RIG_PLAYWRIGHT?realpathSync(process.env.RIG_PLAYWRIGHT):import.meta.url)('playwright');
   browser=await chromium.launch({headless:true,channel:'chrome',env,
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
@@ -362,6 +362,107 @@ async function browserExercise(route){
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.name));
   page.setDefaultTimeout(5000);
+  return {page,errors};
+}
+async function evidenceExercise(){
+  await assignment();
+  const calls=[];
+  const pending=Promise.withResolvers(),cancelled=Promise.withResolvers();
+  const question='Which nights does Silver spool retention cover?';
+  const text='Silver spool retention covers six nights.';
+  const {previewId}=await call('context.preview',{kind:'folder',name:'Snapshot'});
+  const {source,generation}=await call('context.apply',{previewId});
+  await call('context.refresh',{sourceId:source.id,version:source.version,generation,revision:'r1',
+    files:[{path:'private-name.md',text},{path:'elsewhere.md',text:'Excluded fixture detail.'}]});
+  assert.equal((await call('research.open',{question})).canReview,undefined);
+  const provider=createServer(async(req,res)=>{
+    if(req.url!=='/v1/chat/completions'||req.method!=='POST')return res.writeHead(404).end();
+    const data=[];
+    for await(const chunk of req)data.push(chunk);
+    calls.push(JSON.parse(Buffer.concat(data).toString()));
+    if(calls.length===4){
+      res.once('close',()=>cancelled.resolve());
+      pending.resolve();
+      return;
+    }
+    const content=JSON.stringify({version:1,ids:calls.length<3?['p1']:[]});
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}]}));
+  });
+  provider.listen(0,'127.0.0.1');await once(provider,'listening');
+  try{
+    const url='http://127.0.0.1:'+provider.address().port+'/v1';
+    await localCodeRoute({kind:'compatible',model:'writer',reviewer:'reader',url});
+    const client=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+    let output='';
+    client.stdout.on('data',chunk=>output+=chunk);
+    client.stderr.resume();
+    client.stdin.end(['/research '+question,'/research review','/help','/research select confirm',
+      '/research review','/research select confirm','/quit',''].join('\n'));
+    const [exit]=await once(client,'close');
+    assert.equal(exit,0);
+    assert.match(output,/Use \/research review first/);
+    assert.match(output,/Suggested passage 1/);
+    assert.equal(calls.length,1);
+    const {page,errors}=await openBrowser();
+    await page.goto(origin+'/#key='+key);
+    await page.locator('[data-act=workspace]').first().waitFor();
+    await page.locator('[data-act=adaptive-research]').first().click();
+    const act=verb=>page.locator('[data-ad-action="research-'+verb+'"]').click();
+    const form=page.locator('[data-ad-form="research-ask"]'),input=form.locator('[name=question]');
+    for(const abstain of [false,true]){
+      await form.getByText('Search knowledge',{exact:true}).waitFor();
+      await input.fill(question);
+      const search=page.waitForResponse(r=>r.url()===origin+'/api/workspace'&&r.request().postDataJSON().op==='research.open');
+      await form.locator('[type=submit]').click();
+      const response=await search;
+      assert.ok(response.ok());
+      assert.equal((await response.json()).canReview,true);
+      await page.locator('[data-ad-action="research-review"]').waitFor();
+      await input.fill('Keep this unsent follow-up');
+      await act('review');
+      const preview=page.locator('[data-research-preview]');
+      await preview.waitFor();
+      for(const exact of [question,text,'reader',url])assert.ok((await preview.innerText()).includes(exact));
+      if(!abstain){
+        await act('cancel');
+        await page.locator('[data-ad-action="research-review"]').waitFor();
+        assert.equal(calls.length,1);
+        assert.equal(await input.inputValue(),'Keep this unsent follow-up');
+        await act('review');
+      }
+      await act('select');
+      const result=page.locator('[data-research-shortlist]');
+      await result.waitFor();
+      assert.match(await result.innerText(),abstain?/Chat abstained/:/Chat suggested evidence 1/);
+      assert.equal(await page.locator('[data-research-suggested]').count(),abstain?0:1);
+      assert.equal(await input.inputValue(),'Keep this unsent follow-up');
+      await act('stop');
+      await result.waitFor({state:'detached'});
+    }
+    await form.getByText('Search knowledge',{exact:true}).waitFor();
+    await input.fill(question);
+    await form.locator('[type=submit]').click();
+    await act('review');
+    await act('select');
+    const deadline=AbortSignal.timeout(5000);
+    const bounded=promise=>Promise.race([promise,once(deadline,'abort').then(()=>{throw Error('Chat cancellation timed out.')})]);
+    await bounded(pending.promise);
+    await page.keyboard.press('Escape');
+    await bounded(cancelled.promise);
+    assert.equal(await page.locator('.adaptiveDialog').count(),0);
+    assert.deepEqual(errors,[]);
+    assert.equal(calls.length,4);
+    for(const call of calls){
+      assert.equal(call.model,'reader');
+      assert.deepEqual(call.messages.map(m=>m.role),['system','user']);
+      assert.deepEqual(JSON.parse(call.messages[1].content),{question,passages:[{id:'p1',text}]});
+    }
+    console.log('Studio and Chrome · Preview, cancel, confirm, exact Chat projection, suggestion, abstention and in-flight cancellation verified.');
+  }finally{provider.closeAllConnections();provider.close()}
+}
+
+async function browserExercise(route){
+  const {page,errors}=await openBrowser();
   if(route)await localCodeRoute(route);
   else await todoApp(page);
   const {fileIds,scope,requirementFileId,edit}=await assignment();
@@ -517,15 +618,16 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
   else if(modes[0]==='--studio')await studioExercise();
+  else if(modes[0]==='--research')await evidenceExercise();
   else if(modes.length)await browserExercise(route);
   else await exercise();
 }catch(error){

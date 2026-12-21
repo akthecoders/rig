@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "scope": "Independent Codex-authored fictional cases for offline workspace retrieval only",
+  "review": "Three authors and a separate ambiguity review. One ambiguous distractor clarified before scoring.",
+  "sources": {
+    "f70fcb6b69d9e0a79e4611e0f339cd8dade6e854": "f8b7f3342f26c4fc2d1912ee7da090034d7dc599cf6166919e3102f6100aec39",
+    "4219a7b68d136eea55498a5c22fbc1a9747b04cc": "eb12e558b33de2133f61dd5fdf58ddb60dba0eec62fc3425474fc0b0df9e1496"
+  },
+  "questions": "30ef6d30598b3e462d8eabf22add74e88a2c3771cff5c090827f93239d536132",
+  "labels": "bbb99296f5c0c7fc7ce2470b65bc790943875e77a0af3c158775624f62163d12"
+}

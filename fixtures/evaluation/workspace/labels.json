@@ -1,0 +1,422 @@
+{
+  "arnica-01": {
+    "family": "owner",
+    "expected": 1
+  },
+  "arnica-02": {
+    "family": "owner",
+    "expected": 1
+  },
+  "arnica-03": {
+    "family": "owner",
+    "expected": 0
+  },
+  "arnica-04": {
+    "family": "owner",
+    "expected": 2
+  },
+  "arnica-05": {
+    "family": "owner",
+    "expected": 0
+  },
+  "arnica-06": {
+    "family": "owner",
+    "expected": 1
+  },
+  "arnica-07": {
+    "family": "state",
+    "expected": 0
+  },
+  "arnica-08": {
+    "family": "state",
+    "expected": 1
+  },
+  "arnica-09": {
+    "family": "state",
+    "expected": 2
+  },
+  "arnica-10": {
+    "family": "state",
+    "expected": 0
+  },
+  "arnica-11": {
+    "family": "state",
+    "expected": 1
+  },
+  "arnica-12": {
+    "family": "state",
+    "expected": 1
+  },
+  "arnica-13": {
+    "family": "quantity",
+    "expected": 1
+  },
+  "arnica-14": {
+    "family": "quantity",
+    "expected": 0
+  },
+  "arnica-15": {
+    "family": "quantity",
+    "expected": 2
+  },
+  "arnica-16": {
+    "family": "quantity",
+    "expected": 0
+  },
+  "arnica-17": {
+    "family": "quantity",
+    "expected": 1
+  },
+  "arnica-18": {
+    "family": "quantity",
+    "expected": 0
+  },
+  "arnica-19": {
+    "family": "cause",
+    "expected": 1
+  },
+  "arnica-20": {
+    "family": "cause",
+    "expected": 0
+  },
+  "arnica-21": {
+    "family": "cause",
+    "expected": 2
+  },
+  "arnica-22": {
+    "family": "cause",
+    "expected": 1
+  },
+  "arnica-23": {
+    "family": "cause",
+    "expected": 0
+  },
+  "arnica-24": {
+    "family": "cause",
+    "expected": 1
+  },
+  "arnica-25": {
+    "family": "scope",
+    "expected": 0
+  },
+  "arnica-26": {
+    "family": "scope",
+    "expected": 2
+  },
+  "arnica-27": {
+    "family": "scope",
+    "expected": 2
+  },
+  "arnica-28": {
+    "family": "scope",
+    "expected": 0
+  },
+  "arnica-29": {
+    "family": "scope",
+    "expected": 2
+  },
+  "arnica-30": {
+    "family": "scope",
+    "expected": 0
+  },
+  "lattice-01": {
+    "family": "owner",
+    "expected": 2
+  },
+  "lattice-02": {
+    "family": "owner",
+    "expected": 0
+  },
+  "lattice-03": {
+    "family": "owner",
+    "expected": 1
+  },
+  "lattice-04": {
+    "family": "owner",
+    "expected": 0
+  },
+  "lattice-05": {
+    "family": "owner",
+    "expected": 2
+  },
+  "lattice-06": {
+    "family": "owner",
+    "expected": 1
+  },
+  "lattice-07": {
+    "family": "owner",
+    "expected": 0
+  },
+  "lattice-08": {
+    "family": "state",
+    "expected": 1
+  },
+  "lattice-09": {
+    "family": "state",
+    "expected": 2
+  },
+  "lattice-10": {
+    "family": "state",
+    "expected": 0
+  },
+  "lattice-11": {
+    "family": "state",
+    "expected": 1
+  },
+  "lattice-12": {
+    "family": "state",
+    "expected": 0
+  },
+  "lattice-13": {
+    "family": "state",
+    "expected": 0
+  },
+  "lattice-14": {
+    "family": "state",
+    "expected": 2
+  },
+  "lattice-15": {
+    "family": "quantity",
+    "expected": 0
+  },
+  "lattice-16": {
+    "family": "quantity",
+    "expected": 1
+  },
+  "lattice-17": {
+    "family": "quantity",
+    "expected": 2
+  },
+  "lattice-18": {
+    "family": "quantity",
+    "expected": 2
+  },
+  "lattice-19": {
+    "family": "quantity",
+    "expected": 0
+  },
+  "lattice-20": {
+    "family": "quantity",
+    "expected": 2
+  },
+  "lattice-21": {
+    "family": "quantity",
+    "expected": 0
+  },
+  "lattice-22": {
+    "family": "cause",
+    "expected": 2
+  },
+  "lattice-23": {
+    "family": "cause",
+    "expected": 0
+  },
+  "lattice-24": {
+    "family": "cause",
+    "expected": 1
+  },
+  "lattice-25": {
+    "family": "cause",
+    "expected": 0
+  },
+  "lattice-26": {
+    "family": "cause",
+    "expected": 1
+  },
+  "lattice-27": {
+    "family": "cause",
+    "expected": 0
+  },
+  "lattice-28": {
+    "family": "cause",
+    "expected": 2
+  },
+  "lattice-29": {
+    "family": "scope",
+    "expected": 2
+  },
+  "lattice-30": {
+    "family": "scope",
+    "expected": 1
+  },
+  "lattice-31": {
+    "family": "scope",
+    "expected": 0
+  },
+  "lattice-32": {
+    "family": "scope",
+    "expected": 1
+  },
+  "lattice-33": {
+    "family": "scope",
+    "expected": 1
+  },
+  "lattice-34": {
+    "family": "scope",
+    "expected": 0
+  },
+  "lattice-35": {
+    "family": "scope",
+    "expected": 1
+  },
+  "northwind-01": {
+    "family": "owner",
+    "expected": 1
+  },
+  "northwind-02": {
+    "family": "owner",
+    "expected": 2
+  },
+  "northwind-03": {
+    "family": "owner",
+    "expected": 0
+  },
+  "northwind-04": {
+    "family": "owner",
+    "expected": 1
+  },
+  "northwind-05": {
+    "family": "owner",
+    "expected": 0
+  },
+  "northwind-06": {
+    "family": "owner",
+    "expected": 2
+  },
+  "northwind-07": {
+    "family": "owner",
+    "expected": 2
+  },
+  "northwind-08": {
+    "family": "owner",
+    "expected": 0
+  },
+  "northwind-09": {
+    "family": "state",
+    "expected": 1
+  },
+  "northwind-10": {
+    "family": "state",
+    "expected": 2
+  },
+  "northwind-11": {
+    "family": "state",
+    "expected": 0
+  },
+  "northwind-12": {
+    "family": "state",
+    "expected": 0
+  },
+  "northwind-13": {
+    "family": "state",
+    "expected": 1
+  },
+  "northwind-14": {
+    "family": "state",
+    "expected": 2
+  },
+  "northwind-15": {
+    "family": "state",
+    "expected": 0
+  },
+  "northwind-16": {
+    "family": "state",
+    "expected": 2
+  },
+  "northwind-17": {
+    "family": "quantity",
+    "expected": 0
+  },
+  "northwind-18": {
+    "family": "quantity",
+    "expected": 1
+  },
+  "northwind-19": {
+    "family": "quantity",
+    "expected": 1
+  },
+  "northwind-20": {
+    "family": "quantity",
+    "expected": 0
+  },
+  "northwind-21": {
+    "family": "quantity",
+    "expected": 2
+  },
+  "northwind-22": {
+    "family": "quantity",
+    "expected": 0
+  },
+  "northwind-23": {
+    "family": "quantity",
+    "expected": 2
+  },
+  "northwind-24": {
+    "family": "quantity",
+    "expected": 1
+  },
+  "northwind-25": {
+    "family": "cause",
+    "expected": 2
+  },
+  "northwind-26": {
+    "family": "cause",
+    "expected": 0
+  },
+  "northwind-27": {
+    "family": "cause",
+    "expected": 2
+  },
+  "northwind-28": {
+    "family": "cause",
+    "expected": 1
+  },
+  "northwind-29": {
+    "family": "cause",
+    "expected": 0
+  },
+  "northwind-30": {
+    "family": "cause",
+    "expected": 1
+  },
+  "northwind-31": {
+    "family": "cause",
+    "expected": 0
+  },
+  "northwind-32": {
+    "family": "cause",
+    "expected": 1
+  },
+  "northwind-33": {
+    "family": "scope",
+    "expected": 2
+  },
+  "northwind-34": {
+    "family": "scope",
+    "expected": 0
+  },
+  "northwind-35": {
+    "family": "scope",
+    "expected": 2
+  },
+  "northwind-36": {
+    "family": "scope",
+    "expected": 2
+  },
+  "northwind-37": {
+    "family": "scope",
+    "expected": 1
+  },
+  "northwind-38": {
+    "family": "scope",
+    "expected": 0
+  },
+  "northwind-39": {
+    "family": "scope",
+    "expected": 1
+  },
+  "northwind-40": {
+    "family": "scope",
+    "expected": 1
+  }
+}

@@ -20,6 +20,7 @@ export function reviewRewrite(original:string,review:string,raw:string){
 }
 
 import {modelRoutes} from './model/routes.ts';
+import type {ResearchAdvisor} from './retrieval/shortlist.ts';
 import {checkWav} from '../scripts/voice.ts';
 import {isRecord,type Data} from './contracts.ts';
 
@@ -243,7 +244,26 @@ export function voiceService(enabled:boolean,audioOnly=false){
       send(400,{error:audio?'No usable audio. Check the microphone and retry.':'Could not complete this provider request.'});
     }finally{res.off('close',disconnected);if(claimed)busy=false}
   }
+  const research:ResearchAdvisor={
+    route(){
+      const {revision,chat,chatDestination}=routes.status(),assignment=routes.settings().config.routes.chat;
+      if(!chat||!assignment||assignment.provider==='builtin'||!chatDestination||
+        !['127.0.0.1','[::1]'].includes(new URL(chatDestination).hostname))return;
+      return {revision,destination:chatDestination,model:assignment.model};
+    },
+    async select(route,input,signal){
+      const current=()=>{const active=research.route();return active&&digest(active)===digest(route)};
+      if(busy||!current())throw Error();
+      busy=true;
+      try{
+        const result=await routes.run('chat',input,async()=>{throw Error()},signal);
+        if(!current()||Buffer.isBuffer(result))throw Error();
+        return textField(result.text,1600);
+      }finally{busy=false}
+    }
+  };
   const workModels={
+    research,
     settings:routes.workSettings,
     available(revision:string,approval?:string){
       const state=status();

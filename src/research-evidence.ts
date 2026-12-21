@@ -63,6 +63,34 @@ export function supportsTopic(excerpt:string,topics:Set<string>){
   return found.some(word=>!quantity.test(word))||[...topics].every(word=>quantity.test(word));
 }
 
+// A nearby pair of content words can make a paraphrase useful to inspect.
+// These weak matches have no authority to answer, cannot supply an explicit
+// anchor, and sort below literal matches. Never bridge two lines or quote a
+// cropped fragment out of a longer sentence.
+export function relatedPassage(text:string,terms:string[]){
+  const salient=(word:string)=>/^[a-z]{4,}$/.test(word)&&!qualifiers.has(word)&&
+    !/^(?:owner|team|state|status|many|much|long|cause|caused|were|reported|recorded)$/.test(word);
+  const topics=terms.filter(salient);
+  if(topics.length<2)return;
+  const root=(word:string)=>word.endsWith('ies')&&word.length>5?word.slice(0,-3)+'y':
+    word.length>4&&/[^siu]s$/.test(word)?word.slice(0,-1):word;
+  const stems=new Set(topics.map(root));
+  if(stems.size<2)return;
+  const lines=text.split(/\r\n|\r|\n/);
+  for(const [i,line] of lines.entries()){
+    if(line.length>320||!line.trim())continue;
+    const tokens=normalizeResearch(line).match(words)??[];
+    let previous=-10;
+    for(const [j,word] of tokens.entries()){
+      if(!stems.has(root(word)))continue;
+      if(j-previous<=3&&root(tokens[previous])!==root(word)&&(topics.includes(tokens[previous])||topics.includes(word))&&
+        !sensitive(lines.slice(Math.max(0,i-1),i+2).join('\n')))
+        return {line:i+1,excerpt:line.trim(),terms:0,canQuote:false};
+      previous=j;
+    }
+  }
+}
+
 export function researchPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[]=[],focus:string[]=[],ownership=false){
   if(sensitive(name))return;
   const explicit=new Set(anchors.flatMap(a=>[...researchWords(a.text)]));

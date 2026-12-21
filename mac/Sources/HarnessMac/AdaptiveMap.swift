@@ -2,6 +2,23 @@ import AppKit
 import SwiftUI
 
 struct AdaptiveResearchView: View {
+    private struct EvidencePreview: Decodable {
+        struct Passage: Decodable {
+            let ordinal: Int
+            let text: String
+        }
+        let version: Int
+        let previewId, previewDigest, destination, model, question: String
+        let passages: [Passage]
+    }
+    private struct EvidenceSelection: Decodable {
+        let version: Int
+        let ordinals: [Int]
+    }
+    private enum Shortlist {
+        case idle, preview(EvidencePreview, ContinuousClock.Instant), sending, suggested([Int]), failed
+    }
+
     let c: AdaptiveClient
     @State private var question = ""
     @State private var mode = "auto"
@@ -11,12 +28,143 @@ struct AdaptiveResearchView: View {
     @State private var dataset = "relay"
     @State private var comparison:Record = [:]
     @State private var evidenceExpiry: ContinuousClock.Instant?
+    @State private var shortlist = Shortlist.idle
 
     private func purgeResearch(_ message: String = "") {
         evidenceExpiry = nil
+        shortlist = .idle
         result = [:]
         lastQuestion = ""
         if !message.isEmpty { c.message = message }
+    }
+
+    private func currentReview(_ turn: String) -> Bool {
+        guard !Task.isCancelled, c.current, !turn.isEmpty, result.str("turnId") == turn,
+              result["canReview"] as? Bool == true, let expiry = evidenceExpiry else { return false }
+        return ContinuousClock.now < expiry
+    }
+
+    private func reviewFailure(_ error: Error) {
+        if let failure = error as? RequestError,
+           ["ACCESS_DENIED","DENIED","INVALID_CONTEXT","UNAUTHORIZED","NOT_AVAILABLE","STALE_REVISION"].contains(failure.code) {
+            purgeResearch()
+        } else {
+            shortlist = .failed
+        }
+    }
+
+    private func expirePreview() {
+        shortlist = .idle
+        c.message = "The Chat preview expired. Review the request again."
+    }
+
+    // The evidence lease may renew while Chat is working. Check the same turn
+    // and its current lease again before sending or presenting any response.
+    private func revalidate(_ turn: String) async throws -> Bool {
+        guard currentReview(turn) else { return false }
+        do {
+            let checked = try await c.call("research.check", ["turnId":turn])
+            guard currentReview(turn) else { return false }
+            if checked["current"] as? Bool == true { return true }
+        } catch {
+            if currentReview(turn) { purgeResearch("Private evidence could not be verified. Search again.") }
+            throw error
+        }
+        purgeResearch("Private evidence changed or expired. Search again.")
+        return false
+    }
+
+    private func reviewEvidence() {
+        let turn = result.str("turnId")
+        c.perform {
+            guard currentReview(turn), case .idle = shortlist else { return }
+            // Count the one-minute preview handle from before requesting it.
+            let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+            let reply: Record
+            do { reply = try await c.call("research.review", ["turnId":turn]) }
+            catch {
+                guard currentReview(turn) else { return }
+                reviewFailure(error)
+                throw error
+            }
+            guard try await revalidate(turn) else { return }
+            guard ContinuousClock.now < deadline else { expirePreview(); return }
+            let preview = try JSONDecoder().decode(EvidencePreview.self, from: JSONSerialization.data(withJSONObject: reply))
+            let hits = result.rows("results")
+            guard preview.version == 1, !preview.passages.isEmpty,
+                  [preview.previewId, preview.previewDigest, preview.destination, preview.model].allSatisfy({
+                      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  }),
+                  preview.question.utf8.elementsEqual(lastQuestion.utf8),
+                  Set(preview.passages.map(\.ordinal)).count == preview.passages.count,
+                  preview.passages.allSatisfy({ passage in
+                      passage.ordinal > 0 && passage.ordinal <= hits.count && !passage.text.isEmpty &&
+                          passage.text.utf8.elementsEqual(hits[passage.ordinal - 1].str("excerpt").utf8)
+                  }) else { throw BridgeError.failed }
+            shortlist = .preview(preview, deadline)
+        }
+    }
+
+    private func selectEvidence(_ preview: EvidencePreview) {
+        let turn = result.str("turnId")
+        let input = ["turnId":turn, "previewId":preview.previewId, "previewDigest":preview.previewDigest]
+        let allowed = Set(preview.passages.map(\.ordinal))
+        c.perform {
+            guard currentReview(turn), case .preview(let active, let deadline) = shortlist,
+                  active.previewId == input["previewId"], active.previewDigest == input["previewDigest"] else { return }
+            shortlist = .sending
+            guard try await revalidate(turn) else { return }
+            guard ContinuousClock.now < deadline else { expirePreview(); return }
+            do {
+                let reply = try await c.call("research.select", input)
+                guard try await revalidate(turn) else { return }
+                let selection = try JSONDecoder().decode(EvidenceSelection.self, from: JSONSerialization.data(withJSONObject: reply))
+                let ordinals = Set(selection.ordinals)
+                guard selection.version == 1, ordinals.count == selection.ordinals.count,
+                      ordinals.isSubset(of: allowed) else { throw BridgeError.failed }
+                shortlist = .suggested(selection.ordinals)
+            } catch {
+                guard currentReview(turn) else { return }
+                reviewFailure(error)
+                throw error
+            }
+        }
+    }
+
+    @ViewBuilder private var shortlistControls: some View {
+        Divider()
+        Text("Local Chat · Experimental evidence shortlist").font(.headline)
+        switch shortlist {
+        case .idle:
+            Button("Review question and passages") { reviewEvidence() }
+        case .preview(let preview, let deadline):
+            Text("Review what this local model will receive before choosing to send.")
+            Text(verbatim: "Destination · " + preview.destination).textSelection(.enabled)
+            Text(verbatim: "Model · " + preview.model).textSelection(.enabled)
+            Text(verbatim: preview.question).bold().textSelection(.enabled)
+            ForEach(preview.passages, id: \.ordinal) { passage in
+                Text(verbatim: "\(passage.ordinal) · " + passage.text).textSelection(.enabled)
+            }
+            HStack {
+                Button("Send once to local Chat") { selectEvidence(preview) }.buttonStyle(.borderedProminent)
+                Button("Cancel") { shortlist = .idle }
+            }.task(id: deadline) {
+                do { try await ContinuousClock().sleep(until: deadline, tolerance: .zero) }
+                catch { return }
+                if !Task.isCancelled, case .preview(_, let active) = shortlist, active == deadline { expirePreview() }
+            }
+        case .sending:
+            Text("Requesting a shortlist…")
+        case .suggested(let ids):
+            if ids.isEmpty {
+                Text("Chat declined to select evidence.")
+            } else {
+                Text(verbatim: "Chat suggests checking evidence " + ids.map { String($0) }.joined(separator: ", ") + ".")
+                Text("Review the cited revisions yourself. The shortlist does not verify an answer.").font(.callout)
+            }
+        case .failed:
+            Text("Chat shortlist failed. No selection was applied.").foregroundStyle(.orange)
+        }
     }
 
     private func expireResearch(_ expiry: ContinuousClock.Instant) async {
@@ -97,7 +245,7 @@ struct AdaptiveResearchView: View {
                     } }
                 }
             }
-        }
+        }.onDisappear { purgeResearch() }
         if c.project.isEmpty && !c.model.capabilities.contains("centralBoard.v1") {
             DisclosureGroup("Compare fictional services") {
                 VStack(alignment:.leading) {
@@ -135,10 +283,14 @@ struct AdaptiveResearchView: View {
                 } else if answer.str("kind") == "abstain" {
                     Text("No supported answer yet").font(.headline)
                 }
+                if result["canReview"] as? Bool == true, !hits.isEmpty, evidenceExpiry != nil { shortlistControls }
                 ForEach(hits.indices, id: \.self) { index in
                     let r = hits[index]
                     Divider()
                     Text(verbatim:String(index+1)+" · "+r.str("title")).font(.headline)
+                    if case .suggested(let ids) = shortlist, ids.contains(index + 1) {
+                        Label("Suggested by Chat", systemImage:"bookmark").font(.caption).foregroundStyle(.tint)
+                    }
                     Text(verbatim:[r.str("projectName"),r.str("tier"),r.str("revision")].filter { !$0.isEmpty }.joined(separator:" · ")).font(.caption)
                     Text(verbatim:r.str("excerpt")).textSelection(.enabled)
                 }

@@ -1,0 +1,842 @@
+[
+  {
+    "id": "northwind-15",
+    "question": "Is the nightly export ready for download?",
+    "observations": [
+      "The export job finished reading the source tables.",
+      "The download page passed a health check."
+    ]
+  },
+  {
+    "id": "lattice-23",
+    "question": "Why did the Comet parser reject the new batch?",
+    "observations": [
+      "Comet rejected the entire batch before any records reached staging.",
+      "The batch arrived ten minutes after a new parser build went live."
+    ]
+  },
+  {
+    "id": "lattice-04",
+    "question": "Who is on call for the Loom export on Saturday night?",
+    "observations": [
+      "The weekend rota assigns Saturday night coverage for the Loom export to Team Plover.",
+      "The duty calendar names Team Sorrel as the sole Saturday night responder for the Loom export."
+    ]
+  },
+  {
+    "id": "lattice-03",
+    "question": "Whose approval is required to change the Penny tax feed schema?",
+    "observations": [
+      "A change to the Penny tax feed schema requires sign-off from the Sedge data council.",
+      "The Juniper billing team drafts migration plans for Penny tax feed changes."
+    ]
+  },
+  {
+    "id": "lattice-07",
+    "question": "Which team can lift a billing hold in Ripple?",
+    "observations": [
+      "The Finch support team can request removal of a Ripple billing hold.",
+      "The Gull accounting team receives a notice whenever a Ripple hold is lifted."
+    ]
+  },
+  {
+    "id": "northwind-39",
+    "question": "Is the upload ban for guests only or does it cover members too?",
+    "observations": [
+      "The upload restriction applies to both guests and signed-in members.",
+      "Guests can still browse the public gallery."
+    ]
+  },
+  {
+    "id": "lattice-27",
+    "question": "Why did the Silt stream stop advancing at noon?",
+    "observations": [
+      "Silt consumers stayed at the same offset from noon until the restart.",
+      "Restarting the consumers restored progress within a minute."
+    ]
+  },
+  {
+    "id": "northwind-05",
+    "question": "Who is the primary on call for the Frostline cluster this Sunday?",
+    "observations": [
+      "The published roster lists Nira Elm as Sunday's primary for Frostline.",
+      "The duty calendar names Teo Ash as the Frostline primary for the same Sunday."
+    ]
+  },
+  {
+    "id": "lattice-33",
+    "question": "Where is the new Lark rate calculator active?",
+    "observations": [
+      "Only the east staging cluster uses the new Lark calculator to price requests.",
+      "The deployment package for the new Lark calculator is available in every cluster."
+    ]
+  },
+  {
+    "id": "lattice-15",
+    "question": "How many distinct merchants were affected by the Reed billing error?",
+    "observations": [
+      "Reed flagged 83 incorrect invoices, some of which belonged to the same merchant.",
+      "Support received 21 tickets about the Reed error."
+    ]
+  },
+  {
+    "id": "northwind-24",
+    "question": "How much free space is left on the spool volume?",
+    "observations": [
+      "The latest disk reading shows 7 GiB available on the spool volume.",
+      "The spool directory holds 19 GiB of compressed jobs."
+    ]
+  },
+  {
+    "id": "arnica-17",
+    "question": "How many times does Arnica retry a failed delivery after the first attempt?",
+    "observations": [
+      "Arnica makes three further delivery attempts after the initial failure.",
+      "Arnica waits five seconds before the first delivery retry."
+    ]
+  },
+  {
+    "id": "northwind-23",
+    "question": "What was the p95 latency for address lookup in the morning run?",
+    "observations": [
+      "The morning run put median address lookup latency at 31 ms.",
+      "The 95th percentile for address lookup that morning was 86 ms."
+    ]
+  },
+  {
+    "id": "northwind-14",
+    "question": "Are outbound webhooks paused?",
+    "observations": [
+      "Inbound callbacks are being accepted normally.",
+      "Outbound webhook delivery remains suspended."
+    ]
+  },
+  {
+    "id": "lattice-28",
+    "question": "What triggered the Robin invoice freeze in production?",
+    "observations": [
+      "The Robin rehearsal environment froze invoicing when its test clock jumped ahead.",
+      "In production a negative opening balance tripped Robin's automatic invoicing freeze."
+    ]
+  },
+  {
+    "id": "northwind-19",
+    "question": "How long did the checkout outage last?",
+    "observations": [
+      "Checkout was unavailable for 17 minutes.",
+      "The incident call continued for another hour after recovery."
+    ]
+  },
+  {
+    "id": "lattice-20",
+    "question": "What share of Crane accounts receives invoices by email only?",
+    "observations": [
+      "Paper copies go to 12 percent of Crane accounts alongside email.",
+      "Email is the sole invoice delivery channel for 73 percent of Crane accounts."
+    ]
+  },
+  {
+    "id": "lattice-13",
+    "question": "Has the Drift archive been restored from backup?",
+    "observations": [
+      "The Drift recovery team located a readable backup of the archive.",
+      "A restore job for the Drift archive was scheduled to begin at dawn."
+    ]
+  },
+  {
+    "id": "arnica-20",
+    "question": "Why did Arnica's latency rise just before PN-62?",
+    "observations": [
+      "Arnica's traffic increased around the same time as the latency spike.",
+      "Arnica's latency rose shortly after a cache refresh."
+    ]
+  },
+  {
+    "id": "northwind-20",
+    "question": "What was the peak number of open sockets on the relay during the test?",
+    "observations": [
+      "The test driver allowed up to 900 connections.",
+      "The relay averaged 310 open sockets during the test."
+    ]
+  },
+  {
+    "id": "arnica-08",
+    "question": "What was the final disposition of the PN-62 rollback request?",
+    "observations": [
+      "The PN-62 rollback request was withdrawn.",
+      "The PN-62 restart request was approved."
+    ]
+  },
+  {
+    "id": "northwind-27",
+    "question": "Why did the image decoder crash on the sample file?",
+    "observations": [
+      "The sample contains four frames and a color profile.",
+      "An unchecked frame offset made the decoder read past the input buffer."
+    ]
+  },
+  {
+    "id": "arnica-22",
+    "question": "What made Arnica's readiness probe fail during PN-62?",
+    "observations": [
+      "Arnica's readiness probe failed during PN-62 because its dependency check timed out.",
+      "A broken log forwarder suppressed the PN-62 probe diagnostics."
+    ]
+  },
+  {
+    "id": "arnica-03",
+    "question": "Which team approves Arnica's schema changes?",
+    "observations": [
+      "The Willow team applies approved Arnica schema changes.",
+      "The Quarry team proposes Arnica's schema changes."
+    ]
+  },
+  {
+    "id": "northwind-06",
+    "question": "Which group should get a page if the thumbnail workers stall?",
+    "observations": [
+      "The media intake service shares a dashboard with the thumbnail workers.",
+      "The paging rule sends thumbnail stall alerts to Pixel Mill."
+    ]
+  },
+  {
+    "id": "arnica-23",
+    "question": "What caused Arnica's duplicate notifications during PN-62?",
+    "observations": [
+      "The PN-62 investigation summary attributes those duplicates solely to overlapping subscriptions.",
+      "The PN-62 incident report attributes the duplicate notifications solely to a retry race."
+    ]
+  },
+  {
+    "id": "lattice-21",
+    "question": "How much disk space did compacting the Mink partitions free up?",
+    "observations": [
+      "The Mink partitions occupied 260 GB before compaction.",
+      "The compaction job merged 900 small Mink files into 45 larger files."
+    ]
+  },
+  {
+    "id": "arnica-16",
+    "question": "How long did the PN-62 write freeze last?",
+    "observations": [
+      "The PN-62 timeline gives the write freeze a duration of 12 minutes.",
+      "The PN-62 recovery report gives the same write freeze a duration of 21 minutes."
+    ]
+  },
+  {
+    "id": "northwind-11",
+    "question": "Has the dead letter queue been drained?",
+    "observations": [
+      "A worker started replaying the failed messages ten minutes ago.",
+      "The team raised the replay rate twice."
+    ]
+  },
+  {
+    "id": "northwind-36",
+    "question": "Which orders need their tax recalculated?",
+    "observations": [
+      "The fix went live before the weekend sale.",
+      "Only orders with a split shipment and a discount need a tax recalculation."
+    ]
+  },
+  {
+    "id": "northwind-28",
+    "question": "What kept the standby from taking over?",
+    "observations": [
+      "The standby could not acquire the leadership lease because the quorum service was unreachable.",
+      "The primary lost power during a rack move."
+    ]
+  },
+  {
+    "id": "northwind-34",
+    "question": "Which regions lost access to the package mirror?",
+    "observations": [
+      "A mirror probe timed out from an unidentified region.",
+      "Engineers in North Quay raised the first alert."
+    ]
+  },
+  {
+    "id": "northwind-40",
+    "question": "Which versions of the command line client misread the new config format?",
+    "observations": [
+      "Only client versions 3.4 and 3.5 parse the new format incorrectly.",
+      "The new format first shipped with server version 8.0."
+    ]
+  },
+  {
+    "id": "northwind-12",
+    "question": "Is the new parser enabled in production right now?",
+    "observations": [
+      "The current production configuration audit lists that same flag as disabled.",
+      "The production flag console currently shows the new parser enabled."
+    ]
+  },
+  {
+    "id": "northwind-33",
+    "question": "Which client platforms were affected by the blank receipt screen?",
+    "observations": [
+      "The receipt service handled all requests within its latency target.",
+      "The blank receipt screen affected only the tablet and desktop clients."
+    ]
+  },
+  {
+    "id": "lattice-11",
+    "question": "Are Kite usage events reaching the warehouse again?",
+    "observations": [
+      "The warehouse has resumed receiving new Kite usage events after the outage.",
+      "A green check on the Kite collector indicates it can accept events from clients."
+    ]
+  },
+  {
+    "id": "arnica-09",
+    "question": "Is Arnica's duplicate filter enabled in staging?",
+    "observations": [
+      "Arnica's production duplicate filter is enabled.",
+      "Arnica's staging duplicate filter is disabled."
+    ]
+  },
+  {
+    "id": "arnica-25",
+    "question": "Which Arnica deployment regions were affected by PN-62?",
+    "observations": [
+      "Arnica's PN-62 alerts were collected in the coast region.",
+      "The PN-62 response team ran diagnostics from the valley region."
+    ]
+  },
+  {
+    "id": "northwind-02",
+    "question": "Who took over incident command at midnight?",
+    "observations": [
+      "Rin Vale wrote the midnight handoff notes.",
+      "Sol Fen assumed command of the incident at midnight."
+    ]
+  },
+  {
+    "id": "arnica-07",
+    "question": "Did Arnica's archive migration finish?",
+    "observations": [
+      "Arnica's archive migration passed its preflight checks.",
+      "Arnica's archive migration began during the maintenance window."
+    ]
+  },
+  {
+    "id": "lattice-17",
+    "question": "How far behind was the Slate replica at the start of the cutover?",
+    "observations": [
+      "The cutover window for Slate lasted 40 minutes.",
+      "When the cutover began, the Slate replica trailed the primary by 95 seconds."
+    ]
+  },
+  {
+    "id": "lattice-32",
+    "question": "What does the Bramble purge remove from failed imports?",
+    "observations": [
+      "For failed imports Bramble purges the uploaded payload and keeps the error report and job history.",
+      "Successful Bramble imports retain their payloads for a week."
+    ]
+  },
+  {
+    "id": "arnica-13",
+    "question": "How many messages did Arnica discard during PN-62?",
+    "observations": [
+      "Arnica discarded 47 messages during PN-62.",
+      "Arnica delayed 74 messages during PN-62."
+    ]
+  },
+  {
+    "id": "lattice-19",
+    "question": "What was the final row count in the June Vale export?",
+    "observations": [
+      "The June Vale export manifest reports a final count of 41,602 rows including the header.",
+      "The June Vale delivery receipt gives the final export size as 41,620 rows including the header."
+    ]
+  },
+  {
+    "id": "lattice-16",
+    "question": "What is the retention period for raw Tern events?",
+    "observations": [
+      "Tern deletes each raw event 18 days after ingestion.",
+      "Daily Tern summaries remain available for 13 months."
+    ]
+  },
+  {
+    "id": "lattice-01",
+    "question": "Who maintains the Marlin credit memo renderer?",
+    "observations": [
+      "Team Gannet maintains the layout editor for Marlin credit memos.",
+      "The renderer that turns Marlin credit memos into PDFs belongs to Team Kelp."
+    ]
+  },
+  {
+    "id": "lattice-34",
+    "question": "Which invoice types are covered by the Moss numbering change?",
+    "observations": [
+      "The rollout sheet applies the Moss numbering change to both recurring and one-time invoices.",
+      "The billing bulletin limits the Moss numbering change to recurring invoices."
+    ]
+  },
+  {
+    "id": "arnica-06",
+    "question": "Which team is responsible for Arnica's overnight alerts?",
+    "observations": [
+      "Arnica's overnight alerts go to the on-call Spruce team for resolution.",
+      "The Larch team handles Arnica's daytime alerts."
+    ]
+  },
+  {
+    "id": "northwind-13",
+    "question": "Did the migration finish or roll back?",
+    "observations": [
+      "The migration rolled back during the index rebuild.",
+      "The migration reserved a maintenance window until dawn."
+    ]
+  },
+  {
+    "id": "northwind-10",
+    "question": "Can customers edit a delivery slot again?",
+    "observations": [
+      "The scheduling team postponed its calendar redesign.",
+      "Customers can once again change delivery slots on existing orders."
+    ]
+  },
+  {
+    "id": "northwind-07",
+    "question": "Who approved the emergency change to the buffer size?",
+    "observations": [
+      "Joss Pine applied the new buffer setting.",
+      "Lin Morrow signed off on the emergency buffer increase."
+    ]
+  },
+  {
+    "id": "arnica-26",
+    "question": "Which Arnica requests bypass the response cache?",
+    "observations": [
+      "Arnica excludes bulk requests from its request log.",
+      "Only preview requests bypass Arnica's response cache."
+    ]
+  },
+  {
+    "id": "lattice-09",
+    "question": "What mode is the Braid deduplicator running in for live traffic?",
+    "observations": [
+      "Braid drops repeated records in the integration lab.",
+      "On live traffic Braid logs suspected duplicates and passes every record through."
+    ]
+  },
+  {
+    "id": "arnica-29",
+    "question": "Which Arnica exports are covered by the new retention rule?",
+    "observations": [
+      "Arnica's new encryption rule covers every export format.",
+      "Arnica's new retention rule applies only to nightly exports."
+    ]
+  },
+  {
+    "id": "northwind-21",
+    "question": "How many retries does the mailer allow after the first attempt?",
+    "observations": [
+      "The mailer waits five seconds before trying again.",
+      "Each failed send gets at most three retries after the initial attempt."
+    ]
+  },
+  {
+    "id": "arnica-27",
+    "question": "Which Arnica tenant tier received the PN-62 repair first?",
+    "observations": [
+      "Arnica's trial tier received the first PN-62 status notice.",
+      "Arnica's standard tier was the first to receive the PN-62 repair."
+    ]
+  },
+  {
+    "id": "arnica-15",
+    "question": "What is Arnica's maximum replay batch size?",
+    "observations": [
+      "Arnica's default replay batch contains 80 records.",
+      "Arnica accepts at most 320 records per replay batch."
+    ]
+  },
+  {
+    "id": "arnica-12",
+    "question": "Was Arnica's fallback route active when PN-62 was declared?",
+    "observations": [
+      "Arnica's fallback route was active at the PN-62 declaration.",
+      "Arnica's primary route was disabled after the PN-62 declaration."
+    ]
+  },
+  {
+    "id": "northwind-30",
+    "question": "Why did the daily summary omit Monday's sales?",
+    "observations": [
+      "A date filter using the wrong time zone excluded Monday's sales.",
+      "The finance team spotted the omission on Tuesday."
+    ]
+  },
+  {
+    "id": "lattice-26",
+    "question": "What made the Iris tax totals differ from the ledger?",
+    "observations": [
+      "Iris rounded tax per line while the ledger rounded once per invoice, producing a small discrepancy.",
+      "The finance team spotted the mismatch while checking invoices with several line items."
+    ]
+  },
+  {
+    "id": "lattice-22",
+    "question": "Why did the Alder billing close slip past midnight?",
+    "observations": [
+      "The accounting dashboard showed the previous day's totals until the Alder close completed.",
+      "A late exchange rate file kept Alder from closing the books on time."
+    ]
+  },
+  {
+    "id": "arnica-14",
+    "question": "How many Arnica workers were running at the start of PN-62?",
+    "observations": [
+      "Arnica had 18 running workers when PN-62 ended.",
+      "Arnica had a configured ceiling of 24 workers when PN-62 began."
+    ]
+  },
+  {
+    "id": "northwind-16",
+    "question": "Did the kernel pick up the new file descriptor limit?",
+    "observations": [
+      "The change request includes a restart procedure.",
+      "The running kernel still reports the old descriptor limit."
+    ]
+  },
+  {
+    "id": "lattice-31",
+    "question": "Which regions are included in the Otter receipt pilot?",
+    "observations": [
+      "The regional leads for Northbank and Lowmoor helped design the receipt template.",
+      "The Otter receipt pilot covers two regions."
+    ]
+  },
+  {
+    "id": "lattice-25",
+    "question": "Why was the Thistle hourly rollup disabled?",
+    "observations": [
+      "The incident report says a bad join was the only reason the Thistle hourly rollup was switched off.",
+      "The operations log attributes the shutdown of the Thistle hourly rollup solely to a storage quota breach."
+    ]
+  },
+  {
+    "id": "arnica-21",
+    "question": "Why did Arnica reject the PN-62 replay file?",
+    "observations": [
+      "A full temporary volume delayed creation of the PN-62 replay file.",
+      "Arnica rejected the PN-62 replay file because its header was missing."
+    ]
+  },
+  {
+    "id": "arnica-02",
+    "question": "Who coordinated the PN-62 response?",
+    "observations": [
+      "The Harbor team coordinated the PN-62 incident response.",
+      "The Beacon team coordinated the PN-62 customer updates."
+    ]
+  },
+  {
+    "id": "lattice-24",
+    "question": "What caused the duplicate refunds in Bay?",
+    "observations": [
+      "Bay issued refunds twice because the payment adapter assigned a fresh request ID on retry.",
+      "Bay's refund notifications appeared twice because the mail consumer lost its checkpoint."
+    ]
+  },
+  {
+    "id": "lattice-18",
+    "question": "How many retries does Nook allow after a failed payout attempt?",
+    "observations": [
+      "A Nook payout attempt times out after eight seconds.",
+      "Nook will try a failed payout three more times before sending it for review."
+    ]
+  },
+  {
+    "id": "northwind-35",
+    "question": "Does the longer timeout apply to reads, writes, or both?",
+    "observations": [
+      "The connection pool has a separate idle timer.",
+      "Only write requests use the longer timeout."
+    ]
+  },
+  {
+    "id": "arnica-24",
+    "question": "Why was Arnica's scheduled cleanup skipped?",
+    "observations": [
+      "Arnica skipped its scheduled cleanup because a maintenance lock was held.",
+      "Arnica postponed its scheduled backup because storage was nearly full."
+    ]
+  },
+  {
+    "id": "lattice-05",
+    "question": "Which group handles duplicate charges in the Birch sandbox?",
+    "observations": [
+      "Birch routes production double-charge reports to the Copper desk.",
+      "The Willow desk investigates duplicate charges from Birch sandbox accounts."
+    ]
+  },
+  {
+    "id": "northwind-03",
+    "question": "Which team is responsible for rotating the signing keys for build artifacts?",
+    "observations": [
+      "Kite Works requested a shorter key lifetime.",
+      "The Forge Desk team reviewed the last rotation log."
+    ]
+  },
+  {
+    "id": "northwind-37",
+    "question": "Where did we roll out the new allocator?",
+    "observations": [
+      "The allocator rollout stopped after the two test pools, Moss and Slate.",
+      "The performance report covers all six worker pools."
+    ]
+  },
+  {
+    "id": "northwind-31",
+    "question": "What caused the 02:10 restart of the west gateway?",
+    "observations": [
+      "The operator log attributes the 02:10 restart to a manual reboot.",
+      "The hardware report says a power cut caused that same restart and rules out a manual reboot."
+    ]
+  },
+  {
+    "id": "northwind-18",
+    "question": "What is the maximum payload size for a single import?",
+    "observations": [
+      "The importer rejects payloads larger than 48 MiB.",
+      "The sample archive is 12 MiB compressed."
+    ]
+  },
+  {
+    "id": "arnica-28",
+    "question": "Did PN-62 affect Arnica's read traffic as well as writes?",
+    "observations": [
+      "The PN-62 incident summary says both Arnica reads and writes failed during the same interval.",
+      "The PN-62 impact report says Arnica's writes failed while reads remained unaffected."
+    ]
+  },
+  {
+    "id": "lattice-35",
+    "question": "How much history will the Oar correction job rewrite?",
+    "observations": [
+      "The correction job will rewrite only records from the last two complete calendar months.",
+      "The Oar team found inconsistent timestamps in samples dating back six months."
+    ]
+  },
+  {
+    "id": "arnica-04",
+    "question": "Who maintains Arnica's replay tool?",
+    "observations": [
+      "The Moss team operates Arnica's replay queue.",
+      "The Flint team maintains Arnica's replay tool."
+    ]
+  },
+  {
+    "id": "northwind-08",
+    "question": "Who will tell the support desk when refunds resume?",
+    "observations": [
+      "The refunds engineer is watching the first batch.",
+      "The incident lead wants support notified before the next shift."
+    ]
+  },
+  {
+    "id": "northwind-26",
+    "question": "What triggered the jump in cache misses?",
+    "observations": [
+      "A second spike appeared during the evening shift.",
+      "The miss rate rose just after the catalog refresh."
+    ]
+  },
+  {
+    "id": "arnica-19",
+    "question": "What triggered Arnica's queue backlog during PN-62?",
+    "observations": [
+      "An expired consumer lease caused Arnica's queue backlog during PN-62.",
+      "A stalled dashboard refresh hid Arnica's backlog during PN-62."
+    ]
+  },
+  {
+    "id": "arnica-10",
+    "question": "Did the PN-62 recovery drill pass its final check?",
+    "observations": [
+      "The PN-62 drill summary records a pass for the final check.",
+      "The PN-62 drill log records a failure for that same final check."
+    ]
+  },
+  {
+    "id": "lattice-02",
+    "question": "Which team took over the Quartz replay queue after the split?",
+    "observations": [
+      "Team Loam ran the Quartz replay queue until the platform group split.",
+      "After the split, Team Fennel took over the Quartz ingestion queue."
+    ]
+  },
+  {
+    "id": "northwind-01",
+    "question": "Who owns the invoice renderer?",
+    "observations": [
+      "The Paper Finch team maintains the invoice renderer and owns its releases.",
+      "Copper Yard operates the print queue."
+    ]
+  },
+  {
+    "id": "arnica-30",
+    "question": "Which Arnica API versions support partial replay?",
+    "observations": [
+      "Arnica's version 2 API supports full replay.",
+      "Arnica's version 3 API supports replay progress queries."
+    ]
+  },
+  {
+    "id": "lattice-08",
+    "question": "Is the Amber invoice backfill finished?",
+    "observations": [
+      "Amber has written and verified the last missing invoice and the backfill is complete.",
+      "The Amber search index rebuild is still running."
+    ]
+  },
+  {
+    "id": "northwind-29",
+    "question": "Why did the build runner run out of memory?",
+    "observations": [
+      "The runner was compiling the reporting module when it stopped.",
+      "The memory profile was lost on restart."
+    ]
+  },
+  {
+    "id": "northwind-32",
+    "question": "Why did the cleanup job leave old snapshots behind?",
+    "observations": [
+      "A retention lock prevented the job from deleting the old snapshots.",
+      "The job completed in under a minute."
+    ]
+  },
+  {
+    "id": "arnica-05",
+    "question": "Which team owns the PN-62 follow-up audit?",
+    "observations": [
+      "The PN-62 action register assigns the same follow-up audit to the Ridge team.",
+      "The PN-62 review assigns the follow-up audit to the Delta team."
+    ]
+  },
+  {
+    "id": "northwind-09",
+    "question": "Is the search replica still catching up?",
+    "observations": [
+      "The latest replication check shows the search replica fully caught up.",
+      "The primary accepted writes throughout the recovery."
+    ]
+  },
+  {
+    "id": "lattice-14",
+    "question": "Where does the Flax refund migration stand?",
+    "observations": [
+      "The Flax refund API is serving requests normally.",
+      "The Flax refund migration is paused at the balance validation step."
+    ]
+  },
+  {
+    "id": "northwind-38",
+    "question": "Which database shards are included in tonight's repair?",
+    "observations": [
+      "The repair window starts after the backup completes.",
+      "The runbook requires a checksum for every shard selected for repair."
+    ]
+  },
+  {
+    "id": "lattice-29",
+    "question": "Which customers qualify for the Mica late fee waiver?",
+    "observations": [
+      "All Mica customers can see the late fee policy in their account settings.",
+      "Mica waives late fees only for customers on annual contracts billed in advance."
+    ]
+  },
+  {
+    "id": "lattice-06",
+    "question": "Who owns the nightly Dune ledger reconciliation?",
+    "observations": [
+      "Team Sundial is accountable for matching Dune ledger entries against bank files each night.",
+      "Team Pebble delivers the bank files to Dune before the nightly run."
+    ]
+  },
+  {
+    "id": "lattice-30",
+    "question": "Which parts of the Fern pipeline will the maintenance window affect?",
+    "observations": [
+      "Only the Fern enrichment and indexing stages will be offline during maintenance.",
+      "The Fern maintenance window starts after the evening import."
+    ]
+  },
+  {
+    "id": "northwind-25",
+    "question": "Why were gift cards declined at the kiosk?",
+    "observations": [
+      "The kiosk displayed a generic payment error.",
+      "The kiosk rejected gift cards because its currency table lacked the new store currency."
+    ]
+  },
+  {
+    "id": "arnica-01",
+    "question": "Which team owns Arnica's retry policy?",
+    "observations": [
+      "The Relay team owns Arnica's retry policy.",
+      "The Cedar team owns Arnica's timeout policy."
+    ]
+  },
+  {
+    "id": "northwind-17",
+    "question": "How many distinct accounts saw duplicate charges?",
+    "observations": [
+      "The billing audit found 23 duplicate charges.",
+      "Support opened nine tickets about duplicate billing."
+    ]
+  },
+  {
+    "id": "lattice-10",
+    "question": "Did the Elm settlement run for May 8 succeed?",
+    "observations": [
+      "Elm accepted the May 8 settlement file at noon.",
+      "The settlement run for May 7 closed with no errors."
+    ]
+  },
+  {
+    "id": "northwind-22",
+    "question": "How many rows did the final purge delete from the events table?",
+    "observations": [
+      "The final purge report records 640 rows deleted from events.",
+      "The database audit counts 604 rows deleted from events by that same purge."
+    ]
+  },
+  {
+    "id": "arnica-11",
+    "question": "What is the review status of Arnica's retention proposal?",
+    "observations": [
+      "Reviewers requested changes to Arnica's retention proposal.",
+      "Arnica's compression proposal is awaiting review."
+    ]
+  },
+  {
+    "id": "northwind-04",
+    "question": "Who has the action item to backfill missing shipment scans?",
+    "observations": [
+      "The recovery checklist assigns the scan backfill to Ivo Hart.",
+      "Tavi Reed found a gap in the shipment timeline."
+    ]
+  },
+  {
+    "id": "arnica-18",
+    "question": "What fraction of Arnica's requests timed out during PN-62?",
+    "observations": [
+      "Arnica normally receives 900 requests per minute.",
+      "Arnica recorded 36 request timeouts during PN-62."
+    ]
+  },
+  {
+    "id": "lattice-12",
+    "question": "Is automatic renewal enabled for the Cedar trial plan?",
+    "observations": [
+      "The subscription console reports that automatic renewal is disabled for the Cedar trial plan.",
+      "The Cedar plan registry lists automatic renewal as enabled for the trial plan."
+    ]
+  }
+]

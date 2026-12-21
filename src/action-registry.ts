@@ -5,7 +5,8 @@ import {fail} from './contracts.ts';
 // method enters the wire protocol. A registered method is never a grant.
 const classes={
   inspect:'goal.list goal.get goal.brief goal.report context.list graph.neighbors graph.detail impact.get skill.list skill.get delivery.list delivery.get delivery.changeOpen delivery.reversalStatus feed.status file.list file.open file.diff context.get project.list project.get work.list inbox.list session.resume work.get flow.list flow.get assistant.capabilities assistant.brief assistant.chart finding.list preference.list journey.get guide.template.list sync.status events.read request.status document.list document.get document.history document.getDraft thread.list thread.get suggestion.get',
-  preview:'context.preview impact.preview skill.use delivery.manifest delivery.changePreview delivery.tapPreview delivery.assessChecks delivery.repairPreview delivery.simulate delivery.reversalPreview delivery.runnerPacket delivery.runnerReconcile delivery.correlate file.previewEdit project.deletePreview flow.simulate assistant.preview assistant.prepare assistant.card assistant.plan sync.preview',
+  advisor:'research.select',
+  preview:'research.review context.preview impact.preview skill.use delivery.manifest delivery.changePreview delivery.tapPreview delivery.assessChecks delivery.repairPreview delivery.simulate delivery.reversalPreview delivery.runnerPacket delivery.runnerReconcile delivery.correlate file.previewEdit project.deletePreview flow.simulate assistant.preview assistant.prepare assistant.card assistant.plan sync.preview',
   grant:'folder.prompt folder.grant folder.revoke guide.authorize',
   filesystem:'folder.list folder.preview context.scanPreview delivery.checkoutPreview delivery.checkoutVerify',
   session:'impact.start impact.cancel research.open research.ask research.widen research.check research.stop assistant.drive assistant.command assistant.endDrive assistant.route assistant.clear assistant.select investigation.start investigation.get investigation.cancel feed.start feed.stop',
@@ -17,6 +18,7 @@ const classes={
 type Effect=keyof typeof classes;
 const requirements:Record<Effect,[string,string,string,string]>={
   inspect:['current access','scoped view','current revision or absence','reopen the current scope'],
+  advisor:['single-use private excerpt review','exact reviewed loopback Chat route','check returned ordinals and current source revisions','review again before requesting a new selection'],
   preview:['current access and input scope','private preview','compare inputs and digest','regenerate after a change'],
   grant:['explicit scoped request','ephemeral device grant','check scope and expiration','revoke or request a fresh grant'],
   filesystem:['pinned local grant','device only','revalidate file identities','obtain a new preview'],

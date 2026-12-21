@@ -11,12 +11,13 @@ export function verifyLocalSocket(){
   if(!s.isDirectory()||s.uid!==process.getuid?.()||(s.mode&0o077)||!socket.isSocket()||
     socket.uid!==s.uid||(socket.mode&0o777)!==0o600)throw Error('Refusing an untrusted local socket.');
 }
-function transport(path:string,input:object,timeout=5000):Promise<Data>{
+function transport(path:string,input:object,timeout=5000,signal?:AbortSignal):Promise<Data>{
   return new Promise((resolve,reject)=>{
     try{verifyLocalSocket()}catch{return reject(Error('Cannot reach a private local registry. Start the daemon first.'))}
     const raw=JSON.stringify(input);
     if(Buffer.byteLength(raw)>262144)return reject(Error('Request too large.'));
-    const req=request({socketPath,method:'POST',path,agent:false,signal:AbortSignal.timeout(timeout),headers:{'Content-Type':'application/json'}},res=>{
+    const deadline=AbortSignal.timeout(timeout);
+    const req=request({socketPath,method:'POST',path,agent:false,signal:signal?AbortSignal.any([deadline,signal]):deadline,headers:{'Content-Type':'application/json'}},res=>{
       const chunks:Buffer[]=[];let n=0;
       res.on('data',x=>{n+=x.length;if(n>1048576)res.destroy(Error('Response too large.'));else chunks.push(x)});
       res.on('error',reject);
@@ -35,9 +36,9 @@ function transport(path:string,input:object,timeout=5000):Promise<Data>{
   });
 }
 export function call<T>(input:object):Promise<T>{return transport('/v1/registry',input) as Promise<T>}
-function send(q:Data){
-  // A voice turn may wait for a model. The separately confirmed write keeps the ordinary deadline.
-  return transport('/v2/rpc',{version:2,requestId:randomUUID(),...q},q.operation==='assistant.drive'?62_000:undefined);
+function send(q:Data,signal?:AbortSignal){
+  // Model requests may need longer. Confirmed writes keep the ordinary deadline.
+  return transport('/v2/rpc',{version:2,requestId:randomUUID(),...q},q.operation==='assistant.drive'||q.operation==='research.select'?62_000:undefined,signal);
 }
 const markers=new Map<string,Data>();
 const record=(path:string,values:Data)=>{
@@ -70,10 +71,10 @@ async function resolveMarkers(account:Data){
   }
   return unresolved;
 }
-export async function rpc(q:Data):Promise<Data>{
+export async function rpc(q:Data,signal?:AbortSignal):Promise<Data>{
   const requestId=id(q.requestId??randomUUID()),msg={...q,requestId};
   if(!changes.has(q.operation)){
-    const response=await send(msg);
+    const response=await send(msg,q.operation==='research.select'?signal:undefined);
     if(q.operation==='project.list'&&response.ok){
       const result=response.result;
       markers.set(result.contextId,result);
@@ -122,8 +123,8 @@ export async function transientBoard(input:Data,projectId?:string,research=false
     throw Error('Team view expired. Reconnect to refresh.');
   return reply.result as Data;
 }
-export async function invoke(operation:string,input:Data={},projectId?:string){
-  const r=await rpc({operation,projectId,input});
+export async function invoke(operation:string,input:Data={},projectId?:string,signal?:AbortSignal){
+  const r=await rpc({operation,projectId,input},signal);
   if(!r.ok)throw Object.assign(new Error(r.error.message),{code:r.error.code});
   return r.result as Data;
 }

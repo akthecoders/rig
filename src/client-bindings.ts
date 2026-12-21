@@ -122,6 +122,9 @@ evidence-style = preference.observe
 evidence-keep preference-apply = assistant.keep
 preference-configure = preference.configure
 preference-dismiss = preference.dismiss
+research-review = research.review research.check
+research-select = @provider research.select research.check
+research-cancel = @form
 research-ask = research.open research.ask research.check
 research-compare = research.compare
 research-compare-stop research-stop = research.stop
@@ -337,7 +340,7 @@ group('Studio',`
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
 /delivery = @provider work.get delivery.runnerPacket delivery.runnerReconcile delivery.correlate delivery.reversalPreview delivery.reversalReview delivery.reversalApply delivery.reversalStatus delivery.changeOpen delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
-/research = research.open research.ask research.widen research.stop research.compare
+/research = @provider research.open research.ask research.widen research.stop research.compare research.review research.select
 /proposal-files /files = file.list
 /file /file-text = file.open
 /file-compare = work.get file.open file.diff
@@ -398,8 +401,8 @@ export function clientBinding(client:string,path:string,name:string){
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
   ['AdaptiveDelivery.swift AdaptiveCoordinatedChange.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
-  ['AdaptiveMap.swift','Attach and refresh approved source snapshots or explore impact','project sources and approved folder grants','refresh the graph generation and inspect the source'],
-  ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor and authorized source revisions','repeat the scoped search or refresh the skill'],
+  ['AdaptiveMap.swift','Explore project sources and privately review relevant evidence','authorized snapshots, folder grants and explicitly reviewed loopback Chat','recheck source revisions and review excerpts before a new selection'],
+  ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],
   ['AdaptiveWorkspace.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Choose a goal, context source, skill or delivery and review transitions','selected project, work session and explicitly reviewed model inputs','reopen the selected item and reconcile its revision'],
   ['AssistantHome.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],

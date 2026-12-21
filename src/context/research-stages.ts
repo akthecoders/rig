@@ -123,11 +123,11 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
 
   const nextScope=action==='widen'?approvedScope:prior!.scope;
   const {words,lookup,anchors}=action==='ask'?researchSubject(question,prior!.words,prior!.anchors):previous;
-  const policy=action==='ask'?contextFocus(question,anchors,prior!.words):{facet:previous.facet,subjects:previous.subjects};
+  const policy=action==='ask'?contextFocus(question,anchors,prior!):{facet:previous.facet,subjects:previous.subjects};
   const request=action==='ask'?question:isStagedResearch(previous)?'':previous.question;
   const priorRestriction=previous.restriction??(!isStagedResearch(previous)?answerRestriction(previous.question,previous.anchors):undefined);
   const restriction=action==='ask'?answerRestriction(question,anchors,priorRestriction):priorRestriction;
-  const focus=action==='ask'?evidenceFocus(question,anchors,policy.facet):previous.focus??[];
+  const focus=action==='ask'?evidenceFocus(question,anchors,policy.facet,policy.subjects):previous.focus??[];
   const connectedDataset=nextScope==='connected'?(prior?.dataset??dataset) as Dataset:undefined;
   let result:Data,until=start.until,connectedBasis:string|undefined,agreement:FixtureAgreement|undefined;
   if(connectedDataset){

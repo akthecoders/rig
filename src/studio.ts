@@ -90,7 +90,7 @@ export async function studio(){
     ((task.kind==='feature'&&task.reference==='DEV-284')||(task.kind==='incident'&&task.reference==='INC-42'));
   const scripted=()=>relay()&&task?.kind==='feature'&&doc?.blocks.some((b:Data)=>b.type==='retry')&&
     thread?.anchor?.quote==='Retry server errors twice with exponential backoff.';
-  const ask=(operation:string,input:Data={},p?:string)=>invoke(operation,{contextId:profile.contextId,...input},p);
+  const ask=(operation:string,input:Data={},p?:string)=>invoke(operation,{contextId:profile.contextId,...input},p,modelSession.signal);
   const scoped=(operation:string,input:Data={})=>{
     if(!task||!sessionId)throw Error('Choose a task with /open N first.');
     return ask(operation,{workItemId:task.workItemId,taskId:task.taskId,sessionId,...input},task.projectId);
@@ -552,6 +552,7 @@ export async function studio(){
     // The file model handler consumes and revalidates each review, including
     // critique and correction. Unrelated commands abandon the pending review.
     if(!isFileCommand(cmd)||!cmd.startsWith('/file-model'))files?.cancelModel();
+    if(!isAdaptiveCommand(cmd))adaptive.cancelResearchReview();
     if(cmd!=='/draft-ai')rewriteConsent=undefined;
     if(cmd==='/help'||cmd==='?'){
       if(adaptiveProject()&&['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
@@ -1299,7 +1300,12 @@ export async function studio(){
     all([['/work','Switch work'],['/build','Features'],['/page','Incidents'],['/doc','Designs'],['/brief','Briefing'],
       ['/review','Needs attention'],['/attention','Needs attention'],['/unseen','Unreviewed work'],['/projects','List projects'],['/new','Project number, kind and title'],
       ['/home','Assistant home'],['/voice','Voice setup'],['/help','List all commands'],['/quit','Leave Studio']]);
-    if(adaptiveEnabled('research.v1'))add('/research','Search permitted knowledge','');
+    if(adaptiveEnabled('research.v1')){
+      add('/research','Search permitted knowledge','');
+      const action=adaptive.researchAction();
+      if(action==='review')add('/research review','Preview the passages and local Chat destination');
+      if(action==='confirm')add('/research select confirm','Send the reviewed question and passages to local Chat once');
+    }
     if(adaptiveProject()&&adaptiveEnabled('projectContext.v1'))
       all([['/context-map','Review project context sources'],['/graph','Explore the project map']]);
     if(['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
@@ -1339,7 +1345,7 @@ export async function studio(){
   async function run(line:string){
     if(!line)return;
     if(line!=='/delivery change-send confirm')adaptive.cancelModel();
-    if(!/^\/focus(?:\s|$)/.test(line))lines.length=0;
+    if(adaptive.researchAction()==='confirm'||!/^\/focus(?:\s|$)/.test(line))lines.length=0;
     if(!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();
     try{await command(line)}
     catch(e){

@@ -1,5 +1,5 @@
 import {adaptiveFields} from './adaptive-operations.ts';
-import {decode,isRecord,only,type Data} from './contracts.ts';
+import {decode,digest,isRecord,only,type Data} from './contracts.ts';
 
 const capabilities:Record<string,string>={
   goal:'adaptiveGoals.v1',trigger:'adaptiveGoals.v1',context:'projectContext.v1',graph:'projectContext.v1',
@@ -34,6 +34,12 @@ export function adaptiveCapability(name:string){return capabilities[name.split('
 type Call=(operation:string,input?:Data,researchProject?:string)=>Promise<Data>;
 type Say=(...args:unknown[])=>void;
 type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
+type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[]};
+type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>};
+const shortlistOperations=new Set(['research.review','research.select']);
+// Show control characters, line breaks and directional overrides literally.
+const visible=(text:string)=>JSON.stringify(text).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,c=>
+  c.split('').map(unit=>'\\u'+unit.charCodeAt(0).toString(16).padStart(4,'0')).join(''));
 type ChangeSelection={input:Data;fileIds:Set<string>;requirement?:string};
 type ChangeRequest={format:'coordinated-v1';text:string;context:string};
 function changeRequest(value:unknown):ChangeRequest{
@@ -57,7 +63,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let goals:Data[]=[],goal:Data|undefined,report:Data|undefined;
   let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
   let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
-  let researchTurn:{id:string;projectId?:string}|undefined;
+  let researchTurn:ResearchTurn|undefined,researchReview:ResearchReview|undefined,researchEpoch=0;
+  function cancelResearchReview(){researchReview=undefined;researchEpoch++}
   let deliveries:Data[]=[],delivery:Data|undefined,manifest:Data|undefined;
   let failureBasis:Data|undefined,repair:Data|undefined;
   let changeSet:ChangeSelection|undefined,changeReview:Data|undefined,tapReview:Data|undefined;
@@ -312,9 +319,54 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       match.revision?'· revision '+match.revision:'',match.line?'· line '+match.line:'',match.excerpt??'');
     if(result.truncated)say('Additional results may exist beyond the search limit.');
   }
-  async function researchCommand(arg:string){
+  async function shortlist(arg:string,reviewed?:ResearchReview){
+    const turn=researchTurn,atProject=project(),epoch=researchEpoch;
+    if(!turn?.reviewBasis||turn.projectId&&turn.projectId!==atProject)
+      throw Error('Start a new eligible search with /research QUESTION and a local Chat model.');
+    const current=()=>{
+      if(epoch!==researchEpoch||turn!==researchTurn||atProject!==project())
+        throw Error('The research context changed. Review the current evidence again.');
+    };
+    if(arg==='review'){
+      const preview=await call('research.review',{turnId:turn.id},turn.projectId);
+      current();
+      const validText=(x:unknown)=>typeof x==='string'&&x.isWellFormed()&&!!x.trim();
+      const {previewId,previewDigest,destination,model,question,passages}=preview;
+      const ordinals=new Set<number>();
+      if(preview.version!==1||![previewId,previewDigest,destination,model,question].every(validText)||
+        !Array.isArray(passages)||!passages.length)throw Error('The local evidence preview is unavailable.');
+      for(const row of passages){
+        if(!isRecord(row)||!Number.isSafeInteger(row.ordinal)||row.ordinal<1||ordinals.has(row.ordinal)||!validText(row.text)||
+          turn.reviewBasis[row.ordinal-1]!==digest([question,row.text]))
+          throw Error('The local evidence preview is invalid.');
+        ordinals.add(row.ordinal);
+      }
+      say('Experimental evidence selection · nothing sent yet');
+      say('Destination',visible(destination),'· Chat model',visible(model));
+      say('Question',visible(question));
+      for(const row of passages)say('Passage',row.ordinal,visible(row.text));
+      say('Use /research select confirm to send this question and these passages once. Any other command cancels.');
+      researchReview={turn,project:atProject,previewId,previewDigest,ordinals};
+      return;
+    }
+    if(arg!=='select confirm'||!reviewed||reviewed.turn!==turn||reviewed.project!==atProject)
+      throw Error('Use /research review first, then /research select confirm.');
+    // Consume consent before sending, even if the response is lost.
+    delete turn.reviewBasis;
+    const {previewId,previewDigest,ordinals}=reviewed;
+    const result=await call('research.select',{turnId:turn.id,previewId,previewDigest},turn.projectId);
+    current();
+    const selected=result.ordinals;
+    if(result.version!==1||!Array.isArray(selected)||selected.some(n=>!ordinals.has(n))||new Set(selected).size!==selected.length)
+      throw Error('The local model returned an invalid evidence selection.');
+    if(!selected.length){say('Local Chat abstained. No passages selected.');return}
+    say('Experimental shortlist · verify each passage before drawing a conclusion.');
+    for(const n of selected)say('+','Suggested passage',n);
+  }
+  async function researchCommand(arg:string,reviewed?:ResearchReview){
     if(!arg)throw Error('Use /research QUESTION, /research follow QUESTION, /research widen or /research stop.');
     const [action,rest]=word(arg);
+    if(arg==='review'||action==='select')return shortlist(arg,reviewed);
     if(action==='compare'){
       const [dataset,question]=word(rest);
       if(!['relay','work','media'].includes(dataset)||!question)throw Error('Use /research compare relay|work|media QUESTION.');
@@ -338,9 +390,15 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if('question' in input&&!input.question)throw Error('Enter a research question.');
     const operation=continuing?action==='widen'?'research.widen':'research.ask':'research.open';
     researchTurn=undefined;
+    const epoch=researchEpoch;
     const result=await call(operation,input,scope);
+    if(epoch!==researchEpoch||scope&&project()!==scope)throw Error('The research context changed. Start a new search.');
     researchTurn={id:result.turnId,projectId:scope};
+    // Verify the question and each numbered excerpt without caching either.
+    if(!continuing&&result.canReview===true&&result.results?.length&&'question' in input)
+      researchTurn.reviewBasis=result.results.map((hit:Data)=>digest([input.question,hit.excerpt]));
     showResearch(result);
+    if(researchTurn.reviewBasis)say('Optional · /research review previews a request for the local Chat model to suggest relevant passages.');
     say(result.canWiden?'Use /research follow QUESTION or /research widen.':'Use /research follow QUESTION or /research stop.');
   }
   function presentChange(selection:ChangeSelection,preview:Data,manual?:Data[]){
@@ -395,8 +453,6 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(opened.basis!==basis)throw Error('The selected files changed. Reopen the selection to review the latest revisions.');
     const request=changeRequest(opened.modelRequest);
     if(!sending){
-      const visible=(text:string)=>JSON.stringify(text).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,c=>
-        c.split('').map(unit=>'\\u'+unit.charCodeAt(0).toString(16).padStart(4,'0')).join(''));
       say('Coding model',visible(destination),'· request format',request.format);
       say('Instruction',visible(request.text));
       say('Context',visible(request.context));
@@ -721,10 +777,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   async function advanced(arg:string){
     const [operation,body]=word(arg);
     if(!operation){
-      for(const name of Object.keys(adaptiveFields))if((project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
+      for(const name of Object.keys(adaptiveFields))if(!shortlistOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
       say('Use /adaptive OPERATION JSON for an available operation.');
       return;
     }
+    if(shortlistOperations.has(operation))throw Error('Use /research review followed by /research select confirm.');
     if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
     if(operation==='delivery.changeSave')throw Error('Use /delivery change-preview followed by /delivery change-save confirm.');
     if(operation==='delivery.tapSave')throw Error('Use /delivery tap-preview followed by /delivery tap-save confirm.');
@@ -742,8 +799,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     for(const line of JSON.stringify(await call(operation,input),null,2).split('\n'))say(line);
   }
   return {
-    cancelModel,
+    cancelModel,cancelResearchReview,
+    researchAction:()=>researchReview?'confirm':researchTurn?.reviewBasis?'review':undefined,
     async command(cmd:string,arg:string){
+      const reviewed=cmd==='/research'&&arg==='select confirm'?researchReview:undefined;
+      cancelResearchReview();
       if(cmd!=='/delivery'||arg!=='change-send confirm')cancelModel();
       if(cmd==='/adaptive')return advanced(arg);
       if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');
@@ -752,9 +812,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(cmd==='/graph')return graphCommand(arg);
       if(cmd==='/impact')return impactCommand(arg);
       if(cmd==='/delivery'||cmd==='/deliveries')return deliveryCommand(cmd,arg);
-      return researchCommand(arg);
+      return researchCommand(arg,reviewed);
     },
     reset(full=false){
+      cancelResearchReview();
       goals=sources=nodes=deliveries=[];
       brief=goal=report=mapPreview=scan=selected=graphCursor=undefined;
       delivery=undefined;
@@ -764,6 +825,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(full||researchTurn?.projectId)researchTurn=undefined;
     },
     async clear(){
+      cancelResearchReview();
       cancelModel();
       changeSet=changeReview=tapReview=undefined;
       const prior=researchTurn;

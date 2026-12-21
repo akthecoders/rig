@@ -8,6 +8,8 @@ import {delivery} from './delivery/index.ts';
 import {skills} from './skills/index.ts';
 import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
+import {parseSelection} from './retrieval/selection.ts';
+import {shortlist} from './retrieval/shortlist.ts';
 import {research,verifyResearchBasis,type ResearchTurn} from './research.ts';
 import {stagedResearch,isStagedResearch,type StagedResearchTurn} from './context/research-stages.ts';
 import {createRepoTracking} from './context/tracking.ts';
@@ -276,6 +278,49 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       return !r.lab&&!r.detached&&r.available&&r.authority==='local'?[{id,name:r.name,generation:r.checkoutGeneration}]:[];
     });
   }
+  // Reconstruct from the same authorized search before and after inference.
+  // The preview handle contains only a digest, never the excerpts or provider reply.
+  async function reviewEvidence(op:string,p:string|undefined,a:Data,signal?:AbortSignal){
+    const advisor=workModels?.research;
+    if(team||!advisor)missing();
+    const {contextId,turnId}=a;
+    const turn=resolve(turnId,'research',contextId) as ResearchTurn&{reviewBasis?:string;pendingReview?:string;reviewGeneration?:string};
+    if(!turn.reviewBasis||turn.filter!==p)missing();
+    const current=()=>{
+      signal?.throwIfAborted();
+      resolve(contextId,'context','');
+      if(resolve(turnId,'research',contextId)!==turn)stale();
+      const eligible=()=>eligibleResearchProjects(p);
+      const snapshot=(key:string)=>mapped(key,contextId);
+      verifyResearchBasis(db,actor,turn,eligible,snapshot);
+      const result=research(db,actor,'research.open',{question:turn.question,mode:turn.mode},p,eligible,snapshot,undefined,()=>turnId);
+      const review=shortlist(result,turn.question,advisor.route());
+      if(!review||review.basis!==turn.reviewBasis)stale();
+      return review;
+    };
+    if(op==='research.review'){
+      const {preview,basis}=current();
+      if(turn.pendingReview)handles.delete(turn.pendingReview);
+      const previewDigest=digest([contextId,turnId,basis,randomUUID()]);
+      const previewId=issue('research-review',contextId,{turnId,previewDigest},60_000);
+      turn.pendingReview=turn.reviewGeneration=previewId;
+      return {...preview,previewId,previewDigest};
+    }
+    const ticket=resolve(a.previewId,'research-review',contextId);
+    if(turn.pendingReview!==a.previewId||ticket.turnId!==turnId)stale();
+    handles.delete(a.previewId);
+    delete turn.pendingReview;
+    if(ticket.previewDigest!==a.previewDigest)stale();
+    const review=current();
+    let raw:string;
+    try{raw=await advisor.select(review.route,review.input,signal)}
+    catch{fail(503,'The reviewed Chat route is unavailable. Review the evidence again.')}
+    current();
+    if(turn.reviewGeneration!==a.previewId)stale();
+    try{return {version:1,ordinals:parseSelection(raw,review.visible).map(Number)}}
+    catch{fail(502,'Chat did not return a valid evidence selection.')}
+  }
+
   function adaptive(op:string,p:string,a:Data,rid:string):Data{
     const {contextId,...args}=a;
     const map=(projectId:string)=>projectContext(db,projectId,actor,contextId);
@@ -294,9 +339,18 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         verifyResearchBasis(db,actor,previous as ResearchTurn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId));
         return {current:true};
       }
-      const result=research(db,actor,op,a,p,()=>eligibleResearchProjects(p),
+      if(op==='research.review'||op==='research.select')missing();
+      const result:Data=research(db,actor,op,a,p,()=>eligibleResearchProjects(p),
         key=>mapped(key,contextId),previous as Parameters<typeof research>[7],t=>issue('research',contextId,t,15*60_000));
       if(previous)handles.delete(a.turnId);
+      if(op==='research.open'&&!team&&workModels?.research){
+        const turn=resolve(result.turnId,'research',contextId);
+        const review=!turn.restriction&&shortlist(result,turn.question,workModels.research.route());
+        if(review){
+          turn.reviewBasis=review.basis;
+          result.canReview=true;
+        }
+      }
       return result;
     }
     const info=adaptiveProject(p);
@@ -808,6 +862,10 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         ...(answer.selectTask||answer.selectProject||answer.tab||answer.display||answer.focusMode!==undefined?{verifyInClient:true}:{})}};
     }
     if(op==='research.stage')missing();
+    if(op==='research.review'||op==='research.select'){
+      if(voiceReceipt)missing();
+      return reviewEvidence(op,p,a,requestSignal);
+    }
     if(op==='research.compare'){
       if(p||team)missing();
       const check=()=>{resolve(a.contextId,'context','')};

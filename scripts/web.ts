@@ -35,7 +35,7 @@ const permitted=new Set([...Object.keys(adaptiveFields),'journey.get','journey.s
   'work.review','assistant.select','flow.list','flow.saveDraft','flow.simulate','assistant.preview',
   'document.create','document.list','document.get','document.saveDraft','document.save',
   'thread.list','thread.get','thread.create','thread.reply','thread.resolve','thread.reopen','suggestion.prepare','suggestion.get','suggestion.decide']);
-async function rpc(q:Data,central:boolean){
+async function rpc(q:Data,central:boolean,signal?:AbortSignal){
   only(q,'op input projectId');
   const {op,projectId,input={}}=q;
   if(!isRecord(input))throw Error();
@@ -44,7 +44,7 @@ async function rpc(q:Data,central:boolean){
     if(!central||typeof projectId!=='string')throw Error('Operation unavailable.');
     return transientBoard(input,projectId,true);
   }
-  if(typeof op==='string'&&op.startsWith('research.')&&Object.hasOwn(adaptiveFields,op))return invoke(op,input,projectId);
+  if(typeof op==='string'&&op.startsWith('research.')&&Object.hasOwn(adaptiveFields,op))return invoke(op,input,projectId,signal);
   if(['assistant.command','assistant.commandConfirm','assistant.endDrive','assistant.capabilities'].includes(op))return invoke(op,input,projectId);
   if(op==='inbox.list'||op==='assistant.route'||op==='assistant.brief')return invoke(op,input,projectId);
   if(op==='lab.seed'&&!central){
@@ -246,7 +246,7 @@ export async function startWeb({central,voice,port,stop,manifest,settingsOnly=fa
       }
       if(path==='/api/status')return send(200,{central,voice,...(catalog?{mcp:true}:{})});
       if(path==='/api/mcp'&&!central)return send(200,await requestBound(signal=>(catalog??configured)(q,signal)));
-      if(path==='/api/workspace')return send(200,await rpc(q,central));
+      if(path==='/api/workspace')return send(200,await requestBound(signal=>rpc(q,central,signal)));
 
       if(path==='/api/warm'){
         const revision=req.headers['x-rig-revision'];

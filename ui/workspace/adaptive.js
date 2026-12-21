@@ -203,6 +203,7 @@ export class AdaptiveWorkspace {
   #message;
   #origin;
   #researchLease;
+  #selectionController;
   #researchExpiry;
   #researchRenewal;
   #providerController;
@@ -264,6 +265,7 @@ export class AdaptiveWorkspace {
     this.#cancelResearchLease();
     this.#sequence++;
     this.#providerController?.abort();
+    this.#selectionController?.abort();
     this.#dialog.close();
     this.#dialog.remove();
     if(restore&&this.#origin?.isConnected)this.#origin.focus({preventScroll:true});
@@ -298,12 +300,15 @@ export class AdaptiveWorkspace {
       (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
     if(active){
       const control=[...body.querySelectorAll('[data-ad-action]')].find(e=>e.dataset.adAction===active.action&&e.dataset.id===active.id);
-      (control??body).focus({preventScroll:true});
+      const replacement=active.action==='research-review'?body.querySelector('[data-research-preview]'):
+        active.action==='research-cancel'?body.querySelector('[data-ad-action="research-review"]'):null;
+      (control??replacement??body).focus({preventScroll:true});
     }
     if(researchDraft){
       const input=body.querySelector('[data-ad-form="research-ask"] [name="question"]');
       if(input){
         input.value=researchDraft.value;
+        if(researchDraft.mode)input.form.elements.mode.value=researchDraft.mode;
         if(researchDraft.focused){
           input.focus({preventScroll:true});
           input.setSelectionRange(researchDraft.start,researchDraft.end);
@@ -333,6 +338,7 @@ export class AdaptiveWorkspace {
   }
 
   #removeResearchHits(){
+    delete this.#state.shortlist;
     this.#dialog?.querySelector('.ad-research-result')?.remove();
     this.#dialog?.querySelector('.ad-conversation')?.remove();
     for(const control of this.#dialog?.querySelectorAll('[data-ad-action="research-widen"],[data-ad-action="research-stop"]')??[])control.remove();
@@ -341,6 +347,7 @@ export class AdaptiveWorkspace {
   }
 
   #purgeResearch(message){
+    this.#selectionController?.abort();
     this.#cancelResearchLease();
     if(!this.#dialog||this.#pane!=='research')return;
     for(const name of ['research','question','turns'])delete this.#state[name];
@@ -405,16 +412,35 @@ export class AdaptiveWorkspace {
     this.#busy=true;this.#message=undefined;this.#banner();
     const start=performance.now(),wall=Date.now();
     const privateSearch=pane==='research'&&(action==='research-ask'||action==='research-widen');
+    const reviewing=pane==='research'&&['research-review','research-select','research-cancel'].includes(action);
+    const turn=reviewing?this.#state.research:undefined;
     if(pane==='research'&&['research-ask','research-widen','research-stop','research-compare'].includes(action)){
       this.#cancelResearchLease();
       this.#removeResearchHits();
       if(this.#state.research)this.#state.research={...this.#state.research,results:[],answer:undefined};
     }
+    const requireCurrent=()=>{
+      if(sequence!==this.#sequence||!binding.current())throw Error('The workspace changed. Reopen the current view.');
+      // Renewal can replace the lease while Chat is responding. A lost turn
+      // or a gap in its lease must invalidate both the preview and the reply.
+      if(reviewing){
+        const lease=this.#researchLease;
+        if(!this.active||this.#pane!=='research'||document.hidden||!document.hasFocus()||
+          !turn||this.#state.research!==turn||!lease||lease.turnId!==turn.turnId||this.#researchRemaining(lease)<=0)
+          throw Error('Private evidence expired. Search again.');
+      }
+    };
     const call=async(op,input={})=>{
-      if(sequence!==this.#sequence||!binding.current())throw Error('The workspace changed. Reopen the current view.');
-      const result=await binding.call(op,input);
-      if(sequence!==this.#sequence||!binding.current())throw Error('The workspace changed. Reopen the current view.');
-      return result;
+      requireCurrent();
+      const controller=op==='research.select'?new AbortController():undefined;
+      if(controller)this.#selectionController=controller;
+      try{
+        const result=await binding.call(op,input,controller?.signal);
+        requireCurrent();
+        return result;
+      }finally{
+        if(controller&&controller===this.#selectionController)this.#selectionController=undefined;
+      }
     };
     let repaint=false;
     try{
@@ -429,7 +455,16 @@ export class AdaptiveWorkspace {
       }
       else{
         const previous=state.delivery;
+        if(reviewing){
+          requireCurrent();
+          if(action==='research-select')this.#dialog.querySelector('[data-research-preview]')?.remove();
+        }
         await (pane==='context'||pane==='research'?knowledgeAction:workAction)(pane,state,action,id,data,call,tool,binding);
+        if(reviewing){
+          if(action!=='research-cancel'&&(await call('research.check',{turnId:turn.turnId})).current!==true)
+            throw Error('Evidence could not be verified.');
+          requireCurrent();
+        }
         if(pane==='delivery'&&state.delivery!==previous)clearPreparation(state);
       }
       if(privateSearch&&state.research?.turnId&&state.research.results?.length)this.#leaseResearch(state.research.turnId,start,wall);
@@ -440,10 +475,13 @@ export class AdaptiveWorkspace {
       if(pane==='delivery'&&['change-send','change-save','tap-save','delivery-repair-send','delivery-repair-save','delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action))repaint=true;
       if(pane==='research'){
         this.#cancelResearchLease();
-        for(const name of ['research','question','turns','comparison','comparisonQuestion'])delete this.#state[name];
+        for(const name of ['research','question','turns','comparison','comparisonQuestion','shortlist'])delete this.#state[name];
         repaint=true;
       }
-      this.#message=error.message||'The operation could not be completed.';
+      this.#message=reviewing?(action==='research-select'?
+        'Could not verify the Chat selection. The request may have been sent. Search again before retrying.':
+        'The evidence preview is unavailable. Search again to review current passages.'):
+        error.message||'The operation could not be completed.';
     }finally{
       for(const field of fields){
         if(field.tagName==='TEXTAREA')field.readOnly=false;
@@ -456,7 +494,8 @@ export class AdaptiveWorkspace {
           const input=pane==='research'?this.#dialog.querySelector('[data-ad-form="research-ask"] [name="question"]'):null;
           const submitted=action==='research-ask'?data?.get('question'):undefined;
           const draft=input&&action!=='research-stop'&&(this.#message||input.value!==submitted)?
-            {value:input.value,focused:document.activeElement===input,start:input.selectionStart,end:input.selectionEnd}:undefined;
+            {value:input.value,mode:reviewing?input.form.elements.mode.value:undefined,
+              focused:document.activeElement===input,start:input.selectionStart,end:input.selectionEnd}:undefined;
           this.#paint(draft);
         }
         else this.#banner();

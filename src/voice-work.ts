@@ -20,6 +20,7 @@ export type VoiceWork={
   review:(label:string,details:string,fingerprint:unknown,apply:()=>Promise<VoiceResult>)=>Promise<VoiceResult>;
 };
 export type WorkModels={
+  research?:import('./retrieval/shortlist.ts').ResearchAdvisor;
   settings?:{status:()=>Data;preview:(a:Data)=>Data;apply:(a:Data)=>Data};
   deterministic?:boolean;
   available:(revision:string,approval?:string)=>boolean;

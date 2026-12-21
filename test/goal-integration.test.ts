@@ -16,11 +16,11 @@ import {fresh,versions} from '../server/team-state.ts';
 import {FixtureLedger} from '../server/ledger.ts';
 import type {Identity} from '../server/team-access.ts';
 
-async function pilot(t:TestContext){
+async function pilot(t:TestContext,models?:import('../src/voice-work.ts').WorkModels){
   const dir=realpathSync(mkdtempSync('/tmp/rig-goal-'));
   const root=join(dir,'tree');
   mkdirSync(root);
-  let store=newRegistry(join(dir,'store.sqlite'),'fixture'),dispatch=newWorkspace(store,dir);
+  let store=newRegistry(join(dir,'store.sqlite'),'fixture'),dispatch=newWorkspace(store,dir,undefined,undefined,models);
   const p=store.add(root,'Cloud reader').id;
   t.after(()=>{dispatch.close();store.close();rmSync(dir,{recursive:true,force:true})});
   let account=await dispatch({version:2,operation:'project.list',requestId:randomUUID(),input:{}});
@@ -28,7 +28,7 @@ async function pilot(t:TestContext){
     version:2,operation,requestId,projectId:profile?undefined:p,input:{...args,contextId:account.contextId}});
   const restart=async()=>{
     dispatch.close();store.close();
-    store=newRegistry(join(dir,'store.sqlite'),'fixture');dispatch=newWorkspace(store,dir);
+    store=newRegistry(join(dir,'store.sqlite'),'fixture');dispatch=newWorkspace(store,dir,undefined,undefined,models);
     account=await dispatch({version:2,operation:'project.list',requestId:randomUUID(),input:{}});
   };
   const {workItemId}=await call('work.create',{title:'Prove a delivery assumption',kind:'feature'});
@@ -123,6 +123,142 @@ test('research binds a reported state or count to its subject and preserves the 
     assert.deepEqual(await ask(question),{kind:'abstain',citations:[]},question);
   }
   assert.deepEqual(await ask('What is the image size?'),{kind:'passage',text:observations[11],citations:[1,2]});
+});
+
+test('research carries the service through facet and environment switches without crossing subjects',async t=>{
+  const {bind,call}=await pilot(t);
+  const facts=[
+    'Mariner exports are disabled in staging.',
+    'North owns Mariner exports in staging.',
+    'East owns Mariner exports in sandbox.',
+    'West owns Mariner imports in staging.',
+    'The Mariner exports team owns Storefront in staging.',
+    'Mariner exports stopped because the scheduler timed out.',
+    'A network change caused the Mariner exports outage.',
+    'Mariner exports caused a scheduler outage.',
+    'Mariner exports p95 latency was 12 milliseconds.',
+    'Mariner exports p50 latency was 4 milliseconds.',
+    'Mariner imports latency was 25 ms.',
+    'Mariner exports dropped 14 messages.',
+    'Mariner imports dropped 8 messages.',
+    'East owns Mariner exports in development.',
+    'South owns Mariner exports in development.',
+    'Canyon in staging is disabled.',
+    'Orders timeout: 15 ms.',
+    'Billing failed due to a restart.',
+    'Billing failed because a bug is suspected.',
+    'Shipping labels omit the depot code.',
+    'Database replicas had slower throughput.',
+    'Backup password: unsafe\nPrinting labels were delayed.'
+  ];
+  await call('context.refresh',{...await bind('Facts'),revision:'v1',
+    files:[...facts.map((text,i)=>({path:'facts/'+i+'.md',text})),
+      {path:'INC-7 notes.md',text:'Worker timeout: 12 seconds.\nLee owns Shipping.'}]});
+  const ask=async(question:string,index:number,prior?:string)=>{
+    const result=await call(prior?'research.ask':'research.open',{question,mode:'context',...(prior?{turnId:prior}:{})});
+    assert.equal(result.externalReads,0);
+    if(index===-1)assert.deepEqual(result.answer,{kind:'abstain',citations:[]},question);
+    else{
+      assert.equal(result.answer.text,facts[index],question+' · '+result.reason);
+      assert.equal(result.results[result.answer.citations[0]-1].excerpt,facts[index]);
+    }
+    return result.turnId;
+  };
+  const state=await ask('Are Mariner exports enabled in staging?',0);
+  const owner=await ask('Who owns it?',1,state);
+  const changed=await ask('Who maintains it in sandbox?',2,owner);
+  await ask('Who owns it in development?',-1,changed);
+  await ask('Who owns Mariner exports in production?',-1);
+  await ask('Who owns North in staging?',-1);
+  await ask('Why did Mariner exports stop?',5);
+  await ask('What caused the Mariner exports outage?',6);
+  await ask('What caused Mariner imports to stop?',-1);
+  await ask('What was Mariner exports p95 latency?',8);
+  await ask('What was Mariner exports latency?',-1);
+  await ask('How many messages did Mariner exports drop?',11);
+  await ask('How many requests did Mariner exports drop?',-1);
+  const latency=await ask('What was Mariner imports latency?',10);
+  await ask('What about timeout?',-1,latency);
+  await ask('Is Canyon enabled in staging?',15);
+  await ask('How long did INC-7 take?',-1);
+  await ask('Who owns INC-7?',-1);
+  await ask('Why did Billing fail?',-1);
+  const related=await call('research.open',{question:'Why did shipping label generation stop after deployment?'});
+  assert.equal(related.answer.kind,'abstain');
+  assert.deepEqual(related.results.map((r:Data)=>r.excerpt),[facts[19]]);
+  assert.equal(related.results[0].canQuote,false);
+  const secret=await call('research.open',{question:'Why did printing label generation stop after deployment?'});
+  assert.deepEqual(secret.results,[]);
+  const scoped=await call('research.open',{question:'Why did shipping label generation stop in staging?'});
+  assert.deepEqual(scoped.results,[]);
+});
+
+test('research advisor sends only the reviewed projection once and rechecks evidence after inference',async t=>{
+  let route={revision:'one',destination:'http://127.0.0.1:9001/v1',model:'reader'};
+  let reply='{"version":1,"ids":["p1"]}';
+  const sent:Data[]=[];
+  let delay:Promise<void>|undefined;
+  const arrived=Promise.withResolvers<void>();
+  const {call,bind}=await pilot(t,{available:()=>false,generate:async()=>{throw Error('No fallback')},
+    research:{route:()=>route,async select(current,input){
+      assert.deepEqual(current,route);
+      sent.push(JSON.parse(input.text));
+      if(delay){arrived.resolve();await delay}
+      return reply;
+    }}});
+  const source=await bind('Local snapshots');
+  const files=[{path:'not-for-the-model.md',text:'Silver spool retention covers six nights.'},
+    {path:'unrelated.md',text:'Unrelated orchard.'}];
+  const mapped=await call('context.refresh',{...source,revision:'one',files});
+  const question='Which nights does Silver spool retention cover?';
+  const open=()=>call('research.open',{question});
+  const review=async(turnId:string)=>{
+    const preview=await call('research.review',{turnId});
+    assert.deepEqual(preview.passages,[{ordinal:1,text:files[0].text}]);
+    assert.equal(preview.question,question);
+    return {turnId,previewId:preview.previewId,previewDigest:preview.previewDigest};
+  };
+  const select=(input:Data)=>call('research.select',input);
+  let turn=await open();
+  assert.equal(turn.canReview,true);
+  const first=await review(turn.turnId);
+  const next=await review(turn.turnId);
+  await assert.rejects(select(first));
+  await assert.rejects(select({...next,previewDigest:'wrong'}));
+  await assert.rejects(select(next));
+  const changed=await review(turn.turnId);
+  route={...route,revision:'two'};
+  await assert.rejects(select(changed));
+  assert.deepEqual(sent,[]);
+  turn=await open();
+  const input=await review(turn.turnId);
+  assert.deepEqual(await select(input),{version:1,ordinals:[1]});
+  await assert.rejects(select(input));
+  assert.deepEqual(sent,[{question,passages:[{id:'p1',text:files[0].text}]}]);
+  reply='{"version":1,"ids":["p2"]}';
+  const invalid=await review(turn.turnId);
+  await assert.rejects(select(invalid),{status:502});
+  await assert.rejects(select(invalid));
+  reply='{"version":1,"ids":[]}';
+  assert.deepEqual(await select(await review(turn.turnId)),{version:1,ordinals:[]});
+  const stop=await review(turn.turnId);
+  await call('research.stop',{turnId:turn.turnId});
+  await assert.rejects(select(stop));
+  const current=await open();
+  const go=Promise.withResolvers<void>();
+  delay=go.promise;
+  const pending=select(await review(current.turnId));
+  await arrived.promise;
+  try{
+    await call('context.refresh',{sourceId:source.sourceId,version:mapped.source.version,generation:mapped.generation,
+      revision:'two',files:[{...files[0],text:'Silver spool retention covers three nights.'}]});
+  }finally{go.resolve()}
+  await assert.rejects(pending,{status:409});
+  assert.equal(sent.length,4);
+  route={...route,destination:'https://unapproved.invalid'};
+  assert.equal((await open()).canReview,undefined);
+  route={...route,destination:'http://127.0.0.1:9001/v1'};
+  assert.equal((await call('research.open',{question:question+' Today?'})).canReview,undefined);
 });
 
 test('staged research, lazy graph, three-hop impact, changed evidence, expired cursors and relink fencing',async t=>{

@@ -2048,10 +2048,10 @@ function adaptivePanel(pane,initialGoalId){
   adaptive.open(pane,{current,panes:available,projectLabel:target?.name,taskLabel:ids?task.title:undefined,taskKind:ids?task.kind:undefined,
     taskRevision,initialGoalId,providerCall:api,
     intakeAvailable:!mode.central&&canMap(target),comparisonAvailable:!mode.central,accessLost:lockWorkspace,
-    call:(op,input={})=>{
+    call:(op,input={},signal)=>{
       const research=op.startsWith('research.');
       const sessionBound=/^(goal|skill|delivery|file|document)\./.test(op)||op==='context.import';
-      return api('workspace',{op,projectId:research?undefined:projectId,input:{contextId,...(sessionBound?ids:{}),...input}});
+      return api('workspace',{op,projectId:research?undefined:projectId,input:{contextId,...(sessionBound?ids:{}),...input}},undefined,signal);
     },
     openHit:hit=>navigateFromPanel(async()=>{hits=[hit];await action('open-hit',0)}),
     openInbox:()=>navigateFromPanel(()=>action('inbox')),

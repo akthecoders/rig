@@ -74,6 +74,7 @@ small,footer code.changed{color:#ffcf92;background:#302a24;padding:4px 6px;borde
 <header><strong><svg width="25" height="25" viewBox="0 0 24 24" aria-hidden="true"><path fill="#ada5ff" d="M0 6 12 0 24 6 12 12ZM0 12 4 10 12 14 20 10 24 12 12 18ZM0 18 4 16 12 20 20 16 24 18 12 24Z"/></svg>Rig &nbsp; / &nbsp; Development</strong>
 <span>Source review · ${s.reviewedOn} &nbsp; <code>${short(s.revision)}</code></span></header>
 <h1>${s.pending} areas still need engineering</h1>
+<p><a style="color:#b4a8ff" href="../Rig-tasks.html">Open the detailed task tracker ↗</a> · Development and verification are tracked separately.</p>
 <p>${c.built} of ${s.engineering} engineering areas are implemented within their stated scope. Each area counts once regardless of effort.</p>
 <div class="rail" aria-hidden="true">${['built','partial','missing'].map(k=>'<i class="'+k+'" style="flex:'+c[k]+'"></i>').join('')}</div>
 <div class="stats">${['built','partial','missing','observation'].map(k=>'<span><i class="'+k+'"></i><b>'+c[k]+'</b>'+labels[k]+(k==='observation'?'s':'')+'</span>').join('')}</div>

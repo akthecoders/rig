@@ -9,7 +9,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const labels={built:'Implemented',partial:'Partial',missing:'Missing path',observation:'Separate decision'};
 const product=['src','server','ui','mac/Sources','mac/Package.swift','scripts','install','Install.command','rig','run-mac',
   'package.json','package-lock.json','Dockerfile','compose.yaml','Makefile','tsconfig.json','test/install.test.ts'];
-const reporting=new Set(['scripts/progress.mjs','scripts/development-register.mjs','scripts/progress-view.mjs']);
+const reporting=new Set(['scripts/progress.mjs','scripts/development-register.mjs','scripts/progress-view.mjs','scripts/tasks.mjs']);
 function git(...args){
   return execFileSync('git',['--no-optional-locks','--no-pager','-c','core.fsmonitor=false',...args],
     {cwd:root,encoding:'utf8',maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe']}).trimEnd();

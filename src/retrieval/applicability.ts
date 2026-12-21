@@ -1,4 +1,4 @@
-import {normalizeResearch} from './runtime-rank.ts';
+import {normalizeResearch,researchAnchorMatches} from './runtime-rank.ts';
 
 // Normalize the direction of a relation, never the entity on either side.
 // "Clients support Atlas" and "Atlas supports clients" answer different questions.
@@ -15,8 +15,19 @@ const relations=[
   ['disabled',/disabled(?: (?:only )?(?:in|on|for))?/],
   ['available',/available(?: (?:only )?(?:in|on|to|for))?/],
   ['rollout',/roll(?:s|ed)? out(?: (?:only )?(?:in|to))?/],
-  ['eligible',/eligible for/,true]
+  ['eligible',/eligible for/,true],
+  // Recognize explicit counterclaims for conflict detection only.
+  ['unaffected',/unaffected by/,true],
+  ['unaffected',/unaffected/],
+  ['unsupported',/unsupported by/,true],
+  ['unsupported',/unsupported(?: (?:in|on|for))?/],
+  ['unavailable',/unavailable(?: (?:in|on|to|for))?/],
+  ['ineligible',/ineligible for/,true]
 ] as const;
+const opposite=new Map([
+  ['enabled','disabled'],['disabled','enabled'],['impact','unaffected'],['available','unavailable'],
+  ['support','unsupported'],['supported','unsupported'],['eligible','ineligible']
+]);
 const relation=new RegExp('\\b(?:'+relations.map(([,r])=>'('+r.source+')').join('|')+')\\b','g');
 const dimension=/(?:(?:api |client |server |sdk |browser )?version|region|zone|environment|cluster|market|site|tenant|account|cohort|client|customer|user|tier|group|platform|browser|device|release|build|service|namespace|endpoint|shard)s?/;
 const scopeQuestion=new RegExp('^(?:(?:in|to|for|on) )?(?:which|what) ('+dimension.source+') (.+)$');
@@ -49,7 +60,15 @@ function identifies(scope:string,unit:string){
   if(labels.some(label=>!label||!/^[\p{L}\p{N}_. -]+$/u.test(label)))return false;
   const explicit=unit?new RegExp('^'+unit+'s? | '+unit+'s?$'):new RegExp('^'+dimension.source+' | '+dimension.source+'$');
   if(explicit.test(scope)){
-    if(unit&&[...scope.matchAll(new RegExp('\\b'+dimension.source+'\\b','g'))].some(m=>m[0].replace(/s$/,'')!==unit))return false;
+    const kinds=[...scope.matchAll(new RegExp('\\b'+dimension.source+'\\b','g'))].map(m=>m[0].replace(/s$/,''));
+    if(unit&&kinds.some(kind=>kind!==unit))return false;
+    // A dimension label can introduce a feature ("version negotiation")
+    // instead of an actual value. Require a version or range in every slot.
+    if(kinds.some(kind=>kind.endsWith('version'))){
+      const prefix=new RegExp('^'+kinds[0]+'s? ');
+      return kinds[0].endsWith('version')&&prefix.test(scope)&&labels.every(label=>
+        /^v?\d+(?:\.\d+){0,3}(?:(?:-| to )v?\d+(?:\.\d+){0,3})?$/.test(label.replace(prefix,'')));
+    }
     if(/\b(?:in|for|of|on|from|by|with|when|where|during|after|before|that|which|was|were|is|are|has|have|also|logs?|notes?|documentation|requests?|data|traffic|usage|metrics?|feedback|telemetry|checks?|support|teams?|list|counts?|latency|errors?|issues?|reports?|examples?)\b/.test(scope))return false;
     if(/\bto\b/.test(scope)&&!/\d to v?\d/.test(scope))return false;
     return labels.every(label=>label.split(' ').length<=5&&!/^(?:\d+|some|several|many|a|an|few|one|two|three) \w+$/.test(label));
@@ -66,16 +85,28 @@ export function prepareApplicability(question:string):{subject:string;read:(text
   const body=target?.[2]??q.replace(/^where /,'');
   if(!target&&!general&&body===q)return;
   const request=general?{left:general[1],kind:'apply',right:''}:split(body);
-  if(!request||!!request.left===!!request.right)return;
+  if(!request||!!request.left===!!request.right||/^(?:unaffected|unsupported|unavailable|ineligible)$/.test(request.kind))return;
   const attached=!!target&&request.left.startsWith('of ');
   const subject=attached?request.left.replace(/^of (?:the )?/,''):request.left||request.right;
   if(subject.split(' ').every(word=>generic.test(word))||!/\p{L}/u.test(subject)||/\b(?:and|or|only|it|this|that|they)\b/.test(subject))return;
   const incident=/\b(?:outage|incident|failure|disruption|regression|bug)\b/.test(subject);
+  const contrary=opposite.get(general&&incident?'impact':request.kind);
   return {subject,read:text=>{
     const sentence=normalizeResearch(text).replace(/\.$/,'');
     if(!sentence.includes(subject))return;
     const claim=split(sentence);
-    if(!claim)return;
+    if(!claim){
+      // A combined sentence can otherwise silently erase the conflict.
+      if(contrary&&researchAnchorMatches({type:'quote',text:contrary},sentence)&&
+        researchAnchorMatches({type:'quote',text:subject},sentence))return 'ambiguous';
+      return;
+    }
+    if(claim.kind===contrary){
+      const same=attached?claim.left.startsWith(subject+' ')||claim.left.endsWith(' of '+subject):
+        subject===(request.left?claim.left:claim.right);
+      if(same)return 'ambiguous';
+      return;
+    }
     if(claim.kind!==request.kind&&!(general&&claim.kind==='impact'&&incident)&&
       !(claim.kind==='limit'&&(request.kind==='apply'||incident&&request.kind==='impact'))&&
       !(request.kind==='limit'&&/\bonly\b/.test(sentence)&&(claim.kind==='apply'||incident&&claim.kind==='impact')))return;

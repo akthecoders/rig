@@ -4,15 +4,15 @@ import {savedProjection} from './local-search.ts';
 import {normalizeResearch as normalize,orderResearchHits,researchAnchorMatches,researchAnchors,
   resultLimit,sensitive,snapshotByteLimit,type ResearchAnchor} from './retrieval/runtime-rank.ts';
 import {differences,statement} from './evidence-comparison.ts';
-import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,prepareResearchQuestion,privateReader,type Focus,type Restriction} from './research-answer.ts';
+import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,prepareResearchQuestion,privateReader,type Reader,type Focus,type Restriction} from './research-answer.ts';
 import {researchPassage} from './research-evidence.ts';
 export {researchAnchors,researchAnchorMatches,researchPassage,type ResearchAnchor};
 
 // Carry search context and proofs across turns. Revalidate visibility and inputs every time.
 // The protected board has its own leased, non-printing presentation channel.
 type Scope={id:string;name:string;generation:string};
-export type ResearchTurn=Focus&{restriction?:Restriction;filter?:string;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];question:string;mode:string;basis:Scope[];
-  scopeTruncated:boolean;evidenceBasis:Record<string,string>;localBasis:string;localProof?:Record<string,{input:string;hits:string}>};
+export type ResearchTurn=Focus&{namedSubject?:string;restriction?:Restriction;filter?:string;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];question:string;mode:string;basis:Scope[];
+  scopeTruncated:boolean;evidenceBasis:Record<string,string>;localBasis:string;localProof?:Record<string,{input:string;hits:string;bound?:boolean}>};
 export type ResearchBasis=Pick<ResearchTurn,'filter'|'lookup'|'anchors'|'focus'|'facet'|'subjects'|'scopeTruncated'|'evidenceBasis'|'localBasis'|'localProof'>&{
   basis:Pick<Scope,'id'|'generation'>[]};
 
@@ -20,6 +20,21 @@ export function researchSubject(value:unknown,previousWords?:string[],previousAn
   const subject=prepareResearchQuestion(textField(value,300),previousWords,previousAnchors);
   if('error' in subject)fail(400,subject.error);
   return subject;
+}
+
+// Reuse one explicit subject from a cited private answer. No transcript
+// enters a later question or a managed research basis. Only substitute a
+// single pronoun if a second reader binds it to the same complete subject.
+function privateFollowup(value:unknown,previous:ResearchTurn){
+  const subject=previous.namedSubject;
+  if(!subject||previous.restriction||!previous.filter||previous.anchors.length)return value;
+  const question=textField(value,300);
+  if(sensitive(question)||researchAnchors(question).length)return question;
+  const pronoun=/\b(?:it|its|(?:this|that) service)\b/gi;
+  if(question.match(pronoun)?.length!==1)return question;
+  const resolved=question.replace(pronoun,()=>subject);
+  if(resolved.length<=300&&!sensitive(resolved)&&privateReader(resolved,{})?.subject===subject)return resolved;
+  return question;
 }
 
 function select(projects:Scope[],previous?:Pick<ResearchBasis,'basis'|'scopeTruncated'>,filter?:string){
@@ -59,31 +74,39 @@ function checkSnapshots(selected:Scope[],reader:ReturnType<typeof snapshotReader
 
 type Search=Pick<ResearchTurn,'lookup'|'anchors'|'focus'|'facet'|'subjects'>;
 const searchKey=(q:Search)=>digest([q.lookup,q.anchors,q.focus??[],q.facet??null,q.subjects??null]);
-function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search,previous?:ResearchBasis){
+function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search,previous?:ResearchBasis,reader?:Reader){
   type Hit=Data&{title:string;terms?:number};
   const results:Hit[]=[],legacy:Hit[]=[],oldHashes:string[]=[],newHashes:string[]=[];
   const localProof:NonNullable<ResearchTurn['localProof']>={};
-  const same=!!request&&!!previous&&searchKey(request)===searchKey(previous);
+  const same=!reader&&!!request&&!!previous&&searchKey(request)===searchKey(previous);
+  let priorReader:Reader|undefined;
   let truncated=false,legacyTruncated=false;
   for(const project of selected){
     const projection=savedProjection(db,project.id,actor);
     const input=digest([project.name,project.generation,projection.stamp()]);
-    const read=(q:Search)=>{
-      const local=projection.search(q.lookup,q.anchors,q.focus,q);
+    const read=(q:Search,relation?:Reader)=>{
+      const local=projection.search(q.lookup,q.anchors,q.focus,q,relation);
       const hits=local.results.map(hit=>({...hit,projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,tier:'private'}));
       return {hits,truncated:local.truncated,hash:digest([project.id,hits,local.truncated])};
     };
-    const fresh=request?read(request):undefined;
+    const fresh=request?read(request,reader):undefined;
     if(fresh){
       results.push(...fresh.hits);truncated||=fresh.truncated;newHashes.push(fresh.hash);
-      localProof[project.id]={input,hits:fresh.hash};
+      localProof[project.id]={input,hits:fresh.hash,...(reader&&{bound:true})};
     }
     if(previous){
       const prior=previous.localProof?.[project.id];
       if(prior&&prior.input===input)oldHashes.push(prior.hits);
       else{
-        // Reads that only changed unrelated heads need not invalidate a turn.
-        const old=same&&fresh?fresh:read(previous);
+        // A changed saved head must be reread under the original relation.
+        // Managed turns intentionally lack the private question. If the
+        // projection changes after widening, require a fresh private search.
+        if(prior?.bound){
+          if(!('question' in previous)||typeof previous.question!=='string')stale();
+          priorReader??=privateReader(previous.question,previous);
+          if(!priorReader)stale();
+        }
+        const old=same&&fresh&&!prior?.bound?fresh:read(previous,prior?.bound?priorReader:undefined);
         oldHashes.push(old.hash);
         if(!previous.localProof){legacy.push(...old.hits);legacyTruncated||=old.truncated}
       }
@@ -111,7 +134,8 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   const {selected,scopeTruncated}=select(eligible(),previous,filter);
   const reader=snapshotReader(mapped);
   checkSnapshots(selected,reader,previous);
-  const {question,words,lookup,anchors}=op==='research.widen'?previous!:researchSubject(a.question,previous?.words,previous?.anchors);
+  const input=op==='research.ask'&&previous?privateFollowup(a.question,previous):a.question;
+  const {question,words,lookup,anchors}=op==='research.widen'?previous!:researchSubject(input,previous?.words,previous?.anchors);
   const priorRestriction=previous?.restriction??(previous&&answerRestriction(previous.question,previous.anchors));
   const restriction=op==='research.widen'?priorRestriction:answerRestriction(question,anchors,priorRestriction);
   const absence=restriction==='absence';
@@ -119,11 +143,11 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   const focus=op==='research.widen'?previous?.focus??[]:previous||absence||policy.facet?evidenceFocus(question,anchors,policy.facet,policy.subjects):[];
   const mode=op==='research.widen'?'context':a.mode??previous?.mode??'auto';
   if(!['auto','private','context'].includes(mode))fail(400,'Choose a research scope.');
-  const {results,localBasis,localProof,truncated:localTruncated}=savedWork(db,actor,selected,{lookup,anchors,focus,...policy},previous);
-  let truncated=scopeTruncated||localTruncated;
-  const checked=['Private saved work'];
   const needLive=restriction==='coverage'||absence;
   const readClaim=needLive?undefined:privateReader(question,policy);
+  const {results,localBasis,localProof,truncated:localTruncated}=savedWork(db,actor,selected,{lookup,anchors,focus,...policy},previous,readClaim);
+  let truncated=scopeTruncated||localTruncated;
+  const checked=['Private saved work'];
   const factual=/\?|^\s*(?:please\s+)?(?:tell me\s+)?(?:who|what|when|where|why|how|which|is|are|was|were|can|could|did|does|do|should)\b|\b(?:whether|why|how many)\b/i.test(question);
   const direct=results.length===1&&results[0].match==='phrase'&&!needLive&&!factual&&!truncated&&
     normalize(results[0].excerpt)!==normalize(results[0].title)&&!researchAnchors(results[0].excerpt)
@@ -183,7 +207,9 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   if(inside.length)reason='Passages '+inside.join(', ')+' contain competing or qualified observations. Review the original revision before choosing a value.';
   const answer=groundedAnswer(question,lookup,anchors,displayed,truncated||qualified||absence||needLive||!!competing.length||!!inside.length,policy.facet,focus,readClaim);
   if(answer.kind==='passage')reason='Passage '+answer.citations[0]+' records the requested detail in the cited revision.';
-  const turnId=save({question,filter,mode,words,lookup,anchors,focus,...policy,restriction,basis:selected,scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis,localProof});
+  const namedSubject=filter&&!anchors.length&&answer.kind==='passage'&&readClaim&&
+    /^[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+){0,6}$/u.test(readClaim.subject)?readClaim.subject:undefined;
+  const turnId=save({question,filter,mode,words,lookup,anchors,focus,...policy,restriction,namedSubject,basis:selected,scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis,localProof});
   return {turnId,status,reason,answer,checked,truncated,terms:lookup,results:displayed,
     canWiden:checked.length===1,externalReads:0};
 }

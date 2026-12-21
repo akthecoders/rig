@@ -2,7 +2,7 @@ import type {DatabaseSync} from 'node:sqlite';
 import {digest,fail,isRecord,textField,type Data} from './contracts.ts';
 import {sensitive,type ResearchAnchor} from './retrieval/runtime-rank.ts';
 import {supportsContext,supportsTopic,topicalTerms} from './research-evidence.ts';
-import {focusedPassage,type Focus} from './research-answer.ts';
+import {focusedPassage,type Focus,type Reader} from './research-answer.ts';
 export {sensitive};
 
 // No secondary index, external service, model prompt or result cache. The
@@ -117,7 +117,7 @@ export function savedProjection(db:DatabaseSync,projectId:string,actor:string){
   // including text, labels, visibility-filtered membership and truncation.
   // Only this digest leaves the lifetime of the request.
   return {stamp:()=>digest([projectId,actor,truncated,rows]),
-    search:(terms:string[],anchors:ResearchAnchor[]=[],focus:string[]=[],policy?:Focus)=>searchRows(projectId,rows,truncated,terms,anchors,focus,policy)};
+    search:(terms:string[],anchors:ResearchAnchor[]=[],focus:string[]=[],policy?:Focus,reader?:Reader)=>searchRows(projectId,rows,truncated,terms,anchors,focus,policy,reader)};
 }
 
 export function localSearch(db:DatabaseSync,projectId:string,actor:string,query:unknown,anchors:ResearchAnchor[]=[],focus:string[]=[]){
@@ -125,7 +125,7 @@ export function localSearch(db:DatabaseSync,projectId:string,actor:string,query:
   return savedProjection(db,projectId,actor).search(terms,anchors,focus);
 }
 
-function searchRows(projectId:string,rows:VisibleHead[],truncated:boolean,terms:string[],anchors:ResearchAnchor[],focus:string[],policy?:Focus){
+function searchRows(projectId:string,rows:VisibleHead[],truncated:boolean,terms:string[],anchors:ResearchAnchor[],focus:string[],policy?:Focus,reader?:Reader){
   const topics=new Set(focus.length?focus:anchors.length?topicalTerms(new Set(terms),anchors):[]);
   const hits:{score:number;hit:Hit}[]=[];
   for(const {kind,row} of rows){
@@ -133,8 +133,8 @@ function searchRows(projectId:string,rows:VisibleHead[],truncated:boolean,terms:
     const body=fields(row.content,kind==='document');
     const text=[row.title,reference,...body];
     if(text.some(sensitive))continue;
-    if(policy?.facet||policy?.subjects){
-      const evidence=focusedPassage(row.title+' '+reference,body.join('\n'),new Set(terms),anchors,focus,policy);
+    if(policy&&(policy.facet||policy.subjects||reader)){
+      const evidence=focusedPassage(row.title+' '+reference,body.join('\n'),new Set(terms),anchors,focus,policy,reader);
       if(evidence)hits.push({score:40+evidence.terms,hit:{kind,workItemId:row.work_item_id,taskId:row.task_id,
         ...(kind==='document'?{documentId:row.document_id}:{}),title:clip(compact(row.title),120),revision:row.revision,
         excerpt:evidence.excerpt,match:'terms',...('canQuote' in evidence&&{canQuote:evidence.canQuote,competingPassages:evidence.competingPassages})}});

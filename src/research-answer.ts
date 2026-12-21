@@ -83,7 +83,7 @@ export function evidenceFocus(question:string,anchors:ResearchAnchor[],facet?:Fa
   const topics='error' in fresh?[]:explicitSubject(question,fresh.lookup,anchors).topics;
   return [...new Set([...(facet==='owner'?['owner']:[]),...subjects,...topics])];
 }
-type Reader={subject:string;read:(text:string)=>'supported'|'ambiguous'|undefined};
+export type Reader={subject:string;read:(text:string)=>'supported'|'ambiguous'|undefined};
 
 // Prepare the relation once per standalone question. The reader stays in this
 // call. Neither the question nor a new predicate is retained on a shared turn.
@@ -219,8 +219,17 @@ function matchesFocus(facet:Facet,text:string,focus:string[]){
 }
 function boundClaim(facet:Facet,text:string,focus:string[],anchors:ResearchAnchor[]){
   if(facet==='state')return !!stateEvidence(text,focus,anchors);
-  if(facet==='quantity')return true;
   const value=normalizeResearch(text);
+  if(facet==='quantity'){
+    // Legacy and follow-up searches can still display unbound numbers.
+    // Do not treat the time spent changing a limit as the limit itself.
+    if(/\b(?:while|whereas|although|but|because|instead|rather|after|before|until|during which)\b/.test(value))return false;
+    if(focus.some(word=>/^(?:limit|threshold|rate|capacity|budget|depth|size|latency|timeout|duration)$/.test(word))){
+      if(!/\b(?:limit|threshold|rate|capacity|budget|depth|size|latency|timeout|duration)(?: (?:for|of) [\p{L}\p{N}_. -]+?)?\s*(?:is\s+|was\s+|[:=]\s*|measured (?:at )?)?\d+(?:\.\d+)?(?:\s*%|\s*[\p{L}]+)?[.!]?$/u.test(value))return false;
+      if(focus.includes('rate')&&!/\d\s*(?:%|percent\b)/.test(value))return false;
+    }
+    return true;
+  }
   // For "A caused B" only B is the effect. "A owns B" cannot
   // establish who owns A. Keep an anchor supplied only by the title.
   const direction=facet==='cause'
@@ -231,6 +240,17 @@ function boundClaim(facet:Facet,text:string,focus:string[],anchors:ResearchAncho
   const part=after?value.slice(direction.index+direction[0].length):value.slice(0,direction.index);
   const terms=facet==='owner'?focus.filter(term=>term!=='owner'):focus;
   if(!matchesFocus(facet,part,terms))return false;
+  if(facet==='cause'){
+    // “X reported that Y failed because …” cannot explain a failure of X.
+    // Require the subject and action to cover the effect, not just appear
+    // somewhere on that side of the causal connector.
+    const actor=part.replace(/['’]s\b/g,'');
+    const effect=topicalTerms(researchWords(actor),anchors).filter(t=>!['was','were','had','due','root','cause'].includes(t));
+    const requested=new Set(terms.map(t=>actions.get(t)??t));
+    if(effect.some(word=>!requested.has(actions.get(word)??word)))return false;
+    const cause=after?value.slice(0,direction.index):value.slice(direction.index+direction[0].length);
+    if(!/\p{L}/u.test(cause)||/\b(?:speculat\w*|unlikely|possible|potential|unproven|unresolved|unclear|undetermined)\b/.test(cause))return false;
+  }
   return anchors.every(anchor=>!['reference','quote'].includes(anchor.type)||
     !researchAnchorMatches(anchor,value)||researchAnchorMatches(anchor,part));
 }

@@ -80,7 +80,7 @@ async function assignment(){
     fileIds.push((await call('file.import',{...scope,name,kind:'source',text:before[i]})).fileId);
   }
   console.log('Daylist · TODO-17 received, three requirements and a private design document saved.');
-  return {scope,edit:{...scope,expectedTaskRevision:String(taskRevision)},requirementFileId:goal.brief.fileId,fileIds};
+  return {scope,documentId:doc.documentId,edit:{...scope,expectedTaskRevision:String(taskRevision)},requirementFileId:goal.brief.fileId,fileIds};
 }
 
 async function studioReview({scope,edit,fileIds,requirementFileId}){
@@ -364,6 +364,80 @@ async function openBrowser(){
   page.setDefaultTimeout(5000);
   return {page,errors};
 }
+// Exercise only the private daemon and the installed Studio/web clients.
+// The source strings are read as data. No checkout, provider or test worker.
+async function continuityExercise(){
+  const {scope,edit,fileIds,documentId}=await assignment();
+  const file={...scope,fileId:fileIds[0]};
+  const {baseDigest}=await call('file.open',file);
+  const draft={...edit,fileId:file.fileId,baseDigest,expectedRevision:'0',text:first[0]};
+  await call('file.saveDraft',draft);
+  async function bind(name,files){
+    const {previewId}=await call('context.preview',{kind:'folder',name});
+    const {source,generation}=await call('context.apply',{previewId});
+    return call('context.refresh',{sourceId:source.id,version:source.version,generation,revision:'r1',files});
+  }
+  const source=(path,who)=>[
+    {path:'api.rs',text:'fn api(){ axum::Router::new().route("'+path+'", axum::routing::post(clear)); }'},
+    {path:'rotation.md',text:'Daylist on-call: '+who}
+  ];
+  await bind('frontend',[{path:'clear.py',text:"requests.post('http://daylist/clear')"}]);
+  const service=await bind('daylist',source('/clear','Maple'));
+  const endpoint=async path=>{
+    const result=await call('graph.neighbors',{kind:'endpoint'});
+    const found=result.nodes.filter(node=>node.name==='POST '+path);
+    assert.equal(found.length,1);
+    return {nodeId:found[0].id,generation:result.generation};
+  };
+  const prior=await endpoint('/clear');
+  const callers=async node=>(await call('impact.preview',{...node,direction:'incoming',depth:3})).paths.map(p=>p.service.name);
+  assert.deepEqual(await callers(prior),['frontend']);
+  const question='Who is on call for Daylist?';
+  const research=()=>call('research.open',{question});
+  const pending=await research();
+  assert.equal(pending.answer.text,'Daylist on-call: Maple');
+  const event={id:'daylist-page-03',type:'incident.triggered',reference:'OPS-03',title:'Clear queue lag',
+    inputs:[{kind:'pager',text:'Clear queue lag rose to 140 seconds.'},{kind:'metrics',text:'Daylist p95 latency was 80 ms.'}]};
+  assert.ok((await call('trigger.import',{event})).received);
+  launcher.kill('SIGTERM');
+  await closed;
+  await launch();
+  ({contextId}=await call('project.list'));
+  await assert.rejects(call('research.check',{turnId:pending.turnId}),/research.check/);
+  assert.ok((await call('trigger.import',{event})).duplicate);
+  const items=(await call('inbox.list')).items;
+  assert.equal(items.filter(row=>row.reference==='OPS-03').length,1);
+  const resumed=await call('session.resume',scope);
+  assert.equal(resumed.sessionId,scope.sessionId);
+  const reopened=await call('file.open',file);
+  assert.equal(reopened.text,first[0]);
+  assert.equal(reopened.draftRevision,'1');
+  assert.equal(reopened.baseDigest,baseDigest);
+  await assert.rejects(call('file.saveDraft',draft),/file.saveDraft/);
+  assert.ok((await call('document.get',{...scope,documentId})).sourcesCurrent);
+  assert.deepEqual(await callers(prior),['frontend']);
+  const turn=await research();
+  assert.equal(turn.answer.text,'Daylist on-call: Maple');
+  const updated=await call('context.refresh',{sourceId:service.source.id,version:service.source.version,
+    generation:prior.generation,revision:'r2',files:source('/lists/clear','Spruce')});
+  assert.equal(updated.stats.parsed,2);
+  await assert.rejects(call('research.check',{turnId:turn.turnId}),/research.check/);
+  await assert.rejects(callers(prior),/impact.preview/);
+  assert.deepEqual(await callers(await endpoint('/lists/clear')),[]);
+  assert.equal((await research()).answer.text,'Daylist on-call: Spruce');
+  const client=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+  let output='';
+  client.stdout.on('data',chunk=>output+=chunk);
+  client.stderr.resume();
+  client.stdin.end('/research '+question+'\n/quit\n');
+  const [exit]=await once(client,'close');
+  assert.equal(exit,0);
+  assert.match(output,/From evidence \d+ · Daylist on-call: Spruce/);
+  assert.doesNotMatch(output,/Maple/);
+  assert.equal((await call('file.open',file)).text,first[0]);
+  console.log('Daylist · Duplicate incident after restart, exact session and draft, changed API mount, expired evidence and Studio readback verified.');
+}
+
 async function evidenceExercise(){
   await assignment();
   const calls=[];
@@ -618,16 +692,17 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
   else if(modes[0]==='--studio')await studioExercise();
   else if(modes[0]==='--research')await evidenceExercise();
+  else if(modes[0]==='--continuity')await continuityExercise();
   else if(modes.length)await browserExercise(route);
   else await exercise();
 }catch(error){

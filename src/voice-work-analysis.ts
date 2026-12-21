@@ -237,6 +237,7 @@ async function research(w:VoiceWork,action:string,part?:string):Promise<VoiceRes
       const source=entries[index-1]?.excerpt;
       return typeof source==='string'&&source.trim()===excerpt;
     })){
+      w.state.analysisResearch.cited=true;
       const ordered=new Set([...cited,...entries.map((_,index)=>index+1)]);
       return {
         summary:'Passage '+number+' from '+label(first,'title','a saved source')+'. '+excerpt,
@@ -544,6 +545,14 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(changeGoal)return goal(w,changeGoal[1]);
   const ask=/^(?:research follow[- ]up|follow[- ]up research) (.+)$/u.exec(cmd);
   if(ask)return research(w,'ask',ask[1]);
+  // Continue only an explicit research thread in the same project. Never
+  // route this local evidence question to the model or to an action parser.
+  const follow=cmd.replace(/^(who|what|where)'s /,'$1 is ');
+  if(w.projectId&&w.state.analysisResearch?.projectId===w.projectId&&
+    /^(?:who (?:owns|maintains|is on[ -]call for|handles escalations for|can approve) (?:it|this service|that service)|what (?:is|was) its (?:p\d{1,2} )?(?:latency|timeout|duration|size|retry limit)|where is it (?:enabled|available|disabled))$/u.test(follow)){
+    if(!w.state.analysisResearch.cited)return {summary:'Name the service in a new research question. The last search did not identify a supported answer.'};
+    return research(w,'ask',follow);
+  }
   if(/^(?:widen|expand) (?:the )?research(?: scope)?$/u.test(cmd))return research(w,'widen');
   if(/^(?:stop|end) (?:the )?research$/u.test(cmd))return research(w,'stop');
   const open=/^(?:research|look up in (?:my |the )?saved work) (.+)$/u.exec(cmd);

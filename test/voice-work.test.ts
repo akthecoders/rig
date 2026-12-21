@@ -67,6 +67,34 @@ test('voice research keeps the complete grounded passage and abstains on a misma
   assert.deepEqual(calls,[]);
 });
 
+test('voice research follows a cited service across roles and measurements without a model or stale answer',async t=>{
+  const {rpc,say,create,calls}=await fixture(t);
+  await create();
+  const {previewId}=await rpc('context.preview',{kind:'folder',name:'Reviews'});
+  const {generation,source}=await rpc('context.apply',{previewId});
+  const files=[{path:'desk.md',text:[
+    'Nimbus on-call: Uma','Leif owns Nimbus.','Nimbus timeout: 8 seconds.',
+    'Arc on-call: Ren','Kai owns Arc.','Arc timeout: 14 seconds.'
+  ].join('\n')}];
+  const initial=await rpc('context.refresh',{generation,sourceId:source.id,version:source.version,revision:'one',files});
+  assert.match((await say('Research who is on call for Nimbus?')).summary,/Nimbus on-call: Uma/);
+  assert.match((await say('Who owns it?')).summary,/Leif owns Nimbus/);
+  assert.match((await say("What's its timeout?")).summary,/Nimbus timeout: 8 seconds/);
+  assert.match((await say('Research follow-up who is on call for Arc?')).summary,/Arc on-call: Ren/);
+  const response=await say('What was its timeout?');
+  assert.match(response.summary,/Arc timeout: 14 seconds/);
+  assert.doesNotMatch(response.summary,/Nimbus/);
+  await rpc('context.refresh',{generation:initial.generation,sourceId:source.id,version:initial.source.version,
+    revision:'two',files:[{path:files[0].path,text:files[0].text.replace('Kai owns Arc','Ru owns Arc')}]});
+  await assert.rejects(say('Who owns it?'),(err:Data)=>err.status===409);
+  assert.match((await say('Research who owns Arc?')).summary,/Ru owns Arc/);
+  assert.match((await say('Research who owns Nebula?')).summary,/no matching|cannot confirm/i);
+  assert.match((await say('Who owns it?')).summary,/Name the service/);
+  assert.match((await say('Stop research.')).summary,/Stopped/);
+  assert.match((await say('Research follow-up who owns it?')).summary,/Begin a local search/);
+  assert.deepEqual(calls,[]);
+});
+
 test('voice impact traces HTTP callers and dependencies without guessing path or host',async t=>{
   const {rpc,say,create,calls}=await fixture(t);
   await create();

@@ -225,7 +225,16 @@ test('private research keeps named roles, measurements and rollout scope bound t
     'Luna is responsible for the satellite.',
     'The peak service is disabled.',
     'The MT-17 reschedule request was withdrawn.',
-    'The MT-17 funding request was approved.'
+    'The MT-17 funding request was approved.',
+    'Atlas retry limit was 3.',
+    'Beacon supports versions 2 and 3.',
+    'Changing the Pearl retry limit took 7 seconds.',
+    'The Laurel timeout was 15 seconds.\nLaurel timeout was increased to 30 seconds.',
+    'Granite is enabled in EU.\nGranite is disabled in EU.',
+    'Pine supports version negotiation.',
+    'Lemon reported that Orchid failed because a certificate expired.',
+    'Windmill failed due to a possible resource issue.',
+    'Osprey error rate matched the dashboard for 12 minutes.'
   ];
   await call('context.refresh',{...await bind('Operations'),revision:'one',
     files:facts.map((text,i)=>({path:'notes/'+i+'.md',text}))});
@@ -256,6 +265,15 @@ test('private research keeps named roles, measurements and rollout scope bound t
   await check('Is Topaz paused?',15);
   await check('Who is responsible for Luna?',25);
   await check('What was the status of the MT-17 reschedule request?',28);
+  await check('What was the Atlas retry limit?',30);
+  await check('Which versions does Beacon support?',31);
+  await check('What was the Pearl retry limit?');
+  await check('What was the Laurel timeout?');
+  await check('Which regions is Granite enabled in?');
+  await check('Which versions does Pine support?');
+  await check('Why did Lemon fail?');
+  await check('Why did Windmill fail?');
+  await check('What was the Osprey error rate?');
   for(const question of ['Who owns Snow?','Who approved Snow?','Which clients support Sage?',
     'What was Moon latency?','Who is on call for Rain?','Who owns Lark?','Who owns Juno?',
     'Is Wind enabled?','Which regions did the Salt outage affect?','Who owns Kite in production?',
@@ -264,6 +282,40 @@ test('private research keeps named roles, measurements and rollout scope bound t
   await call('context.refresh',{...await bind('Partial readings'),revision:'one',gaps:['Missing a partition'],
     files:[{path:'receipt.md',text:'Aster processed 45 rows.'}]});
   await check('How many rows did Aster process?');
+});
+
+test('bound research rereads private heads, ignores drafts and stops on a conflicting snapshot',async t=>{
+  const {call,scope,bind}=await pilot(t);
+  const question='Who is on call for Oasis?';
+  const title='Night rotation';
+  const {documentId}=await call('document.create',{...scope,title,expectedRevision:'0'});
+  const note={...scope,documentId};
+  const draft=(person:string,baseRevision:string)=>call('document.saveDraft',{...note,title,baseRevision,expectedRevision:'0',
+    blocks:[{type:'paragraph',text:'Oasis on-call: '+person},{type:'code',text:'Oasis on-call: Example'}]});
+  const publish=(d:Data,expectedRevision:string)=>call('document.save',{...note,expectedRevision,draftId:d.draftId,draftRevision:d.revision});
+  await publish(await draft('Wren','1'),'1');
+  const search=()=>call('research.open',{question,mode:'private'});
+  const turn=await search();
+  assert.equal(turn.answer.text,'Oasis on-call: Wren');
+  assert.equal(turn.results[0].tier,'private');
+  const pending=await draft('Quinn','2');
+  assert.equal((await search()).answer.text,'Oasis on-call: Wren');
+  const check=()=>call('research.check',{turnId:turn.turnId});
+  assert.ok((await check()).current);
+  await call('document.create',{...scope,title:'Parking plan',expectedRevision:'0'});
+  assert.ok((await check()).current);
+  await publish(pending,'2');
+  await assert.rejects(check(),{status:409});
+  await assert.rejects(call('research.ask',{turnId:turn.turnId,question:'Who owns it?'}),{status:409});
+  const checkpoint=await call('work.saveDraft',{...scope,expectedRevision:'0',baseRevision:'0',patch:{nextStep:'Oasis on-call: Quinn'}});
+  await call('work.save',{...scope,expectedRevision:'0',draftId:checkpoint.draftId,draftRevision:checkpoint.revision});
+  const fresh=await search();
+  assert.deepEqual(fresh.answer,{kind:'passage',citations:[1,2],text:'Oasis on-call: Quinn'});
+  await call('context.refresh',{...await bind('Support'),revision:'one',files:[{path:'rota.md',text:'Oasis on-call: Lake'}]});
+  const wider=await call('research.widen',{turnId:fresh.turnId});
+  assert.equal(wider.answer.kind,'abstain');
+  assert.match(wider.reason,/distinct accounts/);
+  assert.equal(wider.externalReads,0);
 });
 
 test('research advisor sends only the reviewed projection once and rechecks evidence after inference',async t=>{

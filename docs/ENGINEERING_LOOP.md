@@ -159,13 +159,21 @@ If new, changed or expired evidence appears after a match, reopen the goal and r
 
 ### Use a saved design in a change
 
-1. Save the design as a private revision in the current task. Open **Work plan → Delivery review → Coordinate file changes**. Pick the files. Choose **Add design context** on the web or **Add saved design** on Mac.
+1. Save the design as a private revision in the current task. On the web open **Work plan → Delivery review**. On Mac use **Investigate → Delivery review**. Choose **Coordinate file changes** and pick the files. Choose **Add design context** on the web or **Add saved design** on Mac.
 2. Pick one saved document. Select one to eight passages. Optionally include up to four open discussions attached to those passages. Inspect the complete messages, including replies. Drafts, pending replacements, detached threads and document-wide comments stay outside the selection. The picker shows up to 25 recent eligible documents. It reports omitted content.
 3. Open the files. Edit manually or review the Code request and destination. The request contains the selected source texts, the chosen passages and discussions, and any included requirement text or instruction. Rig omits document titles, filenames, authors and internal IDs from the added metadata. Check the text itself for private information. A large request may require a smaller selection or manual editing.
 4. Inspect the changes and save private drafts. Rig keeps the links across restart, ordinary edits and delivery repairs. A changed document revision, edited or resolved selected thread, or stale source stops the review. Reopen the affected drafts with current passages. When only the link needs updating, preview and save the design refresh. It advances the draft revision while preserving the text. Discarding a draft clears its link.
 5. If the design cited a file that this change superseded, the delivery identifies the pre-edit observation. That exception requires the original grant and an exact current successor in the same bundle. Refresh stale sources before using that design for a new model request.
 
 In Studio, run `/delivery designs` and `/delivery design 1`. Choose numbered sections and discussions, then use the file IDs from `/proposal-files`. For example, `/delivery change-open {"fileIds":["FILE_ID"],"sections":[1],"discussions":[1]}` includes the first discussion when it belongs to the first section. Omit `discussions` to include only the passage. Review the request with `/delivery change-model`. Sending and saving require separate confirmations.
+
+### Keep the requirement with the draft
+
+Select a saved ticket or decision without a pending draft when you open the implementation files. Rig carries that requirement into each changed private draft. Preparing a delivery inherits the link even after a restart. A later model request includes the requirement text only when you select it for that request.
+
+If the requirement changes, reopen the affected drafts with the current ticket or decision. Inspect the text and preview the link update. Saving advances the draft revision even when the implementation text stays the same. Rig refuses to combine different requirements or to silently replace one while preparing a delivery. When linking a different requirement, review the affected drafts together. Discarding an implementation draft removes its link. Rig cannot infer the original requirement for drafts saved before this migration.
+
+For a coordinated proposal or a correction, check the exact Code inputs and all destinations before sending. A review is usable once, for up to three minutes. A correction also expires with its original review. Rig rechecks current inputs before the primary request, before any configured fallback and on return. Closing the view can cancel a pending request. It cannot recall text already received. If a reply is lost, inspect current work and review again. No proposal saves a draft automatically.
 
 ### Check types across files
 
@@ -258,6 +266,8 @@ Use **Edit review** for versioned policy, CI, release and metric snapshots. The 
 4. For a complete comparison, choose **Review with supplied checks** and confirm. Reopen the delivery to inspect the observations. A changed receipt, expired observation, lost access or superseded source invalidates the review. Reports remain current for up to seven days after observation. The ordinary **Record review** action excludes these selected reports.
 
 The [importers](../src/delivery/json-test-reports.ts) accept up to 65,536 UTF-16 units per report. Node uses flat TAP v13 with complete totals. Go uses `go test -json` with a start and final result for each package. Subtests and repeats count separately. Rig cannot detect a whole omitted package. Python uses a full `pytest-json-report` with all collected cases, setup, applicable calls and teardown. Skips and expected or unexpected passes marked xfail or xpass prevent an all-passed result. Rig checks report consistency and cannot authenticate the observer or execution.
+
+**Ask Code about a failed check.** Select a failed candidate with a diagnostic on an eligible source file. Inspect the proposed instruction, target, line and message. A withheld failure remains available for manual repair only. Studio offers `/delivery repair-model RECEIPT_ID` after assessment. Use `/delivery repair-send confirm` for that request, inspect the returned diff and use `/delivery save-repair confirm` only to create a new private delivery. The successor needs fresh results.
 
 Studio retains `/delivery tap-preview help` for supported formats. Use `/delivery assess` with the policy and report IDs, inspect the diff and assessment, then `/delivery review-checks confirm` to record them together.
 
@@ -352,8 +362,8 @@ Open **Settings → Model routing** and choose the primary provider and model fo
 
 - The default is **No fallback**. Without an active route, the model operation stops. You can still inspect permitted saved work, edit private drafts and use explicit search. A saved quote is evidence from a snapshot. It cannot establish current live conditions.
 - One explicitly selected second assignment may serve that role. It can be another model on the same endpoint. The built-in runtime cannot act as a backup. The Control option to use Chat must be enabled explicitly and uses only the primary Chat assignment.
-- An inactive primary, a failure to resolve or reach the host, a refused connection or HTTP 429, 502, 503 or 504 can trigger one attempt within the original deadline. Both destinations may receive the request. Each uses its own configured credentials.
-- Authorization errors, refusals, cancellation, client timeouts, malformed replies and stale settings stop the request. A pinned comparison never switches deployments. Assignment labels identify the model requested from the configured provider. A provider may resolve an alias internally.
+- An inactive primary, a failure to resolve or reach the host, a refused connection or HTTP 429, 502, 503 or 504 with an empty body or a recognized availability error can trigger one attempt within the original deadline. Both destinations may receive the request. Each uses its own configured credentials.
+- Authorization challenges, refusals, cancellation, client timeouts, malformed replies and stale settings stop the request. Ambiguous availability messages, tool requests and error bodies above 16 KiB also stop fallback. A pinned comparison never switches deployments. Assignment labels identify the model requested from the configured provider. A provider may resolve an alias internally.
 
 ## Individual model checks
 
@@ -389,6 +399,26 @@ The [panel reader](../scripts/interactive-panel.ts) accepts a separately prepare
 - After approval of the exact destination and volume, use `node scripts/compare-interactive.ts --panel-run "$PANEL" "$MANIFEST_SHA256" "$REVIEW" < trial.json`. The runner writes a one-use marker before the first request. Interrupted runs consume the directory too. Check the external ledger before considering another trial.
 
 The runner checks archived wording and directory reuse. Copied panels, paraphrases and the independence of reviewers need separate review. The result includes grouped accuracy, abstentions, p95 latency, reported spend, restoration comparisons and a digest of the receiving ledger. Deployment identity, billing and unintended actions need independent evidence. No outcome changes a user's default.
+
+### Reconcile a completed comparison
+
+Keep the panel directory and both one-use records private and in place. Capture the original report outside the panel directory and retain its SHA-256 independently. An interruption consumes the panel without creating a completion record. Reconciliation runs offline with the original code, Node version, review and inputs.
+
+```sh
+node scripts/reconcile-interactive.ts "$PANEL" "$MANIFEST_SHA256" "$REVIEW" "$REPORT_PATH" "$REPORT_SHA256" < reconciliation.json
+```
+
+The input is a private JSON object with `version` set to 1, `config` equal to the reviewed trial object and three arrays. Use the same request UUID across all exports. Supply costs as integer microdollars.
+
+| Array | Each entry contains |
+| --- | --- |
+| `receiver` in request order | `requestId`, `role`, `model`, `deploymentRevision`, `costMicroUsd`, `inputDigest`, `outputDigest` |
+| `backend` in any order | `requestId`, `model`, `deploymentRevision` |
+| `billing` in any order | `requestId`, `costMicroUsd` |
+
+Use [Rig's canonical digest](../src/contracts.ts) on the gateway request's `input` object and the exact returned `text` string. The report hash instead covers the saved bytes, including any final newline. Keep prompts, answers and secrets out of the exports. Rig checks the reviewed prompt order, request and response hashes, identities, charges, grouped totals, rejection criteria and restoration. It reports aggregate costs by phase and role. A match establishes consistency only. The verifier cannot authenticate records, measure unintended actions or approve a route.
+
+The report counts exact selections separately from coverage of all required passages. It counts surplus passages and flags an increase in unsupported answers in any team or family, even if the overall number stays flat. Latency includes parsing and answer validation.
 
 ## Monitoring exports
 

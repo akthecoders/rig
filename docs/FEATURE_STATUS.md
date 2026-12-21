@@ -12,6 +12,9 @@
 
 **What improved in this build**
 
+- [Reviewed delivery](ACCEPTANCE.md#reviewed-delivery-and-model-receipts--21-december-2026) keeps the selected ticket or decision with a private draft. Code checks the selected sources before sending a coordinated proposal or candidate repair to each approved destination. A changed discussion can stop a pending fallback.
+- [Model comparison](ENGINEERING_LOOP.md#reconcile-a-completed-comparison) checks completed trial reports against receiver, deployment and cost exports without contacting the provider. Independent verification of those exports remains open.
+
 - [Test reports and patches](ENGINEERING_LOOP.md#keep-test-results-with-a-review) support Node, Go and Python results. A current review can produce a Git patch and a reverse patch. A separate one-time folder comparison flags independent edits.
 - [Design context](ENGINEERING_LOOP.md#use-a-saved-design-in-a-change) links chosen passages and open discussions to coordinated private drafts. Editing the design or a selected discussion invalidates the linked delivery review and patch export.
 - [TypeScript review](ENGINEERING_LOOP.md#check-types-across-files) shows new, remaining and resolved findings and offers one reviewed repair for eligible changes. The compiler reads only the selected snapshots and standard declarations.

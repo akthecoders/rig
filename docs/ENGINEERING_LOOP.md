@@ -153,9 +153,22 @@ If new, changed or expired evidence appears after a match, reopen the goal and r
 4. In Studio with the file selected, try `/file-model paired "Raise the batch limit to 12"`. Use `/file-model-send confirm` to send the reviewed request. Use `/file-model-keep confirm` only to save the resulting private draft. Omit `paired` for Code alone. Use `/file-model-cancel` to discard the pending review.
 5. If another import moved the base, review the original, current and saved versions. A three-way preview combines independent whole-line edits and preserves terminators. Inspect the patch against the current base before choosing **Use combined draft**, then save the reviewed resolution. In Studio use `/file-compare`, `/file-rebase preview` and `/file-rebase confirm`. Ambiguous repeated lines, competing edits and oversized comparisons require manual resolution.
 
-**What the checks mean.** Rig flags merge markers, newly introduced credential patterns and empty replacements. It checks small JSON inputs for invalid syntax and duplicate names. It uses the Node parser on bounded, erasable TypeScript syntax. An unsupported format or exceeded budget is reported. A clear result says nothing about type correctness or runtime behavior. The delivery critique includes these findings for each file in the exact bundle. No code, project build or test suite runs through this path.
+**Single-file checks.** Rig flags merge markers, newly introduced credential patterns and empty replacements. It checks small JSON inputs for invalid syntax and duplicate names. It uses the Node parser on bounded, erasable TypeScript syntax. An unsupported format or exceeded budget is reported. A clear result says nothing about type correctness or runtime behavior. The delivery critique includes these findings for each file in the exact bundle. No code, project build or test suite runs through this path.
 
 **Spoken review.** In a supported private work session try “Check file one” or “Check the proposed file draft.” For a reported syntax error, “Fix syntax errors” requests one local Code revision. A failed repair retains the earlier proposal. Review the new diff and confirm the private save separately.
+
+### Check types across files
+
+1. In **Work plan → Delivery review → Coordinate file changes**, select the TypeScript files you want to edit and the callers you want to check. Include the original request if you want the option to ask a Code model for a repair.
+2. Change one file and choose **Review changes**. For example, changing an exported number to a string can cause TS2322 in an unchanged caller. Compare errors in the original selection with those in the proposal. Rig lists up to 24 findings. Moving an error to a different location can make it appear as one resolved and one added finding.
+3. If **Review type repair** appears, inspect the destination, request and selected source text. Returning to the review sends nothing. Sending asks the Code route for one correction. Inspect the new diff and compiler result. **Save private drafts** is a separate decision. You can also edit by hand.
+4. In Studio, use `/delivery change-open help`, then `/delivery change-preview` with all selected files. Use `/delivery change-repair` to inspect the request, `/delivery change-send confirm` to send and `/delivery change-save confirm` to save after review.
+
+The [local compiler](../src/delivery/typecheck-thread.ts) checks strict ES2022 types for one to six selected `.ts`, `.mts` or `.cts` implementation files. The original and proposal together can occupy up to 120,000 bytes. It uses the compiler's standard declarations. It ignores project configuration, dependencies, plugins and the rest of the checkout. Missing dependencies can make the result incomplete. Unsupported selections and compiler suppressions can make it unavailable. A clear result applies only to that selection. Rig never runs project code or tests here.
+
+The optional repair needs a short, eligible set of source files with newly reported errors. The request includes the proposed file bodies, original instruction, any linked requirement and error codes with locations. Check the actual text for sensitive information. The review expires after three minutes and a change to the original selection requires a fresh review. The compiler works without a model.
+
+For a prepared delivery, try “Show delivery order”, “Show requirement proof”, “Show pending checks” or “What is next for this delivery?” in Work by voice. The answer distinguishes supplied evidence from checks Rig ran. A changed requirement invalidates linked review information.
 
 ## Map project sources and search
 
@@ -167,9 +180,13 @@ If new, changed or expired evidence appears after a match, reopen the goal and r
 - **Answer with Chat** offers a separate one-use review when an eligible search has complete, permitted excerpts from one private project. The model sees the question and numbered passages you review. Inspect the primary and any active fallback. In Studio use `/research answer`, then `/research answer confirm` within a minute. Cancel to retire this preview. Rig rechecks access, evidence and route before sending, before fallback and when receiving the answer. It accepts only a structured abstention or a response with valid citations and matching quotes. Read the cited source to judge the conclusion. No answer can trigger an action.
 - **Fictional service comparison** is a separate action. The [comparison](../src/controlled-research.ts) reads fixture records through MCP and direct transports. No account connection or real incident is implied. Studio provides `/context-map`, `/graph`, `/graph N`, `/impact 3 both`, `/research follow QUESTION`, `/research widen` and `/research stop`.
 
+**gRPC impact.** Refresh the selected `.proto` files alongside Node or Python callers. Select a method such as `/shop.v1.Orders/Read` to see incoming impact. The map can link imported request and response types, literal method paths and compatible streaming modes. Dynamic paths and duplicate service declarations can leave callers unresolved.
+
 **HTTP impact.** In selected JS, TS and Python files Rig can combine literal Express and FastAPI router prefixes with their handler paths. The router and application must be in the same file. Inspect the cited route, prefix and mount lines. Rust support covers literal axum registrations and selected reqwest calls. Building an asynchronous request alone does not establish a send. Other readers include Go `net/http` and selected Spring routes. Computed paths and uncertain mounts can leave gaps. The updated readers take effect on snapshot refresh. For tracked local repositories the daemon checks the selected files and local Git HEAD. Remote refs require separate evidence.
 
 Ask Work by voice “Who calls GET slash items on orders?” or “What does orders depend on?” Use a service name to distinguish equal route names. Incoming route paths start with a matching caller. Outgoing paths describe the owning service. A host match without a verified method and path leaves the impact unknown.
+
+When reviewing passages for Chat, check the row and its column labels together. Rig can preserve a short Markdown table, a heading with its value or adjacent service and owner lines. Conflicting values or incomplete context can prevent a model review. Seeing an eligible passage alone does not establish the answer.
 
 ## Research across scopes
 

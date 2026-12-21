@@ -1,6 +1,6 @@
 # What Rig can do today
 
-**20 December 2026 · Local engineering build.** Start with [the installer](../README.md#start-rig). [Acceptance](ACCEPTANCE.md) records the test environment and coverage. The 31-item tracker measures the approved synthetic build. It does not measure production readiness.
+**21 December 2026 · Local engineering build.** Start with [the installer](../README.md#start-rig). [Acceptance](ACCEPTANCE.md) records the test environment and coverage. The 31-item tracker measures the approved synthetic build. It does not measure production readiness.
 
 [Engineering workflow guide](ENGINEERING_LOOP.md) · [Adaptive verification](ACCEPTANCE.md#adaptive-build-verification) · [Completion evidence](ACCEPTANCE.md#completion-cycle-evidence) · [Open packages](../Rig.html#completion)
 
@@ -8,18 +8,21 @@
 
 ## Remaining engineering work
 
-**20 December 2026.** The [34 packages](COMPLETION.md#work-packages) include development, pilots, independent review and attended checks. Their count measures evidence against agreed criteria. It is not a percentage of features built.
+**How far can Rig take a change?** Give it a requirement and selected files, inspect the affected services, compare a coordinated draft and check for errors across TypeScript callers. In the [installed Inventory case](ACCEPTANCE.md#compiler-checks-and-service-impact--21-december-2026), both Chrome and Studio caught a type error in the unchanged reader and rechecked a correction supplied by a test provider. Chrome saved the reviewed draft. The next missing step is to run the project's own tests on that exact change.
 
-| Priority | What an engineer still needs | What Rig does today | What remains |
-| --- | --- | --- | --- |
-| 1 | Take a requirement through a working fix | Plans, cited documents with review, paired drafting, static findings, three-way comparison and a test manifest | F21–23 need an independently reviewed worker, real failing and withheld tests, a repair loop and a separate broker to apply and reverse an approved change. F08 precedes worker authority. |
-| 2 | Answer from current, connected evidence | Provider routing, qualified follow-up research, MCP ranking and three-hop service maps with HTTP call sites | F18 and F26 need better evidence selection and abstention, interactive response times and verified company routes. Refresh tracked sources on change, extend language coverage and connect live discovery under F28. |
-| 3 | Respond to a page before the engineer opens Rig | A private bridge groups native lifecycle reports and preserves the first diagnosis. A separate controlled service links incident evidence to a handoff | F28 and F30 need live, permission-scoped subscriptions and telemetry, background recovery, failover and a monitored staging exercise. The engineer must still approve consequential actions. |
-| 4 | Teach a desktop workflow once and reuse it elsewhere | Selected controls and demonstrated procedures work on the attached Mac fixture. A changed step can pause a replay. | F27 needs approved real-site navigation, observation and recovery on changed pages. Extend the controls available inside Rig. Keep credentials in the browser and personal examples local. |
-| 5 | Work hands-free through an interruption | Supported voice commands navigate, review and save private work | Complete coverage for the remaining actions as their backends become available. F31 requires physical tests of interruptions, latency, wrong targets and confirmations. F32 covers accessibility and task recovery. |
-| 6 | Finish a real task across the clients | A joined local case covers a changed requirement through review, a duplicate page and restart. Other checks exercise installed clients and managed handoff | F25 needs integrated unfamiliar tasks with independent outcomes. F29 needs an authorized review and real CI recovery. F33–34 are downstream verification and release decisions. |
+**What improved in this build**
 
-**What the joined case still lacks.** The [local exercise](../test/goal-integration.test.ts) used a scripted fictional task. The managed transfer and access checks ran separately. F25 requires independent unfamiliar cases against the same frozen build. Execution and checkout changes depend on F21–23. The owner deferred attended checks, pilots and publication.
+- [TypeScript review](ENGINEERING_LOOP.md#check-types-across-files) shows new, remaining and resolved findings and offers one reviewed repair for eligible changes. The compiler reads only the selected snapshots and standard declarations.
+- [Project knowledge](ENGINEERING_LOOP.md#map-project-sources-and-search) traces literal gRPC calls alongside HTTP and preserves column headings with values in short tables for reviewed Chat requests.
+- [Work by voice](ENGINEERING_LOOP.md#check-types-across-files) explains the order of linked changes, requirement evidence and pending checks. A changed requirement invalidates the earlier review.
+
+**Which decisions still affect engineering?**
+
+1. **Run a real repair.** F08 requires an independent managed-access observation. F21 then needs independent containment review and scoped worker authority. F22 must demonstrate a failing test, reject a plausible wrong fix and pass both original and withheld checks. F23 needs a separate broker for reviewed application and reversal while preserving unrelated edits. Those execution paths remain disabled.
+2. **Qualify answers and integrated tasks.** F18 missed interactive latency targets. Deployment identity and cost remain unverified. A permitted model revision needs fresh independent evaluation and a rollback check. F25 still needs the joined unfamiliar tasks on a qualified build. The earlier [local case](../test/goal-integration.test.ts) used scripted inputs.
+3. **Extend coverage outside fixtures.** Remote source refresh, recovery on changed sites, interruption handling, control of additional operations and live service recovery need further work and evidence. F26–30 cover authorized company model, browser, monitoring, PR and rollout pilots. F31–32 cover physical voice and human observations. F33–34 cover release decisions. The owner deferred these trials and release.
+
+The [completion board](COMPLETION.md#work-packages) counts 19 verified packages out of 34, including 19 of the 21 classified as Build. Actual coding, tests and checkout modification have their own authority requirements outside that Build count. The counts cannot establish a percentage of product completion.
 
 ## Working with user input
 
@@ -45,11 +48,11 @@
 | Workflow | Available now | Limits |
 | --- | --- | --- |
 | [Goals](ENGINEERING_LOOP.md#try-an-unfamiliar-goal) | Supply an outcome and criteria. Inspect eligible reads, preserve explicit criteria during revision, pause, resume and save a cited document. | Bounded private snapshots. A reviewed optional code route can propose priority. No autonomous checkout work. |
-| [Project knowledge](ENGINEERING_LOOP.md#map-project-sources-and-search) | Add multiple sources and inspect three-hop impact. The map matches selected JS, TS, Python, Go, JVM and Rust HTTP calls and routes. Voice can trace callers and dependencies. | Static inference is partial. Local Git tracking requires opt-in. Remote branch watching remains open. |
+| [Project knowledge](ENGINEERING_LOOP.md#map-project-sources-and-search) | Add multiple sources and inspect three-hop impact. The map matches selected JS, TS, Python, Go, JVM and Rust HTTP calls and routes. It also connects literal Node and Python gRPC calls to matching protocol definitions. Voice can trace callers and dependencies. | Static inference is partial. Local Git tracking requires opt-in. Remote branch watching remains open. |
 | Research | Search private work, follow up with the same incident, environment or time, and widen to snapshots. A [central browser board](ENGINEERING_LOOP.md#research-across-scopes) also offers team and organization scopes followed by a fictional service comparison. | Protected results expire. Connected reads use fixed fixture requests. The [latest retrieval trial](ACCEPTANCE.md#f18) missed the quality threshold and left the default unchanged. |
 | [Local events](ENGINEERING_LOOP.md#receive-an-unfamiliar-event) | Import a typed event or enroll a temporary loopback feed. The first investigation uses the supplied facts. | Controlled service enrollment is synthetic. No live pager, log or ticket service has been certified. |
 | Private skills | Demonstrate, test for transfer, detect drift, correct or withdraw guidance. | Explicit examples and registered controls. No unattended browsing or recording. |
-| [Delivery review](ENGINEERING_LOOP.md#teach-a-procedure-and-review-a-change) | Review a changed draft, exact bundle, critique, reversal and supplied CI and rollout observations. | Rehearsal only. No executing generated code, applying a diff, publishing, merging or deploying. |
+| [Delivery review](ENGINEERING_LOOP.md#teach-a-procedure-and-review-a-change) | Compare changes across files, check selected TypeScript drafts and link private reviews to requirements, earlier changes and supplied CI or rollout observations. | No execution of project code, checkout changes, publishing, merging or deployment. |
 | Project continuity | Adaptive, Ambient and Command layouts in the graphical clients, focused work, a companion view, direct project entry and session choices. Open another Mac task window from the sidebar. | Layout choices are local. Studio offers equivalent text commands. Keep the original session to recover a particular draft. |
 | Files | [Review code](ENGINEERING_LOOP.md#review-a-private-code-change) across the three clients. Optional Code and Chat roles propose edits and checks. Private files support unified diffs, static findings and a three-way merge preview. | Manual UTF-8 inputs or reviewed imports from a five-minute folder grant on supported machines. Each input is bounded by 64,000 text units and 96,000 encoded bytes. No repository crawl, checkout writes, scripts or binary editor. |
 | Planning | [Work plans](../src/engineering.ts) rank authorized snapshots for a feature, design, review or incident. Inspect selected evidence, cancel reads and create a private document. The browser can cite an eligible finding from another task. | Deterministic checks cover recognizable limits, caller references and supplied signals. Treat missing or ambiguous records as gaps. No general program analysis, autonomous coding or execution of generated checks. |

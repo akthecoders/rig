@@ -155,7 +155,8 @@ test('Go receipt revalidates raw bytes and observer before saving and opens one 
   await studio.command('/deliveries','');
   await command('1');
   const attempt={attemptId:randomUUID(),epoch:1,state:'unknown',requestedAt:Date.now()};
-  await command('runner '+JSON.stringify(policy));
+  const {fileId:privateReport}=await call('file.import',{...scope,name:'another-check.json',kind:'ci',text:receipt.text});
+  await command('runner '+JSON.stringify({...policy,evidenceFileIds:[privateReport]}));
   const reconcile='runner-reconcile '+JSON.stringify({attempt,observations:[]});
   await assert.rejects(command(reconcile.replace('"epoch":1','"epoch":1.00000000000000001')));
   await command(reconcile);
@@ -174,6 +175,10 @@ test('Go receipt revalidates raw bytes and observer before saving and opens one 
     observedAt:Date.now(),fenceDigest:digest('fixture fence')}]}));
   await command('runner-save confirm');
   assert.equal((await call('file.list',scope)).files.filter((row:Data)=>row.kind==='rehearsal').length,2);
+  const oldReport=await call('file.open',{...scope,fileId:privateReport});
+  await call('file.saveDraft',{...edit,fileId:privateReport,baseDigest:oldReport.baseDigest,expectedRevision:'0',text:'{}'});
+  await assert.rejects(command('runner-resume '+checkpoint.fileId));
+  await assert.rejects(command('runner-save confirm'),/Inspect/);
   await command('assess '+JSON.stringify({policy,evidenceFileIds:assess.evidenceFileIds}));
   await command('repair-model '+selection.receiptId);
   assert.equal(sends,1);

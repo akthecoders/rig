@@ -7,6 +7,7 @@ import {readFileSync,chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {digest} from '../src/contracts.ts';
 import {snapshotEvidenceId} from '../src/snapshot-evidence.ts';
+import {projectContext,withdrawTrackedProject} from '../src/context/index.ts';
 import {parseResearchAnswer} from '../src/retrieval/shortlist.ts';
 import {deliveryReadiness} from '../src/voice-delivery.ts';
 import {once} from 'node:events';
@@ -2426,6 +2427,10 @@ test('partial checkout recovery restricts both directions and rechecks every rev
     execFileSync('git',['apply','--no-index','--check','-'],{cwd:root,input:patch.text});
     await assert.rejects(confirm(args),{status:409});
   }
+  const replaced=await preview('forward');
+  rmSync(first);
+  writeFileSync(first,after);
+  await assert.rejects(confirm(replaced),{status:409});
   const stale=await preview('forward');
   writeFileSync(first,'independent local edits');
   await assert.rejects(confirm(stale),{status:409});
@@ -2466,8 +2471,16 @@ test('tracked source rechecks the approved selection after restart and retires w
   await call('context.scanApply',{previewId,files,track:true});
   const evidence=()=>db().prepare('SELECT evidence_id FROM adaptive_map_files WHERE project_id=? AND source_id=?')
     .get(p,source.sourceId)?.evidence_id;
-  const orig=evidence();
-  assert.ok(orig);
+  const orig=String(evidence());
+  const actor=String(db().prepare('SELECT principal_id FROM store_identity').get()?.principal_id);
+  const otherActor=randomUUID(),otherRoot=join(root,'nested');
+  mkdirSync(otherRoot);
+  const other=(await call('project.add',{name:'Another project',root:otherRoot},true)).id;
+  assert.equal(projectContext(db(),p,actor).read(orig)?.text,body);
+  assert.equal(projectContext(db(),other,actor).read(orig),null);
+  assert.equal(projectContext(db(),p,otherActor).read(orig),null);
+  withdrawTrackedProject(db(),p,otherActor);
+  assert.equal(projectContext(db(),p,actor).read(orig)?.text,body);
   const tracked=async(status:string)=>{
     for(let i=0;i<38;i++){
       const current=await call('context.list');
@@ -2487,6 +2500,8 @@ test('tracked source rechecks the approved selection after restart and retires w
   const resumed=await tracked('watching');
   assert.ok(evidence());
   assert.notEqual(evidence(),orig);
+  assert.equal(projectContext(db(),p,actor).read(orig),null);
+  assert.equal(projectContext(db(),p,actor).read(String(evidence()))?.text,body);
   assert.equal(db().prepare('SELECT count(*) AS n FROM adaptive_map_files').get()?.n,1);
   const {id:sourceId,version}=resumed.sources[0];
   const cancel={sourceId,version,generation:resumed.generation,trackingId:watch.id};

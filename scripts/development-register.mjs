@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='e62d2c80ba53df49944ebdc01324401ccd7fbedc';
+export const revision='f20598197bd286252ef9151692fc36f82f97ec18';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -57,13 +57,13 @@ export const register=[
     'Direct reads are limited to four record types through an approved loopback relay. F28 tracks provider integration.',
     'src/lab/manifest.ts src/goals/options.ts src/goals/resources.ts src/research-connectors.ts src/research-resources.ts src/direct/ src/model/routes.ts ui/workspace/settings.js src/studio-adaptive.ts ui/workspace/adaptive-knowledge.js mac/Sources/HarnessMac/ResearchResources.swift mac/Sources/HarnessMac/DirectResearch.swift src/controlled-research.ts src/service-inputs.ts src/rpc.ts'),
   row('F13',client,'Screen understanding','partial',
-    'Describe structured selections, discussions, diffs and selected points in reported incident charts, including baseline and window.',
-    'Extend verified control coverage to more views and dialogs, including research and delivery reviews.',
-    'src/observed-screen.ts src/voice-work.ts mac/Sources/HarnessMac/VoiceScreen.swift mac/Sources/HarnessMac/IncidentTrends.swift src/incident-trends.ts ui/workspace/app.js ui/workspace/views.js'),
+    'Describe structured selections, discussions, diffs and selected points in reported incident charts, including baseline and window. Mac can name visible controls in five foreground panels.',
+    'Extend beyond top-level controls into selected research passages, delivery details and nested dialogs.',
+    'src/observed-screen.ts src/panel-guidance.ts mac/Sources/HarnessMac/AdaptivePanelVoice.swift src/voice-work.ts mac/Sources/HarnessMac/VoiceScreen.swift mac/Sources/HarnessMac/IncidentTrends.swift src/incident-trends.ts ui/workspace/app.js ui/workspace/views.js'),
   row('F14',client,'Hands-free operation','partial',
-    'Converse on Mac, interrupt playback, navigate work and open five scoped panels with literal commands. Web and Studio can request these panels through private commands.',
-    'Opening a panel ends the session. Continue spoken orientation inside eligible reviews and recheck context after interruptions. Device measurements are F31.',
-    'src/voice-work.ts src/voice-work-analysis.ts src/voice-work-artifacts.ts mac/Sources/HarnessMac/NativeVoice.swift mac/Sources/HarnessMac/VoiceWorkspace.swift mac/Sources/HarnessMac/VoiceDrive.swift mac/Sources/HarnessMac/PrivateCommands.swift mac/Sources/HarnessMac/WorkspaceShell.swift ui/workspace/speech.js src/studio.ts ui/workspace/app.js'),
+    'Converse, interrupt playback and open five panels. Mac can continue local orientation for up to four remaining turns, with separate consent and current focus, access and route checks.',
+    'Extend panel voice from orientation to private interactions. Shared actions stay out of scope. Device measurements are F31.',
+    'src/panel-guidance.ts mac/Sources/HarnessMac/AdaptivePanelVoice.swift src/voice-work.ts src/voice-work-analysis.ts src/voice-work-artifacts.ts mac/Sources/HarnessMac/NativeVoice.swift mac/Sources/HarnessMac/VoiceWorkspace.swift mac/Sources/HarnessMac/VoiceDrive.swift mac/Sources/HarnessMac/PrivateCommands.swift mac/Sources/HarnessMac/WorkspaceShell.swift ui/workspace/speech.js src/studio.ts ui/workspace/app.js'),
   row('F15',client,'Browser teaching and replay','built',
     'Reuse lessons on the training site and on reviewed offline copies. Map alternate pages and verify each highlight plus an optional independent visible result.',
     'A checked label on an offline copy only confirms what was displayed. Live website actions belong to F27.',

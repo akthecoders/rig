@@ -28,7 +28,7 @@ const services=new Set(['routing','media','identity']);
 const levels=new Set(['error','warning','info']);
 const outcomes=new Set(['logs.matches.v1','logs.empty.v1','logs.matches.v2','logs.empty.v2']);
 const importedRoles=new Set(['heading','section','link','button']);
-type TemplateKind='fixture'|'imported';
+type TemplateKind='fixture'|'imported'|'importedTable';
 const invalid=()=>fail(400,'Invalid navigation template.');
 const supportedName=(value:unknown)=>{
   const name=textField(value,80);
@@ -65,11 +65,30 @@ function importedSteps(value:unknown){
   });
 }
 
+// A lookup can compare the same columns across two copies. Reject user
+// values, row selectors and content rather than silently dropping them.
+function tableSteps(value:unknown){
+  if(!Array.isArray(value)||value.length<1||value.length>2)return invalid();
+  const steps=value.map((step:unknown)=>{
+    if(!isRecord(step))return invalid();
+    only(step,'pageId tableDigest keyHeaderDigest valueHeaderDigest');
+    const {pageId,tableDigest,keyHeaderDigest,valueHeaderDigest}=step;
+    if(typeof pageId!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(pageId)||
+      ![tableDigest,keyHeaderDigest,valueHeaderDigest].every(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v))||
+      keyHeaderDigest===valueHeaderDigest)return invalid();
+    return {pageId,tableDigest,keyHeaderDigest,valueHeaderDigest};
+  });
+  const [a,b]=steps;
+  if(b&&(a.pageId===b.pageId||a.keyHeaderDigest!==b.keyHeaderDigest||a.valueHeaderDigest!==b.valueHeaderDigest))return invalid();
+  return steps;
+}
 function version(row:Data,kind:TemplateKind){
   const stored=JSON.parse(String(row.steps));
-  if(kind==='imported'){
-    if(!isRecord(stored)||stored.kind!=='imported'||stored.version!==1)return invalid();
-    return {revision:String(row.revision),name:supportedName(row.name),steps:importedSteps(stored.steps)};
+  if(kind!=='fixture'){
+    if(!isRecord(stored)||stored.kind!==kind||stored.version!==1)return invalid();
+    only(stored,'version kind steps');
+    return {revision:String(row.revision),name:supportedName(row.name),
+      steps:kind==='imported'?importedSteps(stored.steps):tableSteps(stored.steps)};
   }
   return {revision:String(row.revision),name:supportedName(row.name),
     steps:validatedSteps(stored)};
@@ -101,9 +120,10 @@ function projectTemplate(db:DatabaseSync,row:Data,kind:TemplateKind){
 export function guideTemplate(db:DatabaseSync,op:string,ctx:Data,a:Data):Data {
   const scope=[id(ctx.projectId),id(ctx.workItemId),id(ctx.taskId),id(ctx.sessionId),id(ctx.principalId)];
   const kind=a.kind===undefined?'fixture':a.kind;
-  if(kind!=='fixture'&&kind!=='imported')return invalid();
+  if(kind!=='fixture'&&kind!=='imported'&&kind!=='importedTable')return invalid();
   const selectedKind=filter+(kind==='fixture'?" AND json_type(steps)='array'":
-    " AND json_type(steps)='object' AND json_extract(steps,'$.kind')='imported'");
+    kind==='imported'?" AND json_type(steps)='object' AND json_extract(steps,'$.kind')='imported'":
+      " AND json_type(steps)='object' AND json_extract(steps,'$.kind')='importedTable'");
   if(op==='guide.template.list'){
     const rows=db.prepare(`SELECT template_id,revision,name,steps FROM guide_templates WHERE ${selectedKind}
       ORDER BY name,template_id LIMIT 20`).all(...scope);
@@ -120,8 +140,8 @@ export function guideTemplate(db:DatabaseSync,op:string,ctx:Data,a:Data):Data {
     return {templateId,removed:true};
   }
   const name=supportedName(a.name);
-  const checked=kind==='imported'?importedSteps(a.steps):validatedSteps(a.steps);
-  const steps=JSON.stringify(kind==='imported'?{version:1,kind,steps:checked}:checked);
+  const checked=kind==='importedTable'?tableSteps(a.steps):kind==='imported'?importedSteps(a.steps):validatedSteps(a.steps);
+  const steps=JSON.stringify(kind!=='fixture'?{version:1,kind,steps:checked}:checked);
   if(a.templateId===undefined){
     if(a.expectedRevision!==undefined)return invalid();
     const count=Number(db.prepare(`SELECT count(*) AS count FROM guide_templates WHERE ${selectedKind}`).get(...scope)?.count);

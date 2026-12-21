@@ -5668,6 +5668,113 @@
           "reviewedSourceDigest": "f7d41e743735871ad616ea01d3cc7475852e728c90ca9d534c4187c07aba7236"
         },
         {
+          "path": "mac/Sources/HarnessMac/ImportedTableLookupView.swift",
+          "controls": [
+            "rig.imported.table.close",
+            "rig.imported.table.lookup",
+            "rig.imported.table.remove",
+            "rig.imported.table.review",
+            "rig.imported.table.revise",
+            "rig.imported.table.save",
+            "rig.imported.table.teach"
+          ],
+          "classified": [
+            {
+              "name": "rig.imported.table.close",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.imported.table.close · change the displayed selection or panel",
+              "reconciliation": "inspect the current selection or return to its parent"
+            },
+            {
+              "name": "rig.imported.table.lookup",
+              "operations": [
+                "work.get",
+                "project.get",
+                "guide.template.list"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.imported.table.lookup · work.get; project.get; guide.template.list",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "rig.imported.table.remove",
+              "operations": [
+                "work.get",
+                "project.get",
+                "guide.template.list",
+                "guide.template.remove"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.imported.table.remove · work.get; project.get; guide.template.list; guide.template.remove",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "rig.imported.table.review",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.imported.table.review · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "rig.imported.table.revise",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.imported.table.revise · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "rig.imported.table.save",
+              "operations": [
+                "work.get",
+                "project.get",
+                "guide.template.list",
+                "guide.template.save"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.imported.table.save · work.get; project.get; guide.template.list; guide.template.save",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "rig.imported.table.teach",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.imported.table.teach · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            }
+          ],
+          "handlerSites": [
+            82,
+            84,
+            111,
+            122,
+            125,
+            127,
+            165,
+            167,
+            176,
+            178,
+            181,
+            186,
+            191,
+            195,
+            257,
+            270,
+            299,
+            303,
+            306
+          ],
+          "component": {
+            "intent": "Inspect a sanitized page, teach a selection or review a replacement step",
+            "authority": "explicitly selected file or reviewed loopback page in the current private task",
+            "recovery": "reopen the page and verify the saved procedure revision",
+            "automaticReplay": false
+          },
+          "handlerLines": 19,
+          "handlerDigest": "53dbaf9ca72e09d232657498291579168366519e4e81664f80ef2e236a7515c5",
+          "reviewedSourceDigest": "f62cae92324e3dd51a20434a428825da6f67645a718b78faa935754aea8ef35c"
+        },
+        {
           "path": "mac/Sources/HarnessMac/IncidentNotifications.swift",
           "controls": [
             "rig.incident.updateCitations",
@@ -6836,9 +6943,11 @@
           "path": "mac/Sources/HarnessMac/WebGuideImportedTeaching.swift",
           "controls": [
             "rig.imported.choosePages",
+            "rig.imported.correctStep",
             "rig.imported.localPage",
             "rig.imported.page",
             "rig.imported.recheck",
+            "rig.imported.table.open",
             "rig.imported.voice"
           ],
           "classified": [
@@ -6847,6 +6956,13 @@
               "operations": [],
               "boundary": "current client window",
               "effect": "rig.imported.choosePages · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "rig.imported.correctStep",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.imported.correctStep · edit or review pending input",
               "reconciliation": "cancel the form or inspect the unsent values"
             },
             {
@@ -6873,6 +6989,17 @@
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
+              "name": "rig.imported.table.open",
+              "operations": [
+                "work.get",
+                "project.get",
+                "guide.template.list"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.imported.table.open · work.get; project.get; guide.template.list",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
               "name": "rig.imported.voice",
               "operations": [],
               "boundary": "current client window",
@@ -6881,52 +7008,54 @@
             }
           ],
           "handlerSites": [
-            113,
-            116,
-            126,
-            127,
-            165,
-            166,
-            167,
-            168,
-            169,
-            170,
-            171,
-            173,
-            174,
-            175,
-            176,
+            120,
+            123,
+            133,
+            134,
+            139,
             177,
-            277,
-            279,
-            307,
-            310,
-            312,
-            351,
-            353,
-            354,
-            367,
-            368,
-            370,
+            178,
+            179,
+            180,
+            181,
+            182,
+            183,
+            185,
+            186,
+            187,
+            188,
+            189,
+            192,
+            292,
+            294,
+            325,
+            328,
+            330,
+            369,
+            371,
             372,
-            374,
-            375,
-            397,
-            400,
-            406,
-            411,
-            412,
-            416,
+            385,
+            386,
+            388,
+            390,
+            392,
+            393,
+            415,
             418,
-            421,
-            423,
-            428,
-            438,
-            444,
-            527,
-            534,
-            537,
-            543
+            424,
+            429,
+            430,
+            434,
+            436,
+            439,
+            441,
+            446,
+            456,
+            462,
+            581,
+            588,
+            591,
+            597
           ],
           "component": {
             "intent": "Inspect a sanitized page, teach a selection or review a replacement step",
@@ -6934,9 +7063,9 @@
             "recovery": "reopen the page and verify the saved procedure revision",
             "automaticReplay": false
           },
-          "handlerLines": 46,
-          "handlerDigest": "fd98dbdc35a83115b078ca03eb40fcb4772abf76c56a9f11355d5d293a8145a7",
-          "reviewedSourceDigest": "0eb3e41f7f10d047919eaa9add61dcee1d6b988c50ba15f368c28ca406e77690"
+          "handlerLines": 48,
+          "handlerDigest": "a926f1c50b9265be05d5a383ee24dc7db88922e5c03fdbfa93833082b554e58e",
+          "reviewedSourceDigest": "50b589a08980703106b96f6da83c61b4ec85a9bf49260d37d44f73eccda89216"
         },
         {
           "path": "mac/Sources/HarnessMac/Workbench.swift",

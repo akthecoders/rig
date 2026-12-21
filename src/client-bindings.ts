@@ -150,6 +150,12 @@ rig.imported.outcome.edit rig.imported.outcome.step rig.imported.outcome.page ri
 rig.imported.outcome.show rig.imported.outcome.verify = work.get project.get guide.template.list
 rig.imported.readOnce = @pageRead
 rig.imported.recheck = guide.template.list
+rig.imported.table.open = work.get project.get guide.template.list
+rig.imported.table.teach rig.imported.table.revise rig.imported.table.review rig.imported.correctStep = @form
+rig.imported.table.close = @view
+rig.imported.table.lookup = work.get project.get guide.template.list
+rig.imported.table.save = work.get project.get guide.template.list guide.template.save
+rig.imported.table.remove = work.get project.get guide.template.list guide.template.remove
 rig.imported.voice = @view
 rig.imported.voice.record rig.imported.voice.finish = @playback guide.template.list
 rig.imported.voice.stop = @playback
@@ -581,7 +587,7 @@ const componentPolicies=[
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
   ['ImportedPageVoice.swift','Orient or highlight a matching step on a saved page','one local recording, current document ticket and reviewed steps','stop recording or replay and inspect the highlighted control'],
   ['GuidePageRead.swift GuidePageReadReview.swift','Review one loopback page and display its offline projection','active private session, exact displayed URL and single-use consent','revoke the read or check the projection before continuing'],
-  ['ImportedLessonOutcome.swift ImportedLessonReplay.swift WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected file or reviewed loopback page in the current private task','reopen the page and verify the saved procedure revision'],
+  ['ImportedTableLookupView.swift ImportedLessonOutcome.swift ImportedLessonReplay.swift WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected file or reviewed loopback page in the current private task','reopen the page and verify the saved procedure revision'],
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
   ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],
   ['LabDiscoveryPanel.swift sources.js','Rank permitted sources or inspect authorized reads','current catalog and source grant','refresh the scoped inventory and run status'],

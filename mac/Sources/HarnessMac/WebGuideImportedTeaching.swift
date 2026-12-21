@@ -36,6 +36,12 @@ struct WebGuideImportedTeaching: View {
         let event:UUID
         let tab, project:String
     }
+    private struct TableRun:Identifiable {
+        let id = UUID()
+        let copies:ImportedLessonPlan.Copies?
+        let event:UUID
+        let tab, project:String
+    }
     @MainActor private struct SpokenReview {
         let voice = NativeVoice()
         let operation, page: UUID
@@ -79,19 +85,20 @@ struct WebGuideImportedTeaching: View {
     @State private var observedDrift = false
     @State private var remap: Remap?
     @State private var mapped: MappedReplay?
+    @State private var tableRun: TableRun?
     @State private var selection: UUID?
     @State private var status = ""
     @State private var spoken: SpokenReview?
 
     private var authorized: Bool { WebGuideImportScope(model: model) == scope }
     private var foreground: Bool { authorized && phase == .active && model.guide.foreground && !model.busy }
-    private var available: Bool { foreground && selection == nil && !checking && spoken == nil && readConsent == nil && mapped == nil }
+    private var available: Bool { foreground && selection == nil && !checking && spoken == nil && readConsent == nil && mapped == nil && tableRun == nil }
     private var mayImport: Bool {
         available && !recording && !reviewing && !removing && remap == nil && pendingPages.isEmpty
     }
     private var canOrient: Bool {
         foreground && selection == nil && !checking && readConsent == nil && pendingPages.isEmpty && !recording && !reviewing &&
-            !removing && remap == nil && mapped == nil && page != nil && canvas.ready && !canvas.unavailable
+            !removing && remap == nil && mapped == nil && tableRun == nil && page != nil && canvas.ready && !canvas.unavailable
     }
     private var page: WebGuideImportedPage? { pages.first(where: { $0.id == pageID }) }
     private var saved: SavedProcedure? { templates.first(where: { $0.id == selectedTemplate }) }
@@ -109,7 +116,7 @@ struct WebGuideImportedTeaching: View {
             HStack {
                 Label("Teach from local pages", systemImage: "doc.viewfinder").font(.headline)
                 Spacer()
-                if spoken == nil, !pages.isEmpty, readConsent == nil, pendingPages.isEmpty, mapped == nil {
+                if spoken == nil, !pages.isEmpty, readConsent == nil, pendingPages.isEmpty, mapped == nil, tableRun == nil {
                     Button("Local voice…") { openVoice() }
                         .disabled(!canOrient).accessibilityIdentifier("rig.imported.voice")
                 }
@@ -121,7 +128,7 @@ struct WebGuideImportedTeaching: View {
                 ImportedPageVoice(voice:spoken.voice,replaying:spoken.position != nil,current:{ isCurrent(spoken) },
                     respond:{ await respond($0,to:spoken) },close:{ closeVoice(spoken) })
                     .id(ObjectIdentifier(spoken.voice))
-            } else if pendingPages.isEmpty, authorized, mapped == nil {
+            } else if pendingPages.isEmpty, authorized, mapped == nil, tableRun == nil {
                 HStack {
                     Button(pages.isEmpty ? "Choose local pages…" : "Import pages or revisions…") { choosePages() }
                     Button(origins[pageID] == nil ? "Local test URL…" : "Review URL and read again…") {
@@ -129,12 +136,17 @@ struct WebGuideImportedTeaching: View {
                         readConsent = GuidePageReadConsent(previous:origins[pageID])
                         status = ""
                     }.accessibilityIdentifier("rig.imported.localPage")
+                    Button("Table lookups…") { openTables() }
+                        .disabled(replayPosition != nil || (!pages.isEmpty && (!canvas.ready || canvas.unavailable)))
+                        .accessibilityIdentifier("rig.imported.table.open")
                 }.disabled(!mayImport)
-                Text("Click headings and controls in an offline copy to teach which targets to highlight.")
+                Text("Click headings and controls to teach highlights. Use Table lookups to read a row or compare two offline copies.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             if authorized, readConsent == nil {
-                if !pendingPages.isEmpty {
+                if let tableRun {
+                    if isCurrentTable(tableRun) { tables(tableRun) }
+                } else if !pendingPages.isEmpty {
                     importReview
                 } else if pages.isEmpty {
                     importHelp
@@ -153,7 +165,7 @@ struct WebGuideImportedTeaching: View {
         .task { await refreshTemplates() }
         .task {
             canvas.onSelection = { presentation, target in
-                guard mapped == nil else { return }
+                guard mapped == nil, tableRun == nil else { return }
                 let ticket = operation
                 Task { @MainActor in
                     if operation == ticket { await focus(target,on:presentation) }
@@ -176,6 +188,9 @@ struct WebGuideImportedTeaching: View {
         .onChange(of: pageID) { _,_ in stopReading() }
         .onChange(of: mapped.map { isCurrentMapping($0) }) { _,valid in
             if valid == false, let mapped { stopMapping(mapped,"The reviewed view changed. Replay stopped.") }
+        }
+        .onChange(of: tableRun.map { isCurrentTable($0) }) { _,valid in
+            if valid == false { tableRun = nil; operation = UUID() }
         }
     }
 
@@ -292,6 +307,9 @@ struct WebGuideImportedTeaching: View {
     @ViewBuilder private func importRow(_ index:Int, _ candidate:WebGuideImportedPage) -> some View {
         let key = keyBinding(index,candidate), id = key.wrappedValue
         VStack(alignment:.leading,spacing:5) {
+            if !candidate.tables.isEmpty {
+                Text("Eligible data tables · \(candidate.tables.count)").font(.caption)
+            }
             if let pendingOrigin {
                 Text(verbatim:"Offline copy · GET " + pendingOrigin.url.absoluteString)
                     .font(.callout.monospaced()).fixedSize(horizontal:false,vertical:true)
@@ -396,12 +414,12 @@ struct WebGuideImportedTeaching: View {
                 let presentation = pages.first(where: { $0.id == step.pageID })?.presentation
                 Button("Highlight this step") { Task { await run(step, at: index, presentation: presentation) } }.buttonStyle(.borderedProminent)
                     .disabled(!available || observedDrift || step.resolve(in: pages) == nil)
-                if recovery != .ambiguous, observedDrift || step.resolve(in: pages) == nil {
-                    Button("Choose replacement…") {
+                if recovery != .ambiguous {
+                    Button(step.resolve(in: pages) == nil ? "Choose replacement…" : "Correct this step…") {
                         if presentation != nil { pageID = step.pageID }
                         remap = Remap(position: index, original: step, procedure: replayOrigin)
                         status = ""
-                    }.disabled(!available || pages.isEmpty)
+                    }.disabled(!available || pages.isEmpty).accessibilityIdentifier("rig.imported.correctStep")
                 }
                 Button("Stop replay") { endReplay(); status = "Replay stopped." }
             }
@@ -413,7 +431,7 @@ struct WebGuideImportedTeaching: View {
             }
         } else {
             HStack {
-                Button("Record a demonstration") { startRecording() }.disabled(!available || pages.isEmpty)
+                Button("Record a demonstration") { startRecording() }.disabled(!available || !pages.contains { !$0.targets.isEmpty })
                 if let saved {
                     Button("Review replay · \(saved.steps.count) steps") {
                         Task { await refreshTemplates(replaying:saved) }
@@ -477,20 +495,56 @@ struct WebGuideImportedTeaching: View {
         status = message
     }
 
-    private func recheck(_ run:MappedReplay) async -> Bool {
-        guard !Task.isCancelled, isCurrentMapping(run) else { return false }
+    private func openTables() {
+        guard mayImport, replayPosition == nil else { return }
+        let copies = ImportedLessonPlan.Copies(pages,origins:origins)
+        if !pages.isEmpty {
+            guard copies != nil, let page, canvas.isShowing(page) else { return }
+        }
+        operation = UUID()
+        status = ""
+        tableRun = TableRun(copies:copies,event:canvas.unreviewedEvent,tab:model.taskTab,project:model.activeProject)
+    }
+
+    // The table view replaces WebKit. Only immutable copies reviewed in this
+    // view are available there, and no page or guide commands can run.
+    private func isCurrentTable(_ run:TableRun) -> Bool {
+        tableRun?.id == run.id && foreground && !checking && run.event == canvas.unreviewedEvent &&
+            model.taskTab == run.tab && model.activeProject == run.project &&
+            pages.isEmpty == (run.copies == nil) && run.copies == ImportedLessonPlan.Copies(pages,origins:origins) &&
+            replayPosition == nil && remap == nil && !recording && !reviewing && !removing && mapped == nil &&
+            selection == nil && spoken == nil && readConsent == nil && pendingPages.isEmpty
+    }
+
+    private func tables(_ run:TableRun) -> some View {
+        ImportedTableLookupView(model:model,taskRevision:scope.task.revision,pages:pages,origins:origins,
+            current:{ isCurrentTable(run) },
+            verify:{ try await verifyImportedScope { isCurrentTable(run) } },
+            close:{
+                guard tableRun?.id == run.id else { return }
+                tableRun = nil
+                operation = UUID()
+            }).id(run.id)
+    }
+
+    private func verifyImportedScope(_ current:@MainActor () -> Bool) async throws {
+        guard !Task.isCancelled, current() else { throw BridgeError.failed }
         let task = scope.task
+        let work = try await model.rpc("work.get",scoped:true)
+        guard !Task.isCancelled, current(), work.str("taskId") == task.task,
+              work.str("workItemId") == task.work, work.str("taskRevision") == task.revision,
+              work.rows("sessions").contains(where:{ $0.str("sessionId") == task.session }) else { throw BridgeError.failed }
+        let project = try await model.rpc("project.get",project:task.project)
+        guard !Task.isCancelled, current(), project.str("id") == task.project,
+              project.str("authority") == "local", project["available"] as? Bool == true,
+              project["detached"] as? Bool == false, project["lab"] as? Bool == false,
+              project.str("grantRevision") == task.grantRevision, project.str("checkoutGeneration") == task.checkout,
+              project.str("localRevision") == scope.localRevision else { throw BridgeError.failed }
+    }
+
+    private func recheck(_ run:MappedReplay) async -> Bool {
         do {
-            let work = try await model.rpc("work.get",scoped:true)
-            guard !Task.isCancelled, isCurrentMapping(run), work.str("taskId") == task.task,
-                  work.str("workItemId") == task.work, work.str("taskRevision") == task.revision,
-                  work.rows("sessions").contains(where:{ $0.str("sessionId") == task.session }) else { return false }
-            let project = try await model.rpc("project.get",project:task.project)
-            guard !Task.isCancelled, isCurrentMapping(run), project.str("id") == task.project,
-                  project.str("authority") == "local", project["available"] as? Bool == true,
-                  project["detached"] as? Bool == false, project["lab"] as? Bool == false,
-                  project.str("grantRevision") == task.grantRevision, project.str("checkoutGeneration") == task.checkout,
-                  project.str("localRevision") == scope.localRevision else { return false }
+            try await verifyImportedScope { isCurrentMapping(run) }
             let current = try await readTemplates()
             guard !Task.isCancelled, isCurrentMapping(run) else { return false }
             guard current.contains(run.procedure) else {
@@ -566,7 +620,7 @@ struct WebGuideImportedTeaching: View {
                     }
                 }.frame(minHeight: 160).accessibilityIdentifier("rig.imported.page")
                     .task(id: page.presentation) {
-                        guard !Task.isCancelled, authorized, mapped == nil,
+                        guard !Task.isCancelled, authorized, mapped == nil, tableRun == nil,
                               self.page?.presentation == page.presentation, self.page?.id == page.id else { return }
                         canvas.show(page)
                     }
@@ -662,6 +716,10 @@ struct WebGuideImportedTeaching: View {
             return
         }
         let observedRemap = remap
+        guard observedRemap?.original != anchor else {
+            status = "This is the original target. Choose a different one or cancel the correction."
+            return
+        }
         if let observedRemap, observedRemap.original.role != anchor.role {
             status = "Choose a replacement \(observedRemap.original.role.rawValue)."
             return
@@ -780,6 +838,7 @@ struct WebGuideImportedTeaching: View {
         guard available, remap == review, replayPosition == review.position, lesson.indices.contains(review.position),
               lesson[review.position] == review.original, recovery(for: review.original) != .ambiguous,
               let page, let observed = review.replacement, observed.target.role == review.original.role,
+              WebGuideImportedAnchor(pageID:page.id,target:observed.target) != review.original,
               replayOrigin == review.procedure, saved == review.procedure else { return }
         let ticket = operation
         checking = true
@@ -835,7 +894,7 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func refreshTemplates(report: Bool = false, replaying requested: SavedProcedure? = nil) async {
-        guard authorized, !Task.isCancelled, !checking, selection == nil, readConsent == nil, mapped == nil, pendingPages.isEmpty,
+        guard authorized, !Task.isCancelled, !checking, selection == nil, readConsent == nil, mapped == nil, tableRun == nil, pendingPages.isEmpty,
               !recording, !reviewing, !removing, replayPosition == nil, (!report && requested == nil) || foreground,
               requested == nil || requested == saved else { return }
         let ticket = operation
@@ -930,6 +989,7 @@ struct WebGuideImportedTeaching: View {
     private func clear() {
         stopReading()
         mapped = nil
+        tableRun = nil
         pendingOrigin = nil
         origins = [:]
         if let spoken { closeVoice(spoken) }

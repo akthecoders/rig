@@ -1125,9 +1125,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(op.startsWith('guide.template.')){
       if(!canUseFiles(p))missing();
-      if(a.kind==='imported')adaptiveProject(p);
+      if(a.kind==='imported'||a.kind==='importedTable')ownedProject(p);
       const entry=guideTemplate(db,op,ctx,a);
-      if(a.kind!=='imported'&&op!=='guide.template.list'&&!db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p)){
+      if((a.kind===undefined||a.kind==='fixture')&&op!=='guide.template.list'&&!db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p)){
         const logs=db.prepare(`SELECT 1 FROM guide_templates t,
             json_each(CASE WHEN json_type(t.steps)='array' THEN t.steps ELSE '[]' END) step
           WHERE t.project_id=? AND t.task_id=? AND t.principal_id=? AND json_extract(step.value,'$.target')='attached.logs'

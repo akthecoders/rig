@@ -677,3 +677,40 @@ test('opted-in next-step predictions count approved coordinated drafts without c
   }
   assert.doesNotMatch(JSON.stringify(store.db.prepare('SELECT * FROM private_step_events').all()),/export|\.ts|capacity|venue/);
 });
+
+test('imported table lookups retain only selected fingerprints in one private session, never fixture replay',async t=>{
+  const {one,two,call,store,restart}=await setup(t);
+  await call('preference.configure',{expectedRevision:'0',patternLearning:true});
+  const kind='importedTable',name='Compare inventory';
+  const left={pageId:'before',tableDigest:'a'.repeat(64),keyHeaderDigest:'b'.repeat(64),valueHeaderDigest:'c'.repeat(64)};
+  const right={...left,pageId:'after',tableDigest:'d'.repeat(64)};
+  const fields={...one,kind,name,expectedTaskRevision:'1'};
+  const save=(steps:Data[],options:Data={})=>call('guide.template.save',{...fields,steps,...options});
+  for(const steps of [[],[left,left],[left,right,right],[{...left,tableDigest:'A'.repeat(64)}],
+    [{...left,pageId:'https://internal.invalid'}],[{...left,keyHeaderDigest:left.valueHeaderDigest}],
+    [{...left,key:'media'}],[{...left,values:['ok']}],[{...left,url:'https://example.invalid'}],
+    [left,{...right,keyHeaderDigest:'0'.repeat(64)}],[left,{...right,valueHeaderDigest:'1'.repeat(64)}]])
+    await assert.rejects(save(steps));
+  const entry=await save([left]);
+  const update={templateId:entry.templateId,expectedRevision:'1'};
+  await assert.rejects(save([left,right],{...two,...update}));
+  await assert.rejects(save([left,right],{...update,kind:'imported'}));
+  const revised=await save([left,right],update);
+  assert.deepEqual(revised.history,[{revision:'1',name,steps:[left]}]);
+  await assert.rejects(save([left],update));
+  await restart();
+  assert.deepEqual(await call('guide.template.list',{...one,kind}),{templates:[revised]});
+  for(const scope of [one,{...one,kind:'imported'},{...two,kind}])
+    assert.deepEqual(await call('guide.template.list',scope),{templates:[]});
+  await assert.rejects(call('guide.authorize',{...one,mode:'act',target:'attached.history',
+    windowId:randomUUID(),grantId:randomUUID(),generation:1,expectedTaskRevision:'1',
+    replay:{templateId:entry.templateId,revision:'2',position:0}}));
+  const stored=store.db.prepare('SELECT steps FROM guide_templates').get()!.steps;
+  assert.deepEqual(JSON.parse(String(stored)),{version:1,kind,steps:[left,right]});
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM private_patterns').get()?.n,0);
+  const remove={...one,kind,templateId:entry.templateId,expectedRevision:'2',expectedTaskRevision:'1'};
+  await assert.rejects(call('guide.template.remove',{...remove,kind:'imported'}));
+  await call('guide.template.remove',remove);
+  assert.deepEqual(await call('guide.template.list',{...one,kind}),{templates:[]});
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM guide_template_history').get()?.n,0);
+});

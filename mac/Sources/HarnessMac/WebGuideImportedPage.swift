@@ -35,10 +35,11 @@ struct WebGuideImportedPage: Identifiable {
 
     let id, title: String
     let targets: [Target]
+    let tables: [ImportedTable]
     let presentation: UUID
     private let body: String
 
-    func named(_ key: String) -> Self { Self(id: key, title: title, targets: targets, presentation: presentation, body: body) }
+    func named(_ key: String) -> Self { Self(id:key,title:title,targets:targets,tables:tables,presentation:presentation,body:body) }
     var ticket: String { presentation.uuidString.lowercased() }
     var address: URL { URL(string: "rig-imported-page://render/\(ticket)")! }
 
@@ -135,14 +136,14 @@ struct WebGuideImportedPage: Identifiable {
         let presentation = UUID()
         var projection = PageProjection(ticket: presentation.uuidString.lowercased())
         let rendered = projection.render(body)
-        guard !projection.targets.isEmpty, !projection.overflow else { throw ImportIssue.invalidMarkup }
+        guard !projection.overflow, !projection.targets.isEmpty || !projection.tables.isEmpty else { throw ImportIssue.invalidMarkup }
         let titleNode = html.elements(forName: "head").first?.elements(forName: "title").first
         let title = titleNode.flatMap { PageProjection.label($0) } ??
             projection.targets.first(where: { $0.role == .heading })?.label ?? "Imported page"
         let key = title.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "-0123456789"))
         return Self(id: key.isEmpty ? "page" : String(key.prefix(40)), title: title, targets: projection.targets,
-                    presentation: presentation, body: rendered)
+                    tables:projection.tables, presentation: presentation, body: rendered)
     }
 
     enum ImportIssue: LocalizedError {
@@ -151,7 +152,7 @@ struct WebGuideImportedPage: Identifiable {
         var errorDescription: String? {
             switch self {
             case .invalidFile: "Choose regular local UTF-8 pages up to 256 KB each."
-            case .invalidMarkup: "Choose a saved HTML page with a readable heading, section, link or button."
+            case .invalidMarkup: "Choose a saved HTML page with a readable heading, section, link, button or named data table."
             case .duplicatePage: "Each selected page needs a distinct page ID."
             case .pageLimit: "This teaching view can hold up to eight pages."
             case .invalidPageID: "Assign page IDs of up to 40 lowercase letters, digits or hyphens, starting with a letter."
@@ -172,6 +173,9 @@ struct WebGuideImportedPage: Identifiable {
         private static let secretShape = #"-----BEGIN [^-\r\n]*PRIVATE KEY-----|\b(?:password|secret|access[_-]?token|api[_-]?key|cookie|authorization)\s*[:=]\s*\S+|\bbearer\s+[a-z0-9._-]{8,}"#
         let ticket: String
         private(set) var targets: [Target] = []
+        private(set) var tables: [ImportedTable] = []
+        private var identities = Set<String>()
+        private var tableDepth = 0
         private(set) var overflow = false
         private var heading = ""
         private var nodeCount = 0
@@ -188,6 +192,12 @@ struct WebGuideImportedPage: Identifiable {
             }
             guard let element = node as? XMLElement, !Self.skipped(element) else { return "" }
             let tag = element.name?.lowercased() ?? ""
+            if tag == "table" {
+                if tableDepth == 0 { collectTable(element) }
+                tableDepth += 1
+                defer { tableDepth -= 1 }
+                return "<table>" + renderChildren(element,depth:depth) + "</table>"
+            }
             if let role = Target.Role(tag: tag), let label = Self.label(element, section: role == .section) {
                 guard targets.count < 64 else { overflow = true; return "" }
                 let semanticID = element.attribute(forName: "id")?.stringValue.flatMap(Self.clean)
@@ -218,6 +228,66 @@ struct WebGuideImportedPage: Identifiable {
             var result = ""
             for child in node.children ?? [] { result += render(child, depth: depth + 1) }
             return result
+        }
+
+        // Read only a strict subset of the same text the projection renders.
+        // A skipped row, merged cell or nested control rules out the whole
+        // table. We never infer a missing cell or use an attribute as a value.
+        private mutating func collectTable(_ element:XMLElement) {
+            func tag(_ node:XMLElement) -> String { node.name?.lowercased() ?? "" }
+            func children(_ container:XMLElement) -> [XMLElement]? {
+                var result:[XMLElement] = []
+                for child in container.children ?? [] {
+                    if child.kind == .text, child.stringValue?.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty == true { continue }
+                    guard let node = child as? XMLElement, !Self.skipped(node) else { return nil }
+                    result.append(node)
+                }
+                return result
+            }
+            func plain(_ cell:XMLElement) -> String? {
+                guard !Self.skipped(cell), cell.attribute(forName:"colspan") == nil,
+                      cell.attribute(forName:"rowspan") == nil,
+                      let nodes = cell.children, !nodes.isEmpty, nodes.allSatisfy({ $0.kind == .text }),
+                      let value = cell.stringValue else { return nil }
+                return Self.clean(value)?.precomposedStringWithCanonicalMapping
+            }
+            let identifier = element.attribute(forName:"id")?.stringValue
+            let captions = (element.children ?? []).compactMap { $0 as? XMLElement }.filter { tag($0) == "caption" }
+            let caption = captions.first.flatMap(plain)
+            guard let identity = ImportedTable.identity(identifier:identifier,caption:caption) else { return }
+            guard identities.insert(identity).inserted else {
+                tables.removeAll { $0.id == identity }
+                return
+            }
+            guard tables.count < 8, captions.count <= 1, captions.isEmpty || caption != nil,
+                  var parts = children(element) else { return }
+            if !captions.isEmpty {
+                guard let first = parts.first, tag(first) == "caption" else { return }
+                parts.removeFirst()
+            }
+            var rows:[XMLElement] = []
+            if let head = parts.first, tag(head) == "thead" {
+                guard let header = children(head), header.count == 1 else { return }
+                rows = header
+                parts.removeFirst()
+            }
+            if let body = parts.first, tag(body) == "tbody" {
+                guard parts.count == 1, let records = children(body) else { return }
+                rows += records
+            } else { rows += parts }
+            guard (2...129).contains(rows.count) else { return }
+            var values:[[String]] = []
+            for (index,row) in rows.enumerated() {
+                guard tag(row) == "tr", let cells = children(row), (2...16).contains(cells.count),
+                      cells.allSatisfy({ index == 0 ? tag($0) == "th" : tag($0) == "th" || tag($0) == "td" })
+                else { return }
+                let labels = cells.compactMap(plain)
+                guard labels.count == cells.count else { return }
+                values.append(labels)
+            }
+            if let table = ImportedTable(identifier:identifier,caption:caption,headers:values[0],rows:Array(values.dropFirst())) {
+                tables.append(table)
+            }
         }
 
         private static func skipped(_ element: XMLElement) -> Bool {

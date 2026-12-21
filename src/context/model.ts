@@ -2,11 +2,12 @@ import {sourceText} from '../source-files.ts';
 import {createHash} from 'node:crypto';
 import {fail,isRecord,only,textField,type Data} from '../contracts.ts';
 
-export const recipe='static-context.v7';
-// Only JVM source extraction changed in v7. Preserve unchanged file blobs,
-// snapshot fingerprints and tracking stamps for all other grammars.
+export const recipe='static-context.v8';
+// Include only the newest grammar needed by this snapshot or individual
+// blob. Updating a router must not invalidate an unrelated Go or JVM map.
 export function sourceRecipe(paths:string[]){
-  return paths.some(path=>/\.(?:java|kt)$/.test(path))?recipe:'static-context.v6';
+  if(paths.some(path=>/\.(?:rs|pyi?|[cm]?[jt]sx?)$/.test(path)))return recipe;
+  return paths.some(path=>/\.(?:java|kt)$/.test(path))?'static-context.v7':'static-context.v6';
 }
 export const sourceKinds=['repo','folder','link','service'] as const;
 export const entityKinds=['service','package','symbol','schema','endpoint','topic','deployment','repository','decision','incident','test','file','folder','link','service-source'] as const;
@@ -40,7 +41,7 @@ export type Citation={id:string;sourceId:string;path:string|null;line:number|nul
 export type NodeSummary={id:string;name:string;kind:EntityKind};
 export type Node=NodeSummary&{key:string;environment:string|null;version:string|null;sourceIds:string[];aliases:string[];
   serviceIds:string[];citations:Citation[];httpRoute?:{method:string;path:string}};
-export type EdgeSummary={id:string;from:string;to:string;kind:RelationKind;certainty:Certainty};
+export type EdgeSummary={id:string;from:string;to:string;kind:RelationKind;certainty:Certainty;httpMatch?:'route'|'host_only'};
 export type Edge=EdgeSummary&{environment:string|null;propagation:Propagation;change:string|null;citations:Citation[];serviceTransition:boolean;viaEndpoint?:string};
 export type MapGraph={nodes:Node[];edges:Edge[];unresolved:number;truncated:boolean};
 
@@ -131,4 +132,4 @@ export function opaqueId(value:unknown):string{
 export const citation=(sourceId:string,path:string|null=null,line:number|null=null,note:string|null=null,artifact:string|null=null):Citation=>
   ({id:mapId(sourceId,path,line,note,artifact),sourceId,path,line,note,artifact});
 export const nodeSummary=({id,name,kind}:Node):NodeSummary=>({id,name,kind});
-export const edgeSummary=({id,from,to,kind,certainty}:Edge):EdgeSummary=>({id,from,to,kind,certainty});
+export const edgeSummary=({id,from,to,kind,certainty,httpMatch}:Edge):EdgeSummary=>({id,from,to,kind,certainty,...(httpMatch&&{httpMatch})});

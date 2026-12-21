@@ -18,7 +18,7 @@ type ImpactInput={
 const maxServices=100,maxRelationships=400,maxAlternates=2;
 
 function classify(steps:Step[],change:string|null):Classification{
-  if(steps.some(step=>step.edge.certainty==='conflicting'||step.state!=='current'))return 'unknown';
+  if(steps.some(step=>step.edge.certainty==='conflicting'||step.edge.httpMatch==='host_only'||step.state!=='current'))return 'unknown';
   const last=steps.at(-1)!;
   if(change&&last.edge.certainty==='observed'&&last.edge.change===change){
     if(last.edge.propagation==='stops')return 'compatible under checked conditions';

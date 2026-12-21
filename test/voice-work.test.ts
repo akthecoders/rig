@@ -67,6 +67,40 @@ test('voice research keeps the complete grounded passage and abstains on a misma
   assert.deepEqual(calls,[]);
 });
 
+test('voice impact traces HTTP callers and dependencies without guessing path or host',async t=>{
+  const {rpc,say,create,calls}=await fixture(t);
+  await create();
+  const add=async(name:string,path:string,text:string)=>{
+    const {previewId}=await rpc('context.preview',{kind:'folder',name});
+    const {generation,source}=await rpc('context.apply',{previewId});
+    return rpc('context.refresh',{sourceId:source.id,generation,version:source.version,revision:'one',files:[{path,text}]});
+  };
+  const service=[
+    "import express from 'express';",'const app=express();','const router=express.Router();',
+    "router.get('/stock', handler);","app.use('/v2', router);"
+  ].join('\n');
+  await add('inventory','items.ts',service);
+  await add('orders','submit.py',"requests.get('http://inventory/v2/stock')");
+  await add('audit','archive.rs','async fn scan(){ reqwest::get("http://orders/status").await; }');
+  await add('sweeper','cache.js',"fetch('http://inventory/v2/stock', {headers: options});");
+  const callers=await say('Which services call GET slash v2 slash stock?');
+  assert.match(callers.summary,/GET \/v2\/stock on inventory/);
+  assert.match(callers.summary,/direct dependents including orders/);
+  assert.doesNotMatch(callers.detail,/sweeper/);
+  assert.match(callers.detail,/audit · unknown at 2 hops/);
+  assert.match(callers.summary,/only the service host/);
+  const deps=await say('What does orders depend on?');
+  assert.match(deps.summary,/direct dependencies including inventory/);
+  assert.doesNotMatch(deps.detail,/audit/);
+  assert.match((await say('Show dependencies of sweeper')).summary,/only the service host/);
+  await add('archive','old.ts',service);
+  assert.match((await say('Who calls GET /v2/stock?')).summary,/Several routes/);
+  assert.match((await say('Who calls GET /v2/stock on inventory?')).summary,/including orders/);
+  assert.match((await say('Who calls GET /v2/stock on archive?')).summary,/no supporting impact path/i);
+  assert.match((await say('Who calls POST /v2/stock on inventory?')).summary,/could not identify/);
+  assert.deepEqual(calls,[]);
+});
+
 test('opt-in voice mode switches private work and binds each decision to one current review',async t=>{
   const {calls,rpc,say,view,confirm,create}=await fixture(t);
   const {projectId}=await rpc('lab.seed',{route:'mixed'});

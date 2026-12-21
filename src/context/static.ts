@@ -1,4 +1,5 @@
 import {posix} from 'node:path';
+import {rustHttpFacts} from './rust-http.ts';
 import {goHttpFacts} from './go-http.ts';
 import {springHttpFacts} from './spring-http.ts';
 import {httpFacts,type RouteFact} from './http.ts';
@@ -99,11 +100,15 @@ function pythonManifest(lines:string[],file:string):StaticFacts{
 // extension case so a cached file and a cold parse select the same grammar.
 export function staticFactRole(path:string){
   const name=posix.basename(path);
-  return /^(?:go\.mod|package\.json|pyproject\.toml|setup\.cfg)$/i.test(name)?name:path.match(/\.(go|java|kt|pyi?|[cm]?[jt]sx?)$/i)?.[1]??'';
+  return /^(?:go\.mod|package\.json|pyproject\.toml|setup\.cfg)$/i.test(name)?name:path.match(/\.(go|rs|java|kt|pyi?|[cm]?[jt]sx?)$/i)?.[1]??'';
 }
 
 export function extractFacts(text:string,path=''):StaticFacts{
   const lines=text.split(/\r\n|\n|\r/),role=staticFactRole(path);
+  if(role==='rs'){
+    const {routes,calls,partial}=rustHttpFacts(text,limit);
+    return {routes,references:calls,partial};
+  }
   if(role==='package.json')return npmFacts(text,lines);
   if(role==='go.mod')return goModFacts(lines);
   if(role==='pyproject.toml'||role==='setup.cfg')return pythonManifest(lines,role);

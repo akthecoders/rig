@@ -423,36 +423,70 @@ async function metrics(w:VoiceWork,index?:string):Promise<VoiceResult>{
   }
 }
 
-async function impact(w:VoiceWork,part:string):Promise<VoiceResult>{
+type ImpactDirection='incoming'|'outgoing'|'both';
+const folded=(name:string)=>name.normalize('NFKC').toLowerCase();
+function spokenRoute(part:string){
+  const match=/^(?:the )?(?:(?:http )?(?:route|endpoint) )?(get|post|put|patch|delete|head|options) (.+?)(?: (?:on|in) (?:the )?(?:service )?(.+))?$/.exec(part);
+  if(!match)return;
+  const path=match[2].replace(/ *\bslash\b */g,'/').replace(/ *\/ */g,'/').replace(/ (?:dash|hyphen) /g,'-');
+  if(!/^\/(?:[a-z0-9._~-]+\/)*[a-z0-9._~-]*$/.test(path)||path.split('/').some(p=>p==='..'||p==='.'))return;
+  return {name:match[1]+' '+path,owner:match[3]};
+}
+
+async function impact(w:VoiceWork,part:string,direction:ImpactDirection='both'):Promise<VoiceResult>{
   if(!w.projectId)return {summary:'Open a project to review its saved service map.'};
-  const subject=utterance(w,part);
-  if(!subject||subject.length>120||sensitive(subject))return {summary:'Name a service from the project map.'};
+  const route=spokenRoute(part);
+  const kind=route?'endpoint':'service';
+  if(!part||part.length>180||sensitive(part)||route&&sensitive(route.name))
+    return {summary:'Name a service or a literal HTTP route from the project map.'};
   const matches:Data[]=[];
   let generation:unknown,cursor:unknown;
   for(let page=0;page<5;page++){
-    const result=await w.project('graph.neighbors',{kind:'service',...(generation===undefined?{}:{generation}),...(cursor?{cursor}:{})});
+    const result=await w.project('graph.neighbors',{kind,...(generation===undefined?{}:{generation}),...(cursor?{cursor}:{})});
     generation=result.generation;
     cursor=result.cursor;
     for(const node of rows(result.nodes)){
-      if(typeof node.name==='string'&&node.name.normalize('NFKC').toLowerCase()===part)matches.push(node);
+      if(typeof node.name==='string'&&folded(node.name)===(route?.name??part))matches.push(node);
     }
-    if(!cursor||matches.length>1)break;
+    if(!cursor||matches.length>4)break;
   }
-  if(matches.length>1)return {summary:'The project map has multiple services with that name. Select the specific service in the map.'};
-  if(cursor)return {summary:'The service lookup reached its limit. Open the project map to select the service.'};
-  if(!matches.length)return {summary:'There is no service named '+subject+' in the saved project map.'};
-  const result=await w.project('impact.preview',{nodeId:matches[0].id,generation,depth:3,direction:'both',limit:6});
-  const paths=rows(result.paths);
-  const services=[...new Set(paths.slice(0,4).map(path=>display(path.service?.name)).filter(Boolean))];
+  const ambiguous={summary:route?'Several routes share that name. Include the owning service or select the route in the map.':
+    'The project map has multiple services with that name. Select the specific service in the map.'};
+  if(matches.length>4||matches.length>1&&!route?.owner)return ambiguous;
+  if(cursor)return {summary:'The lookup reached its limit. Open the project map to select the '+kind+'.'};
+  // Resolve the service through the same generation as the lookup. Identical
+  // paths on different hosts cannot be disambiguated by result order.
+  let selected:Data|undefined;
+  for(const node of matches){
+    const result=await w.project('impact.preview',{nodeId:node.id,generation,depth:3,direction,limit:6});
+    if(route){
+      const owners=rows(result.originServices);
+      if(owners.length!==1||!display(owners[0].name))continue;
+      if(route.owner&&folded(owners[0].name)!==route.owner)continue;
+    }
+    if(selected)return ambiguous;
+    selected=result;
+  }
+  if(!selected)return {summary:'I could not identify that '+kind+' in the saved project map.'};
+  const subject=display(selected.node.name,120)+(route?' on '+display(selected.originServices[0].name,70):'');
+  const paths=rows(selected.paths);
+  const warning=paths.some(p=>rows(p.transitions).some(step=>step.edge?.httpMatch==='host_only'));
+  const tentative=paths.some(p=>p.classification==='unknown');
+  const caveat=warning?' Some calls match only the service host. Verify the method and path.':
+    tentative?' Some paths have missing or stale evidence.':'';
+  const services=[...new Set(paths.filter(p=>p.hops===1).map(p=>display(p.service?.name,50)).filter(Boolean))];
+  const relationship=direction==='incoming'?'direct dependents':direction==='outgoing'?'direct dependencies':'directly connected services';
+  const description=route&&direction!=='incoming'?' Outgoing paths refer to the owning service.':'';
+  const limited=selected.cursor||selected.coverage?.truncated?' Coverage is limited.':'';
   return {
-    summary:paths.length?'The saved map shows '+(result.cursor?'at least ':'')+paths.length+' potential impact '+
-      (paths.length===1?'path':'paths')+' for '+subject+'.'+(services.length?' Services include '+services.join(', ')+'.':''):
-      'I found no supporting impact path for '+subject+' in the saved map.',
+    summary:(paths.length?'The saved map for '+subject+' shows '+relationship+' including '+(services.slice(0,3).join(', ')||'an unnamed service')+
+      '. '+paths.length+(selected.cursor?' or more':'')+' possible '+(paths.length===1?'path':'paths')+' within three hops.':
+      'I found no supporting impact path for '+subject+' in the saved map.')+description+caveat+limited,
     detail:lines([
-      display(result.coverage?.reason),
-      ...paths.map(path=>(display(path.service?.name)||'Mapped service')+' is '+words(path.classification)+
-        ' at '+path.hops+(path.hops===1?' hop.':' hops.')),
-      ...(result.coverage?.sourceGaps??[]).slice(0,3).map((item:Data)=>display(item.gap))
+      display(selected.coverage?.reason,400),
+      ...paths.map(path=>(path.direction==='incoming'?'Dependent':'Dependency')+' · '+(display(path.service?.name)||'Mapped service')+
+        ' · '+words(path.classification)+' at '+path.hops+(path.hops===1?' hop.':' hops.')),
+      ...(selected.coverage?.sourceGaps??[]).slice(0,3).map((item:Data)=>display(item.gap))
     ])
   };
 }
@@ -543,6 +577,10 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(inspectDelivery||recordDelivery)return deliveryReview(w,(inspectDelivery??recordDelivery)?.[1],!!recordDelivery);
   const delivery=/^(?:show|review|check) (?:the )?delivery(?: (?:draft|status))?(?: (\w+))?$/u.exec(cmd);
   if(delivery)return reviewEvidence(w,'delivery',delivery[1]);
+  const callers=/^(?:who calls|what calls|which services call|what depends on|which services depend on|(?:show|list) (?:the )?(?:callers|dependents) (?:of|for)) (.+)$/u.exec(cmd);
+  if(callers)return impact(w,callers[1],'incoming');
+  const dependencies=/^(?:what does (.+) (?:call|depend on)|(?:show|list) (?:the )?dependencies (?:of|for) (.+))$/u.exec(cmd);
+  if(dependencies)return impact(w,dependencies[1]??dependencies[2],'outgoing');
   const effect=/^(?:analy[sz]e (?:the )?impact of|show (?:the )?impact (?:of|for)) (.+)$/u.exec(cmd);
   if(effect)return impact(w,effect[1]);
 }

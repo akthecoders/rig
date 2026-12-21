@@ -1079,6 +1079,105 @@ test('HTTP graph binds unique endpoints across services and limits impact to thr
   await assert.rejects(call('graph.detail',{nodeId:item.id}));
 });
 
+test('mounted HTTP endpoints preserve prefixes, revisions and three-hop caller impact across languages',async t=>{
+  const {bind,call}=await pilot(t);
+  const add=async(name:string,path:string,text:string)=>call('context.refresh',{
+    ...await bind(name),revision:'one',files:[{path,text}]});
+  await add('web','fetch.ts',"await fetch('http://edge/v1/cart');");
+  const js=[
+    "import express, { Router } from 'express';",'const app = express();','const items = Router();',
+    "items.get('/cart', list);","app.use('/v1', items);","app.get('/ping', ping);",
+    "await fetch('http://inventory/api/v2/stock');"
+  ].join('\n');
+  await add('edge','route.ts',js);
+  const py=[
+    'from fastapi import FastAPI, APIRouter','app = FastAPI()', "r = APIRouter(prefix='/v2', tags=['retail', 'demo'])",
+    "@r.get('/stock')",'async def stock():',"    return requests.get('http://depot/bins')",
+    "app.include_router(r, prefix='/api')","@r.get('/late')",'def late(): pass',
+    "@app.get('/live')",'def live(): pass'
+  ].join('\n');
+  await add('inventory','api.py',py);
+  const rs=[
+    'use axum::{Router, routing::{get, post}};',
+    'fn api() -> Router {','  Router::new().route("/bins", get(bins).post(create))','}',
+    'async fn notify(){','  let c = reqwest::Client::new();',
+    '  c.post("http://audit/v1/write")','    .json(&entry).send().await;','}'
+  ].join('\n');
+  await add('depot','src/lib.rs',rs);
+  await add('audit','audit.rs','fn api(){ axum::Router::new().route("/v1/write", axum::routing::post(record)); }');
+  const endpoints=(await call('graph.neighbors',{kind:'endpoint'})).nodes;
+  assert.deepEqual(endpoints.map((n:Data)=>n.name).sort(),[
+    'GET /api/v2/stock','GET /bins','GET /live','GET /ping','GET /v1/cart','POST /bins','POST /v1/write'
+  ]);
+  const id=(name:string)=>endpoints.find((n:Data)=>n.name===name).id;
+  const lines=async(name:string)=>(await call('graph.detail',{nodeId:id(name)})).evidence.map((c:Data)=>c.line).sort();
+  assert.deepEqual(await lines('GET /api/v2/stock'),[3,4,7]);
+  assert.deepEqual(await lines('GET /v1/cart'),[4,5]);
+  const incoming=async(name:string)=>(await call('impact.preview',{nodeId:id(name),direction:'incoming',depth:3})).paths
+    .map((p:Data)=>[p.service.name,p.hops]);
+  assert.deepEqual(await incoming('GET /bins'),[['inventory',1],['edge',2],['web',3]]);
+  assert.deepEqual(await incoming('POST /v1/write'),[['depot',1],['inventory',2],['edge',3]]);
+  assert.deepEqual(await incoming('POST /bins'),[]);
+  const {sources,generation}=await call('context.list');
+  const source=sources.find((s:Data)=>s.name==='inventory');
+  const updated=await call('context.refresh',{generation,sourceId:source.id,version:source.version,revision:'two',
+    files:[{path:'api.py',text:py.replace("prefix='/api'","prefix='/next'")}]});
+  assert.equal(updated.stats.parsed,1);
+  await assert.rejects(call('graph.detail',{nodeId:id('GET /api/v2/stock')}));
+  const replacement=(await call('graph.neighbors',{kind:'endpoint'})).nodes.find((n:Data)=>n.name==='GET /next/v2/stock');
+  assert.ok(replacement);
+  assert.deepEqual((await call('impact.preview',{nodeId:replacement.id,direction:'incoming',depth:3})).paths,[]);
+  // The host is still referenced. A different service dependency should
+  // remain visible without implying the stale route is still callable.
+  const changed=await call('impact.preview',{nodeId:id('GET /bins'),direction:'incoming',depth:3});
+  assert.match(changed.coverage.reason,/only the service host/);
+  assert.deepEqual(changed.paths.map((p:Data)=>[p.service.name,p.classification,p.transitions.at(-1).edge.httpMatch]),[
+    ['inventory','potential impact','route'],['edge','unknown','host_only'],['web','unknown','route']
+  ]);
+});
+
+test('HTTP grammar ignores fake or ambiguous bindings and caps route expansion',async()=>{
+  const {extractFacts}=await import('../src/context/static.ts');
+  const {sourceRecipe}=await import('../src/context/model.ts');
+  const {httpFacts}=await import('../src/context/http.ts');
+  assert.equal(sourceRecipe(['only.go']),'static-context.v6');
+  assert.equal(sourceRecipe(['only.kt']),'static-context.v7');
+  assert.equal(sourceRecipe(['only.kt','service.rs']),'static-context.v8');
+  const js=["const express = require('express');",'const app = express();','const r = express.Router();',
+    "r.get('/items', list);","r.get('/setting');","r.post('/invalid', null);","// r.get('/decoy', h);"];
+  const mount="app.use('/api', r);";
+  const derive=(tail:string[])=>extractFacts([...js,...tail].join('\n'),'main.js').routes;
+  assert.deepEqual(derive([mount]),[{method:'GET',path:'/api/items',line:4,prefixLine:8}]);
+  assert.deepEqual(derive([mount,'r = other;']),[]);
+  assert.deepEqual(derive(['app.use(prefix, r);']),[]);
+  assert.deepEqual(derive(['/*',mount,'*/']),[]);
+  const capped=httpFacts([...js,mount,"app.use('/other', r);"],'js',1);
+  assert.equal(capped.routes.length,1);
+  assert.ok(capped.partial);
+  const python=['from fastapi import FastAPI, APIRouter','app=FastAPI()','r=APIRouter()',
+    "@r.post('/submit')",'async def submit(): pass'];
+  for(const lines of [
+    ['app.include_router(r, prefix=prefix)'],['r=custom()','app.include_router(r)'],
+    ['if active:','    app.include_router(r)'],['"""','app.include_router(r)','"""']
+  ])assert.deepEqual(extractFacts([...python,...lines].join('\n'),'api.py').routes,[]);
+  const rs=extractFacts([
+    'fn server(){','  /* /* nested */ reqwest::get("http://d/fake").await; */',
+    '  let s = r#"reqwest::get("http://d/fake").await"#;',
+    '  let c = reqwest::Client::new();','  c.get("http://d/unfinished");',
+    '  c.post("http://d/unsent").send();','  c.get(variable).send().await;',
+    '  let c = custom();','  c.get("http://d/other").send().await;',
+    '  reqwest::get("http://d/ready").await;',
+    '  axum::Router::new().nest("/hidden", axum::Router::new().route("/fork", axum::routing::get(f)));',
+    '}',
+    '#[cfg(test)] async fn verify() { reqwest::get("http://d/test").await; }',
+    '#[tokio::test] async fn verify_async() { reqwest::get("http://d/async").await; }',
+    '#[cfg(any())] fn disabled() { axum::Router::new().route("/off", axum::routing::get(f)); }'
+  ].join('\n'),'app.rs');
+  assert.deepEqual(rs.routes,[]);
+  assert.deepEqual(rs.references,[{target:'http://d/ready',method:'GET',line:10,kind:'calls'}]);
+  assert.ok(rs.partial);
+});
+
 test('planning separates source needs, bounds investigation and keeps explicit scope after revision',async t=>{
   const {call,file,edit,scope}=await pilot(t);
   const first=await file('requests.txt','worker retry timeout','logs');

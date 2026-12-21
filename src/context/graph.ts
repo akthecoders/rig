@@ -6,6 +6,7 @@ const maxNodes=5000,maxEdges=8000,maxProposals=32000;
 const serviceKinds=new Set(['calls','depends','imports','uses','implements','publishes','subscribes','event']);
 type Scoped={snapshot:Snapshot;anchor:Node;keys:Map<string,Set<string>>;files:Map<string,Node>;defaultService:Node|null;
   serviceDirectories:Map<string,Node|null>;modules:Map<string,StaticModule>};
+type Link=Pick<Relation,'kind'|'certainty'|'environment'|'propagation'|'change'>&Pick<Edge,'httpMatch'>;
 type Ownership={node:Node;scope:Scoped;service:string|null;environment:string|null;path:string|null};
 const under=(directory:string,path:string)=>directory==='.'||path===directory||path.startsWith(directory+'/');
 
@@ -61,7 +62,7 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     return named.length===1?named[0]:null;
   }
 
-  function addEdge(from:Node,to:Node,relation:Pick<Relation,'kind'|'certainty'|'environment'|'propagation'|'change'>,citations:Citation[],transition=false,viaEndpoint?:string){
+  function addEdge(from:Node,to:Node,relation:Link,citations:Citation[],transition=false,viaEndpoint?:string){
     if(from.id===to.id)return;
     const environment=relation.environment??from.environment??to.environment;
     if(!relation.environment&&from.environment&&to.environment&&from.environment!==to.environment){
@@ -71,7 +72,8 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     const propagation=relation.certainty==='observed'&&relation.change&&citations.some(cite=>cite.artifact&&cite.line)
       ?relation.propagation:'unknown';
     const change=propagation==='unknown'?null:relation.change??null;
-    const id=mapId(project,principal,from.id,to.id,relation.kind,environment,transition,change,...(viaEndpoint?[viaEndpoint]:[]));
+    const id=mapId(project,principal,from.id,to.id,relation.kind,environment,transition,change,...(viaEndpoint?[viaEndpoint]:[]),
+      ...(relation.httpMatch==='host_only'?['host_only']:[]));
     const old=edges.get(id);
     if(old){
       old.citations=mergeCitations(old.citations,citations);
@@ -87,7 +89,7 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
       return;
     }
     edges.set(id,{id,from:from.id,to:to.id,kind:relation.kind,certainty:relation.certainty,
-      propagation,change,environment,citations,serviceTransition:transition,...(viaEndpoint&&{viaEndpoint})});
+      propagation,change,environment,citations,serviceTransition:transition,...(relation.httpMatch&&{httpMatch:relation.httpMatch}),...(viaEndpoint&&{viaEndpoint})});
   }
 
   const contains={kind:'contains',certainty:'declared',environment:null,propagation:'unknown'} as const;
@@ -150,7 +152,9 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
         registrations.set(name,occurrence+1);
         const id=mapId(project,principal,binding.id,'http-route',file.path,name,occurrence);
         const evidence=[citation(binding.id,file.path,route.line,null,file.blobId)];
-        if(route.prefixLine&&route.prefixLine!==route.line)evidence.push(citation(binding.id,file.path,route.prefixLine,null,file.blobId));
+        for(const line of new Set([route.prefixLine,route.mountLine])){
+          if(line&&line!==route.line)evidence.push(citation(binding.id,file.path,line,null,file.blobId));
+        }
         const endpoint=addNode({...base(id,'http-route:'+name,name,'endpoint',binding.id,evidence),
           httpRoute:{method:route.method,path:route.path}},scope);
         if(!endpoint)continue;
@@ -217,7 +221,7 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     const owner=route.node.serviceIds[0];
     if(owner)index(endpointIndex,JSON.stringify([owner,route.method,route.path]),route.node.id);
   }
-  function connect(from:Node,to:Node,relation:Pick<Relation,'kind'|'certainty'|'environment'|'propagation'|'change'>,citations:Citation[]){
+  function connect(from:Node,to:Node,relation:Link,citations:Citation[]){
     const isService=serviceKinds.has(relation.kind);
     const direct=isService&&from.kind==='service'&&to.kind==='service';
     addEdge(from,to,relation,citations,direct);
@@ -233,12 +237,13 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
       const candidates=[...new Set(relative.map(path=>scope.files.get(path)).filter((n):n is Node=>!!n))];
       return candidates.length===1?candidates[0]:null;
     }
-    if(ref.method){
+    if(ref.method||ref.kind==='calls'&&/^https?:\/\//i.test(target)){
       try{
         const url=new URL(target);
         if(url.username||url.password)return null;
         const owner=resolve(scope,url.host,null,true);
         if(!owner)return null;
+        if(!ref.method){unresolved++;return owner}
         const exact=endpointIndex.get(JSON.stringify([owner.id,ref.method,url.pathname]));
         const wildcard=endpointIndex.get(JSON.stringify([owner.id,'*',url.pathname]));
         // Without a verified mount, registrations in different muxes may
@@ -299,7 +304,8 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
         const origins=[citation(binding.id,file.path,ref.line,null,file.blobId)];
         if(ref.constructionLine&&ref.constructionLine!==ref.line)
           origins.push(citation(binding.id,file.path,ref.constructionLine,null,file.blobId));
-        connect(from,to,{kind:ref.dependency?'depends':ref.kind,certainty:'inferred',environment:null,propagation:'unknown'},
+        connect(from,to,{kind:ref.dependency?'depends':ref.kind,certainty:'inferred',environment:null,propagation:'unknown',
+          ...(ref.kind==='calls'&&/^https?:\/\//i.test(ref.target)&&{httpMatch:to.kind==='endpoint'?'route':'host_only'})},
           to.kind==='package'||to.kind==='endpoint'||to.kind==='service'?mergeCitations(origins,to.citations):origins);
       }
     }

@@ -291,7 +291,10 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       if(direction!=='incoming')descriptions.push('Outgoing paths show dependencies of the owning service. Linking them to this handler requires further evidence.');
       reason=descriptions.join(' ');
     }
+    if(paths.some(path=>path.transitions.some(step=>step.edge.httpMatch==='host_only')))
+      reason+=' At least one HTTP call matches only the service host. Verify its method and path against the current routes.';
     return {generation,node:nodeSummary(selected),change,baseline,candidate,depth,direction,environment:effectiveEnvironment,paths,
+      ...(selected.httpRoute&&{originServices:origins.slice(0,20).map(nodeSummary)}),
       coverage:{basis:'authorized local snapshots',serviceCount:impactResult.services,relationshipsChecked:impactResult.relationships,
         unresolved:Number(head?.unresolved??0),sourceGaps,staleSources,referenceSources,
         truncated:origins.length>20||impactResult.truncated||adjacencyLimited||head?.truncated===1,

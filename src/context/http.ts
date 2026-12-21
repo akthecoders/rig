@@ -1,5 +1,8 @@
+import {fastapiRouters} from './fastapi-routers.ts';
+import {expressRouters} from './express-routers.ts';
+
 // Extract literal HTTP contracts from selected source text. Nothing here opens a URL.
-export type RouteFact={method:string;path:string;line:number;prefixLine?:number};
+export type RouteFact={method:string;path:string;line:number;prefixLine?:number;mountLine?:number};
 export type HttpCall={target:string;method:string;line:number;kind:'calls';constructionLine?:number};
 const literalPath=/^\/(?:[a-zA-Z0-9._~-]+\/)*[a-zA-Z0-9._~-]*$/;
 const route=/^(@?)([\w$]+)\.(get|post|put|patch|delete|head|options)\(\s*(["'])(\/[^"'\\]{0,159})\4\s*(?=[,)])/;
@@ -52,8 +55,8 @@ export function httpFacts(lines:string[],language:'js'|'python',limit:number){
     const code=codePositions(line,language,state);
     positions.push(code);
     if(code[0]){
-      if(language==='python' ? /^from fastapi import FastAPI\s*(?:#.*)?$/.test(line)
-        : /^(?:import express from ['"]express['"]|(?:const|let|var) express\s*=\s*require\(['"]express['"]\))\s*;?$/.test(line))factory=true;
+      if(language==='python' ? /^from fastapi import (?:FastAPI(?:\s*,\s*APIRouter)?|APIRouter\s*,\s*FastAPI)\s*(?:#.*)?$/.test(line)
+        : /^(?:import express(?:\s*,\s*\{\s*Router\s*\})? from ['"]express['"]|(?:const|let|var) express\s*=\s*require\(['"]express['"]\))\s*;?$/.test(line))factory=true;
       const app=language==='python'?/^(\w+)\s*=\s*FastAPI\(\s*\)/.exec(line)
         :/^(?:const|let|var) ([\w$]+)\s*=\s*express\(\s*\)/.exec(line);
       if(factory&&app)apps.add(app[1]);
@@ -73,5 +76,10 @@ export function httpFacts(lines:string[],language:'js'|'python',limit:number){
     }
     if(language==='js')for(const match of line.matchAll(fetchCall))if(code[match.index])addCall(match[4]??'GET',match[2]);
   }
-  return {routes,calls,positions,partial};
+  // Router paths are relative to a verified application mount. Never
+  // expose the unmounted suffix as an independent service endpoint.
+  const mounted=language==='python'?fastapiRouters(lines,positions,limit-routes.length):
+    expressRouters(lines.map(line=>line.trimStart()),positions,limit-routes.length);
+  routes.push(...mounted.routes);
+  return {routes,calls,positions,partial:partial||mounted.partial};
 }

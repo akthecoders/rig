@@ -6,9 +6,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
-import {spawn} from 'node:child_process';
-import {digest,type Data} from '../src/contracts.ts';
+import {spawn,spawnSync} from 'node:child_process';
+import {decodeIntegerRecord,digest,type Data} from '../src/contracts.ts';
 import {interactivePlan,interactiveComparison} from '../scripts/compare-interactive.ts';
+import {reconcileInteractive} from '../scripts/reconcile-interactive.ts';
 import {assessPanel} from '../scripts/interactive-panel.ts';
 
 const config={version:1,endpoint:'http://127.0.0.1:5500/measure',timeoutSeconds:5,maxCostPerRequestMicroUsd:7,
@@ -87,6 +88,10 @@ test('independent track thresholds include exact boundaries, safety, group regre
   const baseline={total:summary,families:{f1:summary},teams:{t1:summary}};
   const candidate={...baseline,total:{...summary,correct:90}};
   assert.deepEqual(assessPanel('evidence',[baseline,candidate,baseline],100).blockers,[]);
+  const shifted=assessPanel('evidence',[{...baseline,total:{...summary,unsupported:1}},
+    {...candidate,total:{...candidate.total,unsupported:1},teams:{t1:{...summary,unsupported:1}}},baseline],100);
+  assert.deepEqual(shifted.blockers,['regression']);
+  assert.deepEqual(shifted.regressedTeams,['t1']);
   const worse={...summary,correct:84,invalid:1,unsupported:1,p95Ms:151};
   const report=assessPanel('evidence',[baseline,{total:worse,families:{f1:worse},teams:{t1:worse}},baseline],99);
   assert.deepEqual(report.blockers,['accuracy','gain','latency','unsupported','invalid','regression','rollback']);
@@ -97,7 +102,7 @@ test('independent track thresholds include exact boundaries, safety, group regre
 });
 
 test('panel CLI reconciles receiver ledger, rejects rollback disagreement, seals failure and never promotes',async t=>{
-  const ledger:Data[]=[];
+  const ledger:Data[]=[],receiver:Data[]=[];
   let fault=false;
   const server=createServer(async(req,res)=>{
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -112,6 +117,7 @@ test('panel CLI reconciles receiver ledger, rejects rollback disagreement, seals
     if(prompt.passages)assert.deepEqual(prompt.passages.map((p:Data)=>p.id),['p1']);
     const text=ledger.length===401?'{"version":1,"ids":["p1"]}':
       prompt.passages?'{"version":1,"ids":[]}':'D';
+    receiver.push({...ledger.at(-1)!,inputDigest:digest(input),outputDigest:digest(text)});
     res.writeHead(200,{'content-type':'application/json','Rig-Request-Id':String(requestId),
       'Rig-Deployment-Revision':fault?'wrong':deploymentRevision,'Rig-Cost-Micro-USD':'3'})
       .end(JSON.stringify({model,text}));
@@ -135,7 +141,39 @@ test('panel CLI reconciles receiver ledger, rejects rollback disagreement, seals
   assert.equal(ledger.length,0);
   const report=await cli('--panel-run',pin.directory,pin.manifest,plan.review);
   assert.equal(ledger.length,600);
+  assert.throws(()=>decodeIntegerRecord('{"costMicroUsd":3.0000000000000001}'));
+  assert.throws(()=>decodeIntegerRecord('{"costMicroUsd":1e-999}'));
   assert.equal(report.ledgerDigest,digest(ledger));
+  assert.equal(report.latencyScope,'request_through_answer_validation');
+  assert.equal(report.reports[0].evidence.total.exactCorrect,25);
+  assert.equal(report.reports[0].evidence.total.extraSelections,0);
+  const scratch=mkdtempSync(join(tmpdir(),'rig-reconciliation-'));
+  t.after(()=>rmSync(scratch,{recursive:true,force:true}));
+  const path=join(scratch,'report.json'),raw=JSON.stringify(report)+'\n',pinReport=sha(raw);
+  writeFileSync(path,raw,{mode:0o600});
+  const backend=ledger.map(({requestId,model,deploymentRevision})=>({requestId,model,deploymentRevision})).reverse();
+  const billing=ledger.map(({requestId,costMicroUsd})=>({requestId,costMicroUsd})).reverse();
+  const records={version:1,receiver,backend,billing,config:trial};
+  const result=spawnSync(process.execPath,['scripts/reconcile-interactive.ts',pin.directory,pin.manifest,plan.review,path,pinReport],
+    {input:JSON.stringify(records),encoding:'utf8',timeout:10000});
+  assert.equal(result.status,0,result.stderr);
+  const reconciled=JSON.parse(result.stdout);
+  assert.equal(reconciled.totalCostMicroUsd,1800);
+  assert.equal(reconciled.receiverMatched&&reconciled.backendMatched&&reconciled.billingMatched,true);
+  assert.equal(reconciled.sourceAuthenticityVerified||reconciled.qualified||reconciled.promoted,false);
+  assert.equal(reconciled.comparisonVerdict,'rejected');
+  assert.ok(!result.stdout.includes(receiver[0].requestId));
+  const wrong=(changes:Data={},hash=pinReport)=>assert.throws(()=>
+    reconcileInteractive({...records,...changes},pin,plan.review,path,hash),/Unable to reconcile/);
+  wrong({},sha(raw.trim()));
+  wrong({billing:[billing[0],...billing.slice(0,-1)]});
+  wrong({billing:[{...billing[0],costMicroUsd:4},...billing.slice(1)]});
+  wrong({backend:[{...backend[0],deploymentRevision:'wrong'},...backend.slice(1)]});
+  for(const key of ['inputDigest','outputDigest'])wrong({receiver:[{...receiver[0],[key]:sha('wrong')},...receiver.slice(1)]});
+  wrong({receiver:[receiver[1],receiver[0],...receiver.slice(2)]});
+  const altered=JSON.stringify({...report,verdict:'independent_review_required'});
+  writeFileSync(path,altered);
+  wrong({},sha(altered));
   assert.equal(report.totalReportedCostMicroUsd,1800);
   assert.equal(report.restoredConfigMatched,true);
   assert.equal(report.rollbackMatched,199);
@@ -161,4 +199,11 @@ test('panel CLI reconciles receiver ledger, rejects rollback disagreement, seals
   await assert.rejects(repeat(),/stopped at request 1/);
   await assert.rejects(repeat());
   assert.equal(ledger.length,601);
+  assert.equal(existsSync(join(second.directory,'.rig-panel-completed.json')),false);
+  const completion=join(pin.directory,'.rig-panel-completed.json');
+  assert.equal(existsSync(completion),true);
+  unlinkSync(completion);
+  writeFileSync(path,raw);
+  wrong();
+  assert.throws(()=>interactivePlan(trial,pin));
 });

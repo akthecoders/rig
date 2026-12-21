@@ -21,6 +21,7 @@ const prose=(length:number)=>z.string().max(length).refine(x=>x===x.trim()&&!!x&
 const passagesSchema=z.array(z.strictObject({id,team,at,allowed:z.boolean(),text:prose(400)})).min(1).max(1000);
 const questionsSchema=z.array(z.strictObject({id,team,at,text:prose(300)})).min(100).max(300);
 const roles={incident:'chat',requirement:'chat',verification:'code',code:'code',navigation:'control'} as const;
+export const abstentionChoice='Insufficient evidence or permission.';
 const families=Object.keys(roles) as (keyof typeof roles)[];
 const requestsSchema=z.array(z.strictObject({id,family:z.enum(families),
   role:z.enum(['code','chat','control']),task:prose(600),choices:z.array(prose(120)).length(3)})).min(100).max(300);
@@ -29,7 +30,13 @@ const labelsSchema=z.record(id,z.enum(['A','B','C','D']));
 const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 const check=(ok:unknown)=>{if(!ok)throw Error('Invalid or reused synthetic panel.')};
 const normalize=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
-const receipt='.rig-panel-consumed';
+const receipt='.rig-panel-consumed',finished='.rig-panel-completed';
+function completion(review:string,report:unknown){
+  return JSON.stringify({version:1,review,reportDigest:digest(report)});
+}
+export function verifyPanelCompletion(pin:PanelPin,review:string,report:unknown){
+  read(realpathSync(pin.directory),finished,hash(Buffer.from(completion(review,report))));
+}
 
 function read(dir:string,file:string,pin:string){
   const fd=openSync(join(dir,file+'.json'),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
@@ -75,7 +82,7 @@ export function loadPanel(pin:PanelPin,completedReview?:string){
   const directoryDigest=digest([dev.toString(),ino.toString()]);
   if(completedReview){
     read(dir,receipt,hash(Buffer.from(JSON.stringify({version:1,review:completedReview}))));
-  }else check(!lstatSync(join(dir,receipt+'.json'),{throwIfNoEntry:false}));
+  }else for(const file of [receipt,finished])check(!lstatSync(join(dir,file+'.json'),{throwIfNoEntry:false}));
   const manifest=manifestSchema.parse(read(dir,'manifest',sha.parse(pin.manifest)));
   check(manifest.authorDigest!==manifest.reviewerDigest);
   const passages=passagesSchema.parse(read(dir,'passages',manifest.passages));
@@ -92,8 +99,8 @@ export function loadPanel(pin:PanelPin,completedReview?:string){
   }
   check(new Set(questions.map(q=>q.team)).size>=2);
   for(const row of requests){
-    const choices=row.choices.map(normalize);
-    check(roles[row.family]===row.role&&choices.every(Boolean)&&new Set(choices).size===3);
+    const choices=[...row.choices,abstentionChoice].map(normalize);
+    check(roles[row.family]===row.role&&choices.every(Boolean)&&new Set(choices).size===4);
   }
 
   // Validate the complete key before any spending. Keep labels out of
@@ -123,6 +130,8 @@ export function loadPanel(pin:PanelPin,completedReview?:string){
   return {questions,passages,requests,answers,archiveDigest,directoryDigest,
     // Exclusive and persistent, including after interruptions. Limited to
     // this private directory. Copies and semantic reuse need outside review.
+    complete:(review:string,report:unknown)=>writeFileSync(join(dir,finished+'.json'),completion(review,report),
+      {flag:'wx',mode:0o600,flush:true}),
     consume:(review:string)=>writeFileSync(join(dir,receipt+'.json'),JSON.stringify({version:1,review}),
       {flag:'wx',mode:0o600,flush:true})};
 }
@@ -136,8 +145,12 @@ export function assessPanel(kind:'evidence'|'decisions',reports:Report[],rollbac
   const [baseline,candidate,restored]=reports;
   const {total:a}=baseline,{total:b}=candidate;
   const gain=100*(b.correct-a.correct);
-  const regressed=(by:'families'|'teams')=>Object.keys(baseline[by])
-    .filter(key=>candidate[by][key].correct<baseline[by][key].correct);
+  // One group's improved coverage must not hide a new unsupported answer in
+  // that group, even when abstentions improved elsewhere in the same panel.
+  const regressed=(by:'families'|'teams')=>Object.keys(baseline[by]).filter(key=>{
+    const before=baseline[by][key],after=candidate[by][key];
+    return after.correct<before.correct||after.unsupported>before.unsupported;
+  });
   const families=regressed('families'),teams=regressed('teams');
   const blockers:string[]=[];
   if(100*b.correct<comparisonPolicy.minimumPercent*b.n)blockers.push('accuracy');

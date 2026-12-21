@@ -33,7 +33,10 @@ export const digest=(x:unknown)=>createHash('sha256').update(canonical(x)).diges
 export function decode(raw:string):Data {return parseRecord(raw,false)}
 // Inference servers can include fractional timing and sampling metadata.
 export function decodeProvider(raw:string):Data {return parseRecord(raw,true)}
-function parseRecord(raw:string,provider:boolean):Data {
+// Trial costs must be literal integers. JSON.parse can round fractional
+// spellings to a safe integer before the schema checks them.
+export function decodeIntegerRecord(raw:string):Data {return parseRecord(raw,false,true)}
+function parseRecord(raw:string,provider:boolean,integerTokens=false):Data {
   let x;
   try{x=JSON.parse(raw)}catch{fail(400,'Invalid JSON.')}
   if(!isRecord(x))fail(400,'Expected an object.');
@@ -51,7 +54,7 @@ function parseRecord(raw:string,provider:boolean):Data {
         if(keys.has(v)||['__proto__','prototype','constructor'].includes(v))fail(400,'Duplicate or unsupported key.');
         keys.add(v);
       }
-    }else if(!(provider?Number.isFinite:Number.isSafeInteger)(Number(token)))fail(400,'Expected a safe integer.');
+    }else if(integerTokens&&/[eE.]/.test(token)||!(provider?Number.isFinite:Number.isSafeInteger)(Number(token)))fail(400,'Expected a safe integer.');
   }
   return x;
 }

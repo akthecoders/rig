@@ -124,6 +124,7 @@ struct DirectResearchReview {
         token = reply.str("directToken")
         guard reply.int("version") == 1, !turn.isEmpty, reply.str("turnId") == turn,
               target.matches(reply), UUID(uuidString:token) != nil, expiry > now,
+              reply["fields"] as? [String] == ["title","description","record_state"], reply["recordState"] == nil,
               expiry.timeIntervalSince(now) <= 60, reply["passages"] == nil else { throw BridgeError.failed }
         self.turn = turn
         self.target = target
@@ -137,7 +138,7 @@ struct DirectResearchReview {
 
 struct DirectResearchExcerpt {
     let target:DirectResearchTarget
-    let recordID, updatedAt, stamp, status, changeNote:String
+    let recordID, updatedAt, stamp, status, changeNote, recordState:String
     let observed, expiry:Date
     let limited:Bool
     let passages:[ResearchResourceExcerpt.Passage]
@@ -163,6 +164,16 @@ struct DirectResearchExcerpt {
         recordID = reply.str("recordId")
         changeNote = reply.str("changeNote")
         let drift = reply.str("drift")
+        recordState = reply.str("recordState")
+        let states = switch target.provider {
+        case .githubIssue: ["open","closed"]
+        case .githubPull: ["open","closed","merged"]
+        case .gitlabIssue: ["opened","closed"]
+        case .jiraIssue: ["to_do","in_progress","done"]
+        }
+        if reply["recordState"] != nil {
+            guard states.contains(recordState), ["first","updated","unchanged"].contains(drift) else { throw BridgeError.failed }
+        }
         guard (reply["drift"] == nil && reply["changeNote"] == nil) ||
                 (["first","unchanged","updated","older","conflict","replaced"].contains(drift) &&
                  !changeNote.isEmpty && changeNote.utf8.count <= 160 &&
@@ -379,6 +390,7 @@ struct DirectResearch: View {
 
     @ViewBuilder private func confirm(_ approval:DirectResearchReview) -> some View {
         destination(approval.target)
+        Text("Rig searches the title and description and shows the reported status separately.")
         Text("The relay receives the path shown here and may log it. Rig sends no question, credentials or project files. Only this GET is allowed. Rig follows no redirects and performs no automatic retries.")
         Toggle("I control this approved local test relay and authorize one read of this record.",isOn:$confirmed)
         Button("Read this record once") { start(approval) }
@@ -392,6 +404,9 @@ struct DirectResearch: View {
         Text("Observed \(result.observed.formatted(date:.abbreviated,time:.standard))").font(.caption)
         Text(verbatim:"Stamp · "+result.stamp).font(.caption.monospaced()).textSelection(.enabled)
         if !result.changeNote.isEmpty { Text(verbatim:result.changeNote).font(.callout) }
+        if !result.recordState.isEmpty {
+            Text(verbatim:"Reported state · "+result.recordState.replacingOccurrences(of:"_",with:" ")+". Verify the outcome separately.")
+        }
         if result.limited {
             Text("Coverage was limited. Some text could not be checked or displayed.").foregroundStyle(.orange)
         }

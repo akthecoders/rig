@@ -3778,6 +3778,7 @@ test('direct record research consumes one permission, pins the target and reads 
   for(const invalid of [{endpoint:'http://127.0.0.1/'},{port:444},{project:'bad path'},{number:0},{tenant:'wrong'}])
     await assert.rejects(preview({...target,...invalid}));
   const stale=await preview(),fresh=await preview();
+  assert.deepEqual(fresh.fields,['title','description','record_state']);
   await assert.rejects(read(stale.directToken));
   await assert.rejects(call('research.directRead',{turnId,directToken:fresh.directToken,target},true));
   await assert.rejects(call('research.directRead',{turnId:(await open()).turnId,directToken:fresh.directToken},true));
@@ -3799,7 +3800,7 @@ test('direct record research consumes one permission, pins the target and reads 
   assert.equal(later.drift,'updated');
   const latest=record;
   for(const [revisionData,drift] of [[github,'older'],[{...latest,body:'Redwood is owned by Orchid.'},'conflict'],
-    [{...latest,id:454},'replaced']] as const){
+    [{...latest,id:454},'replaced'],[{...latest,repository:{id:40,full_name:'orbit/queue'}},'replaced']] as const){
     record=revisionData;
     const withheld=await read((await preview()).directToken);
     assert.equal(withheld.drift,drift);
@@ -3813,12 +3814,38 @@ test('direct record research consumes one permission, pins the target and reads 
     [{provider:'gitlab_issue',project:'40'},gitlab,'/api/v4/projects/40/issues/7'],
     [{provider:'jira_issue',project:'OPS',tenant:'example'},jira,'/rest/api/3/issue/OPS-7']
   ] as const){
-    record=source;
+    record=selected.provider==='jira_issue'?{...jira,fields:{...jira.fields,status:{name:'Never disclose',statusCategory:{key:'indeterminate'}}}}:
+      {...source,state:selected.provider==='gitlab_issue'?'opened':'open'};
     const entry={...target,...selected};
     const outline=await preview(entry);
     const item=await read(outline.directToken);
     assert.equal(visits.at(-1),expected);
     assert.equal(item.recordId,String(source.id));
+    assert.doesNotMatch(JSON.stringify(item),/Never disclose|projectPin/);
+    assert.equal(item.recordState,selected.provider==='github_pull'?'open':selected.provider==='gitlab_issue'?'opened':'in_progress');
+    if(selected.provider==='github_pull'){
+      const next={...pull,state:'closed',updated_at:'2026-01-03T12:00:00Z'};
+      for(const [row,drift] of [
+        [{...next,base:{repo:{...pull.base.repo,id:41}}},'replaced'],
+        [{...next,updated_at:pull.updated_at},'conflict']
+      ] as const){
+        record=row;
+        const changed=await read((await preview(entry)).directToken);
+        assert.equal(changed.drift,drift);
+        assert.ok(!Object.hasOwn(changed,'recordState'));
+        assert.deepEqual(changed.passages,[]);
+      }
+      record={...next,base:{repo:{full_name:pull.base.repo.full_name}}};
+      await assert.rejects(read((await preview(entry)).directToken),{status:503});
+      record=next;
+      const closed=await read((await preview(entry)).directToken);
+      assert.equal(closed.drift,'updated');
+      assert.equal(closed.recordState,'closed');
+      record={...next,merged:true,merged_at:'2026-01-04T00:00:00Z',updated_at:'2026-01-04T12:00:00Z'};
+      assert.equal((await read((await preview(entry)).directToken)).recordState,'merged');
+      record={...record,state:'open'};
+      await assert.rejects(read((await preview(entry)).directToken),{status:503});
+    }
     assert.equal(item.status,'matched');
     assert.equal(item.passages[0].text,body);
     record={...record,...(selected.provider==='github_pull'?{base:{repo:{id:40,full_name:'orbit/billing'}}}:

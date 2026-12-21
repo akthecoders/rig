@@ -4,6 +4,8 @@ import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
 import type {DirectTarget} from './index.ts';
 
+export type RecordState = 'open'|'closed'|'merged'|'opened'|'to_do'|'in_progress'|'done';
+
 function invalid(): never {
   throw new Error('Unusable direct record.');
 }
@@ -31,6 +33,41 @@ function revision(updated: unknown, created: unknown) {
   if (time.ns <= 0n || time.ns > millisecondsToNs(Date.now()) ||
       (created !== undefined && instant(created).ns > time.ns)) invalid();
   return time.text;
+}
+
+// Keep lifecycle metadata separate from verbatim lines. An absent or
+// unsupported field cannot supply a state, and closing an issue says
+// nothing about its resolution or the success of a fix.
+function lifecycle(record:Data, updatedAt:string, kind:'github_issue'|'github_pull'|'gitlab_issue'):RecordState|undefined {
+  const {state,closed_at,created_at,merged,merged_at}=record;
+  const opened=kind==='gitlab_issue'?'opened':'open';
+  if (state!==opened && state!=='closed') return;
+  const updated=instant(updatedAt).ns, created=created_at===undefined?0n:instant(created_at).ns;
+  const closed=closed_at==null?undefined:instant(closed_at).ns;
+  if (closed!==undefined && (state!=='closed'||closed<created||closed>updated) ||
+      closed_at===null && state==='closed') invalid();
+  if (kind==='github_pull') {
+    if (merged!==undefined && typeof merged!=='boolean') invalid();
+    const at=merged_at==null?undefined:instant(merged_at).ns;
+    if (at!==undefined && (merged===false||at<created||at>(closed??updated)) ||
+        merged===true && merged_at===null) invalid();
+    if (merged===true || at!==undefined) {
+      if (state!=='closed' || record.draft===true) invalid();
+      return 'merged';
+    }
+  }
+  return state;
+}
+
+function jiraState(status:unknown):RecordState|undefined {
+  if (!isRecord(status)||!isRecord(status.statusCategory)) return;
+  // Project the stable category only. Workflow names and descriptions
+  // can contain private free text and do not define resolution.
+  switch (status.statusCategory.key) {
+    case 'new': return 'to_do';
+    case 'indeterminate': return 'in_progress';
+    case 'done': return 'done';
+  }
 }
 
 // Keep the complete field or decline the read. Redaction or truncation can
@@ -79,8 +116,9 @@ function github(target: DirectTarget, record: Data) {
     if (projectId && projectId !== id) invalid();
     projectId = id;
   }
-  return {recordId:numericId(record.id), projectId, updatedAt:revision(record.updated_at, record.created_at),
-    text:page(record.title, record.body)};
+  const updatedAt=revision(record.updated_at,record.created_at);
+  return {recordId:numericId(record.id), projectId, updatedAt, text:page(record.title, record.body),
+    recordState:lifecycle(record,updatedAt,pull?'github_pull':'github_issue')};
 }
 
 function gitlab(target: DirectTarget, record: Data) {
@@ -90,8 +128,9 @@ function gitlab(target: DirectTarget, record: Data) {
       record.confidential !== false || record.moved_to_id != null || 'body' in record ||
       !isRecord(record._links) || record._links.self !== url+'/issues/'+target.number ||
       (record._links.project !== undefined && record._links.project !== url)) invalid();
-  return {recordId:numericId(record.id), projectId, updatedAt:revision(record.updated_at, record.created_at),
-    text:page(record.title, record.description)};
+  const updatedAt=revision(record.updated_at,record.created_at);
+  return {recordId:numericId(record.id), projectId, updatedAt, text:page(record.title, record.description),
+    recordState:lifecycle(record,updatedAt,'gitlab_issue')};
 }
 
 // Accept only plain Jira Cloud document paragraphs. Never flatten links,
@@ -138,7 +177,7 @@ function jira(target: DirectTarget, record: Data) {
   const projectId = stringId(fields.project.id);
   if (fields.project.self !== undefined && fields.project.self !== api+'project/'+projectId) invalid();
   return {recordId, projectId, updatedAt:revision(fields.updated, fields.created),
-    text:page(fields.summary, description(fields.description))};
+    text:page(fields.summary, description(fields.description)), recordState:jiraState(fields.status)};
 }
 
 // Explicit field projections. No raw reply, account, comment, attachment,

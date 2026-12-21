@@ -751,15 +751,19 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       confirm&&expiresAt!==prior!.expiresAt)
       throw Error('The selected question, relay or permission changed. Review the record again.');
     if(!confirm){
-      if(typeof directToken!=='string'||!/^[a-f0-9-]{36}$/.test(directToken))throw Error('Cannot verify this review.');
+      if(typeof directToken!=='string'||!/^[a-f0-9-]{36}$/.test(directToken)||result.recordState!==undefined||
+        JSON.stringify(result.fields)!=='["title","description","record_state"]')throw Error('Cannot verify this review.');
       directReview={turn,project:at,target,expiresAt,token:directToken};
       say('One local relay request · GET',endpoint,...(target.tenant?['· Jira tenant',target.tenant]:[]));
-      say('Only confirm a relay you control and a record you may read. Rig looks for matching lines in the title and description.');
+      say('Only confirm a relay you control and a record you may read. Rig searches the title and description, and shows the reported status separately.');
       say('Your question stays local. No credentials, search, follow-up calls or writes. Terminal scrollback may retain printed passages.');
       say('/research direct confirm ·',validUntil(expiresAt),'· Any other command cancels.');
       return;
     }
-    if(!['first','unchanged','updated','older','conflict','replaced'].includes(result.drift)||
+    const states={github_issue:['open','closed'],github_pull:['open','closed','merged'],gitlab_issue:['opened','closed'],
+      jira_issue:['to_do','in_progress','done']}[target.provider];
+    if(result.recordState!==undefined&&(!states.includes(result.recordState)||['older','conflict','replaced'].includes(result.drift))||
+      !['first','unchanged','updated','older','conflict','replaced'].includes(result.drift)||
       typeof result.changeNote!=='string'||!result.changeNote||result.changeNote.length>160||
       ['older','conflict','replaced'].includes(result.drift)&&status!=='limited'||
       directToken!==undefined||typeof updatedAt!=='string'||!Number.isFinite(Date.parse(updatedAt))||
@@ -773,6 +777,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     say('Supplied by a local relay ·',endpoint,'· record',recordId,'· reported update',visible(updatedAt));
     say('Retrieved',new Date(observedAt).toISOString(),'· stamp',stamp);
     say(visible(result.changeNote));
+    if(result.recordState)say('Reported state ·',result.recordState.replaceAll('_',' '),'· Verify the outcome separately.');
     say('Unverified excerpts · Rig does not save them or send them to Chat.');
     if(status==='no_match')say('No matching passage in this record.');
     if(limited)say('Limited coverage. Some text was withheld.');

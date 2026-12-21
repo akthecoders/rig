@@ -19,7 +19,7 @@ export async function verifyDirectRecords({env,origin,key,openBrowser}){
     hits.push(req.url);
     if(playing){waiting();res.on('close',cancelled);return}
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({id:41,number:7,
-      url:repository+'/issues/7',repository_url:repository,title:'Maintainers',updated_at:'2026-01-01T10:20:00Z',
+      url:repository+'/issues/7',repository_url:repository,title:'Maintainers',state:'closed',updated_at:'2026-01-01T10:20:00Z',
       author:'Not requested',body,comments:[{body:'No answer from this comment.'}]}));
   });
   bridge.listen(0,'127.0.0.1');
@@ -77,6 +77,7 @@ export async function verifyDirectRecords({env,origin,key,openBrowser}){
     await action('read').click();
     const excerpt=preview.locator('pre').filter({hasText:body});
     await excerpt.waitFor();
+    assert.match(await preview.innerText(),/Reported state · closed/);
     assert.equal(hits.length,1);
     assert.doesNotMatch(await preview.innerText(),/Not requested|No answer/);
     await action('dismiss').click();
@@ -103,6 +104,7 @@ export async function verifyDirectRecords({env,origin,key,openBrowser}){
     assert.equal(status,0);
     assert.equal(hits.length,3);
     assert.ok(text.includes(body));
+    assert.match(text,/Reported state · closed/);
     assert.match(text,/Confirmation must be the next command/);
     assert.doesNotMatch(text,/Not requested|No answer/);
     console.log('Browser and Studio · saved sources, manual selection, exact direct read, changed target and duplicate denied, stalled request cancelled, no query or credentials sent.');

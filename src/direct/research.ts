@@ -3,7 +3,7 @@ import type {ResearchTurn} from '../research.ts';
 import {canReadResearchResources,researchResourcePassages} from '../research-resources.ts';
 import {directEndpoint,directTarget,readDirect,type DirectTarget} from './index.ts';
 
-import {directDrift,directSources,rankDirectSources} from './catalog.ts';
+import {directDrift,directSources,rankDirectSources,type DirectRevision} from './catalog.ts';
 
 type Access={
   settings:()=>{revision:string;connectors:unknown[];directSources?:unknown[]}|undefined;
@@ -14,22 +14,22 @@ type Access={
 };
 type Review={target:DirectTarget;pin:string;token:string;started:number;deadline:number};
 const lifetime=60_000;
+const fields=['title','description','record_state'] as const;
 const driftNotes={
   first:'First observation of this record in this search.',
   unchanged:'This version matches the previous observation in this search.',
   updated:'The relay reports a newer version than the last observation in this search.',
   older:'Excerpts withheld. The relay reports an older version than a previous read.',
   conflict:'Excerpts withheld. The same revision has conflicting content.',
-  replaced:'Excerpts withheld. This record number now refers to a different record.'
+  replaced:'The project or record identity changed or could not be confirmed. Excerpts and state are withheld.'
 };
 
 // Direct reads have their own short, one-use scope. No authority is derived
 // from discovery, a model route, a goal or another connector's review.
 export function directResearch({settings,resolve,issue,drop,verify}:Access){
-  type Revision={recordId:string;updatedAt:string;stamp:string};
   // Only store fingerprints for the same search. Never retain the response,
   // excerpts or the search text in a cross-turn record history.
-  const catalogs=new WeakMap<ResearchTurn,{basis:string;seen:Map<string,Revision>}>();
+  const catalogs=new WeakMap<ResearchTurn,{basis:string;seen:Map<string,DirectRevision>}>();
   function configured(){
     const policy=settings();
     const sources=directSources(policy?.directSources??[],policy?.connectors);
@@ -78,10 +78,10 @@ export function directResearch({settings,resolve,issue,drop,verify}:Access){
       if(state.seen.size>=24&&!state.seen.has(digest(target)))
         fail(409,'Begin another search to review more records.');
       const started=Date.now(),deadline=performance.now()+lifetime;
-      const pin=digest(['direct.review.v1',turnId,p??null,target,endpoint,state.basis]);
+      const pin=digest(['direct.review.v2',turnId,p??null,target,endpoint,state.basis,fields]);
       const token=issue('direct-record',contextId,{pin},lifetime);
       offered.set(turn,{target,pin,token,started,deadline});
-      return {version:1,turnId,target,endpoint,expiresAt:started+lifetime,directToken:token};
+      return {version:1,turnId,target:{...target},endpoint,fields:[...fields],expiresAt:started+lifetime,directToken:token};
     }
     const token=id(input.directToken),review=offered.get(turn);
     if(!review||review.token!==token||resolve(token,'direct-record',contextId).pin!==review.pin)stale();
@@ -96,16 +96,17 @@ export function directResearch({settings,resolve,issue,drop,verify}:Access){
       ...(signal?[signal]:[])]);
     active.set(turnId,flight);
     try{
-      const {text,recordId,updatedAt,stamp}=await readDirect(target,abort);
+      const {text,recordId,updatedAt,stamp,recordState,projectPin}=await readDirect(target,abort);
       abort.throwIfAborted();
       check();
-      const key=digest(target),revision={recordId,updatedAt,stamp};
+      const key=digest(target),revision={recordId,updatedAt,stamp,projectPin};
       const drift=directDrift(state.seen.get(key),revision);
       const blocked=drift==='older'||drift==='conflict'||drift==='replaced';
       const result=blocked?{status:'limited',limited:true,passages:[]}:researchResourcePassages(turn,text);
       if(active.get(turnId)!==flight||!withinLease())stale();
       if(!blocked)state.seen.set(key,revision);
-      return {version:1,turnId,target,endpoint,expiresAt,observedAt:Date.now(),...revision,drift,changeNote:driftNotes[drift],...result};
+      return {version:1,turnId,target,endpoint,expiresAt,observedAt:Date.now(),recordId,updatedAt,stamp,
+        ...(!blocked&&recordState!==undefined&&{recordState}),drift,changeNote:driftNotes[drift],...result};
     }finally{
       if(active.get(turnId)===flight)active.delete(turnId);
     }

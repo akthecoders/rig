@@ -128,13 +128,13 @@ export function rankDirectSources(sources:readonly DirectSource[],question:strin
     .map(row=>row.suggestion);
 }
 
-type Revision={recordId:string;updatedAt:string;stamp:string};
+export type DirectRevision={recordId:string;updatedAt:string;stamp:string;projectPin:string};
 export type DirectDrift='first'|'replaced'|'unchanged'|'conflict'|'updated'|'older';
 // The caller keys receipts by exact target within one approved turn. These
 // comparisons need no retained text and confer no authority to read again.
-export function directDrift(previous:Revision|undefined,current:Revision):DirectDrift{
+export function directDrift(previous:DirectRevision|undefined,current:DirectRevision):DirectDrift{
   if(!previous)return 'first';
-  if(previous.recordId!==current.recordId)return 'replaced';
+  if(previous.recordId!==current.recordId||previous.projectPin!==current.projectPin)return 'replaced';
   const before=incidentInstant(previous.updatedAt),after=incidentInstant(current.updatedAt);
   if(previous.stamp===current.stamp)return before.ns===after.ns?'unchanged':'conflict';
   if(before.ns===after.ns)return 'conflict';

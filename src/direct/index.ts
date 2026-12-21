@@ -1,4 +1,4 @@
-import {request} from 'node:http';
+import {relayBytes} from './relay.ts';
 import {decodeIntegerRecord, digest, fail, isRecord, only} from '../contracts.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
@@ -55,46 +55,7 @@ export function directEndpoint(input: DirectTarget) {
   return 'http://127.0.0.1:'+target.port+path(target);
 }
 
-const maxBytes = 64*1024;
-
-// Single, bounded read. A fresh socket avoids pooled connections and global
-// agent proxy settings. No cookies, forwarded headers, redirects or retries.
-function read(target: DirectTarget, signal: AbortSignal) {
-  return new Promise<Buffer>((resolve, reject) => {
-    const outgoing = request({host:'127.0.0.1', port:target.port, method:'GET', path:path(target),
-      agent:false, signal, maxHeaderSize:8192, headers:{Accept:'application/json'}}, response => {
-      const refuse = () => { reject(new Error()); response.destroy(); };
-      response.on('error', refuse);
-      response.on('aborted', refuse);
-      const headers = response.headersDistinct;
-      const type = headers['content-type'], encoding = headers['content-encoding'];
-      const length = headers['content-length'], transfer = headers['transfer-encoding'];
-      if (response.statusCode !== 200 || headers.location || headers['content-range'] || headers.trailer ||
-          type?.length !== 1 || !/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(type[0]) ||
-          (encoding && (encoding.length !== 1 || encoding[0].toLowerCase() !== 'identity')) ||
-          (length ? transfer || length.length !== 1 || !/^[1-9]\d{0,4}$/.test(length[0]) || Number(length[0]) > maxBytes :
-            transfer?.length !== 1 || transfer[0].toLowerCase() !== 'chunked')) return refuse();
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      response.on('data', (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes > maxBytes) return refuse();
-        chunks.push(chunk);
-      });
-      response.on('end', () => {
-        if (signal.aborted || !response.complete || !bytes || response.rawTrailers.length ||
-            (length && Number(length[0]) !== bytes)) return refuse();
-        resolve(Buffer.concat(chunks, bytes));
-      });
-    });
-    // Bound headers by bytes without silently discarding duplicate fields.
-    outgoing.maxHeadersCount = 0;
-    outgoing.on('information', () => { reject(new Error()); outgoing.destroy(); });
-    outgoing.on('upgrade', (_response, socket) => { socket.destroy(); reject(new Error()); });
-    outgoing.on('error', reject);
-    outgoing.end();
-  });
-}
+const read=(target:DirectTarget,signal:AbortSignal)=>relayBytes(target.port,path(target),signal);
 
 export async function readDirect(input: DirectTarget, abort?: AbortSignal) {
   const target = directTarget(input);
@@ -105,10 +66,14 @@ export async function readDirect(input: DirectTarget, abort?: AbortSignal) {
     const bytes = await read(target, signal);
     signal.throwIfAborted();
     const raw = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
-    const {recordId, projectId, updatedAt, text} = projectRecord(target, decodeIntegerRecord(raw));
-    const stamp = digest(['research.direct.v1', target, recordId, projectId, updatedAt, text]);
+    const {recordId, projectId, updatedAt, text, recordState} = projectRecord(target, decodeIntegerRecord(raw));
+    // A repository slug or project key can be reused. Preserve the opaque
+    // identity separately so a later timestamp cannot mask replacement.
+    const projectPin = digest(['research.direct.project.v1', target, projectId]);
+    const stamp = digest(['research.direct.v1', target, recordId, projectId, updatedAt, text,
+      ...(recordState===undefined?[]:[recordState])]);
     signal.throwIfAborted();
-    return {text, stamp, updatedAt, recordId};
+    return {text, stamp, updatedAt, recordId, projectPin, recordState};
   } catch {
     fail(503, 'The local relay did not supply a complete, safe record matching the reviewed target.');
   }

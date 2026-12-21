@@ -87,7 +87,8 @@ extension ProviderEvidenceTests {
             #expect(target.endpoint == "http://127.0.0.1:4578"+path)
             let common:Record = ["target":target.fields,"version":1,"endpoint":target.endpoint,
                                  "turnId":"question","expiresAt":start+55_000]
-            let proposal = common.plus(["directToken":UUID().uuidString])
+            let proposal = common.plus(["directToken":UUID().uuidString,"fields":["title","description","record_state"]])
+            #expect(throws:BridgeError.self) { try DirectResearchReview(proposal.plus(["fields":["title"]]),turn:"question",target:target,now:date) }
             let preview = try DirectResearchReview(proposal,turn:"question",target:target,now:date)
             let fields = try #require(preview.readFields(now:date))
             #expect(Set(fields.keys) == ["turnId","directToken"])
@@ -97,6 +98,13 @@ extension ProviderEvidenceTests {
                 "passages":[["line":3,"endLine":3,"text":"A line of evidence."] as Record]])
             let view = try DirectResearchExcerpt(reply,review:preview,now:date)
             #expect(view.recordID == "100" && view.passages.first?.line == 3)
+            let state = provider == "gitlab_issue" ? "opened" : provider == "jira_issue" ? "in_progress" : "open"
+            let lifecycle = reply.plus(["recordState":state,"drift":"updated","changeNote":"New observation"])
+            let current = try DirectResearchExcerpt(lifecycle,review:preview,now:date)
+            #expect(current.recordState == state)
+            for override:Record in [["recordState":"resolved"],["status":"limited","passages":[Record](),"limited":true,"drift":"older"]] {
+                #expect(throws:BridgeError.self) { try DirectResearchExcerpt(lifecycle.plus(override),review:preview,now:date) }
+            }
             for changed:Record in [["turnId":"other"],["endpoint":target.endpoint+"1"],["expiresAt":start+59_000],
                 ["target":target.fields.plus(["tenant":"other"])],["status":"no_match"],["updatedAt":"2126-06-20T00:00:00Z"]] {
                 #expect(throws:BridgeError.self) { try DirectResearchExcerpt(reply.plus(changed),review:preview,now:date) }

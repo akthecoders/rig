@@ -447,7 +447,7 @@ function directView(s,{btn,field,select,submit,esc}){
   const passages=review?.passages;
   return `<form class="ad-card ad-fields" data-ad-form="research-direct-review" autocomplete="off">
     <h4>Read one issue or pull request</h4>
-    <p>Use an approved local relay. Review the exact GET before reading the title and body. Your question stays on this device. Never enter credentials.</p>
+    <p>Use an approved local relay. Review the exact GET before reading the title, body and reported status. Your question stays on this device. Never enter credentials.</p>
     ${s.research.directSources?.length?select('recordSource','Saved sources, ranked for this question',
       [['','Enter manually'],...s.research.directSources.map(row=>[row.id,row.id+' · '+directKinds.find(([key])=>key===row.provider)[1]+
         ' · '+row.project+(row.number?' #'+row.number:'')+' · '+row.reason])]):''}
@@ -465,13 +465,14 @@ function directView(s,{btn,field,select,submit,esc}){
       ${passages?`<small>Record ID ${esc(review.recordId)} · Reported update ${esc(review.updatedAt)} · Read ${esc(new Date(review.observedAt).toISOString())}</small>
         <p class="ad-wrap">Stamp · <code>${esc(review.stamp)}</code></p>
         <p>${esc(review.changeNote)}</p>
+        ${review.recordState?'<p>Reported state · '+esc(review.recordState.replaceAll('_',' '))+'. Verify the outcome separately.</p>':''}
         <p>${review.status==='matched'?'Matching excerpts from the title and body.':review.status==='limited'?
           'No excerpts could be shown within the reading limits.':'No matching passage in the title or body.'}
           ${review.limited?'Coverage is limited. Some text may be missing.':''}</p>
         ${passages.map(row=>`<article><small>${row.endLine===row.line?'Line '+row.line:'Lines '+row.line+'–'+row.endLine}</small>
           <pre class="ad-wrap" dir="auto">${esc(row.text)}</pre></article>`).join('')}
         <p>Permission consumed. Excerpts stay out of Chat, saved work and follow-up questions.</p>`:
-        '<p>Allow this request once. Rig sends no question or credentials. Only the title and body are searched here, with no comments or attachments.</p>'}
+        '<p>Allow this request once. Rig sends no question or credentials. Rig searches the title and body only. The reported status is shown separately. Comments and attachments are excluded.</p>'}
       <small>Expires ${esc(new Date(review.expiresAt).toISOString())}</small>
       <div class="ad-actions">${btn('research-direct-dismiss','Dismiss')}${passages?'':btn('research-direct-read','Read record once',{primary:true})}</div>
     </section>`:''}
@@ -522,11 +523,15 @@ async function directAction(s,action,form,call){
   if(s.research!==turn||!same(result))stale();
   const common={version:1,turnId,target,endpoint,started,until,expiresAt:result.expiresAt};
   if(!read){
-    if(!validToken(result.directToken)||result.passages!==undefined)stale();
+    if(!validToken(result.directToken)||result.passages!==undefined||result.recordState!==undefined||
+      JSON.stringify(result.fields)!=='["title","description","record_state"]')stale();
     s.researchDirect={...common,directToken:result.directToken};
     return;
   }
-  const {observedAt,recordId,updatedAt,stamp,status,limited,passages,drift,changeNote}=result;
+  const {observedAt,recordId,updatedAt,stamp,status,limited,passages,drift,changeNote,recordState}=result;
+  const states={github_issue:['open','closed'],github_pull:['open','closed','merged'],gitlab_issue:['opened','closed'],
+    jira_issue:['to_do','in_progress','done']}[target.provider];
+  if(recordState!==undefined&&(!states.includes(recordState)||['older','conflict','replaced'].includes(drift)))stale();
   if(!['first','unchanged','updated','older','conflict','replaced'].includes(drift)||
     !token(changeNote)||changeNote.length>160||['older','conflict','replaced'].includes(drift)&&status!=='limited')stale();
   if(result.expiresAt!==review.expiresAt||result.directToken!==undefined||
@@ -539,7 +544,7 @@ async function directAction(s,action,form,call){
     !Array.isArray(passages)||passages.length>5||(status==='matched')!==!!passages.length||
     passages.some(p=>!Number.isSafeInteger(p?.line)||p.line<1||!Number.isSafeInteger(p.endLine)||p.endLine<p.line||
       p.endLine>512||p.endLine-p.line>=10||!token(p.text)||p.text.length>320||p.text.split(/\r\n|\r|\n/).length!==1+p.endLine-p.line))stale();
-  s.researchDirect={...common,observedAt,recordId,updatedAt,stamp,status,limited,passages,changeNote};
+  s.researchDirect={...common,observedAt,recordId,updatedAt,stamp,status,limited,passages,changeNote,recordState};
 }
 
 function researchView(s,t){

@@ -1,4 +1,4 @@
-import {request} from 'node:http';
+import {relayBytes} from './relay.ts';
 import {decodeProvider, digest, fail, isRecord, only} from '../contracts.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
@@ -16,7 +16,7 @@ export type PrometheusReading = {
   points:Point[]; omitted:number; gaps:string[]; stamp:string;
 };
 
-const lifetime = 60_000, maxBytes = 64*1024, maxSamples = 1024, maxPoints = 24;
+const lifetime = 60_000, maxSamples = 1024, maxPoints = 24;
 const validClock = (at:number) => Number.isSafeInteger(at) && at > 0 && at <= 253402300799999;
 const invalid = ():never => fail(400, 'Choose a local Prometheus relay, one metric, exact service and environment labels and a supported range.');
 
@@ -134,51 +134,13 @@ export function comparePrometheus(review:PrometheusQuery, input:unknown, now=Dat
     stamp:digest(['prometheus.range.v1',query,samples])};
 }
 
-// Keep the transport private. It accepts only the re-derived local selector
-// and never uses a returned URL, arbitrary PromQL, auth or redirect handling.
-function responseBytes(query:PrometheusQuery, signal:AbortSignal) {
-  return new Promise<Buffer>((resolve,reject) => {
-    const outgoing = request({host:'127.0.0.1', port:query.target.port, path:path(query.expression,query.to),
-      method:'GET', agent:false, signal, maxHeaderSize:8192, headers:{Accept:'application/json'}}, response => {
-      const refuse = () => { reject(new Error()); response.destroy(); };
-      response.on('error',refuse);
-      response.on('aborted',refuse);
-      const headers = response.headersDistinct;
-      const type = headers['content-type'], encoding = headers['content-encoding'];
-      const length = headers['content-length'], transfer = headers['transfer-encoding'];
-      if (response.statusCode !== 200 || headers.location || headers['content-range'] || headers.trailer ||
-          type?.length !== 1 || !/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(type[0]) ||
-          (encoding && (encoding.length !== 1 || encoding[0].toLowerCase() !== 'identity')) ||
-          (length ? transfer || length.length !== 1 || !/^[1-9]\d{0,4}$/.test(length[0]) || Number(length[0]) > maxBytes :
-            transfer?.length !== 1 || transfer[0].toLowerCase() !== 'chunked')) return refuse();
-      const chunks:Buffer[] = [];
-      let bytes = 0;
-      response.on('data',(chunk:Buffer) => {
-        bytes += chunk.length;
-        if (bytes > maxBytes) return refuse();
-        chunks.push(chunk);
-      });
-      response.on('end',() => {
-        if (signal.aborted || !response.complete || !bytes || response.rawTrailers.length ||
-            (length && Number(length[0]) !== bytes)) return refuse();
-        resolve(Buffer.concat(chunks,bytes));
-      });
-    });
-    outgoing.maxHeadersCount = 0;
-    outgoing.on('information',() => { reject(new Error()); outgoing.destroy(); });
-    outgoing.on('upgrade',(_response,socket) => { socket.destroy(); reject(new Error()); });
-    outgoing.on('error',reject);
-    outgoing.end();
-  });
-}
-
 export async function readPrometheus(review:PrometheusQuery, abort?:AbortSignal):Promise<PrometheusReading> {
   const start = Date.now(), query = verified(review,start);
   const timeout = AbortSignal.timeout(Math.min(4000,query.to+lifetime-start));
   const signal = abort ? AbortSignal.any([abort,timeout]) : timeout;
   try {
     signal.throwIfAborted();
-    const bytes = await responseBytes(query,signal);
+    const bytes = await relayBytes(query.target.port,path(query.expression,query.to),signal);
     signal.throwIfAborted();
     const raw = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
     const input = decodeProvider(raw);

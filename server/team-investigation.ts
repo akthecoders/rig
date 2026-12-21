@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {fields,requireThat,validId,type Identity} from './team-access.ts';
-import {checkInvestigation,claimInvestigation,finishInvestigation,investigationRevision,sweepIntake,
+import {checkInvestigation,claimInvestigation,finishInvestigation,intakeTime,investigationRevision,sweepIntake,
   type IntakeReading,type InvestigationRef} from './team-intake.ts';
 import type {FixtureLedger} from './ledger.ts';
 import type {State,Store} from './team-state.ts';
@@ -27,8 +27,8 @@ export class InvestigationFixture {
       fields(release,['id','artifactId','observedAt']);
       fields(metric,['id','artifactId','observedAt','kind','value','limit']);
       requireThat(validId(release.id)&&validId(release.artifactId)&&validId(metric.id)&&validId(metric.artifactId)&&
-        release.id!==metric.id&&integer(release.observedAt,1,Number.MAX_SAFE_INTEGER)&&
-        integer(metric.observedAt,release.observedAt,Number.MAX_SAFE_INTEGER)&&
+        release.id!==metric.id&&intakeTime(release.observedAt)&&intakeTime(metric.observedAt)&&
+        release.observedAt<=metric.observedAt&&
         (metric.kind==='duration_ms'||metric.kind==='error_count'||metric.kind==='queue_depth')&&
         integer(metric.value,0,1_000_000_000)&&integer(metric.limit,0,1_000_000_000));
       const row:FixtureRecord={orgId,projectId,sourceId,eventId,evidenceRevision,
@@ -44,7 +44,7 @@ export class InvestigationFixture {
     const record=this.#records.get(key(ref));
     if(!record)return;
     const {metric,release,evidenceRevision}=record;
-    const reading:IntakeReading={artifactId:metric.artifactId,releaseArtifactId:release.artifactId,
+    const reading:IntakeReading={artifactId:metric.artifactId,releaseArtifactId:release.artifactId,releaseObservedAt:release.observedAt,
       metric:metric.kind,observedAt:metric.observedAt,value:metric.value,limit:metric.limit};
     return {reading,citations:[
       {kind:'release' as const,id:release.id,revision:evidenceRevision},
@@ -88,11 +88,12 @@ export function createIntakeInvestigator(config:{
     const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(4000)]);
     try{
       await waitFor(config.beforeRead,signal);
-      const allowed=await timed((state,now)=>!signal.aborted&&checkInvestigation(state,claim,worker,actors,now));
-      if(!allowed)return 'stale';
+      const checkedAt=await timed((state,now)=>!signal.aborted&&checkInvestigation(state,claim,worker,actors,now)?now:undefined);
+      if(checkedAt===undefined)return 'stale';
       const observed=evidence.read(claim,signal);
       await waitFor(config.afterRead,signal);
-      return await timed((state,now)=>signal.aborted?'interrupted':finishInvestigation(state,claim,worker,actors,now,observed));
+      return await timed((state,now)=>signal.aborted?'interrupted':
+        now<checkedAt?'stale':finishInvestigation(state,claim,worker,actors,now,observed));
     }catch(error){
       if(signal.aborted)return 'interrupted';
       throw error;

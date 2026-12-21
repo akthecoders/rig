@@ -2,6 +2,7 @@ import type {DatabaseSync} from 'node:sqlite';
 import {digest,expected,fail,id,isRecord,missing,only,stale,type Data} from '../contracts.ts';
 import {mapAuthority} from '../context/index.ts';
 import {documents} from '../documents.ts';
+import {documentGoals} from '../documents/goal.ts';
 import type {Block,Source} from '../documents/model.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {snapshotRoute} from '../snapshot-evidence.ts';
@@ -42,6 +43,7 @@ function mapVersions(db:DatabaseSync,p:string,ctx:Data,sources:Source[]){
 
 export function designList(db:DatabaseSync,p:string,ctx:Data):Data{
   const keys=taskScope(db,p,ctx);
+  const origins=documentGoals(db,ctx);
   const heads=db.prepare(`SELECT document_id AS documentId,title,CAST(head AS TEXT) AS revision
     FROM documents d JOIN document_revisions USING(project_id,work_item_id,task_id,document_id)
     WHERE ${task} AND owner=? AND state='active' AND audience='private' AND revision=head
@@ -53,7 +55,7 @@ export function designList(db:DatabaseSync,p:string,ctx:Data):Data{
       const s:Source=JSON.parse(String(link.source_json));
       return inScope(ctx,s)&&ctx.sourceAllowed?.(s,false)===true&&ctx.sourceAllowed(s,true)===true;
     });
-    if(!eligible)continue;
+    if(!eligible||origins.status(String(row.documentId))?.current===false)continue;
     if(rows.length===25)return {version:1,documents:rows,truncated:true};
     rows.push(row);
   }
@@ -63,11 +65,22 @@ export function designList(db:DatabaseSync,p:string,ctx:Data):Data{
 function currentDesign(db:DatabaseSync,p:string,ctx:Data,key:unknown,revision:unknown,preEdit?:(source:Source)=>boolean){
   const keys=taskScope(db,p,ctx);
   const documentId=id(key);
-  const head=documents(db,'document.get',{documentId},ctx);
+  const origins=documentGoals(db,ctx);
+  const head=documents(db,'document.get',{documentId},ctx,origins);
   if(!head.sources.every((s:Source)=>inScope(ctx,s)))missing();
   expected(revision,head.revision);
-  if(head.sources.length&&head.sourcesCurrent!==true&&!head.sources.every((s:Source)=>ctx.sourceAllowed(s,true)||
-    s.routeId===snapshotRoute&&ctx.sourceAllowed(s,false)&&preEdit?.(s)))fail(409,'Refresh the design sources.','STALE_EVIDENCE');
+  // Only an existing delivery with an exact predecessor link may evaluate
+  // its original citations. Other files, decisions and age limits stay live.
+  const prior=new Map<string,string>();
+  if(head.sourcesCurrent===false)for(const s of head.sources as Source[]){
+    if(ctx.sourceAllowed(s,true))continue;
+    if(s.routeId!==snapshotRoute||!ctx.sourceAllowed(s,false)||!preEdit?.(s))
+      fail(409,'Refresh the design sources.','STALE_EVIDENCE');
+    const [,fileId,,,draftRevision]=s.evidenceId.split(':');
+    prior.set(fileId,s.revision+'@'+draftRevision);
+  }
+  const origin=origins.status(documentId,prior.size?prior:undefined);
+  if(origin&&!origin.current)fail(409,'Review the updated goal and prepare a fresh design.','STALE_EVIDENCE');
   const blocks:Block[]=head.blocks;
   const sections:Section[]=blocks.filter(b=>['heading','paragraph','list','code'].includes(b.type)&&b.text.trim())
     .map(b=>({id:b.id,kind:b.type,text:b.text,threads:[]}));
@@ -99,7 +112,8 @@ function currentDesign(db:DatabaseSync,p:string,ctx:Data,key:unknown,revision:un
     omittedThreads--;
   }
   const view={version:1,documentId,title:head.title,revision:head.revision,sections,omittedBlocks:blocks.length-sections.length,omittedThreads};
-  return {view,provenance:[...scope,ctx.sessionId,head.digest,head.sources,mapVersions(db,p,ctx,head.sources)]};
+  return {view,provenance:[...scope,ctx.sessionId,head.digest,head.sources,mapVersions(db,p,ctx,head.sources),
+    ...(origin?[origin.basis]:[])]};
 }
 
 export function designRead(db:DatabaseSync,p:string,ctx:Data,documentId:unknown,documentRevision:unknown):Data{

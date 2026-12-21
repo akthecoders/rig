@@ -21,7 +21,7 @@ const help=[
   'Control      /settings   /models   /model TEXT   /assist REQUEST   /go TARGET   /team   /close-panel',
   'Journey      /journey   /journey start FILE_ID   /journey submit STAGE JSON   /mcp configured',
   'Private      /do REQUEST   /do help   /capabilities [GROUP]   /clear to end',
-  'Assistant    /voice for browser setup   /ask TEXT   /clear to cancel',
+  'Assistant    /voice for browser setup   /ask TEXT for private navigation   /model TEXT for Chat   /clear to cancel',
   'Local MCP    /mcp discover /absolute/sources.json   /mcp refresh   /mcp watch   /mcp unwatch   /mcp rank TEXT   /mcp rate N yes|no   /mcp clear',
   'Navigation   /home   /project N   /brief   /review   /attention   /unseen   /focus [on|off]   /task   /quit',
   'Switch       /work   /work N to resume   /open N for a new session   /build (features)   /page (incidents)   /doc (designs)',
@@ -365,8 +365,13 @@ export async function studio(){
     turn=undefined;
     return selected;
   }
-  async function open(t:Data,sid?:string,restorePosition=false){
+  async function open(t:Data,sid?:string,restorePosition=false,intake?:Data){
+    if(intake&&(!sid||intake.incoming?.sessionId!==sid))throw Error('List assignments again to verify the original intake.');
     const s=await ask(sid?'session.resume':'session.open',{...scopeFor(t),sessionId:sid},t.projectId);
+    if(intake&&(s.sessionId!==sid||s.checkpoint?.incoming?.sessionId!==sid||
+        s.checkpoint.taskId!==t.taskId||s.checkpoint.workItemId!==t.workItemId||
+        s.taskRevision!==intake.taskRevision||s.checkpointRevision!==intake.checkpointRevision))
+      throw Error('The assignment changed. List assignments again.');
     reset();turn=undefined;task=t;sessionId=s.sessionId;
     task={...t,taskRevision:s.taskRevision};
     visits.set(key(t),s.sessionId);
@@ -530,6 +535,19 @@ export async function studio(){
       const found=items.find((r:Data)=>r.taskId===selected.taskId&&r.workItemId===selected.workItemId&&r.projectId===selected.projectId);
       if(!found)throw Error('Task no longer available.');
       const work=await ask('work.get',scopeFor(found),found.projectId);
+      if(selected.sessionId!==undefined){
+        const sid=selected.sessionId,known=privateProjectFor(found.projectId);
+        if(!known||typeof sid!=='string'||!sid||work.incoming?.sessionId!==sid||
+            !work.sessions.some((row:Data)=>row.sessionId===sid))
+          throw Error('The original intake session changed. List assignments again.');
+        const fresh=await ask('project.get',{},found.projectId);
+        if(!fresh.available||fresh.detached||fresh.lab||fresh.authority!=='local'||
+            ['id','checkoutGeneration','localRevision'].some(field=>known[field]!==fresh[field]))
+          throw Error('Project access changed. Refresh your projects.');
+        await open(found,sid,false,work);
+        projectId=found.projectId;
+        return;
+      }
       if(work.sessions.length>1&&!visits.has(key(found)))return listSessions(found,work);
       projectId=found.projectId;
       return open(found,visits.get(key(found))??work.sessions[0]?.sessionId,true);
@@ -778,7 +796,10 @@ export async function studio(){
       if(task&&sessionId&&(!projectId||projectId===task.projectId))
         input.focus={projectId:task.projectId,...scopeFor(task),sessionId};
       const reply=await ask('assistant.route',input,projectId);
-      say(reply.summary);
+      if(reply.chat==='question'&&!reply.choices?.length&&reply.status==='unavailable'){
+        say('For a general question use /model TEXT. Only the text you enter there goes to the configured Chat model.');
+        say('For private evidence use /research QUESTION. No question was sent.');
+      }else say(reply.summary);
       if(reply.intent==='switch'){
         if(reply.switchTo==='project'){
           profile.projects.forEach((p:Data,i:number)=>{

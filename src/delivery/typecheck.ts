@@ -5,8 +5,11 @@ import {sensitiveModelInput} from '../source-checks.ts';
 export type TypeInput={name:string;before:string;after:string};
 export type Finding={name:string;line:number;column:number;code:number;message:string;status:'remaining'|'added'|'resolved'};
 type Summary={version:1;compiler:string;status:'clear'|'errors'|'incomplete'|'unavailable';summary:string;
+  coverage:'types'|'syntax'|'mixed'|'none';typedFiles:number;syntaxOnlyFiles:number;
+  droppedDependencies:number;missingDependencies:number;
   baselineCount:number;candidateCount:number;findings:Finding[];truncated:boolean};
 const unavailable=(summary:string):Summary=>({version:1,compiler:'TypeScript',status:'unavailable',
+  coverage:'none',typedFiles:0,syntaxOnlyFiles:0,droppedDependencies:0,missingDependencies:0,
   summary,baselineCount:0,candidateCount:0,findings:[],truncated:false});
 let active=0;
 
@@ -16,15 +19,15 @@ export async function typeCheck(opened:Data,preview:Data,signal?:AbortSignal){
   const files:TypeInput[]=opened.files.map((file:Data,i:number)=>({
     name:file.name,before:file.text,after:preview.files[i].text
   }));
-  if(!files.some(f=>/\.[cm]?tsx?$/i.test(f.name)))return;
-  if(files.some(f=>!/\.[cm]?ts$/.test(f.name)||/\.d\.[cm]?ts$/.test(f.name)))
-    return unavailable('Select only TypeScript implementation files (.ts, .mts or .cts) for type checking.');
+  if(!files.some(f=>/\.[cm]?[tj]sx?$/i.test(f.name)))return;
+  if(files.some(f=>!/\.(?:[cm]?[tj]s|[tj]sx)$/.test(f.name)||/\.d\.[cm]?tsx?$/.test(f.name)))
+    return unavailable('Select JavaScript or TypeScript implementation files, including JSX or TSX, without declaration files.');
   if(new Set(files.map(f=>f.name.toLowerCase())).size!==files.length)
     return unavailable('Choose files with distinct paths.');
   if(files.some(f=>[f.before,f.after].some(t=>/\/\/\/\s*<reference|@ts-(?:ignore|nocheck|expect-error)\b/i.test(t))))
     return unavailable('Compiler overrides or reference directives prevent this check.');
   if(files.reduce((n,f)=>n+Buffer.byteLength(f.before)+Buffer.byteLength(f.after),0)>120_000)
-    return unavailable('Choose a smaller selection to check types.');
+    return unavailable('Choose a smaller selection for static comparison.');
   if(active>=2)return unavailable('Both local compiler slots are busy. Preview again.');
   signal?.throwIfAborted();
   active++;
@@ -55,7 +58,7 @@ export async function typeCheck(opened:Data,preview:Data,signal?:AbortSignal){
 }
 
 export function typeRepair(opened:Data,preview:Data,check:Summary){
-  if(!opened.modelRequest||check.status!=='errors'||check.truncated||
+  if(!opened.modelRequest||check.coverage!=='types'||check.status!=='errors'||check.truncated||
      preview.files.some((f:Data)=>f.kind!=='source'||sensitiveModelInput(f.text)))return;
   const errors=check.findings.filter(f=>f.status==='added');
   if(!errors.length||errors.length>6)return;

@@ -7,15 +7,21 @@ const filename=(hash:string)=>'Checks/Runner-'+hash+'.json';
 // A checkpoint is an explicit private file of supplied inputs, never an
 // authority or a stored verdict. Leave out diagnostics, raw output, model
 // requests, review tokens and suggested actions. The packet binds the scope.
-export function runnerCheckpoint(scope:string[],result:Data){
+function checkpoint(scope:string[],result:Data,schemaVersion:1|2){
   const {deliveryId,revision,packetDigest,policy,attempt,observations,evidenceFileIds,assessmentDigest}=result;
-  const record={schemaVersion:1,kind:'delivery-runner-observations',deliveryId,revision,packetDigest,
+  const record={schemaVersion,kind:'delivery-runner-observations',deliveryId,revision,packetDigest,
     policy,attempt,observations,evidenceFileIds,assessmentDigest};
-  const checkpointDigest=digest(['delivery.runner-checkpoint.v1',scope,record]);
+  const checkpointDigest=digest(['delivery.runner-checkpoint.v'+schemaVersion,scope,record]);
   return {checkpointDigest,record};
 }
 
+export function runnerCheckpoint(scope:string[],result:Data){
+  if(result.resultVersion!==1&&result.resultVersion!==2)stale();
+  return checkpoint(scope,result,result.resultVersion);
+}
+
 export function saveRunnerCheckpoint(workspace:Workspace,scope:string[],reviewed:Data,expected:unknown){
+  if(reviewed.resultVersion!==2)fail(409,'This legacy checkpoint is read-only.','LEGACY_CHECKPOINT');
   const {checkpointDigest,record}=runnerCheckpoint(scope,reviewed);
   if(checkpointDigest!==expected)stale();
   // Checkpoints are create-only. A lost acknowledgment is resolved through
@@ -24,21 +30,22 @@ export function saveRunnerCheckpoint(workspace:Workspace,scope:string[],reviewed
   return {version:1,status:'saved',...saved,deliveryId:record.deliveryId,checkpointDigest};
 }
 
-export function resumeRunnerCheckpoint(workspace:Workspace,scope:string[],input:Data,reconcile:(a:Data)=>Data):Data{
+export function resumeRunnerCheckpoint(workspace:Workspace,scope:string[],input:Data,reconcile:(a:Data,version:1|2)=>Data):Data{
   const file=workspace.open(id(input.checkpointFileId));
   if(file.kind!=='rehearsal'||file.hasDraft||file.conflict||file.revision!=='1'||file.draftRevision!=='0')
     fail(409,'Choose the unmodified private runner checkpoint.','STALE_REVISION');
   const saved=decode(file.base);
   only(saved,'schemaVersion kind deliveryId revision packetDigest policy attempt observations evidenceFileIds assessmentDigest');
   const {deliveryId,expectedRevision,expectedTaskRevision}=input;
-  if(saved.schemaVersion!==1||saved.kind!=='delivery-runner-observations'||saved.deliveryId!==deliveryId||
-      saved.revision!==expectedRevision||file.name!==filename(runnerCheckpoint(scope,saved).checkpointDigest))stale();
+  const version=saved.schemaVersion;
+  if((version!==1&&version!==2)||saved.kind!=='delivery-runner-observations'||saved.deliveryId!==deliveryId||
+      saved.revision!==expectedRevision||file.name!==filename(checkpoint(scope,saved,version).checkpointDigest))stale();
 
   // Validate the original selection in isolation before adding a single
   // report. Replacing a withdrawn failure with a new receipt is not recovery.
   const base={deliveryId,expectedRevision,expectedTaskRevision,packetDigest:saved.packetDigest,
     policy:saved.policy,attempt:saved.attempt,observations:saved.observations,evidenceFileIds:saved.evidenceFileIds};
-  const original=reconcile(base);
+  const original=reconcile(base,version);
   if(file.base!==canonical(runnerCheckpoint(scope,original).record))stale();
   if(input.packetDigest!==undefined&&input.packetDigest!==base.packetDigest||
       input.attempt!==undefined&&digest(input.attempt)!==digest(base.attempt))stale();
@@ -53,8 +60,21 @@ export function resumeRunnerCheckpoint(workspace:Workspace,scope:string[],input:
   // The manifest normalizes check order and revalidates any supplied
   // policy against the original packet digest.
   const result=reconcile({...base,policy:input.policy===undefined?base.policy:input.policy,observations,
-    evidenceFileIds:[...new Set([...base.evidenceFileIds,...extra.map(id)])]});
-  // Compare exactly the bytes save would import. Repeated observations and
-  // reordered IDs normalize away, but even one new report changes the record.
-  return file.base===canonical(runnerCheckpoint(scope,result).record)?{...result,checkpointUnchanged:true}:result;
+    evidenceFileIds:[...new Set([...base.evidenceFileIds,...extra.map(id)])]},2);
+  // Compare the exact saved bytes after normalization. Repeated receipts
+  // and reordered IDs do not count as additions. Expiry cannot cause a
+  // migration or issue a new checkpoint for unchanged inputs.
+  const extended=result.observations.length>base.observations.length||
+    result.evidenceFileIds.length>base.evidenceFileIds.length;
+  const legacyCommit=version===1&&base.observations.some((row:Data)=>row.kind==='effectCommitted');
+  if(extended){
+    if(legacyCommit)
+      fail(409,'A v1 commitment cannot take new evidence or observations. Reopen it unchanged or start a separate comparison.','LEGACY_CHECKPOINT');
+    return result;
+  }
+  if(file.base!==canonical(checkpoint(scope,result,version).record))stale();
+  if(version===2)return {...result,checkpointUnchanged:true};
+  const message=legacyCommit?'Read-only v1 checkpoint. Additional evidence requires a separate comparison. ':
+    'Read-only v1 checkpoint. Additional evidence or observations use the v2 result format. ';
+  return {...original,checkpointUnchanged:true,next:{...original.next,message:message+original.next.message}};
 }

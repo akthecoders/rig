@@ -32,6 +32,7 @@ private struct SwitchTab: Identifiable {
 struct RigWorkspace: View {
     @State private var m: RigState
     @State private var voiceWork: VoiceWorkspaceSession
+    @State private var commands: PrivateCommandSession
     @State private var home: Bool
     @State private var focus = false
     @State private var dark = true
@@ -82,10 +83,16 @@ struct RigWorkspace: View {
     }
 
     private func openVoiceWork() {
-        guard !voiceWork.presented else { return }
-        importedTeaching = nil
+        guard importedTeaching == nil, !commands.presented, !voiceWork.presented else { return }
         dismissNavigation()
         voiceWork.present()
+    }
+
+    private func openCommands() {
+        guard importedTeaching == nil, !voiceWork.presented, !commands.presented, !settings,
+              adaptive == nil, m.webGuide.attachmentID == nil else { return }
+        dismissNavigation()
+        commands.present()
     }
 
     private func applyVoiceView(_ outcome: Record) {
@@ -98,7 +105,7 @@ struct RigWorkspace: View {
     }
 
     private func askRig() {
-        importedTeaching = nil
+        guard importedTeaching == nil, !commands.presented else { return }
         if voiceWork.presented { voiceWork.end(close: true) }
         guard m.body.isEmpty else { m.notice = "Finish the document review and return to the workspace to use Ask Rig."; return }
         guard !m.context.isEmpty else { m.notice = "Refresh the inbox to connect Ask Rig to this workspace."; return }
@@ -108,6 +115,7 @@ struct RigWorkspace: View {
     }
 
     private func escapeWorkspace() -> Bool {
+        if commands.presented { commands.close(restoreFocus:true); return true }
         if importedTeaching != nil { importedTeaching = nil; return true }
         if voiceWork.presented { voiceWork.end(close: true, restoreFocus:true); return true }
         if !m.voice.idle || m.voice.conversing || !m.guide.voice.idle {
@@ -411,7 +419,9 @@ struct RigWorkspace: View {
 
     init(model: RigState = RigState(), assistant: Bool = true, target: TaskWindowTarget? = nil) {
         _m = State(initialValue:model)
-        _voiceWork = State(initialValue: VoiceWorkspaceSession(model))
+        let voice = VoiceWorkspaceSession(model)
+        _voiceWork = State(initialValue:voice)
+        _commands = State(initialValue:PrivateCommandSession(voice))
         _home = State(initialValue:assistant)
         launchTarget = target
     }
@@ -469,6 +479,11 @@ struct RigWorkspace: View {
         }
     }
 
+    private func endPrivateWork() {
+        commands.close()
+        voiceWork.end(close: true)
+    }
+
     private var content: some View {
         VStack(spacing:0) {
             if !m.notice.isEmpty {
@@ -485,7 +500,7 @@ struct RigWorkspace: View {
                 workspaceTools
                 ReviewScreen(m:m).disabled(m.runningAction)
             } else {
-                toolbar.disabled(m.runningAction)
+                toolbar.disabled(m.runningAction || importedTeaching != nil)
                 workspaceTools
                 if let request = m.workspaceSwitch, displayedSwitch == request, displayedProjectID == m.switchProjectID, switchContext != nil {
                     switchPanel(request)
@@ -520,7 +535,7 @@ struct RigWorkspace: View {
                             } else if canAttachFixture && m.webGuide.attachmentID != nil {
                                 GuidedFixtureTab(model:m)
                             } else {
-                                Desktop(m:m,focus:focus,registerGuide:canGuide && (guiding || companion || voiceWork.presented),enter:enter,create:create)
+                                Desktop(m:m,focus:focus,registerGuide:canGuide && (guiding || companion || voiceWork.presented || commands.presented),enter:enter,create:create)
                                     .disabled(m.runningAction)
                             }
                         }.frame(minWidth:companion ? 500 : nil)
@@ -544,11 +559,11 @@ struct RigWorkspace: View {
         }
         .frame(minWidth:840,minHeight:590)
         .background(WorkspaceBackdrop(home:home && m.body.isEmpty))
-        .background(WorkspaceKeys(ask: askRig, work: openVoiceWork, escape: escapeWorkspace).accessibilityHidden(true))
+        .background(WorkspaceKeys(ask: askRig, work: openVoiceWork, commands: openCommands, escape: escapeWorkspace).accessibilityHidden(true))
         .background(PrivateWindow(onWindow:{ adaptiveHost.window = $0; m.guide.bindWindow($0); voiceWork.screen.bind($0) },onDeactivate:{
             if !settings || navigationReview?.source == .assistant { dismissNavigation() }
             if m.webGuide.localSite { m.webGuide.detach() }
-            voiceWork.end(close: true)
+            endPrivateWork()
             m.voice.cancel()
             m.guide.revoke()
         }).accessibilityHidden(true))
@@ -569,7 +584,7 @@ struct RigWorkspace: View {
             m.run { try await launch() }
         }
         .onDisappear {
-            voiceWork.end(close: true)
+            endPrivateWork()
             dismissNavigation()
             m.guide.revoke()
             m.webGuide.detach()
@@ -586,10 +601,16 @@ struct RigWorkspace: View {
     private var activeContent: some View {
         content
         .environment(\.voiceScreen, voiceWork.screen)
-        .disabled(voiceWork.presented)
-        .accessibilityHidden(voiceWork.presented)
+        .disabled(voiceWork.presented || commands.presented)
+        .accessibilityHidden(voiceWork.presented || commands.presented)
         .overlay(alignment: .topTrailing) {
-            if voiceWork.presented {
+            if commands.presented {
+                ZStack(alignment:.topTrailing) {
+                    Color.black.opacity(0.16).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+                    PrivateCommands(session:commands, workspace:{ !home }, navigate:applyVoiceView)
+                        .padding(14)
+                }
+            } else if voiceWork.presented {
                 ZStack(alignment: .topTrailing) {
                     Color.black.opacity(0.16).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
                     VoiceWorkspace(session: voiceWork, workspace: { !home }, navigate: applyVoiceView)
@@ -650,13 +671,13 @@ struct RigWorkspace: View {
                     await refreshVoiceSettings()
                 }
             } else {
-                voiceWork.end(close: true)
+                endPrivateWork()
                 if value == .background || !NSApp.isActive { closeAdaptive() }
                 dismissNavigation()
                 m.guide.revoke()
             }
         }
-        .onChange(of:voiceWork.location) { _,_ in voiceWork.scopeChanged() }
+        .onChange(of:voiceWork.location) { _,_ in voiceWork.scopeChanged(); commands.scopeChanged() }
         .onChange(of:m.context) { _,_ in
             voiceWork.scopeChanged()
             closeAdaptive()
@@ -666,7 +687,7 @@ struct RigWorkspace: View {
         .onChange(of:m.session) { _,value in
             closeAdaptive()
             if !value.isEmpty, !m.activeProject.isEmpty, m.activeProject != m.source { m.activeProject = m.source }
-            if !value.isEmpty && !voiceWork.presented { home = false }
+            if !value.isEmpty && !voiceWork.presented && !commands.presented { home = false }
             companion = false
         }
         .onChange(of:m.body.str("generation")) { _,_ in m.voice.cancel(); m.guide.revoke() }
@@ -695,7 +716,7 @@ struct RigWorkspace: View {
             escapeWorkspace() ? .handled : .ignored
         }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in
-            voiceWork.end(close: true)
+            endPrivateWork()
             if m.webGuide.localSite { m.webGuide.detach() }
             closeAdaptive()
         }
@@ -708,21 +729,21 @@ struct RigWorkspace: View {
             if let window = notification.object as? NSWindow, adaptive?.owns(window) == true { closeAdaptive() }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in
-            voiceWork.end(close: true)
+            endPrivateWork()
             if m.webGuide.localSite { m.webGuide.detach() }
             closeAdaptive()
             dismissNavigation()
             m.guide.revoke()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.screensDidSleepNotification)) { _ in
-            voiceWork.end(close: true)
+            endPrivateWork()
             if m.webGuide.localSite { m.webGuide.detach() }
             closeAdaptive()
             dismissNavigation()
             m.guide.revoke()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.sessionDidResignActiveNotification)) { _ in
-            voiceWork.end(close: true)
+            endPrivateWork()
             if m.webGuide.localSite { m.webGuide.detach() }
             closeAdaptive()
             dismissNavigation()
@@ -795,14 +816,23 @@ struct RigWorkspace: View {
     private var workspaceTools: some View {
         HStack(spacing: 12) {
             Button("Ask Rig", systemImage: "sparkles", action: askRig)
+                .disabled(importedTeaching != nil)
                 .buttonStyle(.borderedProminent)
                 .help("Focus Ask Rig in this window (⇧⌘J)")
                 .accessibilityHint("Focus the Assistant prompt in this window")
                 .accessibilityIdentifier("rig.workspace.askRig")
             Button("Work by voice", systemImage: "waveform", action: openVoiceWork)
+                .disabled(importedTeaching != nil)
                 .help("Open the local voice workspace in this window (⇧⌘L)")
                 .accessibilityHint("Review what voice can do before enabling the microphone")
                 .accessibilityIdentifier("rig.workspace.workByVoice")
+            if m.capabilities.contains("assistantCommands.v1") {
+                Button("Private commands", systemImage:"command", action:openCommands)
+                    .disabled(importedTeaching != nil || m.busy || m.webGuide.attachmentID != nil)
+                    .help("Type a private command in this window (⇧⌘K)")
+                    .accessibilityHint("Use local commands without speech or Chat. Press Shift Command K.")
+                    .accessibilityIdentifier("rig.workspace.privateCommands")
+            }
             if Bridge.clientEnvironment["RIG_MAC_PRACTICE"] == "1" {
                 Text("Voice practice").font(.caption.weight(.semibold))
             }
@@ -977,16 +1007,18 @@ struct RigWorkspace: View {
     }
 }
 
-// Only this key window handles its two commands. Ordinary text, other modifiers,
+// Only this key window handles its shortcuts. Ordinary text, other modifiers,
 // sheet events and Escape outside an active voice/navigation operation pass through.
 private struct WorkspaceKeys: NSViewRepresentable {
     let ask: () -> Void
     let work: () -> Void
+    let commands: () -> Void
     let escape: () -> Bool
 
     final class KeyView: NSView {
         var ask: () -> Void = {}
         var work: () -> Void = {}
+        var commands: () -> Void = {}
         var escape: () -> Bool = { false }
         private var monitor: Any?
 
@@ -1006,6 +1038,7 @@ private struct WorkspaceKeys: NSViewRepresentable {
                 if modifiers == [.command, .shift] {
                     switch event.charactersIgnoringModifiers?.lowercased() {
                     case "j": if !event.isARepeat { ask() }; return nil
+                    case "k": if !event.isARepeat { commands() }; return nil
                     case "l": if !event.isARepeat { work() }; return nil
                     default: break
                     }
@@ -1016,7 +1049,7 @@ private struct WorkspaceKeys: NSViewRepresentable {
         }
     }
     func makeNSView(context: Context) -> KeyView { KeyView() }
-    func updateNSView(_ view: KeyView, context: Context) { view.ask = ask; view.work = work; view.escape = escape }
+    func updateNSView(_ view: KeyView, context: Context) { view.ask = ask; view.work = work; view.commands = commands; view.escape = escape }
     static func dismantleNSView(_ view: KeyView, coordinator: ()) { view.disconnect() }
 }
 

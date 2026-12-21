@@ -12,12 +12,14 @@
 
 **What improved in this build**
 
+- [Follow-through](ENGINEERING_LOOP.md#work-from-a-reviewed-assignment) covers task-bound MCP reading, incident follow-ups, project-specific research, line-range changes, module analysis, a local revision bridge, private Mac commands and opt-in checkpoint questions. [Evidence](ACCEPTANCE.md#product-follow-through--21-december-2026) identifies which steps ran against simulated providers and which used the installed clients.
+
 - [Independent engineering](INDEPENDENT_ENGINEERING.md) added private check recovery, forward and reverse patches for partially applied changes, safer local page replay, tracked source recovery, monitoring across restarts and quoted evidence for connected answers. Voice can revisit a draft or explain risks and retests. The evidence covers local fixtures and simulated speech.
 
 - [Reviewed delivery](ACCEPTANCE.md#reviewed-delivery-and-model-receipts--21-december-2026) keeps the selected ticket or decision with a private draft. Code checks the selected sources before sending a coordinated proposal or candidate repair to each approved destination. A changed discussion can stop a pending fallback.
 - [Model comparison](ENGINEERING_LOOP.md#reconcile-a-completed-comparison) checks completed trial reports against receiver, deployment and cost exports without contacting the provider. Independent verification of those exports remains open.
 
-- [Test reports and patches](ENGINEERING_LOOP.md#keep-test-results-with-a-review) support Node, Go and Python results. A current review can produce a Git patch and a reverse patch. A separate one-time folder comparison flags independent edits.
+- [Test reports and patches](ENGINEERING_LOOP.md#keep-test-results-with-a-review) support Node, Go and Python reports plus explicit JUnit XML for these toolchains, Swift and JVM. A current review can produce a Git patch and a reverse patch. A separate one-time folder comparison flags independent edits.
 - [Design context](ENGINEERING_LOOP.md#use-a-saved-design-in-a-change) links chosen passages and open discussions to coordinated private drafts. Editing the design or a selected discussion invalidates the linked delivery review and patch export.
 - [TypeScript review](ENGINEERING_LOOP.md#check-types-across-files) shows new, remaining and resolved findings and offers one reviewed repair for eligible changes. The compiler reads only the selected snapshots and standard declarations.
 - [Project knowledge](ENGINEERING_LOOP.md#map-project-sources-and-search) traces literal gRPC calls alongside HTTP and preserves column headings with values in short tables for reviewed Chat requests.

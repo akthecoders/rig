@@ -15,8 +15,12 @@ export const adaptiveHelp=[
   'Skills       /adaptive skill.list   /adaptive skill.get {"skillId":"..."}',
   'Requirement  /goal brief FILE_ID   /goal brief confirm   /proposal-files lists file IDs',
   'Evidence     /goal compare QUESTION   /goal checks {"outcome":"...","criteria":[...]}   /goal decide N satisfied|disproved REASON',
-  'Goal edits   /goal revise OUTCOME   /goal pause   /goal resume   /goal stop confirm',
+  'Goal edits   /goal revise OUTCOME (regenerates automatic checks)   /goal revise-checks {"criteria":[...],"outcome":"..."}   /goal pause   /goal resume   /goal stop confirm',
   'Goal report  /goal report   /goal design   /goal save-report confirm',
+  'Updates      /goals   /goal follow-up confirm (only after reviewing new provider observations)',
+  'Resources    /goal resource N   /goal keep-resource confirm   /goal forget-resource N   /goal forget-resource confirm',
+  'Revisions    /context-map revisions SERVICE_N REPO_N PORT REF [SERVICE ENV] [watch INTERVAL SECONDS]',
+  'Watch        /context-map revisions-apply confirm   /context-map revisions-status   /context-map revisions-stop confirm',
   'Sources      /context-map   /context-map add repo|folder|link|service NAME   /context-map bind confirm',
   'Snapshots    /context-map scan N [ABSOLUTE_ROOT]   /context-map scan-confirm FILE_NUMBER...   /context-map remove N confirm',
   'Task files   /context-map import N ["FILE_ID", ...]   /proposal-files lists file IDs',
@@ -59,9 +63,9 @@ const canFindOptions=(goal:Data)=>goal.goalId&&goal.revision&&goal.reviewToken&&
 const visible=(text:string)=>JSON.stringify(text).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,c=>
   c.split('').map(unit=>'\\u'+unit.charCodeAt(0).toString(16).padStart(4,'0')).join(''));
 type ChangeSelection={input:Data;fileIds:Set<string>;requirement?:string;repairKey?:string};
-type ChangeRequest={format:'coordinated-v1';text:string;context:string};
+type ChangeRequest={format:'coordinated-v1'|'regions-v1';text:string;context:string};
 function changeRequest(value:unknown):ChangeRequest{
-  if(!isRecord(value)||value.format!=='coordinated-v1'||typeof value.text!=='string'||!value.text||value.text.length>1000||
+  if(!isRecord(value)||value.format!=='coordinated-v1'&&value.format!=='regions-v1'||typeof value.text!=='string'||!value.text||value.text.length>1000||
     typeof value.context!=='string'||!value.context||value.context.length>6000)throw Error('A model request is unavailable for this selection. Review manual edits with /delivery change-preview.');
   only(value,'format text context');
   return {format:value.format,text:value.text,context:value.context};
@@ -83,9 +87,12 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
   let researchTurn:ResearchTurn|undefined,researchReview:ResearchReview|undefined;
   let connectorReview:ConnectorReview|undefined,reviewEpoch=0;
+  // These invitations last one command only. Do not retain raw resource text.
+  let pendingResource:Data|undefined,pendingRevision:Data|undefined,pendingIntake:Data|undefined;
   function cancelReviews(sending?:ResearchReview){
     const pending=researchReview;
     researchReview=connectorReview=undefined;
+    pendingResource=pendingRevision=pendingIntake=undefined;
     reviewEpoch++;
     // Revoke only this handle. A later preview may already be open when
     // the daemon sees this notification.
@@ -120,17 +127,28 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     reversalPending=false;
   }
 
+  function showIntake(plan:Data){
+    if(plan.version!==1||!plan.inputs?.length||!plan.basis)throw Error('Reopen the intake and review current evidence.');
+    for(const input of plan.inputs)say('Provider',input.kind,visible(input.transition),input.freshness,
+      '· reported',visible(input.reportedAt),'· received',new Date(input.receivedAt).toISOString(),'·',input.fileId);
+    for(const gap of plan.gaps)say('Gap',visible(gap));
+    if(plan.omitted)say('Other observations outside the selection',plan.omitted);
+    if(plan.validUntil)say('Next freshness check',new Date(plan.validUntil).toISOString());
+  }
   function presentGoal(result:Data){
     connectorReview=undefined;
     report=undefined;
     goal=result;
     say(result.outcome,'·',result.status,'· revision',result.revision,'·',result.goalId);
     if(result.reason)say(result.reason);
+    if(result.intake)showIntake(result.intake);
     for(const [i,resultRow] of (result.results??[]).entries()){
       say('Check',i+1,result.criteria[i].query,'·',resultRow.status,resultRow.reason);
       for(const cite of resultRow.evidence??[])say('Evidence',cite.name??cite.sourceId,'· revision',cite.revision,
         cite.line?'· line '+cite.line:'',cite.excerpt??'');
     }
+    for(const [i,r] of (result.resources??[]).entries())
+      say('Private copy',i+1,visible(r.name),'·',visible(r.source),'·',r.bytes,'bytes ·',new Date(r.observedAt).toISOString(),'· /goal forget-resource '+(i+1));
     if(result.budget)say('Read budget',result.budget.spentCalls,'of',result.budget.calls,'reads ·',result.budget.spentBytes,'of',result.budget.bytes,'bytes');
     for(const node of result.nodes??[])say('Read',node.name??node.sourceId,'·',node.bytes,'bytes');
     if(result.previewId)say('Use /goal run confirm to approve the displayed reads.');
@@ -171,6 +189,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       for(const item of check.connectors)say('Advertised MCP name',visible(item.name),'·',item.kind,'·',visible(item.source));
     }
     if(checks.some(row=>row.skills.length))say('Recheck skill conditions and controls with /adaptive skill.get {"skillId":"..."}.');
+    if(compare&&catalog.resources?.length){
+      for(const [i,r] of catalog.resources.entries())
+        say('Resource',i+1,visible(r.name),'·',visible(r.source),'·',visible(r.endpoint),'·',visible(r.mimeType));
+      say('Use /goal resource N next to request one text resource from its endpoint. Rig sends no goal text and invokes no tools.');
+      if(catalog.omittedResources)say('Other text resources outside this list',catalog.omittedResources);
+      pendingResource={projectId,selected,expiresAt,choices:catalog.resources};
+    }
     if(offer)connectorReview={projectId,goalId,revision,reviewToken,expiresAt,sources:[...catalog.sources],token:catalog.token};
   }
   async function goalResult(operation:string,input:Data){
@@ -180,12 +205,61 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(!goalId)throw Error('The local change was recovered. Use /goals to reopen the latest result.');
     return presentGoal(await call('goal.get',{goalId}));
   }
-  async function goalCommand(cmd:string,arg:string,review?:ConnectorReview){
+  async function resourceCommand(selected:Data,action:string,rest:string,pending?:Data){
+    const projectId=project(),epoch=reviewEpoch;
+    if(!projectId)throw Error('Open a local project first.');
+    const base={goalId:selected.goalId,expectedRevision:selected.revision,reviewToken:selected.reviewToken};
+    report=undefined;
+    if(action==='forget-resource'&&rest!=='confirm'){
+      const item=itemAt(selected.resources??[],rest,'a saved resource');
+      say('Remove the private copy of',visible(item.name),'from',visible(item.source),'and invalidate related evidence and decisions?');
+      pendingResource={projectId,selected,expiresAt:Date.now()+60000,forget:{resourceId:item.resourceId,resourceRevision:item.revision}};
+      say('Use /goal forget-resource confirm next to remove this copy.');
+      return;
+    }
+    if(!pending||pending.projectId!==projectId||pending.selected!==selected||pending.expiresAt<=Date.now())
+      throw Error('Review the current goal and the selected resource again.');
+    if(action==='resource'&&pending.choices){
+      const choice=itemAt(pending.choices,rest,'a resource');
+      const preview=await call('goal.resourcePreview',{...base,resourceToken:choice.resourceToken});
+      const {previewId,previewDigest,expiresAt}=preview;
+      if(epoch!==reviewEpoch||goal!==selected||project()!==projectId||preview.goalId!==base.goalId||
+        preview.revision!==base.expectedRevision||preview.verification!=='supplied_text_only'||
+        !Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()||pending.expiresAt<=Date.now()||
+        ['name','source','endpoint','protocol','mimeType'].some(key=>choice[key]!==preview[key]))
+        throw Error('The selection changed. Compare names again.');
+      say('Untrusted supplied text ·',visible(choice.name),'·',visible(choice.source),'·',visible(choice.endpoint));
+      say(visible(preview.text));
+      say('Use /goal keep-resource confirm next to save this private copy for this goal. This replaces an earlier copy and resets related decisions. Text is excluded from designs and reports.');
+      pendingResource={projectId,selected,expiresAt,keep:{previewId,previewDigest}};
+      return;
+    }
+    const save=action==='keep-resource',fields=save?pending.keep:pending.forget;
+    if(!fields||rest!=='confirm'||!['keep-resource','forget-resource'].includes(action))
+      throw Error('Review the selected resource again before confirming.');
+    await call(save?'goal.resourceSave':'goal.resourceForget',{...base,...fields});
+    goal=undefined;
+    return presentGoal(await call('goal.get',{goalId:base.goalId}));
+  }
+  async function goalCommand(cmd:string,arg:string,review?:ConnectorReview,resource?:Data,intake?:Data){
     if(cmd==='/goals'){
-      goals=(await call('goal.list')).goals;
+      const result=await call('goal.list');
+      goals=result.goals;
+      if(result.intakePlan){
+        const plan=result.intakePlan;
+        say('Review a separate goal for later incident observations.',visible(plan.outcome));
+        showIntake(plan);
+        for(const check of plan.criteria)say('Check',check.sourceKind,visible(check.query),...check.sourceIds);
+        say('Use /goal follow-up confirm next to create this private goal without starting any reads.');
+        pendingIntake={projectId:project(),basis:plan.basis,expires:Math.min(plan.validUntil??Infinity,Date.now()+60000)};
+      }
       for(const [i,row] of goals.entries())say(i+1,row.outcome,'·',row.status,'·',row.goalId);
       say(goals.length?'Use /goal N to inspect, or /goal new OUTCOME.':'Create a goal with /goal new OUTCOME.');
       return;
+    }
+    if(arg==='follow-up confirm'){
+      if(!intake||intake.projectId!==project()||intake.expires<=Date.now())throw Error('Review new incident observations with /goals first.');
+      return goalResult('goal.open',{intakeBasis:intake.basis});
     }
     if(/^\d+$/.test(arg))return presentGoal(await call('goal.get',{goalId:itemAt(goals,arg,'a goal number').goalId}));
     const [action,rest]=word(arg);
@@ -214,6 +288,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(!goal)throw Error('Use /goals and /goal N, or /goal new OUTCOME.');
     const base={goalId:goal.goalId,expectedRevision:goal.revision};
     if(!action)return presentGoal(await call('goal.get',{goalId:goal.goalId}));
+    if(['resource','keep-resource','forget-resource'].includes(action))return resourceCommand(goal,action,rest,resource);
     if((action==='options'||action==='connectors')&&!rest)return goalOptions(goal,action==='connectors',review);
     if((action==='report'||action==='design')&&!rest){
       report=await call('goal.report',{...base,...(action==='design'&&{format:'design'})});
@@ -237,7 +312,17 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return goalResult('goal.decide',{...base,criterionId:row.criterionId,reviewToken:goal.reviewToken,verdict,reason});
     }
     if(action==='preview'&&!rest)return goalResult('goal.preview',base);
-    if(action==='revise'&&rest)return goalResult('goal.revise',{...base,outcome:rest});
+    if(action==='revise-checks'&&rest){
+      const record=decode(rest);
+      only(record,'outcome criteria');
+      if(!Array.isArray(record.criteria)||!record.criteria.length)throw Error('Supply the full set of checks to replace.');
+      return goalResult('goal.revise',{...base,reviewToken:goal.reviewToken,...record});
+    }
+    if(action==='revise'&&rest){
+      if(!goal.automaticCriteria)
+        say('Changing the outcome only. Explicit checks stay the same. Use /goal revise-checks to replace them.');
+      return goalResult('goal.revise',{...base,reviewToken:goal.reviewToken,outcome:rest});
+    }
     if(action==='run'&&rest==='confirm'&&goal.previewId){
       const {previewId}=goal;
       goal=undefined;
@@ -269,9 +354,60 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(!sources.length)say('Use /context-map add KIND NAME to review a binding.');
     else say('Use /context-map scan N to review a local folder or /graph to open the map.');
   }
-  async function contextCommand(arg:string){
+  async function revisionCommand(action:string,rest:string,pending?:Data){
+    const projectId=project(),epoch=reviewEpoch;
+    if(!projectId)throw Error('Open a local project first.');
+    if(action==='revisions-status'&&!rest){
+      const row=await call('context.revisionStatus');
+      say('Revision watch',row.state,'·',row.polls??0,'polls ·',row.changes??0,'updates',row.error??'');
+      if(row.running&&epoch===reviewEpoch&&projectId===project()){
+        say('Watching',visible(row.target.repository),'·',visible(row.target.ref),'until',new Date(row.deadline).toISOString());
+        pendingRevision={projectId,watchId:row.watchId,expiresAt:row.deadline};
+        say('Use /context-map revisions-stop confirm next to stop this watch.');
+      }
+      return;
+    }
+    if(rest==='confirm'&&pending&&pending.projectId===projectId&&pending.expiresAt>Date.now()){
+      if(action==='revisions-stop'&&pending.watchId){
+        await call('context.revisionStop',{watchId:pending.watchId});
+        say('Revision watch stopped.');
+        return;
+      }
+      if(action==='revisions-apply'&&pending.previewId){
+        const row=await call('context.revisionApply',{previewId:pending.previewId});
+        say(row.recovered?'Review the current revision state.':'Saved supplied observations locally.');
+        if(row.watchId||row.recovered)say('Use /context-map revisions-status to check the watch.');
+        return showSources();
+      }
+    }
+    if(action!=='revisions')throw Error('Review a preview or use /context-map revisions-status immediately before confirmation.');
+    const parts=rest.split(/\s+/);
+    const watch=parts.at(-3)==='watch'?{interval:Number(parts.at(-2)),seconds:Number(parts.at(-1))}:undefined;
+    if(watch)parts.splice(-3);
+    if(![4,6].includes(parts.length)||!/^\d+$/.test(parts[2]))throw Error('Use /context-map revisions SERVICE_N REPO_N PORT REF [SERVICE ENV] [watch INTERVAL SECONDS].');
+    const [sourceNumber,repoNumber,port,ref,service,environment]=parts;
+    const source=itemAt(sources,sourceNumber,'a service reference'),repo=itemAt(sources,repoNumber,'a repository');
+    const request={generation:mapGeneration,sourceId:source.id,version:source.version,repositorySourceId:repo.id,
+      port:Number(port),ref,...(service&&{service,environment}),...(watch&&{watch})};
+    const row=await call('context.revisionPreview',request);
+    const {target,expiresAt,previewId}=row;
+    if(epoch!==reviewEpoch||projectId!==project()||row.generation!==mapGeneration||row.verification!=='supplied_observation'||
+      !target||target.sourceId!==source.id||target.repositorySourceId!==repo.id||target.repository!==repo.name||
+      target.port!==request.port||target.ref!==ref||target.service!==service||target.environment!==environment||
+      row.watch?.interval!==watch?.interval||row.watch?.seconds!==watch?.seconds||!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now())
+      throw Error('Refresh /context-map and review the revision source again.');
+    say('Supplied by http://127.0.0.1:'+target.port+'/rig/v1/revisions · review before saving. No checkout or deployment changes.');
+    say(visible(source.name),'·',visible(repo.name),'·',visible(row.remote.ref),'·',row.remote.commit,'·',new Date(row.remote.observedAt).toISOString());
+    if(row.deployment)say('Deployment',visible(row.deployment.service),visible(row.deployment.environment),visible(row.deployment.deploymentId),
+      row.deployment.commit,visible(row.deployment.artifact),new Date(row.deployment.observedAt).toISOString());
+    if(watch)say('Refresh this selection every',watch.interval,'seconds for up to',watch.seconds,'seconds while Rig runs.');
+    pendingRevision={projectId,previewId,expiresAt};
+    say('Use /context-map revisions-apply confirm next to save these reports'+(watch?' and start watching.':'.'));
+  }
+  async function contextCommand(arg:string,pending?:Data){
     const [action,rest]=word(arg);
     if(!action)return showSources();
+    if(action.startsWith('revisions'))return revisionCommand(action,rest,pending);
     if(action==='add'){
       const [kind,name]=word(rest);
       if(!['repo','folder','link','service'].includes(kind)||!name)throw Error('Use /context-map add repo|folder|link|service NAME.');
@@ -544,7 +680,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(check){
       say(check.compiler,'·',check.status,'·',check.summary);
       if(check.status!=='unavailable')say('Errors before',check.baselineCount,'· Proposed',check.candidateCount);
-      say('Selected files and ES2022 types only. No project configuration, dependencies or project code execution.');
+      say('Type checked',check.typedFiles,'· Parsing only',check.syntaxOnlyFiles,'· Missing references',check.missingDependencies,
+        '· Removed references',check.droppedDependencies);
+      say('Selected files only. No project configuration, external dependencies or project code execution.');
       for(const row of check.findings)say(row.status,'TS'+row.code,visible(row.name),row.line+':'+row.column,visible(row.message));
       if(check.truncated)say('Showing the first 24 findings.');
       if(selection.repairKey)say('Use /delivery change-repair to review a one-time Code request based on these errors.');
@@ -591,6 +729,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     current();
     if(opened.basis!==basis)throw Error('The selected files changed. Reopen the selection to review the latest revisions.');
     const request=changeRequest(opened.modelRequest);
+    if(!!openFields.focus!==(request.format==='regions-v1')||digest(openFields.focus??null)!==digest(opened.focus??null))
+      throw Error('The selection changed. Choose line ranges again.');
     if(!sending){
       const {sendKey}=opened;
       if(typeof sendKey!=='string'||!sendKey)throw Error('The coding request is unavailable. Review the selection again.');
@@ -601,7 +741,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       modelReview={selection,epoch,projectId,request,revision,destination,sendKey,repairKey};
       return;
     }
-    if(request.text!==reviewed!.request.text||request.context!==reviewed!.request.context)
+    if(request.format!==reviewed!.request.format||request.text!==reviewed!.request.text||request.context!==reviewed!.request.context)
       throw Error('The model request changed. Review the request again.');
     selection.repairKey=undefined;
     const controller=modelSend=new AbortController();
@@ -670,6 +810,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Choose one to six existing source, test or contract IDs from /proposal-files. For a requirement, choose a ticket or decision without a draft.');
       say('Delivery keeps the saved requirement link. To refresh it, select the current requirement and preview the affected drafts, even if the text is unchanged.');
       say('Use /delivery change-open {"fileIds":["FILE_ID"],"requirementFileId":"OPTIONAL_ID"}');
+      say('For selected lines, include "focus":{"version":1,"ranges":[{"fileId":"FILE_ID","startLine":4,"endLine":7}]} with one inclusive range per file in order. Only those lines and explicit context go to Code.');
       say('Then /delivery change-preview {"edits":[{"fileId":"FILE_ID","text":"complete replacement text"}]}. Include every selected file once, including unchanged files.');
       say('Enter newlines inside JSON strings as \\n. To request a model proposal, include an instruction, design sections or requirementFileId when opening the files, then use /delivery change-model.');
       say('Review each diff and check, then /delivery change-save confirm. Use /delivery cancel-preview to discard this review.');
@@ -679,7 +820,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='change-open'){
       changeSet=changeReview=tapReview=undefined;
       const {sections,discussions,...fields}=decode(body);
-      only(fields,'fileIds requirementFileId instruction');
+      only(fields,'fileIds requirementFileId instruction focus');
       if(sections!==undefined||discussions!==undefined)fields.design=selectedPassages(sections,discussions);
       const {fileIds,requirementFileId}=fields;
       if(!Array.isArray(fileIds)||fileIds.length<1||fileIds.length>6||fileIds.some(id=>typeof id!=='string'||!id)||
@@ -691,6 +832,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(epoch!==modelEpoch||projectId!==project())throw Error('The selection changed. Open the files again.');
       const opened=await call('delivery.changeOpen',input);
       if(epoch!==modelEpoch||projectId!==project())throw Error('The selection changed. Open the files again.');
+      if(digest(opened.focus??null)!==digest(fields.focus??null))throw Error('Reopen and review the selected lines.');
       if(fields.design){
         if(!opened.design||opened.design.revision!==fields.design.revision||opened.design.selection.documentId!==fields.design.documentId)
           throw Error('The saved design changed. Choose the passages again.');
@@ -700,7 +842,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         say('Requirement',opened.requirement.name,'·',opened.requirement.fileId,'· revision',opened.requirement.revision,'· draft',opened.requirement.draftRevision);
         for(const line of opened.requirement.text.split('\n'))say(line);
       }
-      for(const file of opened.files){
+      for(const [index,file] of opened.files.entries()){
+        const range=opened.focus?.ranges[index];
+        if(range)say('Selected lines',range.startLine,'through',range.endLine,'· surrounding text must stay unchanged.');
         say(file.kind,file.name,'·',file.fileId,'· revision',file.revision,'· draft',file.draftRevision);
         for(const line of file.text.split('\n'))say(line);
       }
@@ -739,6 +883,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Use /delivery tap-preview {"selection":{"stage":"candidate","checkId":"unit","checkDigest":"CHECK_DEFINITION_DIGEST","observer":"engineer","receiptId":"run-1","observedAt":1700000000000},"raw":"COMPLETE TEST REPORT"}');
       say('Choose a test check and paste the matching report as a JSON string. Escape quotes and encode newlines as \\n.');
       say('Node accepts flat TAP v13 with plan and totals. Go accepts complete go test -json streams. Subtests and repeats count separately. Empty packages count as skipped.');
+      say('For complete JUnit XML, include "format":"junit-xml" inside selection. Swift and JVM require this choice.');
       say('Python accepts full pytest-json-report output with every collected test and its stages. Expected failures and unexpected passes count as skipped.');
       say('Use the actual observation time in epoch milliseconds, the check definition digest, and output you already have. Optional diagnostic fields are fileId, line and message.');
       say('Optional policy, previousDeliveryId and evidenceFileIds select the retest basis. For repairs, include the original and subsequent report IDs together. Defaults use the saved repair and reviewed policy.');
@@ -751,7 +896,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       const fields=decode(body);
       only(fields,'selection raw policy evidenceFileIds previousDeliveryId');
       if(!isRecord(fields.selection)||typeof fields.raw!=='string')throw Error('Provide a test report and observer selection. See /delivery tap-preview help.');
-      only(fields.selection,'stage checkId checkDigest observer receiptId observedAt diagnostic');
+      only(fields.selection,'stage checkId checkDigest observer receiptId observedAt diagnostic format');
       const policy=fields.policy??manifest?.policy??delivery.repair?.policy;
       if(!policy)throw Error('Supply a policy or review one with /delivery manifest POLICY_JSON.');
       const evidenceFileIds=fields.evidenceFileIds??delivery.repair?.evidenceFileIds;
@@ -874,7 +1019,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(delivery.repair)say('Repair of',delivery.repair.previousDeliveryId,'· retest',delivery.repair.checkId,'with /delivery assess. Retain the original report IDs',...delivery.repair.evidenceFileIds);
       if(delivery.reviewedChecks){
         say('Supplied checks in this private review. Rig ran no tests.');
-        for(const row of delivery.reviewedChecks.observations)say(row.trial,row.stage,row.checkId,row.outcome,visible(row.observer),visible(row.receiptId));
+        for(const row of delivery.reviewedChecks.observations){
+          say(row.trial,row.stage,row.checkId,row.outcome,visible(row.observer),visible(row.receiptId));
+          const t=row.testReport;
+          if(t)say('Supplied',t.format,'·',t.total,'total ·',t.passed,'passed ·',t.failed,'failed ·',t.skipped,'skipped');
+        }
       }
       if(delivery.proof?.current)say('Use /delivery patch or /delivery patch reverse to inspect a private Git patch. /delivery compare previews a one-time folder read.');
       say('Use /delivery manifest help, /delivery runner help, /delivery correlate help or /delivery preview-reversal.');
@@ -982,6 +1131,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       const {evidenceFileIds,...policy}=decodeIntegerRecord(body);
       runner={...await call('delivery.runnerPacket',{...base,policy,evidenceFileIds}),policy};
       say('Runner packet',runner.packetDigest,'·',runner.admission.reason);
+      if(runner.producerPacket){
+        say('Portable check packet · v2 · ./rig producer-result compares reports offline. No worker runs.');
+        say(JSON.stringify(runner.producerPacket));
+      }
       say('Recorded gate',runner.runtime.gate.state,'·',runner.runtime.gate.reason);
       say('Toolchain',runner.recipe.toolchain,'·',runner.recipe.runtimeQualification);
       for(const [key,value] of Object.entries(runner.recipe.ceilings))say(key,value);
@@ -1004,6 +1157,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Attempt',result.attempt.attemptId,'· epoch',result.attempt.epoch,'·',result.observations.length,'observations.');
       for(const key of ['policy','packetDigest','attempt','evidenceFileIds','observations'])
         say(key,visible(JSON.stringify(result[key])));
+      if(result.legacyCheckpoint)say('Legacy checkpoint · read-only. Use a new packet for a new commitment.');
       if(result.checkpointUnchanged)say('The supplied records are already saved.');
       if(result.checkpointDigest&&!result.checkpointUnchanged){
         say('Use /delivery runner-save confirm to keep these supplied records in private project Files. No worker will run.');
@@ -1157,12 +1311,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   async function advanced(arg:string){
     const [operation,body]=word(arg);
     if(!operation){
-      for(const name of Object.keys(adaptiveFields))if(!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
+      for(const name of Object.keys(adaptiveFields))if(!/^(goal\.resource|context\.revision)/.test(name)&&!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
         !shortlistOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
       say('Use /adaptive OPERATION JSON for an available operation.');
       return;
     }
     if(shortlistOperations.has(operation))throw Error('Use /research answer followed by /research answer confirm, or /research review followed by /research select confirm.');
+    if(/^(goal\.resource|context\.revision)/.test(operation))throw Error('Use /goal or /context-map to review the selected source and its scope first.');
+    if(operation==='goal.open'&&body&&decode(body).intakeBasis!==undefined)throw Error('Use /goals to review later observations before creating a follow-up.');
     if(operation==='goal.options')throw Error('Use /goal options and review the listed sources before /goal connectors.');
     if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
     if(operation==='delivery.compareFiles'||operation==='delivery.recoveryPatch')throw Error('Use /delivery compare after recording a private delivery review.');
@@ -1209,12 +1365,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(cmd!=='/delivery'||arg!=='runner-save confirm')pendingRunner=undefined;
       const reviewed=cmd==='/research'&&(arg==='select confirm'||arg==='answer confirm')?researchReview:undefined;
       const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
+      const resource=pendingResource,revision=pendingRevision,intake=pendingIntake;
       cancelReviews(reviewed);
       if(cmd!=='/delivery'||!(arg==='change-send confirm'&&modelReview||arg==='repair-send confirm'&&repairReview))cancelModel();
       if(cmd==='/adaptive')return advanced(arg);
       if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');
-      if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg,connectors);
-      if(cmd==='/context-map')return contextCommand(arg);
+      if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg,connectors,resource,intake);
+      if(cmd==='/context-map')return contextCommand(arg,revision);
       if(cmd==='/graph')return graphCommand(arg);
       if(cmd==='/impact')return impactCommand(arg);
       if(cmd==='/delivery'||cmd==='/deliveries')return deliveryCommand(cmd,arg);

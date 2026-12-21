@@ -32,7 +32,7 @@ type Status = 'ready'|'inactive'|'paused';
 type ReviewCase = {kind:'fresh'|'negative'|'drift'; input:Input; expected:Status};
 type Skill = {
   revision:string; candidate:Version; activeRevision:string|null; withdrawn:boolean;
-  review?:{revision:string; reviewedAt:number; comparisons:Data[]};
+  review?:{revision:string; reviewedAt:number; comparisons:Data[]; origin?:Origin};
 };
 
 function label(value:unknown) {
@@ -211,6 +211,29 @@ function skillHeads(db:DatabaseSync,p:string,principal:string){
     }));
 }
 
+// Called after a correction or withdrawal in the same transaction. The old
+// candidate and review can belong to distinct private sessions. Return only
+// their scope, never a lesson, demonstration, comparison or parameter value.
+export function priorSkillSteps(db:DatabaseSync,p:string,principal:string,skillId:string){
+  const row=db.prepare(`SELECT action,
+    json_extract(body,'$.candidate.revision') AS candidate,
+    json_extract(body,'$.candidate.origin.taskId') AS teachTask,
+    json_extract(body,'$.candidate.origin.sessionId') AS teachSession,
+    json_extract(body,'$.review.origin.taskId') AS reviewTask,
+    json_extract(body,'$.review.origin.sessionId') AS reviewSession
+    FROM adaptive_skill_events WHERE project_id=? AND principal_id=? AND skill_id=?
+    ORDER BY revision DESC LIMIT 1 OFFSET 1`).get(p,principal,skillId);
+  if(!row)return [];
+  const steps:{op:string;taskId:string;sessionId:string}[]=[];
+  // The initial teaching is the only positive teach event. A correction
+  // already interrupted the previous candidate's sequence.
+  if(row.candidate==='1'&&typeof row.teachTask==='string'&&typeof row.teachSession==='string')
+    steps.push({op:'skill.teach',taskId:row.teachTask,sessionId:row.teachSession});
+  if(row.action==='reviewed'&&typeof row.reviewTask==='string'&&typeof row.reviewSession==='string')
+    steps.push({op:'skill.review',taskId:row.reviewTask,sessionId:row.reviewSession});
+  return steps;
+}
+
 // Discovery is stricter than manual reuse. A pending correction may indicate
 // changed conditions, so never recommend its candidate or its older approval.
 export function reviewedLessons(db:DatabaseSync,p:string,ctx:Data,now:number){
@@ -333,8 +356,9 @@ export function skills(db:DatabaseSync,p:string,ctx:Data) {
       const active=state.activeRevision===null?undefined:row(skillId,state.activeRevision).candidate.lesson;
       if(assess(state.candidate.lesson,state.candidate.lesson.demonstration).status!=='ready')stale();
       const comparisons=compare(state.candidate.lesson,active,a.cases);
+      const reviewed=origin();
       return save(skillId,{...state,revision,activeRevision:state.candidate.revision,
-        review:{revision:state.candidate.revision,reviewedAt:Date.now(),comparisons}},'reviewed');
+        review:{revision:state.candidate.revision,reviewedAt:reviewed.recordedAt,origin:reviewed,comparisons}},'reviewed');
     }
     return missing();
   }

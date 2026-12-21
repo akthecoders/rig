@@ -196,6 +196,28 @@ struct AdaptiveRows<Content: View>: View {
     }
 }
 
+struct GoalResourceChoice: Identifiable {
+    let id, source, name, endpoint, protocolName, mimeType: String
+
+    init(_ descriptor: Record, sources: [String]) throws {
+        id = descriptor.str("resourceToken")
+        source = descriptor.str("source")
+        name = descriptor.str("name")
+        endpoint = descriptor.str("endpoint")
+        protocolName = descriptor.str("protocol")
+        mimeType = descriptor.str("mimeType")
+        guard !id.isEmpty, !name.isEmpty, sources.contains(source),
+              ["current","legacy"].contains(protocolName),
+              ["text/plain","text/markdown","application/json"].contains(mimeType),
+              let port = URLComponents(string:endpoint)?.port, (1024...65535).contains(port),
+              endpoint == "http://127.0.0.1:\(port)/mcp" else { throw BridgeError.failed }
+    }
+    func matches(_ row: Record) -> Bool {
+        source == row.str("source") && name == row.str("name") && endpoint == row.str("endpoint") &&
+            protocolName == row.str("protocol") && mimeType == row.str("mimeType")
+    }
+}
+
 // This is an ephemeral display for one goal revision, separate from the
 // reviewed read plan, its authorization and its evidence.
 struct GoalOptionReview: Identifiable {
@@ -205,6 +227,8 @@ struct GoalOptionReview: Identifiable {
     let sources: [String]
     let token: String
     let expiry: Date
+    let resources: [GoalResourceChoice]
+    let omittedResources: Int
 
     static func available(_ goal:Record) -> Bool {
         ["open","partial","blocked","preview"].contains(goal.str("status")) &&
@@ -226,6 +250,14 @@ struct GoalOptionReview: Identifiable {
               }) else { throw BridgeError.failed }
         self.checks = checks
         self.sources = sources
+        let choices = catalog.rows("resources")
+        guard catalog["resources"] == nil || compared && catalog["resources"] is [Record] && choices.count <= 32,
+              Set(choices.map { $0.str("resourceToken") }).count == choices.count else { throw BridgeError.failed }
+        resources = try choices.map { try GoalResourceChoice($0,sources:sources) }
+        if let value = catalog["omittedResources"] {
+            guard compared, let count = value as? Int, count >= 0 else { throw BridgeError.failed }
+            omittedResources = count
+        } else { omittedResources = 0 }
         status = catalog.str("status")
         token = compared ? "" : catalog.str("token")
         goalId = result.str("goalId")
@@ -238,10 +270,39 @@ struct GoalOptionReview: Identifiable {
     }
 }
 
+struct GoalResourceReview {
+    let choice: GoalResourceChoice
+    let id, digest, text: String
+    let observed, expiry: Date
+
+    init(_ row: Record, choice: GoalResourceChoice, options: GoalOptionReview, goal: Record) throws {
+        self.choice = choice
+        id = row.str("previewId")
+        digest = row.str("previewDigest")
+        text = row.str("text")
+        observed = Date(timeIntervalSince1970:Double(row.int("observedAt"))/1000)
+        expiry = Date(timeIntervalSince1970:Double(row.int("expiresAt"))/1000)
+        guard row.int("version") == 1, row.str("verification") == "supplied_text_only",
+              row.str("goalId") == options.goalId, row.str("revision") == options.revision,
+              options.current(goal,now:observed), choice.matches(row), observed.timeIntervalSince1970 > 0,
+              expiry > .now, expiry > observed, !id.isEmpty, !text.isEmpty, text.utf8.count <= 8192,
+              digest.count == 64, digest.allSatisfy(\.isHexDigit) else { throw BridgeError.failed }
+    }
+}
+
 private struct GoalOptionsView: View {
     let c: AdaptiveClient
     @Binding var goal: Record
+    let save: (Record) -> Void
     @State private var review: GoalOptionReview?
+    @State private var resource = ""
+    @State private var pending: GoalResourceReview?
+
+    private func clearReview() {
+        review = nil
+        resource = ""
+        pending = nil
+    }
 
     private func find(comparing previous:GoalOptionReview? = nil) {
         guard c.current, !c.busy, GoalOptionReview.available(goal) else { return }
@@ -250,7 +311,7 @@ private struct GoalOptionsView: View {
             guard review?.id == previous.id, previous.current(goal), !previous.token.isEmpty else { review = nil; return }
             fields["connectorToken"] = previous.token
         }
-        review = nil
+        clearReview()
         c.perform {
             guard goal.str("goalId") == fields.str("goalId"), goal.str("revision") == fields.str("expectedRevision"),
                   goal.str("reviewToken") == fields.str("reviewToken"), previous?.current(goal) != false else { return }
@@ -262,6 +323,68 @@ private struct GoalOptionsView: View {
                 }
             }
             review = result
+        }
+    }
+    private func read(_ choice: GoalResourceChoice, from options: GoalOptionReview) {
+        guard c.current, !c.busy, options.current(goal), review?.id == options.id, resource == choice.id else { return }
+        clearReview()
+        c.perform {
+            guard options.current(goal) else { return }
+            let fields: Record = ["goalId":options.goalId,"expectedRevision":options.revision,
+                                  "reviewToken":options.reviewToken,"resourceToken":choice.id]
+            let row = try await c.call("goal.resourcePreview",fields,task:true)
+            pending = try GoalResourceReview(row,choice:choice,options:options,goal:goal)
+        }
+    }
+    private func describe(_ choice: GoalResourceChoice) -> some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(verbatim:choice.source+" · "+choice.name).bold()
+            Text(verbatim:choice.endpoint+" · "+choice.protocolName+" · "+choice.mimeType)
+                .font(.callout.monospaced()).textSelection(.enabled)
+        }
+    }
+    @ViewBuilder private func resourcePicker(_ options: GoalOptionReview) -> some View {
+        if options.omittedResources > 0 {
+            Text("Showing \(options.resources.count) text resources, with closer matches first. Other resources omitted · \(options.omittedResources)")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        if !options.resources.isEmpty {
+            Divider()
+            Picker("Local text resource",selection:$resource) {
+                Text("Choose a listed resource").tag("")
+                ForEach(options.resources) { item in Text(verbatim:item.source+" · "+item.name).tag(item.id) }
+            }
+            if let choice = options.resources.first(where: { $0.id == resource }) {
+                describe(choice)
+                Text("Rig rechecks this server’s catalog and sends only the listed selector for one read. Your goal stays private. No tool runs.")
+                    .font(.callout)
+                HStack {
+                    Button("Read once for review") { read(choice,from:options) }
+                        .accessibilityIdentifier("rig.goal.resourcePreview")
+                    Button("Cancel",action:clearReview)
+                }
+            }
+        }
+    }
+    private func preview(_ copy: GoalResourceReview) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text("Review untrusted text").font(.headline)
+            describe(copy.choice)
+            Text("Read \(copy.observed.formatted()) · Expires \(copy.expiry.formatted(date:.omitted,time:.standard))")
+            Text(verbatim:"Digest · "+copy.digest).font(.caption.monospaced()).textSelection(.enabled)
+            Text(verbatim:copy.text).font(.body.monospaced()).textSelection(.enabled)
+                .fixedSize(horizontal:false,vertical:true).padding(10)
+                .frame(maxWidth:.infinity,alignment:.leading).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+            Text("Keep a private copy for reads in this goal only. Saving replaces any earlier copy of this resource and can reopen checks. Saving sends nothing to models and runs no tools.")
+                .font(.callout)
+            HStack {
+                Button("Save to this goal") {
+                    guard c.current, !c.busy, pending?.id == copy.id, copy.expiry > .now else { clearReview(); return }
+                    clearReview()
+                    save(["previewId":copy.id,"previewDigest":copy.digest])
+                }.accessibilityIdentifier("rig.goal.resourceSave")
+                Button("Discard",action:clearReview)
+            }
         }
     }
     private func check(_ item: Record) -> some View {
@@ -286,10 +409,14 @@ private struct GoalOptionsView: View {
             HStack {
                 Text("Options for open checks").font(.headline)
                 Spacer()
-                Button("Find options") { find() }.accessibilityIdentifier("rig.goal.findOptions")
+                if pending == nil { Button("Find options") { find() }.accessibilityIdentifier("rig.goal.findOptions") }
             }
-            Text("Suggestions run no tools, grant no access and add no evidence. Recheck conditions and current controls in Private skills before using a procedure.")
-                .font(.callout).foregroundStyle(.secondary)
+            if let pending, pending.expiry > .now {
+                preview(pending)
+            } else {
+                Text("Suggestions run no tools, grant no access and add no evidence. Recheck conditions and current controls in Private skills before using a procedure.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if let review, review.current(goal) {
                 Text(verbatim:"MCP catalog · "+review.status.replacingOccurrences(of:"_",with:" "))
                 if !review.sources.isEmpty { Text(verbatim:"MCP servers · "+review.sources.joined(separator:", ")) }
@@ -297,6 +424,7 @@ private struct GoalOptionsView: View {
                     Text("Request metadata from these servers and compare names locally. Your goal text stays in Rig.")
                     Button("Compare MCP names") { find(comparing:review) }.accessibilityIdentifier("rig.goal.compareMCPNames")
                 }
+                resourcePicker(review)
                 if review.checks.isEmpty { Text("There are no open checks to compare.") }
                 AdaptiveRows(rows:review.checks) { row in check(row) }
             }
@@ -304,10 +432,111 @@ private struct GoalOptionsView: View {
         .task(id:review?.id) {
             guard let shown = review else { return }
             do { try await Task.sleep(for:.seconds(max(0,shown.expiry.timeIntervalSinceNow))) } catch { return }
-            if review?.id == shown.id { review = nil }
+            if review?.id == shown.id { clearReview() }
         }
-        .onChange(of:c.busy) { _,busy in if busy { review = nil } }
-        .onDisappear { review = nil }
+        .task(id:pending?.id) {
+            guard let copy = pending else { return }
+            do { try await Task.sleep(for:.seconds(max(0,copy.expiry.timeIntervalSinceNow))) } catch { return }
+            if pending?.id == copy.id {
+                clearReview()
+                c.message = "The resource preview expired. Find options again for a fresh read."
+            }
+        }
+        .onChange(of:c.busy) { _,busy in if busy { clearReview() } }
+        .onDisappear(perform:clearReview)
+    }
+}
+
+private struct SavedGoalResources: View {
+    let resources: [Record]
+    let forget: (Record) -> Void
+    @State private var removing = ""
+
+    var body: some View {
+        Panel {
+            Text("Private copies in this goal").font(.headline)
+            Text("These are saved observations. Use Find options to read a fresh copy.")
+                .font(.callout).foregroundStyle(.secondary)
+            AdaptiveRows(rows:resources) { item in
+                let id = item.str("resourceId"), revision = item.str("revision")
+                let observed = Date(timeIntervalSince1970:Double(item.int("observedAt"))/1000)
+                Divider()
+                Text(verbatim:item.str("source")+" · "+item.str("name")).bold()
+                Text("\(item.str("mimeType")) · \(item.int("bytes")) bytes · \(observed.formatted())")
+                    .font(.callout)
+                Text(verbatim:"Revision · "+revision).font(.caption.monospaced()).textSelection(.enabled)
+                if !id.isEmpty && !revision.isEmpty {
+                    if removing == id {
+                        Text("Removing this copy discards its observations and can reopen checks. The server keeps its original.")
+                        HStack {
+                            Button("Remove from this goal",role:.destructive) {
+                                removing = ""
+                                forget(["resourceId":id,"resourceRevision":revision])
+                            }.accessibilityIdentifier("rig.goal.resourceForget")
+                            Button("Cancel") { removing = "" }
+                        }
+                    } else {
+                        Button("Remove copy…") { removing = id }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct IncidentGoalReview: View {
+    let plan: Record
+    let checks: [Record]
+    let status: String
+    let open: ((String) -> Void)?
+
+    private func utc(_ milliseconds: Int) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from:Date(timeIntervalSince1970:Double(milliseconds)/1000))
+    }
+    private var expired: Bool {
+        plan["validUntil"] != nil && Date.now.timeIntervalSince1970 * 1000 >= Double(plan.int("validUntil"))
+    }
+    private var title: String {
+        if open != nil { return "Review incident follow-up" }
+        if status == "cancelled" { return "Stopped incident follow-up" }
+        if status == "stale" || expired { return "Previous incident review" }
+        return "Reviewed incident evidence"
+    }
+    var body: some View {
+        Panel {
+            Text(verbatim:title).font(.headline)
+            if open != nil { Text(verbatim:plan.str("outcome")) }
+            Text("Provider snapshots · All times in UTC. Recent means reported within 15 minutes of review.")
+                .foregroundStyle(.secondary)
+            AdaptiveRows(rows:plan.rows("inputs")) { input in
+                Text(verbatim:input.str("transition")+" · "+input.str("freshness").capitalized+" at review").bold()
+                Text(verbatim:"Reported "+input.str("reportedAt")+" · Received "+utc(input.int("receivedAt"))).font(.caption)
+            }
+            if plan.int("omitted") > 0 {
+                Text("Other receipts outside this review · \(plan.int("omitted"))").font(.caption)
+            }
+            Text("Checks by snapshot type").font(.headline)
+            AdaptiveRows(rows:checks) { check in
+                Text(verbatim:check.str("sourceKind").capitalized+" · "+check.str("query"))
+            }
+            ForEach(Array((plan["gaps"] as? [String] ?? []).enumerated()),id:\.offset) { _, gap in
+                Text(verbatim:gap).font(.callout)
+            }
+            if plan["validUntil"] != nil {
+                Text(verbatim:"Review expires "+utc(plan.int("validUntil"))).font(.caption)
+            }
+            if let open {
+                if expired {
+                    Text("Review expired. Refresh the evidence.")
+                } else {
+                    Text("This creates a separate private goal. Review and confirm reads separately. Nothing goes to a model.")
+                    Button("Open reviewed follow-up") { open(plan.str("basis")) }
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("rig.goal.intakeOpen")
+                }
+            }
+        }
     }
 }
 
@@ -317,20 +546,16 @@ struct AdaptiveGoalsView: View {
         let brief: Record
         let criteria: [Record]
         let omitted: Int
-        let replacing: (id: String, revision: String)?
+        let replacing: GoalReviewBasis?
     }
 
     let c: AdaptiveClient
     @State private var saved = [Record]()
     @State private var goal: Record = [:]
+    @State private var intakePlan: Record = [:]
     @State private var files = [Record]()
-    @State private var outcome = ""
-    @State private var check = "research"
-    @State private var comparePassages = false
-    @State private var query = ""
-    @State private var file = ""
-    @State private var decisionNote = ""
-    @State private var editing = false
+    @State private var editor = GoalCriteriaDraft()
+    private var editing: Bool { editor.basis != nil }
     @State private var confirmStop = false
     @State private var report: Record = [:]
     @State private var requirementFile = ""
@@ -342,29 +567,57 @@ struct AdaptiveGoalsView: View {
 
     private func load() async throws {
         report = [:]
-        saved = try await c.call("goal.list",task:true).rows("goals")
+        intakePlan = [:]
+        let list = try await c.call("goal.list",task:true)
+        saved = list.rows("goals")
         files = try await c.call("file.list",task:true).rows("files")
         if !goal.isEmpty { goal = try await c.call("goal.get",["goalId":goal.str("goalId")],task:true) }
+        intakePlan = list.obj("intakePlan")
+    }
+    private func openIncident(_ basis: String) {
+        c.perform {
+            guard !editing, requirementReview == nil, !basis.isEmpty, basis == intakePlan.str("basis"),
+                  intakePlan["validUntil"] == nil || Date.now.timeIntervalSince1970 * 1000 < Double(intakePlan.int("validUntil")) else {
+                throw RequestError(code:"STALE_REVISION",reason:"Refresh the evidence and review the current follow-up.")
+            }
+            goal = try await c.call("goal.open",["expectedTaskRevision":c.revision,"intakeBasis":basis],task:true)
+            intakePlan = [:]
+            editor = GoalCriteriaDraft()
+            confirmStop = false
+            try await load()
+        }
     }
     private func mutate(_ verb:String, _ extra:Record = [:]) {
         let fields = ["goalId":goal.str("goalId"),"expectedRevision":goal.str("revision")].plus(extra)
         c.perform {
             goal = try await c.call("goal."+verb,fields,task:true)
-            editing = false
             try await load()
+        }
+    }
+    private func changeResource(_ operation:String, fields:Record) {
+        let id = goal.str("goalId"), revision = goal.str("revision"), token = goal.str("reviewToken")
+        guard !id.isEmpty, !revision.isEmpty, !token.isEmpty else { return }
+        let request = fields.plus(["goalId":id,"expectedRevision":revision,"reviewToken":token,"expectedTaskRevision":c.revision])
+        c.perform {
+            guard goal.str("goalId") == id, goal.str("revision") == revision, goal.str("reviewToken") == token else { return }
+            report = [:]
+            let receipt = try await c.call(operation,request,task:true)
+            guard receipt.str("goalId") == id, !receipt.str("revision").isEmpty else { throw BridgeError.failed }
+            try await load()
+            c.message = operation == "goal.resourceSave" ? "Private copy saved. Review the updated reads." : "Private copy removed."
         }
     }
 
     private func newGoal(from fileId: String = "") {
-        goal = [:]; outcome = ""; query = ""; check = "research"; file = ""; comparePassages = false
-        editing = false; report = [:]; decisionNote = ""; requirementReview = nil
+        goal = [:]; editor = GoalCriteriaDraft()
+        report = [:]; requirementReview = nil
         requirementFile = requirements.contains(where: { $0.str("fileId") == fileId }) ? fileId : ""
     }
 
     private func previewRequirement(_ fileId: String, replacing: Bool = false) {
         guard requirements.contains(where: { $0.str("fileId") == fileId }) else { return }
-        let selected: (id: String, revision: String)? = replacing ? (goal.str("goalId"), goal.str("revision")) : nil
-        guard !replacing || goal.str("status") == "stale" && goal.obj("brief").str("fileId") == fileId else { return }
+        let selected = replacing ? GoalReviewBasis(goal) : nil
+        guard !replacing || selected != nil && goal.str("status") == "stale" && goal.obj("brief").str("fileId") == fileId else { return }
         c.perform {
             requirementReview = nil
             let result = try await c.call("goal.brief", ["fileId": fileId], task: true)
@@ -383,9 +636,8 @@ struct AdaptiveGoalsView: View {
         c.perform {
             var fields: Record = ["brief": review.brief, "outcome": review.outcome, "criteria": review.criteria]
             if let replacing = review.replacing {
-                guard goal.str("goalId") == replacing.id, goal.str("revision") == replacing.revision,
-                      goal.str("status") == "stale" else { throw BridgeError.failed }
-                fields = fields.plus(["goalId": replacing.id, "expectedRevision": replacing.revision])
+                guard GoalReviewBasis(goal) == replacing, goal.str("status") == "stale" else { throw BridgeError.failed }
+                fields = fields.plus(replacing.fields)
                 goal = try await c.call("goal.revise", fields, task: true)
             } else {
                 guard goal.isEmpty, requirementFile == review.brief.str("fileId") else { throw BridgeError.failed }
@@ -410,8 +662,11 @@ struct AdaptiveGoalsView: View {
                 Text("Saving replaces these \(current.count) current checks with the \(review.criteria.count) proposed checks below.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            AdaptiveRows(rows: review.criteria) { criterion in
-                Label(criterion.str("query"), systemImage: "magnifyingglass").textSelection(.enabled)
+            ForEach(Array(review.criteria.enumerated()),id:\.offset) { index,criterion in
+                Text(verbatim:"Check \(index+1) · "+criterion.str("query")).textSelection(.enabled)
+                if criterion.int("after") > 0 {
+                    Text("Only after check \(criterion.int("after")) is satisfied.").font(.callout).foregroundStyle(.secondary)
+                }
             }
             Text("Each check looks for supporting passages outside the requirement snapshot.").font(.callout).foregroundStyle(.secondary)
             if review.omitted > 0 {
@@ -424,12 +679,27 @@ struct AdaptiveGoalsView: View {
             }
         }
     }
-    private var custom: Record {
-        var criterion: Record = ["type":check,"query":query.isEmpty ? outcome : query]
-        if !file.isEmpty { criterion["sourceIds"] = [file] }
-        else if check == "research" && comparePassages { criterion["crossCheck"] = true }
-        return ["outcome":outcome,"criteria":[criterion]]
+    private func saveEditor(_ draft: GoalCriteriaDraft) {
+        guard let fields = draft.fields(taskRevision:c.revision) else { return }
+        c.perform {
+            guard draft.basis == editor.basis, requirementReview == nil else { throw BridgeError.failed }
+            if let basis = draft.basis {
+                guard basis == GoalReviewBasis(goal), goal.obj("intake").isEmpty else { throw BridgeError.failed }
+                goal = try await c.call("goal.revise",fields,task:true)
+            } else {
+                guard goal.isEmpty else { throw BridgeError.failed }
+                goal = try await c.call("goal.open",fields,task:true)
+            }
+            editor = GoalCriteriaDraft()
+            try await load()
+        }
     }
+
+    private func decision(criterion:String, basis:GoalReviewBasis, verdict:String, reason:String) {
+        guard GoalReviewBasis(goal) == basis else { return }
+        mutate("decide",basis.fields.plus(["criterionId":criterion,"verdict":verdict,"reason":reason]))
+    }
+
     var body: some View {
         HStack {
             Menu("Saved goals") {
@@ -438,14 +708,20 @@ struct AdaptiveGoalsView: View {
                         c.perform {
                             requirementReview = nil
                             goal = try await c.call("goal.get",["goalId":g.str("goalId")],task:true)
-                            editing = false; decisionNote = ""; report = [:]
+                            editor = GoalCriteriaDraft(); report = [:]
                         }
                     }
                 }
-            }.disabled(saved.isEmpty)
-            Button("New goal",systemImage:"plus") { newGoal() }
+            }.disabled(saved.isEmpty || editing)
+            Button("New goal",systemImage:"plus") { newGoal() }.disabled(editing)
             Spacer()
             Button("Refresh",systemImage:"arrow.clockwise") { c.perform { requirementReview = nil; try await load() } }
+                .disabled(editing)
+                .help(editing ? "Cancel the current edit to refresh its evidence." : "Reload goals and evidence")
+        }
+        if !editing, requirementReview == nil, intakePlan.int("version") == 1, !intakePlan.rows("inputs").isEmpty,
+           goal.isEmpty || ["stale","cancelled"].contains(goal.str("status")) {
+            IncidentGoalReview(plan:intakePlan,checks:intakePlan.rows("criteria"),status:"",open:openIncident)
         }
         if let requirementReview {
             requirementPanel(requirementReview)
@@ -460,30 +736,8 @@ struct AdaptiveGoalsView: View {
                     Button("Review suggested checks") { previewRequirement(requirementFile) }.disabled(requirementFile.isEmpty)
                 }
             }
-            Panel {
-                Text(editing ? "Revise outcome and criteria" : "What outcome do you need?").font(.headline)
-                TextField("Desired outcome",text:$outcome,axis:.vertical).lineLimit(2...6)
-                Picker("Criterion",selection:$check) {
-                    Text("Find evidence for review").tag("research"); Text("Contains exact text").tag("contains")
-                    Text("Excludes exact text").tag("absent"); Text("Human decision").tag("human")
-                }
-                TextField("Text or review question",text:$query)
-                if check == "research" && file.isEmpty { Toggle("Look for a second distinct passage", isOn:$comparePassages) }
-                Picker("Source coverage",selection:$file) {
-                    Text("Available snapshots").tag("")
-                    AdaptiveRows(rows:files) { f in Text(verbatim:f.str("name")).tag(f.str("fileId")) }
-                }
-                HStack {
-                    Button(editing ? "Save revised criterion" : "Open goal") {
-                        if editing { mutate("revise",custom) }
-                        else { c.perform {
-                            goal = try await c.call("goal.open",custom.plus(["expectedTaskRevision":c.revision]),task:true)
-                            try await load()
-                        } }
-                    }.buttonStyle(.borderedProminent).disabled(outcome.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                    if editing { Button("Cancel") { editing = false } }
-                }
-            }
+            GoalCriteriaEditor(draft:$editor, files:files.filter { $0.str("fileId") != goal.obj("brief").str("fileId") },
+                               save:saveEditor,cancel:{ editor = GoalCriteriaDraft() })
         } else {
             Panel {
                 Text(verbatim:goal.str("outcome")).font(.title3.bold())
@@ -499,7 +753,9 @@ struct AdaptiveGoalsView: View {
                             if requirements.contains(where: { $0.str("fileId") == previous }) {
                                 Button("Review updated requirement") { previewRequirement(previous, replacing: true) }
                             }
-                            Button("Start a new goal") { newGoal(from: previous) }
+                            if goal.obj("intake").isEmpty {
+                                Button("Start a new goal") { newGoal(from: previous) }
+                            }
                         } else if status == "paused" { Button("Resume") { mutate("resume") } }
                         else {
                             if !goal.str("previewId").isEmpty {
@@ -507,21 +763,35 @@ struct AdaptiveGoalsView: View {
                             } else if !goal.rows("nodes").isEmpty {
                                 Button("Preview reads") { mutate("preview") }.buttonStyle(.borderedProminent)
                             }
-                            Button("Revise") {
-                                outcome = goal.str("outcome")
-                                let criterion = goal.rows("criteria").first ?? [:]
-                                check = criterion.str("type","research"); query = criterion.str("query")
-                                comparePassages = criterion["crossCheck"] as? Bool == true
-                                file = (criterion["sourceIds"] as? [String])?.first ?? ""; editing = true
-                            }.disabled(!goal.obj("brief").isEmpty || goal.rows("criteria").count != 1 || (goal.rows("criteria").first?["sourceIds"] as? [String] ?? []).count > 1 || goal.rows("criteria").first?["sourceKind"] != nil || goal.rows("criteria").first?["maxAgeSeconds"] != nil)
+                            if goal.obj("intake").isEmpty {
+                                Button("Revise") {
+                                    guard let draft = GoalCriteriaDraft(revising:goal) else {
+                                        c.message = "The current criteria could not be opened safely. Refresh and try again."
+                                        return
+                                    }
+                                    editor = draft
+                                    report = [:]
+                                }.accessibilityIdentifier("rig.goal.editChecks")
+                            }
                             Button("Pause") { mutate("pause") }
                         }
                         Button("Stop",role:.destructive) { confirmStop = true }
                     }
                 }
             }
+            if !goal.obj("intake").isEmpty {
+                IncidentGoalReview(plan:goal.obj("intake"),checks:goal.rows("criteria"),status:goal.str("status"),open:nil)
+            }
+            let reviewKey = [goal.str("goalId"),goal.str("revision"),goal.str("reviewToken")]
             if GoalOptionReview.available(goal) {
-                GoalOptionsView(c:c,goal:$goal).id([goal.str("goalId"),goal.str("revision"),goal.str("reviewToken")])
+                GoalOptionsView(c:c,goal:$goal) { fields in
+                    changeResource("goal.resourceSave",fields:fields)
+                }.id(reviewKey)
+            }
+            if !goal.rows("resources").isEmpty {
+                SavedGoalResources(resources:goal.rows("resources")) { fields in
+                    changeResource("goal.resourceForget",fields:fields)
+                }.id(reviewKey)
             }
             if !goal.obj("brief").isEmpty, !goal.rows("criteria").isEmpty {
                 Panel {
@@ -549,13 +819,12 @@ struct AdaptiveGoalsView: View {
                             Text(verbatim:e.str("name")+" · "+e.str("revision")+(e.int("line")>0 ? " · Line \(e.int("line"))" : "")).font(.caption.bold())
                             if !e.str("excerpt").isEmpty { Text(verbatim:e.str("excerpt")).font(.body.monospaced()).textSelection(.enabled) }
                         }
-                        if row["waiting"] as? Bool != true && ["human","research"].contains(criterion.str("type")) && !["paused","cancelled"].contains(goal.str("status")) {
-                            TextField("Reason for your decision",text:$decisionNote,axis:.vertical)
-                            HStack {
-                                ForEach(["satisfied","disproved"],id:\.self) { verdict in
-                                    Button("Mark "+verdict) { mutate("decide",["criterionId":row.str("criterionId"),"reviewToken":goal.str("reviewToken"),"verdict":verdict,"reason":decisionNote]) }
-                                }
-                            }.disabled(decisionNote.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        if row["waiting"] as? Bool != true, ["human","research"].contains(criterion.str("type")),
+                           !["paused","cancelled"].contains(goal.str("status")), let basis = GoalReviewBasis(goal) {
+                            let key = row.str("criterionId")
+                            GoalDecisionEditor { verdict, reason in
+                                decision(criterion:key,basis:basis,verdict:verdict,reason:reason)
+                            }.id(reviewKey + [key])
                         }
                     }
                 }
@@ -579,7 +848,7 @@ struct AdaptiveGoalsView: View {
                         c.message = "Saved private document "+String(created.str("documentId").prefix(8))+" in this task."
                     } }.buttonStyle(.borderedProminent)
                 }
-            }.disabled(goal.str("status") == "stale")
+            }.disabled(["stale","cancelled"].contains(goal.str("status")))
             DisclosureGroup("Plan history") {
                 AdaptiveRows(rows:goal.rows("history")) { event in
                     Text("Revision "+event.str("revision")+" · "+event.str("operation")+" · "+String((event["added"] as? [String])?.count ?? 0)+" added")

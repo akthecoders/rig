@@ -42,7 +42,17 @@ function group(scope:string, specification:string){
   }
 }
 group('Rig for Mac',String.raw`
+rig.goal.editChecks = @form
+rig.goal.saveChecks = goal.open goal.revise goal.list file.list goal.get
 rig.goal.findOptions rig.goal.compareMCPNames = goal.options
+rig.goal.intakeOpen = goal.open goal.list file.list goal.get
+rig.goal.resourcePreview = goal.resourcePreview
+rig.goal.resourceSave = goal.resourceSave goal.get goal.list file.list
+rig.goal.resourceForget = goal.resourceForget goal.get goal.list file.list
+rig.context.revisionPreview = context.revisionPreview
+rig.context.revisionApply = context.revisionApply context.revisionStatus context.list graph.neighbors file.list
+rig.context.revisionStatus = context.revisionStatus
+rig.context.revisionStop = context.revisionStop
 rig.checkpoint.evidenceSuggestion = @view preference.list work.get
 rig.checkpoint.nextStepSuggestion = @view preference.list work.get
 rig.checkpoint.dismissNextStep = preference.dismiss preference.list work.get
@@ -52,6 +62,8 @@ rig.research.sendAnswer = @provider research.answer research.check
 rig.research.sendSelection = @provider research.select research.check
 rig.research.abstention rig.research.synthesis = @view
 rig.research.cancel = research.cancel
+rig.delivery.chooseRanges = @form
+rig.delivery.applyRanges = delivery.changeOpen
 rig.delivery.reviewTypeRepair = delivery.changeOpen
 rig.delivery.reviewRepair = delivery.repairPreview
 rig.delivery.sendRepair = @provider delivery.repairSuggest
@@ -66,6 +78,10 @@ rig.delivery.compareFiles rig.delivery.compareConfirm = delivery.compareFiles
 rig.delivery.designList = delivery.designList
 rig.delivery.designRead = delivery.designRead
 rig.delivery.sendChange = @provider delivery.changeSuggest
+rig.commands.clear rig.commands.close = assistant.endDrive
+rig.commands.submit = assistant.command assistant.commandConfirm
+rig.commands.input = @form
+rig.workspace.privateCommands rig.commands.review rig.commands.summary rig.commands.detail rig.voiceWork.localCommands = @view
 rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.codeConsent = @workCode
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
@@ -83,7 +99,7 @@ adaptive-goals = goal.list
 adaptive-skills = skill.list
 all attach inbox = inbox.list
 brief triage ask-side send = assistant.route @provider
-clear close cancel workspace assistant harbor checks preview discuss back-doc body-mode checkpoint docs focus threads filter jump locate less more policy range theme panels recall replay scope guide-help voice-help private-command motion = @view
+clear workspace assistant harbor checks preview discuss back-doc body-mode checkpoint docs focus threads filter jump locate less more policy range theme panels recall replay scope guide-help voice-help private-command motion = @view
 append apply = @form
 area = @view home.save
 layout pin-panel = home.save
@@ -91,7 +107,8 @@ choose = assistant.select
 select = task.create session.open session.resume
 attach-task jump-task open preview-open preview-attach session-new session-select = session.open session.resume
 private-end = assistant.endDrive
-private-run = assistant.command assistant.commandConfirm
+close cancel = @view assistant.endDrive
+private-run = assistant.command assistant.commandConfirm @provider
 settings providers = @view @provider
 project = project.add
 feature task incident design = project.add work.create task.create
@@ -169,6 +186,11 @@ intake-inbox = inbox.list
 scan-preview = context.scanPreview
 scan-apply = context.scanApply context.list
 tracking-stop = context.trackStop context.list
+revision-open revision-edit = @view
+revision-preview = context.revisionPreview
+revision-apply = context.revisionApply context.list
+revision-status = context.revisionStatus context.list
+revision-stop = context.revisionStop context.list
 import-open = file.list
 import-apply = context.import context.list
 graph = context.list graph.neighbors
@@ -185,6 +207,11 @@ priority-preview = goal.preview
 goal-list = goal.list
 goal-open goal-refresh = goal.get
 goal-options goal-connectors = goal.options
+goal-resource-remove goal-resource-dismiss = @view
+goal-intake-open = goal.open
+goal-resource-read = goal.resourcePreview
+goal-resource-save = goal.resourceSave goal.get
+goal-resource-forget = goal.resourceForget goal.get
 goal-brief-list = file.list
 goal-brief = goal.brief file.list
 goal-new goal-edit goal-edit-cancel goal-add-criterion goal-remove-criterion goal-decision-open goal-decision-close goal-stop-prompt goal-stop-cancel goal-report-close = @form
@@ -212,7 +239,8 @@ change-start = file.list
 change-design-list = delivery.designList
 change-design-read = delivery.designRead
 change-design-clear = @form
-change-open = delivery.changeOpen
+change-focus change-focus-cancel = @form
+change-open change-focus-open change-unfocus = delivery.changeOpen
 change-model change-type-repair = @provider delivery.changeOpen
 change-preview = delivery.changePreview
 change-send = @provider delivery.changeOpen delivery.changeSuggest
@@ -315,7 +343,7 @@ run-sample = @provider
 sample settings dismiss-sample dismiss-suggestion apply-suggestion docs files close = @view
 `);
 group('Studio',`
-/absolute = @value
+/absolute /rig = @value
 /help /quit /q /focus /clear /go /draft-view /close-panel /voice = @view
 /attention /home /unseen /build /page /work /review = inbox.list work.list
 /projects /project = project.list
@@ -374,9 +402,9 @@ group('Studio',`
 /inspect = suggestion.get
 /accept /reject = suggestion.decide
 /adaptive = @view @protocol
-/goal = work.get document.create goal.options goal.get goal.brief goal.open goal.preview goal.revise goal.start goal.stop goal.resume goal.pause goal.decide goal.report
+/goal = work.get document.create goal.options goal.resourcePreview goal.resourceSave goal.resourceForget goal.get goal.brief goal.open goal.preview goal.revise goal.start goal.stop goal.resume goal.pause goal.decide goal.report
 /goals = goal.list
-/context-map = context.list context.preview context.apply context.scanPreview context.scanApply context.import context.trackStop context.remove
+/context-map = context.revisionPreview context.revisionApply context.revisionStatus context.revisionStop context.list context.preview context.apply context.scanPreview context.scanApply context.import context.trackStop context.remove
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
@@ -441,11 +469,11 @@ export function clientBinding(client:string,path:string,name:string){
 // share the enclosing component's scope. Each reviewed source file must be
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
-  ['AdaptiveDelivery.swift AdaptiveCoordinatedChange.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
-  ['AdaptiveMap.swift','Explore project sources and privately review relevant evidence','authorized snapshots, folder grants and reviewed Chat synthesis or selection','recheck source revisions and review excerpts before a new selection'],
+  ['AdaptiveDelivery.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
+  ['AdaptiveMap.swift','Explore project sources and review bounded revision observations','authorized snapshots, local source grants, selected loopback bridge and reviewed Chat evidence','recheck source revisions and review excerpts before a new selection'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],
-  ['AdaptiveWorkspace.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Choose a goal, context source, skill or delivery and review transitions','selected project, work session and explicitly reviewed model inputs','reopen the selected item and reconcile its revision'],
-  ['AssistantHome.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
+  ['AdaptiveWorkspace.swift GoalCriteriaEditor.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Review goals, selected MCP text, context sources, skills and deliveries','selected project, work session, reviewed local resource or provider input','reopen the selected item and reconcile its revision'],
+  ['AssistantHome.swift PrivateCommands.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
   ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected local HTML in the current private task','reopen the page and verify the saved procedure revision'],
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],

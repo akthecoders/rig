@@ -561,3 +561,125 @@ test('ending the foreground conversation cancels a reviewed local Code request a
   assert.equal((await open(first)).hasDraft,false);
   assert.equal((await say('Save coordinated draft')).review,undefined);
 });
+
+test('typed and spoken assignment selection resumes the original intake and never picks an unrelated goal',async t=>{
+  const {create,say,view,calls,rpc,confirm}=await fixture(t);
+  await create('Create a task named Other work');
+  const {revision,...typed}=view;
+  const command=(text:string)=>rpc('assistant.command',{...typed,text});
+  const {sampleEvents}=await import('../fixtures/events.ts');
+  await rpc('trigger.import',{event:{...sampleEvents[0],inputs:[sampleEvents[0].inputs[0]]}});
+  const item=(await rpc('inbox.list')).items.find((row:Data)=>row.reference==='RCPT-216');
+  const task={taskId:item.taskId,workItemId:item.workItemId};
+  const {incoming}=await rpc('work.get',task);
+  const another=await rpc('session.open',task);
+  assert.notEqual(incoming.sessionId,another.sessionId);
+  for(const run of [command,say]){
+    assert.match((await run('List assignments')).summary,/receipt upload/i);
+    const answer=await run('Open assignment one');
+    assert.equal(answer.selectTask.taskId,item.taskId);
+    assert.equal(answer.selectTask.sessionId,incoming.sessionId);
+  }
+  view.focus={...task,sessionId:another.sessionId};
+  assert.match((await say('Review my assignment')).summary,/original intake session/);
+  view.focus={...task,sessionId:incoming.sessionId};
+  const key={...view.focus,goalId:incoming.goalId};
+  const decoy=await rpc('goal.open',{...view.focus,expectedTaskRevision:'1',outcome:'Unrelated deadline'});
+  await rpc('file.import',{...view.focus,kind:'contract',name:'limit.md',text:'Accept receipt uploads up to 8 MiB and reject larger requests.'});
+  assert.match((await say('Review my assignment')).summary,/show assignment plan/i);
+  const plan=await say('Show assignment plan');
+  assert.match(plan.summary,/receipt upload/i);
+  assert.doesNotMatch(plan.summary,/deadline/);
+  const shown=await confirm(await say('Preview assignment reads'));
+  assert.match(shown.summary,/run assignment investigation/i);
+  assert.equal((await rpc('goal.get',key)).budget.spentCalls,0);
+  await confirm(await say('Run assignment investigation'));
+  assert.ok((await rpc('goal.get',key)).budget.spentCalls>0);
+  assert.equal((await rpc('goal.get',{...view.focus,goalId:decoy.goalId})).budget.spentCalls,0);
+  assert.deepEqual(calls,[]);
+});
+
+test('coordinated JavaScript by voice requires separate preview and save, and rejects mixed sources before Code',async t=>{
+  const requests:Data[]=[];
+  const {create,view,rpc,say,challenge,confirm}=await fixture(t,{model:'Synthetic',generate:async request=>{
+    requests.push(request);
+    return JSON.stringify({edits:[{slot:1,text:requests.length===1?'const stock=;':'const stock=9;'},
+      {slot:2,text:'const total=stock + 1;'}]});
+  }});
+  await create('Create a task named Inventory');
+  const add=async(name:string,text:string)=>(await rpc('file.import',{...view.focus,name,kind:'source',text})).fileId;
+  const id=await add('a-stock.js','const stock=1;');
+  await add('b-total.js','const total=stock;');
+  await add('other.py','total=4');
+  await add('settings.js','const privateExample=2;');
+  const open=()=>rpc('file.open',{...view.focus,fileId:id});
+  await say('List files');
+  assert.match((await say('Check files one and two')).summary,/No combined type checking/);
+  for(const n of ['three','four']){
+    const result=await say('Draft code for files one and '+n+' saying Raise the count.');
+    assert.equal(result.review,undefined);
+    assert.match(result.summary,/one language/);
+  }
+  const draft=async()=>say(await challenge(await say('Draft code for files one and two saying Raise the count.')));
+  assert.equal(requests.length,0);
+  const bad=await draft();
+  assert.match(bad.summary+' '+bad.detail,/rejected|syntax/i);
+  assert.equal((await say('Save coordinated draft')).review,undefined);
+  assert.equal((await open()).draftRevision,'0');
+  const ok=await draft();
+  assert.match(ok.summary,/save coordinated draft/i);
+  assert.equal((await open()).draftRevision,'0');
+  await confirm(await say('Save coordinated draft'));
+  assert.equal((await open()).text,'const stock=9;');
+  assert.equal(requests.length,2);
+  assert.doesNotMatch(JSON.stringify(requests),/privateExample|total=4/);
+});
+
+test('multi-language proposals describe absent compiler coverage and never auto-save those sources',async t=>{
+  const {create,view,rpc,say,challenge}=await fixture(t,{model:'Synthetic',generate:async()=>
+    JSON.stringify({edits:[{slot:1,text:'changed one'},{slot:2,text:'changed two'}]})});
+  await create('Create a task named Review');
+  for(const [i,suffix] of ['go','py','swift','rs','java'].entries()){
+    for(const name of ['first','second'])await rpc('file.import',{...view.focus,name:i+'-'+name+'.'+suffix,kind:'source',text:'original'});
+    await say('List files');
+    const request=await say('Draft code for files '+(2*i+1)+' and '+(2*i+2)+' saying Add a limit.');
+    const answer=await say(await challenge(request));
+    assert.match(answer.summary+' '+answer.detail,/proposal only|manually in Files/i,suffix);
+    assert.equal((await say('Save coordinated draft')).review,undefined);
+    assert.ok((await rpc('file.list',view.focus)).files.every((r:Data)=>!r.hasDraft));
+  }
+});
+
+
+test('private command pages pin visible items and exact names can address files beyond the first page',async t=>{
+  const {rpc,say,create,view,calls}=await fixture(t);
+  await create('Create a task named Catalog');
+  const stage=(name:string)=>rpc('file.import',{...view.focus,name,kind:'source',text:'export const n=4;'});
+  for(let n=1;n<=16;n++)await stage('row/'+String(n).padStart(2,'0')+'.ts');
+  await stage('store/count.ts');
+  await stage('view/count.ts');
+  const first=await say('List files');
+  assert.match(first.summary,/1 to 16 of 18/);
+  assert.match((await say('Next files')).detail,/1\. store\/count.ts/);
+  const checked=await say('Check files one and two');
+  assert.ok(checked.detail.includes('store/count.ts')&&checked.detail.includes('view/count.ts'));
+  assert.match((await say('Previous files')).detail,/16\. row\/16.ts/);
+  assert.match((await say('Check files fifteen and sixteen')).detail,/row\/16.ts/);
+  assert.match((await say('List files matching count')).detail,/2\. view\/count.ts/);
+  assert.match((await say('Check files count dot ts and row slash 01 dot ts')).summary,/More than one/);
+  assert.match((await say('Check files store slash count dot ts and view slash count dot ts')).detail,/view\/count.ts/);
+  await say('List files');
+  await stage('a.ts');
+  assert.match((await say('Next files')).summary,/list changed/);
+  assert.match((await say('Check files one and two')).summary,/List the current/);
+  assert.deepEqual(calls,[]);
+});
+
+test('an explicit project named Files cannot intercept an open files command inside a task',async t=>{
+  const {create,say,confirm}=await fixture(t);
+  await create('Create a feature named Inventory.');
+  const project=await confirm(await say('Create project named Files.'));
+  assert.ok(project.selectProject);
+  assert.equal((await say('Open files')).tab,'files');
+  assert.equal((await say('Open project Files')).selectProject,project.selectProject);
+});

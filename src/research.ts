@@ -6,6 +6,7 @@ import {normalizeResearch as normalize,orderResearchHits,researchAnchorMatches,r
 import {differences,statement} from './evidence-comparison.ts';
 import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,prepareResearchQuestion,privateReader,type Reader,type Focus,type Restriction} from './research-answer.ts';
 import {researchPassage} from './research-evidence.ts';
+import {negated} from './retrieval/claim-support.ts';
 export {researchAnchors,researchAnchorMatches,researchPassage,type ResearchAnchor};
 
 // Carry search context and proofs across turns. Revalidate visibility and inputs every time.
@@ -184,7 +185,7 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
     select(eligible(),{basis:selected,scopeTruncated},filter);
     for(const hit of displayed)snapshotChecks.get(hit)?.();
   }
-  const qualified=displayed.some(hit=>/\b(?:not|never|without|cannot|ruled out)\b|n['’]t\b/i.test(hit.excerpt));
+  const qualified=displayed.some(hit=>negated.test(hit.excerpt));
   const competing=differences(displayed.map(hit=>statement(hit.excerpt)));
   for(const index of competing)displayed[index].compare=true;
   const singleMatch=direct&&results.length===1&&!truncated&&!absence&&!qualified;
@@ -198,7 +199,7 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   }else if(absence)reason='Saved passages can document individual cases. Verifying absence requires complete coverage of the requested scope.';
   else if(needLive)reason='A current or exhaustive claim needs authoritative coverage. These are saved observations.';
   else if(truncated)reason='The search reached a coverage limit. Check the cited revisions or narrow the question.';
-  else if(qualified)reason='A cited passage contains an explicit negation. Read the qualifying clause before treating the match as affirmative evidence.';
+  else if(qualified)reason='A cited passage contains an explicit negation or refusal. Read the full context before treating the match as affirmative evidence.';
   else if(singleMatch)reason='One saved passage matches the search terms. No external lookup was made.';
   else if(new Set(displayed.map(hit=>hit.projectId)).size>1)
     reason='The cited passages come from different projects. Identify the intended project before combining their evidence.';

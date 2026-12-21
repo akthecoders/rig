@@ -1,23 +1,24 @@
 import {digest, fail, stale, textField, type Data} from './contracts.ts';
 import {sourceName, sourceText, unified} from './source-files.ts';
 import {resolveSelection} from './observed-screen.ts';
-import {coordinatedDraft} from './voice-work-change.ts';
+import {coordinatedDraft,sourceLanguage,sourceSelection} from './voice-work-change.ts';
 import type {VoiceResult, VoiceWork} from './voice-work.ts';
 
 type Mark = {id:string; proof:string};
+type ListPage = {start:number; filter:string; basis:string};
 type FileDraft = {file:Data; text:string; diff:string; taskRevision:string};
 type DocumentDraft = {document:Data; draft?:Data; title:string; blocks:Data[]; change:string};
 type State = {
   scope:string;
   fileId?:string; documentId?:string; threadId?:string;
-  files?:Mark[]; documents?:Mark[]; threads?:{documentId:string; list:Mark[]};
+  files?:Mark[]; documents?:Mark[]; filePage?:ListPage; documentPage?:ListPage; threads?:{documentId:string; list:Mark[]};
   fileDraft?:FileDraft; documentDraft?:DocumentDraft;
   undo?:{fileId:string; revision:string; before:string};
   documentUndo?:{documentId:string; draftId:string; revision:string; title:string; blocks:Data[]};
 };
 
-const ordinals=['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'];
-const numbers=['one','two','three','four','five','six','seven','eight','nine','ten'];
+const ordinals=['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth'];
+const numbers=['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen'];
 const clean=(s:string)=>s.trim().replace(/[.!?]+$/,'').trim();
 const key=(s:string)=>clean(s).normalize('NFC').toLowerCase();
 const shown=(s:string,n=800)=>{const chars=Array.from(s);return chars.length>n?chars.slice(0,n-1).join('')+'…':s};
@@ -68,7 +69,8 @@ const files=async(w:VoiceWork):Promise<Data[]> => (await w.call('file.list')).fi
 const docs=(w:VoiceWork)=>page(w,'document.list','documents');
 const threads=(w:VoiceWork,documentId:string)=>page(w,'thread.list','threads',{documentId});
 const taskRevision=async(w:VoiceWork):Promise<string> => (await w.call('work.get')).taskRevision;
-const mark=(rows:Data[],id:string):Mark[]=>rows.slice(0,16).map(row=>({id:row[id],proof:digest(row)}));
+const listLimit=16;
+const mark=(rows:Data[],id:string):Mark[]=>rows.slice(0,listLimit).map(row=>({id:row[id],proof:digest(row)}));
 
 function indexed(rows:Data[],name:string,list:Mark[]|undefined,id:string){
   const index=chooseIndex(name);
@@ -85,6 +87,35 @@ function named(rows:Data[],name:string,field:string,leaf=false){
   const matches=exact.length||!leaf?exact:rows.filter(row=>key(row[field].split('/').at(-1))===key(name));
   if(matches.length>1)fail(400,'More than one item has that name. Use its listed number or full name.');
   return matches[0];
+}
+
+function listPage(w:VoiceWork,s:State,rows:Data[],files:boolean,move?:string,match=''):VoiceResult{
+  const id=files?'fileId':'documentId',field=files?'name':'title',tab=files?'files':'documents';
+  const pageKey=files?'filePage':'documentPage';
+  const prior=s[pageKey];
+  if(move&&!prior)return {summary:'List '+tab+' first to choose a page.'};
+  const filter=move?prior!.filter:key(files?fileName(match):match);
+  const selected=filter?rows.filter(row=>key(row[field]).includes(filter)):rows;
+  const basis=digest(selected);
+  if(move&&prior?.basis!==basis){
+    delete s[pageKey];
+    delete s[tab];
+    return {summary:'The list changed. List '+tab+' again before using its numbers.'};
+  }
+  const start=move?prior!.start+(move==='next'?listLimit:-listLimit):0;
+  if(move&&(start<0||start>=selected.length))return {summary:'There are no more '+tab+' in that direction. The current page is unchanged.'};
+  const slice=selected.slice(start,start+listLimit);
+  s[tab]=mark(slice,id);
+  s[pageKey]={start,filter,basis};
+  if(!slice.length)return {summary:filter?'No matching '+tab+'. Try a different name.':
+    files?'There are no private snapshots in this view.':'There are no private documents in this task.'};
+  const entries=slice.map((row,i)=>(i+1)+'. '+shown(row[field],160));
+  const pages=selected.length>listLimit;
+  const label=pages?tab+' '+(start+1)+' to '+(start+slice.length)+' of '+selected.length:slice.length+' '+tab;
+  const more=start+slice.length<selected.length;
+  const navigation=pages?' Use the numbers on this page. Say '+(more?'next ':'previous ')+tab+'.':'';
+  return {summary:label+'. '+entries.slice(0,4).join('. ')+navigation,detail:entries.join('\n')+(pages?'\n'+navigation.trim():''),
+    tab,...(!files&&w.screen?.document?{display:{kind:'closeDocument'}}:{})};
 }
 
 async function file(w:VoiceWork,s:State,requested?:string){
@@ -243,7 +274,8 @@ const nameAndText=/\s*:\s*|\s+(?:saying|with text|with the text)\s+/i;
 export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const command=w.command,spoken=artifactCommand(w.text);
   const group=/^(?:draft code for|propose (?:a )?code change (?:for|to)|edit|change|update) (?:the )?(?:source )?files?\s+(.{1,180}?)(?:\s*:\s*|,?\s+(?:saying|with the instruction|to|so that)\s+)(.+)$/is.exec(spoken);
-  const requestedFiles=group?.[1].split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map(n=>n.replace(/^file\s+/i,''));
+  const groupCheck=/^(?:check|validate|inspect) (?:the )?(?:syntax (?:of|for) )?(?:source )?files (.+)$/u.exec(command);
+  const requestedFiles=(group?.[1]??groupCheck?.[1])?.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map(n=>n.replace(/^file\s+/i,''));
   const multiple=requestedFiles&&requestedFiles.length>1;
   const pairStart=/^(?:draft code for|propose (?:a )?code change (?:for|to)|edit|change|update) (?:the )?(?:source )?files\b/i.test(spoken);
   const pairReview=/^(?:read|show|inspect|check|review|what are|what is)(?: me)? (?:the |my )?(?:type(?:script)? errors?|type check|(?:coordinated|two[- ]file|typescript) (?:change|draft|diff|checks?))$/.test(command);
@@ -252,7 +284,9 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const pairDiscard=/^(?:discard|clear|cancel) (?:the )?(?:coordinated|two[- ]file|typescript) (?:draft|change)$/.test(command);
   const fromBrief=/^(?:(?:make|prepare|create|draft) (?:a )?)?(?:goal|plan) from (?:the )?(?:file|ticket|requirement)(?: (.+))?$/u.exec(command);
   const critique=/^(?:critique|find (?:risks|issues) in) (?:the )?(?:proposed|pending) (?:file|code)(?: draft| change)?$/u.test(command);
-  const listFiles=/^(?:list|show)(?: me)? (?:my |the |available )?(?:files|snapshots)$/.test(command);
+  const moveList=/^(?:(?:list|show)(?: me)? )?(?:the )?(next|previous)(?: page of)? (files|snapshots|documents|docs)$/u.exec(command);
+  const matchFiles=/^(?:list|show)(?: me)? (?:my |the |available )?(?:files|snapshots)(?: (?:matching|containing|named) (.+))?$/u.exec(command);
+  const listFiles=!!matchFiles||!!moveList&&['files','snapshots'].includes(moveList[2]);
   const readFile=/^(?:read|open|show)(?: me)? (?:the )?file(?: (.+))?$/.exec(command);
   const diff=/^(?:read|show|review)(?: me)? (?:the |my )?(?:diff|file changes|changes)(?: (?:for|in|to)(?: file)? (.+))?$/.exec(command);
   const checkFile=/^(?:check|validate|inspect)(?: the)?(?: syntax (?:for|of))? (?:file|snapshot)(?: (.+))?$/.exec(command);
@@ -265,7 +299,8 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const discardProposedFile=/^(?:discard|clear|cancel) (?:the )?(?:proposed|unsaved) (?:file|code) draft$/.test(command);
   const undoFile=/^(?:undo|revert) (?:the )?last voice (?:file|draft) change$/.test(command);
   const reviewFile=/^(?:read|show|review) (?:the )?(?:proposed|pending) (?:file|code) (?:draft|change)$/.test(command);
-  const listDocs=/^(?:show|list)(?: me)? (?:my |the |private )?(?:documents|docs)$/.test(command);
+  const matchDocs=/^(?:show|list)(?: me)? (?:my |the |private )?(?:documents|docs)(?: (?:matching|containing|named) (.+))?$/u.exec(command);
+  const listDocs=!!matchDocs||!!moveList&&!listFiles;
   const openDoc=/^(read|open|show)(?: me)? (?:the )?(document|doc)(?: (.+))?$/.exec(command);
   const readDraft=/^(?:read|show|review) (?:the |my )?(?:saved )?document draft$/.test(command);
   const createDoc=/^(?:create|make|new|add) (?:a )?(?:new )?(?:private )?(?:document|doc)(?: (?:named|called|titled))?\s+(.+)$/i.exec(spoken);
@@ -286,7 +321,7 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const finalize=/^(?:review saving|save|make) (?:the |this )?(?:private )?document (?:as )?(?:a |the )?(?:new |current )?(?:local |private )?revision$/.test(command);
   const reviewDecision=/^review (accepting|rejecting) (?:this |the )?(?:wording )?suggestion$/.exec(command);
   const decision=/^(?:accept|approve|reject|apply) (?:the )?(?:wording |document )?(?:suggestion|proposal)$/.test(command);
-  if(![multiple,pairStart,pairReview,pairRepair,pairSave,pairDiscard,fromBrief,critique,listFiles,readFile,diff,checkFile,checkProposal,repairProposal,createFile,editFile,saveFileDraft,discardProposedFile,undoFile,reviewFile,listDocs,openDoc,readDraft,
+  if(![multiple,groupCheck,pairStart,pairReview,pairRepair,pairSave,pairDiscard,fromBrief,critique,listFiles,readFile,diff,checkFile,checkProposal,repairProposal,createFile,editFile,saveFileDraft,discardProposedFile,undoFile,reviewFile,listDocs,openDoc,readDraft,
     createDoc,appendDoc,appendNamedDoc,replaceParagraph,saveDoc,undoDoc,saveDraft,reviewDoc,listThreads,openThread,readSuggestion,comment,commentParagraph,reply,
     suggestion,decision,reviewDecision,finalize].some(Boolean))return;
   if(!w.focus.taskId||!w.focus.sessionId)return {summary:'Open a task session before working with its private files and documents.'};
@@ -302,14 +337,29 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
       s.threadId=thread?.threadId;
     }
   }
-  if(multiple||pairStart){
-    if(!group||!requestedFiles||requestedFiles.length<2||requestedFiles.length>6)return {summary:'List files first, then say draft code for files one and two saying, followed by your instruction.'};
+  if(multiple||pairStart||groupCheck){
+    if(!requestedFiles||requestedFiles.length<2||requestedFiles.length>6)
+      return {summary:'List files first. Choose two to six by number, such as check files one and two.'};
     const rows=await files(w);
-    const selected=requestedFiles.map(n=>indexed(rows,n,s.files,'fileId'));
-    if(selected.some(f=>!f||f.kind!=='source'||!/\.[cm]?ts$/i.test(f.name)||/\.d\.[cm]?ts$/i.test(f.name))||
-       new Set(selected.map(f=>f?.fileId)).size!==selected.length)
-      return {summary:'Choose two to six distinct TypeScript source snapshots by their list numbers.'};
-    const fileIds=selected.map(f=>f!.fileId);
+    const resolveFile=(list:Data[],n:string)=>chooseIndex(n)===undefined?
+      named(list,fileName(n),'name',true):indexed(list,n,s.files,'fileId');
+    const selected=requestedFiles.map(n=>resolveFile(rows,n)).filter((f):f is Data=>!!f);
+    const fileIds=selected.map(f=>f.fileId);
+    if(selected.length!==requestedFiles.length||new Set(fileIds).size!==selected.length)
+      return {summary:'Choose two to six distinct snapshots by their list numbers.'};
+    if(groupCheck){
+      const details:string[]=[];
+      for(const file of selected){
+        const {checks,conflict}=await w.call('file.diff',{fileId:file.fileId});
+        if(conflict||!checks||checks.version!==1||checks.executed!==false)stale();
+        details.push(file.name+(file.hasDraft?' (saved draft)':' (snapshot)')+'. '+checks.summary+' '+checks.issues.join(' '));
+      }
+      const current=await files(w);
+      if(requestedFiles.some((n,i)=>digest(resolveFile(current,n)??null)!==digest(selected[i])))stale();
+      const boundary='Saved files only. No combined type checking, model call or execution.';
+      return {summary:boundary+' '+details.join(' '),detail:[boundary,...details].join('\n'),tab:'files'};
+    }
+    if(!group||!sourceLanguage(selected))return {summary:sourceSelection};
     if(s.fileDraft&&fileIds.includes(s.fileDraft.file.fileId))
       return {summary:'Save or discard the proposed file draft before using that file in a coordinated draft.'};
     return coordinatedDraft(w,'propose',{fileIds,instruction:content(group[2].trim(),400),expectedTaskRevision:await taskRevision(w)});
@@ -366,14 +416,7 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
 
   if(listFiles||listDocs){
     const list=listFiles?await files(w):await docs(w);
-    const numbered=mark(list,listFiles?'fileId':'documentId');
-    if(listFiles)s.files=numbered;
-    else s.documents=numbered;
-    if(!list.length)return {summary:listFiles?'There are no private snapshots in this view.':'There are no private documents in this task.'};
-    const tab=listFiles?'files':'documents';
-    const entries=list.slice(0,numbered.length).map((row,i)=>(i+1)+'. '+shown(listFiles?row.name:row.title,160));
-    return {summary:(list.length>numbered.length?'First '+numbered.length+' ':numbered.length+' ')+tab+'. '+entries.slice(0,4).join('. '),
-      detail:entries.join('\n'),tab,...(listDocs&&w.screen?.document?{display:{kind:'closeDocument'}}:{})};
+    return listPage(w,s,list,listFiles,moveList?.[1],matchFiles?.[1]??matchDocs?.[1]);
   }
   if(fromBrief){
     const selected=await file(w,s,fromBrief[1]);
@@ -477,8 +520,7 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
     if(!writing&&!['source','test','contract','ci'].includes(current.kind))fail(400,'Choose a source, test, contract or CI snapshot.');
     const before=s.fileDraft?.file.fileId===current.fileId?s.fileDraft:undefined;
     if(!writing&&w.reviewedCode?.()?.plan){
-      if(current.kind!=='source'||!/[.][cm]?ts$/.test(current.name)||/[.]d[.][cm]?ts$/.test(current.name))
-        return {summary:'Connected voice drafting requires a TypeScript implementation snapshot. Review other file types manually in Files.'};
+      if(!sourceLanguage([current]))return {summary:sourceSelection};
       if(before)return {summary:'Save or discard the proposed file draft first.'};
       return coordinatedDraft(w,'propose',{fileIds:[current.fileId],instruction:content(supplied.text,400),expectedTaskRevision:revision});
     }

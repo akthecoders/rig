@@ -1,8 +1,9 @@
 import {decode,digest,isRecord,only,textField,type Data} from '../contracts.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
-import {researchAnchors,researchAnchorMatches,sensitive} from './runtime-rank.ts';
+import {sensitive} from './runtime-rank.ts';
 import {selectionPrompt} from './selection.ts';
 import {differentAccounts} from '../research-answer.ts';
+import {supportsClaims,type CitedSpan} from './claim-support.ts';
 
 type Target={destination:string;model:string};
 export type ResearchRoute=Target&{revision:string;fallback?:Target};
@@ -51,6 +52,7 @@ const answerInstruction=[
   'Return only JSON {"version":1,"text":"one concise answer","citations":[{"id":"p1","quote":"exact supporting text"}]}.',
   'Name one to three distinct supporting passages and copy a continuous quote from each, at least 8 characters or the entire short passage.',
   'Quote complete words. Include the exact identifiers, times, quantities and units in the quotes. Do not convert or calculate values.',
+  'Cite the whole excerpt for assignments, measurements and tables. Keep states, causes, qualifications and refusals verbatim with full context or abstain.',
   'Use no citation markers or markup in the answer. Stay under 700 characters. Keep all JSON under 1600 characters.',
   'If evidence is insufficient, contradictory or ambiguous, return {"version":1,"text":"","citations":[]}.'
 ].join(' ');
@@ -62,22 +64,12 @@ const answerInstruction=[
 const dateLiteral=String.raw`\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?`;
 const clockLiteral=String.raw`\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:[ \t]*(?:UTC|GMT|Z|[AP]M))?`;
 const numberLiteral=String.raw`[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)*(?:[eE][+-]?\d+)?`;
-const unitLiteral=String.raw`%|ms|µs|μs|ns|s|sec(?:onds?)?|mins?|minutes?|hrs?|hours?|days?|milliseconds?|bytes?|bits?|[kKMGT]i?[Bb]|[Bb]|[kKMGT]?[bB]ps|[rR][pP][sS]|[rR][pP][mM]`;
+const counts='attempts?|requests?|connections?|messages?|events?|entr(?:y|ies)|records?|rows?|retr(?:y|ies)|errors?|failures?|timeouts?|jobs?|tasks?|batch(?:es)?|tests?|files?|'+
+  'items?|workers?|pods?|nodes?|partitions?|tickets?|alerts?|packets?|builds?|deployments?|samples?|operations?|traces?|spans?|frames?|shards?|replicas?|lines?|objects?|documents?|transactions?';
+const unitLiteral=String.raw`%|percent|ms|µs|μs|ns|s|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|milliseconds?|bytes?|bits?|[kKMGT]i?[Bb]|[Bb]|[kKMGT]?[bB]ps|[rR][pP][sS]|[rR][pP][mM]|${counts}`;
 const quantityLiteral=String.raw`${numberLiteral}(?:[ \t]*[-–][ \t]*${numberLiteral})*(?:[ \t]*(?:${unitLiteral}))?`;
 const identifierLiteral=String.raw`[\p{L}][\p{L}\p{N}_-]*\d[\p{L}\p{N}_-]*(?:\.\d+)*`;
 const fact=new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_.+-])(?:${dateLiteral}|${clockLiteral}|${quantityLiteral}|${identifierLiteral})(?![\p{L}\p{M}\p{N}_]|\.\d)`,'gu');
-function facts(text:string){
-  return [...text.matchAll(fact)].map(([value])=>value.replace(/[ \t]/g,''));
-}
-
-function supportsLiterals(answer:string,quotes:string[]){
-  // Unknown numeric spellings and concatenated units must not evade
-  // validation just because the recognizer did not match them.
-  if(/\p{N}/u.test(answer.replace(fact,'')))return false;
-  const supported=new Set(quotes.flatMap(facts));
-  return facts(answer).every(value=>supported.has(value))&&
-    researchAnchors(answer).every(anchor=>quotes.some(quote=>researchAnchorMatches(anchor,quote)));
-}
 
 function matchesQuote(source:string,quote:string){
   const literals=[...source.matchAll(fact)];
@@ -98,7 +90,7 @@ function matchesQuote(source:string,quote:string){
 
 // This verifies attribution. It cannot prove that a model's interpretation
 // follows from the text, so the clients display it apart from saved facts.
-export function parseResearchAnswer(raw:string,visible:{id:string;text:string}[]){
+export function parseResearchAnswer(raw:string,visible:{id:string;text:string}[],question=''){
   const value=decode(textField(raw,1600));
   only(value,'version text citations');
   if(value.version!==1||!Array.isArray(value.citations)||value.citations.length>3)throw Error();
@@ -108,16 +100,17 @@ export function parseResearchAnswer(raw:string,visible:{id:string;text:string}[]
     return {text,ordinals:[] as number[],quotes:[] as string[]};
   }
   if(!text.trim()||sensitive(text)||sensitiveModelInput(text)||/[<>]|\[\d+\]/u.test(text))throw Error();
-  const ordinals:number[]=[],quotes:string[]=[];
+  const ordinals:number[]=[],quotes:string[]=[],spans:CitedSpan[]=[];
   for(const item of value.citations){
     if(!isRecord(item))throw Error();
     only(item,'id quote');
     const index=visible.findIndex((_,i)=>item.id==='p'+(i+1));
-    const quote=textField(item.quote,400).trim(),source=visible[index]?.text;
-    if(!source||quote.length<Math.min(8,source.trim().length)||!matchesQuote(source,quote)||ordinals.includes(index+1))throw Error();
+    const quote=textField(item.quote,400),source=visible[index]?.text;
+    if(!source||quote.trim().length<Math.min(8,source.trim().length)||!matchesQuote(source,quote)||ordinals.includes(index+1))throw Error();
     ordinals.push(index+1);
     quotes.push(quote);
+    spans.push({source,quote});
   }
-  if(!supportsLiterals(text,quotes))throw Error();
+  if(!supportsClaims(question,text,spans,fact))throw Error();
   return {text,ordinals,quotes};
 }

@@ -12,7 +12,7 @@ import {correlateDelivery, readBranchPolicy, readPipeline} from './correlation.t
 import {assessCI, assessRelease, readCI, readMetrics, readPolicy, readRelease, type Target} from './evidence.ts';
 import {forgeIntent, readForgeSnapshot, reconcileForge} from './forge.ts';
 import {deliveryManifest} from './manifest.ts';
-import {assessCheckEvidence,readCheckReport} from './check-evidence.ts';
+import {assessCheckEvidence,changedCoverage,readCheckReport,repairSteps} from './check-evidence.ts';
 import {designList,designRead,designSelection} from './design.ts';
 import {draftDesigns,type DesignLink} from './design-links.ts';
 import {draftRequirements} from './requirement-links.ts';
@@ -288,7 +288,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const count=db.prepare('SELECT count(*) AS n FROM adaptive_delivery_events WHERE '+where+' AND revision=1').get(...scope)?.n;
     if(Number(count)>=32)fail(413,'Delivery bundle limit reached for this session.');
   }
-  function handle(op:string,a:Data):Data {
+  function handle(op:string,a:Data,resultVersion:1|2=2):Data {
     if(op==='delivery.designList')return designList(db,p,ctx);
     if(op==='delivery.designRead')return designRead(db,p,ctx,a.documentId,a.documentRevision);
     if(op==='delivery.list'){
@@ -349,7 +349,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       return saveRunnerCheckpoint(workspace,scope,reviewed,a.checkpointDigest);
     }
     if(op==='delivery.runnerReconcile'&&a.checkpointFileId!==undefined){
-      return resumeRunnerCheckpoint(workspace,scope,a,fields=>handle('delivery.runnerReconcile',fields));
+      return resumeRunnerCheckpoint(workspace,scope,a,(fields,version)=>handle('delivery.runnerReconcile',fields,version));
     }
     const tap=op==='delivery.tapPreview'||op==='delivery.tapSave';
     const runner=op==='delivery.runnerPacket'||op==='delivery.runnerReconcile';
@@ -406,7 +406,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
           pin:digest(['delivery.check-review.v1',scope,reviewDigest,assessmentDigest])}:undefined;
         if(runner){
           const response=runnerDecision(a,op==='delivery.runnerReconcile',scope,current,report,evidenceFileIds,
-            assessmentDigest,origin,checkReview&&{reviewDigest,checkReview});
+            assessmentDigest,origin,checkReview&&{reviewDigest,checkReview},resultVersion);
           if(op==='delivery.runnerPacket')return response;
           const result={...response,policy:current.manifest.policy};
           return {...result,checkpointDigest:runnerCheckpoint(scope,result).checkpointDigest};
@@ -419,7 +419,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
         const target=report.reportTargets.find(r=>r.deliveryId===deliveryId&&r.stage===selection.stage);
         if(!target)fail(409,'This test stage is unavailable for the selected delivery.');
         const raw=textField(a.raw,65536);
-        const imported=buildTapReport(target,selection,raw,now,current.manifest.policy.toolchain);
+        const imported=buildTapReport(target,selection,raw,now,current.manifest.policy.toolchain,scope);
         if(imported.report.checks[0].observedAt<current.createdAt)fail(409,'Use a result observed after this delivery revision.');
         // Check the prospective result against all selected receipts before
         // giving it a durable identity. Persist only the normalized summary.
@@ -437,10 +437,15 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       // A repair starts from a fresh, line-specific failed observation. It
       // never imports the test definition or promotes a reported pass.
       if(assessmentDigest!==a.assessmentDigest||previous||prior.repair)stale();
-      const failure=report.observations.find(row=>row.receiptId===a.receiptId&&row.trial==='current'&&
-        row.outcome==='failed'&&(row.stage==='candidate'||row.stage==='withheld'));
+      const failures=report.observations.filter(row=>row.trial==='current'&&row.outcome==='failed'&&
+        (row.stage==='candidate'||row.stage==='withheld'));
+      const failure=failures.find(row=>row.receiptId===a.receiptId);
       const anchor=failure?.diagnostic;
       if(!failure?.receiptId||!anchor)fail(409,'Choose a current failed check with an attached diagnostic.','REPAIR_BASIS');
+      const coverage=changedCoverage(report.observations);
+      if(coverage)fail(409,coverage,'REPAIR_BASIS');
+      if(repairSteps(current.manifest.policy,failures.length)>current.manifest.policy.maxSteps)
+        fail(409,'The required retests exceed the original step limit. Review the policy and prepare a new comparison.','REPAIR_BUDGET');
       const file=exact.files.find(row=>row.fileId===anchor.fileId);
       if(!file||file.afterDigest!==anchor.contentDigest)stale();
       const {fileId,name,after}=file;
@@ -537,8 +542,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
         const report=handle('delivery.assessChecks',{deliveryId,expectedRevision:a.expectedRevision,
           expectedTaskRevision:a.expectedTaskRevision,policy,evidenceFileIds,previousDeliveryId});
         if(!report.checkReview||digest(selection)!==digest(report.checkReview))stale();
-        const observations=report.observations.map(({trial,stage,checkId,outcome,receiptId,observer,observedAt}:Data)=>
-          ({trial,stage,checkId,outcome,receiptId,observer,observedAt}));
+        const observations=report.observations.map(({trial,stage,checkId,outcome,receiptId,observer,observedAt,testReport}:Data)=>
+          ({trial,stage,checkId,outcome,receiptId,observer,observedAt,...(testReport&&{testReport})}));
         const times=observations.map((o:Data)=>o.observedAt);
         checked={version:1,assessmentDigest:report.assessmentDigest,citations:report.citations,
           latestObservation:Math.max(...times),expiresAt:Math.min(...times)+7*86400000,
@@ -555,5 +560,6 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     }
     return missing();
   }
-  return {handle};
+  // Only verified checkpoint replay selects the legacy reconciliation path.
+  return {handle:(op:string,a:Data)=>handle(op,a)};
 }

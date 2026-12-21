@@ -13,6 +13,8 @@ import {repoTrackingSchema} from './context/tracking-schema.ts';
 import {incidentLeaseSchema} from './incident-lease.ts';
 import {nextStepSchema} from './next-step.ts';
 import {goalSchema} from './goals/index.ts';
+import {documentGoalSchema} from './documents/goal.ts';
+import {goalResourceSchema} from './goals/resources.ts';
 import {contextSchema as mapSchema} from './context/index.ts';
 import {skillSchema} from './skills/index.ts';
 import {requirementLinksSchema} from './delivery/requirement-links.ts';
@@ -86,7 +88,9 @@ incidentLeaseSchema,
 evidenceChoiceSchema,
 nextStepSchema,
 designLinksSchema,
-requirementLinksSchema
+requirementLinksSchema,
+goalResourceSchema,
+documentGoalSchema
 ];
 export const workspaceSchemaVersion=migrations.length;
 export function transaction<T>(db:DatabaseSync,fn:()=>T):T{

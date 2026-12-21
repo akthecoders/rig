@@ -1,4 +1,4 @@
-import {decodeProvider,fail,isRecord,only} from '../contracts.ts';
+import {decodeProvider,digest,fail,isRecord,only} from '../contracts.ts';
 
 export type Summary={outcome:'failed'|'passed'|'unavailable';total:number;passed:number;failed:number;skipped:number};
 export function summarize(passed:number,failed:number,skipped:number):Summary{
@@ -15,7 +15,7 @@ function invalidGo():never{
 }
 const goName=(name:unknown):name is string=>typeof name==='string'&&!!name&&!/[\s\p{Cc}]/u.test(name);
 const interrupted=/^[ \t]*(?:panic: test timed out\b|signal: (?:interrupt|killed|terminated)\b|(?:context |test run )?cancell?ed\b|\[?(?:output )?truncated\b)/im;
-export function parseGoSummary(text:string):Summary{
+export function parseGoSummary(text:string,cases?:string[]):Summary{
   const packages=new Map<string,GoPackage>();
   let passed=0,failed=0,skipped=0;
   for(const line of text.split(/\r?\n/)){
@@ -78,7 +78,7 @@ export function parseGoSummary(text:string):Summary{
       // A build error, crash or cancellation alone cannot substantiate a
       // failed test. An empty package contributes one unavailable result.
       if(pkg.running.size||pkg.failed!==(action==='fail')||action==='skip'&&pkg.completed)invalidGo();
-      if(!pkg.completed)skipped++;
+      if(!pkg.completed){skipped++;cases?.push(digest([name,null]))}
       pkg.closed=true;
       continue;
     }
@@ -89,6 +89,7 @@ export function parseGoSummary(text:string):Summary{
     }
     pkg.running.delete(test);
     pkg.completed++;
+    cases?.push(digest([name,test]));
     if(action==='fail'){failed++;pkg.failed=true}
     else if(action==='pass')passed++;
     else skipped++;
@@ -105,7 +106,7 @@ function phase(value:unknown){
     value.duration!==undefined&&(typeof value.duration!=='number'||value.duration<0))invalidPytest();
   return value.outcome;
 }
-export function parsePytestSummary(text:string):Summary{
+export function parsePytestSummary(text:string,cases?:string[]):Summary{
   const report=decodeProvider(text);
   only(report,'created duration exitcode root environment summary tests collectors warnings');
   const {summary,tests,collectors,exitcode}=report;
@@ -118,6 +119,7 @@ export function parsePytestSummary(text:string):Summary{
   for(const test of tests){
     if(!isRecord(test)||typeof test.nodeid!=='string'||!test.nodeid.trim()||seen.has(test.nodeid))invalidPytest();
     seen.add(test.nodeid);
+    cases?.push(digest([test.nodeid]));
     const setup=phase(test.setup),teardown=phase(test.teardown);
     if(setup!=='passed'&&test.call!==undefined)invalidPytest();
     const call=setup==='passed'?phase(test.call):undefined;

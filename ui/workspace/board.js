@@ -33,6 +33,11 @@ function date(value){
   const date=new Date(value);
   return Number.isNaN(date.getTime())?'':date.toLocaleString();
 }
+function releaseTime(brief){
+  const at=brief.releaseObservedAt;
+  const when=brief.releaseContext==='historical'&&Number.isSafeInteger(at)&&at>0&&at<=brief.observedAt&&date(at);
+  return when?'Release observed '+when+' · historical context only':'Release observation time unavailable';
+}
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const intakeKey=entry=>typeof entry?.sourceId==='string'&&typeof entry.eventId==='string'&&
   uuid.test(entry.sourceId)&&uuid.test(entry.eventId)?`${entry.sourceId}/${entry.eventId}`:undefined;
@@ -190,6 +195,7 @@ export class TeamBoard {
         ${this.#record.intakeBriefs.map(b=>`<article><strong>${esc(b.metric)} · ${esc(b.status.replaceAll('_',' '))}</strong>
           <p>${esc(b.value)} observed · ${esc(b.limit)} limit · ${esc(date(b.observedAt))}</p>
           <small>Observed artifact ${esc(b.artifactId)} · Release artifact ${esc(b.releaseArtifactId)}</small>
+          <p>${esc(releaseTime(b))}</p>
           ${(b.citations||[]).map(c=>`<p>${esc(c.kind)} · ${esc(c.id)} · revision ${esc(c.revision)}</p>`).join('')}
           ${b.gap?'<p>A delivery sequence gap limits coverage.</p>':''}</article>`).join('')}</div></section>`:''}
       <div class="boardGrid">

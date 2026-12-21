@@ -13,6 +13,19 @@ type Config={store:Store;ledger:FixtureLedger;actors:Identity[];clock?:()=>numbe
   beforeInvestigationRead?:(signal:AbortSignal)=>Promise<void>;afterInvestigationRead?:(signal:AbortSignal)=>Promise<void>};
 const fixture:Mapping={tenant:'local',accountId:'synthetic',revision:'1',baseRef:'rev-C',bindingRevision:'1',
   checkoutGeneration:'1',checksPass:true,evidenceRevision:'results-C'};
+
+// A pre-restore process is fenced for that organization. Keep the fence
+// intact while still servicing unrelated claims, grants and queued work.
+// Report a count only. Exceptions can contain identity or storage details.
+export async function sweepFixture(orgs:readonly string[],jobs:()=>Promise<void>,expire:(org:string)=>Promise<void>){
+  let failures=0;
+  try{await jobs()}catch{failures++}
+  for(const org of new Set(orgs)){
+    try{await expire(org)}catch{failures++}
+  }
+  return failures;
+}
+
 export function teamFixture(config:Config){
   const {actors,store,ledger}=config,clock=config.clock??Date.now;
   const serviceEpoch=ledger.bindOrganizations(actors);
@@ -199,8 +212,10 @@ export function teamFixture(config:Config){
     const delivered=await timed(org,epoch,(state,now)=>{
       if(!board&&!intake)return checkDelivery(state,now);
       requireThat(state.orgId===org&&state.incarnation===epoch&&ledger.epoch(org)===epoch,'RESYNC_REQUIRED',409);
-      // A grant may have ended after materialization. Commit the sweep even
-      // when delivery is denied, so reinstatement cannot revive an old lease.
+      // A grant or membership may have ended after materialization. Persist
+      // both sweeps even when delivery is denied. Rejoining requires fresh
+      // consent and cannot revive a withdrawn approval or an expired lease.
+      sweepWorkPatterns(state,now,actors);
       sweepIntake(state,now,actors);
       try{return checkDelivery(state,now)}
       catch(error){

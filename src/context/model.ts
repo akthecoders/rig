@@ -2,13 +2,14 @@ import {sourceText} from '../source-files.ts';
 import {createHash} from 'node:crypto';
 import {fail,isRecord,only,textField,type Data} from '../contracts.ts';
 
-export const recipe='static-context.v9';
+export const recipe='static-context.v10';
 // Include only the newest grammar needed by this snapshot or individual
-// blob. Updating a router must not invalidate an unrelated Go or JVM map.
+// blob. Updating a router must not invalidate an unrelated Go or Rust map.
 export function sourceRecipe(paths:string[]){
-  if(paths.some(path=>/\.(?:proto|pyi?|[cm]?[jt]sx?)$/.test(path)))return recipe;
+  if(paths.some(path=>/\.(?:java|kt|pyi?|[cm]?[jt]sx?)$/.test(path)))return recipe;
+  if(paths.some(path=>/\.proto$/.test(path)))return 'static-context.v9';
   if(paths.some(path=>/\.rs$/.test(path)))return 'static-context.v8';
-  return paths.some(path=>/\.(?:java|kt)$/.test(path))?'static-context.v7':'static-context.v6';
+  return 'static-context.v6';
 }
 export const sourceKinds=['repo','folder','link','service'] as const;
 export const entityKinds=['service','package','symbol','schema','endpoint','topic','deployment','repository','decision','incident','test','file','folder','link','service-source'] as const;

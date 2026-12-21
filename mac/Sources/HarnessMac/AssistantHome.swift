@@ -40,7 +40,16 @@ struct AssistantScreen: View {
         guard m.voice.idle, !m.runningAction else {return}
         if let input { m.question = input }
         guard !m.context.isEmpty && !m.question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
-        m.run { try await m.ask(speechGeneration:speech) }
+        let attached = m.voice.includeCheckpoint, saved = m.checkpoint.str("checkpointRevision")
+        let route = m.voice.revision
+        m.run {
+            // A pending draft save can finish after Submit and refresh the checkpoint.
+            guard attached == m.voice.includeCheckpoint,
+                  !attached || (saved == m.checkpoint.str("checkpointRevision") && route == m.voice.revision) else {
+                throw RequestError(code:"STALE",reason:"Review the checkpoint and Chat destination before asking again.")
+            }
+            try await m.ask(speechGeneration:speech)
+        }
     }
     private func previewTask(_ item:Record, routed:Bool = false) {
         cancelVoice()
@@ -112,7 +121,13 @@ struct AssistantScreen: View {
                                     }
                                     Text(m.answer).font(.headline).textSelection(.enabled)
                                 }
-                                if m.voice.canSpeak { Button("Read aloud") { m.voice.read(m.narration) }.disabled(!m.voice.idle) }
+                                if m.voice.canSpeak {
+                                    if m.narration.isEmpty {
+                                        Text("Playback unavailable for this answer.").font(.caption).foregroundStyle(.secondary)
+                                    } else {
+                                        Button("Read aloud") { m.voice.read(m.narration) }.disabled(!m.voice.idle)
+                                    }
+                                }
                                 Spacer()
                                 Button("Clear results"){ m.run { try await m.cancelPrompt();search.wrappedValue = true } }
                             }
@@ -185,9 +200,9 @@ struct AssistantScreen: View {
         return VStack(alignment:.leading, spacing:14) {
             Text("Review voice destinations").font(.headline)
             Text("Pausing sends each turn automatically for up to \(NativeVoice.conversationLimit) turns. If a primary provider is unavailable, the listed fallback can receive the same input.")
-            if m.voice.includeCheckpoint { Text("The saved checkpoint may accompany your request.") }
             ScrollView {
                 VStack(alignment:.leading, spacing:12) {
+                    if m.voice.includeCheckpoint { checkpointReview }
                     if valid && destinations.count == labels.count {
                         ForEach(labels.indices, id:\.self) { index in
                             VStack(alignment:.leading, spacing:4) {
@@ -303,6 +318,7 @@ struct AssistantScreen: View {
             } else {
                 HStack(spacing:16) { voiceOptions }
             }
+            if m.voice.includeCheckpoint { checkpointReview }
             if m.voice.talkLocal && m.voice.canSpeak && m.voice.canTranscribe {
                 @Bindable var voice = m.voice
                 Toggle("Allow interruptions while Rig speaks",isOn:$voice.allowInterruptions)
@@ -311,9 +327,28 @@ struct AssistantScreen: View {
             }
         }.toggleStyle(.checkbox).font(.callout).frame(maxWidth:760,alignment:.leading).padding(.top,12)
     }
+    private var checkpointReview: some View {
+        let saved = m.checkpoint.obj("checkpoint")
+        let fields = [("Title",m.work.str("title")),("Objective",saved.str("objective")),
+                      ("Next step",saved.str("nextStep")),("Blocker",saved.str("blocker")),
+                      ("Unresolved",saved.str("unresolved")),("Failed approaches",saved.str("failedApproaches"))]
+        return VStack(alignment:.leading,spacing:5) {
+            Text("Chat can receive these saved fields with each question and up to three recent exchanges for this revision. Unsaved edits stay private.")
+                .fixedSize(horizontal:false,vertical:true)
+            DisclosureGroup("Review saved checkpoint · revision \(m.checkpoint.str("checkpointRevision"))") {
+                VStack(alignment:.leading,spacing:6) {
+                    ForEach(fields.indices,id:\.self) { index in
+                        Text(verbatim:fields[index].0).bold()
+                        Text(verbatim:fields[index].1.isEmpty ? "—" : fields[index].1)
+                            .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+        }.font(.caption)
+    }
     @ViewBuilder private var voiceOptions: some View {
         @Bindable var voice = m.voice
-        if voice.canChat && m.selected && (m.activeProject.isEmpty || m.source == m.activeProject) {
+        if voice.canChat && m.canAttachCheckpoint {
             Toggle("Include checkpoint",isOn:$voice.includeCheckpoint)
                 .help(!voice.chatDestination.isEmpty ? "Send the saved checkpoint for \(m.work.str("title")) to \(voice.chatDestination)" :
                     "Attach the saved checkpoint for \(m.work.str("title"))")

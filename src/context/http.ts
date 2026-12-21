@@ -1,9 +1,11 @@
 import {fastapiRouters} from './fastapi-routers.ts';
 import {expressRouters} from './express-routers.ts';
+import {boundHttp} from './bound-http.ts';
+import {flaskRoutes} from './flask-http.ts';
 
 // Extract literal HTTP contracts from selected source text. Nothing here opens a URL.
 export type RouteFact={method:string;path:string;line:number;prefixLine?:number;mountLine?:number};
-export type HttpCall={target:string;method:string;line:number;kind:'calls';constructionLine?:number};
+export type HttpCall={target:string;method:string;line:number;kind:'calls';constructionLine?:number;dependency?:true};
 const literalPath=/^\/(?:[a-zA-Z0-9._~-]+\/)*[a-zA-Z0-9._~-]*$/;
 const route=/^(@?)([\w$]+)\.(get|post|put|patch|delete|head|options)\(\s*(["'])(\/[^"'\\]{0,159})\4\s*(?=[,)])/;
 const httpCall=/(?<![\w$.])(axios|requests|httpx)\.(get|post|put|patch|delete|head|options)\(\s*(["'])(https?:\/\/[^"'\s\\]{1,174})\3\s*(?=[,)])/g;
@@ -81,5 +83,12 @@ export function httpFacts(lines:string[],language:'js'|'python',limit:number){
   const mounted=language==='python'?fastapiRouters(lines,positions,limit-routes.length):
     expressRouters(lines.map(line=>line.trimStart()),positions,limit-routes.length);
   routes.push(...mounted.routes);
-  return {routes,calls,positions,partial:partial||mounted.partial};
+  if(language==='python'){
+    const flask=flaskRoutes(lines,positions,limit-routes.length);
+    routes.push(...flask.routes);
+    partial||=flask.partial;
+  }
+  const bound=boundHttp(lines,positions,language==='python',limit-calls.length);
+  calls.push(...bound.calls);
+  return {routes,calls,positions,partial:partial||mounted.partial||bound.partial};
 }

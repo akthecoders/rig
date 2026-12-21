@@ -41,20 +41,23 @@ final class VoiceWorkspaceSession {
     var consent = false {
         didSet {
             navigationRevision = consent ? voice.revision : nil
+            navigationLocal = consent && voice.workCommandsLocal
             navigationChat = consent ? voice.workChat : nil
             navigationCode = consent ? voice.workCode : nil
         }
     }
     private var navigationRevision: String?
+    private var navigationLocal = false
     private var navigationChat: WorkChatRoute?
     private var navigationCode: WorkChatRoute?
     private(set) var approvedChat: WorkChatRoute?
     private(set) var approvedCode: WorkChatRoute?
     var routeOffered: Bool {
-        model.capabilities.contains("voiceWork.v1") && (local || voice.workChat != nil)
+        model.capabilities.contains("voiceWork.v1") && (local || voice.workCommandsLocal || voice.workChat != nil)
     }
     private var routesMatch: Bool {
-        navigationRevision == voice.revision && navigationChat == voice.workChat && navigationCode == voice.workCode
+        navigationRevision == voice.revision && navigationChat == voice.workChat && navigationCode == voice.workCode &&
+            navigationLocal == voice.workCommandsLocal
     }
     var consentedRoute: Bool {
         routeOffered && consent && routesMatch && voice.admitsWorkChat(approvedChat) && voice.admitsWorkCode(approvedCode)
@@ -470,9 +473,14 @@ struct VoiceWorkspace: View {
                     if let code = session.approvedCode { destinations(code, role: "Code") }
                 }
             }
-        } else if session.voice.workChat != nil || session.voice.workCode != nil {
+        } else if session.voice.workCommandsLocal || session.voice.workChat != nil || session.voice.workCode != nil {
             Text("Speech recognition and playback stay on this Mac. The microphone pauses during reviews and connected replies.")
                 .font(.callout)
+            if session.voice.workCommandsLocal && session.approvedChat == nil {
+                Text("Local commands are available without Chat. Try “list projects” or “show my plan”. General questions stay off. Code requests have a separate review.")
+                    .font(.callout)
+                    .accessibilityIdentifier("rig.voiceWork.localCommands")
+            }
             if let chat = session.voice.workChat {
                 VStack(alignment: .leading, spacing: 5) {
                     destinations(chat, role: "Chat")
@@ -489,7 +497,7 @@ struct VoiceWorkspace: View {
             if let code = session.voice.workCode {
                 VStack(alignment: .leading, spacing: 5) {
                     destinations(code, role: "Code")
-                    Text("Code receives your spoken instruction as text and the contents of one to six selected TypeScript snapshots. For a correction, it receives the proposed contents and compiler error locations. Rig adds no filenames.")
+                    Text("Code receives your instruction as text and one to six selected source snapshots. Only a TypeScript correction includes proposed contents and compiler error locations. Rig adds no filenames. Review the language and checks before each send.")
                     Text("Each request needs a separate review and spoken confirmation phrase. You can use Work by voice with connected Code turned off.")
                     Toggle(code.fallback == nil ? "Allow reviewed Code requests for this session" :
                            "Allow reviewed Code requests to the primary and fallback for this session", isOn: Binding(
@@ -583,7 +591,7 @@ struct VoiceWorkspace: View {
                             .font(.callout).foregroundStyle(.secondary)
                         if session.checking { ProgressView("Checking local voice…").controlSize(.small) }
                         else if !session.routeOffered {
-                            Label("Choose built-in speech recognition and playback, and enable a chat model in Rig Settings.",
+                            Label("Choose built-in speech recognition and playback in Rig Settings.",
                                   systemImage: "mic.slash").foregroundStyle(.secondary)
                         }
                     }
@@ -601,7 +609,8 @@ struct VoiceWorkspace: View {
                         .toggleStyle(.checkbox)
                 }
                 Button(session.stage == .paused ? "Continue for \(NativeVoice.workConversationLimit) turns" :
-                       session.voice.workChat == nil && session.approvedCode == nil ? "Start local conversation" : "Start conversation", systemImage: "mic.fill") {
+                       session.approvedChat == nil && session.approvedCode == nil ?
+                       (session.voice.workCommandsLocal ? "Start local commands" : "Start local conversation") : "Start conversation", systemImage: "mic.fill") {
                     session.start(workspace: workspace, navigate: navigate)
                 }.buttonStyle(.borderedProminent)
                     .disabled(!session.consentedRoute || session.checking || session.clearing || !session.voice.idle || session.model.busy)
@@ -618,6 +627,7 @@ struct VoiceWorkspace: View {
         .task { await session.checkRoutes() }
         .onChange(of: session.voice.revision) { _, _ in session.routeChanged() }
         .onChange(of: session.voice.workChat) { _, _ in session.routeChanged() }
+        .onChange(of: session.voice.workCommandsLocal) { _, _ in session.routeChanged() }
         .onChange(of: session.voice.workCode) { _, _ in session.routeChanged() }
         .onChange(of: session.voice.conversing) { _, _ in session.conversationChanged() }
         .onChange(of: session.stage) { _, stage in if stage == .paused && !session.clearing { recoveryFocused = true } }

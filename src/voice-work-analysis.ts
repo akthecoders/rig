@@ -115,13 +115,15 @@ async function journeyStatus(w:VoiceWork):Promise<VoiceResult>{
   };
 }
 
-async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult>{
+async function goal(w:VoiceWork,action:string,index?:string,assignmentId?:string):Promise<VoiceResult>{
   if(!w.focus.taskId)return needsTask;
   const items=await availableList(w,'goal.list','goals');
+  if(assignmentId&&!items?.some(item=>item.goalId===assignmentId))
+    return {summary:'The original assignment goal is unavailable in this session. Reopen its intake before continuing.'};
   if(!items)return action==='plan'?journeyStatus(w):{summary:'Private goals are unavailable for this task.'};
   if(!items.length)return action==='plan'?journeyStatus(w):
     {summary:'This task has no goals. Say “create a goal to” followed by what you want to investigate.'};
-  const selected=action==='list'?undefined:choose(w,items,index,'goalId',w.state.analysisGoalId);
+  const selected=action==='list'?undefined:choose(w,items,index,'goalId',assignmentId??w.state.analysisGoalId);
   if(!selected){
     const listed=items.slice(0,10);
     remember(w,'goalId',listed);
@@ -197,7 +199,10 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
       });
   }
   if(action==='preview'){
-    if(current.previewId)return goalStatus(w,current);
+    if(current.previewId){
+      const result=goalStatus(w,current);
+      return assignmentId?{...result,summary:result.summary+' Say run assignment investigation to review the reads.'}:result;
+    }
     const next=rows(current.nodes);
     if(!next.length)return goalStatus(w,current);
     return w.review('Save a preview of local goal reads',
@@ -205,11 +210,12 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
       [w.projectId,w.focus,'goal.preview',input,current.reviewToken,next],async()=>{
         const preview=await w.call('goal.preview',input);
         const status=goalStatus(w,preview);
-        return {...status,detail:lines([status.detail??'',preview.previewId?'Say “run goal investigation” to review these exact reads.':'']),refresh:true};
+        const next=preview.previewId?'Say “run '+(assignmentId?'assignment':'goal')+' investigation” to review these exact reads.':'';
+        return {...status,summary:status.summary+(assignmentId&&next?' '+next:''),detail:lines([status.detail??'',next]),refresh:true};
       });
   }
   if(action==='run'){
-    if(!current.previewId)return {summary:'Say “preview goal reads” first to choose the exact saved snapshots.'};
+    if(!current.previewId)return {summary:'Say “preview '+(assignmentId?'assignment':'goal')+' reads” first to choose the exact saved snapshots.'};
     const next=rows(current.nodes);
     const payload={...input,previewId:current.previewId};
     return w.review('Run the private goal investigation',
@@ -286,6 +292,48 @@ async function research(w:VoiceWork,action:string,part?:string):Promise<VoiceRes
   };
 }
 
+const intakeOnly={summary:'Open the original intake session for this assignment. No other task or session was used.'};
+
+async function intakeFollowup(w:VoiceWork):Promise<VoiceResult>{
+  if(!w.focus.taskId)return needsTask;
+  const task=await w.call('work.get');
+  if(!task.incoming||task.incoming.sessionId!==w.focus.sessionId)return intakeOnly;
+  const {intakePlan:plan}=await w.call('goal.list');
+  if(!plan)return {summary:'There is no new follow-up to review. Use show goals to see earlier plans.'};
+  const input={expectedTaskRevision:task.taskRevision,intakeBasis:plan.basis};
+  const detail=[plan.outcome,...rows(plan.inputs).map(row=>row.kind+'. '+row.freshness+'. Reported '+row.reportedAt+
+      '. Received '+new Date(row.receivedAt).toISOString()+'.'),
+    ...rows(plan.criteria).map(row=>row.query+' in '+row.sourceIds.length+' '+row.sourceKind+' snapshots.'),
+    ...plan.gaps,plan.omitted?plan.omitted+' other observations are outside this review.':'',
+    'This creates a separate private goal. Review its reads before starting.'].filter(Boolean).join('\n');
+  return w.review('Create a private follow-up for the latest reported observations',detail,
+    [w.projectId,w.focus,'goal.open',input,task.checkpointRevision,plan],async()=>{
+      const result=await w.call('goal.open',input);
+      w.state.analysisGoalId=result.goalId;
+      return {...goalStatus(w,result),refresh:true};
+    });
+}
+
+async function assignment(w:VoiceWork,action:'show'|'plan'|'preview'|'run'|'report'):Promise<VoiceResult>{
+  if(!w.focus.taskId)return {summary:'Say list assignments and open one in its intake session.'};
+  const view=await w.call('work.get');
+  const source=view.incoming;
+  if(!source||source.sessionId!==w.focus.sessionId)return intakeOnly;
+  const goalId=source.requirementGoalId??source.goalId;
+  if(action!=='show'){
+    if(!goalId)return {summary:'No original goal is available for this assignment. Review its incoming evidence in Files.'};
+    // Never infer this target from goal order or the last manually selected
+    // plan. A confirmation reconstructs this same scoped association.
+    return goal(w,action,undefined,goalId);
+  }
+  const assessment=source.providerHistory?.assessment;
+  const summary=display(assessment?.summary??source.summary,420)||'Review the intake summary in this task.';
+  const gaps=(assessment?.gaps??source.gaps??[]).map((gap:unknown)=>display(gap)).filter(Boolean);
+  const next=goalId?'Say show assignment plan to inspect the original evidence checks.':'Review the supplied inputs in Files.';
+  return {summary:'Incoming '+words(source.kind==='local'?'assignment':source.kind)+'. '+summary+' '+next,
+    detail:lines([summary,display(assessment?.handoff,400),...gaps,next])};
+}
+
 const incidentKinds=new Set(['ticket','pager','metrics','logs','release','ci','decision']);
 
 type Purpose='incident'|'review';
@@ -324,14 +372,32 @@ async function investigation(w:VoiceWork,action:'prepare'|'run'|'status',purpose
   const task=await w.call('work.get');
   const evidence=await w.call('file.list');
   const files=rows(evidence.files);
-  const basis=[task.taskRevision,task.checkpointRevision,evidence.manifestDigest];
+  const incoming=incident&&(task.incoming||rows(task.sessions).some(row=>row.incomingAssignment));
+  if(incoming&&(task.incoming?.sessionId!==w.focus.sessionId||task.incoming.kind!=='incident')){
+    delete w.state.analysisPlan;
+    return intakeOnly;
+  }
+  const journey=incoming?await w.call('journey.get'):undefined;
+  const basis=[task.taskRevision,task.checkpointRevision,evidence.manifestDigest,journey?.revision];
   const describe=(step:Data)=>{
     const file=files.find(item=>item.fileId===step.fileId);
-    return 'Read '+label(step,'name','a saved snapshot',180)+(file?.hasDraft?' from its private draft':' from its saved snapshot')+
+    const fallback=file?words(file.kind)+' snapshot '+(files.indexOf(file)+1)+' revision '+file.revision:'a saved snapshot';
+    return 'Read '+label(step,'name',fallback,180)+(file?.hasDraft?' from its private draft':' from its saved snapshot')+
       '. '+display(step.reason);
   };
   if(action==='prepare'){
-    const candidates=files.filter(file=>file.kind!=='rehearsal'&&!file.conflict&&(!incident||incidentKinds.has(file.kind)));
+    delete w.state.analysisPlan;
+    let candidates=files.filter(file=>file.kind!=='rehearsal'&&!file.conflict&&(!incident||incidentKinds.has(file.kind)));
+    if(incoming){
+      // Prefer the current provider observations and the selected diagnosis.
+      // Unrelated project metrics must never fill an empty incident window.
+      const diagnosis=rows(journey?.stages).find(step=>step.stage==='diagnosis'&&step.status!=='stale');
+      const names=new Set<string>([...(task.incoming.providerHistory?.assessment?.evidenceFileIds??[]),
+        ...rows(diagnosis?.files).map(file=>file.fileId)]);
+      const attached=new Map(candidates.filter(file=>!file.hasDraft).map(file=>[file.fileId,file]));
+      candidates=[...names].map(key=>attached.get(key)).filter((file):file is Data=>!!file);
+      if(!candidates.length)return {summary:'This incident has no current linked reports. Refresh its intake before investigating.'};
+    }
     if(!candidates.length)return {summary:'This task has no available '+(incident?'incident ':'')+'snapshots for a local investigation.'};
     const started=performance.now();
     const plan=await w.call('assistant.prepare',{
@@ -340,10 +406,12 @@ async function investigation(w:VoiceWork,action:'prepare'|'run'|'status',purpose
     });
     const steps=rows(plan.steps);
     if(!steps.length)return {summary:'Rig found no applicable saved evidence for this investigation.'};
-    if(plan.manifestDigest!==evidence.manifestDigest)return {summary:'The snapshots changed. '+again};
+    if(plan.manifestDigest!==evidence.manifestDigest||incoming&&steps.some(step=>!candidates.slice(0,10).some(file=>file.fileId===step.fileId)))
+      return {summary:'The snapshots changed. '+again};
     w.state.analysisPlan={plan,basis,purpose,expires:started+plan.expiresInMs};
     return {
       summary:'The local investigation proposes '+steps.length+' saved snapshot '+(steps.length===1?'read.':'reads.')+
+        (incoming&&candidates.length>steps.length?' '+(candidates.length-steps.length)+' other linked snapshots omitted.':'')+
         ' Say “run prepared investigation” to review them.',
       detail:lines(steps.map(describe))
     };
@@ -599,16 +667,34 @@ async function impact(w:VoiceWork,part:string,direction:ImpactDirection='both'):
 
 export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   const cmd=w.command;
+  if(/^(?:plan|review|prepare|create|open) (?:a |the |my )?(?:latest |new )?(?:incident|assignment) follow[ -]?up$/u.test(cmd))
+    return intakeFollowup(w);
+  if(/^(?:(?:show|read|review|summari[sz]e)(?: me)? (?:my |this |the )?(?:incoming )?assignment(?: brief| status)?|what (?:is my assignment|does (?:this|my) assignment require))$/u.test(cmd))
+    return assignment(w,'show');
+  if(/^(?:show|read|review) (?:the |my |this )?(?:assignment plan|plan for (?:my|this) assignment)$/u.test(cmd))return assignment(w,'plan');
+  if(/^(?:preview (?:the |my )?assignment reads|investigate (?:this |my |the )?assignment)$/u.test(cmd))return assignment(w,'preview');
+  if(/^run (?:the |my )?assignment investigation$/u.test(cmd))return assignment(w,'run');
+  if(/^(?:show|preview|read) (?:my |the )?assignment report$/u.test(cmd))return assignment(w,'report');
+  if(/\b(?:my|this|the|incoming) assignments?\b|\bassignment (?:plan|report|investigation|reads)\b/u.test(cmd))
+    return {summary:'Use the current intake session. Say list assignments, review my assignment or show assignment plan.'};
   const inspectTelemetry=/^(?:show|review|check|read) (?:the )?(?:telemetry|incident timeline|monitoring status|monitoring|current metrics|latency)$/u.test(cmd);
   if(inspectTelemetry||/^(?:read|show|summari[sz]e|give me) (?:the )?(?:latest )?(?:incident handoff|provider assessment|incident updates?)$/u.test(cmd)){
     if(!w.focus.taskId)return needsTask;
-    const source=(await w.call('work.get')).incoming;
+    const task=await w.call('work.get');
+    const source=task.incoming;
+    if((source||rows(task.sessions).some(row=>row.incomingAssignment))&&source?.sessionId!==w.focus.sessionId)
+      return intakeOnly;
     const assessment=source?.sessionId===w.focus.sessionId&&source.providerHistory?.assessment;
     if(assessment&&(!inspectTelemetry||assessment.telemetry)){
       const evidence=inspectTelemetry?assessment.telemetry:assessment;
       return {summary:display(evidence.summary,400)||'Review the latest reports in the incident.',
         detail:lines([display(evidence.handoff,600),...evidence.gaps.map((gap:string)=>display(gap)),
           ...rows(assessment.telemetry?.timeline).map(item=>display(item.at+' · '+item.freshness+' · '+item.summary,300))])};
+    }
+    if(source?.kind==='incident'){
+      if(inspectTelemetry)return {summary:'No current telemetry is linked to this incident. Review its supplied handoff before relying on monitoring.'};
+      return {summary:'Saved incident handoff. '+(display(source.summary,400)||'Review the incident evidence in Files.'),
+        detail:lines((source.gaps??[]).map((gap:unknown)=>display(gap)))};
     }
     if(!inspectTelemetry)return {summary:'No provider assessment in this task session. Open the incident intake session.'};
   }

@@ -5,7 +5,7 @@ import type {Identity,Data} from '../server/team-access.ts';
 import {FixtureLedger} from '../server/ledger.ts';
 import {fresh,versions} from '../server/team-state.ts';
 import {serviceRehearsal} from '../server/team-recovery.ts';
-import {teamFixture} from '../server/teams.ts';
+import {sweepFixture,teamFixture} from '../server/teams.ts';
 import {stagedResearch} from '../src/context/research-stages.ts';
 import {researchSubject} from '../src/research.ts';
 
@@ -107,7 +107,12 @@ test('consent is per person, independent across teams and revoked before a stale
   const admin=actors[0],duplicate={...actors[1],deviceId:randomUUID()},outsider=actors[6];
   actors.push(duplicate);
   const state=fresh(orgId,ledger.epoch(orgId));
-  const service=teamFixture({ledger,actors,clock:()=>now,store:{async mutate(_org,_epoch,write){return write(state)}}});
+  let beforeDelivery:(()=>void)|undefined;
+  const service=teamFixture({ledger,actors,clock:()=>now,store:{async mutate(_org,_epoch,write){
+    const result=write(state);
+    if(beforeDelivery){beforeDelivery();beforeDelivery=undefined}
+    return result;
+  }}});
   const send=(actor:Identity,path:string,input:Data)=>service.execute(actor,path,{version:2,requestId:randomUUID(),...versions(state,actor),input});
   await send(admin,'sync/push',{events:[{eventVersion:1,eventId:randomUUID(),projectId,type:'project.registered',
     expectedRevision:'0',sourceTime:new Date(now).toISOString(),payload:{offline:false,shareLabel:'Harbor routing'}}]});
@@ -169,9 +174,20 @@ test('consent is per person, independent across teams and revoked before a stale
   await approve(red);
   assert.deepEqual((await list(outsider)).patterns,[]);
   await approve();
-  actors[2].active=false;
-  await send(admin,'sync/open',{});
+  beforeDelivery=()=>{actors[2].active=false};
+  await assert.rejects(list(outsider),/RESYNC_REQUIRED/);
   actors[2].active=true;
   assert.deepEqual((await list(outsider)).patterns,[]);
   assert.equal((await list(actors[2])).patterns.some((row:Data)=>row.level==='personal'&&row.teamId===red),false);
+});
+
+test('a fenced organization cannot starve another organization of a cleanup turn',async()=>{
+  const seen:string[]=[];
+  const failed=await sweepFixture(['first','second','second'],async()=>{throw Error('fixture jobs')},async org=>{
+    seen.push(org);
+    if(org==='first')throw Error('fenced organization');
+  });
+  assert.equal(failed,2);
+  assert.deepEqual(seen,['first','second']);
+  assert.equal(await sweepFixture(['second'],async()=>{},async()=>{}),0);
 });

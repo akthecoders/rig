@@ -1,6 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {digest,id,type Data} from './contracts.ts';
 import type {Source} from './documents/model.ts';
+import {documentGoals} from './documents/goal.ts';
 import {snapshotEvidenceAllowed,snapshotRoute} from './snapshot-evidence.ts';
 
 export const findingRoute='finding.v1';
@@ -50,6 +51,10 @@ function withSources(db:DatabaseSync,p:string,row:Data|undefined,usable:boolean,
   const grant=['snapshot',p,row.principalId,row.workItemId,row.taskId].join(':');
   if(!sources.length||sources.length>10||!sources.every(s=>s.routeId===snapshotRoute&&s.grantId===grant&&
     snapshotEvidenceAllowed(db,p,s,current,usable)))return;
+  // A saved report can lose its evidentiary basis even while its quoted
+  // snapshots match. Check the originating task, not the task consulting it.
+  if(current&&documentGoals(db,{...row,projectId:p,sessionId:sources[0].evidenceId.split(':')[2]})
+    .status(row.findingId)?.current===false)return;
   return {...row,sources} as Finding;
 }
 

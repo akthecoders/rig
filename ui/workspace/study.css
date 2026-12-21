@@ -163,3 +163,9 @@
 @media(max-width:380px){.aWorkspace svg{display:none}.aTop .ubare{font-size:11px}.ubar .useg{padding:0 7px}.aTop .ui{width:26px}.aFoot{font-size:9px}.aIntro h1{font-size:clamp(20px,6.5vw,23px)}}
 @media(max-height:740px) and (min-width:780px){.aOrbWrap{height:clamp(138px,27vh,200px)}.aIntro h1{font-size:34px;margin:3px 0 20px}.aStage{padding:4px 0 12px}.aTop{padding-top:12px}.aFoot{margin:17px 0}.aComposer{min-height:62px;padding-block:8px}.aSuggestions{margin-top:14px}.aTask{padding:14px 16px}}
 @media(prefers-reduced-motion:reduce){*,*::after,*::before{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+.aPromptArea .attachedCheckpoint{max-height:30vh;overflow:auto;margin:0 0 10px;text-align:left;color:inherit;font-size:13px;overflow-wrap:anywhere}
+.attachedCheckpoint summary{cursor:pointer;padding:5px 0;font-weight:600}
+.attachedCheckpoint dl{display:grid;grid-template-columns:minmax(6em,27%) 1fr;gap:6px 12px;margin:10px 0}
+.attachedCheckpoint dt{font-weight:600}
+.attachedCheckpoint dd{margin:0;white-space:pre-wrap}

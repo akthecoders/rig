@@ -5,7 +5,7 @@ export function cancellableTimeout(operation:string){
   switch(operation){
     case 'delivery.changeSuggest':case 'delivery.repairSuggest':return 68_000;
     case 'assistant.drive':case 'research.select':case 'research.answer':
-    case 'goal.options':case 'delivery.changePreview':return 62_000;
+    case 'goal.options':case 'goal.resourcePreview':case 'context.revisionPreview':case 'delivery.changePreview':return 62_000;
   }
 }
 // Shared by the socket client and daemon. Unknown operations are never writes.

@@ -19,27 +19,37 @@ extension RigState {
         }
     }
 
-    // Only the local work session supplies transcripts here. A model reply is
-    // display data. It can never be passed back into this method as a command.
+    // Explicit command input and foreground voice share only workspace
+    // validation and presentation. A model reply is always display data.
     func voiceTurn(_ text:String, workspace:Bool, revision:String, workChat:WorkChatRoute? = nil, workCode:WorkChatRoute? = nil,
-                   observe:(() -> VoiceScreenObservation?)? = nil, active:() -> Bool) async throws -> Record {
-        let stream = workVoiceStream, originalProfile = profileID
+                   typed:PrivateCommandSession? = nil, observe:(() -> VoiceScreenObservation?)? = nil,
+                   active:() -> Bool) async throws -> Record {
+        let stream = typed?.stream ?? workVoiceStream, originalProfile = profileID
+        if let typed {
+            guard typed.model === self, typed.presented, capabilities.contains("assistantCommands.v1"),
+                  !workVoice.conversing, observe != nil, revision.isEmpty, workChat == nil, workCode == nil
+            else { throw CancellationError() }
+        }
+        func stop(_ reason:String) async -> Record {
+            if let typed {
+                if typed.stream == stream { typed.clear(reason) }
+            } else if workVoiceStream == stream { await clearVoiceWork() }
+            return ["summary":reason]
+        }
         let originalProject = activeProject, originalTask = session, panel = taskTab, initialContext = context
         if observe != nil, !body.isEmpty, !textMode {
             guard active() else { throw CancellationError() }
             guard await editor.flushed() else {
-                await clearVoiceWork()
-                return ["summary":"Finish the open edit or comment in the document before working by voice."]
+                return await stop("Finish the open edit or comment in the document first.")
             }
         }
         let initialScreen = observe?()
         guard observe == nil || initialScreen != nil else {
-            await clearVoiceWork()
-            return ["summary":"Wait for the local view to finish loading, close any dialog or protected view, and bring this Rig window forward."]
+            return await stop("Wait for the local view to finish loading, close any dialog or protected view, and bring this Rig window forward.")
         }
         func check(_ original:Bool = true) throws {
             try Task.checkCancellation()
-            guard active(), originalProfile == profileID, stream == workVoiceStream,
+            guard active(), originalProfile == profileID, stream == (typed?.stream ?? workVoiceStream),
                   !profileID.isEmpty, !context.isEmpty, !busy,
                   observe != nil || body.isEmpty,
                   !original || (originalProject == activeProject && originalTask == session &&
@@ -58,8 +68,8 @@ extension RigState {
         try check()
         guard pendingTitle.isEmpty, question.isEmpty, !pendingDiscussion, !dirtyNote, !dirtyFlow,
               !sourceFiles.hasPendingChanges, webGuide.attachmentID == nil else {
-            await clearVoiceWork()
-            return ["summary":"Finish the open draft or close the attached browser before working by voice."]
+            return await stop(question.isEmpty ? "Finish the open draft or close the attached browser first." :
+                              "Finish or clear the pending Ask Rig prompt first.")
         }
         // Home can retain a session for a later return. It has no active task
         // editor, so a Home command must not gain that session's write scope.
@@ -70,8 +80,8 @@ extension RigState {
         let project = taskVisible ? source : activeProject
         let binding = [stream, revision, workChat?.approval ?? "", workCode?.approval ?? "",
                        initialContext, project, originalTask, panel, String(workspace)]
-        let choices = pendingVoiceSessions
-        pendingVoiceSessions = []
+        let choices = typed?.choices ?? pendingVoiceSessions
+        if let typed { typed.choices = [] } else { pendingVoiceSessions = [] }
         if !choices.isEmpty, choices.first?["binding"] as? [String] == binding {
             let command = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
             if command.count == 3, ["open","resume","select"].contains(command[0]), command[1] == "session" {
@@ -91,7 +101,8 @@ extension RigState {
                 return ["summary":"Resumed session \(number) for "+item.str("title")+".","workspace":true]
             }
         }
-        var fields:Record = ["stream":stream,"revision":revision,"panel":taskVisible ? panel : "overview","workspace":workspace]
+        var fields:Record = ["stream":stream,"panel":taskVisible ? panel : "overview","workspace":workspace]
+        if typed == nil { fields["revision"] = revision }
         if let workChat {
             guard workChat.revision == revision, workVoice.activeWorkChat == workChat, workVoice.admitsWorkChat(workChat)
             else { throw CancellationError() }
@@ -105,7 +116,15 @@ extension RigState {
         if taskVisible { fields["focus"] = target }
         if let initialScreen { fields["screen"] = initialScreen.fields }
         let filter:String? = project.isEmpty ? nil : project
-        var response = try await rpc("assistant.drive", fields.plus(["text":text]), project:filter)
+        var response:Record
+        if let typed, let initialScreen {
+            try typed.checkReview(initialScreen)
+            response = try await rpc("assistant.command", fields.plus(["text":text]), project:filter)
+            guard response["workChatAnswer"] == nil, response["workCodeAnswer"] == nil else { throw BridgeError.failed }
+        } else {
+            guard typed == nil else { throw BridgeError.failed }
+            response = try await rpc("assistant.drive", fields.plus(["text":text]), project:filter)
+        }
         try check()
         if response["workCodeAnswer"] as? Bool == true {
             // A connected proposal can show the Files tab. Drop all other
@@ -129,13 +148,19 @@ extension RigState {
         if !response.str("permit").isEmpty {
             // A fresh second request gets normal durable receipt tracking. Never
             // retry on timeout, or interpret a recovered receipt as a new grant.
-            response = try await rpc("assistant.voiceConfirm", fields.plus(["permit":response.str("permit")]), project:filter)
+            let confirmation = fields.plus(["permit":response.str("permit")])
+            if let typed {
+                try typed.admitPermit(response, text:text)
+                response = try await rpc("assistant.commandConfirm", confirmation, project:filter)
+            } else {
+                response = try await rpc("assistant.voiceConfirm", confirmation, project:filter)
+            }
             try check()
             guard response["workCodeAnswer"] == nil else { throw BridgeError.failed }
             if response["recovered"] as? Bool == true {
-                await clearVoiceWork()
-                return ["summary":"The change has a receipt. Check the current workspace before continuing."]
+                return await stop("The change has a receipt. Check the current workspace before continuing.")
             }
+            if let typed { try typed.verifyReceipt(response) }
         }
         if let destination = response["selectProject"] as? String {
             try await leave()
@@ -155,14 +180,30 @@ extension RigState {
             }) else { throw BridgeError.failed }
             let destination = try await verifyProject(id)
             try check()
-            try await selectTask(item,preferExisting:true)
+            if requested["sessionId"] != nil {
+                let intakeID = requested.str("sessionId")
+                guard !intakeID.isEmpty, destination["lab"] as? Bool == false else { throw BridgeError.failed }
+                let scope: Record = ["workItemId":item.str("workItemId"),"taskId":item.str("taskId"),"sessionId":intakeID]
+                let intake = try await rpc("work.get",scope,project:id)
+                try check()
+                guard intake.obj("incoming").str("sessionId") == intakeID,
+                      intake.rows("sessions").contains(where: { $0.str("sessionId") == intakeID }),
+                      intake.str("taskId") == item.str("taskId"), intake.str("workItemId") == item.str("workItemId") else {
+                    throw RequestError(code:"STALE_REVISION",reason:"The original intake session changed. List assignments again.")
+                }
+                try await open(item,resume:intakeID,intake:intake)
+            } else {
+                try await selectTask(item,preferExisting:true)
+            }
             _ = try await verifyProject(id,against:destination)
             try check(false)
             if !sessionChoices.isEmpty {
                 let choices = Array(sessionChoices.prefix(10))
-                pendingVoiceSessions = choices.map { ["binding":binding,"item":item,"destination":destination,"sessionId":$0.str("sessionId")] }
+                let sessions:[Record] = choices.map { ["binding":binding,"item":item,"destination":destination,"sessionId":$0.str("sessionId")] }
+                if let typed { typed.choices = sessions } else { pendingVoiceSessions = sessions }
                 let detail = choices.enumerated().map { index, row in
-                    "Session \(index+1)" + (row["hasDraft"] as? Bool == true ? " · local draft" : "")
+                    "Session \(index+1)" + (row["incomingAssignment"] as? Bool == true ? " · original assignment" : "") +
+                        (row["hasDraft"] as? Bool == true ? " · local draft" : "")
                 }.joined(separator:"\n")
                 dismissSessionChoices()
                 return ["summary":"Choose one of \(choices.count) recent sessions, newest first. Say resume session one, or another number.","detail":detail]

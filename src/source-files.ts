@@ -56,27 +56,32 @@ export function unified(name:string,left:string,right:string){
 }
 
 export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
-  const scope=[p,ctx.workItemId,ctx.taskId,ctx.sessionId];
+  const {workItemId,taskId,sessionId,principalId}=ctx;
+  const scope=[p,workItemId,taskId,sessionId];
   const generation=db.prepare('SELECT generation FROM root_identity WHERE project_id=?').get(p)?.generation??0;
-  const args=[p,ctx.principalId,generation];
-  const list=()=>db.prepare(`SELECT f.file_id AS fileId,name,kind,CAST(f.revision AS TEXT) AS revision,
+  const args=[workItemId,taskId,sessionId,p,principalId,generation,p,workItemId,taskId];
+  const fields=`f.file_id AS fileId,name,kind,CAST(f.revision AS TEXT) AS revision,
     f.base_digest AS baseDigest,CAST(COALESCE(d.revision,0) AS TEXT) AS draftRevision,
     d.content IS NOT NULL AS hasDraft,CASE WHEN d.content IS NULL THEN 0 ELSE d.base_digest<>f.base_digest END AS conflict,
-    CASE WHEN d.content IS NULL THEN 0 ELSE d.content<>f.content END AS changed
-    FROM source_entries f LEFT JOIN source_drafts d ON f.project_id=d.project_id AND d.file_id=f.file_id
+    CASE WHEN d.content IS NULL THEN 0 ELSE d.content<>f.content END AS changed`;
+  const visible=`FROM source_entries f LEFT JOIN source_drafts d ON f.project_id=d.project_id AND d.file_id=f.file_id
     AND d.work_item_id=? AND d.task_id=? AND d.session_id=?
-    WHERE f.project_id=? AND f.principal_id=? AND f.generation=? AND NOT EXISTS(
+    WHERE f.project_id=? AND f.principal_id=? AND f.generation=?
+    AND f.generation=COALESCE((SELECT generation FROM root_identity WHERE project_id=?),0) AND NOT EXISTS(
       SELECT 1 FROM incoming_inputs i WHERE i.project_id=f.project_id AND i.file_id=f.file_id
-        AND (i.work_item_id<>? OR i.task_id<>?)) ORDER BY name`)
-    .all(...scope.slice(1),...args,ctx.workItemId,ctx.taskId).map(r=>({...r,hasDraft:!!r.hasDraft,changed:!!r.changed,conflict:!!r.conflict}) as Data);
+        AND (i.work_item_id<>? OR i.task_id<>?))`;
+  const entry=(r:Data):Data=>({...r,hasDraft:!!r.hasDraft,changed:!!r.changed,conflict:!!r.conflict});
+  const list=()=>db.prepare('SELECT '+fields+' '+visible+' ORDER BY name').all(...args).map(entry);
   const manifest=(files=list())=>digest([scope,generation,files]);
+  // Reuse only the statement. Each open reads the metadata, snapshot and
+  // scoped draft together, including after a write or asynchronous pause.
+  let byId:ReturnType<DatabaseSync['prepare']>|undefined;
   function open(fileId:string):Data{
-    const file=list().find(f=>f.fileId===id(fileId));
+    byId??=db.prepare('SELECT '+fields+',f.content AS base,d.content AS draft,d.original AS original '+visible+' AND f.file_id=?');
+    const file=byId.get(...args,id(fileId));
     if(!file)missing();
-    const source=db.prepare('SELECT content FROM source_entries WHERE project_id=? AND principal_id=? AND generation=? AND file_id=?').get(...args,fileId);
-    if(!source)missing();
-    const saved=db.prepare('SELECT original,content FROM source_drafts WHERE '+where+' AND file_id=?').get(...scope,fileId);
-    return {...file,base:String(source.content),text:String(saved?.content??source.content),originalBase:String(saved?.content!=null?saved.original:source.content)};
+    const {base,draft,original,...metadata}=file;
+    return {...entry(metadata),base:String(base),text:String(draft??base),originalBase:String(draft!=null?original:base)};
   }
   function createFile(files:Data[],a:Data):Data{
     if(files.length>=128)fail(413,'Snapshot limit reached.','SNAPSHOT_LIMIT');
@@ -85,24 +90,29 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
     if(!Object.hasOwn(ctx,'inbound')&&(k==='inbox'||k.startsWith('inbox/')))fail(400,'Choose a name outside the incoming folder.');
     if(files.some(f=>{const n=f.name.toLowerCase();return n===k||n.startsWith(k+'/')||k.startsWith(n+'/')}))
       fail(409,'Name already exists. Review the current snapshot.');
-    db.prepare('INSERT INTO source_entries VALUES(?,?,?,?,?,?,1,?,?)').run(p,fileId,ctx.principalId,generation,name,a.kind,text,digest([fileId,1,text]));
+    const created=db.prepare(`INSERT INTO source_entries SELECT ?,?,?,?,?,?,1,?,?
+      WHERE ?=COALESCE((SELECT generation FROM root_identity WHERE project_id=?),0)`)
+      .run(p,fileId,principalId,generation,name,a.kind,text,digest([fileId,1,text]),generation,p);
+    if(!created.changes)stale();
     return {fileId,revision:'1'};
   }
   // Only the reconciliation path can create this file kind. A saved
   // checkpoint must never show up as a CI check or test report.
   const saveRehearsal=(name:string,text:string)=>createFile(list(),{kind:'rehearsal',name,text});
   function handle(op:string,a:Data):Data{
-    const files=list();
-    if(op==='file.list')return {files,manifestDigest:manifest(files)};
+    if(op==='file.list'){
+      const files=list();
+      return {files,manifestDigest:manifest(files)};
+    }
     if(op==='file.import'){
       if(!kinds.has(a.kind))fail(400,'Unknown source kind.');
-      return createFile(files,a);
+      return createFile(list(),a);
     }
     const fileId=id(a.fileId);
     const row=open(fileId);
     if(op==='file.open')return row;
     if(op==='file.diff'){
-      const result={diff:unified(row.name,row.originalBase,row.text),manifestDigest:manifest(files),conflict:row.conflict,
+      const result={diff:unified(row.name,row.originalBase,row.text),manifestDigest:manifest(),conflict:row.conflict,
         checks:checkSource(row.name,row.originalBase,row.text)};
       if(!row.conflict)return result;
       let proposal=rebasePreview(row.originalBase,row.base,row.text);

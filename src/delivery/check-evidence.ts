@@ -1,17 +1,41 @@
 import {decode,digest,expected,fail,id,isRecord,only,textField,type Data} from '../contracts.ts';
 import {digestText,type PatchTarget} from './patch.ts';
+import {summarize,type Summary} from './json-test-reports.ts';
 
 const stages=['baseline','candidate','withheld','retest'] as const;
 type Stage=typeof stages[number];
 type Finding={fileId:string;line:number;message:string};
-type Check={checkId:string;checkDigest:string;outcome:'passed'|'failed'|'unavailable';receiptId:string;observedAt:number;diagnostic?:Finding};
+type Format='node-tap'|'go-json'|'pytest-json'|'junit-xml';
+type TestReport=Omit<Summary,'outcome'>&{format:Format;caseSetDigest?:string};
+type Check={checkId:string;checkDigest:string;outcome:Summary['outcome'];receiptId:string;observedAt:number;
+  diagnostic?:Finding;testReport?:TestReport};
 type Report={stage:Stage;observer:string;checks:Check[];deliveryId:string;revision:string;bundleDigest:string;
   manifestDigest:string;contentDigest:string};
 export type CheckTrial={exact:PatchTarget;manifest:Data;createdAt:number;preparedAt:number;sequence:number};
 type Input={citation:{fileId:string};record:Report};
 type Cell={trial:'original'|'current';stage:Stage;checkId:string;outcome:Check['outcome']|'missing'|'stale';
   fileId?:string;checkDigest?:string;receiptId?:string;observedAt?:number;observer?:string;
+  testReport?:TestReport;
   diagnostic?:{fileId:string;name:string;contentDigest:string;line:number;message:string}};
+
+const defaults=new Map<string,Format>([['node','node-tap'],['go','go-json'],['python','pytest-json']]);
+export function reportFormat(toolchain:string,requested:unknown):Format{
+  const standard=defaults.get(toolchain);
+  if(standard&&(requested===undefined||requested===standard))return standard;
+  if(requested==='junit-xml'&&(standard||toolchain==='swift'||toolchain==='jvm'))return requested;
+  fail(400,'Choose an explicit JUnit XML report or the native test format for a Node, Go or Python plan.');
+}
+function testReport(input:unknown,checkId:string,outcome:Check['outcome']):TestReport{
+  if(!isRecord(input)||checkId==='build'||checkId==='typecheck')fail(400,'Choose a test check for this report.');
+  only(input,'format total passed failed skipped caseSetDigest');
+  const {format,total,passed,failed,skipped,caseSetDigest}=input;
+  if(!['node-tap','go-json','pytest-json','junit-xml'].includes(format)||
+    caseSetDigest!==undefined&&!digestText(caseSetDigest)||
+    ![total,passed,failed,skipped].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=10000)||
+    total!==passed+failed+skipped||outcome!==summarize(passed,failed,skipped).outcome)
+    fail(400,'Supply the report format and matching test totals and result.');
+  return {format,total,passed,failed,skipped,...(caseSetDigest!==undefined&&{caseSetDigest})};
+}
 
 function label(value:unknown){
   if(typeof value!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(value))
@@ -29,7 +53,10 @@ function diagnostic(input:unknown):Finding|undefined{
   return {fileId:id(input.fileId),line:input.line,message};
 }
 export function readCheckReport(text:string):Report{
-  const input=decode(text);
+  return validateCheckReport(decode(text));
+}
+export function validateCheckReport(input:unknown):Report{
+  if(!isRecord(input))fail(400,'Choose a version 1 delivery check report.');
   only(input,'schemaVersion kind deliveryId revision bundleDigest manifestDigest contentDigest stage observer checks');
   if(input.schemaVersion!==1||input.kind!=='delivery-checks'||!stages.includes(input.stage)||
     ![input.bundleDigest,input.manifestDigest,input.contentDigest].every(digestText)||
@@ -37,16 +64,37 @@ export function readCheckReport(text:string):Report{
     !Array.isArray(input.checks)||!input.checks.length||input.checks.length>6)fail(400,'Choose a version 1 delivery check report.');
   const checks=input.checks.map((row:unknown):Check=>{
     if(!isRecord(row))fail(400,'Provide a dated result for each reported check.');
-    only(row,'checkId checkDigest outcome receiptId observedAt diagnostic');
+    only(row,'checkId checkDigest outcome receiptId observedAt diagnostic testReport');
     if(!digestText(row.checkDigest)||!['passed','failed','unavailable'].includes(row.outcome)||!Number.isSafeInteger(row.observedAt)||
       row.observedAt<1||row.diagnostic!==undefined&&row.outcome!=='failed')fail(400,'Provide the check definition digest and dated result. Attach diagnostics to failures.');
     return {checkId:label(row.checkId),checkDigest:row.checkDigest,outcome:row.outcome,receiptId:label(row.receiptId),observedAt:row.observedAt,
-      diagnostic:diagnostic(row.diagnostic)};
+      ...(row.diagnostic===undefined?{}:{diagnostic:diagnostic(row.diagnostic)}),
+      ...(row.testReport===undefined?{}:{testReport:testReport(row.testReport,row.checkId,row.outcome)})};
   });
   return {stage:input.stage,observer:label(input.observer),deliveryId:id(input.deliveryId),revision:input.revision,
     bundleDigest:input.bundleDigest,manifestDigest:input.manifestDigest,contentDigest:input.contentDigest,checks};
 }
 const baselineIdentity=(trial:CheckTrial)=>digest(trial.exact.files.map(f=>[f.fileId,f.name,f.kind,f.revision,f.beforeDigest]));
+// A successor keeps the original baseline, reruns every candidate and
+// independent check, then separately retests each failed non-baseline check.
+export function repairSteps(policy:Data,failures:number):number{
+  return policy.checks.length+policy.withheld.length+failures;
+}
+export function lateOriginalReport(rows:Cell[],preparedAt:number){
+  return rows.some(row=>row.trial==='original'&&row.observedAt!==undefined&&row.observedAt>preparedAt);
+}
+export function changedCoverage(rows:Cell[]){
+  const suites=new Map<string,TestReport>();
+  for(const {checkId,testReport:report} of rows){
+    if(!report)continue; // Older receipts carry only the reported check definition.
+    const prior=suites.get(checkId);
+    if(prior&&(prior.format!==report.format||prior.total!==report.total||
+      prior.caseSetDigest&&report.caseSetDigest&&prior.caseSetDigest!==report.caseSetDigest))
+      return 'Reported test coverage changed for '+checkId+'. Review the suite and supply all stages with the same test cases and report format.';
+    // A count-only receipt must not erase an earlier fingerprint.
+    if(!prior||!prior.caseSetDigest)suites.set(checkId,report);
+  }
+}
 export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undefined,inputs:Input[],now:number){
   const {policy}=current.manifest;
   const trials=previous?[previous,current]:[current];
@@ -76,6 +124,7 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
       fail(409,'A selected report describes different patch bytes or checks.','CHECK_BASIS');
     const allowed=record.stage==='withheld'?policy.withheld:record.stage==='retest'?[...policy.checks,...policy.withheld]:policy.checks;
     for(const row of record.checks){
+      if(row.testReport)reportFormat(trial.manifest.policy.toolchain,row.testReport.format);
       const key=[record.deliveryId,record.stage,row.checkId].join('/');
       if(!allowed.includes(row.checkId)||cells.has(key)||receipts.has(row.receiptId))
         fail(409,'Supply one distinct receipt for each selected stage and check.','CHECK_CONFLICT');
@@ -90,7 +139,7 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
       const stale=row.observedAt<trial.createdAt||row.observedAt<now-7*86400000||row.observedAt>now;
       cells.set(key,{trial:trial===current?'current':'original',stage:record.stage,checkId:row.checkId,
         outcome:stale?'stale':row.outcome,fileId:citation.fileId,checkDigest:row.checkDigest,receiptId:row.receiptId,observer:record.observer,
-        observedAt:row.observedAt,...(anchor?{diagnostic:anchor}:{})});
+        observedAt:row.observedAt,...(anchor?{diagnostic:anchor}:{}),...(row.testReport?{testReport:row.testReport}:{})});
     }
   }
   const rows:Cell[]=[],gaps:string[]=[],definitions=new Map<string,string>();
@@ -118,9 +167,12 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
   const visible=[...cells.values()].filter(row=>policy.checks.includes(row.checkId));
   const authors=new Set(visible.map(row=>row.observer?.toLowerCase()));
   const visibleDefinitions=new Set(visible.map(row=>row.checkDigest));
+  const visibleCases=new Set(visible.map(row=>row.testReport?.caseSetDigest).filter(Boolean));
   function independent(row:Cell,name:string){
     if(row.observer&&authors.has(row.observer.toLowerCase()))
       gaps.push('Choose a separate reported observer for '+name+'.');
+    if(row.testReport?.caseSetDigest&&visibleCases.has(row.testReport.caseSetDigest))
+      gaps.push('Use a different test suite for '+name+'. The reported cases duplicate a visible suite.');
     if(row.checkDigest&&visibleDefinitions.has(row.checkDigest))
       gaps.push('Supply an independent case for '+name+'.');
   }
@@ -132,8 +184,11 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
   }
   if(previous){
     if(!priorFailures.length)gaps.push('Supply the failed candidate or withheld check that prompted the repair.');
-    if(priorFailures.some(r=>r.observedAt!==undefined&&r.observedAt>current.preparedAt))
-      gaps.push('Supply original failures observed before the repair bundle was prepared.');
+    if(lateOriginalReport(rows,current.preparedAt))
+      gaps.push('Supply original observations recorded no later than the preparation of the repair bundle.');
+    if(repairSteps(policy,priorFailures.length)>policy.maxSteps)
+      gaps.push('The required retests exceed the original step limit. Review the policy and prepare a new comparison.');
+    const currentCheckedAt=Math.max(0,...rows.filter(r=>r.trial==='current').map(r=>r.observedAt??0));
     const retests=collect(current,'retest',priorFailures.map(r=>r.checkId));
     if([...cells.values()].some(r=>r.stage==='retest'&&!priorFailures.some(f=>f.checkId===r.checkId)))
       fail(409,'Choose retest receipts for the reported original failures.','CHECK_BASIS');
@@ -141,9 +196,13 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
       const failure=priorFailures[index];
       if(retest.observedAt!==undefined&&failure.observedAt!==undefined&&retest.observedAt<=failure.observedAt)
         gaps.push('Supply a retest recorded after the original failure for '+retest.checkId+'.');
+      if(retest.observedAt!==undefined&&retest.observedAt<currentCheckedAt)
+        gaps.push('The final retest must cover the completed candidate and withheld stages for '+retest.checkId+'.');
       if(failure.stage==='withheld')independent(retest,'the withheld retest '+retest.checkId);
     }
   }
+  const coverage=changedCoverage(rows);
+  if(coverage)gaps.push(coverage);
   return {version:1,mode:'supplied_check_evidence',executionAllowed:false,applicationAllowed:false,effects:[],
     admission:{decision:'denied',reason:'AGENT-1 execution is disabled.'},
     status:gaps.length?'blocked':previous?'reported_repair_for_review':'reported_comparison_for_review',

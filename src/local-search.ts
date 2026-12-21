@@ -87,6 +87,9 @@ const documentSql=`
     AND r.revision=d.head AND NOT EXISTS (
       SELECT 1 FROM document_sources s WHERE s.project_id=d.project_id AND s.work_item_id=d.work_item_id
         AND s.task_id=d.task_id AND s.document_id=d.document_id)
+    AND NOT EXISTS (
+      SELECT 1 FROM document_goals g WHERE g.project_id=d.project_id AND g.work_item_id=d.work_item_id
+        AND g.task_id=d.task_id AND g.document_id=d.document_id)
   ORDER BY r.rowid DESC LIMIT ?`;
 
 function fields(content:string,document:boolean):string[]{

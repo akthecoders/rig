@@ -42,7 +42,7 @@ const kindAliases=new Map<string,string>([
   ['ci','ci'],['release','release'],['releases','release'],['pager','pager'],
   ['directory','directory'],['decision','decision'],['decisions','decision']
 ]);
-function researchClause(clause:string):Criterion{
+export function researchClause(clause:string):Criterion{
   const selected=/^(?:check|inspect|read|review|search|verify)\s+(?:the\s+)?([a-z]+(?: code)?)\s+for\s+([\s\S]+)$/iu.exec(clause);
   if(selected){
     const sourceKind=kindAliases.get(selected[1].toLowerCase());
@@ -51,13 +51,18 @@ function researchClause(clause:string):Criterion{
   return {type:'research',query:clause};
 }
 
-function researchClauses(outcome:string):string[]{
+function maskedOutcome(outcome:string){
   // Mask quoted text without changing UTF-16 offsets so a semicolon or an
   // action phrase inside a literal cannot split it. Unclosed quotes stay whole.
   const masked=outcome.replace(/"(?:\\[\s\S]|[^"\\])*"|“[^”]*”|(`+)[\s\S]*?\1(?!`)|(?<![\p{L}\p{N}])'(?:\\[\s\S]|[^'\\])*'/gu,
     literal=>'#'.repeat(literal.length));
-  if(/["“”`]|(?<![\p{L}\p{N}])'/u.test(masked))return [outcome];
-  const separator=/\s*(?:;|\n)\s*|,?\s+(?:and then|then|after that)\s+|,?\s+(?:and(?: also)?|also)\s+(?=(?:check|verify|inspect|compare|trace|find|review|read|search|identify)\b)/giu;
+  if(!/["“”`]|(?<![\p{L}\p{N}])'/u.test(masked))return masked;
+}
+const readVerb='(?:check|verify|inspect|compare|trace|find|review|read|search|identify)';
+const separator=new RegExp(String.raw`\s*(?:;|\n)\s*|,?\s+(?:and then|then|after that)\s+|,?\s+(?:and(?: also)?|also)\s+(?=${readVerb}\b)`,'giu');
+function researchClauses(outcome:string):string[]{
+  const masked=maskedOutcome(outcome);
+  if(!masked||condition.test(masked))return [outcome];
   let start=0;
   const clauses:string[]=[];
   for(const match of masked.matchAll(separator)){
@@ -67,7 +72,46 @@ function researchClauses(outcome:string):string[]{
   clauses.push(outcome.slice(start).trim());
   return clauses.length<=6&&clauses.every(c=>c.length>=3)?clauses:[outcome];
 }
+
+// An "after" edge is a positive prerequisite on one previous check. Do
+// not infer predicates, negative branches or dependencies on multiple
+// checks. Plain sequencing words retain their ordinary list semantics.
+const readCommand=new RegExp(String.raw`(?:^|[,;:.\n]|\b(?:then|and|after that|otherwise|else)\b)\s*(?:please\s+)?${readVerb}\s+`,'iu');
+const condition=/(?:^|[;,\n.]|\b(?:then|and|but|after that)\b)\s*(?:if|unless|otherwise|else)\b|\bonly\s+(?:if|when|after)\b|\bif\s+(?:not|unconfirmed|false|absent|missing)\b/iu;
+const affirmative=new RegExp(String.raw`\b(?:only\s+)?if\s+(?:(?:it|this|that)\s+(?:is|was)\s+)?(?:confirmed|verified|satisfied|true|found|present|supported|so)\b[\s,:]+(?:then\s+)?(?=${readVerb}\s+)`,'giu');
+function clarify():never{
+  fail(400,'Clarify which check must be satisfied first. Use "then only if confirmed" between two searches or set an explicit prerequisite.');
+}
+export function conditionalChecks(outcome:string):string[]|undefined{
+  const masked=maskedOutcome(outcome);
+  if(!masked)return;
+  const steps:string[]=[];
+  let start=0;
+  for(const marker of masked.matchAll(affirmative)){
+    const before=masked.slice(start,marker.index).replace(/(?:\b(?:and then|then|after that|and|but)\s*)?[;,.]?\s*$/iu,'')
+      .replace(/[;,.]\s*$/u,'');
+    steps.push(outcome.slice(start,start+before.length).trim());
+    start=marker.index+marker[0].length;
+  }
+  if(!steps.length){
+    const guard=condition.exec(masked);
+    if(guard){
+      const rest=masked.slice(guard.index+guard[0].length);
+      if(readCommand.test(rest)||readCommand.test(masked)&&masked.search(separator)>=0||
+         /\b(?:check|inspect|read|review|search|verify)\s+(?:the\s+)?[a-z]+(?: code)?\s+for\s+/iu.test(rest))clarify();
+    }
+    return;
+  }
+  steps.push(outcome.slice(start).trim());
+  if(steps.length>6||steps.some(step=>{
+    const text=maskedOutcome(step);
+    return !text||step.length<3||text.search(separator)>=0||condition.test(text)||!readCommand.test(text);
+  }))clarify();
+  return steps;
+}
 export function researchCriteria(outcome:string):Criterion[]{
+  const steps=conditionalChecks(outcome);
+  if(steps)return steps.map((step,index)=>({...researchClause(step),...(index>0&&{after:index})}));
   const rows=researchClauses(outcome).map(researchClause);
   return [...new Map(rows.map(row=>[criterionId(row),row])).values()];
 }
@@ -118,6 +162,9 @@ function matches(query:Set<string>,text:string){
 // Mapped snapshots retain their catalog kind. Only the automatic natural
 // language selector can include mapped code by its file extension.
 export function selectedSource(c:Criterion,s:Source,automatic=false){
+  // A connector snapshot is an untrusted account for a human-reviewed
+  // research question. It cannot prove a check or impersonate a named source.
+  if(s.kind==='mcp')return c.type==='research'&&!c.sourceIds&&!c.sourceKind&&!c.maxAgeSeconds;
   if(c.sourceIds&&!c.sourceIds.includes(s.id))return false;
   if(!c.sourceKind||c.sourceKind===s.kind)return true;
   return automatic&&c.type==='research'&&c.sourceKind==='source'&&s.kind==='file'&&
@@ -210,13 +257,38 @@ export function assess(criteria:Criterion[],sources:Source[],observations:Observ
     // untimed misses are already covered by the source revision.
     const misses=matched.length&&c.type==='research'?scoped.filter(o=>!o.line&&(c.maxAgeSeconds||o.observedAt>now))
       .map(o=>[o.sourceId,o.revision,o.observedAt,current.includes(o)]):[];
-    return {criterion:c,key,status,reason,evidence,pending,misses,refresh:new Set<string>(),matched:matched.length,distinct,conflicts,kinds:eligible.filter(s=>matched.some(m=>s.id===m.sourceId)).map(s=>s.kind),
+    const absence=c.type==='absent'&&c.sourceIds?{total:c.sourceIds.length,checked:current.length,
+      missing:c.sourceIds.length-eligible.length,partial:eligible.filter(s=>s.complete===false).length}:undefined;
+    return {criterion:c,key,status,reason,evidence,pending,absence,misses,refresh:new Set<string>(),matched:matched.length,distinct,conflicts,kinds:eligible.filter(s=>matched.some(m=>s.id===m.sourceId)).map(s=>s.kind),
       ticketOnly:scopeOpen&&matched.length>0&&matched.every(o=>kinds.get(o.sourceId)==='ticket')&&pending.some(s=>s.kind!=='ticket'),
       requires:undefined as string|undefined,waiting:false};
   });
 }
 
 type Assessment=ReturnType<typeof assess>[number];
+
+// Missing text is conclusive only with complete, current coverage. Count
+// each unread source once across all windows for this check. The window
+// size is not a budget, and an affordable hit can still settle the check.
+export function absenceLimit(row:Assessment,budget:Budget){
+  if(row.waiting||row.status!=='unknown'||!row.absence)return;
+  const {total,checked,missing,partial}=row.absence;
+  const calls=budget.calls-budget.spentCalls,bytes=budget.bytes-budget.spentBytes;
+  const needed=row.pending.reduce((sum,s)=>sum+s.bytes,0);
+  const reasons:string[]=[];
+  if(missing)reasons.push('Unavailable snapshots · '+missing+'.');
+  if(partial)reasons.push('Incomplete snapshots · '+partial+'.');
+  if(row.pending.some(s=>s.bytes>maximum.observation))
+    reasons.push('A snapshot exceeds the '+maximum.observation+' byte limit for a single read.');
+  if(row.pending.length>calls||needed>bytes){
+    const cost=(n:number,b:number)=>n+(n===1?' read':' reads')+' and '+b+(b===1?' byte':' bytes');
+    reasons.push('The remaining snapshots require '+cost(row.pending.length,needed)+'. Remaining budget · '+cost(calls,bytes)+'.');
+  }
+  if(!reasons.length)return;
+  if(calls>0&&row.pending.some(s=>s.bytes<=Math.min(bytes,maximum.observation)))
+    reasons.push('A match can still disprove this check.');
+  return 'Cannot prove absence with the current coverage and limits. '+checked+' of '+total+' named snapshots checked. '+reasons.join(' ');
+}
 
 // An open-ended research check normally stops at the first useful match
 // (or two distinct passages for a cross-check). Explicit selections still

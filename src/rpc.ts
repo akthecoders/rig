@@ -10,13 +10,14 @@ import {sensitiveModelInput} from './source-checks.ts';
 import {typeCheck,typeRepair} from './delivery/typecheck.ts';
 import {skills,reviewedLessons} from './skills/index.ts';
 import {canDiscover,optionChecks} from './goals/options.ts';
-import {connectorManifest,discoverGoalNames} from './lab/manifest.ts';
+import {connectorManifest,discoverGoalNames,readGoalResource} from './lab/manifest.ts';
 import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
 import {parseSelection} from './retrieval/selection.ts';
 import {shortlist,parseResearchAnswer} from './retrieval/shortlist.ts';
 import {research,verifyResearchBasis,type ResearchTurn} from './research.ts';
 import {stagedResearch,isStagedResearch,type StagedResearchTurn} from './context/research-stages.ts';
+import {createRevisionMonitor} from './context/revision-monitor.ts';
 import {createRepoTracking} from './context/tracking.ts';
 import {incidentLeaseStore} from './incident-lease.ts';
 import {mapReader} from './map-reader.ts';
@@ -218,6 +219,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(!row)return result;
     const source=result.sessions.find((s:Data)=>s.sessionId===row.session_id);
     if(!source)return result;
+    source.incomingAssignment=true;
     const context=checkSession(p,{...a,sessionId:row.session_id},rid);
     if(context.kind==='local'){
       const runtime=goals(db,p,context,()=>[]);
@@ -235,12 +237,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(stage?.analysis&&stage.status!=='stale'){
       source.hasResearch=true;
       result.incoming={sessionId:row.session_id,summary:stage.analysis.summary,gaps:stage.analysis.gaps,kind:view.kind};
-      if(context.kind==='feature'){
-        const original=db.prepare(`SELECT goal_id,json_type(body,'$.brief') AS basis FROM adaptive_goal_heads
-          WHERE project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=? ORDER BY rowid LIMIT 1`)
-          .get(p,a.workItemId,a.taskId,row.session_id,context.principalId);
-        if(original?.basis==='object')result.incoming.requirementGoalId=original.goal_id;
-      }
+
     }
     if(context.kind==='incident'){
       const history=providerHistory(db,p,context);
@@ -249,12 +246,19 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         result.incoming.providerHistory=history;
       }
     }
+    if(result.incoming){
+      const original=db.prepare(`SELECT goal_id,json_type(body,'$.brief') AS basis FROM adaptive_goal_heads
+        WHERE project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=? ORDER BY rowid LIMIT 1`)
+        .get(p,a.workItemId,a.taskId,row.session_id,context.principalId);
+      if(original)result.incoming.goalId=original.goal_id;
+      if(context.kind==='feature'&&original?.basis==='object')result.incoming.requirementGoalId=original.goal_id;
+    }
     return result;
   }
   function checkSession(p:string,a:Data,requestId:string):Data{
     const s=session(db,p,a,actor);
     const item=db.prepare('SELECT kind,reference,target FROM work_items JOIN tasks USING(project_id,work_item_id) WHERE project_id=? AND work_item_id=? AND task_id=?').get(p,a.workItemId,a.taskId)!;
-    return {...owner,...s,...item,projectId:p,workItemId:a.workItemId,taskId:a.taskId,requestId,contextId:a.contextId,...sources(db,p,()=>canUseFiles(p))};
+    return {...owner,...s,...item,projectId:p,workItemId:a.workItemId,taskId:a.taskId,requestId,contextId:a.contextId,canReviewGoal:()=>!!adaptiveProject(p),...sources(db,p,()=>canUseFiles(p))};
   }
   function canUseFiles(p:string){
     return !shared(p)&&!db.prepare("SELECT 1 FROM lab_projects WHERE project_id=? AND enabled=0").get(p);
@@ -275,7 +279,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   }
   function mapped(projectId:string,contextId:string){
     const context=projectContext(db,projectId,actor,contextId);
-    return context.evidence().map(row=>({...row,complete:!row.partial,read:()=>{
+    return context.evidence(true).map(row=>({...row,complete:!row.partial,read:()=>{
       const hit=context.read(row.id);
       if(!hit||hit.revision!==row.revision)stale();
       return hit.text as string;
@@ -313,7 +317,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(resolve(turnId,'research',contextId)!==turn)stale();
       const eligible=()=>eligibleResearchProjects(p);
       const snapshot=(key:string)=>mapped(key,contextId);
-      verifyResearchBasis(db,actor,turn,eligible,snapshot);
+      // Reprojection verifies the saved heads and every previously
+      // consulted map as part of the same read. Repeat it at each send boundary.
       const result=research(db,actor,'research.recheck',{mode:turn.mode},p,eligible,snapshot,turn,()=>turnId);
       const review=shortlist(result,turn.question,advisor.route(),answering);
       if(!review||review.basis!==expectedBasis)stale();
@@ -347,7 +352,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const target=reply.usedFallback?review.route.fallback:review.route;
       if(!target||target.model!==reply.model)stale();
       try{
-        return {version:1,model:reply.model,usedFallback:reply.usedFallback,...parseResearchAnswer(reply.raw,review.visible)};
+        return {version:1,model:reply.model,usedFallback:reply.usedFallback,...parseResearchAnswer(reply.raw,review.visible,review.preview.question)};
       }catch{fail(502,'The Chat reply did not cite the reviewed evidence correctly.')}
     }
     let raw:string;
@@ -359,12 +364,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     catch{fail(502,'Chat did not return a valid evidence selection.')}
   }
 
-  // Only a second, explicit request may read connector metadata. Keep the
-  // grant and the last catalog fingerprint in this daemon session alone.
-  async function goalOptions(p:string,a:Data,rid:string,signal?:AbortSignal){
-    const {contextId,goalId,connectorToken}=a;
-    const context=resolve(contextId,'context','');
-    function inspect(){
+  function inspectGoalOptions(p:string,a:Data,rid:string,context:Data,signal?:AbortSignal){
+      const {contextId,goalId}=a;
       signal?.throwIfAborted();
       if(resolve(contextId,'context','')!==context)stale();
       const info=adaptiveProject(p),ctx=checkSession(p,a,rid);
@@ -372,13 +373,27 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       expected(a.expectedRevision,goal.revision);
       if(a.reviewToken!==goal.reviewToken||!['open','partial','preview','blocked'].includes(goal.status))stale();
       const lessons=reviewedLessons(db,p,ctx,Date.now());
-      const eligible=!team&&canDiscover(goal);
+      const eligible=!team&&canUseFiles(p)&&canDiscover(goal);
       const settings=eligible?workModels?.goalCatalog?.():undefined;
       const connectors=settings?.connectors.length?connectorManifest({version:1,sources:settings.connectors}).sources:[];
       const basis=digest([p,actor,a.workItemId,a.taskId,a.sessionId,ctx.taskRevision,info.checkoutGeneration,
         goalId,goal.revision,goal.status,goal.reviewToken,lessons,settings?.revision,connectors]);
-      return {goal,lessons,eligible,connectors,basis};
-    }
+      return {goal,lessons,eligible,connectors,basis,ctx};
+  }
+  function clearGoalCopies(context:Data){
+    for(const key of context.goalResourceTokens??[])handles.delete(key);
+    delete context.goalResourceTokens;
+    if(context.goalCopy)handles.delete(context.goalCopy);
+    delete context.goalCopy;
+  }
+  // Discovery cannot authorize a connector call. After a separate review
+  // grant a single read for one listed text resource, never for a tool.
+  async function goalOptions(p:string,a:Data,rid:string,signal?:AbortSignal){
+    const {contextId,goalId,connectorToken}=a;
+    const context=resolve(contextId,'context','');
+    clearGoalCopies(context);
+    delete context.goalComparison;
+    const inspect=()=>inspectGoalOptions(p,a,rid,context,signal);
     const {goal,lessons,eligible,connectors,basis}=inspect();
     const labels=new Map(connectors.map(source=>[source.id,'fixture' in source?source.id+' (fixture)':source.id]));
     const sources=[...labels.values()];
@@ -417,7 +432,59 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const previous=context.lastGoalCatalog;
     const status=previous?.basis!==basis?'compared':previous.stamp===comparison.stamp?'unchanged':'changed';
     context.lastGoalCatalog={basis,stamp:comparison.stamp};
-    return {...result,checks,catalog:{status,sources,stamp:comparison.stamp}};
+    const resources:Data[]=[];
+    const wanted=new Set(checks.flatMap(check=>check.connectors.flatMap(item=>
+      item.kind==='resource'?[JSON.stringify([item.source,item.name])]:[])));
+    const relevant=(row:{source:string;name:string})=>Number(wanted.has(JSON.stringify([row.source,row.name])));
+    const eligibleEntries=[...comparison.entries].sort((a,b)=>relevant(b)-relevant(a));
+    let omittedResources=0;
+    for(const entry of eligibleEntries){
+      const {name,mimeType,source,identity,stamp}=entry;
+      if(!mimeType||!identity)continue;
+      const connector=connectors.find(row=>row.id===source);
+      if(!connector||!('url' in connector)||comparison.entries.filter(row=>row.source===source&&
+          row.kind==='resource'&&row.name.toLowerCase()===name.toLowerCase()).length!==1)continue;
+      if(resources.length>=32){omittedResources++;continue;}
+      const descriptor={name,mimeType,source,protocol:connector.protocol,endpoint:connector.url};
+      const permit={basis,descriptor,identity,stamp,expiresAt:result.expiresAt,ticket};
+      const resourceToken=issue('goal-resource',contextId,permit,result.expiresAt-Date.now());
+      resources.push({...descriptor,resourceToken});
+    }
+    context.goalResourceTokens=resources.map(row=>row.resourceToken);
+    return {...result,checks,catalog:{status,sources,stamp:comparison.stamp,...(resources.length&&{resources}),...(omittedResources&&{omittedResources})}};
+  }
+  async function goalResourcePreview(p:string,a:Data,rid:string,signal?:AbortSignal){
+    const {contextId,resourceToken}=a;
+    const context=resolve(contextId,'context','');
+    const permit=resolve(resourceToken,'goal-resource',contextId);
+    clearGoalCopies(context);
+    const ticket={};
+    if(context.goalComparison!==permit.ticket)stale();
+    context.goalComparison=ticket;
+    const check=()=>{
+      const state=inspectGoalOptions(p,a,rid,context,signal);
+      if(state.basis!==permit.basis||context.goalComparison!==ticket||Date.now()>=permit.expiresAt)stale();
+      return state;
+    };
+    const {descriptor,identity,stamp}=permit;
+    const endpoint=check().connectors.find(row=>row.id===descriptor.source);
+    if(!endpoint||!('url' in endpoint)||endpoint.url!==descriptor.endpoint)stale();
+    const text=await readGoalResource(endpoint,stamp,check,signal).catch(()=>{
+      check();
+      fail(503,'The listed resource could not be verified. Review the connector again.');
+    });
+    check();
+    const {source,name,mimeType}=descriptor;
+    const copy={source,name,mimeType,observedAt:Date.now(),text,stamp,
+      identity:digest(['goal-resource-address.v1',endpoint,identity])};
+    const previewDigest=digest(['goal-resource-preview.v1',permit.basis,copy]);
+    const expiresAt=Date.now()+60_000;
+    const previewId=issue('goal-resource-preview',contextId,{copy,basis:permit.basis,ticket,previewDigest,expiresAt});
+    context.goalCopy=previewId;
+    // Do not keep the unconfirmed text for the lifetime of the daemon.
+    setTimeout(()=>handles.delete(previewId),60_000).unref();
+    return {version:1,goalId:a.goalId,revision:a.expectedRevision,previewId,previewDigest,expiresAt,...descriptor,
+      observedAt:copy.observedAt,text,verification:'supplied_text_only'};
   }
 
   function adaptive(op:string,p:string,a:Data,rid:string):Data{
@@ -474,6 +541,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(op!=='context.import'&&/^(context|graph|impact)\./.test(op)){
       if(op==='context.refresh'&&db.prepare('SELECT 1 FROM adaptive_map_roots WHERE project_id=? AND principal=? AND source_id=?').get(p,mapAuthority(db,p,actor),id(a.sourceId)))
         fail(409,'Use a new folder preview to refresh a pinned source.');
+      if(op==='context.revisionApply')return revisions.apply(p,contextId,args,rid);
+      if(op==='context.revisionStatus')return revisions.status(p,contextId);
+      if(op==='context.revisionStop')return revisions.stop(p,contextId,args);
       if(op==='context.trackStop')return tracking.stop(p,args);
       const result=map(p).handle(op,args);
       return op==='context.list'?tracking.describe(p,result):result;
@@ -491,6 +561,15 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       }).sort((a,b)=>a.path.localeCompare(b.path));
       return map(p).handle('context.refresh',{sourceId,version,generation,revision:'files-'+digest(files).slice(0,24),files,
         gaps:['Selected saved source snapshots only.']});
+    }
+    if(op==='goal.resourceSave'){
+      const context=resolve(contextId,'context','');
+      const saved=resolve(a.previewId,'goal-resource-preview',contextId);
+      if(context.goalCopy!==a.previewId||saved.ticket!==context.goalComparison)stale();
+      clearGoalCopies(context);
+      if(a.previewDigest!==saved.previewDigest||Date.now()>=saved.expiresAt||
+         inspectGoalOptions(p,a,rid,context).basis!==saved.basis)stale();
+      return goals(db,p,ctx,()=>mapped(p,contextId)).changeResource(a,saved.copy);
     }
     if(op.startsWith('goal.'))return goals(db,p,ctx,()=>mapped(p,contextId)).handle(op,a);
     if(op.startsWith('skill.'))return skills(db,p,ctx).handle(op,a);
@@ -565,6 +644,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     return adaptiveProject(p);
   }
   const tracking=createRepoTracking(db,actor,ownedProject);
+  const revisions=createRevisionMonitor(db,actor,(p,contextId)=>{
+    if(!canUseFiles(p))missing();
+    return digest([incidentAuthority(p,contextId),ownedProject(p).localRevision]);
+  });
+  function clearTracking(p:string){tracking.clear(p);revisions.clear(p)}
   const leases=team?undefined:incidentLeaseStore(db,p=>{
     const info=ownedProject(p);
     return digest([owner.profileId,owner.deviceId,owner.generation,actor,p,info.checkoutGeneration,info.localRevision]);
@@ -742,7 +826,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const brief=result.intent==='brief'?briefing(db,p,rows,undefined,canUseFiles):undefined;
       const choices:Data[]=brief?.items??result.choices;
       const shown=choices.map(choice=>current.get(key(choice))??missing());
-      const turnId=issue('turn',context,{scope:p??null,focus:focusProof,choices:shown.map(digest),
+      const attachment=focus&&privateAccess(focus.projectId)&&['general','question'].includes(result.chat)?
+        {scope:focus,question:digest(text)}:undefined;
+      const turnId=issue('turn',context,{scope:p??null,focus:focusProof,attachment,choices:shown.map(digest),
         ordered:shown.map(row=>({key:key(row),proof:proof(row)}))});
       const selected=focus&&current.get(key(focus));
       const workspace=selected&&info(selected.projectId).authority==='local'&&info(selected.projectId).available?
@@ -850,7 +936,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(a.kind==='imported')adaptiveProject(p);
       const entry=guideTemplate(db,op,ctx,a);
       if(a.kind!=='imported'&&op!=='guide.template.list'&&!db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p)){
-        const logs=db.prepare(`SELECT 1 FROM guide_templates t,json_each(t.steps) step
+        const logs=db.prepare(`SELECT 1 FROM guide_templates t,
+            json_each(CASE WHEN json_type(t.steps)='array' THEN t.steps ELSE '[]' END) step
           WHERE t.project_id=? AND t.task_id=? AND t.principal_id=? AND json_extract(step.value,'$.target')='attached.logs'
           LIMIT 1`).get(p,ctx.taskId,ctx.principalId);
         rememberPattern(db,ctx,'guide.query-logs',!logs);
@@ -956,7 +1043,14 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         .map(r=>project(String(r.id))).filter(x=>x.available&&!x.detached&&x.authority==='local'&&(!x.lab||x.enabled));
       const allowed=new Set(projects.map(x=>x.id));
       if(p&&!allowed.has(p)||a.focus&&!p)missing();
-      const rows=workList(db).filter(t=>t.taskId&&allowed.has(t.projectId));
+      const assignments=db.prepare(`SELECT DISTINCT r.project_id,r.work_item_id,r.task_id,r.session_id
+        FROM incoming_receipts r JOIN sessions s USING(project_id,work_item_id,task_id,session_id)
+        WHERE s.principal_id=?`).all(actor);
+      const assigned=new Map(assignments.map(row=>[[row.project_id,row.work_item_id,row.task_id].join('/'),String(row.session_id)]));
+      const rows=workList(db).filter(t=>t.taskId&&allowed.has(t.projectId)).map(task=>{
+        const intakeSessionId=assigned.get([task.projectId,task.workItemId,task.taskId].join('/'));
+        return {...task,incomingAssignment:!!intakeSessionId,...(intakeSessionId&&{intakeSessionId})};
+      });
       const version=()=>digest([p&&project(p),a.focus&&session(db,p!,a.focus,actor)]);
       let baseline=version();
       let appliedSetting=false;
@@ -973,7 +1067,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const readEpoch=()=>digest([db.prepare('SELECT total_changes()-? AS changes').get(leases?.schedulingWrites()??0),db.prepare('PRAGMA data_version').get(),projects,rows]);
       const answer=await drive({readEpoch,session:current,input:a,projectId:p??'',models:selected,rows,projects,check,taskVersion:baseline,signal,
         async execute(operation,fields,write,live){
-          if(write&&!confirming||operation==='goal.options'&&fields.connectorToken!==undefined)stale();
+          if(write&&!confirming||/^(goal\.resource|context\.revision)/.test(operation)||operation==='goal.options'&&fields.connectorToken!==undefined)stale();
           if(write)executed=operation;
           if(operation==='voice.routeChange'){
             if(!models.settings||!confirming||status(rid)||!fields.proof)stale();
@@ -1071,7 +1165,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(op.startsWith('sync.')&&!linking&&op!=='sync.unlink'){
       if(!!p!==['sync.preview','sync.share'].includes(op))missing();
       const result=await sync(op,p,a);
-      if(p&&op==='sync.share'&&shared(p))transaction(db,()=>tracking.clear(p));
+      if(p&&op==='sync.share'&&shared(p))transaction(db,()=>clearTracking(p));
       resolve(a.contextId,'context','');
       return result;
     }
@@ -1092,7 +1186,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(p&&Object.hasOwn(adaptiveFields,op))adaptiveProject(p);
     const prior=existing();
     if(prior)return prior;
+    if(op==='context.revisionPreview'){
+      const {contextId,...args}=a;
+      return revisions.preview(p!,contextId,args,requestSignal);
+    }
     if(op==='goal.options')return goalOptions(p!,a,rid,requestSignal);
+    if(op==='goal.resourcePreview')return goalResourcePreview(p!,a,rid,requestSignal);
     const diagnostic=op==='delivery.repairSuggest'||op==='delivery.repairPreview'&&a.routeRevision!==undefined;
     if(diagnostic||op==='delivery.changePreview'||op==='delivery.changeSuggest'||
        op==='delivery.changeOpen'&&(a.repairKey!==undefined||a.routeRevision!==undefined)){
@@ -1167,7 +1266,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(verifyGrant)verifyGrant();
       else if(read().basis!==opened.basis)stale();
       if(!check)return preview;
-      const request=!repair&&typeRepair(opened,preview,check);
+      const request=!repair&&!opened.focus&&typeRepair(opened,preview,check);
       const key=request&&issue('type-repair',contextId,{binding,request,previewDigest:preview.previewDigest},180_000);
       return {...preview,typeCheck:{...check,...(key&&{repair:{key,request,expiresAt:Date.now()+180_000}})}};
     }
@@ -1262,7 +1361,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         const info=project(p);
         return !info.lab&&!info.detached&&info.available&&info.authority==='local';
       }))result={...result,privateHintsChanged:true};
-      if(p&&['project.archive','project.relink','project.delete','sync.link'].includes(op))tracking.clear(p);
+      if(p&&['project.archive','project.relink','project.delete','sync.link'].includes(op))clearTracking(p);
       if(Buffer.byteLength(JSON.stringify({version:2,requestId:rid,ok:true,result}))>1048576)
         fail(413,'Result exceeds the maximum size.','RESULT_TOO_LARGE');
       if(mutation){
@@ -1439,5 +1538,34 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       incarnation:p,policyVersion:'1',visibilityVersion:a.expectedRevision,
       validForMs:viewLifetime(a.contextId,started,validForMs)}};
   }
-  return Object.assign(dispatch,{bound,transient,confirmResolution,close(){feed.suspend();tracking.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
+  // Resolve a single explicitly attached checkpoint from a live private
+  // question. The caller cannot substitute draft bytes, a different question
+  // or another task. Recheck on every provider handoff and on return.
+  function bindCheckpoint(input:Data,text:string){
+    only(input,'contextId turnId checkpointRevision');
+    const contextId=id(input.contextId),turnId=id(input.turnId);
+    const turn=resolve(turnId,'turn',contextId),attachment=turn.attachment;
+    if(!attachment||attachment.question!==digest(text)||attachment.used)stale();
+    attachment.used=true;
+    const scope=attachment.scope,p=scope.projectId;
+    const read=()=>{
+      resolve(contextId,'context','');
+      if(resolve(turnId,'turn',contextId)!==turn)stale();
+      active(p);
+      const info=project(p),current=session(db,p,scope,actor);
+      if(info.authority!=='local'||!info.available||info.detached||info.lab&&!info.enabled||
+          digest([scope,current,info])!==turn.focus)stale();
+      expected(input.checkpointRevision,current.checkpointRevision);
+      const title=db.prepare('SELECT title FROM work_items WHERE project_id=? AND work_item_id=?').get(p,scope.workItemId)?.title;
+      const {checkpoint}=work(db,'work.get',p,scope,actor);
+      const {objective,nextStep,blocker,unresolved,failedApproaches}=checkpoint;
+      const values={title,objective,nextStep,blocker,unresolved,failedApproaches};
+      if(Object.values(values).some(value=>typeof value!=='string'||sensitiveModelInput(value)))
+        fail(400,'Review sensitive text before sharing this checkpoint.');
+      return textField(JSON.stringify(values),6000);
+    };
+    const context=read();
+    return {context,recheck(){if(read()!==context)stale()}};
+  }
+  return Object.assign(dispatch,{bound,transient,confirmResolution,bindCheckpoint,close(){feed.suspend();tracking.close();revisions.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
 }

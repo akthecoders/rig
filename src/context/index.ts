@@ -499,14 +499,15 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       default:return fail(400,'Unknown project context operation.');
     }
   }
-  function evidence():Data[]{
+  function evidence(metadataOnly=false):Data[]{
     const current=bindings();
     const admitted=current.filter(binding=>binding.expiresAt===null||binding.expiresAt>Date.now());
     const sources=new Map(admitted.map(b=>[b.id,b]));
-    const files=db.prepare(`SELECT f.source_id,f.path,f.evidence_id,b.id,substr(b.content,1,3600) AS snippet,
+    const files=db.prepare(`SELECT f.source_id,f.path,f.evidence_id,b.id,
+      CASE WHEN ? THEN '' ELSE substr(b.content,1,3600) END AS snippet,
       length(CAST(b.content AS BLOB)) AS bytes FROM adaptive_map_files f JOIN adaptive_map_blobs b
       ON b.project_id=f.project_id AND b.principal=f.principal AND b.source_id=f.source_id AND b.id=f.blob_id
-      WHERE f.project_id=? AND f.principal=? ORDER BY f.source_id,f.path`).all(...scoped);
+      WHERE f.project_id=? AND f.principal=? ORDER BY f.source_id,f.path`).all(Number(metadataOnly),...scoped);
     return files.flatMap(file=>{
       const source=sources.get(String(file.source_id));
       if(!source||source.mode!=='snapshot')return [];

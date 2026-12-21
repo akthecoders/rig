@@ -118,6 +118,9 @@ function preparationView(s){
       ${packet?`<article class="ad-card" data-runner-packet><strong>${esc(packet.admission.reason)}</strong>
         <p>${esc(packet.runtime.gate.reason)}</p><small class="ad-wrap">Packet ${esc(packet.packetDigest)}</small>
         <p>${esc(packet.next?.message??'')}</p>
+        ${packet.producerPacket?`<details><summary>Portable check packet · v2</summary>
+          <p>Compare an independently supplied result with <code>./rig producer-result</code>. This identifies the checks and revision. It carries no authority to run tests.</p>
+          <pre tabindex="0">${esc(json(packet.producerPacket))}</pre></details>`:''}
         <details><summary>Recorded isolation and resource policy</summary><pre tabindex="0">${esc(json({runtime:packet.runtime,recipe:packet.recipe}))}</pre></details>
         <form class="ad-fields" data-ad-form="prep-runner-reconcile">
           <p>Supply an attempt and its observations, or resume from a private checkpoint ID. New observations can be added to a checkpoint.</p>
@@ -125,6 +128,7 @@ function preparationView(s){
           <div class="ad-actions">${submit('Reconcile supplied observations')}</div>
         </form>${reconciled?`<div data-runner-result><p>Supplied rehearsal · ${esc(phrase(reconciled.reportedStatus))}</p>
           <p>${esc(reconciled.next.message)}</p>
+          ${reconciled.legacyCheckpoint?'<p>Legacy checkpoint · read-only comparison. Use a new packet for new commitments.</p>':''}
           ${reconciled.expectedResultDigest?`<small class="ad-wrap">Expected result digest ${esc(reconciled.expectedResultDigest)}</small>`:''}
           <details><summary>Records for this checkpoint</summary><pre tabindex="0">${esc(json({attempt:reconciled.attempt,observations:reconciled.observations,evidenceFileIds:reconciled.evidenceFileIds}))}</pre></details>
           <p>Saving keeps these supplied records in your private project Files, accessible to your other tasks. No tests run.</p>
@@ -342,7 +346,7 @@ export class AdaptiveWorkspace {
     }:null;
     const title=navigation[pane][0];
     dialog.querySelector('#ad-heading').textContent=title;
-    dialog.querySelector('.ad-scope').textContent=pane==='research'?'Private workspace':binding.taskLabel||binding.projectLabel;
+    dialog.querySelector('.ad-scope').textContent=pane==='research'?(state.researchScope==='project'?binding.researchLabel:'All private projects'):binding.taskLabel||binding.projectLabel;
     dialog.querySelector('.ad-nav').innerHTML=binding.panes.length<2?'':binding.panes.map(id=>{
       const [text,glyph]=navigation[id];
       return `<button type="button" data-ad-action="pane" data-id="${id}" aria-current="${pane===id?'page':'false'}">${ic(glyph,15)}${esc(text)}</button>`;
@@ -415,7 +419,7 @@ export class AdaptiveWorkspace {
     this.#dialog?.querySelector('.ad-conversation')?.remove();
     for(const control of this.#dialog?.querySelectorAll('[data-ad-action="research-widen"],[data-ad-action="research-stop"]')??[])control.remove();
     const label=this.#dialog?.querySelector('[data-ad-form="research-ask"] h3');
-    if(label)label.textContent='Research across projects';
+    if(label)label.textContent='Research';
   }
 
   #purgeResearch(message){
@@ -454,7 +458,7 @@ export class AdaptiveWorkspace {
       this.#state.research?.turnId===lease.turnId&&this.#researchRemaining(lease)>0;
     try{
       if(!current())throw Error();
-      const checked=await binding.call('research.check',{turnId:lease.turnId});
+      const checked=await binding.call('research.check',{turnId:lease.turnId},undefined,this.#state.researchScope);
       if(this.#researchLease!==lease)return;
       if(!current()||checked.current!==true)throw Error();
       this.#leaseResearch(lease.turnId,start,wall);
@@ -475,7 +479,7 @@ export class AdaptiveWorkspace {
       delete this.#state.checkReport;
       this.#dialog.querySelector('[data-check-report]')?.remove();
     }
-    const freeze=pane==='delivery'&&['change-design-list','change-design-read','change-open','change-preview','change-model','tap-preview',
+    const freeze=pane==='context'&&action==='revision-preview'||pane==='delivery'&&['change-design-list','change-design-read','change-open','change-focus-open','change-unfocus','change-preview','change-model','tap-preview',
       'delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model','prep-runner','prep-runner-resume','prep-runner-reconcile'].includes(action);
     const fields=action.startsWith('prep-runner')?[...this.#dialog.querySelectorAll('[data-ad-form^=prep-runner] textarea')]:freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
     for(const field of fields){
@@ -506,10 +510,11 @@ export class AdaptiveWorkspace {
     };
     const call=async(op,input={})=>{
       requireCurrent();
-      const controller=op==='research.select'||op==='research.answer'||op==='goal.options'||op==='delivery.changeSuggest'||op==='delivery.repairSuggest'?new AbortController():undefined;
+      const controller=op==='research.select'||op==='research.answer'||op==='goal.options'||op==='goal.resourcePreview'||op==='context.revisionPreview'||op==='delivery.changeSuggest'||op==='delivery.repairSuggest'?new AbortController():undefined;
       if(controller)this.#selectionController=controller;
       try{
-        const result=await binding.call(op,input,controller?.signal);
+        const scope=pane==='research'&&!action.startsWith('research-compare')?this.#state.researchScope:undefined;
+        const result=await binding.call(op,input,controller?.signal,scope);
         requireCurrent();
         return result;
       }finally{
@@ -550,6 +555,7 @@ export class AdaptiveWorkspace {
       if(pane==='delivery'&&action.startsWith('prep-runner')){
         this.#dialog.querySelector(['prep-runner','prep-runner-resume'].includes(action)?'[data-runner-packet]':'[data-runner-result]')?.remove();
       }
+      if(pane==='context'&&action.startsWith('revision-')||pane==='goals'&&action.startsWith('goal-resource-'))repaint=true;
       if(pane==='research'){
         this.#cancelResearchLease();
         for(const name of ['research','question','turns','comparison','comparisonQuestion','shortlist'])delete this.#state[name];

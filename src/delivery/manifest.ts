@@ -5,9 +5,14 @@ const toolchains={
   node:['typecheck','unit','contract'],
   go:['build','unit','contract'],
   python:['typecheck','unit','contract'],
-  swift:['build','unit','contract']
+  swift:['build','unit','contract'],
+  jvm:['build','unit','contract']
 } as const;
 const withheldChecks=['independent-unit','independent-contract','negative-case'] as const;
+export function checkCatalog(toolchain:unknown){
+  if(typeof toolchain!=='string'||!Object.hasOwn(toolchains,toolchain))fail(400,'Choose node, go, python, swift or jvm for the inert plan.');
+  return {toolchain:toolchain as Toolchain,visible:toolchains[toolchain as Toolchain],withheld:withheldChecks};
+}
 const stages=['baseline','candidate','withheld'] as const;
 const outcomes=['passed','failed','unavailable'] as const;
 const roles={baseline:'baseline observer',candidate:'candidate reviewer',withheld:'independent-case reviewer'} as const;
@@ -37,9 +42,8 @@ function options(value:unknown,allowed:readonly string[],max:number):string[]{
 function policy(value:unknown):Policy{
   if(!isRecord(value))fail(400,'Provide a bounded verification policy.');
   only(value,'toolchain checks withheld maxSteps maxSeconds maxOutputBytes');
-  if(typeof value.toolchain!=='string'||!Object.hasOwn(toolchains,value.toolchain))fail(400,'Choose node, go, python or swift for the inert plan.');
-  const toolchain=value.toolchain as Toolchain;
-  const checks=options(value.checks,toolchains[toolchain],3),withheld=options(value.withheld,withheldChecks,3);
+  const {toolchain,visible,withheld:independent}=checkCatalog(value.toolchain);
+  const checks=options(value.checks,visible,3),withheld=options(value.withheld,independent,3);
   const maxSteps=integer(value.maxSteps,2*checks.length+withheld.length,12);
   return {toolchain,checks,withheld,maxSteps,maxSeconds:integer(value.maxSeconds,1,180),
     maxOutputBytes:integer(value.maxOutputBytes,1024,65536)};

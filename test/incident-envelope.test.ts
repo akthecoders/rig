@@ -197,6 +197,7 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const {sessionId,providerHistory}=initial.incoming;
   const {fileId}=providerHistory.observations[0];
   const key={workItemId,taskId,sessionId,fileId};
+  assert.equal((await call('goal.list',{workItemId,taskId,sessionId})).intakePlan,undefined);
   const base=await call('file.open',key);
   assert.doesNotMatch(base.base,/never include/);
   await call('file.saveDraft',{...key,baseDigest:base.baseDigest,expectedRevision:'0',expectedTaskRevision:initial.taskRevision,text:'private note'});
@@ -242,6 +243,11 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const south=(await tasks()).find((row:Data)=>!priorIds.has(row.workItemId));
   const inspect=async()=>(await call('work.get',{workItemId:south.workItemId,taskId:south.taskId})).incoming;
   const first=await inspect();
+  const intake={workItemId:south.workItemId,taskId:south.taskId,sessionId:first.sessionId};
+  const openIntake=(plan:Data,extra:Data={})=>call('goal.open',{...intake,expectedTaskRevision:'1',intakeBasis:plan.basis,...extra});
+  const initialGoals=await call('goal.list',intake);
+  assert.deepEqual(initialGoals.intakePlan.inputs.map((i:Data)=>i.kind),['pager','metrics']);
+  assert.equal(initialGoals.goals.length,1);
   const needsMetric=(assessment:Data)=>{
     assert.match(assessment.handoff,/before closing the incident\. Request a metric window after/);
     assert.match(assessment.gaps.join(' '),/covers time after the latest provider transition/);
@@ -249,6 +255,7 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   needsMetric(first.providerHistory.assessment);
   assert.equal((await observe(metric('before',3))).enrollment.duplicates,2);
   assert.equal((await observe(metric('equal',2))).processed,1);
+  await assert.rejects(openIntake(initialGoals.intakePlan),{status:409});
   needsMetric((await inspect()).providerHistory.assessment);
   assert.equal((await observe(metric('overlap',1.5))).processed,1);
   const overlap=(await inspect()).providerHistory.assessment;
@@ -263,9 +270,25 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.equal(assessment.telemetry.timeline.length,4);
   assert.match(assessment.handoff,/before closing the incident\. Check whether the reported increase/);
   assert.doesNotMatch(assessment.gaps.join(' '),/covers time after/);
+  const next=(await call('goal.list',intake)).intakePlan;
+  assert.notEqual(next.basis,initialGoals.intakePlan.basis);
+  await assert.rejects(openIntake(next,{outcome:'custom'}),{status:400});
+  const follow=await openIntake(next);
+  assert.equal(follow.budget.spentCalls,0);
+  assert.equal((await call('goal.list',intake)).intakePlan,undefined);
+  await assert.rejects(openIntake(next),{status:409});
+  const ref={...intake,goalId:follow.goalId};
+  const preview=await call('goal.preview',{...ref,expectedRevision:follow.revision});
+  const read=await call('goal.start',{...ref,expectedRevision:preview.revision,previewId:preview.previewId});
+  assert.equal(read.budget.spentCalls,next.inputs.length);
+  assert.deepEqual(read.results.map((row:Data)=>row.evidence.some((e:Data)=>e.line)),[true,true]);
   const wide=metric('wide',0.5);
   wide.windowSeconds=wide.baseline.windowSeconds=180;
   assert.equal((await observe(wide)).processed,1);
+  assert.equal((await call('goal.get',ref)).status,'stale');
+  const afterChange=await call('goal.list',intake);
+  assert.ok(afterChange.intakePlan);
+  assert.deepEqual(afterChange.goals[1],initialGoals.goals[0]);
   const combined=(await inspect()).providerHistory.assessment;
   assert.doesNotMatch(combined.gaps.join(' '),/overlaps the latest provider transition/);
   assert.match(combined.handoff,/Check whether the reported increase/);
@@ -279,6 +302,8 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const north=(await tasks()).find((row:Data)=>!known.has(row.workItemId));
   const readNorth=async()=>(await call('work.get',{workItemId:north.workItemId,taskId:north.taskId})).incoming.providerHistory;
   const future=await readNorth();
+  const northSession=(await call('work.get',{workItemId:north.workItemId,taskId:north.taskId})).incoming.sessionId;
+  assert.equal((await call('goal.list',{workItemId:north.workItemId,taskId:north.taskId,sessionId:northSession})).intakePlan,undefined);
   assert.equal(future.assessment.latestReportedAt,undefined);
   assert.match(future.assessment.handoff,/clock/);
   assert.doesNotMatch(JSON.stringify(future.assessment),/latest provider transition|before closing/);

@@ -4,6 +4,16 @@ This log records results for the stated revisions and environments. [Proposed ch
 
 > **Safety note** — The host control at `76a7fa3` can overwrite writable files. Read the [warning](SECURITY.md#host-probe-warning) before running the full suite or isolation gate. Keep agents disabled. Check subsequent fixes and current evidence independently.
 
+## Product follow-through · 21 December 2026
+
+Local main after `c06c781`. The integration lead ran focused checks on disposable projects and loopback fixtures.
+
+- [Connected context](../test/connected-context.test.ts) ran the daemon without local inference. Saving a new checkpoint during a stalled primary request prevented the backup send. A fresh question reached the configured backup. Draft data stayed out. One reviewed line of a 7,000-character Python file reached Code. The daemon preserved the other duplicate line and refused a changed approval, repeat send and out-of-range save.
+- [Goals and delivery](../test/goal-integration.test.ts), [incident intake](../test/incident-envelope.test.ts), [private commands](../test/voice-work.test.ts), [supplied reports](../test/delivery-reports.test.ts), [connector discovery](../test/mcp-manifest.test.ts), [adaptive work](../test/adaptive.test.ts) and [team investigations](../test/team-work.test.ts) covered selected transitions. They included missing evidence, late observations, revoked or changed access, stale design origins, stopped revision watches, owner and unit mismatches, JavaScript parsing, TypeScript comparisons, changed test cases, preserved file edits and contradictory readings. Corrected test expectations and timing issues were rechecked separately. Counts from overlapping runs are not additive.
+- The audio-only case in [connected voice](../test/voice-connected.test.ts) exercised local commands and separate Chat and Code permissions. The installed runtime was present. The fixture sent text and used a simulated provider. No microphone or listening verdict follows.
+- The installer exercise `node scripts/verify-todo.mjs --sources` covered keyboard dismissal, original assignment session selection, MCP read, keep and forget, scoped and account searches, revision watch start and stop, and editing one of two identical lines with CRLF intact. Studio opened the reviewed selection. `--browser` retained all six observations after refresh and opened the matching two-file patch. The default exercise compared an independently computed version 2 check digest. Fixed Node fixtures ran outside Rig. The wrong implementation passed three visible cases and failed both withheld cases. Its correction passed the visible cases, the withheld cases and the two repeated checks.
+- TypeScript checking, a Mac build and four targeted Swift value checks passed. The checks covered source selection, goal revisions, and the exact resource and revision previews. The [operation inventory](evidence/operation-inventory.json) inspected 210 operations on seven surfaces. This is a source census. Human navigation, hardware, live service access, worker authority, actual checkout changes and release remain open.
+
 ## Independent engineering · 21 December 2026
 
 Local main `3dca1ed` and `17a7db1` cover [the independent work queue](INDEPENDENT_ENGINEERING.md). All commands below used disposable data. Existing acceptance decisions and the F18 failure stand.

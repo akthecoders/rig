@@ -112,7 +112,11 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
   const view={contextId,stream:randomUUID(),revision:status.revision,panel:'overview',workspace:true};
   const speak=(text:string,workChatApproval?:string)=>rpc('assistant.drive',{...view,text,workChatApproval},projectId);
   const question='What is the complexity of binary search?';
-  await assert.rejects(speak(question));
+  assert.ok(status.workCommandsLocal);
+  assert.match((await speak('List tasks')).summary,/webhook|latency/i);
+  const offline=await speak(question);
+  assert.match(offline.summary,/Connected questions are off/);
+  assert.equal(offline.workChatAnswer,undefined);
   await assert.rejects(speak(question,'0'.repeat(64)));
   const ask=(text:string)=>speak(text,status.workChat.approval);
   assert.match((await ask('List tasks')).summary,/webhook|latency/i);
@@ -163,6 +167,8 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
   const remote=await post('voice/status');
   assert.equal(remote.workChat,undefined);
   assert.equal(remote.audioLocal,false);
+  assert.equal(remote.workCommandsLocal,false);
+  await assert.rejects(rpc('assistant.drive',{...view,revision:remote.revision,text:'List projects'},projectId));
   assert.equal(remote.speakLocal,false);
   assert.equal(remote.workCode,undefined);
   assert.equal(ledger.length,4);
@@ -208,7 +214,10 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
     await assert.rejects(say('List files',{workCodeApproval:'0'.repeat(64)}));
     if(scope.workChatApproval){
       await assert.rejects(say('List files',{workCodeApproval:scope.workChatApproval}));
-      await assert.rejects(say('List files',{workChatApproval:undefined}));
+      await say('List files',{workChatApproval:undefined});
+      const codeOnly=await say(draft,{workChatApproval:undefined});
+      assert.match(codeOnly.summary,/connected Code/);
+      await say('Dismiss review',{workChatApproval:undefined});
     }
     await say('List files');
     const review=await say(draft);

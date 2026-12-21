@@ -1,5 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {digest,fail,id,stale,type Data} from './contracts.ts';
+import {priorSkillSteps} from './skills/index.ts';
 
 // New consent, independent of presentation settings and shared patterns.
 // Never mine the historical receipt log, draft contents, prompts or task text.
@@ -54,7 +55,20 @@ export function rememberStep(db:DatabaseSync,p:string,actor:string,a:Data,op:str
   const session=[...key,a.workItemId,a.taskId,a.sessionId];
   const scope=owner+' AND work_item_id=? AND task_id=? AND session_id=?';
   if(!action){
-    return db.prepare('DELETE FROM private_step_events WHERE '+scope).run(...session).changes!==0;
+    let changed=db.prepare('DELETE FROM private_step_events WHERE '+scope).run(...session).changes!==0;
+    if(op==='skill.correct'||op==='skill.withdraw'){
+      // Skills may be corrected from another task. Interrupt the original
+      // streams only when the corresponding opt-in observation still exists.
+      const origin=owner+' AND task_id=? AND session_id=?';
+      for(const step of priorSkillSteps(db,p,actor,a.skillId)){
+        const from=[...key,step.taskId,step.sessionId];
+        if(!db.prepare('SELECT 1 FROM private_step_events WHERE '+origin+' AND action=?')
+          .get(...from,actions.get(step.op)!))continue;
+        db.prepare('DELETE FROM private_step_events WHERE '+origin).run(...from);
+        changed=true;
+      }
+    }
+    return changed;
   }
   const root=db.prepare('SELECT generation FROM root_identity WHERE project_id=?').get(p);
   if(!root)return;

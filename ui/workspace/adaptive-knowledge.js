@@ -3,6 +3,90 @@ const directions=[['both','Both directions'],['incoming','Incoming'],['outgoing'
 const researchModes=[['auto','Automatic'],['private','Saved work only'],['context','Saved work and snapshots']];
 const formatted=value=>String(value??'').replaceAll('-',' ');
 
+const revisionTime=ms=>new Date(ms).toLocaleString();
+const liveSource=source=>source.expiresAt==null||source.expiresAt>Date.now();
+function revisionControls(s,{btn,field,select,submit,esc}){
+  const watch=s.revisionWatch;
+  const status=watch?`<section class="ad-card" role="status"><div class="ad-row">
+    <h3>Last watch status</h3><strong>${esc(formatted(watch.state))}</strong></div>
+    ${watch.target?`<p class="ad-wrap">${esc(watch.target.repository)} · ${esc(watch.target.ref)}
+      ${watch.target.service?' · '+esc(watch.target.service)+' · '+esc(watch.target.environment):''}
+      · 127.0.0.1:${esc(watch.target.port)}</p>`:''}
+    ${watch.deadline?`<small>Every ${esc(watch.interval)} seconds · Deadline ${esc(revisionTime(watch.deadline))}</small>
+      <p>${esc(watch.polls)} checks · ${esc(watch.changes)} updates · Last successful read ${esc(revisionTime(watch.lastCheckedAt))}</p>`:''}
+    ${watch.error?`<p class="ad-caution">${watch.error==='scope_changed'?'The project or reviewed sources changed.':'The bridge read or update failed.'}
+      The watch stopped. Review the sources and start a new watch if needed.</p>`:''}
+    ${watch.running?`<p>Check status again for the latest observation. Closing this panel leaves the watch running.</p>
+      ${btn('revision-stop','Stop revision watch',{id:watch.watchId})}`:''}
+    </section>`:'';
+  if(s.mode!=='revision'||!s.source)return status;
+  const source=s.source,repositories=s.list.sources.filter(row=>row.kind==='repo'&&liveSource(row));
+  const draft=s.revisionDraft??{},review=s.revisionReview;
+  if(review){
+    const {target,remote,deployment,expiresAt,watch}=review;
+    return status+`<section class="ad-card ad-accent" data-revision-review tabindex="-1">
+      <h3>Review supplied revisions for ${esc(source.name)}</h3>
+      ${source.reference?`<small class="ad-wrap">${esc(source.reference)}</small>`:''}
+      <p class="ad-wrap">http://127.0.0.1:${esc(target.port)}/rig/v1/revisions</p>
+      <p class="ad-wrap"><strong>${esc(target.repository)} · ${esc(remote.ref)}</strong><br>
+        <code>${esc(remote.commit)}</code><br>Reported ${esc(revisionTime(remote.observedAt))}</p>
+      ${deployment?`<p class="ad-wrap"><strong>${esc(deployment.service)} · ${esc(deployment.environment)}</strong>
+        · ${esc(deployment.deploymentId)}<br><code>${esc(deployment.commit)}</code><br>
+        ${esc(deployment.artifact)}<br>Reported ${esc(revisionTime(deployment.observedAt))}</p>`:
+        '<p>Branch only. Existing deployment observations stay unchanged.</p>'}
+      <p>Rig will record these supplied observations in this project. Verification requires independent evidence.</p>
+      <p>${watch?`Allow Rig to read this same bridge and update these observations every ${esc(watch.interval)} seconds for up to ${esc(watch.seconds)} seconds.
+        Closing this panel leaves the watch running. Use Check revision watch to stop it.`:'Save once. No further bridge reads.'}</p>
+      <small>Review expires ${esc(revisionTime(expiresAt))}.</small>
+      <div class="ad-actions">${btn('revision-apply',watch?'Save and start watch':'Save observations',{primary:true,disabled:expiresAt<=Date.now()})}
+        ${btn('revision-edit','Edit selection')}${btn('sources','Cancel')}</div></section>`;
+  }
+  if(!repositories.length)return status+`<div class="ad-card"><p>Add a repository source to compare revisions.</p>${btn('source-add','Add source')}</div>`;
+  return status+`<form class="ad-card ad-accent ad-fields" data-ad-form="revision-preview" autocomplete="off">
+    <h3>Read revisions for ${esc(source.name)}</h3>
+    <p>Use a local bridge reporting the selected repository’s exact, unique name and observations from the last seven days. Rig reads up to 16 KiB from
+      <code class="ad-wrap">http://127.0.0.1:&lt;port&gt;/rig/v1/revisions</code> without sending project information or credentials.</p>
+    ${select('repositorySourceId','Repository',[['','Choose a repository'],...repositories.map(row=>[row.id,row.name])],
+      draft.repositorySourceId??source.remote?.repositorySourceId??'')}
+    ${field('port','Bridge port',draft.port,'type="number" required min="1" max="65535"')}
+    ${field('ref','Branch',draft.ref??source.remote?.ref,'required maxlength="120" placeholder="main"')}
+    <p>For deployment comparisons, enter both fields below. Otherwise the bridge must report only the branch.</p>
+    ${field('service','Service',draft.service,'maxlength="120"')}${field('environment','Environment',draft.environment,'maxlength="120"')}
+    <label><input type="checkbox" name="watch"> Keep checking after I confirm</label>
+    <small>Optional watch settings apply only when checked. A watch runs for up to 15 minutes.
+      A failed read, changed source, expired access or daemon restart stops it.</small>
+    ${field('interval','Watch interval in seconds (5–300)',draft.interval??30,'type="number"')}
+    ${field('seconds','Watch duration in seconds (6–900)',draft.seconds??300,'type="number"')}
+    <div class="ad-actions">${submit('Read once for review')}${btn('sources','Cancel')}</div>
+  </form>`;
+}
+
+function revisionInput(s,form){
+  const {repositorySourceId,port,ref,service,environment,interval,seconds}=Object.fromEntries(form);
+  s.revisionDraft={repositorySourceId,port,ref,service,environment,interval,seconds};
+  if(!repositorySourceId||!ref||!port)throw Error('Choose a repository, port and branch.');
+  if(!!service!==!!environment)throw Error('Enter both service and environment or leave both empty.');
+  const watch=form.get('watch')==='on'?{interval:Number(interval),seconds:Number(seconds)}:undefined;
+  if(watch&&(!Number.isInteger(watch.interval)||watch.interval<5||watch.interval>300))throw Error('Choose an interval of 5 to 300 seconds.');
+  if(watch&&(!Number.isInteger(watch.seconds)||watch.seconds<=watch.interval||watch.seconds>900))
+    throw Error('Choose a duration longer than the interval and at most 900 seconds.');
+  return {sourceId:s.source.id,version:s.source.version,generation:s.list.generation,repositorySourceId,port:Number(port),ref,
+    ...(service?{service,environment}:{}),...(watch?{watch}:{})};
+}
+function matchingReview(s,input,review){
+  const {target,remote,deployment,watch}=review??{};
+  const repo=s.list.sources.find(source=>source.id===input.repositorySourceId&&source.kind==='repo');
+  const observation=row=>row?.repositorySourceId===repo.id&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.commit)&&
+    Number.isSafeInteger(row.observedAt);
+  return repo&&target&&review.verification==='supplied_observation'&&review.generation===s.list.generation&&
+    typeof review.previewId==='string'&&review.previewId&&Number.isSafeInteger(review.expiresAt)&&review.expiresAt>Date.now()&&
+    ['sourceId','repositorySourceId','port','ref','service','environment'].every(key=>target[key]===input[key])&&
+    target.repository===repo.name&&observation(remote)&&remote.ref===input.ref&&
+    (input.service?observation(deployment)&&deployment.service===input.service&&deployment.environment===input.environment&&
+      deployment.deploymentId&&/^sha256:[a-f0-9]{64}$/.test(deployment.artifact):deployment===undefined)&&
+    (input.watch?watch?.seconds===input.watch.seconds&&watch?.interval===input.watch.interval:watch===undefined);
+}
+
 function sourcesView(s,t){
   const {esc,btn,field,select,submit}=t;
   const listing=s.list.sources;
@@ -17,6 +101,7 @@ function sourcesView(s,t){
     <div class="ad-actions">
       ${['folder','repo'].includes(source.kind)?btn('scan-open','Scan local files',{id:source.id}):''}
       ${source.tracking?btn('tracking-stop','Stop tracking',{id:source.id}):''}
+      ${source.kind==='service'&&source.mode==='reference'&&liveSource(source)?btn('revision-open','Read revisions',{id:source.id}):''}
       ${s.hasTask?btn('import-open','Use saved snapshots',{id:source.id}):''}${btn('remove-open','Remove',{id:source.id})}
     </div></article>`).join('');
   const add=`<form class="ad-fields" data-ad-form="source-preview">
@@ -66,8 +151,11 @@ function sourcesView(s,t){
       <details><summary>Event fields</summary><p>Provide a CloudEvent with specversion 1.0, id, source and type. The data object holds a reference, title and one to ten inputs with kind and text.</p></details>
       <div class="ad-actions">${submit('Import event')}${btn('sources','Cancel')}</div>
     </form>`:'';
-  return `<div class="ad-section"><div class="ad-row"><div><h3>Project sources</h3><p>Choose what Rig can map from this project.</p></div>
-      <div class="ad-actions">${s.intakeAvailable?btn('intake-open','Import event'):''}${btn('source-add','Add source',{primary:s.mode!=='add'})}</div></div>
+  return `<div class="ad-section"><div class="ad-row"><div><h3>Project sources</h3><p>Choose what Rig can map from this project.</p>
+      ${listing.some(source=>source.kind==='service'&&source.mode==='reference'&&liveSource(source))?'':
+        '<small>To compare revisions from a local bridge, add a repository and a service reference.</small>'}</div>
+      <div class="ad-actions">${btn('revision-status','Check revision watch')}${s.intakeAvailable?btn('intake-open','Import event'):''}${btn('source-add','Add source',{primary:s.mode!=='add'})}</div></div>
+    ${revisionControls(s,t)}
     ${s.mode==='add'&&!pending?add:''}${preview}${scanView}${edit}${importView}${remove}${intake}
     ${s.summary?`<p class="ad-note">${esc(s.summary)}</p>`:''}
     ${s.intakeReceived?btn('intake-inbox','Open inbox'):''}
@@ -270,7 +358,9 @@ function researchView(s,t){
       </article>`}).join('')}</div>
     </div>`:''}
     <form class="ad-card ad-fields" data-ad-form="research-ask">
-      <h3>${result?'Ask a follow-up':'Research across projects'}</h3>
+      <h3>${result?'Ask a follow-up':'Research'}</h3>
+      ${s.researchLabel&&!result?select('projectScope','Search in',[['project',s.researchLabel],['all','All private projects']],s.researchScope):
+        `<small>Searching ${s.researchScope==='project'?esc(s.researchLabel):'all private projects'}${result&&s.researchLabel?' · End research to change scope.':''}</small>`}
       ${area('question','Question','','required maxlength="300" placeholder="What do you want to find?"')}
       ${select('mode','Sources',researchModes,s.researchMode??'auto')}
       <div class="ad-actions">${submit(result?'Ask follow-up':'Search knowledge')}
@@ -302,10 +392,15 @@ export function knowledgeView(pane,state,t) {
 
 export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
   if(pane==='research'){
-    if(action==='load'){s.comparisonAvailable=binding.comparisonAvailable;return}
+    if(action==='load'){
+      s.comparisonAvailable=binding.comparisonAvailable;s.researchLabel=binding.researchLabel;
+      s.researchScope=s.researchLabel?'project':'all';
+      return;
+    }
     if(['research-review','research-select','research-answer','research-answer-confirm','research-cancel'].includes(action))return shortlistAction(s,action,call);
     if(action==='research-ask'){
       const question=form.get('question'),mode=form.get('mode');
+      if(!s.research)s.researchScope=s.researchLabel&&form.get('projectScope')!=='all'?'project':'all';
       const result=await call(s.research?'research.ask':'research.open',{question,mode,...(s.research&&{turnId:s.research.turnId})});
       if(s.research)s.turns=[...(s.turns??[]).slice(-8),{question:s.question,reason:s.research.reason,checked:s.research.checked}];
       s.research=result;s.question=question;s.researchMode=mode;s.comparison=undefined;
@@ -331,7 +426,15 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
     if(action==='research-open-hit')await binding.openHit(s.research.results[Number(id)]);
     return;
   }
-  const clearMode=()=>{s.source=s.sourcePreview=s.scan=s.summary=s.intakeReceived=undefined;s.mode='sources'};
+  // Only the dedicated confirmation can consume a review. Edit, navigation
+  // and retries always discard it before another request can be made.
+  const review=action==='revision-apply'?s.revisionReview:undefined;
+  s.revisionReview=undefined;
+  const clearMode=()=>{
+    s.source=s.sourcePreview=s.scan=s.summary=s.intakeReceived=s.revisionDraft=s.revisionWatch=undefined;
+    s.mode='sources';
+  };
+  if(s.mode==='revision'&&!['revision-edit','revision-preview','revision-apply'].includes(action))clearMode();
   const load=async()=>{
     const list=await call('context.list');
     if(s.list?.generation!==list.generation)s.detail=s.edge=s.relationships=s.impact=s.impactForm=undefined;
@@ -344,6 +447,45 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
   switch(action){
     case 'load':await load();return;
     case 'sources':clearMode();await load();return;
+    case 'revision-open':{
+      clearMode();
+      const source=choose();
+      if(source?.kind!=='service'||source.mode!=='reference'||!liveSource(source))throw Error('Choose a current service reference.');
+      s.source=source;s.mode='revision';return;
+    }
+    case 'revision-edit':return;
+    case 'revision-preview':{
+      if(s.mode!=='revision'||!s.source)throw Error('Choose the service reference again.');
+      const input=revisionInput(s,form);
+      const result=await call('context.revisionPreview',input);
+      if(!matchingReview(s,input,result))throw Error('The observation did not match this selection. Read again for a new review.');
+      s.revisionReview=result;return;
+    }
+    case 'revision-apply':{
+      if(!review||s.mode!=='revision'||review.target.sourceId!==s.source?.id||review.generation!==s.list.generation||
+        review.expiresAt<=Date.now())throw Error('The review expired or changed. Read the selected revisions again.');
+      clearMode();
+      s.summary='Check the revision watch and refresh project context before attempting another update.';
+      const result=await call('context.revisionApply',{previewId:review.previewId});
+      s.revisionWatch=result.watch;
+      s.summary=result.recovered?'This request was already recorded. Check the current watch status.':
+        result.watch?'Observations saved. Revision watch started.':'Observations saved once.';
+      await load();return;
+    }
+    case 'revision-status':{
+      clearMode();
+      s.revisionWatch=await call('context.revisionStatus');
+      await load();return;
+    }
+    case 'revision-stop':{
+      if(!s.revisionWatch?.running||!id||s.revisionWatch.watchId!==id)throw Error('Check the active revision watch again.');
+      clearMode();
+      s.summary='Check the watch status before attempting to stop it again.';
+      const result=await call('context.revisionStop',{watchId:id});
+      if(!result.recovered)s.revisionWatch=result;
+      s.summary=result.recovered?'This stop was already recorded. Check the current watch status.':'Revision watch stopped.';
+      await load();return;
+    }
     case 'intake-open':clearMode();s.mode='intake';return;
     case 'intake-import':{
       const file=form.get('file');

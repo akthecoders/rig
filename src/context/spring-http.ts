@@ -1,9 +1,12 @@
 import type {HttpCall,RouteFact} from './http.ts';
+import {feignBase,springClients} from './spring-clients.ts';
+import {appendPath,literalBase} from './literal-url.ts';
 
 type Token={word:string;line:number;literal?:string};
 type Mapping={path:string;method:string;line:number};
 const namespace='org.springframework.web.bind.annotation.';
 const rest='org.springframework.web.client.RestTemplate';
+const feign='org.springframework.cloud.openfeign.FeignClient';
 const routeNames=/^(Get|Post|Put|Patch|Delete|Request)Mapping$/;
 const safePath=/^\/?(?:[\w.~-]+\/)*[\w.~-]*$/;
 // Only a literal contract can be joined to an exact URL. Avoid treating a
@@ -83,12 +86,14 @@ export function springHttpFacts(text:string,kotlin:boolean,limit:number){
   if(!text.includes('org.springframework.'))return {routes,calls,partial:false};
   if(!kotlin&&/\\u+[0-9a-fA-F]{4}/.test(text))return empty;
   const t=lex(text,kotlin);
-  if(!t)return empty;
+  if(!t||t.length>8192)return empty;
   const imports=new Set<string>();
   const word=(i:number)=>t[i]?.word;
   const has=(name:string)=>imports.has(namespace+name)||imports.has(namespace+'*');
   let partial=false,depth=0,controllers=0,prefix:string|undefined;
   let controller=false,pending:Mapping|undefined,prefixLine:number|undefined,invalid=false;
+  let clientAnnotation:{base?:string;line:number}|undefined;
+  let remote:typeof clientAnnotation;
   const clients=new Set<string>(),ambiguous=new Set<string>();
   for(let i=0;i<t.length;i++){
     const token=t[i],w=token.word;
@@ -101,7 +106,7 @@ export function springHttpFacts(text:string,kotlin:boolean,limit:number){
     if(w==='{'||w==='}'){
       depth+=w==='{'?1:-1;
       if(depth<0)return {routes:[],calls:[],partial:true};
-      if(!depth){prefix=undefined;prefixLine=undefined;controller=false;clients.clear();ambiguous.clear()}
+      if(!depth){prefix=undefined;prefixLine=undefined;controller=false;remote=undefined;clients.clear();ambiguous.clear()}
       continue;
     }
     if(w==='@'&&depth<=1){
@@ -123,11 +128,25 @@ export function springHttpFacts(text:string,kotlin:boolean,limit:number){
       }
       if(!depth&&((name==='RestController'&&(full||has(name)))||
         (name==='Controller'&&imports.has('org.springframework.stereotype.Controller'))))controller=true;
+      if(!depth&&(name===feign||name==='FeignClient'&&imports.has(feign))){
+        if(clientAnnotation)invalid=partial=true;
+        clientAnnotation={base:feignBase(body),line:token.line};
+        if(!clientAnnotation.base)partial=true;
+        continue;
+      }
       if(!routeNames.test(name))continue;
       const mapped=full||has(name)?mapping(name,body,token.line):undefined;
       if(!depth){
         if(pending||!mapped||name!=='RequestMapping'||mapped.method!=='*')invalid=partial=true;
         pending=mapped;continue;
+      }
+      if(remote){
+        const target=mapped&&remote.base&&mapped.path?appendPath(remote.base,mapped.path):undefined;
+        if(!target||!mapped||mapped.method==='*'||calls.length>=limit){partial=true;continue}
+        // A declarative Feign interface establishes a dependency. The file
+        // does not demonstrate whether anyone invokes that method.
+        calls.push({kind:'calls',dependency:true,method:mapped.method,target,line:mapped.line,constructionLine:remote.line});
+        continue;
       }
       if(prefix===undefined||!mapped){partial=true;continue}
       const path=(prefix&&mapped.path?prefix.replace(/\/$/,'')+'/':'')+
@@ -137,8 +156,12 @@ export function springHttpFacts(text:string,kotlin:boolean,limit:number){
       routes.push({method:mapped.method,path:normalized,line:mapped.line,prefixLine});
       continue;
     }
-    if(w==='class'&&!depth&&word(i-1)!=='.'){
-      if(controller){
+    if((w==='class'||w==='interface')&&!depth&&word(i-1)!=='.'){
+      if(clientAnnotation){
+        if(w==='interface'&&!controller&&!pending&&!invalid)remote=clientAnnotation;
+        else partial=true;
+        clientAnnotation=undefined;
+      }else if(controller&&w==='class'){
         if(++controllers>1)return {routes:[],calls:[],partial:true};
         if(!invalid){prefix=pending?.path??'';prefixLine=pending?.line}
       }
@@ -156,15 +179,19 @@ export function springHttpFacts(text:string,kotlin:boolean,limit:number){
     if(clients.has(w)&&(kotlin?word(i+1)===':'&&word(i+2)!=='RestTemplate':
       /^[a-zA-Z_][\w$]*$/.test(word(i-1)??'')&&!['return','RestTemplate','throw'].includes(word(i-1))))ambiguous.add(w);
     if(w!=='.'||word(i+2)!=='(')continue;
-    const method=({'getForObject':'GET','getForEntity':'GET','postForObject':'POST','postForEntity':'POST',
+    let method=({'getForObject':'GET','getForEntity':'GET','postForObject':'POST','postForEntity':'POST',
       'postForLocation':'POST','put':'PUT','delete':'DELETE','patchForObject':'PATCH'} as Record<string,string>)[word(i+1)];
+    if(word(i+1)==='exchange'&&imports.has('org.springframework.http.HttpMethod')&&word(i+4)===','&&
+      word(i+5)==='HttpMethod'&&word(i+6)==='.'&&/^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE)$/.test(word(i+7))&&
+      word(i+8)===',')method=word(i+7);
     if(typeof method!=='string')continue;
     const inline=word(i-1)===')'&&word(i-2)==='('&&word(i-3)==='RestTemplate'&&(kotlin||word(i-4)==='new');
     if(!inline&&(!clients.has(word(i-1))||ambiguous.has(word(i-1))||word(i-2)==='.'&&word(i-3)!=='this'))continue;
     const target=t[i+3]?.literal;
-    if(!target||target.length>180||target.split('/').some(p=>p==='.'||p==='..')||!/^https?:\/\/[a-zA-Z0-9.-]+(?::\d{1,5})?(?:\/[\w./~-]*)?$/.test(target)||
-      ![',',')'].includes(word(i+4))||calls.length>=limit){partial=true;continue}
+    if(!literalBase(target)||![',',')'].includes(word(i+4))||calls.length>=limit){partial=true;continue}
     calls.push({method,kind:'calls',target,line:t[i+1].line});
   }
-  return depth?{routes:[],calls:[],partial:true}:{routes,calls,partial};
+  if(depth)return {routes:[],calls:[],partial:true};
+  const fluent=springClients(t,imports,kotlin,limit-calls.length);
+  return {routes,calls:calls.concat(fluent.calls).sort((a,b)=>a.line-b.line),partial:partial||fluent.partial};
 }

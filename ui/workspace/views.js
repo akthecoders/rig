@@ -28,14 +28,26 @@ export function panel(key,tasks){
   };
   return `<section class="aPanel"><h2>${label}${ic(glyph,16)}</h2>${entries[key]()}</section>`;
 }
-export function assistantInput({chat,result,mode,task,attach,paper,query,spoken,talk,thinking,handsFree,interruptions,researchAvailable,compact=false}){
+export function canReadReply(reply,mode){
+  return reply?.role==='assistant'&&mode.speak===true&&reply.speechRevision===mode.revision&&
+    (!reply.privateAnswer||!!mode.revision&&mode.speakLocal===true);
+}
+export function assistantInput({chat,result,mode,task,attach,savedContext,paper,query,spoken,talk,thinking,handsFree,interruptions,researchAvailable,compact=false}){
   const answered=chat.length||result||thinking;
-  const bubbles=chat.map((t,i)=>`<div class="bubble ${t.role}"><small>${t.role==='user'?'You':'Rig · AI suggestion'+(t.fallbackModel?' · Fallback assignment · '+esc(t.fallbackModel):'')}</small>${esc(t.content)}${t.role==='assistant'?'<div class="actions">'+(mode.speak?button('listen',ic('wave')+' Read aloud','',i):'')+(task?button('apply','Review as next step','',i):'')+(paper?button('append','Add to document draft','',i):'')+'</div>':''}</div>`).join('');
+  const bubbles=chat.map((t,i)=>`<div class="bubble ${t.role}"><small>${t.role==='user'?'You':'Rig · AI suggestion'+(t.fallbackModel?' · Fallback assignment · '+esc(t.fallbackModel):'')+
+    (t.privateAnswer?' · Private · On-device playback only':'')}</small>${esc(t.content)}${t.role==='assistant'?'<div class="actions">'+
+    (canReadReply(t,mode)?button('listen',ic('wave')+' Read aloud','',i):'')+(task?button('apply','Review as next step','',i):'')+
+    (paper?button('append','Add to document draft','',i):'')+'</div>':''}</div>`).join('');
   return `${answered?`<div class="aRecap" aria-live="polite">${bubbles}${thinking?'<p>Checking your request…</p>':''}
     ${result?`<section class="stack">${result.request?`<div class="bubble user"><small>You</small>${esc(result.request)}</div>`:''}<h2>${esc(result.summary)}</h2>${result.choices.map((t,i)=>workItem(t,i,'choose','aOption')).join('')}
     ${result.cta?button(result.cta.id,esc(result.cta.label),'aWorkspace'):''}</section>`:''}</div>`:''}
     <div class="aPromptArea${handsFree?' aConversing':''}">
       ${task?`<div class="scopeHint">${ic(symbol(task.kind),15)} <span class="truncate">${esc(task.title)}</span> ${mode.chat?`<label><input type="checkbox" id="attach" ${attach?'checked':''}> Include checkpoint</label>`:''}</div>`:''}
+      ${mode.chat&&attach&&savedContext?`<details class="attachedCheckpoint">
+        <summary>Included saved checkpoint · revision ${esc(savedContext.revision)}</summary>
+        <small>Only these saved values are attached. Drafts stay on this device.</small>
+        <dl>${Object.entries(savedContext.fields).map(([field,value])=>`<dt>${esc(field)}</dt><dd>${esc(value||'—')}</dd>`).join('')}</dl>
+      </details>`:''}
       ${mode.chat&&mode.chatDestination?`<small class="chatDestination">Chat via ${esc(mode.chatDestination)}</small>`:''}
       <div class="aComposer">
         ${compact?'':icon('attach','plus','Attach a work item')}

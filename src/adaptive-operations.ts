@@ -1,7 +1,7 @@
 // RPC v2. One allowlist for the daemon, loopback web transport and Studio.
 const scope='workItemId taskId sessionId ';
 const edit=scope+'expectedTaskRevision ';
-const change=edit+'fileIds requirementFileId instruction design';
+const change=edit+'fileIds requirementFileId instruction design focus';
 const tap=edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId selection raw';
 const repairBasis=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest';
 const repair=repairBasis+' text';
@@ -9,13 +9,18 @@ const runner=edit+'deliveryId expectedRevision policy packetDigest attempt obser
 const goal=scope+'goalId expectedRevision';
 const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
 export const adaptiveFields:Record<string,string>={
-  'goal.list':scope,'goal.get':scope+'goalId','goal.brief':scope+'fileId','goal.open':edit+'outcome criteria budget brief',
-  'goal.options':goal+' reviewToken connectorToken','goal.report':goal+' format advice','goal.revise':goal+' outcome criteria brief','goal.preview':goal+' proposal','goal.start':goal+' previewId',
+  'goal.list':scope,'goal.get':scope+'goalId','goal.brief':scope+'fileId','goal.open':edit+'outcome criteria budget brief intakeBasis',
+  'goal.resourcePreview':goal+' reviewToken resourceToken',
+  'goal.resourceSave':goal+' reviewToken expectedTaskRevision previewId previewDigest',
+  'goal.resourceForget':goal+' reviewToken expectedTaskRevision resourceId resourceRevision',
+  'goal.options':goal+' reviewToken connectorToken','goal.report':goal+' format advice','goal.revise':goal+' outcome criteria brief reviewToken','goal.preview':goal+' proposal','goal.start':goal+' previewId',
   'goal.decide':goal+' criterionId verdict reason reviewToken','goal.pause':goal,'goal.resume':goal,'goal.stop':goal,
   'trigger.import':'event','context.list':'generation','context.preview':'kind name reference scope generation','context.apply':'previewId generation',
   'context.refresh':'sourceId version generation revision files entities relations gaps expiresAt remote deployment',
   'context.remove':'sourceId version generation',
   'context.scanPreview':'sourceId version generation root','context.scanApply':'previewId files track',
+  'context.revisionPreview':'sourceId version generation repositorySourceId port ref service environment watch',
+  'context.revisionApply':'previewId','context.revisionStatus':'','context.revisionStop':'watchId',
   'context.trackStop':'sourceId version generation trackingId',
   'context.import':scope+'sourceId version generation fileIds',
   'graph.neighbors':'nodeId generation direction kind environment limit cursor','graph.detail':'nodeId edgeId generation',
@@ -53,9 +58,9 @@ export const adaptiveFields:Record<string,string>={
   'delivery.correlate':edit+'deliveryId expectedRevision branchPolicyFileId pipelineFileId releaseFileId metricFileIds forgeFileId forgeLedgerFileId'
 };
 export const adaptiveChanges=new Set([
-  'goal.open','goal.preview','goal.revise','goal.start','goal.pause','goal.resume','goal.stop','goal.decide',
-  'trigger.import','context.apply','context.remove','context.refresh','context.import','context.scanApply','context.trackStop',
+  'goal.resourceSave','goal.resourceForget','goal.open','goal.preview','goal.revise','goal.start','goal.pause','goal.resume','goal.stop','goal.decide',
+  'trigger.import','context.apply','context.remove','context.refresh','context.import','context.scanApply','context.trackStop','context.revisionApply',
   'skill.teach','skill.correct','skill.review','skill.withdraw',
   'delivery.prepare','delivery.changeSave','delivery.tapSave','delivery.runnerSave','delivery.repairSave','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
 ]);
-export const adaptiveCapabilities=['adaptiveGoals.v1','goalOptions.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'];
+export const adaptiveCapabilities=['adaptiveGoals.v1','goalOptions.v1','goalResources.v1','projectContext.v1','revisionMonitor.v1','research.v1','skills.v1','delivery.v1'];

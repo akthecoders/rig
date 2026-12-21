@@ -4,7 +4,32 @@ import {digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data}
 import {isFindingEvidenceId,findingRoute,resolveFindingEvidence,findingEvidenceAllowed} from './findings.ts';
 import {isSnapshotEvidenceId,snapshotRoute,resolveSnapshotEvidence,snapshotEvidenceAllowed} from './snapshot-evidence.ts';
 import {mappedLink} from './goals/report.ts';
+import {sensitive} from './retrieval/runtime-rank.ts';
+import {sensitiveModelInput} from './source-checks.ts';
 import {workList} from './workspace.ts';
+
+// A noun such as "design", "page" or "merge" can occur in a question
+// about a concept. Keep lookups, private labels and requests to act local,
+// including a second instruction appended to an explanation.
+const effect=/\b(?:send|deploy|execute|acknowledge|delete|dispatch|install|push|merge)\b/u;
+const action=/^(?:send|deploy|execute|acknowledge|delete|dispatch|install|push|merge|run|upload|publish|post|forward|grant|revoke|approve|release|roll back)\b/u;
+const polite=/^(?:please[,\s]+)?(?:(?:can|could|would|will) you[,\s]+(?:please[,\s]+)?)?/u;
+const privateSubject=/\b(?:my|mine|our|ours|this|that|these|those|here|it|its|them|current|latest|pending|unread|assigned|saved|private|workspace|checkpoint|tasks?|work items?|tickets?|projects?|drafts?|blockers?|status|the (?:incident|design|page|inbox|rfc|docs?))\b/u;
+function generalExplanation(prompt:string,rows:Data[]){
+  const request=prompt.replace(polite,'');
+  if(!/^(?:(?:explain|describe|compare|define)\s+|(?:tell me )?(?:what(?:'s| is| are| does| do)|how (?:can|do|does|should|would|is|are)|why (?:is|are|do|does)|when (?:do|does|should))\s+)/u.test(request)||
+     privateSubject.test(request)||sensitive(request)||/[\r\n;@]|\b(?:list|show|find|open|review|resume|inspect|look up|go to)\b/u.test(request))return false;
+  if(effect.test(request)&&/\byou\b/u.test(request))return false;
+  if(request.split(/(?:[.!?,:]|\b(?:and|also|then|please|next|or)\b)\s*/u).slice(1)
+    .some(part=>action.test(part.replace(polite,''))))return false;
+  const words=(s:string)=>s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu,' ').trim();
+  const question=' '+words(request)+' ';
+  return !rows.some(row=>[row.title,row.reference,row.projectName].some(label=>{
+    if(typeof label!=='string')return false;
+    const name=words(label);
+    return name&&question.includes(' '+name+' ');
+  }));
+}
 
 export function route(db:DatabaseSync,p:string|undefined,input:string,available=workList(db,p)){
   const original=textField(input).trim().toLowerCase();
@@ -12,8 +37,10 @@ export function route(db:DatabaseSync,p:string|undefined,input:string,available=
   const voiced=/^(?:please[,\s]+)?(?:(?:can|could|would|will) you[,\s]+(?:please[,\s]+)?)?(open|review|inspect|resume|show|find|pick up|triage|go to|goto)\s+([a-z]+)(?:\s+|-)(\d+)(?:[,\s]+please)?[.!?]*$/.exec(original);
   const spokenRef=voiced?voiced[2]+'-'+voiced[3]:undefined;
   const prompt=voiced&&rows.some(t=>t.reference?.toLowerCase()===spokenRef)?voiced[1]+' '+spokenRef:original;
-  const query=prompt.replace(/^(?:please\s+)?(?:open|review|inspect|resume|show|find|pick up|go to|goto|triage(?=\s+[a-z]+-\d+\b))\s+/,'').trim();
-  const lookup=query!==prompt;
+  const command=prompt.replace(polite,'');
+  const target=/^(?:open|review|inspect|resume|(?:show|find)(?: me)?|pick up|go to|goto|triage(?=\s+[a-z]+-\d+\b))\s+(.+)$/u.exec(command);
+  const query=target?target[1].replace(/[.!?]+$/,'').trim():prompt;
+  const lookup=!!target;
   const terms=query.split(/\s+/);
   const ref=prompt.match(/\b[a-z]+-\d+\b/)?.[0];
   // An explicit lookup can name a project like Dispatch, or a task whose
@@ -24,9 +51,11 @@ export function route(db:DatabaseSync,p:string|undefined,input:string,available=
     return terms.every(term=>values.some(value=>term===ref?value===ref||value.split(/\s+/).includes(ref):value.includes(term)));
   });
   const project=matches.some(t=>t.projectName.toLowerCase()===prompt);
-  const blocked=/\b(send|deploy|execute|acknowledge|delete|dispatch|install|push|merge)\b/.test(prompt)&&
-    !project&&!(lookup&&matches.length);
-  const intent=blocked?'blocked':lookup||ref||matches.length&&prompt!=='catch me up'?'open':/catch me up|\b(brief|briefing|attention|inbox)\b/.test(prompt)?'brief':
+  const privateInput=sensitiveModelInput(input)||/[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f]|:\/\/|\/(?:users|home|private|var|tmp|root|etc)\/|\b[a-z]:\\|\b[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\b/iu.test(input);
+  const explanation=!lookup&&!ref&&!matches.length&&!privateInput&&generalExplanation(prompt,rows);
+  const blocked=privateInput&&!matches.length||
+    (effect.test(prompt)||action.test(command)&&!matches.length)&&!explanation&&!project&&!(lookup&&matches.length);
+  const intent=blocked?'blocked':lookup||ref||explanation||matches.length&&prompt!=='catch me up'?'open':/catch me up|\b(brief|briefing|attention|inbox)\b/.test(prompt)?'brief':
     /\b(triage|page|incidents?)\b/.test(prompt)?'triage':/\b(docs?|rfc|design|comment)\b/.test(prompt)?'design':
     /^(create|new|start)\s/.test(prompt)?'create':/^(resume|pick up)$/.test(prompt)?'resume':'open';
   let choices=intent==='open'?matches:intent==='resume'||intent==='brief'?rows:
@@ -40,13 +69,14 @@ export function route(db:DatabaseSync,p:string|undefined,input:string,available=
     }
   }
   const status=blocked?'blocked':intent==='create'?'create':choices.length>25?'narrow':choices.length>1?'choose':choices.length?'open':'unavailable';
-  const summary=blocked?'This workspace cannot execute or send changes.':status==='create'?'Choose a project to create work.':
+  const summary=blocked&&privateInput?'Keep credentials, links and private paths out of chat. Search by task title or reference.':
+    blocked?'This workspace cannot execute or send changes.':status==='create'?'Choose a project to create work.':
     status==='narrow'?'Narrow the project or task filter.':choices.length?choices.length+(choices.length===1?' task.':' tasks.')+' Choose a task to continue.':'No match. Search by title, project or reference.';
   // Clients use this hint only for opt-in, read-only chat. A lookup or
   // consequential instruction never falls through to free-form inference.
   const question=/^(who|what|where|when|why|which|how|can|could|is|are|does|do|explain|summari[sz]e)\b/.test(prompt)||prompt.endsWith('?');
-  const chat=blocked||lookup||intent==='create'?'never':
-    question?'question':status==='unavailable'&&intent==='open'&&!ref?'general':'never';
+  const chat=blocked||lookup||ref||privateInput||intent==='create'?'never':
+    explanation||question?'question':status==='unavailable'&&intent==='open'?'general':'never';
   return {intent,status,choices:choices.slice(0,25),summary,chat};
 }
 export function grant(db:DatabaseSync,p:string){

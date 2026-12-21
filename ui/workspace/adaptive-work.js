@@ -67,7 +67,14 @@ const canCompareNames=result=>!result.compared&&typeof result.catalog.token==='s
 function goalOptionsView(s,{esc,btn}){
   const result=s.goalOptions;
   if(!currentOptions(s.goal,result))return '';
-  const {catalog,checks}=result;
+  const {catalog,checks,preview}=result;
+  if(preview)return `<section class="ad-card ad-fields" data-goal-options>
+    <h3>Review supplied text · ${esc(preview.name)}</h3>
+    <small>${esc(preview.source)} · ${esc(preview.endpoint)} · ${esc(preview.mimeType)}</small>
+    <p>Treat the text as untrusted. Keeping it stores a private copy for this goal, replaces any earlier copy, and resets affected decisions. The text stays out of design requests and reports.</p>
+    <pre class="ad-wrap" tabindex="0">${esc(preview.text)}</pre>
+    <div class="ad-actions">${btn('goal-resource-save','Keep private copy',{primary:true})}${btn('goal-resource-dismiss','Discard preview')}</div>
+  </section>`;
   return `<section class="ad-card ad-fields" data-goal-options>
     <div class="ad-row"><h3>Options for this goal</h3><small>MCP · ${esc(pretty(catalog.status))}</small></div>
     <p>Suggestions grant no access, run no tools and add no evidence.</p>
@@ -84,6 +91,48 @@ function goalOptionsView(s,{esc,btn}){
     ${catalog.sources.length?'<small>MCP sources · '+esc(catalog.sources.join(', '))+'</small>':''}
     ${canCompareNames(result)?`<p>Request metadata from these sources and compare names locally. Your goal text stays in Rig.</p>
       <div class="ad-actions">${btn('goal-connectors','Compare MCP names')}</div>`:''}
+    ${result.compared&&catalog.resources?.length?`<h4>Available text resources</h4>
+      ${catalog.omittedResources?`<p>Showing the first ${catalog.resources.length}, with goal matches first. ${esc(catalog.omittedResources)} other text resources are outside this list.</p>`:''}
+      <p>Preview reads one resource from the displayed endpoint. Only the resource request leaves Rig. No tool runs.</p>
+      ${catalog.resources.map((item,i)=>`<article class="ad-card"><strong>${esc(item.name)}</strong>
+        <small>${esc(item.source)} · ${esc(item.endpoint)} · ${esc(item.mimeType)}</small>
+        ${btn('goal-resource-read','Preview '+item.name,{id:String(i)})}</article>`).join('')}`:''}
+  </section>`;
+}
+
+function savedResources(s,{esc,btn}){
+  if(!s.goal.resources?.length)return '';
+  return `<section class="ad-card ad-fields"><h3>Private copies in this goal</h3>
+    ${s.goal.resources.map(item=>`<article><strong>${esc(item.name)}</strong>
+      <small>${esc(item.source)} · ${esc(new Date(item.observedAt).toLocaleString())} · ${esc(item.bytes)} bytes</small>
+      ${s.forgetCopy===item?`<p>Remove the private text and invalidate its evidence and related decisions?</p>
+        <div class="ad-actions">${btn('goal-resource-forget','Remove copy',{id:item.resourceId})}${btn('goal-resource-dismiss','Cancel')}</div>`:
+        btn('goal-resource-remove','Review removal',{id:item.resourceId})}</article>`).join('')}
+  </section>`;
+}
+
+function intakeView(plan,{btn,esc},goal){
+  if(!plan||plan.version!==1||!plan.inputs?.length)return '';
+  const date=value=>new Date(value).toISOString();
+  const expired=plan.validUntil!==undefined&&Date.now()>=plan.validUntil;
+  const title=!goal?'Review incident follow-up':goal.status==='cancelled'?'Stopped incident follow-up':
+    goal.status==='stale'||expired?'Previous incident review':'Reviewed incident evidence';
+  const checks=goal?.criteria??plan.criteria;
+  return `<section class="ad-card ad-fields">
+    <h3>${title}</h3>
+    ${goal?'':`<p>${esc(plan.outcome)}</p>`}
+    <p>Provider snapshots · All times in UTC. Recent means reported within 15 minutes of review.</p>
+    <ol class="ad-plan">${plan.inputs.map(input=>`<li>
+      <strong>${esc(input.transition)} · ${esc(pretty(input.freshness))} at review</strong>
+      <small>Reported ${esc(input.reportedAt)} · Received ${esc(date(input.receivedAt))}</small></li>`).join('')}</ol>
+    ${plan.omitted?`<small>Other receipts outside this review · ${esc(plan.omitted)}</small>`:''}
+    <h4>Checks by snapshot type</h4>
+    ${checks.map(check=>`<p><strong>${esc(pretty(check.sourceKind))}</strong> · ${esc(check.query)}</p>`).join('')}
+    ${plan.gaps.map(gap=>`<small>${esc(gap)}</small>`).join('')}
+    ${plan.validUntil!==undefined?`<small>Review expires ${esc(date(plan.validUntil))}</small>`:''}
+    ${goal?'':`<p>This creates a separate private goal. Review and confirm reads separately. Nothing goes to a model.</p>
+      <div class="ad-actions">${expired?'':btn('goal-intake-open','Open reviewed follow-up',{id:plan.basis,primary:true})}
+      ${btn('goal-list',expired?'Review expired · Refresh':'Refresh evidence')}</div>`}
   </section>`;
 }
 
@@ -93,15 +142,15 @@ function goalDetail(s,t){
   const stopped=goal.status==='cancelled',paused=goal.status==='paused',stale=goal.status==='stale',active=!stopped&&!paused&&!stale;
   const decision=s.goalDecision;
   const report=s.report;
-  return `<section class="ad-section"><div class="ad-actions">${btn('goal-list','All goals')}${btn('goal-refresh','Refresh')}</div>
+  return `<section class="ad-section"><div class="ad-actions">${btn('goal-list',goal.intake&&(stopped||stale)?'All goals and latest evidence':'All goals')}${btn('goal-refresh','Refresh')}</div>
     <div class="ad-card ad-accent"><div class="ad-row"><small>Revision ${esc(goal.revision)}</small><span class="ad-status">${esc(pretty(goal.status))}</span></div>
       <h3>${esc(goal.outcome)}</h3><p>${esc(goal.reason)}</p>
       <small>${budget.spentCalls} of ${budget.calls} reads · ${budget.spentBytes.toLocaleString()} of ${budget.bytes.toLocaleString()} bytes</small>
-      <div class="ad-actions">${active?btn('goal-edit','Revise goal')+btn('goal-pause','Pause'):''}
+      <div class="ad-actions">${active&&!goal.intake?btn('goal-edit','Revise goal'):''}${active?btn('goal-pause','Pause'):''}
         ${canFindOptions(goal)&&!decision&&!s.stopGoal?btn('goal-options','Find options'):''}
         ${paused?btn('goal-resume','Resume',{primary:true}):''}${!stopped?btn('goal-stop-prompt','Stop goal'):''}
-        ${stale?btn('goal-brief','Review updated requirement',{id:goal.brief.fileId}):stopped?'':btn('goal-report','Prepare report')+btn('goal-design','Draft design')}</div>
-    </div>${goalOptionsView(s,t)}${priorityView(s,t)}
+        ${stale&&goal.brief?btn('goal-brief','Review updated requirement',{id:goal.brief.fileId}):stopped||stale?'':btn('goal-report','Prepare report')+btn('goal-design','Draft design')}</div>
+    </div>${intakeView(goal.intake,t,goal)}${goalOptionsView(s,t)}${savedResources(s,t)}${priorityView(s,t)}
     ${s.stopGoal?`<section class="ad-card"><h3>Stop this goal?</h3><p>Keep the recorded observations and close the goal to further reads.</p>
       <div class="ad-actions">${btn('goal-stop','Stop and keep history',{primary:true})}${btn('goal-stop-cancel','Continue goal')}</div></section>`:''}
     ${report?`<section class="ad-card ad-accent"><h3>${esc(report.title)}</h3>
@@ -403,7 +452,8 @@ function deliveryDetail(s,t){
     ${record.reviewedChecks?`<article class="ad-card" data-reviewed-checks>
       <h3>Supplied checks in this review</h3>
       <p>${esc(record.reviewedChecks.toolchain)} · Valid until ${esc(new Date(record.reviewedChecks.expiresAt).toLocaleString())} unless a source changes. Rig ran no tests.</p>
-      ${lineList(record.reviewedChecks.observations.map(row=>[row.trial,row.stage,row.checkId,row.outcome,row.observer,row.receiptId].join(' · ')))}
+      ${lineList(record.reviewedChecks.observations.map(row=>[row.trial,row.stage,row.checkId,row.outcome,row.observer,row.receiptId,
+        ...(row.testReport?[row.testReport.format,row.testReport.total+' total',row.testReport.passed+' passed',row.testReport.failed+' failed',row.testReport.skipped+' skipped']:[])].join(' · ')))}
       </article>`:''}
     ${s.deliveryRehearsal?deliveryRehearsal(s,t):''}
     <div class="ad-cards">
@@ -469,7 +519,7 @@ function deliveryChecks(s,t){
           '<p>Import a CI snapshot in Files to add supplied evidence.</p>'}</fieldset>
       <div class="ad-actions">${submit('Assess selected reports')}${btn('delivery-checks-open','Refresh reports')}</div></form>
     ${report?`<div data-check-report><h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
-      ${testReportFormats[s.manifest.policy.toolchain]?btn('tap-start','Import '+testReportFormats[s.manifest.policy.toolchain]):''}
+      ${testReportFormats[s.manifest.policy.toolchain]?btn('tap-start','Import '+testReportFormats[s.manifest.policy.toolchain]+(['swift','jvm'].includes(s.manifest.policy.toolchain)?'':' or JUnit XML')):''}
       ${t.lineList(report.gaps)}
       ${report.checkReview&&s.delivery.reviewDigest?(s.checkedPin===report.checkReview.pin?`<article class="ad-card">
         <h4>Record the private review with these reports?</h4>
@@ -504,7 +554,7 @@ function deliveryRehearsal(s,t){
       `<label><input type="checkbox" name="${name}" value="${key}"><span>${label}</span></label>`).join('');
     return `<form class="ad-card ad-accent ad-fields" data-ad-form="delivery-manifest"><h3>Verification plan</h3>
       <p>Choose the checks for this patch to compare saved evidence or rehearse outcomes.</p>
-      ${select('toolchain','Toolchain',[['node','Node'],['go','Go'],['python','Python'],['swift','Swift']],'node')}
+      ${select('toolchain','Toolchain',[['node','Node'],['go','Go'],['python','Python'],['swift','Swift'],['jvm','JVM']],'node')}
       <fieldset class="ad-checklist"><legend>Baseline and candidate checks</legend>
         ${choices('checks',[['toolchain','Toolchain validation'],['unit','Unit'],['contract','Contract']])}</fieldset>
       <fieldset class="ad-checklist"><legend>Independent cases</legend>
@@ -539,7 +589,7 @@ function deliveryRehearsal(s,t){
 
 export function workView(pane,s,t){
   if(pane==='goals')return s.goalForm?goalForm(s,t):s.goal?goalDetail(s,t):
-    sectionList('Task goals','goal-new',s.items,'goalId','goal',t)+
+    intakeView(s.intakePlan,t)+sectionList('Task goals','goal-new',s.items,'goalId','goal',t)+
       '<section class="ad-card ad-fields"><h3>From a requirement</h3>'+
       (s.briefs?s.briefs.map(f=>t.btn('goal-brief',f.name+' · '+f.kind,{id:f.fileId})).join('')||
         '<p>Save a ticket, contract or decision in Files to start from its text.</p>':t.btn('goal-brief-list','Choose a saved requirement'))+'</section>';
@@ -622,6 +672,38 @@ async function findGoalOptions(s,previous,compare,call){
   s.goalOptions={...result,compared:compare};
 }
 
+async function resourceAction(s,action,id,previous,forget,call,binding){
+  if(action==='goal-resource-dismiss')return;
+  const goal=s.goal;
+  const base={goalId:goal.goalId,expectedRevision:goal.revision,reviewToken:goal.reviewToken};
+  const edit={...base,expectedTaskRevision:binding.taskRevision};
+  const stale=()=>{throw Error('Refresh the goal and review the resource again.')};
+  s.goalDecision=s.stopGoal=s.report=s.designRoute=s.document=undefined;
+  if(action==='goal-resource-read'){
+    const item=previous?.catalog?.resources?.[id];
+    if(!item?.resourceToken||!previous.compared||!currentOptions(goal,previous))stale();
+    const preview=await call('goal.resourcePreview',{...base,resourceToken:item.resourceToken});
+    if(s.goal!==goal||!currentOptions(goal,previous)||preview?.goalId!==goal.goalId||preview.revision!==goal.revision||
+      preview.verification!=='supplied_text_only'||typeof preview.text!=='string'||!Number.isSafeInteger(preview.expiresAt)||
+      Date.now()>=preview.expiresAt||['name','source','endpoint','protocol','mimeType'].some(key=>item[key]!==preview[key]))stale();
+    s.goalOptions={...previous,catalog:{sources:[]},expiresAt:preview.expiresAt,preview};
+    return;
+  }
+  if(action==='goal-resource-save'){
+    if(!previous?.preview||!currentOptions(goal,previous))stale();
+    const {previewId,previewDigest}=previous.preview;
+    await call('goal.resourceSave',{...edit,previewId,previewDigest});
+  }else{
+    const item=goal.resources?.find(r=>r.resourceId===id);
+    if(!item)stale();
+    if(action==='goal-resource-remove'){s.forgetCopy=item;return}
+    if(action!=='goal-resource-forget'||item!==forget)stale();
+    await call('goal.resourceForget',{...edit,resourceId:id,resourceRevision:item.revision});
+  }
+  delete s.goal;
+  s.goal=await call('goal.get',{goalId:goal.goalId});
+}
+
 async function goalAction(s,action,id,form,call,binding){
   const p=()=>({goalId:s.goal.goalId,expectedRevision:s.goal.revision});
   const manage=async(op,data={})=>{
@@ -630,10 +712,19 @@ async function goalAction(s,action,id,form,call,binding){
   };
   const open=async goalId=>{s.goal=await call('goal.get',{goalId});s.report=s.document=s.goalDecision=s.stopGoal=undefined;};
   switch(action){
-    case 'load':
-      if(binding.initialGoalId)return open(binding.initialGoalId);
-      s.items=(await call('goal.list')).goals;return;
-    case 'goal-list':s.items=(await call('goal.list')).goals;s.goal=s.goalForm=s.goalDecision=s.stopGoal=undefined;return;
+    case 'load':case 'goal-list':{
+      if(action==='load'&&binding.initialGoalId)return open(binding.initialGoalId);
+      const result=await call('goal.list');
+      s.items=result.goals;s.intakePlan=result.intakePlan;
+      s.goal=s.goalForm=s.goalDecision=s.stopGoal=s.report=s.document=s.designRoute=undefined;return;
+    }
+    case 'goal-intake-open':{
+      const review=s.intakePlan;
+      if(s.goal||s.goalForm||!review?.basis||id!==review.basis||review.validUntil!==undefined&&Date.now()>=review.validUntil)
+        throw Error('Refresh the evidence and review the current follow-up.');
+      s.goal=await call('goal.open',{expectedTaskRevision:binding.taskRevision,intakeBasis:review.basis});
+      s.intakePlan=s.goalDecision=s.stopGoal=s.report=s.document=s.designRoute=undefined;return;
+    }
     case 'goal-brief-list':
       s.briefs=(await call('file.list')).files.filter(f=>!f.conflict&&['ticket','decision','contract'].includes(f.kind));return;
     case 'goal-brief':{
@@ -664,7 +755,8 @@ async function goalAction(s,action,id,form,call,binding){
         if(row.crossCheck||row.sourceIds||row.sourceKind||row.maxAgeSeconds!==undefined||s.goal)row.query=outcome;
         else selected=undefined;
       }
-      if(s.goal)await manage('goal.revise',!brief&&sameCriteria(s.goal.criteria,selected)?{outcome}:{outcome,criteria:selected,brief});
+      if(s.goal)await manage('goal.revise',{reviewToken:s.goal.reviewToken,
+        ...(!brief&&sameCriteria(s.goal.criteria,selected)?{outcome}:{outcome,criteria:selected,brief})});
       else s.goal=await call('goal.open',{expectedTaskRevision:binding.taskRevision,outcome,brief,criteria:selected,budget:{calls,bytes}});
       s.goalForm=undefined;return;
     }
@@ -881,7 +973,7 @@ async function deliveryAction(s,action,id,form,call,t,binding){
     case 'delivery-manifest-close':clearRehearsal();return;
     case 'delivery-manifest':{
       const {toolchain,maxSeconds,maxOutputBytes}=Object.fromEntries(form);
-      const checks=form.getAll('checks').map(check=>check==='toolchain'?['go','swift'].includes(toolchain)?'build':'typecheck':check);
+      const checks=form.getAll('checks').map(check=>check==='toolchain'?['go','swift','jvm'].includes(toolchain)?'build':'typecheck':check);
       const withheld=form.getAll('withheld');
       const policy={toolchain,checks,withheld,maxSteps:checks.length*2+withheld.length,maxSeconds:Number(maxSeconds),maxOutputBytes:Number(maxOutputBytes)};
       s.manifest=await call('delivery.manifest',{...target(),policy});return;
@@ -978,8 +1070,10 @@ async function deliveryAction(s,action,id,form,call,t,binding){
 
 export function workAction(pane,s,action,id,form,call,t,binding){
   if(pane==='goals'){
-    const previous=s.goalOptions;
+    const previous=s.goalOptions,forget=s.forgetCopy;
     delete s.goalOptions;
+    delete s.forgetCopy;
+    if(action.startsWith('goal-resource-'))return resourceAction(s,action,id,previous,forget,call,binding);
     if(action==='goal-options'||action==='goal-connectors')return findGoalOptions(s,previous,action==='goal-connectors',call);
   }
   if(action.startsWith('priority-'))return priorityAction(s,action,call,binding);

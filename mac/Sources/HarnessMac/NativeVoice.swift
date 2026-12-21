@@ -480,7 +480,9 @@ final class NativeVoice {
     private(set) var talkDestinations: [String] = []
     var canReviewConversation: Bool { revision != nil && talkDestinations.count == 3 }
     private(set) var audioLocal = false
+    private(set) var workCommandsLocal = false
     private(set) var speakLocal = false
+    private var chatLocal = false
     private(set) var workChat: WorkChatRoute?
     private(set) var activeWorkChat: WorkChatRoute?
     private(set) var workCode: WorkChatRoute?
@@ -488,7 +490,7 @@ final class NativeVoice {
 
     func admitsWorkChat(_ selected: WorkChatRoute?) -> Bool {
         guard revision != nil, canTranscribe, canSpeak else { return false }
-        guard let selected else { return talkLocal }
+        guard let selected else { return talkLocal || workCommandsLocal }
         return !talkLocal && audioLocal && canChat && selected == workChat && selected.revision == revision
     }
 
@@ -498,7 +500,7 @@ final class NativeVoice {
     }
 
     private var localConversationAudio: Bool {
-        talkLocal || workConversation && activeWorkChat != nil && admitsWorkChat(activeWorkChat)
+        talkLocal || workConversation && admitsWorkChat(activeWorkChat)
     }
     private var statusID = UUID()
     private(set) var issue = ""
@@ -561,20 +563,24 @@ final class NativeVoice {
         let stamp = fields.str("revision")
         let newRevision = UUID(uuidString: stamp)?.uuidString.lowercased() == stamp ? stamp : nil
         let newAudioLocal = fields["audioLocal"] as? Bool == true
+        let newChatLocal = newRevision != nil && chat && fields["chatLocal"] as? Bool == true
         let newSpeakLocal = newRevision != nil && speak && fields["speakLocal"] as? Bool == true
+        let commandsLocal = !newTalkLocal && newAudioLocal && newSpeakLocal && transcribe &&
+            fields["workCommandsLocal"] as? Bool == true
         let offered = !newTalkLocal && newAudioLocal && chat && transcribe && speak
             ? WorkChatRoute(fields["workChat"] as? Record, revision:newRevision) : nil
         let codeRoute = newAudioLocal && transcribe && speak && fields["code"] as? Bool == true
             ? WorkChatRoute(fields["workCode"] as? Record, revision:newRevision) : nil
         let offeredCode = codeRoute?.approval == offered?.approval ? nil : codeRoute
-        let changedWorkRoute = workConversation && (workChat != offered || workCode != offeredCode || newAudioLocal != audioLocal)
+        let changedWorkRoute = workConversation && (workChat != offered || workCode != offeredCode ||
+            newAudioLocal != audioLocal || commandsLocal != workCommandsLocal)
         let destination = fields.str("chatDestination")
         let labels = fields["talkDestinations"] as? [String] ?? []
         let complete = labels.count == 3 && labels.allSatisfy {
             !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && $0.rangeOfCharacter(from:.controlCharacters) == nil
         }
         let destinations = complete ? labels : []
-        if changedWorkRoute || revision != newRevision || canChat != chat || chatDestination != destination || talkDestinations != destinations ||
+        if changedWorkRoute || revision != newRevision || canChat != chat || chatLocal != newChatLocal || chatDestination != destination || talkDestinations != destinations ||
             canTranscribe != transcribe || canSpeak != speak || speakLocal != newSpeakLocal || remote != newRemote || talkLocal != newTalkLocal {
             cancel()
             // Sharing and automatic send/playback consent belong to this route only.
@@ -594,6 +600,8 @@ final class NativeVoice {
         remote = newRemote
         talkLocal = knownRoute && newTalkLocal
         audioLocal = newAudioLocal
+        workCommandsLocal = commandsLocal
+        chatLocal = newChatLocal
         speakLocal = newSpeakLocal
         workChat = offered
         workCode = offeredCode
@@ -653,10 +661,11 @@ final class NativeVoice {
         interruptThisConversation = allowInterruptions && localConversationAudio && revision != nil
         turnsLeft = workSession ? Self.workConversationLimit : Self.conversationLimit
         listenForTurn()
-        if talkLocal,let revision {
+        if talkLocal || speakLocal || chatLocal,let revision {
             let token = generation
             Task { [weak self] in
-                guard let self,self.conversing,self.talkLocal,self.transcriptionIsCurrent(token,revision:revision) else { return }
+                guard let self,self.conversing,self.talkLocal || self.speakLocal || self.chatLocal,
+                      self.transcriptionIsCurrent(token,revision:revision) else { return }
                 _ = try? await Bridge.transport(Data("{}".utf8),voice:"warm",revision:revision)
             }
         }
@@ -1075,6 +1084,8 @@ final class NativeVoice {
         phase = "Preparing audio"
         timer = Task { [weak self] in
             do{
+                guard !Task.isCancelled,self?.generation == token,self?.revision == modelRevision,NSApp.isActive
+                    else { throw CancellationError() }
                 let request = try JSONEncoder().encode(["text":String(answer.prefix(750))])
                 let data = try await Bridge.transport(request,voice:"speak",revision:modelRevision)
                 guard let self, self.generation == token,self.revision == modelRevision,NSApp.isActive else {return}

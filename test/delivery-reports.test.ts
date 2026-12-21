@@ -194,3 +194,31 @@ test('Go receipt revalidates raw bytes and observer before saving and opens one 
   assert.equal((await call('file.open',{...scope,fileId})).text,repair.text);
   await assert.rejects(call('delivery.tapPreview',input),{status:409});
 });
+
+test('explicit JUnit XML is checked by case, suite and aggregate before retaining only counts',()=>{
+  const target={schemaVersion:1,kind:'delivery-checks',deliveryId:randomUUID(),revision:'1',bundleDigest:digest('bundle'),
+    manifestDigest:digest('manifest'),contentDigest:digest('content'),stage:'candidate',checks:['unit','build']};
+  const selection={format:'junit-xml',stage:'candidate',checkId:'unit',checkDigest:digest('test'),receiptId:'junit',observer:'dev',observedAt:1};
+  const mixed='<?xml version="1.0" encoding="UTF-8"?>\n<testsuites tests="4" errors="1" failures="1" skipped="1">'+
+    '<testsuite name="Cart" tests="3" errors="0" failures="1" skipped="1"><testcase classname="Price" name="default"/>'+
+    '<testcase name="missing"><skipped/></testcase><testcase name="mismatch"><failure message="bad &amp; worse"><![CDATA[do not retain]]></failure></testcase>'+
+    '<system-out>local output</system-out></testsuite><testsuite name="Other" tests="1" failures="0" errors="1">'+
+    '<testcase name="crash"><error type="AssertionError"/></testcase></testsuite></testsuites>';
+  for(const chain of ['jvm','swift','go','node','python']){
+    const result=buildTapReport(target,selection,mixed,2,chain);
+    assert.deepEqual(result.summary,{outcome:'failed',total:4,passed:1,failed:2,skipped:1});
+    const {caseSetDigest,...totals}=result.report.checks[0].testReport!;
+    assert.match(caseSetDigest!,/^[a-f0-9]{64}$/);
+    assert.deepEqual(totals,{format:'junit-xml',total:4,passed:1,failed:2,skipped:1});
+    assert.doesNotMatch(JSON.stringify(result),/local output|do not retain|AssertionError|Cart/);
+  }
+  const one='<testsuite name="Cart" tests="1" failures="0" errors="0"><testcase name="x"/></testsuite>';
+  assert.deepEqual(buildTapReport(target,selection,one,2,'jvm').summary,onePass);
+  assert.throws(()=>buildTapReport(target,{...selection,format:undefined},one,2,'jvm'));
+  for(const raw of [mixed.replace('tests="4"','tests="5"'),mixed.replace('name="missing"','name="mismatch"'),
+    mixed.replace('<skipped/>','<skipped/><failure/>'),mixed.replace('bad &amp;','&unknown;'),one.replace('tests="1"','tests="1" tests="1"'),
+    one.replace('name="x"','name="x" status="failed"'),one.replace('/>','><timeout/></testcase>'),
+    one.replace('errors="0"','errors="1"'),one.replace('errors="0"',''),one.slice(0,-2),one+one,'<!DOCTYPE testsuite>'+one]){
+    assert.throws(()=>buildTapReport(target,selection,raw,2,'jvm'),raw.slice(-140));
+  }
+});

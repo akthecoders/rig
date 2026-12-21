@@ -406,6 +406,242 @@ struct AdaptiveResearchView: View {
     }
 }
 
+private func revisionDate(_ ms: Int) -> String {
+    Date(timeIntervalSince1970:Double(ms)/1000).formatted(date:.abbreviated,time:.standard)
+}
+
+private func bridgeURL(_ port: Int) -> String {
+    "http://127.0.0.1:\(port)/rig/v1/revisions"
+}
+
+struct RevisionBridgeReview {
+    let id: String
+    let target, remote, deployment, watch: Record
+    let expiry: Date
+
+    init(_ result: Record, request: Record, repository: String) throws {
+        id = result.str("previewId")
+        target = result.obj("target")
+        remote = result.obj("remote")
+        deployment = result.obj("deployment")
+        watch = result.obj("watch")
+        expiry = Date(timeIntervalSince1970:Double(result.int("expiresAt"))/1000)
+        var expected = request
+        for key in ["generation","version","watch"] { expected.removeValue(forKey:key) }
+        expected["repository"] = repository
+        let repo = request.str("repositorySourceId")
+        guard !id.isEmpty, expiry > .now, result.str("verification") == "supplied_observation",
+              result.int("generation") == request.int("generation"),
+              NSDictionary(dictionary:expected).isEqual(to:target),
+              NSDictionary(dictionary:request.obj("watch")).isEqual(to:watch),
+              !repo.isEmpty, remote.str("repositorySourceId") == repo, remote.str("ref") == request.str("ref"),
+              !remote.str("commit").isEmpty, remote.int("observedAt") > 0 else { throw BridgeError.failed }
+        if request["service"] != nil {
+            guard deployment.str("repositorySourceId") == repo, deployment.str("service") == request.str("service"),
+                  deployment.str("environment") == request.str("environment"), !deployment.str("deploymentId").isEmpty,
+                  !deployment.str("artifact").isEmpty, !deployment.str("commit").isEmpty,
+                  deployment.int("observedAt") > 0 else { throw BridgeError.failed }
+        } else if result["deployment"] != nil { throw BridgeError.failed }
+    }
+}
+
+private struct RevisionObservationView: View {
+    let item: Record
+    var body: some View {
+        VStack(alignment:.leading,spacing:4) {
+            if item.str("service").isEmpty {
+                Text(verbatim:"Branch · "+item.str("ref")).bold()
+            } else {
+                Text(verbatim:item.str("service")+" · "+item.str("environment")+" · "+item.str("deploymentId")).bold()
+                Text(verbatim:item.str("artifact")).font(.caption.monospaced())
+            }
+            Text(verbatim:"Commit · "+item.str("commit")).font(.caption.monospaced())
+            Text(verbatim:"Observed · "+revisionDate(item.int("observedAt"))).font(.caption)
+        }.textSelection(.enabled)
+    }
+}
+
+private struct RevisionWatchView: View {
+    let c: AdaptiveClient
+    @Binding var status: Record
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Text(verbatim:"Last watch status · "+status.str("state","unknown")).bold()
+                Spacer()
+                Button("Check status") { c.perform { status = try await c.call("context.revisionStatus") } }
+                    .accessibilityIdentifier("rig.context.revisionStatus")
+                if status["running"] as? Bool == true, !status.str("watchId").isEmpty {
+                    Button("Stop watch") {
+                        let id = status.str("watchId")
+                        c.perform { status = try await c.call("context.revisionStop",["watchId":id]) }
+                    }.accessibilityIdentifier("rig.context.revisionStop")
+                }
+            }
+            if !status.str("watchId").isEmpty {
+                let target = status.obj("target")
+                if !target.isEmpty {
+                    Text(verbatim:[target.str("repository"),target.str("ref"),target.str("service"),target.str("environment")]
+                        .filter { !$0.isEmpty }.joined(separator:" · "))
+                    Text(verbatim:bridgeURL(target.int("port"))).font(.caption.monospaced()).textSelection(.enabled)
+                }
+                Text("Every \(status.int("interval")) s · Deadline \(revisionDate(status.int("deadline")))").font(.caption)
+                Text("\(status.int("polls")) polls · \(status.int("changes")) changes · Last checked \(revisionDate(status.int("lastCheckedAt")))")
+                    .font(.caption)
+                if status.str("state") == "failed" {
+                    Text(status.str("error") == "scope_changed" ? "The source or project changed. Review the current map." : "The bridge refresh failed. Review a new reading before starting again.")
+                        .foregroundStyle(.orange)
+                }
+                Text("Reload the map to see the latest saved observations.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct RevisionSourceView: View {
+    let c: AdaptiveClient
+    let source: Record
+    let generation: Int
+    let repositories, comparisons: [Record]
+    @Binding var status: Record
+    let reload: @MainActor () async throws -> Void
+    @State private var repositoryID = ""
+    @State private var port = ""
+    @State private var ref = ""
+    @State private var withDeployment = false
+    @State private var service = ""
+    @State private var environment = ""
+    @State private var watching = false
+    @State private var interval = 30
+    @State private var minutes = 5
+    @State private var review: RevisionBridgeReview?
+
+    private var repository: Record? { repositories.first { $0.str("id") == repositoryID } }
+    private var request: Record? {
+        guard repository != nil, let n = Int(port), (1...65535).contains(n), String(n) == port,
+              !ref.isEmpty, !withDeployment || !service.isEmpty && !environment.isEmpty,
+              !watching || minutes*60 > interval && status["running"] as? Bool == false else { return nil }
+        var fields: Record = ["sourceId":source.str("id"),"version":source.int("version"),"generation":generation,
+                              "repositorySourceId":repositoryID,"port":n,"ref":ref]
+        if withDeployment { fields["service"] = service; fields["environment"] = environment }
+        if watching { fields["watch"] = ["interval":interval,"seconds":minutes*60] }
+        return fields
+    }
+    private func preview() {
+        guard let request, let repository, review == nil else { return }
+        c.perform {
+            let result = try await c.call("context.revisionPreview",request)
+            review = try RevisionBridgeReview(result,request:request,repository:repository.str("name"))
+        }
+    }
+    private func apply(_ item: RevisionBridgeReview) {
+        guard c.current, !c.busy, item.id == review?.id, item.expiry > .now else { review = nil; return }
+        review = nil
+        c.perform {
+            guard item.expiry > .now else { return }
+            let updated = try await c.call("context.revisionApply",["previewId":item.id])
+            if !item.watch.isEmpty { status = updated.obj("watch") }
+            try await reload()
+            c.message = item.watch.isEmpty ? "Observation saved to the project map." : "Revision watch started. Stop it in Project map."
+        }
+    }
+    @ViewBuilder private var form: some View {
+        Picker("Repository",selection:$repositoryID) {
+            Text("Choose a mapped repository").tag("")
+            AdaptiveRows(rows:repositories) { item in Text(verbatim:item.str("name")).tag(item.str("id")) }
+        }.disabled(!source.obj("remote").isEmpty || !source.obj("deployment").isEmpty)
+        if let repository, repository.obj("checkout").isEmpty {
+            Text("No checkout commit is available for comparison.").font(.caption)
+        }
+        HStack {
+            TextField("Local port",text:$port).frame(width:105)
+            TextField("Exact branch or ref",text:$ref).disabled(!source.obj("remote").isEmpty)
+        }
+        Toggle("Include a deployment observation",isOn:$withDeployment)
+        if withDeployment {
+            HStack {
+                TextField("Service",text:$service)
+                TextField("Environment",text:$environment)
+            }.disabled(!source.obj("deployment").isEmpty)
+        } else if !source.obj("deployment").isEmpty {
+            Text("The previous deployment observation will stay in the map.").font(.caption)
+        }
+        Toggle("Request a timed watch after review",isOn:$watching)
+            .disabled(status["running"] as? Bool != false && !watching)
+        if watching {
+            HStack {
+                Stepper("Poll every \(interval) s",value:$interval,in:5...300,step:5)
+                Stepper("For \(minutes) min",value:$minutes,in:1...15)
+            }
+            if minutes*60 <= interval { Text("Choose a duration longer than the polling interval.").foregroundStyle(.orange) }
+        }
+        Text(verbatim:"GET "+(request.map { bridgeURL($0.int("port")) } ?? "http://127.0.0.1:<port>/rig/v1/revisions"))
+            .font(.caption.monospaced()).textSelection(.enabled)
+        Text("Read once from a local bridge you trust. Rig sends no project data or credentials. Nothing is saved until you review the result.")
+            .font(.callout)
+        Button("Read once for review",action:preview).disabled(request == nil)
+            .accessibilityIdentifier("rig.context.revisionPreview")
+    }
+    @ViewBuilder private func confirmation(_ item: RevisionBridgeReview) -> some View {
+        Text(verbatim:"Review "+item.target.str("repository")+" for "+source.str("name")).bold()
+        Text(verbatim:bridgeURL(item.target.int("port"))).font(.caption.monospaced()).textSelection(.enabled)
+        RevisionObservationView(item:item.remote)
+        if !item.deployment.isEmpty { RevisionObservationView(item:item.deployment) }
+        if !item.watch.isEmpty {
+            Text("Rig will check this endpoint every \(item.watch.int("interval")) seconds for up to \(item.watch.int("seconds")) seconds and save changes to the map. This continues after you close this view. Stop it in Project map.")
+        } else if status["running"] as? Bool == true {
+            Text("Changing this map while the current watch runs can stop that watch.").foregroundStyle(.orange)
+        }
+        Text("Review expires \(item.expiry.formatted(date:.omitted,time:.standard))").font(.caption)
+        HStack {
+            Button(item.watch.isEmpty ? "Save observation" : "Save and start watch") { apply(item) }
+                .accessibilityIdentifier("rig.context.revisionApply")
+            Button("Discard") { review = nil }
+        }
+    }
+    var body: some View {
+        Panel {
+            Text("Branch and deployment revisions").font(.headline)
+            Text("The bridge supplies observations. Rig compares commits locally without changing your checkout or verifying a deployment.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let review {
+                confirmation(review)
+            } else {
+                AdaptiveRows(rows:comparisons) { comparison in
+                    RevisionObservationView(item:comparison.obj("reported"))
+                    let local = comparison.obj("local")
+                    Text(verbatim:"Compared with checkout · "+comparison.str("status")).bold()
+                    if !local.str("commit").isEmpty {
+                        Text(verbatim:local.str("branch")+" · "+local.str("commit")).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                    Divider()
+                }
+                if repositories.isEmpty {
+                    Text("Add a repository source to pair it with this service.")
+                } else { form }
+            }
+        }
+        .onAppear {
+            let remote = source.obj("remote"), deployment = source.obj("deployment")
+            repositoryID = remote.str("repositorySourceId",deployment.str("repositorySourceId"))
+            ref = remote.str("ref")
+            service = deployment.str("service")
+            environment = deployment.str("environment")
+        }
+        .task(id:review?.id) {
+            guard let item = review else { return }
+            do { try await Task.sleep(for:.seconds(max(0,item.expiry.timeIntervalSinceNow))) } catch { return }
+            if review?.id == item.id {
+                review = nil
+                c.message = "The revision preview expired. Review a new reading."
+            }
+        }
+        .onChange(of:c.busy) { _,busy in if busy { review = nil } }
+        .onDisappear { review = nil }
+    }
+}
+
 struct AdaptiveMapView: View {
     let c: AdaptiveClient
     @State private var map: Record = [:]
@@ -429,12 +665,18 @@ struct AdaptiveMapView: View {
     @State private var direction = "both"
     @State private var depth = 1
     @State private var removing = false
+    @State private var revisionStatus: Record = [:]
 
     private var generation: Int { map.int("generation") }
     private var source: Record { map.rows("sources").first { $0.str("id") == sourceID } ?? [:] }
+    private var localRevisions: Bool {
+        !c.model.capabilities.contains("centralBoard.v1") && !c.model.capabilities.contains("teamBoard.v1") &&
+            map.rows("sources").contains { $0.str("kind") == "service" && $0.str("mode") == "reference" }
+    }
 
     private func load() async throws {
         map = try await c.call("context.list")
+        if localRevisions { revisionStatus = try await c.call("context.revisionStatus") }
         if !map.rows("sources").contains(where: { $0.str("id") == sourceID }) { sourceID = "" }
         graph = try await c.call("graph.neighbors",["generation":generation])
         if c.work { files = try await c.call("file.list",task:true).rows("files") }
@@ -472,6 +714,7 @@ struct AdaptiveMapView: View {
             Button("Reload map",systemImage:"arrow.clockwise") { c.perform { try await load() } }
         }
         if !c.model.capabilities.contains("centralBoard.v1") { AdaptiveEventImport(c:c) }
+        if localRevisions { RevisionWatchView(c:c,status:$revisionStatus) }
         Panel {
             Text("Context sources").font(.headline)
             Picker("Active source",selection:$sourceID) {
@@ -538,6 +781,13 @@ struct AdaptiveMapView: View {
                     } }
                 }
             }
+        }
+        if localRevisions, source.str("kind") == "service", source.str("mode") == "reference" {
+            RevisionSourceView(c:c,source:source,generation:generation,
+                repositories:map.rows("sources").filter { $0.str("kind") == "repo" },
+                comparisons:map.rows("revisionComparisons").filter { $0.str("observationSourceId") == sourceID },
+                status:$revisionStatus,reload:load)
+                .id([sourceID,String(generation)])
         }
         Panel {
             HStack {

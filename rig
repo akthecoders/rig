@@ -22,6 +22,9 @@ With a running workspace, open a second terminal in the same checkout.
   ./rig get <project-id>             Read the current project record
   ./rig isolation                    Read the worker gate status
 
+  ./rig producer-result < bundle.json   Compute a supplied CI digest offline
+  ./rig incident-envelope < page.json   Normalize a monitoring export offline
+
 Keep the launch link private. Stop the workspace with Ctrl+C in its terminal.
 HELP
     exit 0 ;;
@@ -34,6 +37,7 @@ fi
 case "${1:-}" in
   --version|-v) exec node -e 'console.log("Rig " + require(process.argv[1]).version)' "$root/package.json" ;;
   daemon) shift; exec node "$root/src/daemon.ts" "$@" ;;
+  producer-result) shift; exec node "$root/scripts/producer-result.ts" "$@" ;;
   incident-envelope) shift; exec node "$root/scripts/incident-envelope.ts" "$@" ;;
   mac) shift; exec "$root/run-mac" "$@" ;;
   *) exec node "$root/src/cli.ts" "$@" ;;

@@ -1091,11 +1091,11 @@ test('central investigation takes over an expired claim, ignores a late result a
   const [admin,bot,reader,investigator]=actors;
   let state=fresh(orgId,ledger.epoch(orgId));
   const store:Store={async mutate(_,epoch,write){return write(state)},async mutateTimed(_,epoch,write){return write(state,now)}};
-  const samples=[1,2,3].map(i=>{
+  const samples=[1,2,3,4,5].map(i=>{
     const artifactId=randomUUID();
     return {orgId,projectId,sourceId,eventId:randomUUID(),evidenceRevision:'1',
-      release:{id:randomUUID(),artifactId,observedAt:now},
-      metric:{id:randomUUID(),artifactId,observedAt:now,kind:i===1?'duration_ms':'queue_depth',value:i*50,limit:60}};
+      release:{id:randomUUID(),artifactId,observedAt:now-800_000},
+      metric:{id:randomUUID(),artifactId,observedAt:i===1?now-284000:i===3?now-267000:i===4?now+48001:now,kind:i===1?'duration_ms':'queue_depth',value:i*50,limit:60}};
   });
   const config={store,ledger,actors,clock:()=>now,investigationEvidence:new InvestigationFixture(samples)};
   let delayed=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
@@ -1138,6 +1138,8 @@ test('central investigation takes over an expired claim, ignores a late result a
   const result=(await list()).intakeBriefs[0];
   assert.deepEqual(result.citations.map((c:Data)=>c.id),[samples[0].release.id,samples[0].metric.id]);
   assert.equal(result.status,'reported_within_limit');
+  assert.equal(result.releaseContext,'historical');
+  assert.equal(result.releaseObservedAt,samples[0].release.observedAt);
   release.resolve();
   await new Promise(r=>setImmediate(r));
   assert.deepEqual((await list()).intakeBriefs,[result]);
@@ -1151,6 +1153,16 @@ test('central investigation takes over an expired claim, ignores a late result a
   assert.equal((await list()).intakeBriefs[0].status,'reported_above_limit');
   assert.equal((await list()).intakeBriefs.length,2);
   await emit(2);
+  now+=16000;
+  assert.equal(await replica.investigate!(orgId),'blocked');
+  const expired=state.boards![projectId].intake!.events[2];
+  assert.equal(expired.investigation?.reason,'evidence_stale');
+  assert.ok(!expired.reading&&!expired.investigation?.citations);
+  await emit(3);
+  now+=10;
+  assert.equal(await replica.investigate!(orgId),'blocked');
+  assert.equal(state.boards![projectId].intake!.events[3].investigation?.reason,'evidence_stale');
+  await emit(4);
   const gated=teamFixture({...config,afterInvestigationRead:async()=>{investigator.grants![0].active=false}});
   try{assert.equal(await gated.investigate!(orgId),'stale')}finally{await gated.closeInvestigations()}
   assert.equal(Object.hasOwn(await list(),'intakeBriefs'),false);
@@ -1312,8 +1324,10 @@ test('HTTP grammar ignores fake or ambiguous bindings and caps route expansion',
   const {sourceRecipe}=await import('../src/context/model.ts');
   const {httpFacts}=await import('../src/context/http.ts');
   assert.equal(sourceRecipe(['only.go']),'static-context.v6');
-  assert.equal(sourceRecipe(['only.kt']),'static-context.v7');
-  assert.equal(sourceRecipe(['only.kt','service.rs']),'static-context.v8');
+  assert.equal(sourceRecipe(['only.kt']),'static-context.v10');
+  assert.equal(sourceRecipe(['only.kt','service.rs']),'static-context.v10');
+  assert.equal(sourceRecipe(['only.rs']),'static-context.v8');
+  assert.equal(sourceRecipe(['only.proto']),'static-context.v9');
   const js=["const express = require('express');",'const app = express();','const r = express.Router();',
     "r.get('/items', list);","r.get('/setting');","r.post('/invalid', null);","// r.get('/decoy', h);"];
   const mount="app.use('/api', r);";
@@ -1749,8 +1763,8 @@ test('private research cites explicit definitions and refuses competing, ambiguo
   await assert.rejects(call('research.open',{question:'Define dash token',mode:'context'}),{status:400});
 });
 
-test('an expired miss invalidates a reviewed goal while the later matching source stays current',async t=>{
-  const {call,scope,edit,file}=await pilot(t);
+test('an expired miss invalidates a reviewed goal and design while the later matching source stays current',async t=>{
+  const {call,scope,edit,file,restart}=await pilot(t);
   let now=Date.now();
   t.mock.method(Date,'now',()=>now);
   const miss=await file('other.md','A separate task.');
@@ -1769,7 +1783,16 @@ test('an expired miss invalidates a reviewed goal while the later matching sourc
   const decision=await call('goal.decide',{...key,expectedRevision:second.revision,reviewToken:second.reviewToken,
     criterionId:second.results[0].criterionId,verdict:'satisfied',reason:'Read the shipping report'});
   assert.equal(decision.status,'verified');
+  const {previewId,previewDigest}=await call('goal.report',{...key,expectedRevision:decision.revision,format:'design'});
+  const {documentId}=await call('document.create',{...scope,expectedRevision:'0',previewId,previewDigest});
+  const current=async()=> (await call('document.get',{...scope,documentId})).sourcesCurrent;
+  assert.equal(await current(),true);
+  await restart();
+  assert.equal(await current(),true);
+  assert.equal((await call('delivery.designList',scope)).documents.length,1);
   now+=4100;
+  assert.equal(await current(),false);
+  assert.deepEqual((await call('delivery.designList',scope)).documents,[]);
   const refreshed=await call('goal.get',key);
   assert.notEqual(refreshed.reviewToken,decision.reviewToken);
   assert.equal(refreshed.status,'partial');
@@ -2508,4 +2531,425 @@ test('tracked source rechecks the approved selection after restart and retires w
   await assert.rejects(call('context.trackStop',{...cancel,trackingId:randomUUID()}));
   await call('context.trackStop',cancel);
   assert.equal((await call('context.list')).sources[0].tracking,undefined);
+});
+
+test('one reviewed MCP resource stays with its goal, never becomes executable, public or design input',async t=>{
+  const uri='catalog://local/stock',name='Stock demand',mimeType='text/plain';
+  const methods:string[]=[],requests:string[]=[];
+  let version='1',revision='one',duplicate=false,swap=false;
+  let text='Stock demand reached 47 units on private batch apricot.';
+  const server=createServer(async(req,res)=>{
+    const parts:Buffer[]=[];
+    for await(const chunk of req)parts.push(chunk);
+    const body=Buffer.concat(parts).toString(),{id,method,params}=JSON.parse(body);
+    requests.push(body);methods.push(method);
+    assert.equal(req.headers.cookie,undefined);
+    assert.equal(req.headers.authorization,undefined);
+    assert.equal(req.url,'/mcp');
+    if(method==='notifications/initialized'){res.writeHead(202);res.end();return}
+    const result:Data={
+      initialize:{protocolVersion:'2025-11-25',serverInfo:{name:'lab',version},capabilities:{resources:{}}},
+      'resources/list':{resources:[{name,uri,mimeType},...(duplicate?[{name,uri:uri+'-2',mimeType}]:[]),
+        {name:'Web',uri:'https://example.invalid/read',mimeType},{name:'No mime',uri:uri+'-3'},
+        {name:'Private',uri:'file:///untouched',mimeType}]},
+      'resources/templates/list':{resourceTemplates:[]},
+      'resources/read':{contents:[{uri:swap?uri+'-changed':uri,mimeType,text}]}
+    };
+    assert.ok(Object.hasOwn(result,method),method);
+    if(method==='resources/read')assert.equal(params.uri,uri);
+    res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({jsonrpc:'2.0',id,result:result[method]}));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const address=server.address();
+  assert.ok(address&&typeof address==='object');
+  const url='http://127.0.0.1:'+address.port+'/mcp';
+  const {call,scope,edit,restart,db}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),
+    goalCatalog:()=>({revision,connectors:[{id:'warehouse',protocol:'legacy',url}]})});
+  const open=()=>call('goal.open',{...edit,outcome:'Confidential forecast',criteria:[{type:'research',query:'stock demand'}]});
+  let goal=await open();
+  const ref={...scope,goalId:goal.goalId};
+  const base=()=>({...ref,expectedRevision:goal.revision,reviewToken:goal.reviewToken});
+  const catalog=async()=>{
+    const local=await call('goal.options',base());
+    const listed=await call('goal.options',{...base(),connectorToken:local.catalog.token});
+    assert.doesNotMatch(JSON.stringify(listed),/catalog:|file:|example.invalid|apricot/);
+    return listed.catalog.resources??[];
+  };
+  const review=async()=>{
+    const choices=await catalog();
+    assert.equal(choices.length,1);
+    const choice=choices[0];
+    assert.equal(choice.name,name);
+    assert.equal(choice.endpoint,url);
+    return {...base(),resourceToken:choice.resourceToken};
+  };
+  const count=()=>methods.filter(x=>x==='resources/read').length;
+  duplicate=true;
+  assert.deepEqual(await catalog(),[]);
+  duplicate=false;
+  const changed=await review();
+  version='2';
+  await assert.rejects(call('goal.resourcePreview',changed));
+  await assert.rejects(call('goal.resourcePreview',changed));
+  assert.equal(count(),0);
+  const blocked=await review();
+  revision='two';
+  await assert.rejects(call('goal.resourcePreview',blocked));
+  assert.equal(count(),0);
+  const selected=await review();
+  await assert.rejects(call('goal.resourcePreview',{...selected,uri}));
+  const preview=await call('goal.resourcePreview',selected);
+  assert.equal(preview.text,text);
+  assert.equal(count(),1);
+  assert.equal((await call('goal.get',ref)).resources,undefined);
+  await assert.rejects(call('goal.resourcePreview',selected));
+  assert.equal(count(),1);
+  const save=(row:Data)=>({...edit,...base(),previewId:row.previewId,previewDigest:row.previewDigest});
+  await assert.rejects(call('goal.resourceSave',{...save(preview),previewDigest:'f'.repeat(64)}));
+  await assert.rejects(call('goal.resourceSave',save(preview)));
+  swap=true;
+  await assert.rejects(call('goal.resourcePreview',await review()));
+  swap=false;
+  const original=text;
+  text='Authorization: Bearer fake-laboratory-only';
+  await assert.rejects(call('goal.resourcePreview',await review()));
+  text=original;
+  const refreshed=await call('goal.resourcePreview',await review());
+  const keep=save(refreshed);
+  const rid=randomUUID(),result=await call('goal.resourceSave',keep,false,rid);
+  assert.equal((await call('goal.resourceSave',keep,false,rid)).recovered,true);
+  await assert.rejects(call('goal.resourceSave',keep));
+  goal=await call('goal.get',ref);
+  assert.equal(goal.resources[0].resourceId,result.resourceId);
+  assert.equal(goal.nodes[0].sourceId,result.resourceId);
+  assert.doesNotMatch(JSON.stringify(goal),/apricot/);
+  const other=await open();
+  assert.equal(other.resources,undefined);
+  assert.equal(other.nodes.length,0);
+  const different=await call('session.open',{workItemId:scope.workItemId,taskId:scope.taskId});
+  await assert.rejects(call('goal.get',{...ref,sessionId:different.sessionId}));
+  const planned=await call('goal.preview',{...ref,expectedRevision:goal.revision});
+  const run=await call('goal.start',{...ref,expectedRevision:planned.revision,previewId:planned.previewId});
+  assert.match(run.results[0].evidence[0].excerpt,/apricot/);
+  const reads=count();
+  await restart();
+  goal=await call('goal.get',ref);
+  assert.equal(goal.results[0].evidence[0].excerpt,run.results[0].evidence[0].excerpt);
+  const report=await call('goal.report',{...ref,expectedRevision:goal.revision,format:'design'});
+  assert.match(JSON.stringify(report.blocks),/Private connector snapshot/);
+  assert.doesNotMatch(JSON.stringify(report),/apricot|warehouse|catalog:/);
+  assert.equal(report.draftRequest,undefined);
+  const {documentId}=await call('document.create',{...scope,expectedRevision:'0',previewId:report.previewId,previewDigest:report.previewDigest});
+  assert.equal((await call('document.get',{...scope,documentId})).sourcesCurrent,true);
+  const remove={...edit,...base(),resourceId:result.resourceId,resourceRevision:goal.resources[0].revision};
+  await assert.rejects(call('goal.resourceForget',{...remove,resourceRevision:'f'.repeat(64)}));
+  await call('goal.resourceForget',remove);
+  assert.equal((await call('document.get',{...scope,documentId})).sourcesCurrent,false);
+  assert.doesNotMatch(JSON.stringify(await call('goal.get',ref)),/apricot/);
+  assert.equal(db().prepare('SELECT COUNT(*) AS n FROM adaptive_goal_resources').get()!.n,0);
+  assert.equal(count(),reads);
+  assert.doesNotMatch(requests.join(''),/confidential|forecast|stock demand|apricot|tools\/call/i);
+});
+
+
+test('a reviewed revision watch follows the selected service, fails closed and never survives restart',async t=>{
+  const {call,bind,restart}=await pilot(t);
+  const repo=await bind('Reading','repo'),service=await bind('History','service');
+  let calls=0,readiness='ok',commit='a'.repeat(40),observedAt=Date.now()-3000;
+  const second=Promise.withResolvers<void>();
+  const bridge=createServer((req,res)=>{
+    assert.equal(req.url,'/rig/v1/revisions');
+    assert.equal(req.method,'GET');
+    assert.equal(req.headers.authorization,undefined);
+    assert.equal(req.headers.cookie,undefined);
+    calls++;
+    const data={version:1,repository:readiness==='mismatch'?'Different':'Reading',
+      remote:{ref:'main',commit,observedAt},deployment:{service:'reader',environment:'east',deploymentId:'r13',
+        artifact:'sha256:'+'b'.repeat(64),commit:'c'.repeat(40),observedAt}};
+    res.writeHead(200,{'content-type':'application/json',...(readiness==='partial'&&{'content-range':'bytes 0-1/3'})});
+    res.end(JSON.stringify(data));
+    if(commit.startsWith('d'))second.resolve();
+  });
+  bridge.listen(0,'127.0.0.1');
+  await once(bridge,'listening');
+  t.after(()=>{bridge.closeAllConnections();bridge.close()});
+  const address=bridge.address();
+  assert.ok(address&&typeof address==='object');
+  const request={...service,repositorySourceId:repo.sourceId,port:address.port,ref:'main',service:'reader',environment:'east'};
+  const watch={interval:5,seconds:30};
+  const status=()=>call('context.revisionStatus');
+  const fetch=(options:Data={})=>call('context.revisionPreview',{...request,...options});
+  const apply=(previewId:string,rid=randomUUID())=>call('context.revisionApply',{previewId},false,rid);
+  assert.equal((await status()).state,'idle');
+  await assert.rejects(fetch({watch:{interval:1,seconds:20}}));
+  await assert.rejects(fetch({ref:'https://example.invalid/test'}));
+  await assert.rejects(fetch({repositorySourceId:service.sourceId}));
+  assert.equal(calls,0);
+  readiness='partial';await assert.rejects(fetch());
+  readiness='mismatch';await assert.rejects(fetch());
+  readiness='ok';
+  const old=await fetch();
+  const preview=await fetch({watch});
+  assert.equal(preview.target.repository,'Reading');
+  assert.equal(preview.remote.commit,commit);
+  assert.equal(preview.verification,'supplied_observation');
+  assert.deepEqual(preview.watch,watch);
+  assert.equal((await status()).state,'idle');
+  await assert.rejects(apply(old.previewId));
+  const rid=randomUUID(),started=await apply(preview.previewId,rid);
+  assert.ok(started.watchId);
+  assert.equal((await apply(preview.previewId,rid)).recovered,true);
+  await assert.rejects(apply(preview.previewId));
+  assert.equal((await status()).running,true);
+  const before=calls;
+  commit='d'.repeat(40);observedAt+=1000;
+  let timer:NodeJS.Timeout|undefined;
+  try{
+    await Promise.race([second.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('No revision poll')),12000)})]);
+  }finally{clearTimeout(timer)}
+  for(let i=0;i<40&&(await status()).changes!==1;i++)await new Promise(resolve=>setTimeout(resolve,25));
+  const after=await status();
+  assert.equal(after.changes,1);
+  assert.equal(calls,before+1);
+  const {generation,sources}=await call('context.list');
+  const source=sources.find((s:Data)=>s.id===request.sourceId);
+  assert.equal(source.remote.commit,commit);
+  assert.equal(source.deployment.service,'reader');
+  await assert.rejects(call('context.revisionStop',{watchId:randomUUID()}));
+  const stopped=await call('context.revisionStop',{watchId:started.watchId});
+  assert.equal(stopped.running,false);
+  assert.equal(stopped.target,undefined);
+  const latest={generation,version:source.version};
+  const again=await fetch({...latest,watch});
+  await apply(again.previewId);
+  assert.equal((await status()).running,true);
+  await restart();
+  assert.equal((await status()).state,'idle');
+  assert.equal((await call('context.list')).sources.find((s:Data)=>s.id===request.sourceId).remote.commit,commit);
+  const saved=await fetch(latest);
+  await bind('Unrelated change','service');
+  await assert.rejects(apply(saved.previewId));
+});
+
+test('enterprise clients and Flask contracts produce only confirmed literal impact edges',async t=>{
+  const {call,bind}=await pilot(t);
+  const add=async(name:string,path:string,text:string)=>call('context.refresh',{
+    ...await bind(name),revision:'one',files:[{path,text}]});
+  const base='http://stock/v1';
+  const axios="import axios from 'axios';\nconst stock = axios.create({baseURL:'"+base+"'});\n";
+  const python="import httpx\nasync def go():\n    async with httpx.AsyncClient(base_url='"+base+"') as stock:\n        return await stock.get('/items')";
+  const flask="from flask import Flask\napp = Flask(__name__)\n@app.route('/v1/items', methods=['GET', 'POST'])\ndef items(): pass";
+  const spring='import org.springframework.web.client.RestClient;\nclass Proxy {\n private final RestClient stock = RestClient.builder().baseUrl("http://stock/v1").build();\n String read() { return stock.get().uri("/items").retrieve().body(String.class); }\n}';
+  const web='import org.springframework.web.reactive.function.client.WebClient;\nclass Store {\n String fetch(){ return WebClient.create("http://stock/v1").get().uri("/items").retrieve().bodyToMono(String.class).block(); }\n}';
+  const feign='import org.springframework.cloud.openfeign.FeignClient;\nimport org.springframework.web.bind.annotation.GetMapping;\n@FeignClient(name="s", url="http://stock", path="/v1")\ninterface Things {\n @GetMapping("/items") String read();\n}';
+  await add('stock','inventory.py',flask);
+  await add('consumer','cart.ts',axios+"await stock.get('/items');");
+  await add('proxy','Proxy.java',spring);
+  await add('console','prices.py',python);
+  await add('mobile','Store.java',web);
+  await add('worker','Things.java',feign);
+  await add('decoy','decoy.ts',axios+"await stock.get('//stock/v1/items');\nawait stock.get(suffix);");
+  const endpoints=(await call('graph.neighbors',{kind:'endpoint'})).nodes;
+  const incoming=async(name:string)=>(await call('impact.preview',{nodeId:endpoints.find((n:Data)=>n.name===name).id,
+    direction:'incoming',depth:3})).paths.map((path:Data)=>path.service.name).sort();
+  assert.deepEqual(await incoming('GET /v1/items'),['console','consumer','mobile','proxy','worker']);
+  assert.deepEqual(await incoming('POST /v1/items'),[]);
+  const {extractFacts}=await import('../src/context/static.ts');
+  assert.deepEqual(extractFacts(flask.replace('def items(): pass',''),'bad.py').routes,[]);
+  assert.deepEqual(extractFacts(flask.replace("['GET', 'POST']","methods"),'bad.py').routes,[]);
+  assert.deepEqual(extractFacts(feign,'Things.java').routes,[]);
+});
+
+
+test('conditional research defers a second source until a human confirms the first check',async t=>{
+  const {call,scope,edit,file}=await pilot(t);
+  const log=await file('overflow.log','Overflow detected in the collector.','logs');
+  const metric=await file('latency.txt','Latency reached 340ms.','metrics');
+  const outcome='Check logs for overflow then only if confirmed review the metrics for latency';
+  const goal=await call('goal.open',{...edit,outcome});
+  assert.deepEqual(goal.criteria,[{type:'research',query:'overflow',sourceKind:'logs'},
+    {type:'research',query:'latency',sourceKind:'metrics',after:1}]);
+  const key={...scope,goalId:goal.goalId};
+  const read=async(current:Data)=>{
+    const plan=await call('goal.preview',{...key,expectedRevision:current.revision});
+    return call('goal.start',{...key,expectedRevision:plan.revision,previewId:plan.previewId});
+  };
+  assert.deepEqual(goal.nodes.map((n:Data)=>n.sourceId),[log]);
+  const result=await read(goal);
+  assert.equal(result.budget.spentCalls,1);
+  assert.equal(result.results[1].waiting,true);
+  assert.deepEqual(result.nodes,[]);
+  const next=await call('goal.decide',{...key,expectedRevision:result.revision,reviewToken:result.reviewToken,
+    criterionId:result.results[0].criterionId,verdict:'satisfied',reason:'The overflow entry is current.'});
+  assert.deepEqual(next.nodes.map((n:Data)=>n.sourceId),[metric]);
+  assert.equal((await read(next)).budget.spentCalls,2);
+  const {baseDigest}=await call('file.open',{...scope,fileId:log});
+  await call('file.replace',{...scope,fileId:log,expectedRevision:'1',baseDigest,text:'No event recorded.'});
+  const stale=await call('goal.get',key);
+  assert.equal(stale.results[1].waiting,true);
+  assert.deepEqual(stale.results[1].evidence,[]);
+  await assert.rejects(call('goal.open',{...edit,outcome:outcome.replace('only if confirmed','only if not confirmed')}),{status:400});
+});
+
+test('an infeasible absence check warns before spending, but can still disprove a claim',async t=>{
+  const {call,scope,edit,file}=await pilot(t);
+  const sourceIds=[await file('one.md','forbidden'),await file('two.md','forbidden')];
+  const goal=await call('goal.open',{...edit,outcome:'No obsolete marker',criteria:[{type:'absent',query:'forbidden',sourceIds}],
+    budget:{calls:1,bytes:4096}});
+  assert.match(goal.reason,/cannot prove absence/i);
+  assert.equal(goal.budget.spentCalls,0);
+  const key={...scope,goalId:goal.goalId};
+  const plan=await call('goal.preview',{...key,expectedRevision:goal.revision});
+  assert.match(plan.results[0].reason,/A match can still disprove/);
+  const result=await call('goal.start',{...key,expectedRevision:plan.revision,previewId:plan.previewId});
+  assert.equal(result.status,'disproved');
+  assert.equal(result.budget.spentCalls,1);
+});
+
+
+test('CI comparisons bind complete JUnit coverage, independent case sets and attempt time to an exact packet',async t=>{
+  const {call,key}=await candidate(t);
+  const policy={toolchain:'jvm',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:16384};
+  const packet=await call('delivery.runnerPacket',{...key,policy});
+  assert.equal(packet.executionAllowed,false);
+  assert.equal(packet.producerPacket.schemaVersion,2);
+  assert.equal(packet.producerPacket.checks.length,3);
+  const attempt={attemptId:randomUUID(),epoch:1,state:'unknown',requestedAt:Date.now()};
+  const {packetDigest}=packet;
+  const observation={attemptId:attempt.attemptId,epoch:1,packetDigest,receiptId:'commit',observerId:'bridge'};
+  const reconcile=(evidenceFileIds:string[],resultDigest=digest('wrong'))=>call('delivery.runnerReconcile',
+    {...key,policy,packetDigest,attempt,evidenceFileIds,observations:[{...observation,kind:'effectCommitted',observedAt:Date.now(),resultDigest}]});
+  const save=async(stage:string,name:string,receiptId:string)=>{
+    const checkId=stage==='withheld'?'negative-case':'unit',failed=stage==='baseline';
+    const raw='<testsuite name="Cart" tests="1" failures="'+Number(failed)+'" errors="0"><testcase name="'+name+'">'+
+      (failed?'<failure>private failure</failure>':'')+'</testcase></testsuite>';
+    const selection={stage,checkId,format:'junit-xml',checkDigest:digest(checkId),receiptId,
+      observer:stage==='withheld'?'critic':'worker',observedAt:Date.now()};
+    const input={...key,policy,selection,raw};
+    const preview=await call('delivery.tapPreview',input);
+    assert.doesNotMatch(JSON.stringify(preview),/private failure|caseVisible|caseHidden/);
+    const args={...input,previewDigest:preview.previewDigest};
+    if(failed)await assert.rejects(call('delivery.tapSave',{...args,raw:raw.replace('private','other')}),{status:409});
+    return (await call('delivery.tapSave',args)).fileId;
+  };
+  const baseline=await save('baseline','caseVisible','baseline-1');
+  const visible=await save('candidate','caseVisible','candidate-1');
+  const changed=await save('candidate','caseOther','candidate-2');
+  const duplicated=await save('withheld','caseVisible','independent-1');
+  const hidden=await save('withheld','caseHidden','independent-2');
+  const partial=await reconcile([baseline,visible]);
+  assert.equal(partial.resultStatus,'evidence_required');
+  assert.equal(partial.expectedResultDigest,undefined);
+  assert.match((await reconcile([baseline,visible,duplicated])).gaps.join(' '),/duplicate a visible suite/);
+  assert.ok((await reconcile([baseline,changed,hidden])).gaps.length);
+  const files=[baseline,visible,hidden];
+  const row=await reconcile(files);
+  assert.deepEqual(row.gaps,[]);
+  assert.equal(row.resultStatus,'mismatch');
+  assert.ok(row.expectedResultDigest);
+  const legacy=digest(['delivery.supplied-result.v1',packetDigest,attempt.attemptId,attempt.epoch,attempt.requestedAt,row.assessmentDigest]);
+  assert.equal((await reconcile(files,legacy)).resultStatus,'mismatch');
+  const matched=await reconcile(files.reverse(),row.expectedResultDigest);
+  assert.equal(matched.resultStatus,'matched');
+  assert.equal(matched.executionAllowed,false);
+  const old={...attempt,requestedAt:packet.producerPacket.createdAt-1};
+  const outside=await call('delivery.runnerReconcile',{...key,policy,packetDigest,attempt:old,observations:[]});
+  assert.equal(outside.resultStatus,'outside_attempt');
+});
+
+test('selected snapshots distinguish parsing, mixed type analysis, missing and dropped imports without execution',async t=>{
+  const {call,file,edit}=await pilot(t);
+  const sample=async(...rows:[string,string,string?][])=>{
+    const edits=await Promise.all(rows.map(async([name,text,before])=>({fileId:await file(name,before??'// old'),text})));
+    const input={...edit,fileIds:edits.map(e=>e.fileId),instruction:'Check selected source.'};
+    const {basis}=await call('delivery.changeOpen',input);
+    return (await call('delivery.changePreview',{...input,basis,edits})).typeCheck;
+  };
+  const plain=await sample(['one.js','const x = 1;'],['two.js','const x = 2;']);
+  assert.equal(plain.coverage,'syntax');
+  assert.equal(plain.status,'clear');
+  assert.equal(plain.syntaxOnlyFiles,2);
+  assert.equal(plain.typedFiles,0);
+  const modules=await sample(['read.mjs','import {n} from "./n.mjs"; throw new Error(String(n));'],['n.mjs','export const n = 2;']);
+  assert.equal(modules.status,'clear');
+  const errors=await sample(['invalid.js','const value:number=0;']);
+  assert.equal(errors.status,'errors');
+  assert.equal(errors.repair,undefined);
+  const missing=await sample(['load.cjs','require("./lost.cjs"); require(which);']);
+  assert.equal(missing.status,'incomplete');
+  assert.ok(missing.missingDependencies>=1);
+  assert.equal((await sample(['component.jsx','export const x = <main />;'])).status,'clear');
+  assert.equal((await sample(['invalid.jsx','const x = <main>;'])).status,'errors');
+  const mixed=await sample(['value.js','export const n = "two";'],['use.ts','import {n} from "./value.js"; export const v:number=n;']);
+  assert.equal(mixed.coverage,'mixed');
+  assert.ok(mixed.findings.some((r:Data)=>r.code===2322));
+  assert.equal(mixed.repair,undefined);
+  const dropped=await sample(['old.mjs','export const one=1;','import "./start.mjs"; export const one=1;']);
+  assert.equal(dropped.droppedDependencies,1);
+  assert.equal(dropped.status,'incomplete');
+});
+
+
+test('connected claims preserve owners, units, qualifications and per-row subjects',()=>{
+  const ask=(question:string,passage:string,answer:string,quote=passage)=>parseResearchAnswer(
+    JSON.stringify({version:1,text:answer,citations:[{id:'p1',quote}]}),[{id:'p1',text:passage}],question);
+  const owner=(answer:string)=>ask('Who owns Compass?','Compass is owned by Azure.',answer);
+  assert.equal(owner('Azure owns Compass.').text,'Azure owns Compass.');
+  assert.equal(owner('The owner is Azure.').text,'The owner is Azure.');
+  for(const value of ['The owner is Garnet.','Compass owns Azure.','Azure maintains Compass.','Azure owns Redwood.'])
+    assert.throws(()=>owner(value),value);
+  const no='Bluebird does not allow exports.';
+  assert.equal(ask('Does Bluebird allow exports?',no,no).text,no);
+  assert.throws(()=>ask('Does Bluebird allow exports?',no,'Bluebird allows exports.'));
+  assert.throws(()=>ask('Does Bluebird allow exports?',no,'allow exports','allow exports'));
+  assert.throws(()=>ask('What is allowed?','Allow 10-15 requests.','Allow 10-15 retries.'));
+  const table='| Service | Timeout |\n| --- | --- |\n| Birch | 8 s |\n| Larch | 5 s |';
+  const timeout=(answer:string)=>ask('What is the timeout for Birch?',table,answer);
+  assert.equal(timeout('Birch timeout is 8 s.').text,'Birch timeout is 8 s.');
+  assert.equal(timeout('8 s.').text,'8 s.');
+  assert.throws(()=>timeout('Larch timeout is 8 s.'));
+  assert.throws(()=>timeout('Birch timeout is 5 s.'));
+  const quotes=['OPS-1 took 10 ms.','OPS-2 took 20 ms.'].map((text,i)=>({id:'p'+(i+1),text}));
+  assert.throws(()=>parseResearchAnswer(JSON.stringify({version:1,text:'OPS-1 took 20 ms.',
+    citations:quotes.map(({id,text})=>({id,quote:text}))}),quotes,'How long did OPS-1 take?'));
+});
+
+test('reviewed goals preserve checks, source limits and spent budget while rejecting a stale editor',async t=>{
+  const {call,scope,file,edit}=await pilot(t);
+  const fileId=await file('policy.txt','The coast is covered by a single ferry.');
+  const criteria=[{type:'research',query:'Ferry coast',sourceIds:[fileId],crossCheck:true},{type:'human',query:'Accept schedule',after:1}];
+  const created=await call('goal.open',{...edit,outcome:'Check island ferry',criteria});
+  assert.equal(created.automaticCriteria,false);
+  const key={...scope,goalId:created.goalId};
+  const planned=await call('goal.preview',{...key,expectedRevision:created.revision});
+  const seen=await call('goal.start',{...key,expectedRevision:planned.revision,previewId:planned.previewId});
+  const args={...key,expectedRevision:seen.revision,reviewToken:seen.reviewToken,outcome:'Review island ferry'};
+  const source=await call('file.open',{...scope,fileId});
+  await call('file.saveDraft',{...edit,fileId,text:source.text+' Check weather.',expectedRevision:'0',baseDigest:source.baseDigest});
+  await assert.rejects(call('goal.revise',args),{status:409});
+  const fresh=await call('goal.get',key);
+  const revised=await call('goal.revise',{...args,reviewToken:fresh.reviewToken});
+  assert.deepEqual(revised.criteria,created.criteria);
+  assert.equal(revised.budget.spentCalls,seen.budget.spentCalls);
+  assert.equal(revised.budget.spentCalls,1);
+  const automatic=await call('goal.open',{...edit,outcome:'Determine weather'});
+  assert.equal(automatic.automaticCriteria,true);
+});
+
+test('private routing keeps work references local without intercepting ordinary engineering questions',async t=>{
+  const {call}=await pilot(t);
+  const prompt=(text:string)=>call('assistant.route',{text,surface:'web'});
+  for(const text of ['How do I design a retry loop?','What is an incident postmortem?','How does page replacement work?','How do Git merge conflicts work?']){
+    const result=await prompt(text);
+    assert.equal(result.chat,'question',text);
+    assert.equal(result.status,'unavailable',text);
+    assert.deepEqual(result.choices,[],text);
+  }
+  for(const text of ['Can you deploy now?','Explain how Git works and deploy it','What happened on INC-999?',
+    'Look at /home/test/app','Should we use password=example1234?'])assert.equal((await prompt(text)).chat,'never',text);
+  const local=await prompt('Could you show me delivery assumption?');
+  assert.equal(local.choices.length,1);
+  assert.equal(local.chat,'never');
 });

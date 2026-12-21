@@ -179,6 +179,7 @@ function runCase(revision,independent,expectedFailures){
   assert.equal(run.status,expectedFailures?1:0);
   return {raw:run.stdout,checkDigest};
 }
+const producerReports=new WeakMap();
 async function record(target,fileId,revision,stage,expectedFailures){
   const independent=['withheld','retest'].includes(stage);
   const {raw,checkDigest}=runCase(revision,independent,expectedFailures);
@@ -186,11 +187,24 @@ async function record(target,fileId,revision,stage,expectedFailures){
     receiptId:revision+'-'+stage,observer:independent?'fixture-independent':'fixture-visible'};
   if(stage==='withheld'&&expectedFailures)selection.diagnostic={fileId,line:2,message:'Pinned tasks must remain after clearing.'};
   const input={...target,selection,raw};
+  // Build the producer's summary independently of Rig's imports, assessment
+  // or private receipt hashes, using only this fixture's expected TAP run.
+  const producer=producerReports.get(target);
+  const total=independent?2:3;
+  if(producer){
+    const {packet,reports}=producer;
+    const {deliveryId,revision:requestRevision,manifestDigest,bundleDigest}=packet;
+    const item=packet.checks.find(r=>r.stage===stage&&r.checkId===selection.checkId);
+    reports.push({schemaVersion:1,kind:'delivery-checks',deliveryId,revision:requestRevision,stage,
+      observer:selection.observer,manifestDigest,bundleDigest,contentDigest:item.contentDigest,checks:[{
+        checkId:selection.checkId,checkDigest,receiptId:selection.receiptId,observedAt:selection.observedAt,
+        outcome:expectedFailures?'failed':'passed',
+        testReport:{format:'node-tap',total,passed:total-expectedFailures,failed:expectedFailures,skipped:0}}]});
+  }
   if(stage==='baseline'){
     await assert.rejects(call('delivery.tapPreview',{...input,raw:raw.split('# duration_ms')[0]}),/delivery.tapPreview/);
   }
   const preview=await call('delivery.tapPreview',input);
-  const total=independent?2:3;
   assert.deepEqual(preview.summary,{total,passed:total-expectedFailures,failed:expectedFailures,skipped:0,outcome:expectedFailures?'failed':'passed'});
   const request={...input,previewDigest:preview.previewDigest};
   if(stage==='baseline')await assert.rejects(call('delivery.tapSave',{...request,selection:{...selection,observer:'changed'}}),/delivery.tapSave/);
@@ -211,7 +225,10 @@ async function beginRehearsal(target){
   assert.equal(packet.executionAllowed,false);
   assert.equal(packet.previousDeliveryId,previousDeliveryId);
   assert.equal(packet.withinBudget,true);
-  const {packetDigest}=packet;
+  const {packetDigest,producerPacket}=packet;
+  assert.equal(producerPacket.schemaVersion,2);
+  const reports=[];
+  producerReports.set(target,{packet:producerPacket,reports});
   const attempt={attemptId:randomUUID(),epoch:1,state:'unknown',requestedAt:Date.now()};
   const request={...input,packetDigest,attempt,observations:[]};
   const missing=await call('delivery.runnerReconcile',request);
@@ -223,9 +240,25 @@ async function beginRehearsal(target){
     const waiting=await call('delivery.runnerReconcile',resume);
     assert.equal(waiting.retryAllowed,false);
     assert.equal(waiting.resultStatus,'unreported');
-    assert.match(waiting.expectedResultDigest,/^[a-f0-9]{64}$/);
+    const completedAt=Date.now();
+    const generated=spawnSync('./rig',['producer-result'],{cwd:new URL('../',import.meta.url),
+      input:JSON.stringify({schemaVersion:2,producerPacket,attempt,completedAt,reports:reports.toReversed()}),
+      env:{HOME:home,LANG:'C',TMPDIR:home,PATH:env.PATH},encoding:'utf8',timeout:8000});
+    assert.ifError(generated.error);
+    if(expected==='collect_reports'){
+      assert.equal(generated.status,1);
+      assert.equal(generated.stdout,'');
+      assert.equal(waiting.expectedResultDigest,undefined);
+      return;
+    }
+    assert.equal(generated.status,0,generated.stderr);
+    const independent=JSON.parse(generated.stdout);
+    assert.equal(independent.packetDigest,packetDigest);
+    assert.equal(independent.attemptId,attempt.attemptId);
+    assert.match(independent.resultDigest,/^[a-f0-9]{64}$/);
+    assert.equal(independent.resultDigest,waiting.expectedResultDigest);
     const observation={attemptId:attempt.attemptId,epoch:1,packetDigest,receiptId:'observed-1',observerId:'fixture',
-      observedAt:Date.now(),kind:'effectCommitted',resultDigest:waiting.expectedResultDigest};
+      observedAt:completedAt,kind:'effectCommitted',resultDigest:independent.resultDigest};
     const compare=row=>call('delivery.runnerReconcile',{...resume,observations:[row]});
     assert.equal((await compare({...observation,resultDigest:'b'.repeat(64)})).resultStatus,'mismatch');
     const matched=await compare(observation);
@@ -1261,14 +1294,18 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--learning'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--learning','--sources'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --learning, --links, --types, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --sources, --learning, --links, --types, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
+  else if(modes[0]==='--sources'){
+    const {verifySources}=await import('./verify-sources.mjs');
+    await verifySources({env,origin,key,call,assignment,project:()=>projectId,settingsApi,openBrowser});
+  }
   else if(modes[0]==='--studio')await studioExercise();
   else if(modes[0]==='--research')await evidenceExercise();
   else if(modes[0]==='--types')await typeExercise();

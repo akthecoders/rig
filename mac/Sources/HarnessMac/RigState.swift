@@ -116,6 +116,39 @@ struct RequestError: LocalizedError {
     var errorDescription: String? { reason }
 }
 
+private struct ChatProject: Equatable {
+    let id, checkout, grant, revision: String
+    let lab: Bool
+
+    init?(_ info: Record) {
+        guard info.str("authority") == "local", info["detached"] as? Bool == false,
+              info["available"] as? Bool == true, let fixture = info["lab"] as? Bool,
+              !fixture || info["enabled"] as? Bool == true else { return nil }
+        id = info.str("id")
+        checkout = info.str("checkoutGeneration")
+        grant = info.str("grantRevision")
+        revision = info.str("localRevision")
+        lab = fixture
+    }
+}
+
+private struct ChatFocus: Equatable {
+    let project: ChatProject
+    let context, profile, scope, workItem, task, session, taskRevision, checkpointRevision: String
+
+    func matches(_ snapshot: Record) -> Bool {
+        snapshot.str("workItemId") == workItem && snapshot.str("taskId") == task &&
+            snapshot.str("taskRevision") == taskRevision && snapshot.str("checkpointRevision") == checkpointRevision &&
+            snapshot.rows("sessions").contains { $0.str("sessionId") == session }
+    }
+}
+
+private enum ChatHistoryScope: Equatable {
+    case plain
+    case workspace(ChatFocus)
+    case checkpoint(ChatFocus)
+}
+
 @MainActor @Observable
 final class RigState {
     var context = ""
@@ -158,6 +191,9 @@ final class RigState {
     let webGuide = WebGuideSession()
     private var turns = [[String:String]]()
     private var turnRevision: String?
+    private var conversationGeneration = UUID()
+    private var historyScope: ChatHistoryScope?
+    private var answerRevision: String?
     private var includesTranscribedWords = false
     private var transcriptRevision: String?
     var notice = ""
@@ -170,7 +206,13 @@ final class RigState {
     var legacy = false
     var work: Record = [:]
     var session = ""
-    var checkpoint: Record = [:]
+    var checkpoint: Record = [:] {
+        didSet {
+            if oldValue.str("checkpointRevision") != checkpoint.str("checkpointRevision") {
+                invalidateCheckpointSharing()
+            }
+        }
+    }
     static let noteFields = ["nextStep", "objective", "blocker", "failedApproaches", "unresolved"]
     var notes: [String:String] = [:]
     var next: String {
@@ -238,8 +280,9 @@ final class RigState {
         var wire: Record = ["operation":operation,"input":fields]
         if let id = scoped ? source : project { wire["projectId"] = id }
         let generation = epoch
-        let encoded = try JSONSerialization.data(withJSONObject: wire)
-        let cancellable = ["goal.options","research.select","research.answer","assistant.drive","delivery.changeSuggest","delivery.repairSuggest"]
+        let encoded = try JSONSerialization.data(withJSONObject: wire, options:.withoutEscapingSlashes)
+        let cancellable = ["goal.options","goal.resourcePreview","context.revisionPreview","research.select","research.answer",
+                           "assistant.drive","assistant.command","delivery.changeSuggest","delivery.repairSuggest"]
         let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) :
             Bridge.transport(encoded, cancellableRead: cancellable.contains(operation)))
         guard generation == epoch, operation == "project.list" || fields.str("contextId") == context else { throw CancellationError() }
@@ -324,6 +367,7 @@ final class RigState {
             }
             let checkoutChanged = info.str("checkoutGeneration") != baseline.str("checkoutGeneration") ||
                 info.str("authority") != baseline.str("authority") ||
+                info["detached"] as? Bool != baseline["detached"] as? Bool ||
                 info["available"] as? Bool != baseline["available"] as? Bool
             if checkoutChanged || (isLab && (info["enabled"] as? Bool != true || info.str("grantRevision") != baseline.str("grantRevision"))) {
                 clear()
@@ -399,6 +443,7 @@ final class RigState {
         let fresh = try await rpc("work.get", scoped:true)
         guard fresh.str("checkpointRevision") == checkpoint.str("checkpointRevision") else {
             // The notes on screen still belong to their original base.
+            invalidateCheckpointSharing()
             checkpoint["reviewToken"] = nil
             checkpoint["contextSummary"] = nil
             notice = "The checkpoint changed. Reopen this session to review it."
@@ -426,10 +471,32 @@ final class RigState {
         resetTask()
         try await inbox()
     }
+    private var chatFocus: ChatFocus? {
+        guard selected, activeProject.isEmpty || activeProject == source,
+              let info = projects.first(where: { $0.str("id") == source }), let project = ChatProject(info),
+              !checkpoint.str("checkpointRevision").isEmpty, !checkpoint.str("taskRevision").isEmpty else { return nil }
+        let focus = ChatFocus(project:project, context:context, profile:profileID, scope:activeProject,
+                              workItem:work.str("workItemId"), task:work.str("taskId"), session:session,
+                              taskRevision:checkpoint.str("taskRevision"), checkpointRevision:checkpoint.str("checkpointRevision"))
+        return focus.matches(checkpoint) ? focus : nil
+    }
+    var canAttachCheckpoint: Bool { chatFocus != nil }
+    private func invalidateCheckpointSharing() {
+        guard voice.includeCheckpoint || (historyScope != nil && historyScope != .plain) else { return }
+        voice.includeCheckpoint = false
+        resetConversation()
+    }
+    private func forgetHistory() {
+        turns = []
+        turnRevision = nil
+        historyScope = nil
+    }
     func clearPrompt() {
+        conversationGeneration = UUID()
         workspaceSwitch = nil
         navigationProposal = nil
-        voice.reset();turns = [];turnRevision = nil;includesTranscribedWords = false;transcriptRevision = nil;inference = false
+        voice.reset();forgetHistory();includesTranscribedWords = false;transcriptRevision = nil;inference = false
+        privateAnswer = false; answerRevision = nil
         question = ""; lastPrompt = ""; choices = []; answer = ""; turn = ""
     }
     func cancelPrompt() async throws {
@@ -438,6 +505,8 @@ final class RigState {
     }
     func ask(checkpoint includeSavedCheckpoint: Bool? = nil, speechGeneration: UUID? = nil) async throws {
         let scope = activeProject, text = question, prior = epoch, inputSession = session
+        let conversation = conversationGeneration
+        let focus = chatFocus, attached = includeSavedCheckpoint ?? voice.includeCheckpoint
         let originalTab = taskTab, originalAttachment = webGuide.attachmentID
         let originalPage = webGuide.presentedPage
         func samePage() -> Bool {
@@ -446,11 +515,21 @@ final class RigState {
         var modelRevision = voice.revision
         if includesTranscribedWords && transcriptRevision != modelRevision { modelRouteChanged(); return }
         func current() -> Bool {
-            samePage() && prior == epoch && scope == activeProject && text == question && inputSession == session &&
+            !Task.isCancelled && conversation == conversationGeneration && samePage() && prior == epoch && scope == activeProject &&
+                text == question && inputSession == session &&
+                focus == chatFocus && (includeSavedCheckpoint != nil || attached == voice.includeCheckpoint) &&
                 modelRevision == voice.revision &&
                 (speechGeneration == nil || speechGeneration == voice.generation)
         }
         guard current() else { return }
+        guard !attached || focus != nil else {
+            invalidateCheckpointSharing()
+            throw RequestError(code:"STALE",reason:"Open a local task and review its saved checkpoint before attaching it.")
+        }
+        let expectedScope = focus.map { attached ? ChatHistoryScope.checkpoint($0) : .workspace($0) }
+        if turnRevision != modelRevision || (historyScope != .plain && historyScope != expectedScope) {
+            forgetHistory()
+        }
         if !voice.conversing { voice.cancel() }
         let audioGeneration = voice.generation
         switchProjectID = nil
@@ -482,50 +561,86 @@ final class RigState {
         turn = response.str("turnId")
         choices = response.rows("choices")
         answer = response.str("summary")
+        answerRevision = modelRevision
+        privateAnswer = response["contextual"] as? Bool == true || !choices.isEmpty
         inference = false
-        let attached = (includeSavedCheckpoint ?? voice.includeCheckpoint) && selected && (scope.isEmpty || scope == source)
-        func validateAttachment() async throws {
-            let info = try await rpc("project.get",project:source)
-            let initial = projects.first(where: { $0.str("id") == source })
-            guard let initial, info.str("id") == source, info["available"] as? Bool == true,
-                  initial.str("checkoutGeneration") == info.str("checkoutGeneration"),
-                  initial.str("authority") == info.str("authority"),
-                  !isLab || (info["enabled"] as? Bool == true && info.str("grantRevision") == initial.str("grantRevision")) else {
+        func validateAttachment(_ focus: ChatFocus) async throws {
+            let info = try await rpc("project.get",project:focus.project.id)
+            guard current() else { throw CancellationError() }
+            guard ChatProject(info) == focus.project else {
                 clear()
                 throw RequestError(code:"ACCESS_DENIED",reason:"Project access changed. Refresh your workspace.")
             }
         }
+        func verifiedCheckpoint(_ focus: ChatFocus) async throws -> Record? {
+            let fresh = try await rpc("work.get",scoped:true)
+            guard current() else { throw CancellationError() }
+            guard focus.matches(fresh) else {
+                // An ordinary on-device question can continue without earlier turns.
+                if !attached { forgetHistory(); return nil }
+                invalidateCheckpointSharing()
+                throw RequestError(code:"STALE",reason:"The checkpoint changed. Reopen this session to review it before asking again.")
+            }
+            return fresh
+        }
         if voice.canChat && ["question","general"].contains(response.str("chat")) &&
             (attached || response.str("status") == "unavailable") {
-            let workspace = !attached && voice.talkLocal && request["focus"] != nil ? response.str("workspace") : ""
-            if attached || !workspace.isEmpty { try await validateAttachment() }
-            let fresh = attached ? try await rpc("work.get",scoped:true) : [:]
-            let saved = fresh.obj("checkpoint")
-            let facts = attached ? String((work.str("title") + "\n" + Self.noteFields.map { $0 + " " + saved.str($0) }.joined(separator:"\n")).prefix(3000)) : ""
+            let workspace = !attached && voice.talkLocal && focus != nil ? response.str("workspace") : ""
+            let bound = attached || !workspace.isEmpty
+            var nextScope: ChatHistoryScope? = bound ? expectedScope : (privateAnswer ? nil : .plain)
+            // A private answer without a current binding is never reusable.
+            var history = nextScope != nil && historyScope == nextScope && turnRevision == modelRevision ? turns : []
+            let usesPrivateFacts = bound || privateAnswer
+            var input: Record = ["text":text,"context":""]
+            if bound, let focus {
+                try await validateAttachment(focus)
+                if attached {
+                    guard let fresh = try await verifiedCheckpoint(focus), !response.str("turnId").isEmpty else {
+                        throw BridgeError.failed
+                    }
+                    input["checkpoint"] = ["contextId":context,"turnId":response.str("turnId"),
+                                           "checkpointRevision":fresh.str("checkpointRevision")]
+                } else {
+                    if !history.isEmpty, try await verifiedCheckpoint(focus) == nil {
+                        history = []
+                        nextScope = nil
+                    }
+                    input["workspace"] = workspace
+                }
+            }
             guard current() else { return }
-            var input: Record = ["text":text,"history":turnRevision == modelRevision ? turns : [],"context":facts]
-            if !workspace.isEmpty { input["workspace"] = workspace }
+            input["history"] = history
+            if historyScope != .plain { forgetHistory() }
             let responseText: (text: String, fallbackModel: String?)
-            do { responseText = try await NativeVoice.textReply("ask", JSONSerialization.data(withJSONObject: input), revision: modelRevision) }
+            do {
+                let data = try JSONSerialization.data(withJSONObject:input,options:.withoutEscapingSlashes)
+                responseText = try await NativeVoice.textReply("ask",data,revision:modelRevision)
+            }
             catch {
+                guard current() else { return }
                 await voice.check()
                 if modelRevision != voice.revision { modelRouteChanged() }
+                else if attached, let focus, current() {
+                    try await validateAttachment(focus)
+                    _ = try await verifiedCheckpoint(focus)
+                }
                 throw error
             }
             guard current() else { return }
-            if !workspace.isEmpty { try await validateAttachment() }
-            if attached {
-                let current = try await rpc("work.get",scoped:true)
-                try await validateAttachment()
-                guard current.str("checkpointRevision") == fresh.str("checkpointRevision")
-                    else {throw RequestError(code:"STALE",reason:"The checkpoint changed. Ask again.")}
+            if bound, let focus {
+                if attached || !history.isEmpty, try await verifiedCheckpoint(focus) == nil {
+                    throw RequestError(code:"STALE",reason:"The workspace changed. Ask again without the previous turns.")
+                }
+                try await validateAttachment(focus)
             }
             guard current() else { return }
-            let history = turnRevision == modelRevision ? turns : []
             let reply = responseText.text
             answerFallbackModel = responseText.fallbackModel
-            turns = Array((history + [["role":"user","content":text],["role":"assistant","content":reply]]).suffix(6))
+            turns = nextScope == nil ? [] : Array((history + [["role":"user","content":text],["role":"assistant","content":reply]]).suffix(6))
             turnRevision = modelRevision
+            historyScope = nextScope
+            privateAnswer = usesPrivateFacts
+            answerRevision = modelRevision
             answer = reply;choices = [];turn = "";inference = true
         }
         guard current() else { return }
@@ -533,7 +648,6 @@ final class RigState {
         question = ""
         includesTranscribedWords = false
         transcriptRevision = nil
-        privateAnswer = response["contextual"] as? Bool == true || !choices.isEmpty
         if response.str("intent") == "switch",let action = WorkspaceSwitch(rawValue:response.str("switchTo")) {
             voice.cancel()
             guard originalTab == taskTab, originalAttachment == nil || originalPage != nil,
@@ -557,20 +671,26 @@ final class RigState {
             return
         }
         if voice.generation == audioGeneration {
-            if voice.conversing { voice.reply(narration) }
-            else if voice.speaking { voice.read(narration) }
+            let text = narration
+            if text.isEmpty {
+                if voice.conversing { voice.endConversation() }
+            } else if voice.conversing { voice.reply(text) }
+            else if voice.speaking { voice.read(text) }
         }
     }
     private var privateAnswer = false
     var narration:String {
-        if privateAnswer && !voice.speakLocal { return "Read the private workspace answer in Rig." }
+        guard answerRevision == voice.revision,
+              !privateAnswer || (answerRevision != nil && voice.speakLocal) else { return "" }
         let titles = choices.prefix(3).map{$0.str("title")}.filter{!answer.contains($0)}
         return String(([answer]+titles).joined(separator:" ").prefix(1600))
     }
     func resetConversation(){
+        conversationGeneration = UUID()
         workspaceSwitch = nil
         navigationProposal = nil
-        voice.cancel();turns = [];turnRevision = nil;inference = false;lastPrompt = "";choices = [];answer = "";turn = ""
+        voice.cancel();forgetHistory();inference = false;lastPrompt = "";choices = [];answer = "";turn = ""
+        privateAnswer = false; answerRevision = nil
     }
     func setTranscribedQuestion(_ text: String) {
         includesTranscribedWords = true
@@ -638,7 +758,10 @@ final class RigState {
         }
     }
 
-    func open(_ item: Record, resume id: String? = nil) async throws {
+    func open(_ item: Record, resume id: String? = nil, intake: Record? = nil) async throws {
+        if let intake {
+            guard let id, !id.isEmpty, intake.obj("incoming").str("sessionId") == id else { throw BridgeError.failed }
+        }
         try await backgroundSave?.value
         epoch += 1
         let generation = epoch, key = sessionKey(item), project = item.str("projectId")
@@ -652,6 +775,13 @@ final class RigState {
         if let id {
             let snapshot = try await rpc("session.resume",input.plus(["sessionId":id]),project:project)
             latest = snapshot.obj("checkpoint")
+            if let intake {
+                guard latest.obj("incoming").str("sessionId") == id,
+                      latest.str("taskRevision") == intake.str("taskRevision"),
+                      latest.str("checkpointRevision") == intake.str("checkpointRevision") else {
+                    throw RequestError(code:"STALE_REVISION",reason:"The assignment changed. List assignments again.")
+                }
+            }
             guard !id.isEmpty, snapshot.str("sessionId") == id,
                   !snapshot.str("taskRevision").isEmpty, !snapshot.str("checkpointRevision").isEmpty,
                   snapshot.str("taskRevision") == latest.str("taskRevision"),

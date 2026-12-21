@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {FixtureLedger} from './ledger.ts';
 import {authorized,Denied,validLabel,type Identity} from './team-access.ts';
 import {postgresStore} from './team-state.ts';
-import {teamFixture} from './teams.ts';
+import {sweepFixture,teamFixture} from './teams.ts';
 import {InvestigationFixture} from './team-investigation.ts';
 import {timingSafeEqual,createHash} from 'node:crypto';
 import pg from 'pg';
@@ -47,15 +47,15 @@ const pool=new pg.Pool({host:must('PGHOST'),database:must('PGDATABASE'),user:mus
 await migratePostgres(pool);
 const actors=enrolled.map(x=>x.actor);
 const teams=teamFixture({store:postgresStore(pool),ledger,actors,investigationEvidence});
-const orgs=[...new Set(actors.map(a=>a.orgId))];
-let sweeping=false;
-async function sweep(){
+const orgs=actors.map(a=>a.orgId);
+let sweeping:Promise<void>|undefined;
+const timer=setInterval(()=>{
   if(sweeping)return;
-  sweeping=true;
-  try{await sweepJobs(pool);for(const org of orgs)await teams.expire(org);}
-  finally{sweeping=false;}
-}
-const timer=setInterval(()=>{void sweep().catch(()=>console.error('Fixture sweep unavailable.'));},5000);
+  sweeping=sweepFixture(orgs,()=>sweepJobs(pool),teams.expire)
+    .then(failures=>{if(failures)console.error('Fixture sweep incomplete. Failed steps',failures)})
+    .catch(()=>console.error('Fixture sweep unavailable.'))
+    .finally(()=>{sweeping=undefined});
+},5000);
 timer.unref();
 class Fail extends Error { constructor(readonlyStatus:number,message:string){super(message);this.status=readonlyStatus;} status:number; }
 const id=(x:unknown): x is string=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x);
@@ -180,5 +180,7 @@ server.requestTimeout=10000;
 server.listen(8080,process.env.PGHOST==='db'?'0.0.0.0':'127.0.0.1');
 process.once('SIGTERM',()=>{
   clearInterval(timer);
-  server.close(()=>{void teams.closeInvestigations().finally(()=>{ledger.close();void pool.end();});});
+  server.close(()=>{
+    void Promise.resolve(sweeping).then(()=>teams.closeInvestigations()).finally(()=>{ledger.close();void pool.end()});
+  });
 });

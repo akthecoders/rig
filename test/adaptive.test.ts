@@ -509,3 +509,50 @@ test('next-step learning respects counterexamples, expiry and distinct sessions'
   await restart();
   assert.equal(store.db.prepare('SELECT count(*) n FROM private_step_events').get()?.n,0);
 });
+
+test('imported anchors stay separate from a shared count of log procedures across private sessions',async t=>{
+  const {one,two,call,store}=await setup(t);
+  await call('preference.configure',{expectedRevision:'0',patternLearning:true});
+  const count=()=>store.db.prepare('SELECT count(*) AS total FROM private_patterns').get()?.total;
+  const entry=await call('guide.template.save',{...one,expectedTaskRevision:'1',kind:'imported',name:'Check inventory details',
+    steps:[{pageId:'inventory',role:'heading',fingerprint:'a'.repeat(64)}]});
+  const create=(scope:Data)=>call('guide.template.save',{...scope,expectedTaskRevision:'1',name:'Compare logs',
+    steps:[{target:'attached.logs',service:'media',level:'error',parameter:'service',expectedOutcome:'logs.matches.v1'}]});
+  const remove=(scope:Data,templateId:string)=>call('guide.template.remove',{...scope,templateId,expectedRevision:'1',expectedTaskRevision:'1'});
+  const first=await create(one),second=await create(two);
+  assert.equal(count(),1);
+  await remove(one,first.templateId);
+  assert.equal(count(),1);
+  await remove(two,second.templateId);
+  assert.equal(count(),0);
+  const saved=await call('guide.template.list',{...one,kind:'imported'});
+  assert.equal(saved.templates[0].templateId,entry.templateId);
+});
+
+test('withdrawing a reviewed skill elsewhere removes the teaching session from private predictions',async t=>{
+  const {call,one}=await setup(t);
+  await call('preference.configure',{expectedRevision:'0',nextStepLearning:true});
+  const create=async(i:number)=>{
+    const {workItemId}=await call('work.create',{title:'Compare zones '+i,kind:'feature'});
+    const {taskId}=await call('task.create',{workItemId,expectedRevision:'1',objective:'Compare zones',target:'checkout'});
+    const {sessionId}=await call('session.open',{workItemId,taskId});
+    const scope={workItemId,taskId,sessionId,expectedTaskRevision:'1'};
+    const input={taskKind:'feature',facts:['selected'],controls:{query:'r1'},values:{region:'east'}};
+    const lesson={title:'Compare regions '+i,intent:'Compare two regions',applicability:{taskKinds:['feature'],requires:['selected'],excludes:['restricted']},
+      parameters:[{name:'region',type:'text'}],steps:[{action:'read',control:'query',controlRevision:'r1',parameterNames:['region'],
+        instruction:'Read the authorized region',expectedOutcome:'rows'}],demonstration:input};
+    const taught=await call('skill.teach',{...scope,lesson});
+    if(i===4)return {workItemId,taskId,sessionId};
+    return call('skill.review',{...scope,skillId:taught.skillId,expectedRevision:taught.revision,reviewDigest:taught.reviewDigest,cases:[
+      {kind:'fresh',input:{...input,values:{region:'west'}},expected:'ready'},
+      {kind:'negative',input:{...input,facts:[]},expected:'inactive'},
+      {kind:'drift',input:{...input,controls:{query:'r2'}},expected:'paused'}]});
+  };
+  const origin=await create(1);await create(2);await create(3);
+  const scope=await create(4);
+  const hint=async()=>(await call('work.get',scope)).nextStepSuggestion;
+  assert.equal((await hint()).support,3);
+  const removed=await call('skill.withdraw',{...one,expectedTaskRevision:'1',skillId:origin.skillId,expectedRevision:origin.revision});
+  assert.ok(removed.privateHintsChanged);
+  assert.equal(await hint(),undefined);
+});

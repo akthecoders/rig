@@ -7,11 +7,11 @@ import type {Project,State} from './team-state.ts';
 type Lease={leaseId:string;sourceId:string;selector:string;issuer:string;recipient:string;issuerProof:string;
   serviceProof:string;expiresAt:number;incarnation:string;investigator?:{identity:string;proof:string}};
 export type IntakeReading={artifactId:string;releaseArtifactId:string;metric:'duration_ms'|'error_count'|'queue_depth';
-  value:number;limit:number;observedAt:number};
+  value:number;limit:number;observedAt:number;releaseObservedAt?:number};
 type Citation={kind:'release'|'metric';id:string;revision:string};
-type Attempt={id:string;worker:string;expiresAt:number};
+type Attempt={id:string;worker:string;startedAt:number;expiresAt:number};
 type Investigation={version:1;incarnation:string;revision:string;status:'queued'|'running'|'complete'|'blocked';attempts:number;
-  attempt?:Attempt;citations?:Citation[];reason?:'evidence_unavailable'|'evidence_stale'|'attempts_exhausted'|'authorization_ended'};
+  attempt?:Attempt;publishedAt?:number;citations?:Citation[];reason?:'evidence_unavailable'|'evidence_stale'|'attempts_exhausted'|'authorization_ended'};
 type Event={eventId:string;sourceId:string;sequence:number;hash:string;receivedAt:number;leaseId:string;reading?:IntakeReading;
   investigation?:Investigation;gap:boolean};
 export type IntakeRef={version:1;sourceId:string;eventId:string};
@@ -28,6 +28,9 @@ const hour=3_600_000;
 const attemptMs=15_000, maxAttempts=3, maxInvestigationReceipts=1024;
 export const investigationRevision=(value:unknown):value is string=>typeof value==='string'&&/^[1-9]\d{0,17}$/.test(value);
 const integer=(v:unknown,min:number,max:number):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
+export const intakeTime=(v:unknown):v is number=>integer(v,1,8_640_000_000_000_000);
+const freshAt=(observed:unknown,at:number):observed is number=>
+  intakeTime(at)&&intakeTime(observed)&&observed<=at&&at-observed<=300_000;
 const isAdmin=(a:Identity,p:Project)=>!a.serviceKind&&(a.principalId===p.admin||role(a,p.projectId,'admin'));
 
 function validActor(actors:Identity[],org:string,key:string,now:number){
@@ -78,6 +81,7 @@ function forget(i:IntakeState,sourceId:string){
       event.investigation.status='blocked';
       event.investigation.reason='authorization_ended';
       delete event.investigation.attempt;
+      delete event.investigation.publishedAt;
       delete event.investigation.citations;
     }
   }
@@ -87,6 +91,7 @@ function eventKey({sourceId,eventId,leaseId}:Pick<Event,'sourceId'|'eventId'|'le
 }
 const receiptKey=(sourceId:string,eventId:string)=>digest([sourceId,eventId]);
 export function sweepIntake(s:State,now:number,actors:Identity[]){
+  if(!intakeTime(now))return;
   for(const [key,receipt] of Object.entries(s.receipts)){
     if(receipt.value.sourceClass==='fixture-intake'&&receipt.at<=now-hour)delete s.receipts[key];
   }
@@ -127,8 +132,18 @@ function canReadIntake(a:Identity,p:Project){
 }
 function eventAccess(s:State,p:Project,a:Identity,i:IntakeState,e:Event,actors:Identity[],now:number){
   const l=i.subscriptions[e.sourceId];
-  if(!l||l.leaseId!==e.leaseId||now>=e.receivedAt+hour||
+  if(!l||l.leaseId!==e.leaseId||!intakeTime(now)||!integer(e.receivedAt,1,now)||now>=e.receivedAt+hour||
     (e.investigation?e.investigation.incarnation!==s.incarnation:!e.reading))return;
+  const published=e.investigation?.publishedAt;
+  // A board can show dated reports until the lease ends. Validate the
+  // original evidence window, including after a restart or clock rollback.
+  if(e.reading){
+    const {observedAt,releaseObservedAt}=e.reading;
+    if(!freshAt(observedAt,e.receivedAt))return;
+    if(published!==undefined||releaseObservedAt!==undefined){
+      if(!integer(published,e.receivedAt,now)||!freshAt(observedAt,published)||!integer(releaseObservedAt,1,observedAt))return;
+    }
+  }
   const leaseExpiry=validLease(s,p,l,actors,now),permission=grant(a,p,e.sourceId,'brief.read',now);
   if(leaseExpiry&&permission)return {permission,expiresAt:Math.min(permission.expiresAt,leaseExpiry,e.receivedAt+hour)};
 }
@@ -177,6 +192,7 @@ export function intakeProjection(s:State,p:Project,a:Identity,actors:Identity[],
     const sameArtifact=r.artifactId===r.releaseArtifactId;
     briefs.push({eventId:e.eventId,sourceId:e.sourceId,sequence:e.sequence,observedAt:r.observedAt,gap:e.gap,
       artifactId:r.artifactId,releaseArtifactId:r.releaseArtifactId,metric:r.metric,value:r.value,limit:r.limit,
+      ...(investigation&&r.releaseObservedAt!==undefined&&{releaseObservedAt:r.releaseObservedAt,releaseContext:'historical'}),
       status:!sameArtifact?'unrelated_artifact':r.value>r.limit?'reported_above_limit':'reported_within_limit',
       basis:investigation?'synthetic_investigation':'synthetic_report',effects:[],
       ...(investigation?{citations:investigation.citations}:{})});
@@ -186,12 +202,13 @@ export function intakeProjection(s:State,p:Project,a:Identity,actors:Identity[],
 function reading(input:unknown,now:number):IntakeReading{
   fields(input,['artifactId','releaseArtifactId','observedAt','metric','value','limit']);
   const {artifactId,releaseArtifactId,observedAt,metric,value,limit}=input;
-  requireThat(validId(artifactId)&&validId(releaseArtifactId)&&integer(observedAt,now-300000,now)&&
+  requireThat(validId(artifactId)&&validId(releaseArtifactId)&&freshAt(observedAt,now)&&
     (metric==='duration_ms'||metric==='error_count'||metric==='queue_depth')&&integer(value,0,1_000_000_000)&&integer(limit,0,1_000_000_000));
   return {artifactId,releaseArtifactId,observedAt,metric,value,limit};
 }
 export function serviceIntake(s:State,a:Identity,projectId:string,op:string,input:Data,now:number,actors:Identity[],
   investigationEnabled=false):Data{
+  requireThat(intakeTime(now),'NOT_AVAILABLE',503);
   const p=currentProject(s,projectId),sourceId=input.sourceId;
   requireThat(validId(sourceId));
   const board=s.boards?.[projectId];
@@ -290,7 +307,7 @@ export function serviceIntake(s:State,a:Identity,projectId:string,op:string,inpu
 function authorizedJob(s:State,p:Project,i:IntakeState,e:Event,actors:Identity[],now:number){
   const lease=i.subscriptions[e.sourceId],job=e.investigation;
   if(!lease?.investigator||lease.leaseId!==e.leaseId||!job||job.version!==1||
-    job.incarnation!==s.incarnation||now>=e.receivedAt+hour)return;
+    job.incarnation!==s.incarnation||!intakeTime(now)||!integer(e.receivedAt,1,now)||now>=e.receivedAt+hour)return;
   const expiresAt=validLease(s,p,lease,actors,now);
   if(expiresAt)return {job,expiresAt:Math.min(expiresAt,e.receivedAt+hour)};
 }
@@ -305,7 +322,7 @@ export function claimInvestigation(s:State,worker:string,actors:Identity[],now:n
       const {job,expiresAt}=candidate;
       if(job.status!=='queued'&&(job.status!=='running'||!job.attempt||job.attempt.expiresAt>now))continue;
       if(job.attempts>=maxAttempts){job.status='blocked';job.reason='attempts_exhausted';delete job.attempt;continue}
-      const attempt={id:randomUUID(),worker,expiresAt:Math.min(expiresAt,now+attemptMs)};
+      const attempt={id:randomUUID(),worker,startedAt:now,expiresAt:Math.min(expiresAt,now+attemptMs)};
       job.attempts++;
       job.status='running';
       job.attempt=attempt;
@@ -323,7 +340,8 @@ function currentAttempt(s:State,claim:InvestigationClaim,worker:string,actors:Id
   if(!event||event.receivedAt!==claim.receivedAt)return;
   const context=authorizedJob(s,p,i,event,actors,now),job=context?.job,attempt=job?.attempt;
   if(!job||!attempt||job.status!=='running'||job.revision!==claim.evidenceRevision||attempt.id!==claim.attemptId||
-     attempt.worker!==worker||attempt.expiresAt<=now)return;
+     attempt.worker!==worker||!integer(attempt.startedAt,event.receivedAt,now)||
+     !integer(attempt.expiresAt,now+1,attempt.startedAt+attemptMs))return;
   return {event,job};
 }
 
@@ -337,12 +355,16 @@ export function finishInvestigation(s:State,claim:InvestigationClaim,worker:stri
   if(!attempt)return 'stale';
   const {event,job}=attempt;
   delete job.attempt;
-  if(!evidence||evidence.reading.observedAt>now||evidence.reading.observedAt<event.receivedAt-300_000){
+  // A queued notice or replacement attempt cannot refresh an old metric.
+  // The earlier release is historical context, never a second live signal.
+  if(!evidence||!freshAt(evidence.reading.observedAt,event.receivedAt)||!freshAt(evidence.reading.observedAt,now)||
+    !integer(evidence.reading.releaseObservedAt,1,evidence.reading.observedAt)){
     job.status='blocked';
     job.reason=evidence?'evidence_stale':'evidence_unavailable';
     return 'blocked';
   }
   event.reading=evidence.reading;
+  job.publishedAt=now;
   job.citations=evidence.citations;
   job.status='complete';
   return 'complete';

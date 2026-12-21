@@ -2,6 +2,7 @@ import type {DatabaseSync,SQLInputValue} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {blocks,changeMap,check,describe,digest,fail,fields,hidden,reanchor,retry,rev,selection,source,stale,text,validateCandidate} from './documents/model.ts';
 import type {Block,Edit,Fields,Source} from './documents/model.ts';
+import {documentGoals} from './documents/goal.ts';
 export {installDocuments} from './documents/schema.ts';
 
 const task='project_id=? AND work_item_id=? AND task_id=?';
@@ -43,7 +44,7 @@ function replacementFor(body:Block[],anchor:Fields) {
 
 // Called inside the daemon writer transaction. The caller owns parent scope,
 // preview consumption, request deduplication, recording receipts and events.
-export function documents(db:DatabaseSync,op:string,input:Fields,ctx:Fields):any {
+export function documents(db:DatabaseSync,op:string,input:Fields,ctx:Fields,origins=documentGoals(db,ctx)):any {
   const now=new Date().toISOString();
   const actor=text(ctx.principalId);
   const sessionId=text(ctx.sessionId);
@@ -58,9 +59,14 @@ export function documents(db:DatabaseSync,op:string,input:Fields,ctx:Fields):any
   const accept=(keys:string)=>fields(input,'contextId workItemId taskId sessionId documentId '+keys);
   const binding=[ctx.contextId,actor,ctx.deviceId,...T,sessionId,ctx.policyVersion??'local',ctx.visibilityVersion??'local'];
   const allowed=(s:Source,current=false)=>ctx.sourceAllowed?.(s,current)===true;
-  const sourceStatus=(sources:Source[])=>sources.length?{sourcesCurrent:sources.every(s=>allowed(s,true))}:{};
+  const sourceStatus=(sources:Source[],key:string=input.documentId)=>{
+    const origin=origins.status(key);
+    return sources.length||origin?{sourcesCurrent:origin?.current!==false&&sources.every(s=>allowed(s,true))}:{};
+  };
   const authorize=(sources:Source[],current=false)=>{
     if(!sources.every(s=>allowed(s)))hidden();
+    if(current&&op!=='document.create'&&origins.status(input.documentId)?.current===false)
+      fail(409,'STALE_EVIDENCE','Review the updated goal and prepare a fresh report.');
     if(current&&!sources.every(s=>allowed(s,true)))fail(409,'STALE_EVIDENCE','Revalidate the underlying sources.');
   };
   function page(rows:Fields[],key:string,cap=25) {
@@ -82,7 +88,7 @@ export function documents(db:DatabaseSync,op:string,input:Fields,ctx:Fields):any
     return page(rows.flatMap(r=>{
       const links=committedSources([...T,r.document_id,r.head]);
       return links.every(s=>allowed(s))?
-        [{documentId:r.document_id,title:r.title,revision:String(r.head),updatedAt:r.updated_at,...sourceStatus(links)}]:[];
+        [{documentId:r.document_id,title:r.title,revision:String(r.head),updatedAt:r.updated_at,...sourceStatus(links,r.document_id)}]:[];
     }),'documents');
   }
 
@@ -148,7 +154,9 @@ export function documents(db:DatabaseSync,op:string,input:Fields,ctx:Fields):any
     check(input.title===undefined&&text(input.previewId)&&text(input.previewDigest)&&Array.isArray(p.sources));
     const links:Source[]=p.sources.map(source);
     authorize(links,true);
-    return commit(text(p.title),blocks(p.blocks,[]),links,'assistant');
+    const result=commit(text(p.title),blocks(p.blocks,[]),links,'assistant');
+    if(p.goalId!==undefined||p.goalBasis!==undefined)origins.bind(documentId,p);
+    return result;
   }
   const draftLinks=(key:string[])=>all('SELECT source_json FROM document_draft_sources WHERE '+draft+' ORDER BY evidence_id,route_id',...key)
     .map(r=>JSON.parse(r.source_json) as Source);

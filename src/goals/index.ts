@@ -3,8 +3,10 @@ import type {DatabaseSync} from 'node:sqlite';
 import {digest,expected,fail,id,missing,stale,textField,type Data} from '../contracts.ts';
 import {proposeBrief,verifyBrief,type Brief} from './brief.ts';
 import {evaluateSnapshot} from './analyze.ts';
+import {intakePlan,originalProviderFile,type Intake,type IntakePlan} from './intake.ts';
 import {sourceWorkspace} from '../source-files.ts';
-import {assess,criteria,researchCriteria,criterionId,legacyAutomaticCriteria,maximum,needsRead,enoughPassages,newBudget,observe,plan,proposal,selectedSource,
+import {privateGoalResources,type ResourceCopy} from './resources.ts';
+import {absenceLimit,assess,criteria,researchCriteria,criterionId,legacyAutomaticCriteria,maximum,needsRead,enoughPassages,newBudget,observe,plan,proposal,selectedSource,
   type Budget,type Criterion,type Observation,type Source} from './planner.ts';
 
 // The caller wraps mutation, receipt, and invalidation in one writer transaction.
@@ -33,7 +35,7 @@ const maxDeferred=4096; // 128 private snapshots and up to 24 × 150 mapped file
 type Head={
   goalId:string;revision:number;outcome:string;criteria:Criterion[];budget:Budget;observations:Observation[];
   phase:'open'|'paused'|'cancelled';generation:number;decisions:Decision[];previousNodes:string[];
-  brief?:Brief;preview?:Preview;lastStop?:string;automaticCriteria?:boolean;deferred?:Deferred;
+  brief?:Brief;intake?:Intake;preview?:Preview;lastStop?:string;automaticCriteria?:boolean;deferred?:Deferred;
 };
 const scoped='project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=?';
 const boot=randomUUID();
@@ -52,19 +54,33 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     return key;
   }
 
-  function catalog():Source[]{
+  const copies=privateGoalResources(db,p,ctx);
+  const inbox=new WeakSet<Source>();
+  function forAnalysis(source:Source){
+    const {read:_,...metadata}=source;
+    // The generated inbox receipt prefix and basename together resemble a
+    // long opaque credential. Only the basename is meaningful for matching.
+    // Keep the original display path and all checks on the actual text.
+    if(inbox.has(source))metadata.name=source.name.split('/').at(-1)!;
+    return metadata;
+  }
+  function catalog(goalId?:string):Source[]{
     const workspace=sourceWorkspace(db,p,ctx);
-    const sizes=db.prepare(`SELECT f.file_id AS id,length(CAST(COALESCE(d.content,f.content) AS BLOB)) AS bytes
+    const sizes=db.prepare(`SELECT f.file_id AS id,length(CAST(COALESCE(d.content,f.content) AS BLOB)) AS bytes,
+      EXISTS(SELECT 1 FROM incoming_inputs i WHERE i.project_id=f.project_id AND i.file_id=f.file_id) AS incoming
       FROM source_entries f LEFT JOIN source_drafts d ON f.project_id=d.project_id AND f.file_id=d.file_id
       AND d.work_item_id=? AND d.task_id=? AND d.session_id=?
       WHERE f.project_id=? AND f.principal_id=? AND f.generation=COALESCE((SELECT generation FROM root_identity WHERE project_id=?),0)
       AND NOT EXISTS(SELECT 1 FROM incoming_inputs i WHERE i.project_id=f.project_id AND i.file_id=f.file_id
         AND (i.work_item_id<>? OR i.task_id<>?))`).all(ctx.workItemId,ctx.taskId,ctx.sessionId,p,ctx.principalId,p,ctx.workItemId,ctx.taskId);
-    const bytes=new Map(sizes.map(r=>[String(r.id),Number(r.bytes)]));
-    const entries:Source[]=workspace.list().filter(s=>!s.conflict&&bytes.has(s.fileId)).map(s=>({
-      id:s.fileId,name:s.name,kind:s.kind,revision:s.revision+'@'+s.draftRevision,bytes:bytes.get(s.fileId)!,
-      read:()=>workspace.open(s.fileId).text
-    }));
+    const byId=new Map(sizes.map(r=>[String(r.id),r]));
+    const entries:Source[]=workspace.list().filter(s=>s.kind!=='rehearsal'&&!s.conflict&&byId.has(s.fileId)).map(s=>{
+      const row=byId.get(s.fileId)!;
+      const entry={id:s.fileId,name:s.name,kind:s.kind,revision:s.revision+'@'+s.draftRevision,bytes:Number(row.bytes),
+        read:()=>workspace.open(s.fileId).text};
+      if(row.incoming&&/^Inbox\/[0-9a-f]{20}\/\d+-[a-z]+\.txt$/u.test(s.name))inbox.add(entry);
+      return entry;
+    });
     for(const e of extras()){
       const lazy=typeof e.read==='function'&&Number.isSafeInteger(e.bytes)&&e.bytes>=0;
       if(typeof e.id!=='string'||typeof e.name!=='string'||typeof e.kind!=='string'||typeof e.revision!=='string'||
@@ -72,6 +88,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       entries.push({id:e.id,name:e.name,kind:e.kind,revision:e.revision,
         complete:e.complete===true,bytes:lazy?e.bytes:Buffer.byteLength(e.text),read:lazy?e.read:()=>e.text});
     }
+    if(goalId)entries.push(...copies.sources(goalId));
     if(new Set(entries.map(s=>s.id)).size!==entries.length)fail(503,'Ambiguous source identity.');
     return entries;
   }
@@ -92,12 +109,18 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       .run(h.revision,JSON.stringify(h),...scope,h.goalId,prev).changes!==1)stale();
     db.prepare('INSERT INTO adaptive_goal_events VALUES(?,?,?,?,?,?)').run(p,h.goalId,h.revision,operation,Date.now(),JSON.stringify(details));
   }
-  function outdated(h:Head,all:Source[]){
+  function outdated(h:Head,all:Source[],now=Date.now(),listed?:IntakePlan|null){
+    if(h.intake){
+      const review=listed===undefined?intakePlan(db,p,ctx,now):listed;
+      return !review||!!h.brief||h.automaticCriteria!==false||
+        digest(review)!==digest({...h.intake,outcome:h.outcome,criteria:h.criteria})||
+        review.inputs.some(input=>!all.some(s=>s.id===input.fileId&&s.kind===input.kind&&inbox.has(s)));
+    }
     const b=h.brief;
     return !!b&&!all.some(source=>source.id===b.fileId&&source.revision===b.revision+'@'+b.draftRevision);
   }
-  function evaluation(h:Head,all:Source[],now:number,remember=false){
-    const changed=outdated(h,all);
+  function evaluation(h:Head,all:Source[],now:number,remember=false,listed?:IntakePlan|null){
+    const changed=outdated(h,all,now,listed);
     const sources=all.filter(s=>!changed&&s.id!==h.brief?.fileId&&h.criteria.some(c=>selectedSource(c,s,h.automaticCriteria)));
     const rows=assess(h.criteria,sources,h.observations,now,h.automaticCriteria);
     const bases=new Map<string,string>();
@@ -122,7 +145,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       const eligible=sources.filter(s=>selectedSource(r.criterion,s,h.automaticCriteria));
       const proof=eligible.map(proofOf).sort((a,b)=>a[0].localeCompare(b[0],'en'));
       const basis=digest([h.outcome,ctx.taskRevision,r.key,proof,r.evidence,...(!r.waiting&&r.misses.length?[r.misses]:[]),
-        ...(h.brief?[h.brief,changed]:[]),...(r.requires?[r.requires]:[])]);
+        ...(h.brief?[h.brief,changed]:[]),...(h.intake?[h.intake.basis,changed]:[]),...(r.requires?[r.requires]:[])]);
       bases.set(r.key,basis);
       const decision=h.decisions.find(d=>d.key===r.key);
       if(!r.waiting&&decision?.basis===basis){r.status=decision.verdict;r.reason='Engineer decision: '+decision.reason;}
@@ -153,7 +176,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       if(r.refresh.size)r.pending=r.pending.filter(s=>r.refresh.has(s.id));
       if(r.refresh.size&&r.status==='unknown')r.reason+=' New, changed or expired evidence is available for review.';
     }
-    return {rows,bases,deferred};
+    return {rows,bases,deferred,changed};
   }
   function basis(h:Head,e:ReturnType<typeof evaluation>,nodeIds:string[]){
     return digest([boot,ctx.contextId,scope,h.goalId,h.generation,h.outcome,h.budget,[...e.bases],nodeIds]);
@@ -164,9 +187,12 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     const current=plan(e.rows,h.budget,v.priority).map(n=>n.nodeId);
     return digest(current)===digest(v.nodes);
   }
-  function present(h:Head,sources:Source[],now=Date.now(),showExcerpts=false,includeHistory=true):Data{
-    const e=evaluation(h,sources,now);
-    const changed=outdated(h,sources);
+  function stableBasis(h:Head,e:ReturnType<typeof evaluation>){
+    return digest(['goal.report.v1',scope,h.goalId,h.revision,[...e.bases]]);
+  }
+  function present(h:Head,sources:Source[],now=Date.now(),showExcerpts=false,includeHistory=true,listed?:IntakePlan|null):Data{
+    const e=evaluation(h,sources,now,false,listed);
+    const changed=e.changed;
     const valid=!changed&&previewValid(h,e,now);
     const active=h.phase==='open';
     const nodes=active&&!changed?plan(e.rows,h.budget,valid?h.preview!.priority:[]):[];
@@ -187,7 +213,11 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       return {...cite,excerpt:excerpt.toWellFormed()};
     })}));
     let status:string=h.phase,reason='Review the proposed reads.';
-    if(changed&&h.phase!=='cancelled'){status='stale';reason='The requirement changed or became unavailable. Review a current requirement before continuing.';}
+    if(changed&&h.phase!=='cancelled'){
+      status='stale';
+      reason=h.intake?'The reviewed observations changed, expired or became unavailable. Review the latest incident evidence.':
+        'The requirement changed or became unavailable. Review a current requirement before continuing.';
+    }
     else if(!active)reason=h.phase==='paused'?'The engineer paused the goal.':'The engineer stopped the goal.';
     else if(results.some(r=>r.status==='disproved')){status='disproved';reason='Evidence disproves a required criterion.';}
     else if(results.every(r=>r.status==='satisfied')){status='verified';reason='Every criterion has current supporting evidence or a recorded decision.';}
@@ -199,8 +229,23 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
         h.lastStop??(e.rows.some(needsRead)?'Available reads exceed the remaining byte budget or observation limit.':
           results.find(r=>r.status==='unknown')?.reason??'More evidence is required.');
     }
-    return {version:1,...(h.brief&&{brief:h.brief}),goalId:h.goalId,outcome:h.outcome,revision:String(h.revision),status,reason,criteria:h.criteria,
-      results,nodes,budget:{...h.budget},...(includeHistory&&{history:history(h.goalId)}),generation:h.generation,reviewToken:digest([boot,scope,h.goalId,h.revision,[...e.bases]]),
+    // Keep budget advice out of evidence fingerprints and decisions.
+    if(active&&!changed&&status!=='disproved'){
+      const limited:number[]=[];
+      e.rows.forEach((row,i)=>{
+        const warning=absenceLimit(row,h.budget);
+        if(!warning)return;
+        limited.push(i+1);
+        results[i].reason=warning;
+      });
+      if(limited.length)reason+=' '+(limited.length===1?'Check ':'Checks ')+limited.join(', ')+
+        ' cannot prove absence with the current coverage and read budget.';
+    }
+    const resources=sources.some(s=>s.kind==='mcp')?copies.metadata(h.goalId):[];
+    return {version:1,...(resources.length&&{resources}),...(h.brief&&{brief:h.brief}),...(h.intake&&{intake:h.intake}),
+      goalId:h.goalId,outcome:h.outcome,revision:String(h.revision),status,reason,criteria:h.criteria,
+      automaticCriteria:h.automaticCriteria??legacyAutomaticCriteria(h.outcome,h.criteria),
+      results,nodes,reportBasis:stableBasis(h,e),budget:{...h.budget},...(includeHistory&&{history:history(h.goalId)}),generation:h.generation,reviewToken:digest([boot,scope,h.goalId,h.revision,[...e.bases]]),
       ...(valid?{previewId:h.preview!.id,expiresAt:h.preview!.expires}:{})};
   }
   function handle(op:string,a:Data):Data{
@@ -209,14 +254,31 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     if(op==='goal.list'){
       const rows=db.prepare('SELECT body FROM adaptive_goal_heads WHERE '+scoped+' ORDER BY rowid DESC').all(...scope);
       const all=rows.length?catalog():[];
-      return {goals:rows.map(row=>{
-        const {goalId,outcome,revision,status}=present(JSON.parse(String(row.body)),all);
+      const heads:Head[]=rows.map(row=>JSON.parse(String(row.body)));
+      const now=Date.now(),review=rows.length?intakePlan(db,p,ctx,now):undefined;
+      const offer=review&&rows.length<64&&!heads.some(h=>h.intake?.basis===review.basis);
+      return {...(offer&&{intakePlan:review}),goals:heads.map(h=>{
+        const {goalId,outcome,revision,status}=present(h,[...all,...copies.sources(h.goalId)],now,false,false,review??null);
         return {goalId,outcome,revision,status};
       })};
     }
     if(op==='goal.open'){
       expected(a.expectedTaskRevision,ctx.taskRevision);
       if(Number(db.prepare('SELECT count(*) AS n FROM adaptive_goal_heads WHERE '+scoped).get(...scope)?.n)>=64)fail(413,'Session goal limit reached.');
+      if(a.intakeBasis!==undefined){
+        if([a.outcome,a.criteria,a.budget,a.brief].some(value=>value!==undefined))
+          fail(400,'Review the incident follow-up separately from custom goals.');
+        const review=intakePlan(db,p,ctx,Date.now());
+        if(!review||a.intakeBasis!==review.basis||db.prepare(`SELECT 1 FROM adaptive_goal_heads WHERE ${scoped}
+          AND json_extract(body,'$.intake.basis')=?`).get(...scope,review.basis))stale();
+        const {outcome,criteria:checks,...intake}=review;
+        const h:Head={goalId:randomUUID(),revision:0,phase:'open',generation:0,outcome,intake,automaticCriteria:false,
+          criteria:checks,budget:newBudget(undefined),observations:[],decisions:[],previousNodes:[]};
+        const sources=catalog();
+        if(outdated(h,sources))stale();
+        save(h,op,{criteria:checks.map(criterionId),intakeBasis:intake.basis});
+        return present(h,sources);
+      }
       const outcome=textField(a.outcome,2000);
       const h:Head={goalId:randomUUID(),revision:0,phase:'open',generation:0,outcome,automaticCriteria:a.criteria===undefined,criteria:criteria(a.criteria,outcome),budget:newBudget(a.budget),
         observations:[],decisions:[],previousNodes:[]};
@@ -225,7 +287,8 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       return present(h,catalog());
     }
     const h=head(a.goalId);
-    const sources=catalog();
+    if(op==='goal.resourceForget')return changeResource(a);
+    const sources=catalog(h.goalId);
     if(op==='goal.get')return present(h,sources,Date.now(),true);
     expected(a.expectedRevision,h.revision);
     if(h.phase==='cancelled')fail(409,'This goal was stopped.');
@@ -240,6 +303,10 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     if(outdated(h,sources)&&(op!=='goal.revise'||a.brief===undefined))stale();
     if(h.phase!=='open'&&!(op==='goal.revise'&&a.brief!==undefined&&outdated(h,sources)))fail(409,'Resume the paused goal first.');
     if(op==='goal.revise'){
+      if(a.reviewToken!==undefined&&a.reviewToken!==present(h,sources,Date.now(),false,false).reviewToken)stale();
+      if(h.intake)fail(409,'Keep the reviewed incident scope. Open a separate goal for a different question.');
+      const initial=originalProviderFile(db,p,ctx,h.goalId);
+      if(initial&&a.brief!==undefined)fail(409,'The original incident goal is scoped to its supplied report.');
       if(a.brief!==undefined){
         const next=verifyBrief(a.brief,openBrief);
         if(!a.criteria||a.outcome===undefined)fail(400,'Review the new outcome and checks together.');
@@ -256,6 +323,8 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
         h.criteria=criteria(a.criteria,h.outcome);
         h.automaticCriteria=false;
       }
+      if(initial&&h.criteria.some(c=>c.sourceIds?.length!==1||c.sourceIds[0]!==initial))
+        fail(409,'The original incident goal is scoped to its supplied report.');
       const keys=new Set(h.criteria.map(criterionId));
       h.observations=h.observations.filter(o=>keys.has(o.criterionId));
       h.decisions=h.decisions.filter(d=>keys.has(d.key));
@@ -304,7 +373,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       h.budget.spentBytes+=s.bytes;
       const body=s.read();
       if(Buffer.byteLength(body)!==s.bytes)stale();
-      const observed=applicable.map(r=>({...observe(r.criterion,s,body,Date.now()),requires:r.requires}));
+      const observed=applicable.map(r=>({...observe(r.criterion,forAnalysis(s),body,Date.now()),requires:r.requires}));
       if(performance.now()>=deadline){h.lastStop='The read window expired.';break;}
       for(const o of observed){
         h.observations=h.observations.filter(p=>p.sourceId!==o.sourceId||p.criterionId!==o.criterionId);
@@ -322,7 +391,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
   function admit(a:Data){
     const h=head(a.goalId),now=Date.now();
     expected(a.expectedRevision,h.revision);
-    const available=catalog();
+    const available=catalog(h.goalId);
     if(outdated(h,available))stale();
     const e=evaluation(h,available,now);
     if(h.phase!=='open'||!h.preview||h.preview.id!==a.previewId||!previewValid(h,e,now))stale();
@@ -340,8 +409,9 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       if(performance.now()>=limit)fail(409,'This read window expired.');
       const state=head(h.goalId);
       if(state.revision!==revision||state.phase!=='open'||state.generation!==h.generation)stale();
-      const sources=catalog();
-      if(basisAtAdmission!==digest([...evaluation(state,sources,Date.now()).bases]))stale();
+      const sources=catalog(state.goalId);
+      const current=evaluation(state,sources,Date.now());
+      if(current.changed||basisAtAdmission!==digest([...current.bases]))stale();
       return {state,sources};
     }
     async function read(check:()=>void){
@@ -370,8 +440,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
           if(!source||source.revision!==node.revision||source.bytes!==node.bytes)stale();
           const body=source.read();
           if(Buffer.byteLength(body)!==node.bytes)stale();
-          const {read:_,...metadata}=source;
-          const result=await evaluateSnapshot({source:metadata,body,at:Date.now(),
+          const result=await evaluateSnapshot({source:forAnalysis(source),body,at:Date.now(),
             criteria:applicable.map(({criterion,requires})=>({criterion,requires}))},limit,check);
           completed.push(node.nodeId);
           return result;
@@ -392,6 +461,33 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     return {read,finish};
   }
   // Read guards need the current evidence basis, never excerpts or history.
-  const optionsView=(goalId:string)=>present(head(id(goalId)),catalog(),Date.now(),false,false);
-  return {handle,admit,optionsView};
+  function changeResource(a:Data,copy?:ResourceCopy){
+    const h=head(a.goalId);
+    expected(a.expectedRevision,h.revision);
+    expected(a.expectedTaskRevision,ctx.taskRevision);
+    if(copy&&(h.phase!=='open'||h.intake||originalProviderFile(db,p,ctx,h.goalId)))stale();
+    if(a.reviewToken!==present(h,catalog(h.goalId)).reviewToken)stale();
+    const saved=copy?copies.keep(h.goalId,copy):copies.remove(h.goalId,a);
+    h.generation++;
+    delete h.preview;delete h.deferred;delete h.lastStop;
+    h.observations=h.observations.filter(item=>item.sourceId!==saved.resourceId);
+    // Prior human decisions considered a different set of accounts.
+    h.decisions=h.decisions.filter(item=>!h.criteria.some(c=>c.type==='research'&&
+      !c.sourceIds&&!c.sourceKind&&criterionId(c)===item.key));
+    save(h,copy?'goal.resourceSave':'goal.resourceForget',{resourceId:saved.resourceId});
+    return {goalId:h.goalId,revision:String(h.revision),resourceId:saved.resourceId};
+  }
+  const optionsView=(goalId:string)=>present(head(id(goalId)),catalog(goalId),Date.now(),false,false);
+  // Stable across daemon restarts. The only overlay is a verified delivery's
+  // own pre-edit snapshot, never an argument supplied by a client.
+  function reportBasis(goalId:string,prior?:Map<string,string>){
+    const h=head(goalId),sources=catalog(h.goalId);
+    if(prior)for(const source of sources){
+      const earlier=prior.get(source.id);
+      if(earlier&&source.kind!=='mcp'&&!source.id.startsWith('map_'))source.revision=earlier;
+    }
+    if(h.phase==='cancelled'||outdated(h,sources))stale();
+    return stableBasis(h,evaluation(h,sources,Date.now()));
+  }
+  return {handle,admit,optionsView,changeResource,reportBasis};
 }

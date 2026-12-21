@@ -369,6 +369,10 @@ struct AdaptiveDeliveryView: View {
                     Text("Rig ran no tests. Changes or expiry invalidate the private review.")
                     AdaptiveRows(rows:draft.obj("reviewedChecks").rows("observations")) { row in
                         Text(verbatim:["trial","stage","checkId","outcome","observer","receiptId"].map { row.str($0) }.joined(separator:" · "))
+                        let totals = row.obj("testReport")
+                        if !totals.isEmpty {
+                            Text(verbatim:"\(totals.str("format")) · \(totals.int("total")) total · \(totals.int("passed")) passed · \(totals.int("failed")) failed · \(totals.int("skipped")) skipped").font(.caption)
+                        }
                     }
                 }
             }
@@ -462,10 +466,10 @@ private struct AdaptiveVerificationView: View {
                         } }
                     } else {
                         Picker("Toolchain",selection:$toolchain) {
-                            ForEach(["node","go","python","swift"],id:\.self) { Text($0.capitalized).tag($0) }
+                            ForEach(["node","go","python","swift","jvm"],id:\.self) { Text($0 == "jvm" ? "JVM" : $0.capitalized).tag($0) }
                         }.onChange(of:toolchain) { _,_ in normal = "unit" }
                         Picker("Baseline and candidate check",selection:$normal) {
-                            ForEach(["unit","contract",["go","swift"].contains(toolchain) ? "build" : "typecheck"],id:\.self) { Text($0).tag($0) }
+                            ForEach(["unit","contract",["go","swift","jvm"].contains(toolchain) ? "build" : "typecheck"],id:\.self) { Text($0).tag($0) }
                         }
                         Picker("Independent case",selection:$withheld) {
                             ForEach(["negative-case","independent-unit","independent-contract"],id:\.self) { Text($0).tag($0) }
@@ -630,7 +634,7 @@ private struct AdaptiveVerificationView: View {
                             }
                         }
                     }
-                    if ["node","go","python"].contains(manifest.obj("policy").str("toolchain")), evidence.count < evidenceLimit {
+                    if ["node","go","python","swift","jvm"].contains(manifest.obj("policy").str("toolchain")), evidence.count < evidenceLimit {
                         let targets = assessment.rows("reportTargets").filter {
                             $0.str("deliveryId") == draft.str("deliveryId") && !AdaptiveTapImportView.testChecks($0).isEmpty
                         }
@@ -670,6 +674,7 @@ private struct AdaptiveTapImportView: View {
     @State private var diagnosticLine = ""
     @State private var diagnosticMessage = ""
     @State private var raw = ""
+    @State private var useJUnit = false
     @State private var review: Review?
     @State private var submitted = false
 
@@ -681,8 +686,12 @@ private struct AdaptiveTapImportView: View {
         Self.testChecks(targets.first { $0.str("stage") == stage } ?? [:])
     }
 
+    private var reportToolchain: String { fields.obj("policy").str("toolchain") }
+    private var nativeFormat: String? { ["node":"node-tap","python":"pytest-json","go":"go-json"][reportToolchain] }
+    private var selectedFormat: String { useJUnit ? "junit-xml" : nativeFormat ?? "junit-xml" }
     private var reportHint: String {
-        switch fields.obj("policy").str("toolchain") {
+        if selectedFormat == "junit-xml" { return "Paste complete JUnit XML with named suites, matching counts and all test cases." }
+        return switch reportToolchain {
         case "go": "Paste complete go test -json output. Subtests and repeats count separately. An empty package counts as skipped."
         case "python": "Paste full pytest-json-report output with all tests and stages. Expected failures and unexpected passes count as skipped."
         default: "Paste complete, flat Node TAP v13 output including the plan and totals."
@@ -712,7 +721,10 @@ private struct AdaptiveTapImportView: View {
               [total, passed, failed, skipped].allSatisfy({ (0...65_536).contains($0) }),
               total == passed + failed + skipped else { return false }
         let outcome = failed > 0 ? "failed" : skipped > 0 || total == 0 ? "unavailable" : "passed"
-        guard result.str("outcome") == outcome, summary.str("outcome") == outcome else { return false }
+        let totals = result.obj("testReport")
+        guard result.str("outcome") == outcome, summary.str("outcome") == outcome,
+              totals.str("format") == selectedFormat,
+              ["total", "passed", "failed", "skipped"].allSatisfy({ (totals[$0] as? Int) == (summary[$0] as? Int) }) else { return false }
         guard let expected = selection["diagnostic"] as? Record else { return result["diagnostic"] == nil }
         let diagnostic = result.obj("diagnostic")
         return outcome == "failed" && diagnostic.str("fileId") == expected.str("fileId") &&
@@ -728,6 +740,7 @@ private struct AdaptiveTapImportView: View {
             "stage":stage, "checkId":check, "checkDigest":checkDigest, "receiptId":receipt,
             "observer":observer, "observedAt":timestamp
         ]
+        if selectedFormat == "junit-xml" { result["format"] = selectedFormat }
         if !diagnosticFile.isEmpty {
             guard patchFiles.contains(where: { $0.str("fileId") == diagnosticFile }),
                   let line = Int(diagnosticLine), line > 0, !diagnosticMessage.isEmpty else { return nil }
@@ -752,6 +765,12 @@ private struct AdaptiveTapImportView: View {
 
     private var editor: some View {
         Group {
+            if let nativeFormat {
+                Picker("Report format", selection: $useJUnit) {
+                    Text(verbatim: nativeFormat).tag(false)
+                    Text("JUnit XML").tag(true)
+                }.onChange(of: useJUnit) { review = nil }
+            }
             Text(verbatim: reportHint).font(.callout)
             Text("Use this exact revision. Rig cannot verify who ran the tests.").font(.callout)
             Picker("Stage", selection: $stage) {
@@ -801,6 +820,7 @@ private struct AdaptiveTapImportView: View {
         let diagnostic = result.obj("diagnostic")
         return VStack(alignment: .leading, spacing: 6) {
             Text("Review supplied check evidence").font(.headline)
+            LabeledContent("Format", value: result.obj("testReport").str("format"))
             Text(verbatim: "\(result.str("checkId")) · \(report.str("stage")) · \(summary.str("outcome"))")
             Text("\(summary.int("total")) results · \(summary.int("passed")) passed · \(summary.int("failed")) failed · \(summary.int("skipped")) skipped or todo")
             LabeledContent("Observer", value: report.str("observer"))
@@ -1088,6 +1108,9 @@ private struct SuppliedAttemptView: View {
         Text(verbatim:result.obj("next").str("message")).bold()
         Text(verbatim:result.obj("attempt").str("attemptId")).textSelection(.enabled)
         Text(verbatim:"Supplied observations · \(result.rows("observations").count)  •  \(result.str("resultStatus"))")
+        if result["legacyCheckpoint"] as? Bool == true {
+            Text("Legacy checkpoint · read-only comparison. Prepare a new packet for a new commitment.")
+        }
         if !result.str("expectedResultDigest").isEmpty {
             Text(verbatim:"Expected result digest " + result.str("expectedResultDigest"))
                 .font(.caption.monospaced()).textSelection(.enabled)
@@ -1132,6 +1155,13 @@ private struct SuppliedAttemptView: View {
                 if !packet.isEmpty {
                     if !resumed { Text(verbatim:packet.obj("next").str("message")) }
                     Text(verbatim:packet.str("packetDigest")).font(.caption.monospaced()).textSelection(.enabled)
+                    if !packet.obj("producerPacket").isEmpty,
+                       let data = try? JSONSerialization.data(withJSONObject:packet.obj("producerPacket"),options:[.prettyPrinted,.sortedKeys]) {
+                        DisclosureGroup("Portable check packet · v2") {
+                            Text("Use ./rig producer-result to compare supplied reports offline. This packet grants no execution authority.")
+                            Text(verbatim:String(decoding:data,as:UTF8.self)).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                    }
                     if resumed {
                         Text("Add observations to this checkpoint as a JSON array. Leave [] to add only reports.")
                         TextField("Additional saved report IDs, separated by spaces",

@@ -124,6 +124,8 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
         let citations:[Citation]?
         let eventId,sourceId,status,metric,artifactId,releaseArtifactId:String
         let observedAt:Int64
+        let releaseObservedAt:Int64?
+        let releaseContext:String?
         let value,limit:Int
         let gap:Bool
         var id:String { eventId+"/"+sourceId }
@@ -132,6 +134,12 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
         var observation: String {
             let time = Date(timeIntervalSince1970: Double(observedAt) / 1000).formatted(date: .abbreviated, time: .standard)
             return "\(value) observed · \(limit) limit · \(time)"
+        }
+        var releaseTime: String {
+            guard releaseContext == "historical", let at = releaseObservedAt, at > 0,
+                  at <= observedAt, at <= 8_640_000_000_000_000 else { return "Release observation time unavailable" }
+            let time = Date(timeIntervalSince1970: Double(at) / 1000).formatted(date: .abbreviated, time: .standard)
+            return "Release observed \(time) · historical context only"
         }
     }
     let intakeBriefs:[IntakeBrief]?
@@ -970,6 +978,7 @@ private struct TeamBoardContent: View {
                             Text(verbatim: brief.observation)
                             Text(verbatim: brief.reference.label).font(.caption)
                             Text(verbatim:"Observed artifact "+brief.artifactId+" · Release "+brief.releaseArtifactId).font(.caption)
+                            Text(verbatim: brief.releaseTime).font(.caption)
                             ForEach(brief.citations ?? []) { citation in
                                 Text(verbatim:citation.kind+" · "+citation.id+" · revision "+citation.revision).font(.caption)
                             }

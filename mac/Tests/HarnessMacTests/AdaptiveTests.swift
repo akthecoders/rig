@@ -322,3 +322,67 @@ func learnsNextStepFromPrivateActions() async throws {
     #expect(!compared.current(goal,now:now))
     #expect(throws:(any Error).self) { try GoalOptionReview(result,goal:goal,compared:true,now:now) }
 }
+
+@Test func privateGoalChecksRetainTheirScope() throws {
+    let goal:Record=["goalId":"one","revision":"3","reviewToken":"pinned","outcome":"Review","automaticCriteria":false,
+        "criteria":[["type":"research","query":"Check status"],
+                    ["type":"research","query":"Compare sources","crossCheck":true,"sourceIds":["mapped"],"maxAgeSeconds":120],
+                    ["type":"human","query":"Approve plan","after":2]] as [Record]]
+    var draft=try #require(GoalCriteriaDraft(revising:goal))
+    #expect(!draft.canRemove(2))
+    draft.remove(1)
+    let fields=try #require(draft.fields(taskRevision:"2"))
+    #expect(fields["budget"] == nil)
+    #expect(fields.str("reviewToken") == "pinned")
+    #expect(fields.str("expectedRevision") == "3")
+    let checks=fields.rows("criteria")
+    #expect(checks.count == 2)
+    #expect(checks[0]["crossCheck"] as? Bool == true)
+    #expect(checks[0]["sourceIds"] as? [String] == ["mapped"])
+    #expect(checks[0].int("maxAgeSeconds") == 120)
+    #expect(checks[1].int("after") == 1)
+    var automatic=goal
+    automatic["automaticCriteria"]=true
+    let replanned=try #require(GoalCriteriaDraft(revising:automatic))
+    #expect(replanned.fields(taskRevision:"2")?["criteria"] == nil)
+}
+
+@Test func privateResourceAndBridgePreviewsBindAnExactSource() throws {
+    let now=Int(Date.now.timeIntervalSince1970*1000)
+    let goal:Record=["goalId":"one","revision":"2","reviewToken":"current","status":"open"]
+    let source:Record=["resourceToken":"only","source":"labels","name":"readMe","protocol":"current",
+                       "endpoint":"http://127.0.0.1:4185/mcp","mimeType":"text/plain"]
+    let catalog:Record=["sources":["labels"],"status":"compared","resources":[source],"omittedResources":4]
+    let options=try GoalOptionReview(goal.plus(["version":1,"expiresAt":Double(now+30000),"checks":[Record](),"catalog":catalog]),goal:goal,compared:true)
+    #expect(options.omittedResources == 4)
+    let choice=try #require(options.resources.first)
+    var reply=goal.plus(source).plus(["version":1,"verification":"supplied_text_only","previewId":"id",
+        "previewDigest":String(repeating:"1",count:64),"text":"untrusted","observedAt":now,"expiresAt":now+25000])
+    let receipt=try GoalResourceReview(reply,choice:choice,options:options,goal:goal)
+    #expect(receipt.text == "untrusted")
+    reply["endpoint"]="http://127.0.0.1:4190/mcp"
+    #expect(throws:(any Error).self) { try GoalResourceReview(reply,choice:choice,options:options,goal:goal) }
+
+    let watch:Record=["interval":5,"seconds":60]
+    let target:Record=["repositorySourceId":"repo","ref":"trunk","endpoint":"http://127.0.0.1:4185/rig/v1/revisions"]
+    let request=target.plus(["version":1,"generation":1,"watch":watch])
+    let remote:Record=["repositorySourceId":"repo","ref":"trunk","commit":"head","observedAt":now]
+    var preview:Record=["previewId":"once","expiresAt":now+30000,"generation":1,"verification":"supplied_observation",
+                        "target":target.plus(["repository":"example/sample"]),"remote":remote,"watch":watch]
+    _ = try RevisionBridgeReview(preview,request:request,repository:"example/sample")
+    preview["watch"]=["interval":5,"seconds":90]
+    #expect(throws:(any Error).self) { try RevisionBridgeReview(preview,request:request,repository:"example/sample") }
+}
+
+@Test func privateRegionReviewUsesExactBytes() {
+    let text="a🙂\r\nquota=1\r\nquota=1\r\nlast"
+    let lines=ChangeSourceLines(text)
+    let selection=ChangeLineFocus.Span(fileId:"a",startLine:3,endLine:3)
+    #expect(lines.count == 4)
+    #expect(lines.excerpt(selection) == "quota=1\r\n")
+    #expect(lines.preservesOutside(selection,candidate:"a🙂\r\nquota=1\r\nquota=9\r\nlast"))
+    #expect(!lines.preservesOutside(selection,candidate:"a🙂\r\nquota=9\r\nquota=1\r\nlast"))
+    #expect(!lines.preservesOutside(selection,candidate:text+"!"))
+    #expect(ChangeSourceLines("a\n").count == 1)
+    #expect(ChangeSourceLines("").count == 1)
+}

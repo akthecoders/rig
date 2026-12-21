@@ -1,6 +1,6 @@
 # Independent engineering plan
 
-**21 December 2026 · All eight local items checked.** Work began on local main `ecfec56`. The implementation is in `3dca1ed` with additional boundary checks in `17a7db1`. The [completion board](COMPLETION.md) remains the record of authority, pilots and release. This work covers the parts we can implement and exercise with isolated local data while those decisions are pending.
+**21 December 2026 · Continuing product engineering.** The first eight items have local evidence. The [next review](#product-development-follow-through) tracks engineering work discovered afterward. Work began on local main `ecfec56`. The implementation is in `3dca1ed` with additional boundary checks in `17a7db1`. The [completion board](COMPLETION.md) remains the record of authority, pilots and release. This work covers the parts we can implement and exercise with isolated local data while those decisions are pending.
 
 ## Work queue
 
@@ -40,3 +40,29 @@ One lead coordinated three contributors. A handled Mac and voice, B handled supp
 - **F08 and F21–23** require independent managed-access and isolation review and explicit authority before enabling execution or applying a patch to a checkout. Local preparation cannot establish either capability.
 - **F26–32** require approved live destinations, hardware and human observations. An automated Mac bridge check cannot establish foreground interaction.
 - **F33–34** require the release checks and an owner decision. Keep publication disabled.
+
+## Product development follow-through
+
+The eight results above describe a completed local batch. They cannot establish that all development is complete. Continue from local main `c06c781` across the user journeys below. Record remaining implementation separately from missing access and independent observations.
+
+| Work | Required behavior | Evidence to collect |
+| --- | --- | --- |
+| Connected sources | Go from metadata discovery to an explicitly selected local MCP text resource. Review the result and bind a private snapshot to the right goal. | A real loopback read with no model, tool call or disclosure of the goal. Check ambiguity, stale authority, partial results and cross-task access. |
+| Project intelligence | Trace common enterprise HTTP clients and routes across repositories and stop using old parser results. Track external revision changes through a controlled read path. | New dependency edges in the map, no dynamic guesses, stale data withdrawn. |
+| Engineering review | Consume portable CI reports including JVM results. Keep the report summary and failed case separate from actual execution. | Mixed test outcomes and malformed or incomplete reports must never produce false passes. |
+| Assignment and assistant | Open assigned work, start a bounded investigation, interrupt and return to that task. Support additional source languages with accurate validation limits. | Exercise typed and spoken commands including unrelated tasks, cancellation, stale selections and changed routes. |
+| Reasoning and delivery | Inspect the actual connected answer, model routing, work planning and handoff paths. Address reproducible failures before calling for further approvals. | Trace results from the real daemon and clients, use deterministic test providers only. No silent fallback or claim of measured model quality. |
+| Integration | Recheck the above against the broader completion trials, including failure handling and recovery. | Separate missing development, independent evidence, and decisions that require the owner. Record actual limits in the tracker. |
+
+### Local results and next actions
+
+See the [targeted checks](ACCEPTANCE.md#product-follow-through--21-december-2026) for environments and limitations. The table above produced the following results.
+
+| Area | Local result | Next issue to inspect |
+| --- | --- | --- |
+| Connected sources | A selected text resource can be read, previewed, kept and forgotten. Authenticated access and live enterprises were outside the fixture. | Keep access narrow when a catalog exceeds the 32 displayed resources. |
+| Project intelligence | HTTP mapping and exact revision watches work with supplied local observations. | Audit uncovered invalidation paths for changed inputs and incomplete scans. |
+| Engineering review | Focused edits, bounded module analysis, JUnit XML and independent producer digests reached the installed clients. | Detect contradictory saved attempts across clients. |
+| Assignment and assistant | Original sessions, follow-up evidence, scoped questions and explicit approvals work with deterministic providers. | Review screen coverage, detached history and device-specific paths. |
+| Reasoning and delivery | Grounding checks reject several fabricated owners, facts and units. Eligibility and routing are separate from measured model quality. | Compare actual provider identity with requested assignment. |
+| Integration | Independent browser, Studio, Mac value, provider and daemon checks passed within the stated boundaries. | Repeat the gap review before claiming engineering completion. |

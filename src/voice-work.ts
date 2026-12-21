@@ -8,6 +8,7 @@ import {observation,inspectScreen,selectionCommand,panelNames} from './observed-
 import {artifacts} from './voice-work-artifacts.ts';
 import {expiredCorrection} from './voice-work-change.ts';
 import {analysis} from './voice-work-analysis.ts';
+import {sensitive} from './local-search.ts';
 
 export type VoiceResult={
   summary:string;detail?:string;workChatAnswer?:true;workCodeAnswer?:true;focusMode?:boolean;display?:Data;settingsChanged?:boolean;tab?:string;refresh?:boolean;workspace?:boolean;home?:boolean;
@@ -34,7 +35,7 @@ export type VoiceWork={
 export type WorkModels={
   manualCode?:{
     current:(revision:string)=>boolean;
-    propose:(revision:string,request:CodeRequest|{format:'diagnostic-v1';text:string;context:string},signal:AbortSignal,recheck:()=>void)=>Promise<CodeReply>;
+    propose:(revision:string,request:CodeRequest|{format:'diagnostic-v1'|'regions-v1';text:string;context:string},signal:AbortSignal,recheck:()=>void)=>Promise<CodeReply>;
   };
   localCode?:(revision:string,approval?:string)=>LocalCode|undefined;
   connectedCode?:(revision:string,codeApproval:string,approval?:string)=>ConnectedCode|undefined;
@@ -42,6 +43,7 @@ export type WorkModels={
   research?:import('./retrieval/shortlist.ts').ResearchAdvisor;
   settings?:{status:()=>Data;preview:(a:Data)=>Data;apply:(a:Data)=>Data};
   deterministic?:boolean;
+  commandsOnly?:(revision:string)=>boolean;
   available:(revision:string,approval?:string,codeApproval?:string)=>boolean;
   generate:(revision:string,role:'code'|'chat'|'control',text:string,source:string,approval?:string)=>Promise<string>;
   question?:(revision:string,approval:string,text:string,signal?:AbortSignal)=>Promise<string>;
@@ -81,10 +83,11 @@ const spokenName=(name:string)=>normalize(name).replace(/[-–—.,_·]/g,' ').r
 const nativePanels=new Set(['overview','checkpoint','documents','sources','files','activity']);
 const help=[
   'Workspace · Enter focus mode, exit focus mode, list projects, create project named Cedar, open project Cedar, list tasks, resume DEV 284, next tab, what is on screen?',
+  'Assignments · List assignments, open assignment one, review my assignment, show assignment plan, preview assignment reads, run assignment investigation or review incident follow-up. This uses the original intake session and separately reviewed local reads.',
   'Work · Create a feature called retry policy, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
   'Analysis · Plan how to verify retries, show my plan, show goal options, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show test evidence, review delivery, show delivery order, show requirement proof, show pending checks, what is next for this delivery, show delivery diff, record private review for delivery one.',
   'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
-  'TypeScript · List files, draft code for files one and two saying raise the retry limit, show type errors, fix type errors, show coordinated diff, save coordinated draft. Each Code request and private save needs its own review. Connected Code also needs separate session consent.',
+  'Code · List files, next files, list files matching a name, check files one and two. In Work by voice, draft code for files one and two saying raise the retry limit. Review the coordinated diff before a separate private save. TypeScript requires clear types and syntax. Try show type errors or fix type errors. Classic JavaScript gets syntax checks only. Python, Go, Swift, Rust and Java proposals need manual review in Files. Each Code request requires review. Connected Code also needs session consent.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
   'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
   'Delivery · What are the risks for delivery one? What needs retesting for delivery one? Resume the delivery review. Rig reads supplied observations only.',
@@ -129,6 +132,7 @@ async function resumeReview(w:VoiceWork):Promise<VoiceResult|undefined>{
 function present(tasks:Data[],state:Data,title='Tasks'):VoiceResult{
   const labels=tasks.slice(0,20).map((t,i)=>(i+1)+'. '+[t.reference,t.title,t.projectName].filter(Boolean).join(' · '));
   state.taskOrder=tasks.slice(0,20).map(t=>digest(t));
+  delete state.assignmentOrder;
   return {summary:tasks.length?title+'. '+labels.slice(0,4).join('. ')+'. Say open task followed by its number.':'No matching tasks in this scope.',detail:labels.join('\n')};
 }
 async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceResult|undefined>{
@@ -161,6 +165,30 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
   }
   if(/^(?:show|go to|open|back to|return to|take me to|switch to) (?:the )?(?:home|assistant|assistant home|workspace)$/.test(c))
     return c.endsWith('workspace')?{summary:'Workspace.',workspace:true}:{summary:'Assistant home.',home:true};
+  const assignment=/^(?:open|resume|select|go to|switch to) (?:the |my )?(?:incoming )?assignment(?: (.+))?$/u.exec(c);
+  if(assignment||/^(?:(?:list|show|read|find)(?: me)? (?:my |all |the )?(?:incoming )?assignments|what (?:are my assignments|has been assigned to me|was assigned to me))$/u.test(c)){
+    // Only private task rows with an authorized intake receipt qualify.
+    // Re-resolve each selection against the current project and permissions.
+    const assigned=tasks.filter(t=>t.incomingAssignment===true);
+    const order=state.assignmentOrder;
+    delete state.taskOrder;
+    delete state.assignmentOrder;
+    const describe=(t:Data)=>[t.reference,t.title,t.projectName].filter(v=>v&&!sensitive(v)).join(' · ')||'Private assignment';
+    if(assignment?.[1]){
+      const pin=order?.[ordinal(assignment[1])];
+      const selected=pin&&assigned.find(t=>digest(t)===pin);
+      if(!selected?.intakeSessionId)return {summary:'That assignment number is unavailable or changed. Say list assignments again.'};
+      return {summary:'Selected '+describe(selected)+'. Say review my assignment.',
+        selectTask:{projectId:selected.projectId,workItemId:selected.workItemId,taskId:selected.taskId,
+          sessionId:id(selected.intakeSessionId)},workspace:true};
+    }
+    if(!assigned.length)return {summary:'No incoming assignments in this private scope.'};
+    const visible=assigned.slice(-20).reverse();
+    state.assignmentOrder=visible.map(t=>digest(t));
+    const labels=visible.map((task,i)=>(i+1)+'. '+describe(task)+' · '+task.kind);
+    return {summary:'Incoming assignments. '+labels.slice(0,3).join('. ')+'. Say open assignment followed by its number.',
+      detail:(assigned.length>visible.length?'Most recent '+visible.length+' of '+assigned.length+'\n':'')+labels.join('\n')};
+  }
   const action=switchRequest(c)?.switchTo;
   if(action==='project'||/^(?:list|show|show me|what are|read|open) (?:all |the |my |available )?projects$/.test(c)){
     const options=projects.filter(r=>!action||r.id!==p);
@@ -170,12 +198,11 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
   const named=c.match(/^(?:open|resume|switch to|go to|take me to|select|load|move to) (?:the )?project (.+)$/)?.[1]??
     c.match(/^(?:open|resume|switch to|go to|take me to|select|load) (?:the )?(.+) project$/)?.[1];
   const select=c.match(/^(?:open|resume|switch to|go to|take me to|select|load|move to) (.+)$/)?.[1];
-  if(named||select){
-    const key=named??select!;
-    const index=ordinal(key);
-    const matches=projects.filter(t=>named&&index>=0?state.projectOrder?.[index]===digest(t):spokenName(t.name)===spokenName(key));
+  if(named){
+    const index=ordinal(named);
+    const matches=projects.filter(t=>index>=0?state.projectOrder?.[index]===digest(t):spokenName(t.name)===spokenName(named));
     if(matches.length===1)return {summary:'Selected '+matches[0].name+'.',selectProject:matches[0].id,workspace:true};
-    if(named)return projectList(matches.length?matches:projects);
+    return projectList(matches.length?matches:projects);
   }
   const makeProject=/^(?:create|start|make|add) (?:a )?(?:new )?(?:private )?project(?: (?:named|called|titled))?(?: (.+))?$/.exec(c);
   if(makeProject){
@@ -216,10 +243,18 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
     if(key&&tabs.includes(key))return {summary:label(key)+' for '+active.title+'.',tab:key,workspace:true,...(key==='documents'&&w.screen?.document?{display:{kind:'closeDocument'}}:{})};
     return {summary:'Available tabs. '+tabs.map(label).join(', ')+'.'};
   }
+  // An explicit project command always wins. Bare navigation belongs
+  // to the displayed workspace even if another project has the tab name.
+  if(select){
+    const matches=projects.filter(t=>spokenName(t.name)===spokenName(select));
+    if(matches.length===1)return {summary:'Selected '+matches[0].name+'.',selectProject:matches[0].id,workspace:true};
+  }
   if(select&&(!/^(file|document|thread|comment|goal|delivery|investigation|report|diff|research|monitoring|test|plan)\b/.test(select))){
     const subject=spokenName(select.replace(/^(?:the )?(?:task|work item|incident|feature) /,''));
     const index=ordinal(subject);
-    const matches=rows.filter(t=>index>=0?state.taskOrder?.[index]===digest(t):[t.reference,t.title].some(v=>v&&spokenName(v)===subject));
+    const requestedKind=/^(?:the )?(incident|feature) /u.exec(select)?.[1];
+    const matches=rows.filter(t=>(!requestedKind||t.kind===requestedKind)&&
+      (index>=0?state.taskOrder?.[index]===digest(t):[t.reference,t.title].some(v=>v&&spokenName(v)===subject)));
     const local=matches.filter(t=>t.projectId===p);
     const list=local.length?local:matches;
     if(list.length===1){
@@ -295,7 +330,7 @@ function reviewText(details:string,fingerprint:unknown){
     const consent=plan?'Send the instruction and the contents of '+fingerprint.files.length+' selected '+
       (fingerprint.files.length===1?'file':'files')+' to '+route(plan)+
       (plan.fallback?'If unavailable, also allow the same request to '+route(plan.fallback):'No fallback. '):'';
-    return consent+'Instruction. '+readSource(fingerprint.request.text)+'. '+
+    return consent+fingerprint.limits+' No files will be saved. Instruction. '+readSource(fingerprint.request.text)+'. '+
       fingerprint.files.map((file:Data,i:number)=>'Source '+(i+1)+', '+readSource(file.name)+'. '+readSource(file.text)).join('. ');
   }
   if(fingerprint.op==='delivery.review'||fingerprint.op==='delivery.changeSave')return fingerprint.summary+' '+fingerprint.files.map((file:Data)=>
@@ -308,12 +343,14 @@ function reviewText(details:string,fingerprint:unknown){
     return (line[0]==='+'?'Added ':line[0]==='-'?'Removed ':'Context ')+readSource(line.slice(1))+'.';
   }).join(' ');
 }
-function reviewResult(pending:Data):VoiceResult{
+function reviewResult(pending:Data,typed=false):VoiceResult{
   // Each part is short enough to finish on the bounded local playback route.
   const parts=pending.parts as string[],index=pending.page as number;
   const last=index===parts.length-1;
   const spoken=parts[index];
   const page=parts.length>1?' Part '+(index+1)+' of '+parts.length+'. ':' ';
+  if(typed)return {summary:pending.label+page+spoken+(last?' Type the confirmation shown below or dismiss review.':
+    ' Type next part or dismiss review.'),detail:pending.details,review:last?'Confirm '+pending.words:'Next part'};
   return {summary:pending.label+page+spoken+(last?' To confirm, say confirm followed by these two words. '+pending.words+'. Or say dismiss review.':
     ' Say next part or dismiss review.'),
     detail:pending.details,review:last?'Confirm '+pending.words:'Next part'};
@@ -325,6 +362,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
   const {session,input,projectId:p,rows,projects,check,models}=env;
   const stream=id(input.stream), revision=id(input.revision);
   const approval=input.workChatApproval;
+  const commandsOnly=approval===undefined&&!!models.commandsOnly?.(revision);
   if(approval!==undefined&&(models.deterministic||!models.question||typeof approval!=='string'||!/^[a-f0-9]{64}$/.test(approval)))
     fail(400,'Invalid connected chat selection.');
   const codeApproval=input.workCodeApproval;
@@ -409,7 +447,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
         if(heard==='next part')prior.page=Math.min(prior.page+1,prior.parts.length-1);
         if(heard==='previous part')prior.page=Math.max(0,prior.page-1);
         s.pending=prior;
-        return reviewResult(prior);
+        return reviewResult(prior,models.deterministic);
       }
     }
     const command=simplify(text);
@@ -429,13 +467,14 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       // proof. Their contents must not enter replay or later model prompts.
       if(write||/^(?:assistant\.|feed\.|investigation\.|delivery\.|research\.|context\.|impact\.|graph\.|goal\.(?:report|options)|knowledge\.)/.test(op))repeatable=false;
       const out=await env.execute(op,fields,write,live);
+      if(op==='work.get'&&out.incoming)repeatable=false;
       live();
       return out;
     }
     let reviewedRequest:string|undefined;
     const w:VoiceWork={text,command,projectId:p,focus,state,confirming,screen,
       reviewedCode(){
-        if(models.deterministic)return;
+        if(models.deterministic||commandsOnly&&!codeApproval)return;
         const remote=codeApproval===undefined?undefined:models.connectedCode?.(revision,codeApproval,approval);
         const local=codeApproval===undefined?models.localCode?.(revision,approval):undefined;
         if(!remote&&!local)return;
@@ -468,7 +507,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       explain:async(instruction,source)=>{
         if(confirming)stale();
         live();
-        if(models.deterministic)fail(400,'Use Ask Rig with an authorized model to explain selected code.');
+        if(models.deterministic||commandsOnly)fail(400,'Use Ask Rig with an authorized model to explain selected code.');
         repeatable=false;
         if(approval)fail(400,'Work by voice does not send code to connected chat. Review selected text in Ask Rig.');
         const reply=await models.generate(revision,'chat',instruction,source);
@@ -483,10 +522,10 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       code:async(instruction,source)=>{
         if(confirming)stale();
         live();
-        if(models.deterministic)fail(400,'Code generation requires an enabled, authorized model. Use the editor or Work by voice.');
+        if(models.deterministic||commandsOnly)fail(400,'Code generation requires an enabled, authorized model. Use the editor or Work by voice.');
         const reply=await models.generate(revision,'code',instruction,source,approval).catch(()=>undefined);
         live();
-        if(!reply)fail(400,'This operation needs on-device Code. For connected drafting, enable reviewed Code requests and name the selected TypeScript files.');
+        if(!reply)fail(400,'This operation needs on-device Code. For connected drafting, enable reviewed Code requests and choose supported source files.');
         return reply;
       },
       async review(label,details,fingerprint,apply){
@@ -501,7 +540,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
           if(lifetime<=0)return {summary:expiredCorrection};
           const pending={proposalId:randomUUID(),codeRequest,repairExpiresAt,epoch:env.readEpoch(),label,details,parts,page:0,proof,text,view,words:challenge(),expires:performance.now()+lifetime};
           s.pending=pending;
-          return reviewResult(pending);
+          return reviewResult(pending,models.deterministic);
         }
         if(approvingCode!==codeRequest||proof!==prior.proof||applying||performance.now()>=prior.expires)stale();
         if(codeRequest)reviewedRequest=digest(fingerprint.request);
@@ -522,6 +561,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       }
       const route=await routeCommand(work,models.settings);
       if(route)return route;
+      if(/\bassignments?\b/u.test(work.command))repeatable=false;
       const navigation=await selectionCommand(work)??await navigate(work,env,task);
       if(navigation)return navigation;
       if(task){
@@ -529,7 +569,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
         if(draft)return draft;
       }
       if(!task&&/\b(?:coordinated (?:draft|change|diff)|type(?:script)? errors?)\b/.test(work.command))
-        return {summary:'Open a private task and list its TypeScript files first.'};
+        return {summary:'Open a private task and list its source files first.'};
       return analysis(work);
     };
     let answer:VoiceResult|undefined;
@@ -551,6 +591,8 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       else if(local.intent==='open'&&local.choices?.length)answer=present(rows.filter(t=>local.choices.some((x:Data)=>x.projectId===t.projectId&&x.workItemId===t.workItemId&&x.taskId===t.taskId)),state);
       else if(!task&&/\b(?:files?|documents?|plan|goal|diff|checkpoint|tab|comments?|tasks?)\b/.test(command))
         answer={summary:'Open a task for that action. Say list tasks, or create task named followed by a title.'};
+      else if(approval&&local.chat==='never')answer={summary:local.summary};
+      else if(commandsOnly)answer={summary:'No matching private command. Connected questions are off. Say help for available actions.'};
       else if(models.deterministic)answer={summary:'No matching private command. Say help for options, or use Ask Rig to talk to a configured model.'};
       else if(!/^(?:what|when|where|how|why|who|which|explain|tell|summari[sz]e|compare|describe)\b/.test(command)&&
               !(approval&&/^(?:ask (?:rig|connected chat)|can you explain|could you explain|does|is|should|would|are|do)\b/.test(command))){

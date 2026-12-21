@@ -281,8 +281,8 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     recheckFallback?.();
     return attempt(backup,true);
   }
-  async function run(role:Role,input:Data,local:()=>Promise<Data|Buffer>,signal?:AbortSignal){
-    const {output,usedFallback,model}=await runTracked(role,input,local,signal);
+  async function run(role:Role,input:Data,local:()=>Promise<Data|Buffer>,signal?:AbortSignal,recheckFallback?:()=>void){
+    const {output,usedFallback,model}=await runTracked(role,input,local,signal,recheckFallback);
     return usedFallback&&!Buffer.isBuffer(output)?{...output,usedFallback,model}:output;
   }
   // Controlled evidence callers must select an active, explicit loopback

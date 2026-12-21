@@ -78,7 +78,7 @@ sealIncoming=()=>history.advance();
 process.off('uncaughtExceptionMonitor',reportStartup);
 const sync=config?syncWorker(config,db):null;
 const server=createServer(async(req,res)=>{
-  if(req.url?.startsWith('/v2/voice/'))return voice.handle(req,res);
+  if(req.url?.startsWith('/v2/voice/'))return voice.handle(req,res,dispatch.bindCheckpoint);
   const view=req.url==='/v2/view',confirm=req.url==='/v2/resolution',v2=view||confirm||req.url==='/v2/rpc';
   let requestId:string|undefined;
   async function workspace(q:Data){

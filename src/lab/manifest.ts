@@ -1,5 +1,6 @@
-// Explicit metadata-only discovery. A manifest never grants a read, tool call,
-// skill activation or approval. Sessions and feedback live only in Studio memory.
+// Discovery is metadata-only. The separate goal adapter can read a single
+// previously listed text resource on a reviewed loopback source. A manifest
+// never grants a read, tool call, skill activation or approval.
 import {createHash,randomUUID} from 'node:crypto'
 import {closeSync,constants,fstatSync,openSync,readSync} from 'node:fs'
 import {request} from 'node:http'
@@ -7,6 +8,8 @@ import {isAbsolute} from 'node:path'
 import {SkillsClient} from '@modelcontextprotocol/client/ext/skills'
 import {z} from 'zod'
 import {decode,type Data} from '../contracts.ts'
+import {sensitiveModelInput} from '../source-checks.ts'
+import {sensitive} from '../local-search.ts'
 import {invoke} from '../client.ts'
 import {listen,providers} from '../../fixtures/lab/services.ts'
 import {datasets,seed,sourceFor} from '../../fixtures/lab/seeds.ts'
@@ -110,13 +113,19 @@ function loopback(endpoint:string):Wire{
 }
 
 type Budget={deadline:number,remaining:number,bytes:number,signal:AbortSignal;check:(signal?:AbortSignal)=>Promise<void>}
-function restricted(wire:Wire,budget:Budget):Wire{
+type ReviewedRead={stamp:string;uri?:string;consumed?:boolean;text?:string}
+function restricted(wire:Wire,budget:Budget,read?:ReviewedRead):Wire{
   return {...wire,async localFetch(target,init){
     const input=new Request(target,init)
     if(input.url!==wire.url.href)return fail()
     if(input.method!=='POST')return new Response(null,{status:405})
     const body=await input.clone().text()
-    if(--budget.remaining<0||body.length>16384||!methods.has(decode(body).method))return fail()
+    if(--budget.remaining<0||body.length>16384)return fail()
+    const message=decode(body)
+    if(message.method==='resources/read'){
+      if(!read?.uri||read.consumed||message.params?.uri!==read.uri)return fail()
+      read.consumed=true
+    }else if(!methods.has(message.method))return fail()
     const duration=Math.ceil(Math.min(3500,budget.deadline-performance.now()))
     if(duration<1)return fail()
     const signal=AbortSignal.any([input.signal,budget.signal,AbortSignal.timeout(duration)])
@@ -129,13 +138,26 @@ function restricted(wire:Wire,budget:Budget):Wire{
   }}
 }
 
-type Item={source:string,protocol:string,kind:string,name:string,identity:string,stamp:string,fixture:boolean}
-async function enumerate(entry:Endpoint,budget:Budget){
+type Item={source:string,protocol:string,kind:string,name:string,identity:string,stamp:string,fixture:boolean,mimeType?:string}
+// A URI is used only as an opaque selector on the same local MCP connection.
+// No filesystem, credential, template, external link or parameter expansion.
+function readable(row:Data){
+  return ['text/plain','text/markdown','application/json'].includes(row.mimeType)&&
+    typeof row.uri==='string'&&row.uri.length<=384&&
+    /^(?:[a-z][a-z0-9+.-]{1,31}):\/\/[a-z0-9][a-z0-9.-]{0,62}\/[\w./-]+$/iu.test(row.uri)&&
+    !/^(?:https?|file|ftp|data|javascript|ws|wss|ssh|smb|chrome):/i.test(row.uri)&&
+    !row.uri.split('/').some((part:string)=>part==='.'||part==='..')&&
+    /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,95}$/u.test(row.name)&&row.name.trim()===row.name&&
+    !sensitive(row.name)&&!sensitiveModelInput(row.name)&&
+    (row.size===undefined||Number.isSafeInteger(row.size)&&row.size>0&&row.size<=8192)
+}
+async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
   const wire='url' in entry?loopback(entry.url):
     await listen(providers(seed(entry.fixture,{relay:'journey',media:'reuse',work:'me'}[entry.fixture])).handle)
   const items:Item[]=[]
   try{
-    const client=await mcpClient(restricted(wire,budget),entry.protocol)
+    const client=await mcpClient(restricted(wire,budget,read),entry.protocol)
+    let selected:Data|undefined
     try{
       const caps=client.getServerCapabilities()
       if(!caps)return fail()
@@ -153,8 +175,11 @@ async function enumerate(entry:Endpoint,budget:Budget){
           seen.add(id)
           // Only bounded names are displayed. URIs, schemas, descriptions and
           // instructions are neither ranked nor returned to a user or model.
+          const stamp=metadataStamp([authority,kind,row])
+          const eligible=kind==='resource'&&'url' in entry&&readable(row)
+          if(eligible&&read?.stamp===stamp)selected=row
           items.push({source:entry.id,protocol:entry.protocol,kind,name:name.replace(/[^\p{L}\p{N} ._-]/gu,'?'),
-            identity:digest([entry.id,id]),stamp:metadataStamp([authority,kind,row]),fixture:'fixture' in entry})
+            identity:digest([entry.id,id]),stamp,fixture:'fixture' in entry,...(eligible&&{mimeType:row.mimeType})})
         }
       }
       // Read validated SDK pages explicitly. A provider repeating a cursor is
@@ -185,9 +210,40 @@ async function enumerate(entry:Endpoint,budget:Budget){
         if(listing.nextCursor!==undefined&&listing.nextCursor!==null)return fail()
         collect('skill',listing.skills)
       }
+      if(read){
+        await budget.check()
+        if(!selected||items.filter(item=>item.kind==='resource'&&
+          item.name.toLowerCase()===selected!.name.toLowerCase()).length!==1)return fail()
+        read.uri=selected.uri
+        const result:Data=await client.request({method:'resources/read',params:{uri:selected.uri}},{timeout:4000})
+        await budget.check()
+        const value=result.contents?.[0]
+        if(!read.consumed||!Array.isArray(result.contents)||result.contents.length!==1||
+           value?.uri!==selected.uri||value.mimeType!==undefined&&value.mimeType!==selected.mimeType||
+           typeof value.text!=='string'||value.blob!==undefined||!value.text.trim()||!value.text.isWellFormed()||
+           Buffer.byteLength(value.text)>8192||selected.size!==undefined&&selected.size!==Buffer.byteLength(value.text)||
+           /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(value.text)||
+           sensitiveModelInput(value.text)||sensitive(value.text))return fail()
+        if(selected.mimeType==='application/json')decode(value.text)
+        read.text=value.text
+      }
       return items
     }finally{await client.close()}
   }finally{await wire.close()}
+}
+
+// Only the daemon can supply a stamped descriptor issued by its own
+// complete goal discovery. Never accept a client-supplied endpoint or URI.
+export async function readGoalResource(source:Endpoint,stamp:string,check:()=>void,cancel?:AbortSignal){
+  if(!('url' in source))return fail()
+  const signal=AbortSignal.any([AbortSignal.timeout(10000),...(cancel?[cancel]:[])])
+  const valid=async(request=signal)=>{request.throwIfAborted();signal.throwIfAborted();check()}
+  const read:ReviewedRead={stamp}
+  await valid()
+  await enumerate(source,{deadline:performance.now()+10000,remaining:64,bytes:0,signal,check:valid},read)
+  await valid()
+  if(!read.consumed||!read.text)return fail()
+  return read.text
 }
 
 type Match='exact'|'related'|'other'
@@ -295,7 +351,8 @@ export async function discoverGoalNames(sources:unknown[],checkAccess:(signal:Ab
     observed.sort((a,b)=>a.identity<b.identity?-1:a.identity>b.identity?1:0)
     return {
       stamp:digest(observed.map(({identity,stamp})=>[identity,stamp])),
-      entries:observed.map(({source,kind,name,protocol,stamp})=>({source,kind,name,protocol,stamp}))
+      entries:observed.map(({source,kind,name,protocol,stamp,identity,mimeType})=>({
+        source,kind,name,protocol,stamp,...(mimeType&&{identity,mimeType})}))
     }
   }finally{reader.clear()}
 }

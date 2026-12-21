@@ -1,22 +1,47 @@
 import {fail,stale,type Data} from './contracts.ts';
 import {sensitive} from './local-search.ts';
+import {sensitiveModelInput} from './source-checks.ts';
 import type {VoiceWork,VoiceResult} from './voice-work.ts';
 
 type Selection={fileIds:string[];instruction:string;expectedTaskRevision:string};
-type Draft={connected?:'primary'|'fallback';selection:Selection;basis:string;previewDigest:string;files:Data[];check:Data;repair?:{key:string;expiresAt:number}};
+const languages=new Map([['ts','TypeScript'],['cts','TypeScript'],['mts','TypeScript'],['tsx','TypeScript'],
+  ['js','JavaScript'],['mjs','JavaScript'],['cjs','JavaScript'],['jsx','JavaScript'],
+  ['py','Python'],['go','Go'],['swift','Swift'],['rs','Rust'],['java','Java']]);
+const privateName=/(?:config|credential|password|passwd|secret|token|private[_. -]?key|settings|keystore|keychain|apikey|api[_-]key|environment|(?:^|[/. _-])(?:env|auth|vault|keys?|certs?|pem|profile|deploy|gradle|webpack|gulpfile|gruntfile)(?:[/. _-]|$))/iu;
+export const sourceSelection='Choose distinct source snapshots in one language. Use TypeScript implementations, JavaScript, Python, Go, Swift, Rust or Java. Keep configuration and sensitive files out of Code requests.';
+export function sourceLanguage(files:Data[]){
+  const kinds=files.map(file=>{
+    if(file.kind!=='source'||file.conflict||typeof file.name!=='string'||sensitive(file.name)||
+       privateName.test(file.name.normalize('NFKC'))||/\.d\.[cm]?ts$/iu.test(file.name))return;
+    const suffix=/\.([a-z]+)$/u.exec(file.name)?.[1];
+    return suffix&&languages.get(suffix);
+  });
+  return kinds.length>0&&kinds.every(language=>language===kinds[0])?kinds[0]:undefined;
+}
+
+function coverage(language:string){
+  return language==='TypeScript'?'TypeScript and syntax checks are required before saving.':
+    language==='JavaScript'?'JavaScript parsing only. No type checking. Saving by voice requires a second, classic script syntax check.':
+    language+' proposal only. No syntax or type checker is available. Review manually in Files before saving.';
+}
+
+type Draft={connected?:'primary'|'fallback';selection:Selection;basis:string;previewDigest:string;files:Data[];language:string;check?:Data;repair?:{key:string;expiresAt:number}};
 export const expiredCorrection='The correction expired. No files were saved. Say list files and request a fresh coordinated draft.';
 
 function findings(draft:Draft){
-  const {check,files}=draft;
-  const diagnostics:string[]=check.findings.map((f:Data)=>
+  const {check,files,language}=draft;
+  const diagnostics:string[]=(check?.findings??[]).map((f:Data)=>
     f.status+' TS'+f.code+' in '+f.name+' line '+f.line+', column '+f.column+'. '+f.message);
   const problems=files.filter(f=>f.checks.status!=='clear').map(f=>
     f.name+'. '+(f.checks.issues.join(' ')||f.checks.summary));
-  const clean=check.status==='clear'&&!!check.checkDigest&&!problems.length;
+  const supported=language==='JavaScript'?check?.coverage==='syntax':language==='TypeScript'&&check?.coverage==='types';
+  const clean=!problems.length&&supported&&check?.status==='clear'&&!!check.checkDigest;
   const next=clean?'Say save coordinated draft to review the private changes.':
-    draft.repair?(Date.now()>=draft.repair.expiresAt?expiredCorrection:'Say fix type errors to review one correction.'):'Review the selection manually in Files.';
-  const summary=[check.summary,diagnostics[0],problems[0],'No project tests ran.',next].filter(Boolean).join(' ');
-  const detail=[check.compiler,check.summary,...diagnostics,...(check.truncated?['Additional findings omitted.']:[]),...problems,
+    draft.repair?(Date.now()>=draft.repair.expiresAt?expiredCorrection:'Say fix type errors to review one correction.'):
+    ['JavaScript','TypeScript'].includes(language)?'Review the selection manually in Files.':'';
+  const status=check?.summary??coverage(language);
+  const summary=[status,diagnostics[0],problems[0],'No project tests ran.',next].filter(Boolean).join(' ');
+  const detail=[check?.compiler??language,status,...diagnostics,...(check?.truncated?['Additional findings omitted.']:[]),...problems,
     'No project code or tests ran.',...files.map(f=>f.diff||f.name+' unchanged.')].join('\n');
   return {summary,detail,clean};
 }
@@ -38,7 +63,8 @@ export async function coordinatedDraft(w:VoiceWork,action:'propose'|'inspect'|'r
   }
   const repair=action==='repair';
   const grant=repair?prior?.repair:undefined;
-  if(repair&&!grant)return {summary:'No eligible correction remains. Review the TypeScript checks in Files.'};
+  if(repair&&!grant)return {summary:prior?.language!=='TypeScript'?'Automatic correction is limited to eligible TypeScript errors. '+coverage(prior!.language):
+    'No eligible correction remains. Review the TypeScript checks in Files.'};
   const input=selection??prior!.selection;
   const fields={...input,...(grant&&{repairKey:grant.key})};
   function currentGrant(){
@@ -61,20 +87,24 @@ export async function coordinatedDraft(w:VoiceWork,action:'propose'|'inspect'|'r
   }
   const opened=await read('delivery.changeOpen',fields);
   if(!selection&&opened.basis!==prior!.basis)stale();
+  const language=sourceLanguage(opened.files);
+  if(!language)return {summary:sourceSelection};
+  if(prior&&!selection&&prior.language!==language)stale();
   if(action==='inspect')return inspect(prior!);
   if(action==='save'){
     const draft=prior!;
     const {clean,detail,summary:status}=findings(draft);
-    if(!clean)return {summary:'Saving by voice requires clear type and syntax checks. '+status,detail,
+    if(!clean)return {summary:(language==='TypeScript'?'Saving by voice requires clear type and syntax checks. ':'No files were saved. ')+status,detail,
       ...(draft.connected&&{workCodeAnswer:true as const})};
     const files=draft.files.filter(f=>f.diff);
     if([...opened.files,...files].some(f=>/\r(?!\n)/.test(f.text)))
       return {summary:'Review bare carriage returns in Files before saving.',detail};
     const edits=draft.files.map(({fileId,text})=>({fileId,text}));
     const save={...input,basis:draft.basis,previewDigest:draft.previewDigest,edits};
-    const summary='TypeScript and syntax checks clear for this selection. No project tests ran.';
+    const summary=language==='JavaScript'?'Classic JavaScript syntax checked. No type checks or project tests ran.':
+      'TypeScript and syntax checks clear for this selection. No project tests ran.';
     return w.review('Save private coordinated draft.',detail,
-      {op:'delivery.changeSave',summary,files,save,checkDigest:draft.check.checkDigest},async()=>{
+      {op:'delivery.changeSave',summary,files,save,checkDigest:draft.check?.checkDigest},async()=>{
         const saved=await w.call('delivery.changeSave',save);
         delete w.state.coordinated;
         // A single-file undo can no longer describe the last voice save.
@@ -96,28 +126,33 @@ export async function coordinatedDraft(w:VoiceWork,action:'propose'|'inspect'|'r
   if(request.format!=='coordinated-v1'||request.context!==JSON.stringify({targets})||
     files.length<1||files.length>6||files.length!==input.fileIds.length||files.some((f,i)=>f.fileId!==input.fileIds[i]||f.kind!=='source'))stale();
   const {plan}=code;
-  const label=(repair?'Request one correction':'Request a coordinated draft')+
+  const label=(repair?'Request one correction':'Request a coordinated '+language+' draft')+
     (plan?' from connected Code.':' from on-device Code, '+code.model+'.');
   const contents=[request.text,...files.map((f,i)=>'Source '+(i+1)+' · '+f.name+'\n'+f.text)].join('\n\n');
-  if(sensitive(contents))return {summary:'Review sensitive text manually in Files. No model was called.'};
+  if(sensitive(contents)||sensitiveModelInput(contents))return {summary:'Review sensitive text manually in Files. No model was called.'};
   const destination=plan?['Send the instruction and the contents of '+files.length+' selected '+(files.length===1?'file.':'files.')+' File labels stay here.',
     'Primary · '+plan.model+' · '+plan.destination,plan.fallback?
       'If unavailable, send the same request to '+plan.fallback.model+' · '+plan.fallback.destination:'No fallback.']:[];
-  const detail=[label,...destination,'No files will be saved.',contents].join('\n\n');
+  const limits=coverage(language);
+  const detail=[label,...destination,limits,'No files will be saved.',contents].join('\n\n');
   currentGrant();
-  return w.review(label,detail,{op:'voice.coordinated',plan,request,files,fields,basis:opened.basis,repairExpiresAt:grant?.expiresAt},async()=>{
+  return w.review(label,detail,{op:'voice.coordinated',plan,request,files,fields,limits,basis:opened.basis,repairExpiresAt:grant?.expiresAt},async()=>{
     // Consume a single repair attempt even if the response cannot be parsed.
     currentGrant();
     if(repair)delete prior!.repair;
     const {text:proposal,usedFallback}=await code.generate(request);
     const result=await read('delivery.changePreview',{...fields,basis:opened.basis,proposal});
-    if(!result.typeCheck||result.basis!==opened.basis)stale();
-    const {repair:correction,...check}=result.typeCheck;
-    const draft:Draft={selection:input,basis:result.basis,previewDigest:result.previewDigest,
+    if(!!result.typeCheck!==['TypeScript','JavaScript'].includes(language)||result.basis!==opened.basis||!result.previewDigest||
+      result.files.length!==files.length||result.files.some((file:Data,i:number)=>file.fileId!==files[i].fileId||
+        file.name!==files[i].name||file.kind!=='source'||file.checks?.version!==1||file.checks.executed!==false||
+        !Array.isArray(file.checks.issues)||file.checks.status==='clear'&&file.checks.issues.length))stale();
+    const {repair:correction,...check}=result.typeCheck??{};
+    const draft:Draft={selection:input,basis:result.basis,previewDigest:result.previewDigest,language,
       ...(plan&&{connected:usedFallback?'fallback':'primary'}),
-      files:result.files,check,...(!repair&&correction?.key&&Number.isSafeInteger(correction.expiresAt)&&
+      files:result.files,check:result.typeCheck?check:undefined,...(!repair&&correction?.key&&Number.isSafeInteger(correction.expiresAt)&&
         {repair:{key:correction.key,expiresAt:correction.expiresAt}})};
-    if(sensitive(findings(draft).detail))return {summary:'The result may contain sensitive text. I discarded the new proposal. No files were saved.'};
+    if(result.files.some((file:Data)=>sensitive(file.text)||sensitiveModelInput(file.text))||sensitive(findings(draft).detail))
+      return {summary:'The result may contain sensitive text. I discarded the new proposal. No files were saved.'};
     w.state.coordinated=draft;
     return inspect(draft);
   });

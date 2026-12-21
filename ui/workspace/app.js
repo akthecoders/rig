@@ -1,5 +1,5 @@
 import {ic,rmark,mountOrb} from './art.js';
-import {esc,home,workFrame,reportFrame,taskLabel,icon,button,item,chart,bindChart,retryPlot,reviewFrame,workItem,assistantInput,assistantLayouts,assistantPanels} from './views.js';
+import {esc,home,workFrame,reportFrame,taskLabel,icon,button,item,chart,bindChart,retryPlot,reviewFrame,workItem,assistantInput,assistantLayouts,assistantPanels,canReadReply} from './views.js';
 import {renderReport} from './reports.js';
 import {createSpeech,isEndRequest} from './speech.js';
 import {FileWorkspace} from './files.js';
@@ -39,22 +39,34 @@ const error=e=>note(e.message||'The action failed. Refresh to inspect the saved 
 async function api(path,body={},reviewedRevision,signal){
   const audio=path==='transcribe';
   const afterChange=path==='workspace'?watchTaskChange(body):undefined;
-  const r=await fetch('/api/'+path,{method:'POST',headers:{'content-type':audio?'audio/wav':'application/json','x-rig-session':key,...((reviewedRevision||mode.revision)?{'x-rig-revision':reviewedRevision||mode.revision}:{})},
+  const revision=reviewedRevision||mode.revision;
+  const r=await fetch('/api/'+path,{method:'POST',headers:{'content-type':audio?'audio/wav':'application/json','x-rig-session':key,...(revision?{'x-rig-revision':revision}:{})},
     body:audio?body:JSON.stringify(body),signal});
   if(r.ok&&path==='speak')return r.blob();
   const result=await r.json();
+  if(r.status===409&&revision===mode.revision&&['transcribe','ask','speak'].includes(path)){
+    // Another client changed Settings. Drop this request, even if a later
+    // settings read succeeds. A fresh send always needs a new user action.
+    void settingsChanged().catch(error);
+    note('Settings changed. Review the current providers before sending again.');
+  }
   if(!r.ok)throw Object.assign(Error(result.error),{accessLost:result.code==='ACCESS_LOST'});
   afterChange?.(result);
   return result;
 }
-let conversation,audioEpoch=0,interruptions=false;
+let conversation,audioEpoch=0,interruptions=false,audioRequests=new AbortController();
+let dictation,dictationSend;
 const foreground=()=>!document.hidden&&document.hasFocus();
 function pauseAudio(){
   audioEpoch++;
+  clearTimeout(dictationSend);
+  audioRequests.abort();
+  audioRequests=new AbortController();
   endConversation();
   speech.cancel();
 }
-const speech=createSpeech(api,e=>{if(conversation)endConversation();error(e)});
+const speech=createSpeech((path,body)=>api(path,body,mode.revision,audioRequests.signal),
+  e=>{if(conversation)endConversation();error(e)});
 function endConversation(redraw=true){
   if(!conversation)return;
   conversation=undefined;
@@ -72,7 +84,7 @@ async function converse(){
   }
   if(!foreground())return;
   const turn=conversation={left:5,local:mode.talkLocal,interruptions:mode.talkLocal&&interruptions};
-  if(turn.local)void api('warm').catch(()=>{});
+  if(turn.local||mode.speakLocal||mode.chatLocal)void api('warm',{},mode.revision,audioRequests.signal).catch(()=>{});
   assistant();
   await record(turn);
 }
@@ -94,15 +106,16 @@ function cancelQuestion(){
   questionRequest?.abort();
   questionRequest=undefined;
   if(thinking&&chat.at(-1)?.role==='user')chat.pop();
+  if(!query)dictation=undefined;
   thinking=false;
 }
 const rpc=(op,data={},projectId)=>api('workspace',{op,input:op==='project.list'?{}:{contextId:account.contextId,...data},projectId});
 const scoped=(op,data={})=>rpc(op,{taskId:task.taskId,workItemId:task.workItemId,sessionId,...data},project.id);
-async function pages(op,field,args={},scope=false){
+async function pages(op,field,args={},scope=false,projectId=project?.id){
   const all=[];
   let cursor;
   do{
-    const result=await (scope?scoped(op,{...args,cursor}):rpc(op,{...args,cursor},project.id));
+    const result=await (scope?scoped(op,{...args,cursor}):rpc(op,{...args,cursor},projectId));
     all.push(...result[field]);
     cursor=result.nextCursor;
   }while(cursor);
@@ -114,7 +127,10 @@ function rememberView(){
   const bound={personal,screen,account,project,rows,task,sessionId,checkpoint,checkpointDraft,documents,paper,documentDraft,threads,tab,scope,inbox,lab,flow,check,bodyMode,filter,policy,series,focus,askPanel,filesAvailable,fileId,fileLine,fileBasis};
   return ()=>{({personal,screen,account,project,rows,task,sessionId,checkpoint,checkpointDraft,documents,paper,documentDraft,threads,tab,scope,inbox,lab,flow,check,bodyMode,filter,policy,series,focus,askPanel,filesAvailable,fileId,fileLine,fileBasis}=bound)};
 }
-sheet.addEventListener('cancel',e=>{if(working)e.preventDefault()});
+sheet.addEventListener('cancel',e=>{
+  if(working){e.preventDefault();return}
+  if(sheet.querySelector('#private-command'))dismissCommands();
+});
 function modal(title,fields,submit,save){
   colorSheet();
   sheet.innerHTML=`<form class="stack"><h2 id="sheet-title">${esc(title)}</h2>${fields}<div class="actions"><button type="submit" class="primary">${esc(submit)}</button>${btn('cancel','Cancel')}</div></form>`;
@@ -219,6 +235,7 @@ function setScreen(page){
 
 }
 function resetChat(){
+  clearTimeout(dictationSend);dictation=undefined;
   endConversation(false);cancelQuestion();chat=[];result=undefined;query='';attach=false;speech.cancel();visual.voice=false;
 }
 function lockWorkspace(reason){
@@ -268,9 +285,9 @@ function setCheckpointDraft(next){
   const own=next.drafts.filter(d=>d.sessionId===sessionId);
   checkpointDraft=own.find(d=>d.draftId===checkpointDraft?.draftId)||(own.length===1?own[0]:undefined);
 }
-async function refresh(){
+async function refresh(resumed){
   const stepRead=cancelStepRead();
-  const snapshot=await scoped('session.resume');
+  const snapshot=resumed??await scoped('session.resume');
   const {checkpoint:next,listing,flows}=snapshot;
   filesAvailable=!!snapshot.files;
   documents=[...listing.documents];
@@ -292,11 +309,34 @@ async function refresh(){
   flow=latest;
 }
 const taskIds=t=>({taskId:t.taskId,workItemId:t.workItemId});
-async function openTask(t,chosenSession,after){
+async function openTask(t,chosenSession,after,intakeCheck){
   if(!t?.taskId)throw Error('This task is no longer available.');
   const same=validIds(task,t);
   const ids=taskIds(t);
   const state=await rpc('work.get',ids,t.projectId);
+  let resumed;
+  if(intakeCheck){
+    // Keep the original command context until the exact intake, its
+    // task and project have all been checked. Never enter session.open.
+    intakeCheck();
+    const destination=account.projects.find(p=>p.id===t.projectId);
+    if(!adaptiveProject(destination)||typeof chosenSession!=='string'||!chosenSession||
+       state.incoming?.sessionId!==chosenSession||!state.sessions.some(s=>s.sessionId===chosenSession))
+      throw Error('The original intake session changed. List assignments again.');
+    const nextRows=await pages('work.list','items',{},false,t.projectId);
+    intakeCheck();
+    resumed=await rpc('session.resume',{...ids,sessionId:chosenSession},t.projectId);
+    const fresh=await rpc('project.get',{},t.projectId);
+    intakeCheck();
+    if(!adaptiveProject(fresh)||['id','localRevision','checkoutGeneration'].some(key=>fresh[key]!==destination[key])||
+       !nextRows.some(row=>validIds(row,t))||resumed.sessionId!==chosenSession||
+       resumed.checkpoint?.incoming?.sessionId!==chosenSession||resumed.checkpoint.taskId!==t.taskId||
+       resumed.checkpoint.workItemId!==t.workItemId||resumed.taskRevision!==state.taskRevision||
+       resumed.checkpointRevision!==state.checkpointRevision)
+      throw Error('The assignment changed. List assignments again.');
+    if(project?.id!==destination.id)personal=undefined;
+    project=destination;rows=nextRows;
+  }
   if(chosenSession&&!state.sessions.some(entry=>entry.sessionId===chosenSession))
     throw Error('This session is no longer available.');
   if(!chosenSession&&!same&&state.sessions.length>1){
@@ -310,7 +350,8 @@ async function openTask(t,chosenSession,after){
   const changed=!same||selectedSession!==sessionId;
   if(changed)clearTask();
   task=canonical;sessionId=selectedSession;
-  await refresh();
+  await refresh(resumed);
+  if(intakeCheck&&supportsPreferences(project))await readPreferences(project).catch(e=>{if(e.accessLost)throw e});
   if(changed){
     tab=task.kind==='design'?'docs':task.kind==='incident'?'signals':'checkpoint';
     if(account.projects.find(p=>p.id===t.projectId)?.lab&&project.enabled&&!mode.central&&['DEV-284','INC-42'].includes(task.reference)){
@@ -330,14 +371,17 @@ function chooseSession(t,sessions,after){
       new Date(session.opened).toLocaleString()+(session.hasDraft?' · Saved draft':''),i)).join('')}
     ${item('session-new','plus','Start a new session','Create an independent working session')}</div>`);
 }
-async function enter(t,intent='open',chosenSession){
-  const pendingQuery=query;
+async function enter(t,intent='open',chosenSession,intakeCheck){
+  const pendingQuery=query,pendingDictation=dictation,reviewed=providerCheck;
   const target=account.projects.find(p=>p.id===t?.projectId);
   if(!target)throw Error('Refresh the project list and try again.');
-  if(!await openTask(t,chosenSession,id=>enter(t,intent,id)))return;
+  if(!await openTask(t,chosenSession,id=>enter(t,intent,id),intakeCheck))return;
   if(scope&&scope!==project.id)scope=project.id;
   if(intent==='attach'){
-    query=pendingQuery;attach=true;assistant();return;
+    if(reviewed===providerCheck){
+      query=pendingQuery;dictation=pendingDictation;attach=true;
+    }else query=pendingDictation?.typed??pendingQuery;
+    assistant();return;
   }
   workspace();
 }
@@ -894,6 +938,8 @@ function content(){
 function fit(el){el.style.height='auto';el.style.height=Math.min(156,el.scrollHeight)+'px'}
 function assistantState(){
   return {projectName:displayProject()?.name,tasks:scopedTasks(),chat,result,mode,task,attach,paper,query,spoken,talk,thinking,
+    savedContext:task&&attach&&checkpoint?{revision:checkpoint.checkpointRevision,
+      fields:{Title:task.title,...Object.fromEntries(Object.entries(checkpointFields).map(([key,label])=>[label,checkpoint.checkpoint[key]]))}}:undefined,
     researchAvailable:supportsAdaptive('research.v1'),
     paused:visual.paused,interruptions,handsFree:conversation?.left??0,layout,pins,preferenceHint:personal?.projectId===scope?preferenceNotice(personal?.state):''};
 }
@@ -918,7 +964,8 @@ function assistant(){
 function bindAssistant(){
   if($('#attach'))$('#attach').onchange=e=>{
     attach=e.target.checked;
-    if(chat.length){chat=[];result=undefined;speech.silence();assistant()}
+    if(chat.length){chat=[];result=undefined;speech.silence()}
+    assistant();$('#attach')?.focus();
   };
   if($('#talk'))$('#talk').onchange=e=>{
     talk=e.target.checked;
@@ -929,7 +976,17 @@ function bindAssistant(){
   if($('#spoken'))$('#spoken').onchange=e=>{spoken=e.target.checked;if(!spoken)speech.silence()};
   const q=$('#query');
   if(innerWidth<720)q.placeholder='Ask Rig…';
-  q.oninput=()=>{query=q.value;fit(q)};
+  let replacesTranscript=false;
+  q.onbeforeinput=e=>{
+    replacesTranscript=!!dictation&&e.inputType?.startsWith('insert')&&q.selectionStart===0&&q.selectionEnd===q.value.length;
+  };
+  q.oninput=()=>{
+    clearTimeout(dictationSend);
+    query=q.value;
+    if(!query||query===dictation?.typed||replacesTranscript)dictation=undefined;
+    replacesTranscript=false;
+    fit(q);
+  };
   q.onkeydown=e=>{
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('[data-act=send]').click()}
     if(e.key==='Escape')speech.cancel();
@@ -969,17 +1026,31 @@ function speechState(state){
 }
 async function ask(explicit){
   if(thinking||recording||starting||transcribing)return;
+  clearTimeout(dictationSend);
+  const transcript=explicit?undefined:dictation,speechRevision=mode.revision;
+  if(transcript&&transcript.revision!==speechRevision){
+    query=transcript.typed;dictation=undefined;assistant();
+    return note('Settings changed. Dictate again with the current settings.');
+  }
   const text=(explicit||query).trim();
   if(!text){$('#query').focus();return}
   speech.silence();
-  const history=chat.slice(-6).map(({role,content})=>({role,content}));
-  // Limit model context to the fields the user can see in the checkpoint editor.
-  const context=attach&&task?JSON.stringify({title:task.title,...Object.fromEntries(
-    Object.keys(checkpointFields).map(k=>[k,checkpoint.checkpoint[k]]))}).slice(0,6000):'';
   const revision=checkpoint?.checkpointRevision;
+  const context=!!(attach&&task&&sessionId);
+  const attachmentBasis=context?JSON.stringify([jobKey(),revision,project.grantRevision]):undefined;
+  const previous=chat.slice(-6),privateHistory=previous.some(turn=>turn.privateAnswer);
+  // A checkpoint answer is itself private. Do not include it in history
+  // after detaching, switching tasks or changing checkpoint revision.
+  const includeHistory=!privateHistory||previous.every(row=>!row.privateAnswer||
+    attachmentBasis&&row.attachmentBasis===attachmentBasis||mode.talkLocal&&!row.attachmentBasis);
+  const history=includeHistory?previous.map(({role,content})=>({role,content})):[];
   const current=run,turn=conversation,audio=audioEpoch;
-  async function narrate(message){
-    if(audio!==audioEpoch||!foreground())return;
+  async function narrate(message,privateAnswer){
+    if(audio!==audioEpoch||speechRevision!==mode.revision||!foreground())return;
+    if(!canReadReply({role:'assistant',speechRevision,privateAnswer},mode)){
+      if(turn)endConversation();
+      return note('Read this private answer in Rig. Playback requires on-device speech.');
+    }
     if(!turn)return speech.play(message);
     assistant();
     $('#speech-status').textContent='Preparing voice · Microphone off';
@@ -992,7 +1063,7 @@ async function ask(explicit){
     else if(outcome)nextRecording(turn);
     else endConversation();
   }
-  requests=[text,...requests.filter(x=>x!==text)].slice(0,12);
+  requests=[{text,transcript},...requests.filter(row=>row.text!==text)].slice(0,12);
   const filter=askPanel?project.id:scope;
   const request={text,surface:'web'};
   if(result?.choices?.length&&result.turnId)request.previousTurnId=result.turnId;
@@ -1004,6 +1075,7 @@ async function ask(explicit){
   try{
     const route=await rpc('assistant.route',request,filter);
     if(current!==run)return;
+    if(speechRevision!==mode.revision)throw Error('Settings changed. Review the selected providers before sending again.');
     if(route.intent==='switch'||route.intent==='navigation'){
       if(turn)endConversation();
       else{thinking=false;assistant()}
@@ -1021,12 +1093,9 @@ async function ask(explicit){
       }else if(!mode.chat&&route.status==='unavailable'){
         result.summary='No matching work. Search by title or ID, or enable a chat model in Settings for general questions.';
       }
-      const privateResult=route.contextual||result.choices.length;
-      if(privateResult&&!mode.speakLocal&&turn){
-        await narrate('Your workspace answer is ready to read in Rig.');
-      }else if(mode.speak&&(spoken||turn)&&(!privateResult||mode.speakLocal)){
+      if(mode.speak&&(spoken||turn)){
         const titles=result.choices.slice(0,3).map(t=>t.title).filter(title=>!result.summary.includes(title)).join('. ');
-        await narrate((result.summary+' '+titles).trim().slice(0,1600));
+        await narrate((result.summary+' '+titles).trim().slice(0,1600),route.contextual||result.choices.length>0);
       }
     }else{
       chat.push({role:'user',content:text});assistant();
@@ -1048,15 +1117,17 @@ async function ask(explicit){
       questionRequest=controller;
       let r;
       try{
-        r=await api('ask',{text,history,context,workspace},undefined,controller.signal);
+        const checkpoint=context?{contextId:account.contextId,turnId:route.turnId,checkpointRevision:revision}:undefined;
+        r=await api('ask',{text,history,context:'',workspace,checkpoint},speechRevision,controller.signal);
       }finally{
         if(questionRequest===controller)questionRequest=undefined;
       }
       if(current!==run)return;
       await checkRevision();
       if(current!==run)return;
-      chat.push({role:'assistant',content:r.text,...(r.usedFallback===true&&{fallbackModel:r.model})});
-      if(mode.speak&&(spoken||turn))await narrate(r.text);
+      const privateAnswer=!!(context||workspace||includeHistory&&privateHistory||route.contextual||route.choices?.length);
+      chat.push({role:'assistant',content:r.text,privateAnswer,attachmentBasis,speechRevision,...(r.usedFallback===true&&{fallbackModel:r.model})});
+      if(mode.speak&&(spoken||turn))await narrate(r.text,privateAnswer);
     }
   }catch(e){
     if(current!==run)return;
@@ -1065,7 +1136,10 @@ async function ask(explicit){
     if(turn)endConversation();
     throw e;
   }finally{
-    if(current===run)thinking=false;
+    if(current===run){
+      thinking=false;
+      if(!explicit&&!query&&dictation===transcript)dictation=undefined;
+    }
     if(assistantActive()&&current===run){assistant();$('#query')?.focus({preventScroll:true})}
   }
 }
@@ -1080,19 +1154,24 @@ function record(turn){
   $('#speech-status').textContent='Starting microphone…';
   return speech.start(receiveTranscript(turn,audio),speechState,!!turn,null,!!turn?.local);
 }
-function receiveTranscript(turn,audio){
+function receiveTranscript(turn,audio,revision=mode.revision){
   return text=>{
-    if(audio!==audioEpoch||!foreground()||!$('#query')||turn&&turn!==conversation)return;
+    if(audio!==audioEpoch||revision!==mode.revision||!foreground()||!$('#query')||turn&&turn!==conversation)return;
     if(turn&&isEndRequest(text)){
       endConversation();
       note('Conversation ended.');
       return;
     }
+    dictation??={revision,typed:query};
     const next=(query+' '+text).trim();
     query=next.slice(0,1000);$('#query').value=query;fit($('#query'));$('#query').focus();
     if(next.length>1000){endConversation();note('Dictation truncated to 1,000 characters. Review before sending.');return}
     const epoch=run;
-    if(talk||turn)setTimeout(()=>{if(epoch===run&&audio===audioEpoch&&foreground()&&$('#query')&&query===next)ask().catch(e=>e.accessLost?lockWorkspace(e):error(e))},0);
+    clearTimeout(dictationSend);
+    if(talk||turn)dictationSend=setTimeout(()=>{
+      if(epoch===run&&audio===audioEpoch&&revision===mode.revision&&(turn?turn===conversation:talk)&&
+        foreground()&&$('#query')&&query===next)ask().catch(e=>e.accessLost?lockWorkspace(e):error(e));
+    },0);
   };
 }
 
@@ -1125,6 +1204,11 @@ function resetCommands(){
   const previous=commandStream,active=commandActive;
   commandStream=crypto.randomUUID();commandActive=false;
   if(active)return rpc('assistant.endDrive',{stream:previous});
+}
+function dismissCommands(){
+  if(!sheet.querySelector('#private-command'))return;
+  sheet.replaceChildren();
+  void resetCommands()?.catch(()=>{});
 }
 let commandDiscussion;
 view.addEventListener('focusin',event=>{
@@ -1213,6 +1297,9 @@ async function privateRun(){
   ensureCurrent();
   if(result.permit){
     result=await rpc('assistant.commandConfirm',{...binding,permit:result.permit},p);
+    // A settings receipt invalidates consent even if the window changed
+    // while we were waiting for confirmation or recovering a lost reply.
+    if(result.settingsChanged||result.recovered)await settingsChanged();
     ensureCurrent();
   }
   if(result.recovered)return privatePrompt({summary:'Previous action recorded. Refresh before continuing.'});
@@ -1223,6 +1310,8 @@ async function privateRun(){
     return action('project-open',index);
   }
   if(result.selectTask){
+    if(result.selectTask.sessionId!==undefined)
+      return enter(result.selectTask,'open',result.selectTask.sessionId,ensureCurrent);
     await directory();
     const row=inbox.find(t=>validIds(t,result.selectTask)&&t.projectId===result.selectTask.projectId);
     if(!row)throw Error('Task no longer available.');
@@ -1584,7 +1673,7 @@ async function engineeringAction(id,index){
 }
 async function action(id,i){
   switch(id){
-    case 'close':case 'cancel':sheet.close();return;
+    case 'close':case 'cancel':dismissCommands();sheet.close();return;
     case 'private-command':return privatePrompt();
     case 'private-compare':{
       const comparison=comparisons.get(sheet.querySelector('[data-act=private-compare]'));
@@ -1593,7 +1682,7 @@ async function action(id,i){
       return privatePrompt(undefined,comparison);
     }
     case 'private-run':return privateRun();
-    case 'private-end':await resetCommands();return note('Private command session ended.');
+    case 'private-end':sheet.replaceChildren();await resetCommands();return note('Private command session ended.');
     case 'settings':return menu();
     case 'providers':sheet.close();return openSettings();
     case 'inbound-open':return enter(task,'open',checkpoint.incoming.sessionId);
@@ -1695,8 +1784,10 @@ async function action(id,i){
     case 'motion':visual.paused=!visual.paused;assistant();$('[data-act=motion]')?.focus();return;
 
     case 'history':
-      recent=requests.slice();return popup('Recent requests',`<small>Only in this tab</small><div class="dialoglist">${recent.map((text,i)=>item('recall','hist',text,'',i)).join('')||'<p>No requests yet.</p>'}</div>`);
-    case 'recall':query=recent[i];assistant();$('#query').focus();return;
+      recent=requests.slice();return popup('Recent requests',`<small>Only in this tab</small><div class="dialoglist">${recent.map(({text},i)=>item('recall','hist',text,'',i)).join('')||'<p>No requests yet.</p>'}</div>`);
+    case 'recall':
+      if(!recent[i])return;
+      query=recent[i].text;dictation=recent[i].transcript;assistant();$('#query').focus();return;
     case 'all':await directory();return findWork();
     case 'attach':await directory();return findWork('attach-task');
     case 'open':return enter(scopedTasks()[i]);
@@ -1905,7 +1996,9 @@ async function action(id,i){
     case 'send':return ask();
     case 'guide-help':return popup('Guide & offline browser',`<div class="stack"><p>In Rig for Mac, open a supported task in Workspace. Choose <strong>Guide & Act</strong> to highlight a control or approve one navigation step. Choose <strong>Open offline browser</strong> to try the built-in practice pages.</p><p>These tools stay inside Rig. They cannot open live websites, control this browser or use other apps.</p>${btn('close','Done')}</div>`);
     case 'silence':audioEpoch++;return speech.silence();
-    case 'listen':return speech.play(chat[i].content);
+    case 'listen':
+      if(!canReadReply(chat[i],mode))return note('Playback is unavailable for this answer.');
+      return speech.play(chat[i].content);
     case 'clear':resetChat();requests=[];recent=[];assistant();break;
     case 'apply':case 'append':{
       const text=chat[i].content;
@@ -2059,13 +2152,33 @@ window.addEventListener('hashchange',e=>{
     }
   }).finally(()=>working=view.inert=false);
 });
-let settingsWindow,settingsScope;
+let settingsWindow,settingsScope,providerCheck=0;
+function clearProviderConsent(){
+  if(dictation)query=dictation.typed;
+  dictation=undefined;
+  endConversation(false);pauseAudio();cancelQuestion();
+  chat=[];result=undefined;interruptions=spoken=talk=attach=false;
+  requests=requests.filter(row=>!row.transcript);
+  recent=[];
+  if(sheet.open&&sheet.querySelector('[data-act=recall]')){sheet.close();sheet.replaceChildren()}
+}
 async function updateProviders(){
+  const check=++providerCheck;
   const routing=await api('provider-status');
-  if(mode.revision&&mode.revision!==routing.revision){
-    endConversation(false);speech.cancel();cancelQuestion();chat=[];result=undefined;interruptions=spoken=talk=attach=false;
-  }
-  Object.assign(mode,{chatDestination:undefined,workChat:undefined,speakLocal:false},routing,{voice:routing.chat,mcp:!mode.central&&(mode.launchMcp||routing.connectors>0)});
+  if(check!==providerCheck)return;
+  if(mode.revision&&mode.revision!==routing.revision)clearProviderConsent();
+  Object.assign(mode,{revision:undefined,chatDestination:undefined,workChat:undefined,speakLocal:false,talkLocal:false,chatLocal:false},
+    routing,{voice:routing.chat,mcp:!mode.central&&(mode.launchMcp||routing.connectors>0)});
+}
+async function settingsChanged(){
+  // Invalidate queued transcript sends and playback before waiting for the
+  // new status. A failed refresh cannot restore the previous permissions.
+  clearProviderConsent();
+  Object.assign(mode,{voice:false,revision:undefined,chat:false,speak:false,transcribe:false,code:false,rewrite:false,
+    speakLocal:false,talkLocal:false,chatLocal:false,audioLocal:false,chatDestination:undefined,workChat:undefined,workCode:undefined});
+  if(assistantActive())assistant();
+  await updateProviders();
+  if(assistantActive())assistant();
 }
 function openSettings(){
   settingsScope=jobKey();
@@ -2075,7 +2188,7 @@ function openSettings(){
 window.addEventListener('message',async event=>{
   if(!settingsWindow||event.origin!==location.origin||event.source!==settingsWindow)return;
   if(event.data?.type==='rig-settings'){
-    try{await updateProviders();if(assistantActive())assistant();note('Model and connector settings refreshed.')}catch(e){error(e)}
+    try{await settingsChanged();note('Model and connector settings refreshed.')}catch(e){error(e)}
   }
   if(event.data?.type!=='rig-navigate')return;
   if(!settingsScope||settingsScope!==jobKey()||!task||screen!=='workspace'||board.active||working||sheet.open||editing||files.dirty||files.formDirty)
@@ -2104,7 +2217,9 @@ function journeyPanel(){
     }});
 }
 function adaptivePanel(pane,initialGoalId){
-  const target=screen==='workspace'?project:displayProject()||project;
+  const chosen=screen==='workspace'?project:displayProject();
+  const target=chosen||project;
+  const researchProject=adaptiveProject(chosen)?chosen:undefined;
   const profileId=account.profileId,contextId=account.contextId,projectId=target?.id,originalScreen=screen;
   const ids=screen==='workspace'&&project?.id===target?.id&&task&&sessionId?{...taskIds(task),sessionId}:undefined;
   const taskRevision=ids?task.taskRevision:undefined;
@@ -2129,12 +2244,14 @@ function adaptivePanel(pane,initialGoalId){
     finally{working=view.inert=false}
   };
   adaptive.open(pane,{current,panes:available,projectLabel:target?.name,taskLabel:ids?task.title:undefined,taskKind:ids?task.kind:undefined,
-    taskRevision,initialGoalId,providerCall:api,
+    taskRevision,initialGoalId,providerCall:api,researchLabel:researchProject?.name,
     intakeAvailable:!mode.central&&canMap(target),comparisonAvailable:!mode.central,accessLost:lockWorkspace,
-    call:(op,input={},signal)=>{
+    call:(op,input={},signal,researchScope)=>{
       const research=op.startsWith('research.');
+      if(research&&researchScope==='project'&&!researchProject)throw Error('Reopen the selected project before searching.');
+      const researchId=researchScope==='project'?researchProject.id:undefined;
       const sessionBound=/^(goal|skill|delivery|file|document)\./.test(op)||op==='context.import';
-      return api('workspace',{op,projectId:research?undefined:projectId,input:{contextId,...(sessionBound?ids:{}),...input}},undefined,signal);
+      return api('workspace',{op,projectId:research?researchId:projectId,input:{contextId,...(sessionBound?ids:{}),...input}},undefined,signal);
     },
     openHit:hit=>navigateFromPanel(async()=>{hits=[hit];await action('open-hit',0)}),
     openInbox:()=>navigateFromPanel(()=>action('inbox')),

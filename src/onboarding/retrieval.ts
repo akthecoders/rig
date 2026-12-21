@@ -66,6 +66,14 @@ export function libraryPassages(view:Pick<NonNullable<ReturnType<typeof currentL
     const context=[heading,title],body=words(excerpt),full=body+' '+words(heading||title);
     const found=researchWords(full);
     if(!supportsContext(anchors,excerpt,context)||subjects&&!subjects.every(t=>found.has(t)))return;
+    // An exact multiword heading alone can score highly enough to pull in
+    // every sibling field. A reviewed dependency name cannot answer who
+    // owns the subject. Keep disputed labels and prose for comparison.
+    if(facet==='owner'&&reader&&fact?.kind==='dependency'&&state==='reviewed'&&
+      !anchors.length&&heading===fact.subject&&normalizeResearch(heading)===reader.subject&&
+      /^[\p{L}\p{N}][\p{L}\p{M}\p{N}._/-]*(?: [\p{L}\p{N}][\p{L}\p{M}\p{N}._/-]*){0,3}$/u.test(fact.value)&&
+      !/\b(?:owner(?:ship|s)?|owns?|owned|responsible|belong(?:s|ed)?|maintain(?:s|ed|er)?|contact|approv\w*|instead|except|but)\b/i.test(fact.value)&&
+      !qualified.test(excerpt)&&!negated.test(excerpt)&&!reader.read(excerpt))return;
     const match=focusedPassage(heading||title,excerpt,query,anchors,focus,request,reader);
     if(!match&&(!topics.size&&!anchors.length||!supportsTopic(dependency(full),topics)))return;
     const section=sectionOf(c);

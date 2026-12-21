@@ -1131,3 +1131,25 @@ test('linked comparison ranks only the reviewed clarification and detects retire
   await assert.rejects(prepare());
   assert.doesNotMatch(JSON.stringify(sent),/Hidden parent|TBD|Directory/);
 });
+
+test('a multiword service heading separates an approved owner from a dependency and keeps disputes visible',async t=>{
+  const {project,call,add}=await local(t);
+  const service='Invoice delivery';
+  const search=()=>call('research.open',{question:'Who owns '+service+'?'},project);
+  const manual={...note,title:'Responsibilities',text:'# '+service+'\nOwner: Routing\nDepends on: Dispatch'};
+  await add(manual,project);
+  const result=await search();
+  assert.equal(result.answer.kind,'passage');
+  assert.equal(result.answer.text,'Owner: Routing');
+  assert.equal(result.results[result.answer.citations[0]-1].line,2);
+  const dependency=await call('research.ask',{turnId:result.turnId,question:'What does it depend on?'},project);
+  assert.match(JSON.stringify(dependency.results),/Dispatch/);
+  const second={...note,title:'Follow-up',text:'# '+service+'\nDepends on: Dispatch owns it'};
+  const ambiguous=await add(second,project);
+  assert.equal((await search()).answer.kind,'abstain');
+  await add({...second,sourceId:ambiguous.sourceId,expectedRevision:ambiguous.revision,
+    text:'# '+service+'\nOwner: Accounts'},project);
+  const conflict=await search();
+  assert.equal(conflict.answer.kind,'abstain');
+  assert.ok(conflict.results.filter((item:Data)=>item.state==='conflict').length>=2);
+});

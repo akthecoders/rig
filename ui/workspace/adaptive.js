@@ -714,6 +714,8 @@ export class AdaptiveWorkspace {
       // Keep an unsubmitted relay form in the view when the separate MCP
       // panel repaints. A reviewed request always uses its pinned fields.
       if(previous&&!state.researchDirect&&this.#directTurn===state.research.turnId){
+        const manual=direct.closest('[data-manual-source]');
+        if(manual&&previous.closest('[data-manual-source]')?.open)manual.open=true;
         for(const key of ['recordSource','provider','port','project','number','tenant'])
           if(direct.elements[key]&&previous.elements[key])direct.elements[key].value=previous.elements[key].value;
       }

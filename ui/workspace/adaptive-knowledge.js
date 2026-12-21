@@ -578,8 +578,11 @@ function directView(s,{btn,field,select,submit,esc}){
   const properties='required autocomplete="off" spellcheck="false" autocapitalize="none"';
   const number=properties+' inputmode="numeric" pattern="[1-9][0-9]*"';
   const passages=review?.passages;
-  return `<form class="ad-card ad-fields" data-ad-form="research-direct-review" autocomplete="off" novalidate>
-    <h4>Read one issue, pull request or page</h4>
+  const compact=s.research.results.length&&!s.research.directSources?.length;
+  const label='Read one issue, pull request or page';
+  return `${compact?`<details class="ad-card" data-manual-source ${review?'open':''}><summary>${label}</summary>`:''}
+    <form class="${compact?'':'ad-card '}ad-fields" data-ad-form="research-direct-review" autocomplete="off" novalidate>
+    ${compact?'':'<h4>'+label+'</h4>'}
     <p>Use an approved local test relay. Review the exact GET before reading the title, body and reported status. Your question stays on this device. Never enter credentials.</p>
     ${s.research.directSources?.length?select('recordSource','Saved sources, ranked for this question',
       [['','Enter manually'],...s.research.directSources.map(row=>[row.id,row.id+' · '+directKinds.find(([key])=>key===row.provider)[1]+
@@ -614,7 +617,7 @@ function directView(s,{btn,field,select,submit,esc}){
       <small>Expires ${esc(new Date(review.expiresAt).toISOString())}</small>
       <div class="ad-actions">${btn('research-direct-dismiss','Dismiss')}${passages?'':btn('research-direct-read','Read record once',{primary:true})}</div>
     </section>`:''}
-  </form>`;
+  </form>${compact?'</details>':''}`;
 }
 
 function directInput(form,sources){
@@ -723,12 +726,6 @@ function researchView(s,t){
       ${result.answer?.kind==='passage'&&result.results.length?`<blockquote>${esc(result.answer.text)}</blockquote><small>From evidence ${esc(result.answer.citations.join(', '))}</small>`:
         result.answer?.kind==='abstain'&&!s.shortlist?.answer?'<strong>No supported answer yet</strong>':''}
       <small>${esc(result.checked.join(' · '))}${result.truncated?' · Bounded results':''}</small></div>
-      ${s.teamSearch&&result.turnId&&!s.shortlist?.preview?`<article class="ad-card">
-        <h4>Continue with team knowledge</h4>
-        <p>Choose a shared project to check its published guidance. Rig matches this question locally and clears private excerpts when you leave.</p>
-        ${btn('research-team','Choose a shared project')}</article>`:''}
-      ${researchSources(s,t)}
-      ${directView(s,t)}
       <div class="ad-cards">${result.results.map((hit,index)=>{
         const suggested=s.shortlist?.ordinals?.includes(index+1);
         return `<article class="ad-card${suggested?' ad-accent':''}">
@@ -740,6 +737,12 @@ function researchView(s,t){
         ${hit.excerpt?`<blockquote>${esc(hit.excerpt)}</blockquote>`:''}
         ${hit.taskId?btn('research-open-hit','Open cited work',{id:index}):''}
       </article>`}).join('')}</div>
+      ${s.teamSearch&&result.turnId&&!s.shortlist?.preview?`<article class="ad-card">
+        <h4>Continue with team knowledge</h4>
+        <p>Choose a shared project to check its published guidance. Rig matches this question locally and clears private excerpts when you leave.</p>
+        ${btn('research-team','Choose a shared project')}</article>`:''}
+      ${researchSources(s,t)}
+      ${directView(s,t)}
     </div>`:''}
     <form class="ad-card ad-fields" data-ad-form="research-ask">
       <h3>${result?'Ask a follow-up':'Research'}</h3>

@@ -14,6 +14,7 @@ import {deliveryManifest} from './manifest.ts';
 import {assessCheckEvidence,readCheckReport} from './check-evidence.ts';
 import {designList,designRead,designSelection} from './design.ts';
 import {draftDesigns,type DesignLink} from './design-links.ts';
+import {draftRequirements} from './requirement-links.ts';
 import {coordinatedChange} from './change.ts';
 import {buildTapReport} from './check-import.ts';
 import {snapshotReversal} from './reversal.ts';
@@ -119,10 +120,19 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
   const where='project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=?';
   const workspace=sourceWorkspace(db,p,ctx);
   const designs=draftDesigns(db,p,ctx);
+  const requirements=draftRequirements(db,p,ctx);
   function source(file:Data):Source {
     const link=ctx.resolveSource(snapshotEvidenceId(file,ctx.sessionId));
     if(!isRecord(link)||!ctx.sourceAllowed(link,true))stale();
     return link as Source;
+  }
+  function selectedRequirement(key:unknown,expectedRevision?:unknown){
+    const row=workspace.open(id(key));
+    if(!['ticket','decision'].includes(row.kind)||row.conflict||row.hasDraft)
+      fail(409,'Choose a current requirement or decision snapshot without a draft.','STALE_REVISION');
+    const {fileId,kind,name,revision,draftRevision,baseDigest,text}=row;
+    if(expectedRevision!==undefined)expected(expectedRevision,revision);
+    return {file:{fileId,kind,name,revision,draftRevision,baseDigest,text},citation:{fileId,source:source(row)}};
   }
   function bundle(a:Data,links:Pick<Bundle,'requirement'|'after'>):Bundle {
     const repository=ref(a.repository),base=ref(a.base),head=ref(a.head);
@@ -138,8 +148,9 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     }).sort((left,right)=>left.name<right.name?-1:left.name===right.name?0:1);
     const baseDigest=digest(files.map(file=>[file.name,file.beforeDigest]));
     const headDigest=digest(files.map(file=>[file.name,file.afterDigest]));
+    const requirement=requirements.forFiles(files,links.requirement);
     const exact={format:'private-text-patch.v1' as const,repository,base,head,baseDigest,headDigest,files,
-      taskRevision:String(ctx.taskRevision),...links,...designs.forFiles(files)};
+      taskRevision:String(ctx.taskRevision),...links,...(requirement&&{requirement}),...designs.forFiles(files)};
     if(Buffer.byteLength(JSON.stringify(exact))>240_000)fail(413,'Choose a smaller patch bundle.');
     const prepared={...exact,bundleDigest:digest(['delivery.patch.v1',scope,exact])};
     checkDeliveryOrder(db,scope,prepared);
@@ -290,12 +301,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     }
     if(op==='delivery.changeOpen'||op==='delivery.changePreview'||op==='delivery.changeSave'){
       const design=a.design===undefined?undefined:designSelection(db,p,ctx,a.design);
-      const prior=new Map<string,string>();
-      const result=coordinatedChange(op,a,scope,ctx,workspace,design,file=>{
-        prior.set(file.fileId,snapshotEvidenceId(file,ctx.sessionId));
-      });
-      if(design&&op==='delivery.changeSave')designs.attach(result.files,design,prior);
-      return result;
+      const requirement=a.requirementFileId===undefined?undefined:selectedRequirement(a.requirementFileId);
+      return coordinatedChange(op,a,scope,ctx,workspace,{design,designs,requirement,requirements});
     }
     if(op==='delivery.prepare'){
       expected(a.expectedTaskRevision,ctx.taskRevision);
@@ -307,13 +314,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       if(requirementRevision!==undefined&&requirementFileId===undefined||afterProofId!==undefined&&afterDeliveryId===undefined)
         fail(400,'Include the selected requirement or earlier delivery with its review details.');
       const links:Pick<Bundle,'requirement'|'after'>={};
-      if(requirementFileId!==undefined){
-        const file=workspace.open(id(requirementFileId));
-        if(!['ticket','decision'].includes(file.kind)||file.conflict)fail(409,'Choose a current requirement or decision snapshot.');
-        if(file.hasDraft)stale();
-        if(requirementRevision!==undefined)expected(requirementRevision,file.revision);
-        links.requirement={fileId:file.fileId,source:source(file)};
-      }
+      if(requirementFileId!==undefined)links.requirement=selectedRequirement(requirementFileId,requirementRevision).citation;
       if(afterDeliveryId!==undefined){
         links.after=reviewedParent(ref(a.repository),id(afterDeliveryId));
         if(afterProofId!==undefined&&id(afterProofId)!==links.after.proofId)stale();

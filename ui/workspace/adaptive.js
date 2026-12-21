@@ -457,7 +457,7 @@ export class AdaptiveWorkspace {
     };
     const call=async(op,input={})=>{
       requireCurrent();
-      const controller=op==='research.select'||op==='research.answer'||op==='goal.options'?new AbortController():undefined;
+      const controller=op==='research.select'||op==='research.answer'||op==='goal.options'||op==='delivery.changeSuggest'||op==='delivery.repairSuggest'?new AbortController():undefined;
       if(controller)this.#selectionController=controller;
       try{
         const result=await binding.call(op,input,controller?.signal);

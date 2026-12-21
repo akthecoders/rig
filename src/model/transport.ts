@@ -6,8 +6,8 @@ function wav(value:Buffer){
     throw Error('Invalid WAV response.');
   return value;
 }
-async function read(response:Response,max:number){
-  if(!response.ok||!response.body||Number(response.headers.get('content-length'))>max){
+async function read(response:Response,max:number,availability=false){
+  if((!availability&&!response.ok)||!response.body||Number(response.headers.get('content-length'))>max){
     await response.body?.cancel();throw Error();
   }
   const parts:Buffer[]=[];
@@ -30,6 +30,63 @@ export type ResponseObserver = {requestId:string; accept:(headers:Headers, bodyM
 // Refusal, authentication, invalid output, cancellation and uncertain timeouts
 // must never route around a provider's decision.
 export class ProviderUnavailable extends Error {}
+
+// An availability status may accompany a refusal, an authorization challenge
+// or even a partial completion. Only accept unambiguous availability details.
+// No free-form message or unknown field can override a provider decision.
+const unavailable=new Set([
+  'busy','server busy','model busy','unavailable','service unavailable','server unavailable','model unavailable',
+  'temporarily unavailable','service temporarily unavailable','overloaded','overloaded error','server overloaded',
+  'model overloaded','too many requests','rate limit','rate limited','rate limit error','rate limit exceeded',
+  'rate limit reached','bad gateway','gateway timeout','gateway time out','upstream timeout','upstream unavailable',
+  'resource exhausted','capacity exceeded','at capacity'
+]);
+function availabilityOnly(data:Data,status:number,nested=false):boolean{
+  let matched=false;
+  for(const [key,value] of Object.entries(data)){
+    if(key==='error'&&!nested&&isRecord(value)){
+      if(!availabilityOnly(value,status,true))return false;
+      matched=true;
+      continue;
+    }
+    if(key==='param'&&value===null)continue;
+    if(key==='code'||key==='status'||key==='statusCode'){
+      if(value===null)continue;
+      if(value===status||value===String(status)){matched=true;continue}
+    }else if(!['type','title','message','detail'].includes(key)&&(key!=='error'||nested))return false;
+    if(typeof value!=='string'||value.length>256)return false;
+    const label=value.toLowerCase().trim().replace(/[._ -]+/g,' ').trim();
+    if(key==='type'&&['error','server error','requests','tokens'].includes(label))continue;
+    if(!unavailable.has(label))return false;
+    matched=true;
+  }
+  return matched;
+}
+
+async function confirmUnavailable(response:Response,signal:AbortSignal):Promise<never>{
+  try{
+    if(response.headers.has('www-authenticate')||response.headers.has('proxy-authenticate')){
+      await response.body?.cancel();
+      throw Error();
+    }
+    // Read through the same abortable fetch, including streamed errors.
+    const bytes=!response.body&&Number(response.headers.get('content-length'))===0?
+      Buffer.alloc(0):await read(response,16*1024,true);
+    signal.throwIfAborted();
+    if(bytes.length){
+      const text=new TextDecoder('utf8',{fatal:true}).decode(bytes);
+      const type=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+      const json=type?.endsWith('/json')||type?.endsWith('+json')||text.trimStart().startsWith('{');
+      if(!json&&type&&type!=='text/plain')throw Error();
+      const error=json?decodeProvider(text):{message:text};
+      if(!availabilityOnly(error,response.status))throw Error();
+    }
+  }catch{
+    signal.throwIfAborted();
+    throw Error('The provider did not confirm availability failure.');
+  }
+  throw new ProviderUnavailable('The provider is unavailable.');
+}
 
 // No tool handlers, URL from a model, retries, cookies or redirects. Each
 // request receives only the input for the single role explicitly activated.
@@ -81,10 +138,7 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
       throw new ProviderUnavailable('The provider could not be reached.');
     throw error;
   }
-  if([429,502,503,504].includes(res.status)){
-    await res.body?.cancel();
-    throw new ProviderUnavailable('The provider is unavailable.');
-  }
+  if([429,502,503,504].includes(res.status))return confirmUnavailable(res,signal);
   const bytes=await read(res,role==='speak'?12*1024*1024:1024*1024);
   if(role==='speak'&&!res.headers.get('content-type')?.includes('json')){
     const audio=wav(bytes);

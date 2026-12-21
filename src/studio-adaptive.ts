@@ -25,6 +25,7 @@ export const adaptiveHelp=[
   'Chat         /research answer   /research answer confirm   /research review   /research select confirm',
   'Rehearsal    /deliveries   /delivery N   /delivery manifest POLICY_JSON   /delivery reversal   /delivery simulate RECEIPTS_JSON',
   'Checks       /delivery assess {"evidenceFileIds":["ID"],"policy":{...}}   Uses the reviewed manifest policy if omitted',
+  'Repair       /delivery repair-model RECEIPT_ID   /delivery repair-send confirm   /delivery save-repair confirm',
   'Design       /delivery designs   /delivery design N   /delivery change-open help',
   'Draft set    /delivery change-open help   /delivery change-preview JSON   /delivery change-save confirm',
   'Test receipt  /delivery tap-preview help   /delivery tap-preview JSON   /delivery tap-save confirm   /delivery cancel-preview',
@@ -35,7 +36,7 @@ export const adaptiveHelp=[
 export function isAdaptiveCommand(command:string){return command==='/adaptive'||Object.hasOwn(commands,command)}
 export function adaptiveCapability(name:string){return capabilities[name.split('.')[0]]}
 
-type Call=(operation:string,input?:Data,researchProject?:string)=>Promise<Data>;
+type Call=(operation:string,input?:Data,researchProject?:string,signal?:AbortSignal)=>Promise<Data>;
 type Say=(...args:unknown[])=>void;
 type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
 type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[]};
@@ -94,8 +95,17 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let failureBasis:Data|undefined,repair:Data|undefined;
   let designHeads:Data[]=[],selectedDesign:Data|undefined;
   let changeSet:ChangeSelection|undefined,changeReview:Data|undefined,tapReview:Data|undefined;
-  let modelEpoch=0,modelReview:{selection:ChangeSelection;epoch:number;projectId:string;request:ChangeRequest;revision:string;destination:string;repairKey?:string}|undefined;
-  function cancelModel(){modelReview=undefined;modelEpoch++}
+  let modelEpoch=0,modelSend:AbortController|undefined;
+  let modelReview:{selection:ChangeSelection;epoch:number;projectId:string;request:ChangeRequest;revision:string;destination:string;
+    sendKey:string;repairKey?:string}|undefined;
+  let repairReview:{assessment:Data;input:Data;epoch:number;projectId:string;proof:string;revision:string;destination:string;
+    sendKey:string}|undefined;
+  function cancelModel(){
+    modelReview=repairReview=undefined;
+    modelEpoch++;
+    modelSend?.abort();
+    modelSend=undefined;
+  }
   let portable:Data|undefined,fileConsent:string|undefined,checkReview:Data|undefined;
   let runner:Data|undefined,reversal:Data|undefined,reversalReview:Data|undefined,reversalPending=false;
   function clearDeliveryPreparation(){
@@ -515,7 +525,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     for(const file of preview.files){
       say('Draft change',file.kind,file.name,'·',file.fileId);
       if(file.diff)for(const line of file.diff.split('\n'))say(line);
-      else if(file.designRefresh)say('Saving refreshes the design link and advances this draft revision without changing the text.');
+      else if(file.designRefresh||file.requirementRefresh){
+        const what=file.designRefresh&&file.requirementRefresh?'design and requirement links':file.designRefresh?'design link':'requirement link';
+        say('Saving refreshes the '+what+' and advances this draft revision without changing the text.');
+      }
       else say('Unchanged');
       say('Static checks',file.checks.status,'·',file.checks.summary);
       for(const issue of file.checks.issues)say(issue);
@@ -530,13 +543,23 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(check.truncated)say('Showing the first 24 findings.');
       if(selection.repairKey)say('Use /delivery change-repair to review a one-time Code request based on these errors.');
     }
-    if(preview.files.some((file:Data)=>(file.diff||file.designRefresh)&&file.checks.issues.length)){
+    if(preview.files.some((file:Data)=>(file.diff||file.designRefresh||file.requirementRefresh)&&file.checks.issues.length)){
       say('Resolve the reported issues and use /delivery change-preview to review the revisions.');
       return;
     }
     const edits=preview.files.map(({fileId,text}:Data)=>({fileId,text}));
     changeReview={...selection.input,edits,previewDigest:preview.previewDigest};
     say('Use /delivery change-save confirm to save the reviewed changes as private drafts.');
+  }
+  async function codeRoute(current:()=>void,reviewed?:{revision:string;destination:string}){
+    if(!modelCall)throw Error('Connect a coding model in Settings.');
+    const result=await modelCall('status');
+    current();
+    if(result?.code!==true||typeof result.codeDestination!=='string'||!result.codeDestination||typeof result.revision!=='string'||!result.revision)
+      throw Error('Connect a coding model in Settings.');
+    if(reviewed&&(reviewed.revision!==result.revision||reviewed.destination!==result.codeDestination))
+      throw Error('The coding destination changed. Review the request again.');
+    return {revision:result.revision as string,destination:result.codeDestination as string};
   }
   async function changeModel(action:string,body:string){
     const reviewed=modelReview;
@@ -555,38 +578,38 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='change-repair'&&!repairKey)throw Error('Preview a change with an eligible TypeScript error first.');
     const {basis,...openFields}=selection.input;
     if(repairKey)openFields.repairKey=repairKey;
-    const route=async()=>{
-      const result=await modelCall('status');
-      current();
-      if(result.code!==true||typeof result.codeDestination!=='string'||!result.codeDestination||typeof result.revision!=='string'||!result.revision)
-        throw Error('Connect a coding model in Settings.');
-      if(sending&&(reviewed!.revision!==result.revision||reviewed!.destination!==result.codeDestination))
-        throw Error('The coding destination changed. Review the request again.');
-      return {revision:result.revision as string,destination:result.codeDestination as string};
-    };
-    const {revision,destination}=await route();
-    const opened=await call('delivery.changeOpen',openFields);
+    const {revision,destination}=await codeRoute(current,reviewed);
+    // Issue the one-use key only for the visible review. Confirmation
+    // reopens the same inputs without minting a replacement approval.
+    const opened=await call('delivery.changeOpen',sending?openFields:{...openFields,routeRevision:revision});
     current();
     if(opened.basis!==basis)throw Error('The selected files changed. Reopen the selection to review the latest revisions.');
     const request=changeRequest(opened.modelRequest);
     if(!sending){
+      const {sendKey}=opened;
+      if(typeof sendKey!=='string'||!sendKey)throw Error('The coding request is unavailable. Review the selection again.');
       say('Coding model',visible(destination),'· request format',request.format);
       say('Instruction',visible(request.text));
       say('Context',visible(request.context));
       say('Use /delivery change-send confirm to send these exact fields or /delivery cancel-preview to discard.');
-      modelReview={selection,epoch,projectId,request,revision,destination,repairKey};
+      modelReview={selection,epoch,projectId,request,revision,destination,sendKey,repairKey};
       return;
     }
     if(request.text!==reviewed!.request.text||request.context!==reviewed!.request.context)
       throw Error('The model request changed. Review the request again.');
     selection.repairKey=undefined;
-    const result=await modelCall('code',{...request,revision},revision);
-    current();
-    if(typeof result.text!=='string'||!result.text.trim()||result.text.length>24000||!result.text.isWellFormed())
-      throw Error('The coding model returned an unsupported proposal.');
-    const preview=await call('delivery.changePreview',{...selection.input,proposal:result.text,...(repairKey&&{repairKey})});
-    await route();
-    presentChange(selection,preview);
+    const controller=modelSend=new AbortController();
+    try{
+      const preview=await call('delivery.changeSuggest',{...selection.input,routeRevision:revision,
+        sendKey:reviewed!.sendKey,...(repairKey&&{repairKey})},undefined,controller.signal);
+      current();
+      await codeRoute(current,reviewed);
+      current();
+      if(preview.usedFallback===true)say('The configured Code fallback supplied this proposal.');
+      presentChange(selection,preview);
+    }finally{
+      if(modelSend===controller)modelSend=undefined;
+    }
   }
 
   async function inspectDesign(action:string,body:string){
@@ -638,7 +661,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   async function fileChangeCommand(action:string,body:string){
     if(body==='help'){
       say('Optional · /delivery designs then /delivery design N. Add "sections":[1] and optionally "discussions":[1] to change-open.');
-      say('Choose one to six existing source, test or contract IDs from /proposal-files. A requirement may be a ticket or decision.');
+      say('Choose one to six existing source, test or contract IDs from /proposal-files. For a requirement, choose a ticket or decision without a draft.');
+      say('Delivery keeps the saved requirement link. To refresh it, select the current requirement and preview the affected drafts, even if the text is unchanged.');
       say('Use /delivery change-open {"fileIds":["FILE_ID"],"requirementFileId":"OPTIONAL_ID"}');
       say('Then /delivery change-preview {"edits":[{"fileId":"FILE_ID","text":"complete replacement text"}]}. Include every selected file once, including unchanged files.');
       say('Enter newlines inside JSON strings as \\n. To request a model proposal, include an instruction, design sections or requirementFileId when opening the files, then use /delivery change-model.');
@@ -656,8 +680,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         new Set(fileIds).size!==fileIds.length||requirementFileId!==undefined&&typeof requirementFileId!=='string')
         throw Error('Select one to six distinct IDs from /proposal-files and an optional requirementFileId.');
       if(!taskRevision)throw Error('Open a task in Studio first.');
+      const epoch=modelEpoch,projectId=project();
       const input={...fields,expectedTaskRevision:await taskRevision()};
+      if(epoch!==modelEpoch||projectId!==project())throw Error('The selection changed. Open the files again.');
       const opened=await call('delivery.changeOpen',input);
+      if(epoch!==modelEpoch||projectId!==project())throw Error('The selection changed. Open the files again.');
       if(fields.design){
         if(!opened.design||opened.design.revision!==fields.design.revision||opened.design.selection.documentId!==fields.design.documentId)
           throw Error('The saved design changed. Choose the passages again.');
@@ -745,6 +772,71 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     say('Use /delivery assess with the applicable receipt IDs to review coverage.');
   }
 
+  function presentRepair(fields:Data,edit:Data){
+    if(!failureBasis||failureBasis.assessmentDigest!==fields.assessmentDigest||edit.version!==1||
+      edit.assessmentDigest!==fields.assessmentDigest||edit.previousDeliveryId!==fields.deliveryId||
+      edit.previousRevision!==fields.expectedRevision||edit.receiptId!==fields.receiptId||
+      typeof edit.previewDigest!=='string'||!edit.previewDigest||typeof edit.diff!=='string'||!edit.diff||
+      !Array.isArray(edit.checks?.issues)||typeof fields.text!=='string')
+      throw Error('The repair differs from the assessed failure. Review the reports again.');
+    say('Private repair ·',edit.name,'·',edit.checkId,'· line',edit.line);
+    for(const line of edit.diff.split('\n'))say(line);
+    say(edit.checks.summary);
+    for(const issue of edit.checks.issues)say(issue);
+    if(!edit.checks.issues.length){
+      repair={...fields,previewDigest:edit.previewDigest};
+      say('Use /delivery save-repair confirm to save the draft and a new private delivery. A retest is required.');
+    }
+  }
+  async function repairModel(action:string,body:string){
+    const reviewed=repairReview,assessment=failureBasis,epoch=modelEpoch,projectId=project();
+    repairReview=repair=undefined;
+    const sending=action==='repair-send';
+    if(sending&&(body!=='confirm'||!reviewed||reviewed.epoch!==epoch||reviewed.assessment!==assessment||reviewed.projectId!==projectId))
+      throw Error('Review the request with /delivery repair-model RECEIPT_ID before using /delivery repair-send confirm.');
+    if(!assessment||!projectId)throw Error('Assess a current candidate failure with a diagnostic first.');
+    if(!sending&&!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(body))throw Error('Use /delivery repair-model RECEIPT_ID.');
+    const input:Data=reviewed?.input??{...assessment,receiptId:body};
+    const current=()=>{
+      if(epoch!==modelEpoch||projectId!==project()||failureBasis!==assessment||delivery?.deliveryId!==input.deliveryId)
+        throw Error('The selected failure changed. Assess the delivery again.');
+    };
+    const {revision,destination}=await codeRoute(current,reviewed);
+    const {sendKey,...failure}=await call('delivery.repairPreview',sending?input:{...input,routeRevision:revision});
+    current();
+    const request=failure.modelRequest;
+    if(failure.version!==1||failure.stage!=='candidate'||failure.receiptId!==input.receiptId||
+      failure.previousDeliveryId!==input.deliveryId||failure.previousRevision!==input.expectedRevision||
+      failure.assessmentDigest!==input.assessmentDigest||!isRecord(request)||typeof request.text!=='string'||!request.text||
+      typeof request.context!=='string'||!request.context||request.context.length>6000)
+      throw Error('A Code request is unavailable for this failure. Review a manual edit with /delivery repair.');
+    only(request,'text context');
+    const proof=digest(failure);
+    if(!reviewed){
+      if(typeof sendKey!=='string'||!sendKey)throw Error('Review the selected failure again.');
+      say('Failed candidate',visible(failure.name),'·',failure.checkId,'· line',failure.line,'· receipt',visible(input.receiptId));
+      say('Coding model',visible(destination));
+      say('Instruction',visible(request.text));
+      say('Context',visible(request.context));
+      say('Use /delivery repair-send confirm to send these exact fields or /delivery cancel-preview to discard.');
+      repairReview={assessment,input,epoch,projectId,proof,revision,destination,sendKey};
+      return;
+    }
+    if(proof!==reviewed.proof)throw Error('The failure or model request changed. Review the request again.');
+    const controller=modelSend=new AbortController();
+    try{
+      const edit=await call('delivery.repairSuggest',{...input,routeRevision:revision,sendKey:reviewed.sendKey},undefined,controller.signal);
+      current();
+      await codeRoute(current,reviewed);
+      current();
+      if(edit.stage!=='candidate'||edit.fileId!==failure.fileId||edit.line!==failure.line||edit.checkId!==failure.checkId)
+        throw Error('The proposed repair targets a different failure. Assess the delivery again.');
+      if(edit.usedFallback===true)say('The configured Code fallback supplied this repair.');
+      presentRepair({...input,text:edit.text},edit);
+    }finally{
+      if(modelSend===controller)modelSend=undefined;
+    }
+  }
   async function deliveryCommand(cmd:string,arg:string){
     if(cmd==='/deliveries'){
       delivery=undefined;
@@ -903,8 +995,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       const assessment={...base,policy:policy??manifest?.policy??delivery.repair?.policy,evidenceFileIds};
       const report=await call('delivery.assessChecks',{...assessment,previousDeliveryId});
       if(!previousDeliveryId&&!delivery.repair&&report.observations.some((row:Data)=>row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage))){
-        failureBasis={...assessment,assessmentDigest:report.assessmentDigest};
+        failureBasis={...assessment,expectedTaskRevision:delivery.bundle.taskRevision,assessmentDigest:report.assessmentDigest};
         say('Use /delivery repair {"receiptId":"failed-receipt","text":"complete replacement"} to preview an edit.');
+        if(report.observations.some((row:Data)=>row.diagnostic&&row.outcome==='failed'&&row.stage==='candidate'))
+          say('For a candidate failure in source code, use /delivery repair-model RECEIPT_ID to review a Code request.');
       }
       if(report.checkReview&&delivery.reviewDigest){
         checkReview=report.checkReview;
@@ -915,6 +1009,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say(JSON.stringify(report,null,2));
       return;
     }
+    if(action==='repair-model'||action==='repair-send')return repairModel(action,body);
     if(action==='repair'&&body){
       if(!failureBasis)throw Error('Assess a current failed delivery with a diagnostic first.');
       repair=undefined;
@@ -922,15 +1017,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(typeof text!=='string'||typeof receiptId!=='string')throw Error('Provide the failed receiptId and complete replacement text.');
       const fields={...failureBasis,receiptId,text};
       const edit=await call('delivery.repairPreview',fields);
-      say('Private repair ·',edit.name,'·',edit.checkId,'· line',edit.line);
-      for(const line of edit.diff.split('\n'))say(line);
-      say(edit.checks.summary);
-      for(const issue of edit.checks.issues)say(issue);
-      if(!edit.checks.issues.length){
-        repair={...fields,previewDigest:edit.previewDigest};
-        say('Use /delivery save-repair confirm to save the draft and a new private delivery. A retest is required.');
-      }
-      return;
+      return presentRepair(fields,edit);
     }
     if(action==='save-repair'&&body==='confirm'){
       if(!repair)throw Error('Review an eligible repair first.');
@@ -1016,7 +1103,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   async function advanced(arg:string){
     const [operation,body]=word(arg);
     if(!operation){
-      for(const name of Object.keys(adaptiveFields))if(name!=='goal.options'&&!shortlistOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
+      for(const name of Object.keys(adaptiveFields))if(!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
+        !shortlistOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
       say('Use /adaptive OPERATION JSON for an available operation.');
       return;
     }
@@ -1025,12 +1113,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
     if(operation==='delivery.compareFiles')throw Error('Use /delivery compare after recording a private delivery review.');
     if(operation==='delivery.patch')throw Error('Use /delivery patch after recording a private delivery review.');
+    if(operation==='delivery.changeSuggest')throw Error('Use /delivery change-model or /delivery change-repair followed by /delivery change-send confirm.');
+    if(operation==='delivery.repairSuggest')throw Error('Use /delivery repair-model RECEIPT_ID followed by /delivery repair-send confirm.');
     if(operation==='delivery.changeSave')throw Error('Use /delivery change-preview followed by /delivery change-save confirm.');
     if(operation==='delivery.tapSave')throw Error('Use /delivery tap-preview followed by /delivery tap-save confirm.');
     if(operation==='delivery.repairSave')throw Error('Use /delivery repair followed by /delivery save-repair confirm.');
     if(operation==='delivery.reversalReview'||operation==='delivery.reversalApply')
       throw Error('Use /delivery preview-reversal and the explicit local review or apply confirmation.');
-    const permitted=adaptiveFields[operation].split(' ').filter(field=>field&&!['workItemId','taskId','sessionId'].includes(field));
+    const permitted=adaptiveFields[operation].split(' ').filter(field=>field&&!['workItemId','taskId','sessionId','routeRevision','sendKey'].includes(field));
     if(body==='help'){
       say(operation,permitted.join(' '));
       return;
@@ -1064,7 +1154,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       const reviewed=cmd==='/research'&&(arg==='select confirm'||arg==='answer confirm')?researchReview:undefined;
       const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
       cancelReviews(reviewed);
-      if(cmd!=='/delivery'||arg!=='change-send confirm')cancelModel();
+      if(cmd!=='/delivery'||!(arg==='change-send confirm'&&modelReview||arg==='repair-send confirm'&&repairReview))cancelModel();
       if(cmd==='/adaptive')return advanced(arg);
       if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');
       if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg,connectors);

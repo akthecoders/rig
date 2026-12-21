@@ -3,7 +3,8 @@ const scope='workItemId taskId sessionId ';
 const edit=scope+'expectedTaskRevision ';
 const change=edit+'fileIds requirementFileId instruction design';
 const tap=edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId selection raw';
-const repair=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest text';
+const repairBasis=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest';
+const repair=repairBasis+' text';
 const goal=scope+'goalId expectedRevision';
 const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
 export const adaptiveFields:Record<string,string>={
@@ -24,14 +25,17 @@ export const adaptiveFields:Record<string,string>={
   'skill.use':edit+'skillId revision input','skill.withdraw':edit+'skillId expectedRevision',
   'delivery.designList':scope,'delivery.designRead':scope+'documentId documentRevision',
   'delivery.list':scope,'delivery.get':scope+'deliveryId',
-  'delivery.changeOpen':change+' repairKey','delivery.changePreview':change+' basis edits proposal repairKey',
+  'delivery.changeOpen':change+' repairKey routeRevision',
+  'delivery.changeSuggest':change+' basis repairKey routeRevision sendKey',
+  'delivery.changePreview':change+' basis edits proposal repairKey',
   'delivery.changeSave':change+' basis edits previewDigest',
   'delivery.tapPreview':tap,'delivery.tapSave':tap+' previewDigest',
   'delivery.prepare':edit+'fileIds repository base head plan critique pr',
   'delivery.update':edit+'deliveryId expectedRevision plan critique pr ciFileId policyFileId releaseFileId metricFileIds',
   'delivery.manifest':edit+'deliveryId expectedRevision policy',
   'delivery.assessChecks':edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId',
-  'delivery.repairPreview':repair,'delivery.repairSave':repair+' previewDigest',
+  'delivery.repairSuggest':repairBasis+' routeRevision sendKey',
+  'delivery.repairPreview':repair+' routeRevision','delivery.repairSave':repair+' previewDigest',
   'delivery.simulate':edit+'deliveryId expectedRevision policy manifestDigest receipts repairAttempts',
   'delivery.review':edit+'deliveryId expectedRevision reviewDigest checkReview',
   'delivery.compareFiles':edit+'deliveryId expectedRevision proofId consentId',

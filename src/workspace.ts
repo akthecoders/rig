@@ -15,6 +15,7 @@ import {nextStepSchema} from './next-step.ts';
 import {goalSchema} from './goals/index.ts';
 import {contextSchema as mapSchema} from './context/index.ts';
 import {skillSchema} from './skills/index.ts';
+import {requirementLinksSchema} from './delivery/requirement-links.ts';
 import {designLinksSchema} from './delivery/design-links.ts';
 import {deliverySchema,reversalSchema} from './delivery/index.ts';
 
@@ -84,7 +85,8 @@ repoTrackingSchema,
 incidentLeaseSchema,
 evidenceChoiceSchema,
 nextStepSchema,
-designLinksSchema
+designLinksSchema,
+requirementLinksSchema
 ];
 export const workspaceSchemaVersion=migrations.length;
 export function transaction<T>(db:DatabaseSync,fn:()=>T):T{

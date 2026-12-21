@@ -239,8 +239,9 @@ final class RigState {
         if let id = scoped ? source : project { wire["projectId"] = id }
         let generation = epoch
         let encoded = try JSONSerialization.data(withJSONObject: wire)
+        let cancellable = ["goal.options","research.select","research.answer","assistant.drive","delivery.changeSuggest","delivery.repairSuggest"]
         let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) :
-            Bridge.transport(encoded, cancellableRead: ["goal.options","research.select","research.answer"].contains(operation)))
+            Bridge.transport(encoded, cancellableRead: cancellable.contains(operation)))
         guard generation == epoch, operation == "project.list" || fields.str("contextId") == context else { throw CancellationError() }
         guard let data = try JSONSerialization.jsonObject(with: bytes) as? Record else { throw BridgeError.failed }
         if data["ok"] as? Bool == true, let result = data["result"] as? Record {

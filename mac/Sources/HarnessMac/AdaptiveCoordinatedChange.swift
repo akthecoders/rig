@@ -91,6 +91,7 @@ struct AdaptiveCoordinatedChangeView: View {
         let requirement: Requirement?
         let design: OpenedDesign?
         let modelRequest: ModelRequest?
+        let sendKey: String?
     }
 
     private struct Edit: Equatable {
@@ -141,15 +142,24 @@ struct AdaptiveCoordinatedChangeView: View {
 
             let fileId, name, kind, diff, text: String
             let checks: Checks
-            let designRefresh: Bool?
+            let designRefresh, requirementRefresh: Bool?
             var id: String { fileId }
-            var writesDraft: Bool { !diff.isEmpty || designRefresh == true }
+            var writesDraft: Bool { !diff.isEmpty || designRefresh == true || requirementRefresh == true }
+            var refreshLabel: String? {
+                switch (designRefresh == true, requirementRefresh == true) {
+                case (true, true): "Refresh the design and requirement links"
+                case (true, false): "Refresh the design link"
+                case (false, true): "Refresh the requirement link"
+                case (false, false): nil
+                }
+            }
         }
 
         let version: Int
         let basis, previewDigest: String
         let files: [File]
         let typeCheck: TypeCheck?
+        let usedFallback: Bool?
         var hasBlockingIssues: Bool { files.contains { $0.writesDraft && $0.checks.status == .issues } }
     }
 
@@ -158,7 +168,7 @@ struct AdaptiveCoordinatedChangeView: View {
         let edits: [Edit]
     }
 
-    private struct CodeRoute: Equatable {
+    struct CodeRoute: Equatable {
         let revision, destination: String
 
         static func current() async throws -> Self {
@@ -173,13 +183,13 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private struct ModelReview {
-        let basis: String
+        let selection: Selection
+        let basis, sendKey: String
         let request: ModelRequest
         let route: CodeRoute
         let repair: Preview.TypeCheck.Repair?
     }
 
-    private struct ModelReply: Decodable { let text: String }
     private enum ExitIntent { case delivery, chooseFiles }
 
     private static let kinds = ["source", "test", "contract"]
@@ -274,11 +284,14 @@ struct AdaptiveCoordinatedChangeView: View {
                     else if !enabled { selected.remove(id) }
                 })).disabled(selected.count >= 6 && !selected.contains(id))
             }
+            let requirements = availableFiles.filter {
+                Self.requirementKinds.contains($0.str("kind")) && $0["conflict"] as? Bool == false && $0["hasDraft"] as? Bool == false
+            }
             Picker("Requirement snapshot", selection: $requirementID) {
                 Text("Choose an optional requirement").tag("")
-                AdaptiveRows(rows: availableFiles.filter {
-                    Self.requirementKinds.contains($0.str("kind")) && $0["conflict"] as? Bool == false
-                }) { file in Text(verbatim: file.str("name")).tag(file.str("fileId")) }
+                ForEach(Array(requirements.enumerated()), id: \.offset) { _, file in
+                    Text(verbatim: file.str("name") + " · Revision " + file.str("revision")).tag(file.str("fileId"))
+                }
             }
             designPicker
             TextField("Requested change for Code (optional)", text: $instruction, axis: .vertical).lineLimit(2...4)
@@ -389,16 +402,16 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private func editView(_ opened: Opened) -> some View {
-        let canRefreshDesign = opened.design != nil && opened.files.contains { file in
+        let canRefreshLinks = (opened.design != nil || opened.requirement != nil) && opened.files.contains { file in
             availableFiles.contains { $0.str("fileId") == file.id && $0["changed"] as? Bool == true }
         }
         let edited = opened.files.contains(where: isChanged)
         return VStack(alignment: .leading, spacing: 10) {
             if let requirement = opened.requirement {
-                DisclosureGroup("Requirement · \(requirement.name)") { readable(requirement.text) }
+                DisclosureGroup("Requirement · \(requirement.name) · Revision \(requirement.revision)") { readable(requirement.text) }
             }
             designReview(opened)
-            if opened.design != nil && opened.modelRequest == nil {
+            if (opened.design != nil || opened.requirement != nil) && opened.modelRequest == nil {
                 Text("Code is unavailable for these inputs. You can still edit the proposed contents here.")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -418,8 +431,8 @@ struct AdaptiveCoordinatedChangeView: View {
                     .border(.quaternary).id(file.id)
             }
             HStack {
-                Button(canRefreshDesign && !edited ? "Preview design refresh" : "Preview combined diff") { previewEdits(opened) }
-                    .buttonStyle(.borderedProminent).disabled(!edited && !canRefreshDesign)
+                Button(canRefreshLinks && !edited ? "Preview link refresh" : "Preview combined diff") { previewEdits(opened) }
+                    .buttonStyle(.borderedProminent).disabled(!edited && !canRefreshLinks)
                 if opened.modelRequest != nil, !edited {
                     Button("Review coding model request") { prepareModelReview(opened) }
                 }
@@ -432,9 +445,12 @@ struct AdaptiveCoordinatedChangeView: View {
         let hasIssues = review.preview.hasBlockingIssues
         return VStack(alignment: .leading, spacing: 12) {
             Text("Review the combined change").font(.headline)
+            if review.preview.usedFallback == true {
+                Text("The configured fallback Code model returned this proposal.").font(.callout)
+            }
             Text("Compare each change with your selected inputs. Static checks do not test behavior.").font(.callout)
             if let requirement = opened.requirement {
-                DisclosureGroup(requirement.name) { readable(requirement.text) }
+                DisclosureGroup("Requirement · \(requirement.name) · Revision \(requirement.revision)") { readable(requirement.text) }
             }
             designReview(opened)
             if !selection.instruction.isEmpty { Text(verbatim: selection.instruction).textSelection(.enabled) }
@@ -448,9 +464,9 @@ struct AdaptiveCoordinatedChangeView: View {
                     ForEach(file.checks.issues.indices, id: \.self) { index in
                         Text(verbatim: file.checks.issues[index]).font(.caption).foregroundStyle(.secondary)
                     }
-                    if file.designRefresh == true {
-                        Label("Saving refreshes the design link and advances this draft’s revision. The file text stays the same.",
-                              systemImage: "link")
+                    if let label = file.refreshLabel {
+                        Label(label, systemImage: "link")
+                        Text("Saving advances this draft’s revision and keeps the file text unchanged.")
                     } else {
                         readable(file.diff.isEmpty ? "No change in this file." : file.diff)
                     }
@@ -574,9 +590,10 @@ struct AdaptiveCoordinatedChangeView: View {
         discussions = []
     }
 
-    private func open(_ selection: Selection, repairKey: String? = nil) async throws -> Opened {
+    private func open(_ selection: Selection, repairKey: String? = nil, routeRevision: String? = nil) async throws -> Opened {
         var fields = selection.fields(revision: c.revision)
         if let repairKey { fields["repairKey"] = repairKey }
+        if let routeRevision { fields["routeRevision"] = routeRevision }
         let result = try await c.call("delivery.changeOpen", fields, task: true)
         let opened = try decode(result, as: Opened.self)
         guard opened.version == 1, validDigest(opened.basis), opened.files.map(\.id).sorted() == selection.fileIDs,
@@ -609,17 +626,17 @@ struct AdaptiveCoordinatedChangeView: View {
         opened.files.map { Edit(fileId: $0.id, text: text[$0.id] ?? $0.text) }.sorted { $0.fileId < $1.fileId }
     }
 
-    private func preview(_ opened: Opened, selected: Selection, payload: Record) async throws -> Preview {
-        let fields = selected.fields(revision: c.revision).plus(["basis": opened.basis]).plus(payload)
-        let result = try await c.call("delivery.changePreview", fields, task: true)
+    private func validatedPreview(_ result: Record, opened: Opened, selected: Selection) throws -> Preview {
         let preview = try decode(result, as: Preview.self)
         guard preview.version == 1, preview.basis == opened.basis, validDigest(preview.previewDigest),
               preview.typeCheck.map({ $0.version == 1 && $0.baselineCount >= 0 && $0.candidateCount >= 0 }) ?? true,
               preview.files.map(\.id).sorted() == selected.fileIDs, preview.files.contains(where: \.writesDraft),
               preview.files.allSatisfy({ file in
                   guard file.checks.valid, let original = opened.files.first(where: { $0.id == file.id }) else { return false }
-                  if file.designRefresh == true {
-                      guard opened.design != nil, file.diff.isEmpty, (Int64(original.draftRevision) ?? 0) > 0 else { return false }
+                  if file.designRefresh == true || file.requirementRefresh == true {
+                      guard file.designRefresh != true || opened.design != nil,
+                            file.requirementRefresh != true || opened.requirement != nil,
+                            file.diff.isEmpty, (Int64(original.draftRevision) ?? 0) > 0 else { return false }
                   }
                   return original.name == file.name && original.kind == file.kind &&
                       (file.diff.isEmpty == original.text.utf8.elementsEqual(file.text.utf8))
@@ -631,7 +648,9 @@ struct AdaptiveCoordinatedChangeView: View {
         let selected = selection, exactEdits = edits(opened)
         c.perform {
             reviewed = nil
-            let value = try await preview(opened, selected: selected, payload: ["edits": exactEdits.map(\.wire)])
+            let fields = selected.fields(revision: c.revision).plus(["basis": opened.basis, "edits": exactEdits.map(\.wire)])
+            let result = try await c.call("delivery.changePreview", fields, task: true)
+            let value = try validatedPreview(result, opened: opened, selected: selected)
             guard self.opened?.basis == opened.basis, selection == selected, edits(opened) == exactEdits else { throw CancellationError() }
             let canonicalEdits = value.files.map { Edit(fileId: $0.id, text: $0.text) }.sorted { $0.fileId < $1.fileId }
             guard canonicalEdits == exactEdits else { throw BridgeError.failed }
@@ -652,6 +671,7 @@ struct AdaptiveCoordinatedChangeView: View {
     private func prepareModelReview(_ opened: Opened, repair: Preview.TypeCheck.Repair? = nil) {
         guard matchesInput(opened, repair: repair), repair == nil || !repairSent,
               let input = repair?.request ?? opened.modelRequest else { return }
+        let selected = selection
         c.perform {
             guard input.isSupported else {
                 throw RequestError(code: "COORDINATED_CHANGE", reason: "Rig cannot send this coding request format. You can still edit the selected files.")
@@ -659,42 +679,39 @@ struct AdaptiveCoordinatedChangeView: View {
             guard !input.text.isEmpty, input.text.utf16.count <= 1000, !input.context.isEmpty,
                   input.context.utf16.count <= 6000 else { throw BridgeError.failed }
             let route = try await CodeRoute.current()
-            guard !Task.isCancelled, matchesInput(opened, repair: repair) else { throw CancellationError() }
-            modelReview = ModelReview(basis: opened.basis, request: input, route: route, repair: repair)
-        }
-    }
-
-    private func verifyRequest(_ review: ModelReview, opened: Opened, selected: Selection) async throws {
-        let live = try await open(selected, repairKey: review.repair?.key)
-        guard live.basis == review.basis, live.design?.pin == opened.design?.pin, live.modelRequest == review.request else {
-            throw RequestError(code: "STALE_REVISION", reason: "The reviewed inputs changed. Reopen the current snapshots.")
-        }
-        let route = try await CodeRoute.current()
-        guard !Task.isCancelled, selection == selected, matchesInput(opened, repair: review.repair) else { throw CancellationError() }
-        guard route == review.route else {
-            throw RequestError(code: "COORDINATED_CHANGE", reason: "The coding route changed. Review the current destination.")
+            let live = try await open(selected, repairKey: repair?.key, routeRevision: route.revision)
+            guard !Task.isCancelled, selection == selected, matchesInput(opened, repair: repair) else { throw CancellationError() }
+            guard live.basis == opened.basis, live.design?.pin == opened.design?.pin, live.modelRequest == input else {
+                throw RequestError(code: "STALE_REVISION", reason: "The reviewed inputs changed. Reopen the current snapshots.")
+            }
+            guard let key = live.sendKey, UUID(uuidString: key)?.uuidString.lowercased() == key else { throw BridgeError.failed }
+            modelReview = ModelReview(selection: selected, basis: live.basis, sendKey: key, request: input, route: route, repair: repair)
         }
     }
 
     private func sendModel(_ review: ModelReview) {
-        guard let format = review.request.format, review.request.isSupported, review.repair == nil || !repairSent,
+        guard modelReview?.sendKey == review.sendKey, review.selection == selection, review.repair == nil || !repairSent,
               let opened, opened.basis == review.basis, matchesInput(opened, repair: review.repair) else { return }
-        let selected = selection
+        let selected = review.selection
         c.perform {
             modelReview = nil
-            try await verifyRequest(review, opened: opened, selected: selected)
-            // Spend the one repair attempt before transport, even if the reply
-            // is lost. The original preview stays available for manual edits.
-            if review.repair != nil { repairSent = true }
-            let fields = ["revision": review.route.revision, "text": review.request.text, "context": review.request.context, "format": format]
-            let data = try await Bridge.transport(JSONEncoder().encode(fields), voice: "code", revision: review.route.revision)
-            try await verifyRequest(review, opened: opened, selected: selected)
-            let proposal = try JSONDecoder().decode(ModelReply.self, from: data).text
-            guard !proposal.isEmpty, proposal.utf16.count <= 12000 else { throw BridgeError.failed }
-            var payload: Record = ["proposal": proposal]
-            if let repair = review.repair { payload["repairKey"] = repair.key }
-            let value = try await preview(opened, selected: selected, payload: payload)
+            let route = try await CodeRoute.current()
+            guard route == review.route else {
+                throw RequestError(code: "COORDINATED_CHANGE", reason: "The coding route changed. Review the current destination.")
+            }
+            guard !Task.isCancelled, selection == selected, matchesInput(opened, repair: review.repair) else { throw CancellationError() }
+            // The daemon rechecks the bound sources before each disclosure.
+            // Never retry a lost reply or reopen a consumed repair.
+            var fields = selected.fields(revision: c.revision).plus([
+                "basis": review.basis, "routeRevision": route.revision, "sendKey": review.sendKey
+            ])
+            if let repair = review.repair {
+                fields["repairKey"] = repair.key
+                repairSent = true
+            }
+            let result = try await c.call("delivery.changeSuggest", fields, task: true)
             guard selection == selected, matchesInput(opened, repair: review.repair) else { throw CancellationError() }
+            let value = try validatedPreview(result, opened: opened, selected: selected)
             guard review.repair == nil || value.typeCheck != nil else { throw BridgeError.failed }
             let replacements = value.files.map { Edit(fileId: $0.id, text: $0.text) }
             text = Dictionary(uniqueKeysWithValues: replacements.map { ($0.fileId, $0.text) })

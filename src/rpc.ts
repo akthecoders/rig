@@ -6,6 +6,7 @@ import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
 import {goalReport} from './goals/report.ts';
 import {goals} from './goals/index.ts';
 import {delivery} from './delivery/index.ts';
+import {sensitiveModelInput} from './source-checks.ts';
 import {typeCheck,typeRepair} from './delivery/typecheck.ts';
 import {skills,reviewedLessons} from './skills/index.ts';
 import {canDiscover,optionChecks} from './goals/options.ts';
@@ -58,7 +59,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   const handles=new Map<string,Data>();
   function issue(type:string,ctx:string,value:Data,ttl=60_000){
     const key=randomUUID();
-    if(type==='turn'||type==='type-repair'){
+    if(type==='turn'||type==='type-repair'||type==='code-review'){
       const history=[...handles].filter(([,h])=>h.ctx===ctx&&h.type===type);
       if(history.length>=10)handles.delete(history[0][0]);
     }
@@ -1062,30 +1063,79 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const prior=existing();
     if(prior)return prior;
     if(op==='goal.options')return goalOptions(p!,a,rid,requestSignal);
-    if(op==='delivery.changePreview'||op==='delivery.changeOpen'&&a.repairKey!==undefined){
+    const diagnostic=op==='delivery.repairSuggest'||op==='delivery.repairPreview'&&a.routeRevision!==undefined;
+    if(diagnostic||op==='delivery.changePreview'||op==='delivery.changeSuggest'||
+       op==='delivery.changeOpen'&&(a.repairKey!==undefined||a.routeRevision!==undefined)){
       // Never hold a database transaction across the compiler. Re-read the
       // exact selected bytes, project generation and task after it returns.
       if(voiceReceipt)missing();
+      if(diagnostic&&a.text!==undefined)fail(400,'Review the current failure before proposing a repair.');
       const generation=adaptiveProject(p!).checkoutGeneration;
       const read=()=>{
         requestSignal?.throwIfAborted();
         resolve(contextId,'context','');
         if(adaptiveProject(p!).checkoutGeneration!==generation||existing())stale();
-        return adaptive('delivery.changeOpen',p!,a,rid);
+        return adaptive(diagnostic?'delivery.repairPreview':'delivery.changeOpen',p!,a,rid);
       };
       const opened=read();
-      const binding=digest([p,generation,opened.basis]);
+      const fingerprint=(value:Data)=>diagnostic?digest([a.workItemId,a.taskId,a.sessionId,a.expectedTaskRevision,value]):value.basis;
+      const binding=digest([p,generation,fingerprint(opened)]);
+      let verifyGrant:(()=>void)|undefined;
       const repair=a.repairKey===undefined?undefined:resolve(a.repairKey,'type-repair',contextId);
       if(repair&&repair.binding!==binding)stale();
-      if(op==='delivery.changeOpen')return {...opened,modelRequest:repair!.request};
-      if(repair){
+      const requestForReview=repair?.request??opened.modelRequest;
+      const code=workModels?.manualCode;
+      const send=op==='delivery.changeSuggest'||op==='delivery.repairSuggest';
+      if(send||a.routeRevision!==undefined){
+        const revision=id(a.routeRevision);
+        if(!requestForReview||!code?.current(revision))stale();
+        const proof=digest([diagnostic?'repair-suggest.v1':'change-suggest.v1',binding,requestForReview,revision,a.repairKey??null]);
+        if(!send){
+          const sendKey=issue('code-review',contextId,{proof},180_000);
+          return {...opened,modelRequest:requestForReview,sendKey};
+        }
+        const permit=resolve(a.sendKey,'code-review',contextId);
+        const expires=Math.min(handles.get(a.sendKey)!.expires,repair?handles.get(a.repairKey)!.expires:Infinity);
+        if(permit.proof!==proof||(!diagnostic&&a.basis!==opened.basis))stale();
+        // Spend both grants before the first possible disclosure. A lost reply
+        // cannot make the same approval valid for a second attempt.
+        handles.delete(a.sendKey);
+        if(repair)handles.delete(a.repairKey);
+        const check=()=>{
+          if(performance.now()>=expires||!code.current(revision)||fingerprint(read())!==fingerprint(opened))stale();
+        };
+        verifyGrant=check;
+        const signal=AbortSignal.timeout(56_000);
+        const payload=diagnostic?{...requestForReview,format:'diagnostic-v1'}:requestForReview;
+        const answer=await code.propose(revision,payload,requestSignal?
+          AbortSignal.any([signal,requestSignal]):signal,check).catch(()=>{
+            check();
+            fail(409,'No coding proposal returned. Review the request again before sending.','MODEL_UNAVAILABLE');
+          });
+        check();
+        if(diagnostic){
+          const lines=answer.text.match(/[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+$/g)??[];
+          const start=lines[0]?.match(/^(\x60{3,}|~{3,})[\w.+-]*[ \t]*(?:\r\n|[\r\n])$/);
+          const end=lines.at(-1)?.match(/^(\x60{3,}|~{3,})[ \t]*(?:\r\n|[\r\n])?$/);
+          const text=start&&end?.[1]===start[1]?lines.slice(1,-1).join(''):answer.text;
+          if(!text.trim()||sensitiveModelInput(text))fail(400,'The model returned an unusable replacement.');
+          const preview=adaptive('delivery.repairPreview',p!,{...a,text},rid);
+          return {...preview,text,...(answer.usedFallback&&{usedFallback:true})};
+        }
+        a.proposal=answer.text;
+        if(answer.usedFallback)opened.usedFallback=true;
+      }
+      if(op==='delivery.changeOpen')return {...opened,modelRequest:requestForReview};
+      if(repair&&!send){
         if(!a.proposal||a.edits!==undefined)stale();
         handles.delete(a.repairKey);
       }
-      const preview=adaptive(op,p!,a,rid);
+      const preview=adaptive('delivery.changePreview',p!,a,rid);
+      if(opened.usedFallback)preview.usedFallback=true;
       if(repair&&preview.previewDigest===repair.previewDigest)fail(409,'The repair repeated the previous change. Edit the selected files.');
       const check=await typeCheck(opened,preview,requestSignal);
-      if(read().basis!==opened.basis)stale();
+      if(verifyGrant)verifyGrant();
+      else if(read().basis!==opened.basis)stale();
       if(!check)return preview;
       const request=!repair&&typeRepair(opened,preview,check);
       const key=request&&issue('type-repair',contextId,{binding,request,previewDigest:preview.previewDigest},180_000);

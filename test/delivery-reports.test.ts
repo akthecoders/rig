@@ -5,6 +5,7 @@ import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {newRegistry} from '../src/registry.ts';
+import {studioAdaptive} from '../src/studio-adaptive.ts';
 import {newWorkspace} from '../src/rpc.ts';
 import {digest,type Data} from '../src/contracts.ts';
 import {parseGoSummary,parsePytestSummary} from '../src/delivery/json-test-reports.ts';
@@ -82,7 +83,18 @@ test('report formats match the selected test check and only the normalized resul
 test('Go receipt revalidates raw bytes and observer before saving and opens one private repair',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'rig-reports-')),root=join(dir,'sample');
   mkdirSync(root);
-  const store=newRegistry(join(dir,'store.sqlite'),'fixture'),dispatch=newWorkspace(store,dir);
+  const routeRevision=randomUUID();
+  let sends=0;
+  const store=newRegistry(join(dir,'store.sqlite'),'fixture'),dispatch=newWorkspace(store,dir,undefined,undefined,{
+    available:()=>false,generate:async()=>assert.fail(),
+    manualCode:{current:revision=>revision===routeRevision,propose:async(revision,request,signal,check)=>{
+      sends++;check();signal.throwIfAborted();
+      assert.equal(revision,routeRevision);
+      assert.equal(request.format,'diagnostic-v1');
+      assert.deepEqual(JSON.parse(request.context),{target:source+'80\n',diagnostic:{line:2,message:'A discount should leave 90.'}});
+      return {text:'~~~go\n'+source+'90\n~~~',usedFallback:true};
+    }}
+  });
   t.after(()=>{dispatch.close();store.close();rmSync(dir,{recursive:true,force:true})});
   const projectId=store.add(root,'Cart').id;
   const {contextId}=await dispatch({version:2,operation:'project.list',requestId:randomUUID(),input:{}});
@@ -118,6 +130,39 @@ test('Go receipt revalidates raw bytes and observer before saving and opens one 
   assert.equal(report.applicationAllowed,false);
   const repair={...assess,assessmentDigest:report.assessmentDigest,receiptId:selection.receiptId,text:source+'90\n'};
   const change=await call('delivery.repairPreview',repair);
+  const {text,...failure}=repair;
+  const {sendKey}=await call('delivery.repairPreview',{...failure,routeRevision});
+  const approved={...failure,routeRevision,sendKey};
+  await assert.rejects(call('delivery.repairSuggest',{...approved,text}));
+  await assert.rejects(call('delivery.repairSuggest',{...approved,assessmentDigest:digest('wrong')}));
+  await assert.rejects(call('delivery.repairSuggest',{...approved,routeRevision:randomUUID()}));
+  assert.equal(sends,0);
+  const proposed=await call('delivery.repairSuggest',approved);
+  assert.equal(proposed.text,text);
+  assert.equal(proposed.usedFallback,true);
+  assert.equal(proposed.previewDigest,change.previewDigest);
+  await assert.rejects(call('delivery.repairSuggest',approved));
+  assert.equal(sends,1);
+  assert.equal((await call('file.open',{...scope,fileId})).text,source+'80\n');
+  const lines:string[]=[];
+  const studio=studioAdaptive((operation,input={})=>call(operation,{
+    ...(operation==='delivery.get'||operation==='delivery.list'?scope:edit),...input
+  }),()=>projectId,()=>true,(...args)=>lines.push(args.join(' ')),async()=>'1',async action=>{
+    assert.equal(action,'status');
+    return {code:true,revision:routeRevision,codeDestination:'Synthetic Code'};
+  });
+  const command=(arg:string)=>studio.command('/delivery',arg);
+  await studio.command('/deliveries','');
+  await command('1');
+  await command('assess '+JSON.stringify({policy,evidenceFileIds:assess.evidenceFileIds}));
+  await command('repair-model '+selection.receiptId);
+  assert.equal(sends,1);
+  await command('repair-send confirm');
+  await assert.rejects(command('repair-send confirm'),/Review the request/);
+  assert.equal(sends,2);
+  assert.match(lines.join('\n'),/configured Code fallback/);
+  assert.match(lines.join('\n'),/Price = 90/);
+  assert.equal((await call('file.open',{...scope,fileId})).text,source+'80\n');
   const next=await call('delivery.repairSave',{...repair,previewDigest:change.previewDigest});
   assert.equal(next.verification,'retest_required');
   assert.equal(next.executionAllowed,false);

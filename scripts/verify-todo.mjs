@@ -49,8 +49,8 @@ async function launch(){
     closed.then(()=>reject(Error('Local Rig launcher exited before startup.')),reject);
   });
 }
-async function call(op,data={}){
-  const response=await fetch(origin+'/api/workspace',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+async function call(op,data={},signal=AbortSignal.timeout(10000)){
+  const response=await fetch(origin+'/api/workspace',{method:'POST',redirect:'error',signal,
     headers:{origin,'x-rig-session':key,'content-type':'application/json'},
     body:JSON.stringify({op,input:{...data,contextId},projectId})});
   const result=await response.json();
@@ -84,31 +84,42 @@ async function assignment(){
 }
 
 async function studioReview({scope,edit,fileIds,requirementFileId}){
-  let revision='fixture-route',sends=0;
-  const studio=studioAdaptive((op,input)=>call(op,{...scope,...input}),()=>projectId,()=>true,()=>{},
-    async()=>edit.expectedTaskRevision,async(action,request,pin)=>{
-      if(action==='status')return {revision,code:true,codeDestination:'Local fixture'};
-      assert.equal(action,'code');
-      assert.equal(request.format,'coordinated-v1');
-      assert.equal(pin,revision);
-      sends++;
-      return {text:JSON.stringify({edits:first.map((text,i)=>({slot:i+1,text}))})};
-    });
-  const command=arg=>studio.command('/delivery',arg);
-  await command('change-open '+JSON.stringify({fileIds,requirementFileId}));
-  await command('change-model');
-  studio.cancelModel();
-  await assert.rejects(command('change-send confirm'),/Review the request/);
-  await command('change-model');
-  revision='replaced-route';
-  await assert.rejects(command('change-send confirm'),/destination changed/);
-  assert.equal(sends,0);
-  await command('change-model');
-  await command('change-send confirm');
-  await assert.rejects(command('change-send confirm'),/Review the request/);
-  assert.equal(sends,1);
-  studio.reset(true);
-  console.log('Studio · Cancelled, changed and reused consents rejected. One reviewed fixture request reached preview.');
+  let sends=0;
+  const provider=createServer(async(req,res)=>{
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const {model,messages}=JSON.parse(Buffer.concat(chunks).toString());
+    assert.equal(model,'writer');
+    assert.match(JSON.stringify(messages),/Pinned tasks must survive/);
+    sends++;
+    const content=JSON.stringify({edits:first.map((text,i)=>({slot:i+1,text}))});
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}]}));
+  });
+  provider.listen(0,'127.0.0.1');await once(provider,'listening');
+  try{
+    const route={kind:'compatible',model:'writer',url:'http://127.0.0.1:'+provider.address().port+'/v1'};
+    await localCodeRoute(route);
+    const studio=studioAdaptive((op,input)=>call(op,{...scope,...input}),()=>projectId,()=>true,()=>{},
+      async()=>edit.expectedTaskRevision,async action=>{
+        assert.equal(action,'status');
+        return settingsApi('provider-status');
+      });
+    const command=arg=>studio.command('/delivery',arg);
+    await command('change-open '+JSON.stringify({fileIds,requirementFileId}));
+    await command('change-model');
+    studio.cancelModel();
+    await assert.rejects(command('change-send confirm'),/Review the request/);
+    await command('change-model');
+    await localCodeRoute({...route,model:'other'});
+    await assert.rejects(command('change-send confirm'),/destination changed/);
+    assert.equal(sends,0);
+    await localCodeRoute(route);
+    await command('change-model');
+    await command('change-send confirm');
+    await assert.rejects(command('change-send confirm'),/Review the request/);
+    assert.equal(sends,1);
+    studio.reset(true);
+    console.log('Studio · Cancelled, changed and reused consents rejected. One reviewed fixture request reached preview.');
+  }finally{provider.closeAllConnections();provider.close()}
 }
 
 async function review({scope,edit,fileIds,requirementFileId}){
@@ -739,12 +750,24 @@ async function typeExercise(){
   await discuss(blocks[1],'Ignore the warehouse address.');
   const instruction='Raise the default count to three.';
   const requests=[];
+  const reached=Promise.withResolvers(),resume=Promise.withResolvers();
+  const cancelling=Promise.withResolvers(),cancelled=Promise.withResolvers();
   const provider=createServer(async(req,res)=>{
     const data=[];
     for await(const chunk of req)data.push(chunk);
     const request=JSON.parse(Buffer.concat(data).toString());
     requests.push(request);
-    const content=JSON.stringify({edits:[{slot:1,text:fixed},{slot:2,text:reader}]});
+    if(request.model==='cancel'){
+      res.on('close',()=>cancelled.resolve());
+      cancelling.resolve();
+      return;
+    }
+    if(request.model==='paused'){
+      reached.resolve();await resume.promise;
+      res.writeHead(503).end();return;
+    }
+    if(request.model==='down'){res.writeHead(503).end();return}
+    const content=JSON.stringify({edits:[{slot:1,text:request.model==='fallback'?broken:fixed},{slot:2,text:reader}]});
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}]}));
   });
   provider.listen(0,'127.0.0.1');await once(provider,'listening');
@@ -819,7 +842,48 @@ async function typeExercise(){
     assert.equal(saved.base,before);
     assert.deepEqual(errors,[]);
     console.log('Inventory · Chrome and Studio found TS2322 in a dependent file and rechecked a reviewed correction. Only Chrome saved a draft.');
-  }finally{provider.closeAllConnections();provider.close()}
+
+    const selectedSources={...scope,expectedTaskRevision:'1',fileIds,instruction,design:{
+      version:1,documentId,revision,blockIds:[blocks[0].id],threads:[{threadId,revision:'1'}]}};
+    const review=async model=>{
+      const {config,revision}=await settingsApi('settings');
+      config.routes.code.model=model;
+      config.fallbacks={...config.fallbacks,code:{provider:'todo',model:'fallback'}};
+      await settingsApi('configure',{revision,config,active:['todo'],tokens:{}});
+      const {revision:routeRevision,codeDestination}=await settingsApi('provider-status');
+      assert.match(codeDestination,/fallback/);
+      const {basis,sendKey}=await call('delivery.changeOpen',{...selectedSources,routeRevision});
+      return {...selectedSources,routeRevision,basis,sendKey};
+    };
+    const send=input=>call('delivery.changeSuggest',input);
+    const approved=await review('down');
+    await assert.rejects(send({...approved,instruction:'Change the instruction.'}));
+    assert.equal(requests.length,2);
+    assert.equal((await send(approved)).usedFallback,true);
+    await assert.rejects(send(approved));
+    assert.deepEqual(requests.slice(2).map(r=>r.model),['down','fallback']);
+    const stop=new AbortController();
+    const abandoned=await review('cancel');
+    const cancel=assert.rejects(call('delivery.changeSuggest',abandoned,stop.signal),{name:'AbortError'});
+    let timer;
+    const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Code request stayed active after disconnect.')),5000)});
+    try{
+      await Promise.race([cancelling.promise,deadline]);
+      stop.abort();
+      await Promise.race([Promise.all([cancel,cancelled.promise]),deadline]);
+    }finally{clearTimeout(timer);stop.abort()}
+    await assert.rejects(send(abandoned));
+    const interrupted=await review('paused');
+    const waiting=assert.rejects(send(interrupted),/delivery.changeSuggest \(400\) Work changed/);
+    await Promise.race([reached.promise,waiting.then(()=>{throw Error('Expected one primary request.')})]);
+    await call('thread.reply',{...doc,threadId,expectedThreadRevision:'1',expectedRevision:revision,message:'Withdraw this input.'});
+    resume.resolve();
+    await waiting;
+    await assert.rejects(send(interrupted));
+    assert.deepEqual(requests.slice(4).map(r=>r.model),['cancel','paused']);
+    assert.equal((await call('file.open',{...scope,fileId:fileIds[0]})).text,fixed);
+    console.log('A reviewed fallback received one current request. Disconnect cancelled the pending request. A changed discussion blocked fallback. No replay or draft change.');
+  }finally{resume.resolve();provider.closeAllConnections();provider.close()}
 }
 
 async function linkExercise(){
@@ -957,7 +1021,7 @@ async function browserExercise(route){
       await act('change-model');
       await page.getByText('Send these contents to '+route.url+' · '+route.model+'?',{exact:true}).waitFor();
       const proposed=page.waitForResponse(response=>response.url()===origin+'/api/workspace'&&
-        response.request().postDataJSON()?.op==='delivery.changePreview',{timeout:57000});
+        response.request().postDataJSON()?.op==='delivery.changeSuggest',{timeout:69000});
       await act('change-send');
       const received=await proposed;
       assert.ok(received.ok(),'Model proposal failed validation.');

@@ -1,4 +1,13 @@
 import {adaptiveChanges,adaptiveFields} from './adaptive-operations.ts';
+// The client and daemon must agree which long-running reads are safe to
+// interrupt on disconnect. Write receipts keep their own recovery protocol.
+export function cancellableTimeout(operation:string){
+  switch(operation){
+    case 'delivery.changeSuggest':case 'delivery.repairSuggest':return 68_000;
+    case 'assistant.drive':case 'research.select':case 'research.answer':
+    case 'goal.options':case 'delivery.changePreview':return 62_000;
+  }
+}
 // Shared by the socket client and daemon. Unknown operations are never writes.
 export const changes=new Set([...adaptiveChanges,'assistant.voiceConfirm','assistant.commandConfirm',
   'preference.dismiss','preference.forget','preference.configure','preference.observe','assistant.keep',

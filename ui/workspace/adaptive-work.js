@@ -1,5 +1,5 @@
 import {changeView,changeAction,tapView,tapAction,testReportFormats} from './adaptive-change.js';
-import {updateBytes,unwrapReplacement} from './files.js';
+import {updateBytes} from './files.js';
 import {priorityView,priorityAction} from './adaptive-priority.js';
 
 const criterionTypes=[['research','Research question'],['human','Engineer decision'],['contains','Exact text present'],['absent','Exact text absent']];
@@ -320,7 +320,7 @@ function deliveryForm(s,t){
         `<label><input type="checkbox" name="fileIds" value="${esc(file.fileId)}" ${s.selectedChanges?.includes(file.fileId)?'checked':''}><span>${esc(file.name)}</span></label>`).join('')}</div>`:
         '<p>Save changed drafts in Files to prepare a bundle.</p>'}</div>
       <div class="ad-card ad-fields"><h4>Private review links</h4>
-        ${select('requirementFileId','Requirement snapshot (optional)',[['','No requirement'],
+        ${select('requirementFileId','Requirement snapshot (optional)',[['','Use draft requirement if linked'],
           ...deliveryRequirements(s).map(file=>[file.fileId,file.name+' · '+file.kind+' · Revision '+file.revision])],'')}
         ${select('afterDeliveryId','Follow an earlier review (optional)',[['','Independent review'],
           ...(s.predecessors??[]).map(row=>[row.deliveryId,row.repository+' · Revision '+row.revision+' · '+row.deliveryId])],'')}
@@ -343,6 +343,7 @@ function repairView(s,t){
     <pre tabindex="0">${esc(failure.modelRequest.text)}</pre><pre tabindex="0">${esc(failure.modelRequest.context)}</pre>
     <div class="ad-actions">${btn('delivery-repair-send','Send to coding model',{primary:true})}${btn('delivery-repair-edit','Edit manually')}${cancel}</div></section>`;
   if(preview)return `<section class="ad-card ad-fields">${intro}<h4>Review the change from the failed candidate</h4>
+    ${preview.usedFallback?'<p>The configured fallback Code model returned this proposal.</p>':''}
     <pre tabindex="0">${esc(preview.diff)}</pre>
     <p>${esc(preview.checks.summary)}</p>${t.lineList(preview.checks.issues)}
     <p>This updates the private draft and creates a separate delivery with the same plan and PR text. The old bundle stays in history. Review the text again and supply new results. No tests or checkout changes run here.</p>
@@ -906,8 +907,10 @@ async function deliveryAction(s,action,id,form,call,t,binding){
         throw Error('Preview the manual edits first or restore the original file to request a model suggestion.');
       const status=await binding.providerCall('provider-status');
       if(!status.code||!status.codeDestination||!status.revision)throw Error('Connect a coding model in Settings first.');
-      await call('delivery.repairPreview',repair.input);
-      repair.route={revision:status.revision,destination:status.codeDestination};
+      const grant=await call('delivery.repairPreview',{...repair.input,routeRevision:status.revision});
+      if(!grant.sendKey||JSON.stringify(grant.modelRequest)!==JSON.stringify(repair.failure.modelRequest))
+        throw Error('The failure changed. Review a fresh request.');
+      repair.route={revision:status.revision,destination:status.codeDestination,sendKey:grant.sendKey};
       return;
     }
     case 'delivery-repair-send':{
@@ -922,12 +925,11 @@ async function deliveryAction(s,action,id,form,call,t,binding){
           throw Error('The model or failure changed. Review a fresh request.');
       };
       await guard();
-      const output=await binding.providerCall('code',{revision:route.revision,...repair.failure.modelRequest},route.revision);
-      await guard();
-      if(typeof output?.text!=='string'||!output.text.trim()||output.text.length>24000)throw Error('The model returned no usable replacement.');
-      const text=unwrapReplacement(output.text);
-      const preview=await call('delivery.repairPreview',{...repair.input,text});
-      Object.assign(repair,{text,preview});
+      const preview=await call('delivery.repairSuggest',{...repair.input,routeRevision:route.revision,sendKey:route.sendKey});
+      if(document.hidden||!document.hasFocus()||!binding.current()||!preview.previewDigest||
+          preview.receiptId!==repair.input.receiptId||preview.fileId!==repair.failure.fileId||!preview.text)
+        throw Error('Review a fresh model request.');
+      Object.assign(repair,{text:preview.text,preview});
       return;
     }
     case 'delivery-repair-preview':{

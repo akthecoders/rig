@@ -32,6 +32,10 @@ export type VoiceWork={
   review:(label:string,details:string,fingerprint:unknown,apply:()=>Promise<VoiceResult>)=>Promise<VoiceResult>;
 };
 export type WorkModels={
+  manualCode?:{
+    current:(revision:string)=>boolean;
+    propose:(revision:string,request:CodeRequest|{format:'diagnostic-v1';text:string;context:string},signal:AbortSignal,recheck:()=>void)=>Promise<CodeReply>;
+  };
   localCode?:(revision:string,approval?:string)=>LocalCode|undefined;
   connectedCode?:(revision:string,codeApproval:string,approval?:string)=>ConnectedCode|undefined;
   goalCatalog?:()=>{revision:string;connectors:unknown[]};

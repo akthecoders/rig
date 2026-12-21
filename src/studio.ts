@@ -90,14 +90,15 @@ export async function studio(){
     ((task.kind==='feature'&&task.reference==='DEV-284')||(task.kind==='incident'&&task.reference==='INC-42'));
   const scripted=()=>relay()&&task?.kind==='feature'&&doc?.blocks.some((b:Data)=>b.type==='retry')&&
     thread?.anchor?.quote==='Retry server errors twice with exponential backoff.';
-  const ask=(operation:string,input:Data={},p?:string)=>invoke(operation,{contextId:profile.contextId,...input},p,modelSession.signal);
-  const scoped=(operation:string,input:Data={})=>{
+  const ask=(operation:string,input:Data={},p?:string,signal?:AbortSignal)=>invoke(operation,{contextId:profile.contextId,...input},p,
+    signal?AbortSignal.any([modelSession.signal,signal]):modelSession.signal);
+  const scoped=(operation:string,input:Data={},signal?:AbortSignal)=>{
     if(!task||!sessionId)throw Error('Choose a task with /open N first.');
-    return ask(operation,{workItemId:task.workItemId,taskId:task.taskId,sessionId,...input},task.projectId);
+    return ask(operation,{workItemId:task.workItemId,taskId:task.taskId,sessionId,...input},task.projectId,signal);
   };
   const adaptiveEnabled=(capability:string)=>profile.capabilities?.includes(capability)===true;
   const adaptiveProject=()=>privateProjectFor()?.id as string|undefined;
-  const adaptive=studioAdaptive(async(operation,input={},researchProject)=>{
+  const adaptive=studioAdaptive(async(operation,input={},researchProject,signal)=>{
     if(operation==='document.create'&&adaptiveEnabled('adaptiveGoals.v1'))return scoped(operation,input);
     if(!adaptiveEnabled(adaptiveCapability(operation)))throw Error('This profile does not provide that operation.');
     if(operation.startsWith('research.'))return ask(operation,input,researchProject);
@@ -105,7 +106,7 @@ export async function studio(){
     if(fields.includes('taskId')){
       if(fields.includes('expectedTaskRevision')&&input.expectedTaskRevision===undefined)
         input={...input,expectedTaskRevision:String((await scoped('work.get')).taskRevision)};
-      return scoped(operation,input);
+      return scoped(operation,input,signal);
     }
     const project=adaptiveProject();
     if(!project)throw Error('Open a project with /projects and /project N first.');
@@ -1366,7 +1367,7 @@ export async function studio(){
   }
   async function run(line:string){
     if(!line)return;
-    if(line!=='/delivery change-send confirm')adaptive.cancelModel();
+    if(line!=='/delivery change-send confirm'&&line!=='/delivery repair-send confirm')adaptive.cancelModel();
     if(adaptive.researchAction()==='confirm'||adaptive.researchAction()==='answer-confirm'||!/^\/focus(?:\s|$)/.test(line))lines.length=0;
     if(!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();
     try{await command(line)}

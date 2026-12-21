@@ -1,8 +1,16 @@
 import {decode,digest,expected,fail,id,isRecord,only,stale,textField,type Data} from '../contracts.ts';
+import {snapshotEvidenceId} from '../snapshot-evidence.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
 import {sourceWorkspace} from '../source-files.ts';
+import type {draftDesigns} from './design-links.ts';
+import type {draftRequirements} from './requirement-links.ts';
+import type {Source} from '../documents/model.ts';
 
 type Workspace=ReturnType<typeof sourceWorkspace>;
+type Links={
+  designs:ReturnType<typeof draftDesigns>;design?:Data;
+  requirements:ReturnType<typeof draftRequirements>;requirement?:{file:Data;citation:{fileId:string;source:Source}};
+};
 const tooLarge=()=>fail(413,'Choose fewer or shorter files for one coordinated change.');
 
 // Select target slots on the device. A provider sees no logical file names,
@@ -30,21 +38,24 @@ function modelEdits(raw:unknown,files:Data[]){
   });
 }
 
-export function coordinatedChange(op:string,a:Data,scope:string[],ctx:Data,workspace:Workspace,design?:Data,remember?:(file:Data)=>void):Data{
+export function coordinatedChange(op:string,a:Data,scope:string[],ctx:Data,workspace:Workspace,links:Links):Data{
   expected(a.expectedTaskRevision,ctx.taskRevision);
   if(!Array.isArray(a.fileIds)||a.fileIds.length<1||a.fileIds.length>6||new Set(a.fileIds).size!==a.fileIds.length)
     fail(400,'Select one to six distinct implementation files.');
   const instruction=a.instruction===undefined?undefined:textField(a.instruction,400);
-  function select(key:unknown,kinds:string[]){
+  const {design,designs,requirements}=links;
+  const files=a.fileIds.map(key=>{
     const row=workspace.open(id(key));
-    if(!kinds.includes(row.kind)||row.conflict)fail(409,'Choose current snapshots without base conflicts.');
+    if(!['source','test','contract'].includes(row.kind)||row.conflict)fail(409,'Choose current snapshots without base conflicts.');
     const {fileId,kind,name,revision,draftRevision,baseDigest,text}=row;
     return {fileId,kind,name,revision,draftRevision,baseDigest,text};
-  }
-  const files=a.fileIds.map(key=>select(key,['source','test','contract']));
-  const requirement=a.requirementFileId===undefined?undefined:select(a.requirementFileId,['ticket','decision']);
+  });
+  // Only the requirement selected for this request may enter the model
+  // context. A prior draft link is inherited privately at delivery time.
+  const requirement=links.requirement?.file,citation=links.requirement?.citation;
   if(Buffer.byteLength(JSON.stringify([files,requirement]))>180000)tooLarge();
-  const basis=digest(['delivery.change.v1',scope,String(ctx.taskRevision),files,requirement??null,instruction??null,...(design?[design.pin]:[])]);
+  const basis=digest(['delivery.change.v1',scope,String(ctx.taskRevision),files,requirement??null,instruction??null,
+    ...(design?[design.pin]:[]),...(citation?[citation]:[])]);
   const modelRequest=requestFor(files,requirement,instruction,design);
   if(op==='delivery.changeOpen')return {version:1,basis,files,requirement,modelRequest,...(design&&{design})};
   if(a.basis!==basis)stale();
@@ -80,20 +91,24 @@ export function coordinatedChange(op:string,a:Data,scope:string[],ctx:Data,works
       expectedTaskRevision:a.expectedTaskRevision,text:replacements.get(file.fileId)!};
     const {diff,checks}=workspace.handle('file.previewEdit',input);
     if(a.proposal!==undefined&&sensitiveModelInput(input.text))fail(400,'Remove sensitive text from the proposed change.');
-    const designRefresh=design&&!diff&&workspace.open(file.fileId).changed;
+    const refresh=(design||citation)&&!diff&&workspace.open(file.fileId).changed;
+    const designRefresh=refresh&&design&&!designs.matches(file.fileId,design.pin);
+    const requirementRefresh=refresh&&citation&&!requirements.matches(file.fileId,citation);
     return {input,preview:{fileId:file.fileId,name:file.name,kind:file.kind,text:input.text,diff,checks,
-      ...(designRefresh&&{designRefresh:true})}};
+      ...(designRefresh&&{designRefresh:true}),...(requirementRefresh&&{requirementRefresh:true})}};
   });
   const previews=changes.map(row=>row.preview);
   if(Buffer.byteLength(JSON.stringify(previews))>480000)tooLarge();
-  const changed=changes.filter(row=>row.preview.diff||row.preview.designRefresh);
+  const changed=changes.filter(row=>row.preview.diff||row.preview.designRefresh||row.preview.requirementRefresh);
   if(!changed.length)fail(400,'The submitted files are unchanged.');
   const previewDigest=digest(['delivery.change.review.v1',basis,previews]);
   if(!save)return {version:1,basis,previewDigest,files:previews};
   if(a.previewDigest!==previewDigest)stale();
   if(changed.some(row=>row.preview.checks.issues.length))fail(409,'Resolve static issues before saving the coordinated change.');
-  if(design)for(const file of files)remember?.(file);
   // The RPC transaction covers every compare-and-save and its single request
   // receipt. No filesystem, checkout or test runner is reachable here.
-  return {version:1,status:'saved',files:changed.map(({input})=>workspace.handle('file.saveDraft',input))};
+  const saved=changed.map(({input})=>workspace.handle('file.saveDraft',input));
+  if(design)designs.attach(saved,design,new Map(files.map(file=>[file.fileId,snapshotEvidenceId(file,ctx.sessionId)])));
+  if(citation)requirements.attach(saved,citation);
+  return {version:1,status:'saved',files:saved};
 }

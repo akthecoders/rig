@@ -3,6 +3,7 @@ import {connect} from 'node:net';
 import {exclusive,inspectStore,continuity,storeStartupCode} from './storage.ts';
 import {decode,errorResult,only,type Data} from './contracts.ts';
 import {teamSettings,type TeamSettings} from './teams/endpoint.ts';
+import {cancellableTimeout} from './operations.ts';
 import {newWorkspace} from './rpc.ts';
 import { createServer } from 'node:http';
 import { chmodSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs';
@@ -81,7 +82,7 @@ const server=createServer(async(req,res)=>{
   const view=req.url==='/v2/view',confirm=req.url==='/v2/resolution',v2=view||confirm||req.url==='/v2/rpc';
   let requestId:string|undefined;
   async function workspace(q:Data){
-    if(q.operation!=='assistant.drive'&&q.operation!=='research.select'&&q.operation!=='research.answer'&&q.operation!=='goal.options'&&q.operation!=='delivery.changePreview')return dispatch(q);
+    if(!cancellableTimeout(q.operation))return dispatch(q);
     const controller=new AbortController();
     const disconnect=()=>{if(!res.writableEnded)controller.abort()};
     res.once('close',disconnect);

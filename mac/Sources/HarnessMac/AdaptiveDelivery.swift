@@ -196,7 +196,7 @@ struct AdaptiveDeliveryView: View {
     @ViewBuilder private var linkPickers: some View {
         Text("Private reviews only").font(.subheadline.bold())
         Picker("Requirement", selection: $requirement) {
-            Text("No requirement linked").tag(nil as Pin?)
+            Text("Use draft requirement if linked").tag(nil as Pin?)
             AdaptiveRows(rows:requirements) { file in
                 let pin = Pin(id:file.str("fileId"), version:file.str("revision"))
                 Text(verbatim:file.str("name")+" · Revision "+pin.version).tag(Optional(pin))
@@ -818,22 +818,107 @@ private struct AdaptiveRepairView: View {
     let c: AdaptiveClient
     let fields: Record
     let didRepair: @MainActor (String) async throws -> Void
+    private struct CodeReview {
+        let route: AdaptiveCoordinatedChangeView.CodeRoute
+        let sendKey, instruction, context: String
+    }
+
     @State private var text = ""
-    @State private var editing = false
+    @State private var failure: Record = [:]
+    @State private var review: CodeReview?
     @State private var preview: Record = [:]
     @State private var submitted = false
+
+    private var canRequestCode: Bool {
+        c.current && !c.model.sourceFiles.hasPendingChanges && !submitted && preview.isEmpty &&
+            failure.str("stage") == "candidate" && !failure.obj("modelRequest").isEmpty &&
+            text.utf8.elementsEqual(failure.str("original").utf8)
+    }
+
+    private func matchesFailure(_ result: Record) -> Bool {
+        result.int("version") == 1 &&
+            result.str("previousDeliveryId") == fields.str("deliveryId") &&
+            result.str("previousRevision") == fields.str("expectedRevision") &&
+            result.str("assessmentDigest") == fields.str("assessmentDigest") &&
+            result.str("receiptId") == fields.str("receiptId") &&
+            result.int("line") == failure.int("line") &&
+            ["fileId","name","previousBundleDigest","stage","checkId"].allSatisfy {
+                !result.str($0).isEmpty && result.str($0) == failure.str($0)
+            }
+    }
+
+    private func reviewCode() {
+        guard canRequestCode, review == nil else { return }
+        c.perform {
+            let route = try await AdaptiveCoordinatedChangeView.CodeRoute.current()
+            guard !Task.isCancelled, canRequestCode else { throw CancellationError() }
+            let input = fields.plus(["routeRevision":route.revision])
+            let detail = try await c.call("delivery.repairPreview",input,task:true)
+            let key = detail.str("sendKey"), request = detail.obj("modelRequest")
+            let instruction = request.str("text"), context = request.str("context")
+            guard canRequestCode, matchesFailure(detail), detail.str("original").utf8.elementsEqual(text.utf8),
+                  UUID(uuidString:key)?.uuidString.lowercased() == key,
+                  !instruction.isEmpty, instruction.utf16.count <= 1000, !context.isEmpty, context.utf16.count <= 6000,
+                  instruction.utf8.elementsEqual(failure.obj("modelRequest").str("text").utf8),
+                  context.utf8.elementsEqual(failure.obj("modelRequest").str("context").utf8) else { throw BridgeError.failed }
+            review = CodeReview(route:route, sendKey:key, instruction:instruction, context:context)
+        }
+    }
+
+    private func sendCode(_ request: CodeReview) {
+        guard canRequestCode, review?.sendKey == request.sendKey else { return }
+        c.perform {
+            guard review?.sendKey == request.sendKey else { return }
+            // Consume the local review even when the reply is lost. Only a
+            // fresh review can authorize another model request.
+            review = nil
+            let route = try await AdaptiveCoordinatedChangeView.CodeRoute.current()
+            guard route == request.route else {
+                throw RequestError(code:"STALE_REVISION", reason:"The Code destination changed. Review the request again.")
+            }
+            guard !Task.isCancelled, canRequestCode else { throw CancellationError() }
+            let input = fields.plus(["routeRevision":route.revision,"sendKey":request.sendKey])
+            let result = try await c.call("delivery.repairSuggest",input,task:true)
+            guard canRequestCode, matchesFailure(result),
+                  let replacement = result["text"] as? String, !replacement.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+                  !replacement.utf8.elementsEqual(text.utf8), !result.str("diff").isEmpty,
+                  !result.str("previewDigest").isEmpty, let checks = SourceFileComparison.Checks(result.obj("checks")),
+                  (checks.status == .issues) == !checks.issues.isEmpty else { throw BridgeError.failed }
+            text = replacement
+            preview = result
+        }
+    }
+
+    private func reviewView(_ request: CodeReview) -> some View {
+        VStack(alignment:.leading, spacing:8) {
+            Text("Review the repair request").font(.headline)
+            Text(verbatim:request.route.destination).font(.callout).textSelection(.enabled)
+            Text("Code receives the instruction, saved candidate file and reported diagnostic below. You can edit the proposal before saving.")
+            Text(verbatim:request.instruction).textSelection(.enabled)
+            Text(verbatim:request.context).font(.body.monospaced()).textSelection(.enabled)
+            HStack {
+                Button("Back to editor") { review = nil }
+                Button("Send reviewed repair request") { sendCode(request) }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("rig.delivery.sendRepair")
+                    .disabled(!canRequestCode)
+            }
+        }
+    }
 
     var body: some View {
         if submitted {
             Text("Check Saved deliveries for the new bundle before making another change.").font(.callout)
-        } else if !editing {
+        } else if failure.isEmpty {
             Button("Prepare repair") { c.perform {
                 let detail = try await c.call("delivery.repairPreview",fields,task:true)
                 text = detail.str("original")
-                editing = true
+                failure = detail
             } }
         } else {
-            if preview.isEmpty {
+            if let review {
+                reviewView(review)
+            } else if preview.isEmpty {
                 TextEditor(text:$text).font(.body.monospaced()).frame(minHeight:200)
                     .accessibilityLabel("Complete replacement file")
                 Button("Preview repair") { c.perform {
@@ -842,7 +927,19 @@ private struct AdaptiveRepairView: View {
                     guard text.utf8.elementsEqual(candidate.utf8) else { return }
                     preview = result
                 } }
+                if failure.str("stage") == "candidate", !failure.obj("modelRequest").isEmpty {
+                    Button("Review Code repair request") { reviewCode() }
+                        .accessibilityIdentifier("rig.delivery.reviewRepair")
+                        .disabled(!canRequestCode)
+                    if !canRequestCode {
+                        Text("Finish pending file edits and restore the original candidate to request a Code repair.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
             } else {
+                if preview["usedFallback"] as? Bool == true {
+                    Text("The reviewed fallback model proposed this repair.").font(.callout)
+                }
                 Text(verbatim:preview.str("diff")).font(.body.monospaced()).textSelection(.enabled)
                 let checks = preview.obj("checks")
                 Text(verbatim:checks.str("summary")).font(.callout)
@@ -860,7 +957,7 @@ private struct AdaptiveRepairView: View {
                 }
                 Button("Edit repair") { preview = [:] }
             }
-            Button("Cancel repair") { text = ""; preview = [:]; editing = false }
+            Button("Cancel repair") { text = ""; preview = [:]; review = nil; failure = [:] }
         }
     }
 }

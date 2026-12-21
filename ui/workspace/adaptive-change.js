@@ -71,7 +71,7 @@ function changeContext({opened,input},{esc}){
     ${input.instruction?`<p>${esc(input.instruction)}</p>`:''}`;
 }
 
-const savesDraft=file=>!!file.diff||file.designRefresh===true;
+const savesDraft=file=>!!file.diff||file.designRefresh===true||file.requirementRefresh===true;
 
 export function changeView(s,t){
   const {esc,btn,select,area,submit,lineList}=t;
@@ -81,14 +81,14 @@ export function changeView(s,t){
     const draft=s.change.draft??{};
     const ready=s.files.filter(f=>!f.conflict);
     const files=ready.filter(f=>['source','test','contract'].includes(f.kind));
-    const requirements=ready.filter(f=>['ticket','decision'].includes(f.kind));
+    const requirements=ready.filter(f=>!f.hasDraft&&['ticket','decision'].includes(f.kind));
     return `<form data-ad-form="change-open" class="ad-section ad-fields">
       <h3>Coordinate file changes</h3>
       <p>Choose up to six saved snapshots. Review their changes together before saving private drafts.</p>
       <fieldset class="ad-checklist"><legend>Implementation files</legend>
       ${files.map(f=>`<label><input type="checkbox" name="fileIds" value="${esc(f.fileId)}" ${draft.fileIds?.includes(f.fileId)?'checked':''}>
         <span>${esc(f.name)} · ${esc(f.kind)}${f.hasDraft?' · draft':''}</span></label>`).join('')||'<p>Import source, test or contract files in Files first.</p>'}</fieldset>
-      ${select('requirementFileId','Requirement',[['','No linked requirement'],...requirements.map(f=>[f.fileId,f.name])],draft.requirementFileId)}
+      ${select('requirementFileId','Requirement',[['','No requirement added to this request'],...requirements.map(f=>[f.fileId,f.name])],draft.requirementFileId)}
       ${designPicker(s.change,t)}
       ${area('instruction','Optional change request','\n'+(draft.instruction??''),'maxlength="400"')}
       <div class="ad-actions">${files.length?submit('Open files'):''}${cancel}</div></form>`;
@@ -101,9 +101,10 @@ export function changeView(s,t){
     const blocked=preview.files.some(f=>savesDraft(f)&&f.checks.issues.length);
     return `<section class="ad-section"><h3>Review coordinated change</h3>
       <p>Compare each diff with the requested change before saving private drafts. Static checks do not test behavior.</p>
+      ${preview.usedFallback?'<p>The configured fallback Code model returned this proposal.</p>':''}
       ${changeContext(s.change,t)}
       ${preview.files.map(f=>`<article class="ad-card"><h4>${esc(f.name)}</h4>
-        ${f.designRefresh===true?'<p class="ad-note" data-design-refresh>Saving refreshes the design link and creates a new draft revision without changing the text.</p>':
+        ${f.designRefresh||f.requirementRefresh?`<p class="ad-note" data-design-refresh>Saving refreshes the ${f.designRefresh&&f.requirementRefresh?'design and requirement links':f.designRefresh?'design link':'requirement link'} and creates a new draft revision without changing the text.</p>`:
           `<pre class="ad-patch" tabindex="0">${esc(f.diff||'Unchanged')}</pre>`}
         ${savesDraft(f)?`<p>${esc(f.checks.summary)}</p>${lineList(f.checks.issues)}`:''}</article>`).join('')}
       ${!uncertain?typeFindings(preview.typeCheck,t):''}
@@ -161,11 +162,16 @@ export async function changeAction(s,action,form,call,binding){
         throw Error('Review your manual edits first or restore the opened files before requesting a suggestion.');
       const status=await binding.providerCall('provider-status');
       if(!status.code||!status.codeDestination||!status.revision)throw Error('Connect a Code model in Settings first.');
-      change.route={revision:status.revision,destination:status.codeDestination,request,repairKey:repair?.key};return;
+      const grant=await call('delivery.changeOpen',{...change.input,repairKey:repair?.key,routeRevision:status.revision});
+      if(!grant.sendKey||grant.basis!==change.opened.basis||grant.design?.pin!==change.opened.design?.pin||
+        JSON.stringify(grant.modelRequest)!==JSON.stringify(request))
+        throw Error('The selected contents changed. Reopen and review the request.');
+      change.route={revision:status.revision,destination:status.codeDestination,request,repairKey:repair?.key,sendKey:grant.sendKey};return;
     }
     case 'change-preview':case 'change-send':{
       const {input,opened,edits,route}=change;
       const request={...input,basis:opened.basis};
+      let preview;
       if(action==='change-send'){
         change.route=undefined;
         if(route?.repairKey)request.repairKey=route.repairKey;
@@ -181,16 +187,17 @@ export async function changeAction(s,action,form,call,binding){
         };
         await guard();
         if(route.repairKey)delete change.preview.typeCheck.repair;
-        const result=await binding.providerCall('code',{revision:route.revision,...route.request},route.revision);
-        await guard();
-        if(!result?.text)throw Error('No proposal returned.');
-        request.proposal=result.text;
-      }else request.edits=edits.map(({fileId,text},i)=>({fileId,text:updateBytes(text,form.get('slot'+i))}));
-      const preview=await call('delivery.changePreview',request);
+        preview=await call('delivery.changeSuggest',{...request,routeRevision:route.revision,sendKey:route.sendKey});
+        if(!active())throw Error('Review a fresh request.');
+      }else{
+        request.edits=edits.map(({fileId,text},i)=>({fileId,text:updateBytes(text,form.get('slot'+i))}));
+        preview=await call('delivery.changePreview',request);
+      }
       if(preview.version!==1||preview.basis!==opened.basis||!preview.previewDigest||preview.files.length!==opened.files.length||
         preview.files.some((file,i)=>file.fileId!==opened.files[i].fileId||file.name!==opened.files[i].name||
           file.checks?.version!==1||file.checks.executed!==false||typeof file.text!=='string'||
           file.designRefresh===true&&(!opened.design||file.diff||file.text!==opened.files[i].text)||
+          file.requirementRefresh===true&&(!opened.requirement||file.diff||file.text!==opened.files[i].text)||
           request.edits&&request.edits[i].text!==file.text))throw Error('The preview differs from the opened files. Reopen the selection.');
       change.edits=preview.files.map(({fileId,text})=>({fileId,text}));
       change.preview=preview;return;

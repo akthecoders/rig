@@ -23,6 +23,10 @@ export type DesignLink={pin:string;selection:Data};
 
 export function draftDesigns(db:DatabaseSync,p:string,ctx:Data){
   const scope=[p,ctx.workItemId,ctx.taskId,ctx.sessionId];
+  function matches(fileId:string,pin:string){
+    return !!db.prepare(`SELECT 1 FROM draft_designs WHERE project_id=? AND work_item_id=?
+      AND task_id=? AND session_id=? AND file_id=? AND pin=?`).get(...scope,fileId,pin);
+  }
   function attach(rows:Data[],design:Data,prior:Map<string,string>){
     const insert=db.prepare(`INSERT INTO draft_designs VALUES(?,?,?,?,?,?,?,?)
       ON CONFLICT DO UPDATE SET pin=excluded.pin,prior_evidence_id=excluded.prior_evidence_id,selection=excluded.selection`);
@@ -30,6 +34,7 @@ export function draftDesigns(db:DatabaseSync,p:string,ctx:Data){
   }
   function status(files:Data[],links:DesignLink[]=[],taskId=ctx.taskId,sessionId=ctx.sessionId){
     const findings:string[]=[];
+    let current=true;
     for(const link of links){
       try{
         // A coordinated edit may itself supersede a citation. Only this
@@ -47,16 +52,19 @@ export function draftDesigns(db:DatabaseSync,p:string,ctx:Data){
           historical=true;
           return true;
         });
-        if(live.pin!==link.pin)return {current:false,unavailable:false,findings:[]};
+        if(live.pin!==link.pin){current=false;continue}
         if(historical)findings.push('This design cites the pre-edit version of a file in this bundle.');
         findings.push('Saved design · revision '+live.revision+' · sections '+
           live.selection.blockIds.length+' · discussions '+live.selection.threads.length+'.');
       }catch(e){
         if(!(e instanceof Fault)||![400,403,404,409,413].includes(e.status))throw e;
-        return {current:false,unavailable:e.status===403||e.status===404,findings:[]};
+        // A stale link must not mask a later loss of access to another
+        // design in the same bundle. In that case hide the entire view.
+        if(e.status===403||e.status===404)return {current:false,unavailable:true,findings:[]};
+        current=false;
       }
     }
-    return {current:true,unavailable:false,findings};
+    return {current,unavailable:false,findings:current?findings:[]};
   }
   function forFiles(files:Data[]){
     const rows=db.prepare(`SELECT DISTINCT pin,selection FROM draft_designs
@@ -67,5 +75,5 @@ export function draftDesigns(db:DatabaseSync,p:string,ctx:Data){
     if(!status(files,designs).current)fail(409,'A linked design or discussion changed. Select current passages and preview the affected drafts again.','STALE_REVISION');
     return {designs};
   }
-  return {attach,status,forFiles};
+  return {matches,attach,status,forFiles};
 }

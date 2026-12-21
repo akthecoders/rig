@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {readFileSync,chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {digest} from '../src/contracts.ts';
+import {snapshotEvidenceId} from '../src/snapshot-evidence.ts';
 import {deliveryReadiness} from '../src/voice-delivery.ts';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
@@ -2262,4 +2263,86 @@ test('a saved design can cite a coordinated target as historical input only for 
   const base=await call('file.open',{...scope,fileId});
   await call('file.replace',{...scope,fileId,baseDigest:base.baseDigest,expectedRevision:base.revision,text:'export const days = 6;'});
   assert.equal((await call('delivery.get',{...scope,deliveryId:prepared.deliveryId})).status,'stale');
+});
+
+test('draft requirement survives restart, mixed tickets fail and a reviewed no-diff refresh supersedes the old link',async t=>{
+  const {call,scope,edit,file,restart}=await pilot(t);
+  const a=await file('loan.js','const days=1;'),b=await file('lease.js','const days=2;');
+  const r1=await file('loan.md','Extend the loan.','ticket'),r2=await file('lease.md','Extend the lease.','decision');
+  const change=async(fileId:string,requirementFileId:string)=>{
+    const input={...edit,fileIds:[fileId],requirementFileId};
+    const {basis}=await call('delivery.changeOpen',input);
+    const edits=[{fileId,text:'const days=7;'}];
+    const preview=await call('delivery.changePreview',{...input,basis,edits});
+    return {preview,save:()=>call('delivery.changeSave',{...input,basis,edits,previewDigest:preview.previewDigest})};
+  };
+  const prepare=(fileIds=[a],plan:Data={})=>{
+    const settings=designDelivery(edit,a);
+    return call('delivery.prepare',{...settings,fileIds,plan:{...settings.plan,...plan}});
+  };
+  await (await change(a,r1)).save();
+  await (await change(b,r2)).save();
+  await restart();
+  const initial=await prepare();
+  assert.equal(initial.bundle.requirement.fileId,r1);
+  assert.equal(initial.links.requirementName,'loan.md');
+  await assert.rejects(prepare([a,b]),{status:409});
+  await assert.rejects(prepare([a],{requirementFileId:r2,requirementRevision:'1'}),{status:409});
+  await assert.rejects(change(a,r1),{status:400});
+  const ticket=await call('file.open',{...scope,fileId:r1});
+  await call('file.replace',{...scope,fileId:r1,baseDigest:ticket.baseDigest,expectedRevision:ticket.revision,text:'Allow seven days.'});
+  const old=()=>call('delivery.get',{...scope,deliveryId:initial.deliveryId});
+  assert.equal((await old()).status,'stale');
+  await assert.rejects(prepare(),{status:409});
+  const refresh=await change(a,r1);
+  assert.equal(refresh.preview.files[0].diff,'');
+  assert.equal(refresh.preview.files[0].requirementRefresh,true);
+  await refresh.save();
+  await assert.rejects(refresh.save(),{status:409});
+  assert.equal((await old()).links.requirementCurrent,false);
+  assert.equal((await prepare()).links.requirementCurrent,true);
+  await (await change(b,r1)).save();
+  assert.equal((await prepare([a,b])).bundle.requirement.fileId,r1);
+  const row=await call('file.open',{...scope,fileId:a});
+  const next=await call('file.discardDraft',{...scope,fileId:a,baseDigest:row.baseDigest,expectedRevision:row.draftRevision});
+  await call('file.saveDraft',{...edit,fileId:a,baseDigest:row.baseDigest,expectedRevision:next.revision,text:'const days=8;'});
+  assert.equal((await prepare()).bundle.requirement,undefined);
+  await call('file.saveDraft',{...edit,fileId:r1,baseDigest:(await call('file.open',{...scope,fileId:r1})).baseDigest,
+    expectedRevision:'0',text:'A pending change.'});
+  await assert.rejects(call('delivery.changeOpen',{...edit,fileIds:[a],requirementFileId:r1}),{status:409});
+});
+
+test('one stale design cannot hide loss of access to another linked design',async t=>{
+  const {call,scope,edit,file}=await pilot(t);
+  async function link(label:string){
+    const fileId=await file(label+'.js','const count=3;');
+    const evidence=await call('file.open',{...scope,fileId:await file(label+'.md','Reviewed cap.','ticket')});
+    const title='Count '+label;
+    const {documentId}=await call('document.create',{...scope,title,expectedRevision:'0'});
+    const doc={...scope,documentId};
+    const draft=await call('document.saveDraft',{...doc,title,baseRevision:'1',expectedRevision:'0',
+      evidenceIds:[snapshotEvidenceId(evidence,scope.sessionId)],blocks:[{type:'paragraph',text:'Use four.'}]});
+    const {revision}=await call('document.save',{...doc,expectedRevision:'1',draftId:draft.draftId,draftRevision:draft.revision});
+    const {blocks}=await call('document.get',doc);
+    const design={version:1,documentId,revision,blockIds:[blocks[0].id],threads:[]};
+    const selection={...edit,fileIds:[fileId],design};
+    const {basis}=await call('delivery.changeOpen',selection);
+    const input={...selection,basis,edits:[{fileId,text:'const count=4;'}]};
+    const {previewDigest}=await call('delivery.changePreview',input);
+    await call('delivery.changeSave',{...input,previewDigest});
+    return {fileId,evidence,doc,revision,title};
+  }
+  const both=[await link('writer'),await link('reader')];
+  const delivery=await call('delivery.prepare',{...designDelivery(edit,both[0].fileId),fileIds:both.map(x=>x.fileId)});
+  const get=()=>call('delivery.get',{...scope,deliveryId:delivery.deliveryId});
+  const [first,second]=delivery.bundle.designs.map((d:Data)=>both.find(row=>row.doc.documentId===d.selection.documentId));
+  const draft=await call('document.saveDraft',{...first.doc,title:first.title,baseRevision:first.revision,expectedRevision:'0',
+    blocks:[{type:'paragraph',text:'Use five.'}]});
+  await call('document.save',{...first.doc,expectedRevision:first.revision,draftId:draft.draftId,draftRevision:draft.revision});
+  assert.equal((await get()).status,'stale');
+  const {fileId,baseDigest,revision}=second.evidence;
+  await call('file.remove',{...scope,fileId,baseDigest,expectedRevision:revision});
+  const unavailable=await get();
+  assert.equal(unavailable.status,'unavailable');
+  assert.equal(unavailable.bundle,undefined);
 });

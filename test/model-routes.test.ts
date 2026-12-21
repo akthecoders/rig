@@ -246,7 +246,7 @@ test('only explicit fallbacks receive eligible requests, once, within the origin
   const dir=mkdtempSync('/tmp/rig-fallback-');
   const router=modelRoutes(false,dir);
   const calls:string[]=[];
-  let code=200,invalid=false;
+  let code=200,invalid=false,body:string|undefined;
   const server=createServer(async(req,res)=>{
     const parts=[];for await(const part of req)parts.push(part);
     const {model,task}=JSON.parse(Buffer.concat(parts).toString());
@@ -254,8 +254,8 @@ test('only explicit fallbacks receive eligible requests, once, within the origin
     assert.equal(req.headers.authorization,model==='first'?'Bearer primary-only':'Bearer alternate-only');
     assert.equal(task,'chat');
     const main=model==='first';
-    res.writeHead(main?code:200,{'content-type':'application/json'}).end(JSON.stringify({
-      text:'response',model,...(invalid&&main&&{refusal:'do not proceed'})}));
+    res.writeHead(main?code:200,{'content-type':'application/json'}).end(main&&code!==200?
+      body??'{"error":"busy"}':JSON.stringify({text:'response',model,...(invalid&&main&&{refusal:'do not proceed'})}));
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>{router.close();server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true})});
@@ -289,6 +289,13 @@ test('only explicit fallbacks receive eligible requests, once, within the origin
     await assert.rejects(run());
     assert.deepEqual(calls.splice(0),['first']);
   }
+  code=503;
+  for(body of ['{"error":{"code":"rate_limit_exceeded","refusal":"stop"}}','{"error":"unauthorized"}',
+    '{"error":"busy","tool_calls":[]}', '{"error":','{"text":"response"}','{"error":"busy"}'+' '.repeat(16384)]){
+    await assert.rejects(run());
+    assert.deepEqual(calls.splice(0),['first']);
+  }
+  body=undefined;
   code=200;invalid=true;
   await assert.rejects(run());
   assert.deepEqual(calls.splice(0),['first']);

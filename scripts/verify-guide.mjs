@@ -10,11 +10,13 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
-assert.equal(process.platform,'darwin','Requires a logged-in Mac desktop.');
+assert.equal(process.platform,'darwin','Requires macOS. Window probes also require a logged-in desktop.');
 const combined=process.argv[2]==='--combined';
 const mixed=process.argv[2]==='--connected-panel';
+const bridge=process.argv[2]==='--delivery-bridge';
+const delivery=bridge||process.argv[2]==='--delivery-panel';
 const speech=mixed||process.argv[2]==='--speech-panel';
-assert([undefined,'--combined','--panel','--assistant','--loopback','--teaching','--speech-panel','--connected-panel','--active-screen'].includes(process.argv[2]));
+assert([undefined,'--combined','--panel','--assistant','--loopback','--teaching','--speech-panel','--connected-panel','--delivery-panel','--delivery-bridge','--active-screen'].includes(process.argv[2]));
 const assistant=combined||speech||['--assistant','--active-screen'].includes(process.argv[2]);
 const root=fileURLToPath(new URL('../',import.meta.url));
 const scratch=mkdtempSync('/private/tmp/rig-guide-'),home=join(scratch,'profile');
@@ -28,6 +30,52 @@ try{
   assert.equal(body.match(/^@main$/gm)?.length,1);
   writeFileSync(entry,body.replace(/^@main$/m,''));
   cpSync(join(root,'mac/Tests/GuideProbe/GuideRunner.swift'),join(sources,'GuideRunner.swift'));
+  if(delivery)cpSync(join(root,'mac/Tests/GuideProbe/DeliveryProbe.swift'),join(sources,'DeliveryProbe.swift'));
+  if(bridge){
+    // Use an async command-line entry instead of starting an AppKit event loop.
+    for(const [name,from,to] of [['GuideRunner','@main enum GuideRunner','enum GuideRunner'],
+      ['DeliveryProbe','enum DeliveryBridgeMain','@main enum DeliveryBridgeMain']]){
+      const path=join(sources,name+'.swift'),code=readFileSync(path,'utf8');
+      assert.equal(code.split(from).length,2);
+      writeFileSync(path,code.replace(from,to));
+    }
+  }else if(delivery){
+    function instrument(name,changes){
+      const path=join(sources,name+'.swift');
+      let code=readFileSync(path,'utf8');
+      for(const [match,replacement] of changes){
+        assert.equal(code.split(match).length,2,match);
+        code=code.replace(match,replacement);
+      }
+      writeFileSync(path,code);
+    }
+    const mark=(match,label)=>[match,match+'.background(ProbeMarker(name:'+label+').allowsHitTesting(false))'];
+    instrument('GuideRunner',[['else { try await runPanel() }','else { try await runDelivery() }']]);
+    instrument('AdaptiveDelivery',[mark('Button("Coordinate file changes") { coordinating = true }','"coordinate"')]);
+    instrument('AdaptiveCoordinatedChange',[
+      mark('.disabled(selected.count >= 6 && !selected.contains(id))','file.str("name")'),
+      mark('.accessibilityIdentifier("rig.delivery.designList")','"designs"'),
+      // Keep all events within our own panel. Expose the menu's unmodified
+      // document buttons inline, without opening a system-tracked menu.
+      ['Menu("Choose a saved design") {','VStack {'],
+      mark('.accessibilityIdentifier("rig.delivery.designRead")','"design"'),
+      mark('.disabled(hasDiscussion || (!included && passages.count >= 8))','passage.text'),
+      mark('.disabled(!discussions.contains(thread.threadId) && discussions.count >= 4)','"discussion"'),
+      mark('Button("Open selected snapshots") { openSelection() }','"open"'),
+      mark('Button("Review coding model request") { prepareModelReview(opened) }','"review"'),
+      mark('Button(review.repair == nil ? "Back to proposed contents" : "Back to combined diff") { modelReview = nil }','"back"'),
+      mark('.accessibilityIdentifier("rig.delivery.sendChange")','review.repair == nil ? "send" : "send repair"'),
+      mark('.accessibilityIdentifier("rig.delivery.reviewTypeRepair")','"repair"'),
+      mark('Button("Save reviewed private drafts") { save(review, opened: opened) }','review.preview.typeCheck?.status == .clear ? "save" : "blocked"'),
+      mark('Button("Start another change", action: reset)','"saved"')
+    ]);
+    instrument('VoiceWorkspace',[
+      mark('.accessibilityIdentifier("rig.voiceWork.connectedConsent")','"chat"'),
+      mark('.accessibilityIdentifier("rig.voiceWork.codeConsent")','"code"'),
+      mark('Toggle("Allow voice navigation and reviewed private changes in this window", isOn: $session.consent)','"navigation"'),
+      mark('.accessibilityIdentifier("rig.voiceWork.end")','"close"')
+    ]);
+  }
   if(combined||process.argv[2]==='--loopback'){
     // Fault injection only at the serving boundary in the disposable build.
     // Leave the title, route, response headers and expected passage unchanged.
@@ -128,7 +176,7 @@ try{
     for(let i=0;i<120&&!existsSync(join(profile,'local.sock'))&&server.exitCode===null;i++)await delay(50);
     assert.ok(server.exitCode===null&&existsSync(join(profile,'local.sock')));
     const received=[];
-    if(mixed){
+    if(mixed||delivery){
       connected=createServer(async(req,res)=>{
         if(req.method!=='POST'||req.url!=='/answer'||Number(req.headers['content-length'])>8192){
           res.writeHead(403).end();return;
@@ -138,6 +186,12 @@ try{
         try{
           const event=JSON.parse(Buffer.concat(chunks).toString('utf8'));
           received.push(event);
+          if(delivery){
+            const text=received.length===1?'export const limit: number = "wrong";':'export const limit: number = 7;';
+            const proposal=JSON.stringify({edits:[{slot:1,text}]});
+            res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({text:proposal}));
+            return;
+          }
           // Longer than the ordinary RPC deadline, within this provider's reply budget.
           await delay(5600);
           res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({text:'Connected answer. Go to documents.'}));
@@ -150,18 +204,32 @@ try{
       const settings=JSON.parse(await localVoice('settings',Buffer.from('{}')));
       const {config,revision}=settings;
       assert.equal(settings.builtin,false);
-      assert.deepEqual(settings.localRoles.sort(),['speak','transcribe']);
+      assert.deepEqual(settings.localRoles.sort(),delivery?[]:['speak','transcribe']);
       assert.equal(config.routes.chat,null);
       assert.equal(config.controlFallback,false);
       config.providers=[{id:'probe',label:'Probe',kind:'gateway',url:env.RIG_GUIDE_PROVIDER}];
       config.routes.chat={provider:'probe',model:'probe-model'};
+      if(delivery)config.routes.code={provider:'probe',model:'probe-writer'};
       const saved=await localVoice('configure',Buffer.from(JSON.stringify({revision,config,active:['probe']})));
       env.RIG_GUIDE_REVISION=JSON.parse(saved).revision;
     }
     const test=await promisify(execFile)(join(stage,'.build/debug/HarnessMac'),[mode],
-      {env,cwd:stage,encoding:'utf8',timeout:spoken?180000:45000}).catch(error=>{
+      {env,cwd:stage,encoding:'utf8',timeout:spoken?180000:delivery?90000:45000}).catch(error=>{
         console.error(error.stdout,error.stderr);throw error;
       });
+    if(delivery){
+      assert.equal(received.length,2,'Only the approved proposal and repair should reach Code.');
+      for(const item of received){
+        assert.equal(item.task,'code');assert.equal(item.model,'probe-writer');
+        assert.deepEqual(Object.keys(item.input).sort(),['system','text']);
+        assert.match(item.input.text,/Raise the limit to seven/);
+        assert.match(item.input.text,/Preserve numeric values/);
+        assert.doesNotMatch(JSON.stringify(item),/Unselected|Internal schedule|loan\.ts|sibling\.ts|privateSibling|documentId|threadId|sendKey|repairKey|fileId/i);
+      }
+      assert.match(received[0].input.text,/limit: number = 5/);
+      assert.match(received[1].input.text,/wrong/);
+      assert.match(received[1].input.text,/TS2322/);
+    }
     if(mixed){
       assert.equal(received.length,1);
       assert.equal(existsSync(join(profile,'.cache/rig/voice-v1/Qwen3-0.6B-Q8_0.gguf')),false);
@@ -172,7 +240,7 @@ try{
       assert.match(item.input.text,/binary search/i);
       assert.doesNotMatch(JSON.stringify(item),/Relay|DEV-284|INC-42|backlog|webhook|checkpoint/i);
     }
-    assert.match(test.stdout,/Passed native guide/);
+    assert.match(test.stdout,bridge?/Passed native delivery bridge/:/Passed native guide/);
     if(mode!=='--panel')console.log(test.stdout.trim());
     else {
       assert.match(test.stdout,/Stale and deleted revisions did not navigate/);

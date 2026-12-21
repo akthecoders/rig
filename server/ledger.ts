@@ -7,6 +7,7 @@ import {checkRoster,grantFingerprints,policyPin,recoveryPolicy,remainingRoster,w
   type RecoveryPolicy,type Rotation,type Withdrawals} from './recovery-authority.ts';
 import type {State} from './team-state.ts';
 
+export type InstalledAuthority=Pick<State,'orgId'|'incarnation'|'recoveryAuthority'>;
 export type Intent={orgId:string;projectId:string;taskId:string;actionId:string;attemptId:string;generation:string;
   brokerInstanceId:string;incarnation:string;targetKey:string;expectedTargetVersion:string;deadline:number;
   requestDigest:string;manifestDigest:string};
@@ -14,8 +15,10 @@ export type Proof={outcome:'applied'|'not_applied';evidenceId:string;revision:st
 export class FixtureLedger{
   private db:DatabaseSync;
   private clock:()=>number;
-  constructor(path:string,clock:()=>number=Date.now){
+  private requireExisting:boolean;
+  constructor(path:string,clock:()=>number=Date.now,options:{requireExisting?:boolean}={}){
     this.clock=clock;
+    this.requireExisting=options.requireExisting===true;
     this.db=new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA busy_timeout=250;
       CREATE TABLE IF NOT EXISTS authority(org TEXT PRIMARY KEY,epoch TEXT NOT NULL,head INTEGER NOT NULL) STRICT;
@@ -61,9 +64,24 @@ export class FixtureLedger{
     return {epoch:row.epoch,pin,policy,withdrawn};
   }
   epoch(org:string):string{
-    return this.authority(org,true).epoch;
+    return this.authority(org,!this.requireExisting).epoch;
+  }
+  // Startup only, after checking for an absent service row. An existing
+  // journal must never be used to initialize an empty replacement row.
+  createOrganization(org:string):string{
+    return this.tx(()=>{
+      requireThat(validId(org)&&!this.db.prepare(`SELECT 1 FROM authority WHERE org=?
+        UNION ALL SELECT 1 FROM recovery_authority_v1 WHERE org=?
+        UNION ALL SELECT 1 FROM targets WHERE target=? LIMIT 1`).get(org,org,'fixture-origin/'+org+'/ledger/lab'),
+        'RECOVERY_REQUIRED',409);
+      return this.authority(org,true).epoch;
+    });
   }
   checkAuthority(org:string,actors?:readonly Identity[],state?:State,boundEpoch?:string,previous:readonly string[]=[]):string{
+    return this.validateAuthority(org,actors,state,boundEpoch,previous,false);
+  }
+  private validateAuthority(org:string,actors:readonly Identity[]|undefined,state:InstalledAuthority|undefined,
+    boundEpoch:string|undefined,previous:readonly string[],inspect:boolean):string{
     const {epoch,pin,policy,withdrawn}=this.authority(org);
     if(boundEpoch!==undefined)requireThat(boundEpoch===epoch,'RECOVERY_REQUIRED',409);
     if(state)requireThat(state.orgId===org&&state.incarnation===epoch&&
@@ -72,9 +90,11 @@ export class FixtureLedger{
     if(policy&&actors){
       const next=checkRoster(org,policy,withdrawn,actors,boundEpoch!==undefined,previous);
       if(next){
+        // An unauthenticated health probe may not apply issuer changes.
+        requireThat(!inspect,'RECOVERY_REQUIRED',409);
         // Re-evaluate after taking the journal lock. A second service might
         // have withdrawn another identity or rotated the organization.
-        if(!this.db.isTransaction)return this.tx(()=>this.checkAuthority(org,actors,state,boundEpoch,previous));
+        if(!this.db.isTransaction)return this.tx(()=>this.validateAuthority(org,actors,state,boundEpoch,previous,false));
         const updated=this.db.prepare('UPDATE recovery_authority_v1 SET withdrawals=?,seal=? WHERE org=? AND epoch=?')
           .run(canonical(next),withdrawalPin(pin,next),org,epoch);
         requireThat(updated.changes===1,'RECOVERY_REQUIRED',409);
@@ -88,16 +108,22 @@ export class FixtureLedger{
     const initial=new Map<string,{epoch:string;grants?:string[]}>();
     for(const org of new Set(actors.map(actor=>actor.orgId))){
       try{
-        const {epoch,policy}=this.authority(org,true);
+        const {epoch,policy}=this.authority(org,!this.requireExisting);
         if(this.checkAuthority(org,actors)===epoch)initial.set(org,{epoch,grants:policy?grantFingerprints(org,actors):undefined});
       }catch{/* Quarantine this organization for the lifetime of this process. */}
     }
-    return (org:string,state?:State)=>{
+    const current=(org:string,state?:State)=>{
       const binding=initial.get(org);
       requireThat(binding&&binding.epoch===this.checkAuthority(org,actors,state,binding.epoch,binding.grants),'RECOVERY_REQUIRED',409);
       if(binding.grants)binding.grants=grantFingerprints(org,actors);
       return binding.epoch;
     };
+    current.inspect=(org:string,state:InstalledAuthority)=>{
+      const binding=initial.get(org);
+      requireThat(binding&&state&&binding.epoch===this.validateAuthority(org,actors,state,binding.epoch,binding.grants??[],true),
+        'RECOVERY_REQUIRED',409);
+    };
+    return current;
   }
   version(target:string){
     return String(this.db.prepare('SELECT revision FROM targets WHERE target=?').get(target)?.revision??0);

@@ -240,7 +240,7 @@ export function teamFixture(config:Config){
     if(op==='intake/deliver'&&out.response.investigation==='queued')kickInvestigation(org);
     return out.response;
   }
-  return {execute,expire,investigate:investigator?.runOne,async closeInvestigations(){
+  return {execute,expire,inspectAuthority:serviceEpoch.inspect,investigate:investigator?.runOne,async closeInvestigations(){
     investigator?.close();
     await Promise.all(running.values());
   }};

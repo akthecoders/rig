@@ -11,7 +11,9 @@ import {teamClient} from '../src/teams/client.ts'
 const root=fileURLToPath(new URL('..',import.meta.url))
 const load=process.argv[2]==='--load'
 const investigation=process.argv[2]==='--investigation'
-assert.equal(process.argv.length,load||investigation?3:2,'Usage: node scripts/verify-service.ts [--load|--investigation]')
+const readiness=process.argv[2]==='--readiness'
+const isolated=investigation||readiness
+assert.equal(process.argv.length,load||isolated?3:2,'Usage: node scripts/verify-service.ts [--load|--investigation|--readiness]')
 const secret=()=>randomBytes(32).toString('hex')
 const namespace='rig-verify-'+randomBytes(10).toString('hex')
 const groups=Array.from({length:4},()=>({id:randomUUID(),project:randomUUID()}))
@@ -59,7 +61,7 @@ try{
   const host=compose('port','control','8080')
   assert.match(host,/^127\.0\.0\.1:\d+$/)
   const origin='http://'+host
-  if(load||investigation){
+  if(load||isolated){
     // Enumerate independently so stale extra files fail too. Include paths
     // and per-file hashes, not just concatenated bytes without delimiters.
     const manifest=String.raw`
@@ -75,12 +77,13 @@ try{
   }else for(const name of ['migrations','recovery']){
     console.log(compose('exec','-T','-e','RIG_SERVICE_REHEARSAL='+namespace,'control','node','server/check-'+name+'.ts'))
   }
-  if(investigation){
+  if(readiness)await checkReadiness(origin)
+  else if(investigation){
     console.log(compose('exec','-T','-e','RIG_SERVICE_REHEARSAL='+namespace,'control','node','server/check-investigation.ts'))
   }else await checkClients(origin,startupMs)
 }finally{
-  compose('down','--volumes',...investigation?['--rmi','local']:[])
-  if(investigation)for(const resource of ['container','network','volume']){
+  compose('down','--volumes',...isolated?['--rmi','local']:[])
+  if(isolated)for(const resource of ['container','network','volume']){
     assert.equal(docker([resource,'ls',resource==='container'?'-aq':'-q','--filter','label=com.docker.compose.project='+namespace]),'')
   }
 }
@@ -170,4 +173,78 @@ async function checkClients(origin:string,startupMs:number){
     }
     console.log('Verified isolated snapshots and lifecycle responses across 20 devices, four teams and two organizations.')
   }
+}
+
+// The namespace, org IDs and role below are generated here for this disposable
+// Compose project. Never use a URL, SQL script or service ID from an argument.
+async function checkReadiness(origin:string){
+  const sql=(statement:string)=>compose('exec','-T','db','psql','-v','ON_ERROR_STOP=1',
+    '-d','harness','-U','harness_fixture','-XAtq','-c',statement)
+  const open=(index:number)=>teamClient({origin,token:actors[index].token}).open()
+  async function probe(){
+    const response=await fetch(origin+'/ready',{signal:AbortSignal.timeout(4000),redirect:'error'})
+    assert.equal(response.headers.get('cache-control'),'no-store')
+    assert.ok([200,503].includes(response.status))
+    assert.deepEqual(await response.json(),{mode:'fixture',ok:response.status===200})
+    return response.status
+  }
+  async function afterRestart(expected:number){
+    for(let i=0;i<50;i++){
+      try{if(await probe()===expected)return}
+      catch(error){if(!(error instanceof TypeError))throw error}
+      await new Promise(resolve=>setTimeout(resolve,200))
+    }
+    assert.fail('Unexpected readiness after fixture restart')
+  }
+  const service=compose('ps','-q','control')
+  assert.match(service,/^[a-f0-9]{12,64}$/)
+  const restarts=()=>docker(['inspect','--format','{{.RestartCount}}',service])
+  const first=await open(0),other=await open(10),org=organizations[0]
+  assert.equal(first.orgId,org)
+  assert.equal(other.orgId,organizations[1])
+  assert.equal(await probe(),200)
+  // Drop active and idle connections. Health must still answer without
+  // retrying any write. A healthy pool must recover without a new process.
+  const start=restarts()
+  compose('stop','-t','2','db')
+  assert.deepEqual(await Promise.all(Array.from({length:12},probe)),Array(12).fill(503))
+  compose('start','db')
+  await afterRestart(200)
+  assert.equal(restarts(),start)
+  assert.equal(compose('ps','-q','control'),service)
+  assert.deepEqual(await open(0),first)
+  // Matching database credentials and a reachable DB cannot replace a
+  // missing organization. Other tenants can still open with their own grants.
+  sql(`BEGIN; CREATE SCHEMA rehearsal; CREATE TABLE rehearsal.rig_hold AS SELECT * FROM team_lab WHERE org_id='${org}';
+    DELETE FROM team_lab WHERE org_id='${org}'; COMMIT`)
+  async function fenced(){
+    assert.equal(await probe(),503)
+    await assert.rejects(open(0),/RECOVERY_REQUIRED/)
+    assert.deepEqual(await open(10),other)
+    assert.equal(await probe(),503)
+  }
+  await fenced()
+  compose('restart','-t','2','control')
+  const rebound=compose('port','control','8080')
+  assert.match(rebound,/^127\.0\.0\.1:\d+$/)
+  origin='http://'+rebound
+  await afterRestart(503)
+  await fenced()
+  assert.equal(sql(`SELECT count(*) FROM team_lab WHERE org_id='${org}'`),'0')
+  sql(`INSERT INTO team_lab SELECT org_id,state||'{"recoveryAuthority":null}' FROM rehearsal.rig_hold`)
+  await fenced()
+  sql(`UPDATE team_lab SET state=jsonb_set(state-'recoveryAuthority','{incarnation}','"${randomUUID()}"') WHERE org_id='${org}'`)
+  await fenced()
+  sql(`UPDATE team_lab SET state=rig_hold.state FROM rehearsal.rig_hold WHERE team_lab.org_id=rig_hold.org_id`)
+  assert.equal(await probe(),200)
+  assert.deepEqual(await open(0),first)
+  sql('ALTER TABLE team_lab DISABLE ROW LEVEL SECURITY')
+  assert.equal(await probe(),503)
+  await assert.rejects(open(0),/RECOVERY_REQUIRED/)
+  await assert.rejects(open(10),/RECOVERY_REQUIRED/)
+  sql('ALTER TABLE team_lab ENABLE ROW LEVEL SECURITY')
+  assert.equal(await probe(),200)
+  assert.deepEqual(await open(10),other)
+  console.log('Disabling row security blocked both organizations until it was restored.')
+  console.log('Fixture service survived database loss. Missing, unpaired and stale rows blocked readiness and access across restart. Peer access and matching recovery verified.')
 }

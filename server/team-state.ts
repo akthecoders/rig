@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {Pool} from 'pg';
-import {digest,type Data,type Identity} from './team-access.ts';
+import {digest,requireThat,type Data,type Identity} from './team-access.ts';
 import type {Intent,Proof} from './ledger.ts';
 import type {RecoveryPin} from './recovery-authority.ts';
 import type {Board} from './team-work.ts';
@@ -28,7 +28,7 @@ export type Store={
 };
 // The disposable fixture serializes one bounded synthetic organization aggregate per
 // row. All mutations are synchronous under the row lock. Only state is persisted.
-export function postgresStore(pool:Pool):Store{
+export function postgresStore(pool:Pool,options:{requireExisting?:boolean}={}):Store{
   async function transact<T>(org:string,incarnation:string,write:(state:State,now:number)=>T,timed:boolean){
     const db=await pool.connect();
     try{
@@ -36,8 +36,11 @@ export function postgresStore(pool:Pool):Store{
       await db.query("SET LOCAL statement_timeout='2s'");
       await db.query('SET LOCAL ROLE rig_lab');
       await db.query("SELECT set_config('rig.org',$1,true)",[org]);
-      await db.query('INSERT INTO team_lab(org_id,state) VALUES($1,$2) ON CONFLICT DO NOTHING',[org,fresh(org,incarnation)]);
-      const result=await db.query('SELECT state FROM team_lab WHERE org_id=$1 FOR UPDATE',[org]);
+      if(!options.requireExisting)
+        await db.query('INSERT INTO team_lab(org_id,state) VALUES($1,$2) ON CONFLICT DO NOTHING',[org,fresh(org,incarnation)]);
+      const result=await db.query(`SELECT state,row_security_active('team_lab') AS scoped FROM team_lab
+        WHERE org_id=$1 FOR UPDATE`,[org]);
+      requireThat(result.rowCount===1&&result.rows[0]?.scoped===true,'RECOVERY_REQUIRED',409);
       const state=result.rows[0].state as State;
       // Read the database clock after acquiring the organization row lock.
       const now=timed?Number((await db.query('SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now')).rows[0].now):0;

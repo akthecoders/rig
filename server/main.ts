@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {FixtureLedger} from './ledger.ts';
 import {authorized,Denied,validLabel,type Identity} from './team-access.ts';
 import {postgresStore} from './team-state.ts';
+import {fixtureReadiness,initializeFixtureOrganizations} from './readiness.ts';
 import {sweepFixture,teamFixture} from './teams.ts';
 import {InvestigationFixture} from './team-investigation.ts';
 import {timingSafeEqual,createHash} from 'node:crypto';
@@ -42,12 +43,28 @@ process.umask(0o077);
 const folder=process.env.HARNESS_FIXTURE_STATE||mkdtempSync(join(realpathSync(tmpdir()),'rig-team-'));
 mkdirSync(folder,{recursive:true,mode:0o700});
 if(realpathSync(folder)!==folder||lstatSync(folder).uid!==process.getuid?.())throw new Error('Unsafe fixture state folder.');
-const ledger=new FixtureLedger(join(folder,'independent.sqlite'));
-const pool=new pg.Pool({host:must('PGHOST'),database:must('PGDATABASE'),user:must('PGUSER'),password:must('PGPASSWORD'),max:8,statement_timeout:5000});
+const ledger=new FixtureLedger(join(folder,'independent.sqlite'),Date.now,{requireExisting:true});
+const pool=new pg.Pool({host:must('PGHOST'),database:must('PGDATABASE'),user:must('PGUSER'),password:must('PGPASSWORD'),
+  max:8,statement_timeout:5000,connectionTimeoutMillis:5000});
+// pg removes failed idle clients. Keep the listener up to report readiness
+// during an outage, without logging connection details or retrying writes.
+let lastConnectionWarning=-Infinity;
+function connectionLost(){
+  const now=performance.now();
+  if(now-lastConnectionWarning<30000)return;
+  lastConnectionWarning=now;
+  console.error('Fixture database connection lost.');
+}
+// An in-use client can lose its connection before it is returned to the
+// idle pool. Its current query rejects. Do not replay the caller's request.
+pool.on('connect',client=>client.on('error',connectionLost));
+pool.on('error',connectionLost);
 await migratePostgres(pool);
 const actors=enrolled.map(x=>x.actor);
-const teams=teamFixture({store:postgresStore(pool),ledger,actors,investigationEvidence});
 const orgs=actors.map(a=>a.orgId);
+await initializeFixtureOrganizations(pool,ledger,orgs);
+const teams=teamFixture({store:postgresStore(pool,{requireExisting:true}),ledger,actors,investigationEvidence});
+const ready=fixtureReadiness(pool,orgs,teams.inspectAuthority);
 let sweeping:Promise<void>|undefined;
 const timer=setInterval(()=>{
   if(sweeping)return;
@@ -120,7 +137,8 @@ const server=createServer(async(req,res)=>{
   try {
     const path=new URL(req.url??'/','http://internal');
     if(req.method==='GET'&&path.pathname==='/ready'){
-      await pool.query('SELECT 1');return reply(200,{ok:true,mode:'fixture'});
+      const ok=await ready();
+      return reply(ok?200:503,{ok,mode:'fixture'});
     }
     const auth=req.headers.authorization??'';
     const provided=hash(auth.startsWith('Bearer ')?auth.slice(7):'');

@@ -16095,7 +16095,7 @@
           "handlerSites": [],
           "handlerLines": 0,
           "handlerDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "reviewedSourceDigest": "a8c8d6a8f9864fdf5236a5bbadae8ec0b7e0573a72bc1382799325b6c869be5a"
+          "reviewedSourceDigest": "af45dc0d4f4557849e61aca8469b946d797cf04a7905f9b200d06f91491c3ee1"
         },
         {
           "path": "server/pattern-catalog.ts",
@@ -16808,7 +16808,7 @@
           },
           "handlerLines": 10,
           "handlerDigest": "4adac536520904432510e1fca8aa83369730aece08e560dc21e028377b438466",
-          "reviewedSourceDigest": "72b091d8743d3e6c924a3a86a601c1892f6064ede00da7ed40f8dd17db7fec7d"
+          "reviewedSourceDigest": "27a1d1502b4687ca1bb6bf2e7b2a51e4ddb681623336d002fbce48121e626f02"
         }
       ]
     },

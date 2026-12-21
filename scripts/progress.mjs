@@ -19,9 +19,70 @@ function changes(base,scope){
   git('merge-base','--is-ancestor',base,current);
   const files=git('ls-tree','-r','--name-only','-z',base,'--',...product).split('\0').filter(Boolean);
   const diff=git('diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',base,...(scope==='commit'?[current]:[]),'--',...product);
+  const staged=scope==='commit'?'':git('diff','--cached','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',base,'--',...product);
   const other=scope==='commit'?'':git('ls-files','--others','--exclude-standard','-z','--',...product);
-  const pending=[...new Set([...diff.split('\0'),...other.split('\0')])].filter(f=>f&&!reporting.has(f));
+  const pending=[...new Set([...diff.split('\0'),...staged.split('\0'),...other.split('\0')])].filter(f=>f&&!reporting.has(f));
   return {current,files,pending};
+}
+// Compare register declarations as data. Never run a historical script or
+// expose repository messages, authors, private paths or an old description.
+const registerPath='scripts/development-register.mjs';
+const historicalRow=/^  row\('(F\d\d)',[a-z]+,'([^'\\\r\n]+)','([a-z]+)',\n    '([^'\\\r\n]+)',\n    '([^'\\\r\n]+)',\n    '([^'\\\r\n]+)'\),?$/gm;
+function historic(source){
+  const pin=source.match(/^export const revision='([a-f0-9]{40})';$/m)?.[1];
+  const rows=[...source.matchAll(historicalRow)].map(([,id,name,state,available,remaining,paths])=>({
+    id,name,state,available,remaining,paths:paths.split(' ')
+  }));
+  if(!pin||rows.length!==register.length||rows.some((row,i)=>row.id!==register[i].id||!Object.hasOwn(labels,row.state)))return;
+  return {revision:pin,rows};
+}
+
+export function reviewHistory(s,run=git){
+  const history=[];
+  if(!s.head)return history;
+  try{
+    const log=run('log','--first-parent','--no-show-signature','--format=%H %cI','-n','14',s.head,'--',registerPath);
+    let after,when;
+    for(const commit of log.split('\n')){
+      const match=commit.match(/^([a-f0-9]{40}) (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d)$/);
+      if(!match)break;
+      const before=historic(run('show',match[1]+':'+registerPath));
+      // Require the current, committed register. Do not bridge a missing
+      // or unparseable review or attach history to an edited register.
+      if(!before)break;
+      const compare=(current,prior)=>current.name!==prior.name||current.state!==prior.state||
+        current.available!==prior.available||current.remaining!==prior.remaining||
+        current.paths.join(' ')!==prior.paths.join(' ');
+      if(!after){
+        if(before.revision!==s.revision||before.rows.some((row,i)=>compare(row,s.rows[i])))break;
+      }else{
+        const items=[];
+        for(const [i,row] of after.rows.entries()){
+          const prior=before.rows[i];
+          if(compare(row,prior))items.push({id:row.id,from:prior.state,to:row.state});
+        }
+        if(items.length)history.push({at:when,revision:after.revision,previous:before.revision,items});
+      }
+      after=before;
+      when=match[2];
+    }
+  }catch{/* Shallow checkouts may lack the prior object. */}
+  return history;
+}
+function historyReport(s){
+  if(!s.history.length)return 'No comparable recent source reviews in this checkout.';
+  const seen=new Set(),out=['Recent source reviews · scope edits can leave totals unchanged'];
+  for(const group of s.history){
+    out.push('','  '+group.at+' · '+group.previous.slice(0,8)+' → '+group.revision.slice(0,8));
+    for(const item of group.items){
+      const row=s.rows.find(r=>r.id===item.id);
+      const change=item.from===item.to?'scope updated · '+labels[item.to]:labels[item.from]+' → '+labels[item.to];
+      out.push('  '+row.id+'  '+row.name+' · '+change);
+      if(!seen.has(row.id))out.push('       '+row.available);
+      seen.add(row.id);
+    }
+  }
+  return out.join('\n');
 }
 const covers=(path,file)=>path.endsWith('/')?file.startsWith(path):path===file;
 export function snapshot(scope='worktree',read=changes){
@@ -59,6 +120,11 @@ function textReport(s,pendingOnly){
       (s.needsReview.length?'Recheck changed inputs · '+s.needsReview.join(' '):'No changes in the reviewed inputs.')+
       (s.outside?' '+s.outside+' additional code files need classification.':'')
   ];
+  if(s.history?.length){
+    const group=s.history[0];
+    output.push('Last reviewed changes · '+group.items.map(({id,from,to})=>id+' '+(from===to?'scope updated':labels[from]+' → '+labels[to])).join(', ')+
+      ' · --changes for history');
+  }
   for(const state of ['missing','partial',...(pendingOnly?[]:['built','observation'])]){
     output.push('','── '+labels[state]+' · '+c[state]);
     for(const row of s.rows.filter(r=>r.state===state)){
@@ -70,13 +136,15 @@ function textReport(s,pendingOnly){
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--html','--json','--pending'].includes(a));
+  const modes=args.filter(a=>['--html','--json','--pending','--changes'].includes(a));
   if(modes.length>1||args.some(a=>!['--commit','--check',...modes].includes(a))){
-    console.error('Usage: node scripts/progress.mjs [--pending | --json | --html] [--commit] [--check]');
+    console.error('Usage: node scripts/progress.mjs [--pending | --changes | --json | --html] [--commit] [--check]');
     process.exitCode=2;
   }else{
     const s=snapshot(args.includes('--commit')?'commit':'worktree');
-    if(args.includes('--html'))console.log((await import('./progress-view.mjs')).renderProgress(s,labels));
+    s.history=reviewHistory(s);
+    if(args.includes('--changes'))console.log(historyReport(s));
+    else if(args.includes('--html'))console.log((await import('./progress-view.mjs')).renderProgress(s,labels));
     else if(args.includes('--json'))console.log(JSON.stringify(s,null,2));
     else console.log(textReport(s,args.includes('--pending')));
     if(args.includes('--check')&&(s.needsReview.length||s.outside!==0))process.exitCode=1;

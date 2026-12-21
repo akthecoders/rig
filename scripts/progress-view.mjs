@@ -3,6 +3,21 @@ export function renderProgress(s,labels){
   const esc=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
   const c=s.counts,short=v=>v?.slice(0,8)??'Unavailable',issues=s.needsReview.length||s.outside;
   const states=['partial','missing','built','observation'];
+  const history=(s.history??[]).map((group,i)=>{
+    const from=short(group.previous),to=short(group.revision);
+    const summary=group.items.map(item=>item.id).join(' ');
+    const title=group.at.slice(0,16).replace('T',' ')+' '+group.at.slice(19)+' · '+summary;
+    const items=group.items.map(item=>{
+      const row=s.rows.find(r=>r.id===item.id);
+      const delta=item.from===item.to?'Scope updated · '+labels[item.to]:labels[item.from]+' → '+labels[item.to];
+      return `<button type="button" data-show="${row.id}">${row.id} · ${esc(row.name)}<span>${esc(delta)}</span></button>`;
+    }).join('');
+    return {option:`<option value="${i}">${esc(title)}</option>`,
+      row:`<div data-batch="${i}" ${i?'hidden':''}><p><code>${from} → ${to}</code> · Select an area for its current scope.</p><div class="actions">${items}</div></div>`};
+  });
+  const reviews=history.length?`<div class="history"><label for="reviews">Recent source reviews</label>
+  <select id="reviews">${history.map(h=>h.option).join('')}</select>
+  ${history.map(h=>h.row).join('')}</div>`:'';
   const sections=states.map(state=>{
     const cards=s.rows.filter(row=>row.state===state).map(row=>{
       const tone=row.review!=='current'?' <small>Review due</small>':'';
@@ -36,7 +51,11 @@ h2 span,summary span{color:#abb5cb;font-weight:400;font-size:14px}
 aside{margin:22px 0;padding:15px;border:1px solid #30394c;border-radius:12px;background:#151b28;color:#cbd2e3;font-size:14px}
 aside.stale{border-color:#634e37;color:#f7d49f}aside strong{display:block;margin-bottom:3px}
 nav,.actions{flex-wrap:wrap;gap:7px}nav{justify-content:space-between;border-bottom:1px solid #2e3549;padding-bottom:18px}
-button,input{background:#181e2c;border:1px solid #333c51;border-radius:9px;color:#d3daed;padding:9px 13px;font:inherit;font-size:14px;max-width:100%}
+button,input,select{background:#181e2c;border:1px solid #333c51;border-radius:9px;color:#d3daed;padding:9px 13px;font:inherit;font-size:14px;max-width:100%}
+.history{margin:22px 0 30px}.history label{font-weight:600;margin-right:14px}
+.history select{margin:5px 0 10px}.history p{font-size:14px}
+[data-show]{text-align:left}.history button span{display:block;color:#b4b0ff;font-size:13px;margin-top:3px}
+[hidden]{display:none!important}
 button,summary{cursor:pointer}button:hover,summary:hover{background:#222a3b}button[aria-pressed=true]{background:#ada5ff;color:#12172b;border-color:transparent}
 :focus-visible{outline:3px solid #c5bcff;outline-offset:2px}
 details{border:1px solid #2b3447;background:#161b28;border-radius:10px;margin:7px 0;overflow:hidden}
@@ -60,6 +79,7 @@ small,footer code.changed{color:#ffcf92;background:#302a24;padding:4px 6px;borde
 <div class="stats">${['built','partial','missing','observation'].map(k=>'<span><i class="'+k+'"></i><b>'+c[k]+'</b>'+labels[k]+(k==='observation'?'s':'')+'</span>').join('')}</div>
 <aside class="${issues?'stale':''}"><strong>${!s.head?'Source unavailable · counts are historical':issues?'Source changed · counts reflect the last review':'Reviewed inputs match this snapshot'}</strong>
 ${s.scope==='commit'?'Committed source':'Working tree'} at <code>${short(s.head)}</code> · ${s.needsReview.length} rows need rechecking${s.outside?' · '+s.outside+' more files need classification':''}. An implementation assessment does not replace a test result or authorize a release.</aside>
+${reviews}
 <nav aria-label="Review filters"><div class="actions">${[['all','All'],['pending','Engineering left'],['built','Implemented'],['observation','Decisions'],['changed','Recheck']].map(([k,label])=>'<button type="button" data-filter="'+k+'" aria-pressed="'+(k==='all')+'">'+label+'</button>').join('')}</div>
 <input id="query" type="search" placeholder="Find an area or ID" aria-label="Find an area, ID or source"></nav>
 <output id="count" aria-live="polite"></output>
@@ -86,6 +106,14 @@ function refresh(){
 }
 filterButtons.forEach(b=>b.onclick=()=>{filter=b.dataset.filter;filterButtons.forEach(v=>v.setAttribute('aria-pressed',v===b));refresh()});
 query.oninput=refresh; refresh();
+document.querySelector('#reviews')?.addEventListener('change',event=>{
+  for(const row of document.querySelectorAll('[data-batch]'))row.hidden=row.dataset.batch!==event.target.value;
+});
+for(const button of document.querySelectorAll('[data-show]'))button.onclick=()=>{
+  query.value='';filterButtons[0].click();
+  const row=document.getElementById(button.dataset.show);
+  if(row){row.open=true;row.querySelector('summary').focus({preventScroll:true});row.scrollIntoView({block:'center'})}
+};
 if(/^#F[0-9]{2}$/.test(location.hash)){const row=document.querySelector(location.hash);if(row){row.open=true;row.scrollIntoView()}}
 </script></body></html>`;
 }

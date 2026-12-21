@@ -1,5 +1,33 @@
 import SwiftUI
 
+// Only the bounded projection returned by delivery.correlate is displayed.
+// The CI snapshot itself stays in Files.
+struct GitHubActionsSnapshot {
+    let runID, workflowID, status:String
+    let conclusion:String?
+    let attempt, pages, jobs, testedBases:Int
+
+    init?(_ row:Record) {
+        guard row.str("source") == "github_actions", row.int("schemaVersion") == 1,
+              row.str("origin") == "supplied_snapshot", !row.str("status").isEmpty,
+              [row.str("runId"),row.str("workflowId")].allSatisfy({ id in
+                  guard let n = Int(id) else { return false }
+                  return n > 0 && String(n) == id
+              }), let count = row["totalCount"] as? Int, (1...96).contains(count),
+              let bases = row["suppliedTestedBases"] as? Int, (0...count).contains(bases),
+              (1...count).contains(row.int("pages")), (1...32).contains(row.int("attempt")),
+              row["conclusion"] is NSNull || !row.str("conclusion").isEmpty else { return nil }
+        runID = row.str("runId")
+        workflowID = row.str("workflowId")
+        status = row.str("status")
+        conclusion = row["conclusion"] as? String
+        attempt = row.int("attempt")
+        pages = row.int("pages")
+        jobs = count
+        testedBases = bases
+    }
+}
+
 // Pin the saved version the user chose. A file ID alone can outlive both
 // replacement of the snapshot and a create/discard cycle on its draft.
 struct DeliveryCorrelationSource: Hashable, Identifiable {
@@ -66,6 +94,8 @@ struct DeliveryCorrelationSelection: Equatable {
               result.str("bundleDigest") == bundle.str("bundleDigest"), !session.isEmpty,
               let grant = bundle.rows("files").first?.obj("source"),
               ci.str("origin") == "supplied_snapshot", ci["coverageComplete"] is Bool,
+              ci["githubActions"] == nil || (ci.obj("target").str("provider") == "github" &&
+                  GitHubActionsSnapshot(ci.obj("githubActions")) != nil),
               result.obj("release").str("origin") == "supplied_snapshot",
               ["ci","release","forge"].allSatisfy({ !result.obj($0).str("status").isEmpty }),
               let policy, let pipeline,
@@ -160,6 +190,7 @@ struct DeliveryCorrelationView: View {
                         instructions
                         picker("Branch policy","decision",$selection.policy)
                         picker("CI inventory","ci",$selection.pipeline)
+                        githubInstructions
                         if !["decision","ci"].allSatisfy({ kind in available.contains { $0.kind == kind } }) {
                             Text("Save a branch policy as a Decision and a job inventory as CI in Files. Only snapshots without drafts or conflicts appear here.")
                                 .font(.callout)
@@ -222,10 +253,20 @@ struct DeliveryCorrelationView: View {
                 Text(verbatim:bundle.str("repository")+" · "+bundle.str("head")+" → "+bundle.str("base")).bold()
                 Text(verbatim:"Base digest · "+bundle.str("baseDigest")).font(.caption.monospaced())
                 Text(verbatim:"Head digest · "+bundle.str("headDigest")).font(.caption.monospaced())
-                Text("Use a v2 or v3 branch policy and a v2 CI inventory for the same target. Both should identify these digests and the exact commits.")
+                Text("Use a v2 or v3 branch policy and a v2 CI inventory for the same target. GitHub Actions exports require a v3 policy. Identify these digests and the exact commits in both files.")
                 Text("For independent branch observations, use v3 with branchTips.base and branchTips.head observed after the policy and inventory. Include the tested baseCommit on each attempt.")
                 Text("Release and metrics use v1. Forge readback and independent ledger use separate v2 Decisions. Compare without either witness to find the exact request identifiers.")
             }.font(.callout).textSelection(.enabled)
+        }
+    }
+    private var githubInstructions:some View {
+        DisclosureGroup("Use a GitHub Actions export") {
+            VStack(alignment:.leading,spacing:7) {
+                Text("In Files, choose Import snapshot and set Kind to CI. Paste one JSON record for a single pull request within the same repository. Select the saved file as the CI inventory above.")
+                Text("Use schemaVersion 1, source “github_actions”, the same target as the v3 branch policy, observedAt in epoch milliseconds, the exported run object, perPage and jobPages. Include every page in order, each with page and response. Limit the export to 96 jobs and 96,000 bytes.")
+                Text("Include testedBases with jobId and baseCommit for each required job. Branch associations alone cannot show which base a job tested. A single rerun export leaves prior attempts unverified.")
+                Text("Remove secrets before import. Rig compares the supplied records locally. It does not sign in, query GitHub or publish a result.")
+            }.font(.callout).textSelection(.enabled).padding(.top,4)
         }
     }
 }
@@ -273,6 +314,7 @@ private struct CorrelationDetails: View {
     }
     @ViewBuilder private var pipeline:some View {
         heading("Required CI checks",ci)
+        if let export = GitHubActionsSnapshot(ci.obj("githubActions")) { githubRun(export) }
         let tips = ci.obj("branchTips")
         if !tips.isEmpty {
             Text(verbatim:"Independent branch observations · "+status(tips))
@@ -323,6 +365,21 @@ private struct CorrelationDetails: View {
                 }
             }
         }
+    }
+    private func githubRun(_ run:GitHubActionsSnapshot) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            Label("GitHub Actions · supplied export",systemImage:"doc.text").font(.headline)
+            Text(verbatim:"Workflow "+run.workflowID+" · Run "+run.runID+" · Attempt \(run.attempt)")
+                .monospacedDigit()
+            Text(verbatim:"Reported run · "+run.status.replacingOccurrences(of:"_",with:" ")+" · " +
+                (run.conclusion?.replacingOccurrences(of:"_",with:" ") ?? "no conclusion"))
+            Text("Job pages · \(run.pages)    Jobs · \(run.jobs)    Supplied tested bases · \(run.testedBases)")
+                .monospacedDigit()
+            Text("The reported run and the required checks can differ. Rig has not verified execution or the tested bases with GitHub.")
+                .foregroundStyle(.secondary)
+        }.font(.callout).frame(maxWidth:.infinity,alignment:.leading)
+            .padding(12).background(.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
+            .accessibilityIdentifier("rig.delivery.githubActions")
     }
     @ViewBuilder private var deployment:some View {
         heading("Release",release)

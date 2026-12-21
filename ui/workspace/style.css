@@ -644,3 +644,12 @@ dialog.aCompanion::backdrop {background:#03060e58;backdrop-filter:none}
 }
 dialog .voiceDestination { min-width:0; overflow-wrap:anywhere }
 dialog .voiceDestination p { margin:4px 0; color:var(--muted) }
+
+.incident-review{margin:1em 0;padding:1em 1.15em;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--ac) 4%,transparent)}
+.incident-review h4{margin:.4rem 0;font-size:1rem}
+.incident-review summary{cursor:pointer;font-weight:600;padding:.4em 0}
+.incident-review ol{padding-inline-start:1.2rem}
+.incident-review ol li{padding:.8em 0;border-top:1px solid var(--line)}
+.incident-review li p{margin:.35em 0}
+.incident-review small{overflow-wrap:anywhere}
+.incident-review code{font-size:.9em}

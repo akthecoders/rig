@@ -888,7 +888,7 @@ struct RigWorkspace: View {
                             guiding = true
                         }
                         if let scope = WebGuideImportScope(model: m) {
-                            Button("Teach from saved pages…") {
+                            Button("Teach from local pages…") {
                                 guard m.guide.foreground, !m.busy, WebGuideImportScope(model: m) == scope else { return }
                                 dismissNavigation()
                                 m.guide.revoke()

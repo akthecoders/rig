@@ -1,5 +1,6 @@
-import {decode, digest, fail, isRecord, only, textField, type Data} from '../contracts.ts';
+import {decode, decodeIntegerRecord, digest, fail, isRecord, only, textField, type Data} from '../contracts.ts';
 import {assessRelease, readMetrics, readRelease} from './evidence.ts';
+import {readGitHubActions} from './github-actions.ts';
 import {isGitObjectId} from './git-index.ts';
 import {digestText, type PatchTarget} from './patch.ts';
 
@@ -8,13 +9,6 @@ const day = 86400_000;
 const origin = 'supplied_snapshot';
 const states = ['passed','failed','pending','cancelled'];
 const artifactId = /^sha256:[a-f0-9]{64}$/;
-
-function versioned(text: string, fields: string) {
-  const row = decode(text);
-  only(row, 'schemaVersion '+fields);
-  if (row.schemaVersion !== 2) fail(400, 'Choose a version 2 correlation snapshot.');
-  return row;
-}
 
 function label(value: unknown) {
   const label = textField(value, 120);
@@ -91,7 +85,14 @@ function entry(row: Data) {
 }
 
 export function readPipeline(text: string) {
-  const row = versioned(text, 'target complete observedAt inventory attempts build');
+  const row = decode(text);
+  if (row.source === 'github_actions') {
+    // Require literal integer IDs without changing accepted legacy snapshots.
+    if (Buffer.byteLength(text) > 96_000) fail(413, 'Choose a smaller GitHub Actions export.');
+    return readGitHubActions(decodeIntegerRecord(text), target(row.target));
+  }
+  only(row, 'schemaVersion target complete observedAt inventory attempts build');
+  if (row.schemaVersion !== 2) fail(400, 'Choose a version 2 correlation snapshot.');
   if (typeof row.complete !== 'boolean') fail(400, 'Report whether the provider inventory is complete.');
   const inventory = rows(row.inventory, 96).map(item => {
     only(item, 'jobId name attempt');
@@ -170,10 +171,16 @@ function correlateCI(exact: PatchTarget, policy: BranchPolicy, pipeline: Pipelin
       reason: 'The policy, pipeline or patch identifies a different review target.'};
   }
   const branchTips = correlateBranchTips(policy, pipeline, now);
-  const common = {origin, target: current, coverageComplete: false, ...(branchTips ? {branchTips} : {})};
+  const githubActions = 'githubActions' in pipeline ? pipeline.githubActions : undefined;
+  const common = {origin, target: current, coverageComplete: false, ...(branchTips ? {branchTips} : {}),
+    ...(githubActions && {githubActions})};
   if (branchTips && 'reason' in branchTips) {
     return {...common, status: branchTips.status, reason: branchTips.reason};
   }
+  if (githubActions && !branchTips)
+    return {...common, status: 'incomplete', reason: 'Pair the GitHub Actions export with a version 3 policy and current branch refs.'};
+  if ('problem' in pipeline && pipeline.problem)
+    return {...common, status: 'incomplete', reason: pipeline.problem};
   if (!pipeline.complete || pipeline.observedAt > now || pipeline.observedAt < now - day ||
       policy.observedAt === undefined || policy.observedAt > now || policy.observedAt < now - day) {
     return {...common, status: 'incomplete', reason: 'Current complete branch policy and job inventory coverage is unavailable.'};
@@ -209,6 +216,9 @@ function correlateCI(exact: PatchTarget, policy: BranchPolicy, pipeline: Pipelin
   const status = !coverageComplete ? 'incomplete' : checks.some(row => row.status === 'reported_failed') ? 'reported_fail' :
     checks.some(row => row.status === 'reported_rerun') ? 'needs_review' :
     checks.some(row => row.status !== 'reported_passed') ? 'incomplete' : 'reported_pass';
+  if (githubActions && status === 'reported_pass' && githubActions.conclusion !== 'success')
+    return {...common, status: 'incomplete', checks, observedAt: pipeline.observedAt,
+      reason: 'A GitHub Actions job outside the required checks failed.'};
   return {...common, status, coverageComplete, checks, observedAt: pipeline.observedAt};
 }
 

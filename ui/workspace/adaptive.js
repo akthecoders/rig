@@ -72,6 +72,11 @@ function evidenceForm(s){
   const output=s.prepCorrelation;
   return `<form class="ad-card ad-fields" data-ad-form="prep-correlate">
     <h3>Correlate saved evidence</h3><p>Choose the policy and CI inventory for this exact branch and patch.</p>
+    <details><summary>Using a GitHub Actions export</summary>
+      <p>Save one CI file as JSON. Use <code>schemaVersion</code> 1, <code>source</code> <code>github_actions</code>, the policy’s exact <code>target</code>, <code>observedAt</code> in milliseconds, the workflow <code>run</code> and <code>perPage</code>.</p>
+      <p>Include every job page for that attempt in <code>jobPages</code> as <code>{page, response}</code>. Each job must report its attempt. Record independent base observations in <code>testedBases</code> as <code>{jobId, baseCommit}</code>.</p>
+      <p>Use a same-repository pull request with a version 3 policy. Reruns and missing test bases cannot establish a pass. Only saved evidence is compared.</p>
+    </details>
     <details><summary>Independent branch ref evidence</summary>
       <p>Set <code>schemaVersion</code> to 3 in the branch policy snapshot and include <code>branchTips.base</code> and <code>branchTips.head</code>. Collect the ref observations after the policy and CI inventory.</p>
       <p>Each tip supplies <code>source</code> set to <code>branch_ref</code>, <code>provider</code>, <code>accountId</code>, <code>repoId</code>, <code>repository</code>, <code>ref</code>, <code>commit</code>, and <code>observedAt</code> in epoch milliseconds.</p>
@@ -89,6 +94,8 @@ function evidenceForm(s){
   </form>${output?`<div class="ad-cards" data-evidence-result>
     ${[['CI',output.ci],['Release',output.release],['Forge',output.forge]].map(([name,row])=>`<article class="ad-card">
       <div class="ad-row"><strong>${name}</strong><span class="ad-status">${esc(phrase(row.status))}</span></div>
+      ${row.githubActions?`<p>GitHub Actions export · workflow ${esc(row.githubActions.workflowId)} · run ${esc(row.githubActions.runId)} · attempt ${esc(row.githubActions.attempt)}</p>
+        <small>${esc(row.githubActions.totalCount)} jobs · ${esc(row.githubActions.suppliedTestedBases)} supplied test bases · No live readback</small>`:''}
       ${name==='CI'?branchReadbackView(output):''}
       ${row.reason?`<p>${esc(row.reason)}</p>`:''}
       ${row.checks?.length?tool.lineList(row.checks.map(check=>check.name+' · '+phrase(check.status)+' · '+check.attempts.length+' attempts')):''}

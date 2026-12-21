@@ -54,7 +54,7 @@ import {contextualRoute,workspaceLabel,navigationRequest,projectSwitchRequest,sw
 import {updateCatalog,feedback,purgeCatalog,rankCatalog,catalogCoverage} from './lab/catalog.ts';
 import {consulted} from './task-context.ts';
 import {briefing} from './briefing.ts';
-import {investigations} from './investigations.ts';
+import {incidentInvestigation,investigations} from './investigations.ts';
 import {localSearch} from './local-search.ts';
 
 export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:string,team?:TeamSettings,onIncoming?:()=>void,workModels?:WorkModels){
@@ -250,6 +250,18 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       incoming.summary=matches.length+' matching passages in the supplied inputs.';
       incoming.gaps=[current.reason];
       return result;
+    }
+    if(context.kind==='incident'){
+      const investigation=incidentInvestigation(db,p,context);
+      if(investigation){
+        incoming.investigation=investigation;
+        // The projection checks every original receipt and source. Never
+        // substitute a plausible-looking subset if that inventory is torn.
+        if(investigation.status==='unavailable'){
+          incoming.summary=investigation.summary;
+          return result;
+        }
+      }
     }
     const initial=incomingSummary(db,context);
     if(initial){

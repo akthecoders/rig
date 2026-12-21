@@ -3617,3 +3617,56 @@ test('a cancelled or superseded research answer releases its route and cannot ca
   await c.result;
   assert.equal(stopped,3);assert.equal(sends,3);
 });
+
+test('Actions imports tie every job and tested base to one reviewed same-repository pull request and never publish',async t=>{
+  const {call,file,key,repository,base,head,d}=await candidate(t);
+  const observedAt=Date.now();
+  const when=(seconds:number)=>new Date(observedAt-1000*seconds).toISOString();
+  const target={provider:'github',accountId:'7',repoId:'11',pullRequestId:'15',repository,base,head,
+    baseDigest:d.bundle.baseDigest,headDigest:d.bundle.headDigest,
+    baseCommit:'a'.repeat(40),headCommit:'b'.repeat(40),protectionRevision:'3'};
+  const ref={source:'branch_ref',provider:'github',accountId:'7',repoId:'11',repository,observedAt};
+  const branchTips={base:{...ref,ref:base,commit:target.baseCommit},head:{...ref,ref:head,commit:target.headCommit}};
+  const branchPolicyFileId=await file('policy.json',JSON.stringify({schemaVersion:3,target,requiredChecks:['quorum'],observedAt,branchTips}),'decision');
+  const repo={id:11,full_name:repository,owner:{id:7}},url='https://api.github.com/repos/'+repository+'/actions/runs/21';
+  const pr={number:15,base:{ref:base,sha:target.baseCommit,repo:{id:11}},head:{ref:head,sha:target.headCommit,repo:{id:11}}};
+  const run={id:21,url,workflow_id:9,event:'pull_request',run_attempt:1,status:'completed',conclusion:'success',
+    head_branch:head,head_sha:target.headCommit,created_at:when(60),run_started_at:when(55),updated_at:when(5),
+    repository:repo,head_repository:repo,pull_requests:[pr]};
+  const job={id:101,name:'quorum',run_id:21,run_attempt:1,run_url:url,head_sha:target.headCommit,status:'completed',
+    conclusion:'success',started_at:when(45),completed_at:when(10)};
+  const pages=(...jobs:Data[])=>[{page:1,response:{total_count:jobs.length,jobs}}];
+  const original={schemaVersion:1,source:'github_actions',target,observedAt,run,perPage:30,jobPages:pages(job),
+    testedBases:[{jobId:101,baseCommit:target.baseCommit}]};
+  let count=0;
+  async function compare(changed:Data={}){
+    const pipelineFileId=await file('jobs'+(++count)+'.json',JSON.stringify({...original,...changed}),'ci');
+    const result=await call('delivery.correlate',{...key,branchPolicyFileId,pipelineFileId});
+    assert.equal(result.verification,'supplied_snapshots_only');
+    assert.equal(result.forge.submissionAllowed,false);
+    assert.equal(result.applicationAllowed,false);
+    assert.equal(result.executionAllowed,false);
+    assert.equal(result.release.status,'missing');
+    assert.deepEqual(result.effects,[]);
+    return result.ci;
+  }
+  const good=await compare();
+  assert.equal(good.status,'reported_pass');
+  assert.equal(good.githubActions.runId,'21');
+  assert.equal(good.githubActions.suppliedTestedBases,1);
+  assert.equal((await compare({run:{...run,conclusion:'failure'},jobPages:pages({...job,conclusion:'failure'})})).status,'reported_fail');
+  for(const change of [
+    {testedBases:undefined},
+    {run:{...run,run_attempt:2},jobPages:pages({...job,run_attempt:2})},
+    {jobPages:pages({...job,conclusion:'skipped'})},
+    {run:{...run,conclusion:'failure'},jobPages:pages(job,{...job,id:102,name:'other',conclusion:'failure'})}
+  ])assert.equal((await compare(change)).status,'incomplete');
+  for(const change of [
+    {run:{...run,head_repository:{...repo,id:12}}},
+    {jobPages:pages({...job,run_attempt:2})},
+    {jobPages:pages({...job,head_sha:'c'.repeat(40)})},
+    {jobPages:[{page:1,response:{total_count:2,jobs:[job]}}]},
+    {jobPages:pages(job,job)},
+    {jobPages:pages({...job,started_at:when(3)})}
+  ])await assert.rejects(compare(change),{status:400});
+});

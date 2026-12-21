@@ -1243,6 +1243,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Use /delivery correlate {"branchPolicyFileId":"UUID","pipelineFileId":"UUID"}.');
       say('Optional releaseFileId, metricFileIds, forgeFileId and forgeLedgerFileId select separate saved evidence. /proposal-files lists IDs.');
       say('For independent ref comparison, save a version 3 branch policy snapshot.');
+      say('GitHub Actions input · Save a CI file with schemaVersion 1, source github_actions, target, observedAt in ms, run, perPage and jobPages [{page,response}].');
+      say('Use the same-repository PR workflow run and all job pages for one attempt. Supply testedBases [{jobId,baseCommit}] separately. Missing proof or a rerun cannot establish a pass.');
       say('Collect branchTips.base and branchTips.head after the policy and CI inventory.');
       say('Each tip has source "branch_ref", provider, accountId, repoId, repository,');
       say('ref, commit, and observedAt in epoch milliseconds. Record the tested');
@@ -1384,6 +1386,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         throw Error('Supply only saved evidence IDs. See /delivery correlate help.');
       const result=await call('delivery.correlate',{...base,...input});
       say('Supplied evidence · CI',result.ci.status,'· release',result.release.status,'· forge',result.forge.status);
+      const github=result.ci.githubActions;
+      if(github)say('GitHub Actions export · workflow',github.workflowId,'· run',github.runId,'· attempt',github.attempt,
+        '·',github.totalCount,'jobs ·',github.suppliedTestedBases,'reported test bases. No live readback.');
       const tips=result.ci.branchTips;
       if(tips){
         say('Supplied branch ref observations ·',tips.status.replaceAll('_',' '));

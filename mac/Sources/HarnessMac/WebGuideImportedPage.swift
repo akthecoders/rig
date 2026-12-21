@@ -77,7 +77,7 @@ struct WebGuideImportedPage: Identifiable {
             bytes.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
     }
 
-    private static let byteLimit = 256 * 1024
+    static let byteLimit = 256 * 1024
     static let pageLimit = 8
 
     static func read(_ url: URL) throws -> Self {

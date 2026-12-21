@@ -943,10 +943,34 @@ function retainIncidentSelection(history){
   return false;
 }
 
-function providerReadings(history){
+function incidentReview(view){
+  if(!view)return '';
+  const stamp=ms=>esc(new Date(ms).toLocaleString());
+  const notes=(name,rows)=>rows.length?`<h4>${name}</h4><ul>${rows.map(row=>`<li>${esc(row.summary)}</li>`).join('')}</ul>`:'';
+  const timeline=view.timeline.map(row=>`<li>
+    <div class="providerHead"><strong>${esc(row.kind)} · ${esc(row.state)}${row.late?' · late arrival':''}</strong>
+      <span class="hint">${esc(row.freshness)}${row.conflict?' · conflicting reports':''}</span></div>
+    <p>${esc(row.summary)}</p>
+    <p class="hint">${row.reportedAt?'Reported '+esc(row.reportedAt):'Event time unknown'} · Received ${stamp(row.receivedAt)}</p>
+    <small>Original files · ${row.fileIds.map(id=>`<code>${esc(id)}</code>`).join(', ')}</small>
+  </li>`).join('');
+  return `<article class="incident-review" data-incident-review>
+    <div class="providerHead"><h4>What changed</h4><span class="hint">${stamp(view.asOf)}</span></div>
+    <p>${esc(view.summary)}</p>
+    ${view.validUntil?`<p class="hint">Freshness at review time. Refresh after ${stamp(view.validUntil)} to reassess.</p>`:''}
+    ${notes('Changes in saved reports',view.changes)}
+    ${notes('Suggested next checks',view.nextChecks)}
+    ${timeline?`<details><summary>Evidence timeline · ${esc(view.total)} inputs</summary>
+      <p class="hint">Latest reported events first. Each series has a separate latest reading. Refresh to reassess saved reports.</p>
+      <ol>${timeline}</ol></details>`:''}</article>`;
+}
+
+function providerReadings(history,investigation){
+  const review=incidentReview(investigation);
   const update=history?.assessment;
+  if(review&&(!update||investigation.status==='unavailable'))return review;
   if(!update)return '<p class="hint">No current provider assessment. Refresh or reopen the intake session.</p>';
-  return `<p>${esc(update.summary)}</p>
+  return `${review}<p>${esc(update.summary)}</p>
     ${update.telemetry?.trends?.length?'<section data-incident-trend aria-label="Linked metric windows"></section>':''}
     <p><strong>Handoff</strong> · ${esc(update.handoff)}</p>
     <ul>${update.gaps.map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>
@@ -971,7 +995,7 @@ async function refreshIncident(button){
   const replace=history=>{
     const inside=panel.contains(document.activeElement);
     const control=inside&&['series','earlier','later','plot'].find(key=>document.activeElement.matches('[data-trend-'+key+']'));
-    panel.innerHTML=providerReadings(history);
+    panel.innerHTML=providerReadings(history,inbound.investigation);
     bindIncidentTrend(panel.querySelector('[data-incident-trend]'),history?.assessment?.telemetry,incidentSelection);
     if(inside){
       const next=control&&panel.querySelector('[data-trend-'+control+']');
@@ -982,20 +1006,34 @@ async function refreshIncident(button){
   try{
     const result=await scoped('work.get');
     if(!current())return;
-    const history=result.incoming?.providerHistory;
+    const history=result.incoming?.providerHistory,review=result.incoming?.investigation;
     if(result.taskId!==task.taskId||result.workItemId!==task.workItemId||result.taskRevision!==task.taskRevision||
        result.checkpointRevision!==checkpoint.checkpointRevision||result.incoming?.sessionId!==sessionId||
-       result.incoming.kind!=='incident'||!canPlan()||!history?.assessment)throw Error();
-    // This read cannot update a checkpoint, draft or acknowledgement token.
-    if(!retainIncidentSelection(history)){
-      inbound.providerHistory=history;
-      replace(history);
-    }
-    status.textContent='Saved reports refreshed.';
+       result.incoming.kind!=='incident'||!canPlan()||!history?.assessment&&!review)throw Error();
+    // Preserve the current chart and any open disclosure when only the
+    // assessment time changed. Never replace a checkpoint draft here.
+    const same=retainIncidentSelection(history)&&inbound.investigation?.basis===review?.basis;
+    const expanded=panel.querySelector('[data-incident-review] details')?.open;
+    inbound.investigation=review;
+    inbound.providerHistory=history;
+    inbound.summary=result.incoming.summary;
+    const initial=section.closest('.stack')?.querySelector('[data-initial-summary]');
+    if(initial)initial.textContent=inbound.summary;
+    if(same){
+      const article=panel.querySelector('[data-incident-review]');
+      if(article&&review)article.outerHTML=incidentReview(review);
+    }else replace(history);
+    const details=panel.querySelector('[data-incident-review] details');
+    if(details&&expanded)details.open=true;
+    status.textContent=review?.status==='unavailable'?'The saved evidence could not be verified.':'Saved reports refreshed.';
   }catch(e){
     if(!current())return;
     if(e.accessLost){lockWorkspace(e);return}
+    const initial=section.closest('.stack')?.querySelector('[data-initial-summary]');
+    inbound.summary='Review the saved evidence again before relying on this assessment.';
+    if(initial)initial.textContent=inbound.summary;
     delete inbound.providerHistory;
+    delete inbound.investigation;
     incidentSelection={unavailable:true};
     replace();
     status.textContent='Could not verify the saved reports.';
@@ -1020,7 +1058,7 @@ function content(){
       ${!mode.central?btn('relay','Explore fictional Relay'):btn('directory','Shared projects')}</div>${knowledge}</div>`;
   }
   const inbound=checkpoint?.incoming;
-  const linked=inbound?.kind==='incident'&&inbound.sessionId===sessionId&&(inbound.providerHistory||incidentSelection.unavailable);
+  const linked=inbound?.kind==='incident'&&inbound.sessionId===sessionId&&(inbound.providerHistory||inbound.investigation||incidentSelection.unavailable);
   if(inbound&&canPlan()&&['signals','checkpoint','investigate'].includes(tab)&&(!series||linked&&!lab)){
     const received=inbound.sessionId===sessionId;
     const researched=checkpoint.sessions?.find(s=>s.sessionId===inbound.sessionId)?.hasResearch;
@@ -1030,8 +1068,8 @@ function content(){
         <div class="providerHead"><h3>Latest provider assessment</h3>
           ${button('incident-refresh',ic('sync',14)+' Refresh reports','ub')}</div>
         <div class="hint" role="status" data-provider-status></div>
-        <div data-provider-readings>${providerReadings(inbound.providerHistory)}</div></section>`:'';
-    const summary='<div class="stack"><h2>'+intakeHeading+'</h2><p>'+esc(inbound.summary)+'</p>'+currentAssessment+
+        <div data-provider-readings>${providerReadings(inbound.providerHistory,inbound.investigation)}</div></section>`:'';
+    const summary='<div class="stack"><h2>'+intakeHeading+'</h2><p data-initial-summary>'+esc(inbound.summary)+'</p>'+currentAssessment+
       '<p class="hint">Prepared from incoming records · Review required · '+inbound.gaps.length+' evidence gaps</p><div class="actions">'+
       (received?btn('inbound-review','Review evidence','primary'):btn('inbound-open','Resume intake session'))+
       (received&&inbound.requirementGoalId?btn('inbound-plan','Review requirement checks'):'')+

@@ -149,6 +149,9 @@ private struct IncidentIntake: View {
     private let scope: IncidentEvidenceScope
     @State private var refresh: UUID?
     @State private var status = ""
+    @State private var expired: String?
+    private let investigation: IncidentInvestigationSnapshot?
+    private let invalidInvestigation: Bool
     private let summary: String
     private let assessment: Record
     private let hasDiagnosis: Bool
@@ -160,14 +163,18 @@ private struct IncidentIntake: View {
         let checkpoint = model.checkpoint
         let incoming = checkpoint.obj("incoming")
         guard let scope = IncidentEvidenceScope(model),
-              let gaps = incoming["gaps"] as? [String], !incoming.str("summary").isEmpty else { return nil }
+              let session = checkpoint.rows("sessions").first(where:{ $0.str("sessionId") == scope.session }),
+              session["incomingAssignment"] as? Bool == true else { return nil }
         self.model = model
         self.scope = scope
+        let snapshot = incoming["investigation"] == nil ? nil : IncidentInvestigationSnapshot(incoming.obj("investigation"))
+        investigation = snapshot
+        invalidInvestigation = incoming["investigation"] != nil && snapshot == nil
         let history = incoming.obj("providerHistory")
         assessment = history.obj("assessment")
         summary = incoming.str("summary")
-        hasDiagnosis = checkpoint.rows("sessions").contains { $0.str("sessionId") == model.session && $0["hasResearch"] as? Bool == true }
-        self.gaps = gaps
+        hasDiagnosis = session["hasResearch"] as? Bool == true
+        gaps = incoming["gaps"] as? [String] ?? []
         observations = history.rows("observations").compactMap(Observation.init)
         total = history.int("total")
     }
@@ -178,7 +185,7 @@ private struct IncidentIntake: View {
         refresh = request
         status = ""
         Task { @MainActor in
-            let result = await scope.refresh(model,admit:{ refresh == request })
+            let result = await scope.refresh(model,admit:{ refresh == request && model.guide.foreground })
             guard refresh == request else { return }
             refresh = nil
             if scope == IncidentEvidenceScope(model) { status = result }
@@ -188,19 +195,50 @@ private struct IncidentIntake: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text(hasDiagnosis ? "Initial diagnosis" : "Incident intake").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Incident intake").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if refresh != nil { ProgressView().controlSize(.small) }
                 Button("Refresh evidence",systemImage:"arrow.clockwise",action:refreshEvidence)
                     .disabled(refresh != nil || model.busy)
-                    .help("Read the provider reports already received in this session.")
+                    .help("Review saved reports in this private session. Rig contacts no providers.")
                     .accessibilityIdentifier("rig.incident.refresh")
             }
             if !status.isEmpty {
                 Text(verbatim:status).font(.callout).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
             }
-            Text(verbatim: summary).textSelection(.enabled)
-            Text("Prepared from incoming records · Review required").font(.caption).foregroundStyle(.secondary)
+            if invalidInvestigation {
+                Text("Could not verify the incident timeline. Refresh evidence to check the saved reports.").foregroundStyle(.orange)
+            } else if let investigation, expired == investigation.id || investigation.isExpired() {
+                Text("Freshness labels expired. Refresh evidence to reassess the reports saved in this session.")
+                    .foregroundStyle(.orange).accessibilityAddTraits(.updatesFrequently)
+            } else {
+                if let investigation {
+                    IncidentReview(snapshot:investigation).id(investigation.id)
+                }
+                if investigation?.status != .unavailable { received }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .privacySensitive().accessibilityIdentifier("rig.incident.intake")
+            .onChange(of:scope) { _,_ in refresh = nil; status = ""; expired = nil }
+            .onDisappear { refresh = nil }
+            .task(id:investigation?.id) {
+                guard let investigation, let deadline = investigation.expiry else { return }
+                let delay = deadline.timeIntervalSinceNow
+                if delay > 0 {
+                    do { try await Task.sleep(for:.seconds(delay)) } catch { return }
+                }
+                if !Task.isCancelled { expired = investigation.id }
+            }
+    }
+
+    @ViewBuilder private var received:some View {
+            if !summary.isEmpty, summary != investigation?.summary {
+                if hasDiagnosis { Text("Initial diagnosis").font(.headline) }
+                Text(verbatim: summary).textSelection(.enabled)
+                Text("Prepared from incoming records · Review required").font(.caption).foregroundStyle(.secondary)
+            } else if investigation == nil, refresh == nil, status.isEmpty, observations.isEmpty {
+                Text("Refresh evidence to review saved reports.").foregroundStyle(.secondary)
+            }
             if !gaps.isEmpty {
                 DisclosureGroup("Evidence gaps · \(gaps.count)") {
                     VStack(alignment: .leading, spacing: 5) {
@@ -209,7 +247,7 @@ private struct IncidentIntake: View {
                 }
             }
             if !assessment.isEmpty {
-                Text("Latest provider assessment").font(.headline)
+                Text("Assessment of saved provider reports").font(.headline)
                 Text(verbatim: assessment.str("summary")).textSelection(.enabled)
                 let telemetry = assessment.obj("telemetry")
                 if let trends = IncidentTrendSnapshot(telemetry) {
@@ -244,10 +282,6 @@ private struct IncidentIntake: View {
                     }.font(.callout).textSelection(.enabled).padding(.vertical, 4)
                 }.accessibilityIdentifier("rig.incident.providerHistory")
             }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-            .privacySensitive().accessibilityIdentifier("rig.incident.intake")
-            .onChange(of:scope) { _,_ in refresh = nil; status = "" }
-            .onDisappear { refresh = nil }
     }
 }
 

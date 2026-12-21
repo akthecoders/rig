@@ -28,7 +28,7 @@ const help=[
   'Switch       /work   /work N to resume   /open N for a new session   /build (features)   /page (incidents)   /doc (designs)',
   'Recovery     /pending   /fence REQUEST_ID    (cancel a local edit with unknown outcome)',
   'Work         /projects   /new PROJECT_NUMBER local|feature|design|incident TITLE   /resume N',
-  'Monitoring   /signals [latency|errors|queue] [seconds]   Review reported metric windows in this intake session',
+  'Monitoring   /signals [latency|errors|queue] [seconds]   /incident [timeline]   Inspect saved reports and changes',
   'Related      /related OBJECTIVE   Create and open a private task under the current work item',
   'Checkpoint   /note TEXT   /blocker TEXT   /save   /refresh   /drafts',
   'Drafts       /checkpoint-drafts [N]   /document-drafts [N]',
@@ -344,6 +344,10 @@ export async function studio(){
       const match=checkpoint.incoming.sessionId===sessionId;
       say('Prepared for review ·',checkpoint.incoming.summary);
       const history=checkpoint.incoming.providerHistory;
+      if(match&&checkpoint.incoming.investigation){
+        say('Private incident review ·',checkpoint.incoming.investigation.summary);
+        say('Use /incident for changes and next checks, or /incident timeline for the evidence.');
+      }
       if(match&&history?.assessment){
         say('Latest provider assessment',history.assessment.summary);
         if(history.assessment.telemetry?.trends?.length)say('Reported trends · /signals   /signals latency 60');
@@ -1046,6 +1050,30 @@ export async function studio(){
       if(!draft)throw Error('No checkpoint draft in this session.');
       await scoped('work.save',{draftId:draft.draftId,draftRevision:draft.revision,expectedRevision:checkpoint.checkpointRevision});return refresh();
     }
+    if(cmd==='/incident'){
+      if(arg&&arg!=='timeline')throw Error('Use /incident or /incident timeline.');
+      if(task?.kind!=='incident'||!privateProjectFor())throw Error('Open a private incident intake session first.');
+      const intake=(await scoped('work.get')).incoming;
+      if(!intake||intake.sessionId!==sessionId||!intake.investigation)
+        throw Error('Open the original incident intake session to review linked reports.');
+      const review=intake.investigation;
+      leaveDocument();commandPanel='investigate';lastChart=undefined;
+      heading('Private incident review · '+new Date(review.asOf).toISOString());
+      say(review.summary);
+      if(review.status==='unavailable')return;
+      say('Based on',review.total,'saved inputs. Run /incident again for a fresh assessment.');
+      if(arg){
+        for(const row of review.timeline){
+          say(row.reportedAt??'Event time unknown','·',row.state,'·',row.freshness,row.late?'· late arrival':'',row.summary);
+          say('Received',new Date(row.receivedAt).toISOString(),'· files',row.fileIds.join(', '));
+        }
+      }else{
+        for(const line of review.changes)say('Change ·',line.summary);
+        for(const check of review.nextChecks)say('Check ·',check.summary);
+        say('Open /incident timeline to inspect event times and source IDs.');
+      }
+      return;
+    }
     if(cmd==='/signals'){
       const choice=/^(?:(latency|errors|queue)(?: ([1-9]\d{0,3}))?)?$/.exec(arg);
       if(!choice)throw Error('Use /signals [latency|errors|queue] [seconds].');
@@ -1333,7 +1361,10 @@ export async function studio(){
         add('/goal new','Create a goal with an outcome','');
       }
       if(adaptiveProject()&&adaptiveEnabled('delivery.v1'))add('/deliveries','Review delivery bundles and rehearsal policies');
-      if(task.kind==='incident'&&privateProjectFor()&&checkpoint.incoming?.sessionId===sessionId)add('/signals','Review incident metric trends');
+      if(task.kind==='incident'&&privateProjectFor()&&checkpoint.incoming?.sessionId===sessionId){
+        add('/signals','Review incident metric trends');
+        if(checkpoint.incoming.investigation)add('/incident','Inspect linked incident changes and next checks');
+      }
       if(privateProjectFor())add('/related','Add a related task under this work item','');
       if(fileCapability()){
         if(files)actions.push(...files.actions());

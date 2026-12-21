@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct WebGuideImportScope: Equatable {
-    let profile: String
+    let profile, localRevision: String
     let task: GuideScope
 
     @MainActor init?(model: RigState) {
@@ -11,6 +11,7 @@ struct WebGuideImportScope: Equatable {
               let project = model.projects.first(where: { $0.str("id") == task.project }),
               project["lab"] as? Bool == false, project["detached"] as? Bool == false else { return nil }
         profile = model.profileID
+        localRevision = project.str("localRevision")
         self.task = task
     }
 }
@@ -46,6 +47,11 @@ struct WebGuideImportedTeaching: View {
     @State private var pages: [WebGuideImportedPage] = []
     @State private var priorTargets: [String: [WebGuideImportedPage.Target]] = [:]
     @State private var pendingPages: [WebGuideImportedPage] = []
+    // Only the private view knows where a copy came from. Page IDs, anchors,
+    // the generated document and its WebKit address contain no source URL.
+    @State private var origins: [String:GuidePageAddress] = [:]
+    @State private var pendingOrigin: GuidePageAddress?
+    @State private var readConsent: GuidePageReadConsent?
     @State private var pageKeys: [String] = []
     @State private var pageID = ""
     // Only a demonstration kept in this view can replay without a saved
@@ -71,9 +77,12 @@ struct WebGuideImportedTeaching: View {
 
     private var authorized: Bool { WebGuideImportScope(model: model) == scope }
     private var foreground: Bool { authorized && phase == .active && model.guide.foreground && !model.busy }
-    private var available: Bool { foreground && selection == nil && !checking && spoken == nil }
+    private var available: Bool { foreground && selection == nil && !checking && spoken == nil && readConsent == nil }
+    private var mayImport: Bool {
+        available && !recording && !reviewing && !removing && remap == nil && pendingPages.isEmpty
+    }
     private var canOrient: Bool {
-        foreground && selection == nil && !checking && pendingPages.isEmpty && !recording && !reviewing &&
+        foreground && selection == nil && !checking && readConsent == nil && pendingPages.isEmpty && !recording && !reviewing &&
             !removing && remap == nil && page != nil && canvas.ready && !canvas.unavailable
     }
     private var page: WebGuideImportedPage? { pages.first(where: { $0.id == pageID }) }
@@ -90,25 +99,33 @@ struct WebGuideImportedTeaching: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("Teach from saved pages", systemImage: "doc.viewfinder").font(.headline)
+                Label("Teach from local pages", systemImage: "doc.viewfinder").font(.headline)
                 Spacer()
-                if spoken == nil, !pages.isEmpty {
+                if spoken == nil, !pages.isEmpty, readConsent == nil, pendingPages.isEmpty {
                     Button("Local voice…") { openVoice() }
                         .disabled(!canOrient).accessibilityIdentifier("rig.imported.voice")
                 }
-                Button(pages.isEmpty ? "Choose local pages…" : "Import pages or revisions…") { choosePages() }
-                    .disabled(!available || recording || reviewing || removing || remap != nil || !pendingPages.isEmpty)
-                Button("Close", action: finish).keyboardShortcut(.cancelAction)
+                Button("Close", action: finish).keyboardShortcut(readConsent == nil ? .cancelAction : nil)
             }
-            if let spoken {
+            if let readConsent, authorized {
+                readReview(readConsent)
+            } else if let spoken {
                 ImportedPageVoice(voice:spoken.voice,replaying:spoken.position != nil,current:{ isCurrent(spoken) },
                     respond:{ await respond($0,to:spoken) },close:{ closeVoice(spoken) })
                     .id(ObjectIdentifier(spoken.voice))
-            } else {
-                Text("Browse a read-only copy of selected local HTML. Click visible headings and controls to teach which targets to highlight.")
+            } else if pendingPages.isEmpty, authorized {
+                HStack {
+                    Button(pages.isEmpty ? "Choose local pages…" : "Import pages or revisions…") { choosePages() }
+                    Button(origins[pageID] == nil ? "Local test URL…" : "Review URL and read again…") {
+                        guard mayImport else { return }
+                        readConsent = GuidePageReadConsent(previous:origins[pageID])
+                        status = ""
+                    }.accessibilityIdentifier("rig.imported.localPage")
+                }.disabled(!mayImport)
+                Text("Click headings and controls in an offline copy to teach which targets to highlight.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            if authorized {
+            if authorized, readConsent == nil {
                 if !pendingPages.isEmpty {
                     importReview
                 } else if pages.isEmpty {
@@ -141,6 +158,36 @@ struct WebGuideImportedTeaching: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in finish() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in finish() }
         .onDisappear { clear() }
+        .onChange(of: foreground) { _, active in if !active { stopReading() } }
+        .onChange(of: model.taskTab) { _,_ in stopReading() }
+        .onChange(of: model.activeProject) { _,_ in stopReading() }
+        .onChange(of: pageID) { _,_ in stopReading() }
+    }
+
+    private func stopReading() {
+        guard let readConsent else { return }
+        readConsent.revoke()
+        self.readConsent = nil
+    }
+
+    private func readReview(_ consent:GuidePageReadConsent) -> some View {
+        let ticket = operation
+        let selected = pageID
+        let permitted = { @MainActor in
+            readConsent === consent && operation == ticket && foreground && pageID == selected &&
+                !checking && spoken == nil && selection == nil && pendingPages.isEmpty &&
+                !recording && !reviewing && !removing && remap == nil
+        }
+        return GuidePageReadReview(consent:consent,permitted:permitted,received:{ address, candidate in
+            guard permitted() else { return }
+            stopReading()
+            pendingOrigin = address
+            // Never derive a saved identifier from server text or a URL.
+            let aliases = origins.filter { $0.value == address }
+            let prior = aliases[selected] != nil ? selected : (aliases.count == 1 ? aliases.first?.key : nil)
+            pendingPages = [candidate]
+            pageKeys = [prior ?? ""]
+        },cancel:{ if readConsent === consent { stopReading() } }).id(consent.id)
     }
 
     private func openVoice() {
@@ -192,7 +239,7 @@ struct WebGuideImportedTeaching: View {
 
     private var importHelp: some View {
         DisclosureGroup("About imported pages") {
-            Text("Choose ordinary saved HTML pages. Rig keeps supported text and structure and turns headings and controls into local selection targets. Use the same page ID when importing a revision.")
+            Text("Choose saved HTML or review one GET to a test site on this Mac. Rig keeps supported text and structure and turns headings and controls into local selection targets. Use the same page ID when importing a revision.")
                 .font(.callout).padding(.vertical, 6)
             Text("After reopening, choose a procedure to see the required page IDs. For a comparison, import the earlier copy first, then the new copy under the same ID. Page contents and target labels stay in this view.")
                 .font(.callout)
@@ -202,46 +249,79 @@ struct WebGuideImportedTeaching: View {
     private var importReview: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Review page identities").font(.headline)
-            Text("Use the same page ID for a revision. Page IDs use lowercase letters, digits and hyphens and start with a letter.")
+            Text("Choose a neutral page ID. Use the same ID for a revision. Start with a lowercase letter and use lowercase letters, digits and hyphens.")
                 .font(.callout).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
-                    ForEach(pendingPages.indices, id: \.self) { index in
-                        importRow(index)
+                    ForEach(Array(pendingPages.enumerated()), id: \.element.presentation) { index, candidate in
+                        importRow(index,candidate)
                     }
                 }
             }.frame(maxHeight: 220)
             HStack {
-                Button("Use reviewed pages") { addReviewedPages() }.buttonStyle(.borderedProminent).disabled(!available)
-                Button("Cancel") { pendingPages = []; pageKeys = [] }
+                Button("Use reviewed pages") { addReviewedPages() }.buttonStyle(.borderedProminent)
+                    .disabled(!available || !pageKeys.allSatisfy(WebGuideImportedPage.isPageID))
+                Button("Cancel") { pendingPages = []; pageKeys = []; pendingOrigin = nil; status = "" }
             }
         }
     }
 
-    @ViewBuilder private func importRow(_ index: Int) -> some View {
-        let candidate = pendingPages[index], id = pageKeys[index]
+    private func keyBinding(_ index:Int, _ candidate:WebGuideImportedPage) -> Binding<String> {
+        let valid = { @MainActor in
+            pageKeys.indices.contains(index) && pendingPages.indices.contains(index) &&
+                candidate.presentation == pendingPages[index].presentation
+        }
+        return Binding(get:{ valid() ? pageKeys[index] : "" },set:{ if valid() { pageKeys[index] = $0 } })
+    }
+
+    @ViewBuilder private func importRow(_ index:Int, _ candidate:WebGuideImportedPage) -> some View {
+        let key = keyBinding(index,candidate), id = key.wrappedValue
         VStack(alignment:.leading,spacing:5) {
+            if let pendingOrigin {
+                Text(verbatim:"Offline copy · GET " + pendingOrigin.url.absoluteString)
+                    .font(.callout.monospaced()).fixedSize(horizontal:false,vertical:true)
+                DisclosureGroup("Inspect \(candidate.targets.count) extracted targets") {
+                    ForEach(candidate.targets) { target in
+                        Text(verbatim:target.role.rawValue+" · "+target.label)
+                            .frame(maxWidth:.infinity,alignment:.leading).font(.callout)
+                    }
+                }
+            }
             HStack {
                 Text(verbatim:candidate.title).lineLimit(2)
-                TextField("Page ID",text:Binding(get:{ pageKeys[index] }, set:{ pageKeys[index] = $0 }))
+                TextField("Page ID",text:key)
                     .textFieldStyle(.roundedBorder)
                 if !pageChoices.isEmpty {
                     Menu("Saved page ID") {
-                        ForEach(pageChoices,id:\.self) { key in
-                            Button(key) { pageKeys[index] = key }
+                        ForEach(pageChoices,id:\.self) { choice in
+                            Button(choice) { key.wrappedValue = choice }
                         }
                     }.fixedSize()
                 }
             }
             if let old = pages.first(where:{ $0.id == id }) {
                 Text(verbatim:"Replaces \(old.title) · Page ID \(id)").font(.caption)
+                if origins[id] != pendingOrigin {
+                    Text(verbatim:"Different source. Previous copy · "+(origins[id]?.url.absoluteString ?? "Local file"))
+                        .font(.callout).foregroundStyle(.orange)
+                }
                 WebGuideOutlineComparison(review:WebGuideOutlineReview(previous:old.targets,page:candidate.named(id)))
                     .id(id)
-                if let replayPosition, fit.restartRequired(at:replayPosition,replacing:[id]) {
+                if pendingOrigin == nil, origins[id] == nil, let replayPosition, fit.restartRequired(at:replayPosition,replacing:[id]) {
                     Text("This page was already highlighted. Replay will restart at step one.").foregroundStyle(.orange)
                 }
             } else {
                 Text("New page · \(candidate.targets.count) targets").font(.caption).foregroundStyle(.secondary)
+            }
+            if pendingOrigin != nil || origins[id] != nil {
+                if replayPosition != nil { Text("Accepting this copy stops replay. Review the procedure again to continue.").foregroundStyle(.orange) }
+                let anchors = selectedSteps.filter { $0.pageID == id }
+                if !anchors.isEmpty {
+                    let prior = pages.first { $0.id == id }?.targets ?? []
+                    let review = WebGuideLessonReview(steps:anchors,pages:[candidate.named(id)],previous:[id:prior])
+                    Text("This page matches \(review.exactCount) of \(anchors.count) steps. Changed steps need your review.")
+                        .font(.callout.bold())
+                }
             }
             Divider()
         }
@@ -287,7 +367,7 @@ struct WebGuideImportedTeaching: View {
             Text("Review step \(index + 1) of \(lesson.count)").font(.headline)
             Text(verbatim: "Highlight \(targetLabel(step)) · \(pageTitle(step.pageID))")
             if !pages.contains(where: { $0.id == step.pageID }) {
-                Text(verbatim: "Choose a local copy and assign page ID \(step.pageID) to check this step.")
+                Text(verbatim: "Choose a file or review a local test URL and assign page ID \(step.pageID) to check this step.")
             } else if recovery == .ambiguous {
                 Text("Several targets could match this step. Replay stopped. Import a revision with distinct targets.")
             } else if case let .replacement(target) = recovery {
@@ -382,6 +462,10 @@ struct WebGuideImportedTeaching: View {
                 ForEach(pages) { page in Text(verbatim: "\(page.title) · \(page.id)").tag(page.id) }
             }.disabled(!available || reviewing || replayPosition != nil && remap == nil)
             if let page {
+                if let origin = origins[page.id] {
+                    Text(verbatim:"Offline copy · "+origin.url.absoluteString)
+                        .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                }
                 ZStack(alignment: .topLeading) {
                     if let web = canvas.web {
                         WebGuideImportedWebView(web: web)
@@ -412,8 +496,7 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func choosePages() {
-        guard available, !recording, !reviewing, !removing, remap == nil, pendingPages.isEmpty,
-              let owner = NSApp.keyWindow else { return }
+        guard mayImport, let owner = NSApp.keyWindow else { return }
         let ticket = UUID()
         selection = ticket
         let panel = NSOpenPanel()
@@ -432,6 +515,7 @@ struct WebGuideImportedTeaching: View {
                     let urls = panel.urls
                     guard !urls.isEmpty, urls.count <= WebGuideImportedPage.pageLimit else { throw WebGuideImportedPage.ImportIssue.pageLimit }
                     pendingPages = try urls.map(WebGuideImportedPage.read)
+                    pendingOrigin = nil
                     pageKeys = pendingPages.map(\.id)
                     status = ""
                 } catch { status = (error as? WebGuideImportedPage.ImportIssue)?.localizedDescription ?? "The selected HTML could not be imported." }
@@ -453,15 +537,20 @@ struct WebGuideImportedTeaching: View {
             status = WebGuideImportedPage.ImportIssue.pageLimit.localizedDescription
             return
         }
+        let stop = replayPosition != nil && (pendingOrigin != nil || ids.contains { origins[$0] != nil })
+        if stop { endReplay() }
         let restart = replayPosition.map { fit.restartRequired(at:$0,replacing:ids) } ?? false
         for page in pages where ids.contains(page.id) { priorTargets[page.id] = page.targets }
         pages = (retained + imported).sorted(by: { $0.id < $1.id })
-        if page == nil, let first = imported.first { pageID = first.id }
+        for id in ids { origins[id] = pendingOrigin }
+        if page == nil || pendingOrigin != nil, let first = imported.first { pageID = first.id }
+        pendingOrigin = nil
         pendingPages = []
         pageKeys = []
         if restart { replayPosition = 0 }
         updateDrift()
-        status = restart ? "A previously confirmed page changed. Review each step again." :
+        status = stop ? "Replay stopped. Inspect the new copy and review the procedure again." :
+            restart ? "A previously confirmed page changed. Review each step again." :
             "Imported \(imported.count) local pages for review."
     }
 
@@ -656,7 +745,7 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func refreshTemplates(report: Bool = false, replaying requested: SavedProcedure? = nil) async {
-        guard authorized, !Task.isCancelled, !checking, selection == nil, pendingPages.isEmpty,
+        guard authorized, !Task.isCancelled, !checking, selection == nil, readConsent == nil, pendingPages.isEmpty,
               !recording, !reviewing, !removing, replayPosition == nil, (!report && requested == nil) || foreground,
               requested == nil || requested == saved else { return }
         let ticket = operation
@@ -749,6 +838,9 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func clear() {
+        stopReading()
+        pendingOrigin = nil
+        origins = [:]
         if let spoken { closeVoice(spoken) }
         operation = UUID()
         listing = UUID()

@@ -89,6 +89,7 @@ const help=[
   'Code · List files, next files, list files matching a name, check files one and two. In Work by voice, draft code for files one and two saying raise the retry limit. Review the coordinated diff before a separate private save. TypeScript requires clear types and syntax. Try show type errors or fix type errors. Classic JavaScript gets syntax checks only. Python, Go, Swift, Rust and Java proposals need manual review in Files. Each Code request requires review. Connected Code also needs session consent.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
   'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
+  'Incidents · What changed in this incident? Read the next incident checks. Show the incident evidence timeline. Read the latency trend.',
   'Delivery · What are the risks for delivery one? What needs retesting for delivery one? Resume the delivery review. Rig reads supplied observations only.',
   'Review · Read the review, repeat, dismiss review, cancel that, hold off on saving. Ask where did we leave off, or resume my coordinated draft. Resuming checks the proposal again. Each send and save needs a fresh review. End conversation stops the microphone.'
 ];
@@ -314,7 +315,7 @@ async function notes(w:VoiceWork):Promise<VoiceResult|undefined>{
 // revision checks and writes stay outside inference. Generated text is never a turn.
 const readChoices=['list tasks','list projects','list incidents','what is on screen','show my plan','show goals',
   'list documents','list files','show the diff','list comments','show monitoring status','show test evidence',
-  'review delivery','show incident investigation','show tracked repositories','read the incident handoff','what is my next step','what is blocking me','what am I working on'];
+  'review delivery','show incident changes','show incident investigation','show tracked repositories','read the incident handoff','what is my next step','what is blocking me','what am I working on'];
 // TTS normally removes punctuation and collapses whitespace. Spell the
 // operators in a private patch before paginating the actual speech.
 function readSource(value:string){

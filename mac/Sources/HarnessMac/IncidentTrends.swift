@@ -34,14 +34,43 @@ struct IncidentEvidenceScope: Hashable {
             intake.str("kind") == "incident" && intake.str("sessionId") == session
     }
 
+    // Never fall back to an earlier diagnosis or a plausible subset of a
+    // damaged inventory when the daemon could not verify the originals.
+    static func clearingEvidence(_ previous:Record) -> Record {
+        var result = previous
+        result["providerHistory"] = nil
+        result["investigation"] = nil
+        result["summary"] = ""
+        result["gaps"] = [String]()
+        return result
+    }
+
+    static func mergingEvidence(_ incoming:Record, into previous:Record) -> Record? {
+        var result = clearingEvidence(previous)
+        if incoming["investigation"] != nil {
+            let row = incoming.obj("investigation")
+            guard let snapshot = IncidentInvestigationSnapshot(row) else { return nil }
+            result["investigation"] = row
+            if snapshot.status == .unavailable {
+                result["summary"] = snapshot.summary
+                return result
+            }
+        }
+        let received = incoming.obj("providerHistory")
+        if !received.isEmpty { result["providerHistory"] = received }
+        guard !received.isEmpty || result["investigation"] != nil else { return nil }
+        result["summary"] = incoming.str("summary")
+        result["gaps"] = incoming["gaps"] as? [String] ?? []
+        return result
+    }
+
     @MainActor func refresh(_ m:RigState, admit:() -> Bool) async -> String {
         let unavailable = "Could not verify the latest reports. Refresh evidence or reopen the intake session."
         func current() -> Bool {
             !Task.isCancelled && admit() && self == IncidentEvidenceScope(m)
         }
         guard current() else { return unavailable }
-        var intake = m.checkpoint.obj("incoming")
-        intake["providerHistory"] = nil
+        let intake = Self.clearingEvidence(m.checkpoint.obj("incoming"))
         m.checkpoint["incoming"] = intake
         do {
             let fresh = try await m.rpc("work.get",scoped:true)
@@ -54,11 +83,9 @@ struct IncidentEvidenceScope: Hashable {
                   info.str("checkoutGeneration") == checkout, info.str("grantRevision") == grant,
                   info.str("localRevision") == localRevision,
                   (m.checkpoint.obj("incoming") as NSDictionary).isEqual(to:intake) else { return unavailable }
-            let received = fresh.obj("incoming").obj("providerHistory")
-            guard !received.isEmpty else { return "No provider reports are available for this intake." }
-            intake["providerHistory"] = received
-            m.checkpoint["incoming"] = intake
-            return "Local reports refreshed at " + Date.now.formatted(date:.omitted,time:.standard) + "."
+            guard let updated = Self.mergingEvidence(fresh.obj("incoming"),into:intake) else { return unavailable }
+            m.checkpoint["incoming"] = updated
+            return updated["investigation"] == nil ? "Saved reports refreshed at " + Date.now.formatted(date:.omitted,time:.standard) + "." : ""
         } catch { return unavailable }
     }
 }

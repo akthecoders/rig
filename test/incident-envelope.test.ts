@@ -194,7 +194,11 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const [{workItemId,taskId}]=await tasks();
   const work=()=>call('work.get',{workItemId,taskId});
   const initial=await work();
-  const {sessionId,providerHistory}=initial.incoming;
+  const {sessionId,providerHistory,investigation}=initial.incoming;
+  assert.equal(investigation.total,1);
+  assert.equal(investigation.timeline[0].state,'latest');
+  assert.ok(investigation.nextChecks.length);
+  assert.doesNotMatch(JSON.stringify(investigation),/never include/);
   const unseen=async()=>(await call('inbox.list',{state:'unreviewed'})).items.some((item:Data)=>item.taskId===taskId);
   const seen=(reviewToken:string)=>call('work.review',{workItemId,taskId,sessionId,reviewToken});
   assert.equal(initial.checkpointRevision,'0');
@@ -204,6 +208,7 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const other=await call('work.get',alternateKey);
   assert.equal(other.incoming.sessionId,sessionId);
   assert.equal(other.incoming.providerHistory,undefined);
+  assert.equal(other.incoming.investigation,undefined);
   assert.equal(other.incoming.goalId,undefined);
   assert.equal(other.unreviewed,false);
   assert.notEqual(other.reviewToken,initial.reviewToken);
@@ -224,6 +229,7 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   store=newRegistry(db,'fixture');dispatch=newWorkspace(store,dir);
   contextId=(await send('project.list',{})).contextId;
   assert.equal((await deliver(trigger)).enrollment.duplicates,1);
+  assert.equal((await work()).incoming.investigation.basis,investigation.basis);
   assert.equal(await unseen(),false);
   assert.equal((await deliver(record('event02','resolved','10'))).processed,1);
   const resolved=await work();
@@ -242,6 +248,13 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.equal(await unseen(),false);
   assert.equal((await work()).unreviewed,false);
   const history=updated.incoming.providerHistory;
+  const changes=updated.incoming.investigation;
+  assert.notEqual(changes.basis,investigation.basis);
+  assert.equal(changes.total,3);
+  assert.match(changes.timeline[0].summary,/resolved/);
+  assert.equal(changes.timeline[1].late,true);
+  assert.equal(changes.timeline[1].state,'superseded');
+  assert.doesNotMatch(JSON.stringify(changes),/private note/);
   assert.equal(history.total,3);
   // A temporary withdrawal of one already reviewed source cannot make its
   // visible siblings new or be acknowledged via a different session.
@@ -249,6 +262,10 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const original=store.db.prepare('SELECT generation FROM source_entries WHERE file_id=?').get(fileKey)!;
   const setGeneration=store.db.prepare('UPDATE source_entries SET generation=? WHERE file_id=?');
   assert.equal(setGeneration.run(Number(original.generation)+1,fileKey).changes,1);
+  const lost=(await work()).incoming;
+  assert.equal(lost.investigation.status,'unavailable');
+  assert.equal(lost.providerHistory,undefined);
+  assert.deepEqual(lost.investigation.timeline,[]);
   assert.equal((await work()).unreviewed,false);
   assert.equal(await unseen(),false);
   assert.equal(setGeneration.run(original.generation,fileKey).changes,1);
@@ -348,6 +365,11 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.match((await compare('show 60 second queue trend')).summary,/Newest reading was 12/);
   assert.match((await compare('show latency trend')).summary,/No match/);
   assert.equal((await observe(metric('conflict',1,2))).processed,1);
+  const disagreement=(await inspect()).investigation;
+  assert.equal(disagreement.status,'conflict');
+  assert.ok(disagreement.timeline.some((row:Data)=>row.conflict&&row.fileIds.length===2&&!/12 from/.test(row.summary)));
+  const spoken=await compare('what changed in this incident');
+  assert.match(spoken.detail,/Private incident review/);
   const disputed=(await inspect()).providerHistory.assessment.telemetry;
   assert.equal(disputed.status,'conflict');
   const withheld=disputed.trends.find((row:Data)=>row.windowSeconds===60).points.at(-1);

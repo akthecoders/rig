@@ -678,6 +678,21 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(/^(?:show|preview|read) (?:my |the )?assignment report$/u.test(cmd))return assignment(w,'report');
   if(/\b(?:my|this|the|incoming) assignments?\b|\bassignment (?:plan|report|investigation|reads)\b/u.test(cmd))
     return {summary:'Use the current intake session. Say list assignments, review my assignment or show assignment plan.'};
+  const changes=/^(?:what(?: has)? changed (?:in|on|for|since) (?:this |the |my )?(?:incident|page)|(?:read|show|summari[sz]e|review|describe)(?: me)? (?:this |the |my )?(?:latest )?(?:incident changes|incident update history|incident evidence timeline|next incident checks)|what (?:should i|can i|do i) check next (?:for|in|on) (?:this |the |my )?incident)$/u.test(cmd);
+  if(changes){
+    if(!w.focus.taskId)return needsTask;
+    const {incoming}=await w.call('work.get');
+    if(!incoming||incoming.kind!=='incident'||incoming.sessionId!==w.focus.sessionId)return intakeOnly;
+    const view=incoming.investigation;
+    if(!view||view.status==='unavailable')return {summary:'The linked incident evidence could not be verified. Reopen the intake session.'};
+    const what=rows(view.changes),next=rows(view.nextChecks);
+    const lead=cmd.includes('check')?next:cmd.endsWith('timeline')?rows(view.timeline):what;
+    return {summary:lines([display(view.summary,280),...lead.slice(0,2).map(row=>display(row.summary,240))]).replace(/\n/g,' '),
+      detail:lines(['Private incident review · '+new Date(view.asOf).toISOString(),
+        ...what.map(row=>'Change · '+display(row.summary,350)),
+        ...next.map(row=>'Check · '+display(row.summary,350)),
+        ...rows(view.timeline).slice(0,8).map(row=>(row.reportedAt??'Event time unknown')+' · '+row.state+(row.late?' · late arrival':'')+' · '+display(row.summary,240))])};
+  }
   const trends=/^(?:show|review|check|read|compare|describe) (?:me )?(?:the )?(?:(\d{1,4})[ -]seconds? )?(?:(?:p95 )?(latency|queue(?: depth)?|errors?|error rate|incident|metric|monitoring) )?trends?$/u.exec(cmd);
   const latency=/^(?:show|review|check|read) (?:the )?(?:p95 )?latency$/u.test(cmd);
   if(trends||latency){

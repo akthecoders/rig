@@ -23,8 +23,8 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
   try{
     const config={url:'http://127.0.0.1:'+bridge.address().port+'/rig/v1/events',interval:5,format:'pagerduty-v3',
       subscription:{source,type:'incident.triggered',instance:'local',purpose:'incident',evidence:['metrics'],events:6,seconds:15}};
-    const review=await feeds('preview',{projectId,config});
-    const {feed}=await feeds('start',{reviewId:review.reviewId});
+    const approval=await feeds('preview',{projectId,config});
+    const {feed}=await feeds('start',{reviewId:approval.reviewId});
     let status=feed;
     for(let i=0;i<100&&status.running;i++){await delay(30);status=(await feeds('status')).feed}
     assert.equal(status.processed,6,JSON.stringify(status));
@@ -32,6 +32,7 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     const {workItemId,taskId}=incident;
     const {incoming}=await call('work.get',{workItemId,taskId});
     const {sessionId}=incoming;
+    assert.equal(incoming.investigation.total,6);
     const trends=incoming.providerHistory.assessment.telemetry.trends;
     assert.deepEqual(trends.map(row=>row.points.length),[4,1]);
     const {page,errors}=await openBrowser();
@@ -41,6 +42,10 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     const plot=page.locator('[data-trend-plot]'),details=page.locator('[data-trend-reading]');
     const series=page.locator('[data-trend-series]');
     await plot.waitFor();
+    const review=page.locator('[data-incident-review]');
+    await review.locator('summary').click();
+    assert.equal(await review.locator('ol li').count(),6);
+    assert.match(await review.innerText(),/Suggested next checks/);
     assert.match(await details.innerText(),/780/);
     await plot.press('Home');
     assert.match(await details.innerText(),/340/);
@@ -59,6 +64,7 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     assert.ok((await load).ok());
     await page.locator('[data-provider-section]:not([aria-busy])').waitFor();
     assert.equal(await page.locator('#unote').inputValue(),'Keep this unsent note.');
+    assert.equal(await review.locator('details[open]').count(),1);
     assert.match(await details.innerText(),/910/);
     if(process.env.RIG_TREND_SCREENSHOT==='1'){
       await page.locator('[data-incident-trend]').screenshot({path:'build/rig-trends.png'});
@@ -68,9 +74,11 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     const terminal=spawn('./rig',['studio'],{env,timeout:15000,cwd:new URL('../',import.meta.url)});
     let output='';
     terminal.stdout.on('data',chunk=>output+=chunk);terminal.stderr.resume();
-    terminal.stdin.end('/work\n/work '+(index+1)+'\n/signals latency 60\n/do read this chart\n/quit\n');
+    terminal.stdin.end('/work\n/work '+(index+1)+'\n/incident timeline\n/do what changed in this incident\n/signals latency 60\n/do read this chart\n/quit\n');
     const [code]=await once(terminal,'close');
     assert.equal(code,0);
+    assert.match(output,/Private incident review/);
+    assert.match(output,/6 saved inputs/);
     assert.match(output,/910 from 450 samples/);
     assert.match(output,/Reported 780 from 450 samples/);
     assert.match(output,/baseline 240/);

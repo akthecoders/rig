@@ -5,6 +5,7 @@ const bindings=new Map<string,Mapping>();
 const local={
   view:['current client window','change the displayed selection or panel','inspect the current selection or return to its parent'],
   patchCopy:['current private review and explicit export','offer the exact Git patch as a local copy','check the copy against the displayed SHA-256 before using it'],
+  pageRead:['reviewed loopback URL and one-use local page consent','request one HTML document without cookies or redirects','discard the projection and confirm a fresh read after any change'],
   form:['current client window','edit or review pending input','cancel the form or inspect the unsent values'],
   workCode:['foreground voice session and explicitly selected Code destinations','allow a separate review for each source proposal or correction','end the session or change the route to clear consent'],
   workChat:['foreground voice session and selected chat revision','allow otherwise unanswered questions to be sent as text','close the session or change the route to clear consent'],
@@ -111,8 +112,11 @@ rig.voiceWork.end = @playback assistant.endDrive
 rig.voiceWork.openProposal = @playback assistant.endDrive project.get delivery.changeOpen delivery.changePreview
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize
 rig.fixture.replay.service.\(replacement.rawValue) = @form
-rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.imported.page = @view
+rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.incident.investigation rig.delivery.githubActions rig.imported.page = @view
 rig.incident.refresh = work.get project.get
+rig.imported.localPage rig.imported.cancelRead = @view
+rig.imported.localAddress rig.imported.reviewRead = @form
+rig.imported.readOnce = @pageRead
 rig.imported.recheck = guide.template.list
 rig.imported.voice = @view
 rig.imported.voice.record rig.imported.voice.finish = @playback guide.template.list
@@ -394,7 +398,7 @@ group('Studio',`
 /projects /project = project.list
 /new = work.create task.create
 /related = project.get task.create work.list session.open work.get flow.list
-/task /signals = work.get
+/task /signals /incident = work.get
 /open /resume = session.open session.resume
 /brief = assistant.brief
 /ask = assistant.route
@@ -516,7 +520,7 @@ export function clientBinding(client:string,path:string,name:string){
 // share the enclosing component's scope. Each reviewed source file must be
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
-  ['IncidentTrends.swift','Inspect or refresh reported metric windows','current local intake and project revision','refresh the existing intake or reopen the selected item'],
+  ['IncidentTrends.swift IncidentReview.swift','Inspect or refresh reported metric windows','current local intake and project revision','refresh the existing intake or reopen the selected item'],
   ['ResearchResources.swift','Review configured connectors or read one selected resource','current private search and explicit one-use catalog and read permissions','discard the excerpt and review the current endpoints again'],
   ['SelectedCheckout.swift','Read the reviewed paths and required Git data once','private reviewed patch with current checkout and fresh consent','review paths and Git metadata again for each new comparison'],
   ['AdaptiveDelivery.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift DeliveryCorrelation.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
@@ -526,7 +530,8 @@ const componentPolicies=[
   ['AssistantHome.swift PrivateCommands.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
   ['ImportedPageVoice.swift','Orient or highlight a matching step on a saved page','one local recording, current document ticket and reviewed steps','stop recording or replay and inspect the highlighted control'],
-  ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected local HTML in the current private task','reopen the page and verify the saved procedure revision'],
+  ['GuidePageRead.swift GuidePageReadReview.swift','Review one loopback page and display its offline projection','active private session, exact displayed URL and single-use consent','revoke the read or check the projection before continuing'],
+  ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected file or reviewed loopback page in the current private task','reopen the page and verify the saved procedure revision'],
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
   ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],
   ['LabDiscoveryPanel.swift sources.js','Rank permitted sources or inspect authorized reads','current catalog and source grant','refresh the scoped inventory and run status'],

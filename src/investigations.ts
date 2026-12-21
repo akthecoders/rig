@@ -5,6 +5,8 @@ import type {prepareWork} from './engineering.ts';
 import {grant} from './assistant.ts';
 import {seed,type Source} from '../fixtures/lab/seeds.ts';
 
+export {incidentInvestigation} from './investigation-intake.ts';
+
 export function investigations(db:DatabaseSync,beforeRead?:(source:Source)=>void){
   const jobs=new Map<string,Data>(),running=new Map<string,number>();
   let active=0;

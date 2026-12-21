@@ -1,4 +1,4 @@
-import {changeView,changeAction,tapView,tapAction} from './adaptive-change.js';
+import {changeView,changeAction,tapView,tapAction,testReportFormats} from './adaptive-change.js';
 import {updateBytes,unwrapReplacement} from './files.js';
 import {priorityView,priorityAction} from './adaptive-priority.js';
 
@@ -371,13 +371,35 @@ function deliveryDetail(s,t){
       ${record.repair&&record.status!=='stale'?btn('delivery-retest','Compare with failed delivery'):''}
       ${record.reviewDigest?btn('delivery-review-open','Record review',{primary:true}):''}</div></article>
     ${deliveryLinks(record,t)}
+    ${proof?.current&&record.status==='reviewed'?`<article class="ad-card" data-patch-panel>
+      <h3>Git patch</h3>
+      <p>Review the private code and paths before saving a copy. A patch includes surrounding lines. Rig leaves your checkout untouched.</p>
+      <div class="ad-actions">${btn('delivery-patch-forward','Preview patch')}${btn('delivery-patch-reverse','Preview reverse patch')}${btn('delivery-compare-files','Compare project files')}</div>
+      ${s.match?.consentId?`<h4>Read these files once?</h4><p class="ad-wrap">${esc(s.match.root)}</p>${lineList(s.match.paths)}
+        <p>Rig compares the contents on this device. Permission expires in one minute.</p>
+        <div class="ad-actions">${btn('delivery-compare-confirm','Read and compare')}${btn('delivery-compare-close','Cancel')}</div>`:''}
+      ${s.match?.files?`<h4>File contents at ${esc(new Date(s.match.comparedAt).toLocaleTimeString())}</h4>
+        ${lineList(s.match.files.map(f=>f.name+' · '+f.state))}
+        <p>Different means other edits are present. Git history, file modes and unselected files were outside this check.</p>
+        ${btn('delivery-compare-close','Dismiss comparison')}`:''}
+      ${s.portable?`<h4>${s.portable.direction==='reverse'?'Reverse change':'Proposed change'} · ${esc(s.portable.repository)}</h4>
+        <p>${s.portable.files.length} files · ${s.portable.byteLength} bytes</p>
+        <small class="ad-wrap">SHA-256 · ${esc(s.portable.sha256)}</small>
+        <pre class="ad-patch" tabindex="0">${esc(s.portable.text)}</pre>
+        <div class="ad-actions">${btn('delivery-patch-download','Download .patch',{primary:true})}${btn('delivery-patch-close','Close preview')}</div>`:''}
+    </article>`:''}
     ${record.repair?`<p>Repair for ${esc(record.repair.checkId)} at line ${record.repair.line} · Original delivery ${esc(record.repair.previousDeliveryId)}. Review the new bundle and check the retest evidence.</p>`:''}
     ${s.deliveryReview?`<article class="ad-card"><h3>Record this exact review?</h3>
-      <p>This saves a private review receipt for the bundle, evidence and pull request draft below.</p>
+      <p>This saves a private review of the bundle, CI attachments and pull request draft. To include selected test reports, record the review from the completed assessment instead.</p>
       <div class="ad-actions">${btn('delivery-review','Confirm private review',{primary:true})}${btn('delivery-review-close','Cancel')}</div>
     </article>`:''}
     ${proof?`<article class="ad-card"><h3>Private review receipt</h3><p>${esc(new Date(proof.reviewedAt).toLocaleString())} · Reviewed revision ${esc(proof.reviewedRevision)}${proof.current?'':' · Superseded approval'}</p>
       <small class="ad-wrap">${esc(proof.proofId)}</small></article>`:''}
+    ${record.reviewedChecks?`<article class="ad-card" data-reviewed-checks>
+      <h3>Supplied checks in this review</h3>
+      <p>${esc(record.reviewedChecks.toolchain)} · Valid until ${esc(new Date(record.reviewedChecks.expiresAt).toLocaleString())} unless a source changes. Rig ran no tests.</p>
+      ${lineList(record.reviewedChecks.observations.map(row=>[row.trial,row.stage,row.checkId,row.outcome,row.observer,row.receiptId].join(' · ')))}
+      </article>`:''}
     ${s.deliveryRehearsal?deliveryRehearsal(s,t):''}
     <div class="ad-cards">
       <article class="ad-card"><h3>Plan</h3><p class="ad-wrap">${esc(plan.summary)}</p>${lineList(plan.risks)}${lineList(plan.checks)}</article>
@@ -442,8 +464,13 @@ function deliveryChecks(s,t){
           '<p>Import a CI snapshot in Files to add supplied evidence.</p>'}</fieldset>
       <div class="ad-actions">${submit('Assess selected reports')}${btn('delivery-checks-open','Refresh reports')}</div></form>
     ${report?`<div data-check-report><h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
-      ${s.manifest.policy.toolchain==='node'?btn('tap-start','Import Node TAP'):''}
+      ${testReportFormats[s.manifest.policy.toolchain]?btn('tap-start','Import '+testReportFormats[s.manifest.policy.toolchain]):''}
       ${t.lineList(report.gaps)}
+      ${report.checkReview&&s.delivery.reviewDigest?(s.checkedPin===report.checkReview.pin?`<article class="ad-card">
+        <h4>Record the private review with these reports?</h4>
+        <p>${esc(s.delivery.bundle.repository)} · Revision ${esc(s.delivery.revision)} · ${report.observations.length} supplied observations. Any change or expiry invalidates this review.</p>
+        <div class="ad-actions">${btn('delivery-checked-save','Confirm review with reports')}${btn('delivery-checked-close','Cancel')}</div></article>`:
+        btn('delivery-checked-open','Review with supplied checks')):''}
       ${report.repair.changedFiles.length?`<h4>Changes since the failed candidate</h4>${t.lineList(report.repair.changedFiles.map(f=>
         f.name+' · Draft revision '+f.fromRevision+' → '+f.toRevision))}`:''}
       <ol class="ad-plan">${report.observations.map(row=>`<li><strong>${esc(pretty(row.trial)+' '+row.stage+' · '+row.checkId)}</strong>
@@ -472,7 +499,7 @@ function deliveryRehearsal(s,t){
       `<label><input type="checkbox" name="${name}" value="${key}"><span>${label}</span></label>`).join('');
     return `<form class="ad-card ad-accent ad-fields" data-ad-form="delivery-manifest"><h3>Verification plan</h3>
       <p>Choose the checks for this patch to compare saved evidence or rehearse outcomes.</p>
-      ${select('toolchain','Toolchain',[['node','Node'],['python','Python'],['swift','Swift']],'node')}
+      ${select('toolchain','Toolchain',[['node','Node'],['go','Go'],['python','Python'],['swift','Swift']],'node')}
       <fieldset class="ad-checklist"><legend>Baseline and candidate checks</legend>
         ${choices('checks',[['toolchain','Toolchain validation'],['unit','Unit'],['contract','Contract']])}</fieldset>
       <fieldset class="ad-checklist"><legend>Independent cases</legend>
@@ -747,7 +774,7 @@ async function deliveryAction(s,action,id,form,call,t,binding){
   const target=()=>({deliveryId:s.delivery.deliveryId,expectedRevision:s.delivery.revision,expectedTaskRevision});
   if(action.startsWith('change-'))return changeAction(s,action,form,call,binding);
   if(action.startsWith('tap-'))return tapAction(s,action,form,call,target);
-  const clearRehearsal=()=>{s.selectedChanges=s.change=s.tap=s.repair=undefined;s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
+  const clearRehearsal=()=>{s.checkedPin=s.match=s.portable=s.selectedChanges=s.change=s.tap=s.repair=undefined;s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
     s.checkIds=s.previousCheckDelivery=undefined;};
   const open=async deliveryId=>{s.delivery=await call('delivery.get',{deliveryId});s.deliveryReview=s.deliveryEdit=false;clearRehearsal();};
   switch(action){
@@ -757,6 +784,34 @@ async function deliveryAction(s,action,id,form,call,t,binding){
     }
     case 'delivery-open':return open(id);
     case 'delivery-refresh':return open(s.delivery.deliveryId);
+    case 'delivery-compare-close':s.match=undefined;return;
+    case 'delivery-compare-files':case 'delivery-compare-confirm':{
+      const record=s.delivery,consentId=action==='delivery-compare-confirm'?s.match?.consentId:undefined;
+      s.match=undefined;
+      if(!record?.proof?.current||action==='delivery-compare-confirm'&&!consentId||!binding.current()||
+          document.hidden||!document.hasFocus())throw Error('Review the current delivery first.');
+      const result=await call('delivery.compareFiles',{...target(),proofId:record.proof.proofId,consentId});
+      if(binding.current()&&s.delivery===record&&!document.hidden&&document.hasFocus())s.match=result;
+      return;
+    }
+    case 'delivery-patch-close':s.portable=undefined;return;
+    case 'delivery-patch-forward':case 'delivery-patch-reverse':case 'delivery-patch-download':{
+      const saving=action==='delivery-patch-download',preview=s.portable,record=s.delivery;
+      s.portable=undefined;
+      if(!record?.proof?.current||saving&&!preview)throw Error('Review the current delivery first.');
+      const direction=saving?preview.direction:action==='delivery-patch-reverse'?'reverse':'forward';
+      const result=await call('delivery.patch',{...target(),proofId:record.proof.proofId,direction,
+        ...(saving&&{previewDigest:preview.previewDigest})});
+      if(!binding.current()||s.delivery!==record||document.hidden||!document.hasFocus())throw Error('Reopen the delivery and review the patch.');
+      if(!saving){s.portable=result;return}
+      if(result.previewDigest!==preview.previewDigest||result.text!==preview.text||result.filename!==preview.filename)
+        throw Error('Patch changed. Review the new version.');
+      const url=URL.createObjectURL(new Blob([result.text],{type:'application/octet-stream'}));
+      const link=document.createElement('a');
+      link.href=url;link.download=result.filename;
+      try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),10000)}
+      return;
+    }
     case 'delivery-new':case 'delivery-edit':
       s.files=(await call('file.list')).files;s.deliveryEdit=true;return;
     case 'delivery-edit-cancel':s.selectedChanges=undefined;s.deliveryEdit=false;return;
@@ -787,7 +842,16 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       }
       s.deliveryReview=s.deliveryEdit=false;clearRehearsal();return;
     }
-    case 'delivery-review-open':s.deliveryReview=true;return;
+    case 'delivery-checked-close':s.checkedPin=undefined;return;
+    case 'delivery-checked-open':s.deliveryReview=false;s.checkedPin=s.checkReport?.checkReview?.pin;return;
+    case 'delivery-checked-save':{
+      const {checkReview}=s.checkReport??{};
+      if(!checkReview||checkReview.pin!==s.checkedPin||!s.delivery.reviewDigest)throw Error('Assess the exact reports again.');
+      s.checkedPin=undefined;
+      s.delivery=await call('delivery.review',{...target(),reviewDigest:s.delivery.reviewDigest,checkReview});
+      s.deliveryReview=false;clearRehearsal();return;
+    }
+    case 'delivery-review-open':s.checkedPin=undefined;s.deliveryReview=true;return;
     case 'delivery-review-close':s.deliveryReview=false;return;
     case 'delivery-review':
       s.delivery=await call('delivery.review',{...target(),reviewDigest:s.delivery.reviewDigest});s.deliveryReview=false;clearRehearsal();return;
@@ -797,7 +861,7 @@ async function deliveryAction(s,action,id,form,call,t,binding){
     case 'delivery-manifest-close':clearRehearsal();return;
     case 'delivery-manifest':{
       const {toolchain,maxSeconds,maxOutputBytes}=Object.fromEntries(form);
-      const checks=form.getAll('checks').map(check=>check==='toolchain'?toolchain==='swift'?'build':'typecheck':check);
+      const checks=form.getAll('checks').map(check=>check==='toolchain'?['go','swift'].includes(toolchain)?'build':'typecheck':check);
       const withheld=form.getAll('withheld');
       const policy={toolchain,checks,withheld,maxSteps:checks.length*2+withheld.length,maxSeconds:Number(maxSeconds),maxOutputBytes:Number(maxOutputBytes)};
       s.manifest=await call('delivery.manifest',{...target(),policy});return;

@@ -15,7 +15,8 @@ import {assessCheckEvidence,readCheckReport} from './check-evidence.ts';
 import {coordinatedChange} from './change.ts';
 import {buildTapReport} from './check-import.ts';
 import {snapshotReversal} from './reversal.ts';
-import {checkDeliveryOrder,priorReview,reviewedPredecessors,type PriorReview} from './continuity.ts';
+import {portablePatch} from './portable.ts';
+import {checkDeliveryOrder,priorReview,reviewedPredecessors,reversalOrder,type PriorReview} from './continuity.ts';
 import {Fault} from '../registry.ts';
 
 export const deliverySchema = `
@@ -54,8 +55,13 @@ type Proof = {
 type Repair = {version:1;previousDeliveryId:string;previousRevision:string;previousBundleDigest:string;
   receiptId:string;fileId:string;line:number;checkId:string;stage:string;policy:Data;evidenceFileIds:string[];
   assessmentDigest:string;previewDigest:string};
+type CheckReview={
+  version:1;assessmentDigest:string;expiresAt:number;latestObservation:number;citations:Citation[];
+  previous?:{deliveryId:string;revision:string};
+  supplied:{version:1;status:string;toolchain:string;observations:Data[]};
+};
 export type Draft = {
-  repair?:Repair;
+  repair?:Repair;checked?:CheckReview;
   revision:string; plan:{summary:string; risks:string[]; checks:string[]};
   critique:{findings:string[]; openQuestions:string[]}; pr:{title:string; body:string; rollback:string};
   attachments:Attachments; proof?:Proof;
@@ -158,16 +164,22 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(!row)missing();
     return (JSON.parse(String(row.body)) as {bundle:Bundle}).bundle;
   }
-  function assessment(exact:Bundle,attachments:Attachments) {
+  function assessment(exact:Bundle,attachments:Attachments,checked?:CheckReview) {
     const now=Date.now();
     const {policy,ci,release,metrics}=attachments;
-    const hasStale=[policy,ci,release,...metrics].some(entry=>entry&&!ctx.sourceAllowed(entry.citation.source,true));
+    const earlier=checked?.previous;
+    const staleChecks=checked&&(now<checked.latestObservation||now>checked.expiresAt||
+      checked.citations.some(row=>!ctx.sourceAllowed(row.source,true))||
+      earlier&&String(db.prepare('SELECT max(revision) AS revision FROM adaptive_delivery_events WHERE '+
+        'project_id=? AND work_item_id=? AND principal_id=? AND delivery_id=?')
+        .get(p,ctx.workItemId,ctx.principalId,earlier.deliveryId)?.revision)!==earlier.revision);
+    const hasStale=!!staleChecks||[policy,ci,release,...metrics].some(entry=>entry&&!ctx.sourceAllowed(entry.citation.source,true));
     const current=<T>(entry:Attachment<T>|undefined)=>entry&&ctx.sourceAllowed(entry.citation.source,true)?entry:undefined;
     const accepted={policy:current(policy),ci:current(ci),release:current(release),metrics:metrics.filter(entry=>current(entry))};
     const ciReport=assessCI(exact,accepted.policy?.record,accepted.ci?.record,now);
     const releaseReport=assessRelease(exact,accepted.release?.record,accepted.metrics.map(entry=>entry.record),now);
     return {
-      current:!hasStale,
+      current:!hasStale,...(checked&&{checkedDigest:digest(checked),staleChecks:!!staleChecks}),
       sourceChecks:exact.files.map(file=>({fileId:file.fileId,name:file.name,...checkSource(file.name,file.before,file.after)})),
       ci:{...ciReport,policy:accepted.policy?.citation,source:accepted.ci?.citation},
       release:{...releaseReport,source:accepted.release?.citation,metrics:accepted.metrics.map(entry=>entry.citation)},
@@ -176,7 +188,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
   function currentParent(exact:Bundle,draft:Draft){
     if(exact.files.some(file=>!ctx.sourceAllowed(file.source,true))||
       exact.requirement&&!ctx.sourceAllowed(exact.requirement.source,true))return false;
-    const observed=assessment(exact,draft.attachments);
+    const observed=assessment(exact,draft.attachments,draft.checked);
     return observed.current&&draft.proof?.assessmentDigest===digest(observed);
   }
   function reviewedParent(repository:string,deliveryId:string){
@@ -211,7 +223,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(exact.files.some(file=>!ctx.sourceAllowed(file.source,false)))return {...common,status:'unavailable'};
     const links=linkStatus(exact);
     const current=links.current&&String(ctx.taskRevision)===exact.taskRevision&&exact.files.every(file=>ctx.sourceAllowed(file.source,true));
-    const evidence=observed??assessment(exact,draft.attachments);
+    const evidence=observed??assessment(exact,draft.attachments,draft.checked);
     const assessmentDigest=digest(evidence);
     const reviewDigest=digest(['delivery.review.v1',scope,deliveryId,revision,exact.bundleDigest,ctx.taskRevision,
       draft.plan,draft.critique,draft.pr,assessmentDigest,...(draft.repair?[draft.repair]:[])]);
@@ -223,11 +235,14 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       ...(evidence.ci.status!=='reported_pass'?['Complete passing CI observations for the required checks are unavailable.']:[]),
       ...(evidence.release.status==='reported_degraded'?['The supplied release readings include a breached objective or regression.']:[]),
       ...(draft.critique.openQuestions.length?['The author recorded unresolved review questions.']:[]),
-      ...(!evidence.current?['One or more attached evidence snapshots changed or became unavailable.']:[]),
+      ...(evidence.staleChecks?['The supplied test reports changed, expired or lost access. Prepare a fresh assessment.']:
+        !evidence.current?['One or more attached evidence snapshots changed or became unavailable.']:[]),
     ];
     const isCurrent=current&&evidence.current;
     return {
       ...common,...(draft.repair&&{repair:draft.repair}),
+      ...(draft.checked&&isCurrent&&proof?.assessmentDigest===assessmentDigest&&
+        {reviewedChecks:{...draft.checked.supplied,expiresAt:draft.checked.expiresAt}}),
       links:{requirementCurrent:links.requirementCurrent,priorCurrent:links.priorCurrent,
         ...(exact.requirement&&links.requirementCurrent&&{requirementName:workspace.open(exact.requirement.fileId).name}),
         order:isCurrent?links.order:[]},
@@ -355,14 +370,19 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       }
       const report=assessCheckEvidence(current,previous,reports,now);
       const assessmentDigest=digest(['delivery.failure.v1',scope,current.manifest.manifestDigest,report]);
-      if(op==='delivery.assessChecks')return {...report,assessmentDigest};
+      if(op==='delivery.assessChecks'){
+        const reviewDigest=!report.gaps.length&&view(deliveryId,prior,exact).reviewDigest;
+        const checkReview=reviewDigest?{version:1,policy:current.manifest.policy,evidenceFileIds,previousDeliveryId,
+          pin:digest(['delivery.check-review.v1',scope,reviewDigest,assessmentDigest])}:undefined;
+        return {...report,assessmentDigest,...(checkReview&&{checkReview})};
+      }
       if(tap){
         const selection=a.selection;
         if(!isRecord(selection))fail(400,'Choose one test result to import.');
         const target=report.reportTargets.find(r=>r.deliveryId===deliveryId&&r.stage===selection.stage);
         if(!target)fail(409,'This test stage is unavailable for the selected delivery.');
         const raw=textField(a.raw,65536);
-        const imported=buildTapReport(target,selection,raw,now);
+        const imported=buildTapReport(target,selection,raw,now,current.manifest.policy.toolchain);
         if(imported.report.checks[0].observedAt<current.createdAt)fail(409,'Use a result observed after this delivery revision.');
         // Check the prospective result against all selected receipts before
         // giving it a durable identity. Persist only the normalized summary.
@@ -418,6 +438,14 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       return {version:1,deliveryId:successor,revision:'1',previousDeliveryId:deliveryId,previewDigest,
         status:'draft',verification:'retest_required',executionAllowed:false,applicationAllowed:false};
     }
+    if(op==='delivery.patch'){
+      currentPatch();
+      const proof=prior.proof;
+      if(!proof||proof.proofId!==id(a.proofId)||proof.bundleDigest!==exact.bundleDigest||
+        view(deliveryId,prior,exact).status!=='reviewed')stale();
+      if(a.direction==='reverse')reversalOrder(db,scope,exact);
+      return portablePatch(exact,scope,deliveryId,prior.revision,proof.proofId,a.direction,a.previewDigest);
+    }
     if(op==='delivery.checkoutPreview'||op==='delivery.checkoutVerify'){
       currentPatch();
       return checkoutPreview(a,exact,scope,deliveryId,prior.revision,op==='delivery.checkoutVerify',ctx.checkoutBasis);
@@ -466,11 +494,32 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       const observed=assessment(exact,prior.attachments);
       const current=view(deliveryId,prior,exact,observed);
       if(typeof current.reviewDigest!=='string'||a.reviewDigest!==current.reviewDigest)stale();
+      let checked:CheckReview|undefined;
+      if(a.checkReview!==undefined){
+        const selection=a.checkReview;
+        if(!isRecord(selection)||selection.version!==1)stale();
+        only(selection,'version policy evidenceFileIds previousDeliveryId pin');
+        // Regenerate against the exact still-unreviewed revision. A review
+        // appends a new event, so its receipts must keep that earlier basis.
+        const {policy,evidenceFileIds,previousDeliveryId}=selection;
+        const report=handle('delivery.assessChecks',{deliveryId,expectedRevision:a.expectedRevision,
+          expectedTaskRevision:a.expectedTaskRevision,policy,evidenceFileIds,previousDeliveryId});
+        if(!report.checkReview||digest(selection)!==digest(report.checkReview))stale();
+        const observations=report.observations.map(({trial,stage,checkId,outcome,receiptId,observer,observedAt}:Data)=>
+          ({trial,stage,checkId,outcome,receiptId,observer,observedAt}));
+        const times=observations.map((o:Data)=>o.observedAt);
+        checked={version:1,assessmentDigest:report.assessmentDigest,citations:report.citations,
+          latestObservation:Math.max(...times),expiresAt:Math.min(...times)+7*86400000,
+          ...(previousDeliveryId&&{previous:{deliveryId:previousDeliveryId,revision:latest(previousDeliveryId).revision}}),
+          supplied:{version:1,status:report.status,toolchain:policy.toolchain,observations}};
+      }
       const {plan,critique,pr,attachments}=prior;
+      const bound=checked?assessment(exact,attachments,checked):observed;
+      if(!bound.current)stale();
       const proof:Proof={proofId:randomUUID(),type:'private_review',reviewedAt:Date.now(),reviewedRevision:prior.revision,
-        bundleDigest:exact.bundleDigest,reviewDigest:current.reviewDigest,assessmentDigest:digest(observed),
+        bundleDigest:exact.bundleDigest,reviewDigest:checked?a.checkReview.pin:current.reviewDigest,assessmentDigest:digest(bound),
         reviewedBy:ctx.principalId,effects:[]};
-      return save(deliveryId,{revision,plan,critique,pr,attachments,proof,repair:prior.repair},exact,'reviewed');
+      return save(deliveryId,{revision,plan,critique,pr,attachments,proof,checked,repair:prior.repair},exact,'reviewed');
     }
     return missing();
   }

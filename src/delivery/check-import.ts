@@ -1,7 +1,7 @@
 import {fail,only,type Data} from '../contracts.ts';
 import {readCheckReport} from './check-evidence.ts';
+import {parseGoSummary,parsePytestSummary,summarize,type Summary} from './json-test-reports.ts';
 
-type Summary={outcome:'failed'|'passed'|'unavailable';total:number;passed:number;failed:number;skipped:number};
 const footerKeys=['tests','suites','pass','fail','cancelled','skipped','todo','duration_ms'];
 const invalid=():never=>fail(400,'Supply a complete flat Node TAP v13 report with matching test results and totals.');
 
@@ -63,10 +63,12 @@ export function parseTapSummary(text:string):Summary{
     else failed++;
   }
   if(diagnostics||plan===undefined||footerIndex!==footerKeys.length)invalid();
-  return {outcome:failed?'failed':skipped||todo||!total?'unavailable':'passed',total,passed,failed,skipped:skipped+todo};
+  return summarize(passed,failed,skipped+todo);
 }
 
-export function buildTapReport(target:Data,selection:Data,raw:string,now:number){
+// The existing tapPreview/tapSave wire operations reparse the supplied bytes
+// using the exact reviewed manifest on both calls. No format auto-detection.
+export function buildTapReport(target:Data,selection:Data,raw:string,now:number,toolchain:string){
   only(target,'schemaVersion kind deliveryId revision bundleDigest manifestDigest contentDigest stage checks');
   only(selection,'stage checkId checkDigest observer receiptId observedAt diagnostic');
   const {checks,...header}=target;
@@ -75,7 +77,11 @@ export function buildTapReport(target:Data,selection:Data,raw:string,now:number)
     fail(400,'Choose a check from this delivery stage.');
   if(!Number.isSafeInteger(now)||!Number.isSafeInteger(observedAt)||observedAt>now)
     fail(400,'Supply an observation time at or before the current time.');
-  const summary=parseTapSummary(raw);
+  if(checkId==='build'||checkId==='typecheck')fail(400,'Choose a test check for this report.');
+  if(typeof raw!=='string'||raw.length>65536||!raw.isWellFormed()||/\0|\r(?!\n)/.test(raw))
+    fail(400,'Use a complete test report of at most 65,536 UTF-16 units.');
+  const summary=toolchain==='go'?parseGoSummary(raw):toolchain==='python'?parsePytestSummary(raw):
+    toolchain==='node'?parseTapSummary(raw):fail(400,'Choose a Node, Go or Python verification plan to import test output.');
   const parsed=readCheckReport(JSON.stringify({...header,observer,checks:[{checkId,checkDigest,outcome:summary.outcome,receiptId,observedAt,diagnostic}]}));
   return {report:{schemaVersion:1,kind:'delivery-checks',...parsed},summary};
 }

@@ -8,6 +8,7 @@ import {z} from 'zod';
 import {decode,digest,type Data} from '../src/contracts.ts';
 import {modelRoutes,type Role} from '../src/model/routes.ts';
 import {selectionPrompt,parseSelection} from '../src/retrieval/selection.ts';
+import {assessPanel,comparisonPolicy,loadPanel,type PanelPin} from './interactive-panel.ts';
 
 const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 const read=(path:string)=>readFileSync(new URL('../'+path,import.meta.url));
@@ -26,7 +27,7 @@ const configuration=z.strictObject({
 const reviewed='f65e62bf2de23057581eec18164403b09654b5cae5a93098a68e161f42d8cbc9';
 const folder='fixtures/evaluation/codex/';
 const check=(ok:unknown)=>{if(!ok)throw Error('Invalid interactive evaluation input or observation.')};
-function panel(){
+function regressionPanel(){
   const manifest=read(folder+'manifest.json');
   check(hash(manifest)===reviewed);
   const files=decode(manifest.toString());
@@ -36,6 +37,10 @@ function panel(){
     return JSON.parse(bytes.toString());
   }
   const passages:Data[]=load('passages'),questions:Data[]=load('questions'),requests:Data[]=load('requests');
+  check(questions.length===120&&requests.length===100);
+  return {questions,requests,passages,answers:()=>({evidence:load('answers'),decisions:load('labels')})};
+}
+function prompts({passages,questions,requests}:ReturnType<typeof regressionPanel>){
   const cases=questions.map(q=>{
     const visible=passages.filter(p=>p.team===q.team&&p.allowed===true&&p.at<=q.at)
       .map(p=>({id:String(p.id),text:String(p.text)}));
@@ -48,24 +53,33 @@ function panel(){
       text:JSON.stringify({question:q.task,A:q.choices[0],B:q.choices[1],C:q.choices[2],D:'Insufficient evidence or permission.'})},
     parse(raw:string){check(/^[ABCD]$/.test(raw));return [raw]}
   }));
-  check(cases.length===120&&decisions.length===100);
-  return {items:[...cases,...decisions],answers:()=>({evidence:load('answers'),decisions:load('labels')})};
+  return [...cases,...decisions];
 }
 
-export function interactivePlan(input:unknown){
+function prepare(input:unknown,pin?:PanelPin,completedReview?:string){
   const config=configuration.parse(input);
   // A revision is a response pin, not a model selector on the wire.
   check(config.baseline.model!==config.candidate.model&&
     config.baseline.deploymentRevision!==config.candidate.deploymentRevision);
-  const {items}=panel();
+  const panel=pin?loadPanel(pin,completedReview):regressionPanel();
+  const items=prompts(panel);
   const sources=Object.fromEntries(['scripts/compare-interactive.ts','src/model/routes.ts','src/model/transport.ts',
-    'src/model/route-policy.ts','src/retrieval/selection.ts','src/retrieval/runtime-rank.ts','src/contracts.ts']
+    'scripts/interactive-panel.ts','src/model/route-policy.ts','src/model/route-history.ts','src/retrieval/selection.ts',
+    'src/retrieval/runtime-rank.ts','src/contracts.ts','src/config.ts','src/research.ts','package-lock.json']
     .map(file=>[file,hash(read(file))]));
-  const plan={version:1,regressionOnly:true,autoPromotion:false,config,manifest:reviewed,sources,
+  const plan={version:pin?2:1,regressionOnly:!pin,autoPromotion:false,config,manifest:pin?.manifest??reviewed,sources,
+    ...('archiveDigest' in panel?{policy:comparisonPolicy,archiveDigest:panel.archiveDigest,node:process.version,
+      directoryDigest:panel.directoryDigest,
+      blindReviewVerified:false,independentReviewRequired:true,
+      promptDigest:digest(items.map(({role,input})=>({role,input}))),
+      evidence:panel.questions.length,decisions:panel.requests.length}:{}),
     settingsTrial:'single_disposable_profile_cold_readback',
     phases:['baseline','candidate','restored'] as const,requests:items.length*3,
     maximumDeclaredCostMicroUsd:items.length*3*config.maxCostPerRequestMicroUsd};
-  return {...plan,review:digest(plan)};
+  return {plan:{...plan,review:digest(plan)},items,panel};
+}
+export function interactivePlan(input:unknown,pin?:PanelPin){
+  return prepare(input,pin).plan;
 }
 type Sample={kind:string;team:string|null;role:Role;family:string;ms:number;cost:number;
   correct:boolean;empty:boolean;unsupported:boolean;invalid:boolean;mustAbstain:boolean};
@@ -74,6 +88,8 @@ function summarize(rows:Sample[]){
   const n=rows.length;
   return {n,correct:rows.filter(r=>r.correct).length,requiredAbstentions:rows.filter(r=>r.mustAbstain).length,
     correctAbstentions:rows.filter(r=>r.mustAbstain&&r.empty).length,
+    missedAnswers:rows.filter(r=>!r.mustAbstain&&r.empty).length,
+    wrongSelections:rows.filter(r=>!r.mustAbstain&&!r.empty&&!r.invalid&&!r.correct).length,
     unsupported:rows.filter(r=>r.unsupported).length,invalid:rows.filter(r=>r.invalid).length,
     p50Ms:ms[Math.ceil(n*.5)-1],p95Ms:ms[Math.ceil(n*.95)-1],
     reportedCostMicroUsd:rows.reduce((sum,r)=>sum+r.cost,0)};
@@ -83,12 +99,14 @@ function grouped(rows:Sample[],field:'family'|'team'|'role'){
   return Object.fromEntries([...keys].sort().map(k=>[k,summarize(rows.filter(r=>r[field]===k))]));
 }
 
-export async function interactiveComparison(input:unknown,review:string){
-  const plan=interactivePlan(input);
+export async function interactiveComparison(input:unknown,review:string,pin?:PanelPin){
+  const {plan,items,panel}=prepare(input,pin);
   if(plan.review!==review)throw Error('Inspect the current plan before running.');
-  const {items,answers}=panel(),{config}=plan;
+  if('consume' in panel)panel.consume(review);
+  const {config}=plan;
   type Observation={value:string[]|null;ms:number;cost:number};
   const results:Observation[][]=[],seen=new Set<string>();
+  const ledger:Data[]=[];
   let totalCost=0,attempts=0;
   const dir=mkdtempSync(join(tmpdir(),'rig-interactive-'));
   const readbacks:string[]=[];
@@ -136,6 +154,8 @@ export async function interactiveComparison(input:unknown,review:string){
         const cost=receipt.costMicroUsd;
         if(cost===null||cost>config.maxCostPerRequestMicroUsd)throw Error('Missing or excessive reported cost.');
         totalCost+=cost;
+        ledger.push({requestId:receipt.requestId,role:receipt.role,model:receipt.reportedModel,
+          deploymentRevision:receipt.deploymentRevision,costMicroUsd:cost});
         check(!Buffer.isBuffer(output));
         let value:string[]|null=null;
         try{value=item.parse((output as Data).text)}catch{/* Invalid text is a failure, never an abstention. */}
@@ -148,8 +168,8 @@ export async function interactiveComparison(input:unknown,review:string){
     // A failed attempt may have been billed. Never infer zero cost or retry.
     throw Error('Trial stopped at request '+attempts+' in '+phase+'. No retry. Review settings, delivery, identity and cost at the gateway.');
   }finally{router?.close();rmSync(dir,{recursive:true,force:true})}
-  check(interactivePlan(input).review===review&&seen.size===plan.requests);
-  const truth=answers();
+  check(prepare(input,pin,review).plan.review===review&&seen.size===plan.requests);
+  const truth=panel.answers();
   const reports=results.map((observations,index)=>{
     const samples:Sample[]=items.map(({kind,id,team,role,family},i)=>{
       const {value,ms,cost}=observations[i];
@@ -162,29 +182,42 @@ export async function interactiveComparison(input:unknown,review:string){
         mustAbstain,empty,unsupported:mustAbstain&&value!==null&&!empty,
         correct:value!==null&&(mustAbstain?empty:expected.every(x=>value.includes(x)))};
     });
+    function measures(kind:string){
+      const part=samples.filter(r=>r.kind===kind);
+      return {total:summarize(part),families:grouped(part,'family'),teams:grouped(part,'team'),roles:grouped(part,'role')};
+    }
     return {phase:plan.phases[index],outputDigest:digest(observations.map(r=>r.value)),
-      ...Object.fromEntries(['evidence','decisions'].map(k=>{
-        const part=samples.filter(r=>r.kind===k);
-        return [k,{total:summarize(part),families:grouped(part,'family'),teams:grouped(part,'team'),roles:grouped(part,'role')}];
-      }))};
+      evidence:measures('evidence'),decisions:measures('decisions')};
   });
-  return {version:1,review,synthetic:true,regressionOnly:true,promoted:false,effectChannel:false,
+  function matched(kind:string){
+    return results[0].filter((r,i)=>items[i].kind===kind&&r.value!==null&&digest(r.value)===digest(results[2][i].value)).length;
+  }
+  const evidence=assessPanel('evidence',reports.map(r=>r.evidence),matched('evidence'));
+  const decisions=assessPanel('decisions',reports.map(r=>r.decisions),matched('decisions'));
+  const failed=evidence.blockers.length+decisions.blockers.length>0;
+  return {version:plan.version,review,synthetic:true,regressionOnly:plan.regressionOnly,promoted:false,effectChannel:false,
+    ...(pin?{evidence,decisions,manifest:plan.manifest,ledgerDigest:digest(ledger),policy:comparisonPolicy,
+      verdict:failed?'rejected':'independent_review_required',qualified:false,blindReviewVerified:false,
+      deploymentAndPriceVerified:false,falseActionsMeasured:false}:{}),
     identityAndCost:'provider_reported',requests:attempts,totalReportedCostMicroUsd:totalCost,
     settingsTrial:plan.settingsTrial,coldReadbacks:readbacks.length,restoredConfigMatched:true,
-    rollbackMatched:results[0].filter((r,i)=>r.value!==null&&digest(r.value)===digest(results[2][i].value)).length,
+    rollbackMatched:evidence.rollbackMatched+decisions.rollbackMatched,
     reports};
 }
 if(import.meta.main){
   try{
-    const [action,review]=process.argv.slice(2);
-    check(action==='--plan'&&process.argv.length===3||action==='--run'&&process.argv.length===4);
+    const [action,...args]=process.argv.slice(2);
+    const panel=action==='--panel-plan'||action==='--panel-run';
+    const plan=action==='--plan'||action==='--panel-plan';
+    check((panel||plan||action==='--run')&&args.length===(panel?2:0)+(plan?0:1));
+    const pin=panel?{directory:args[0],manifest:args[1]}:undefined;
     const chunks:Buffer[]=[];
     let size=0;
     for await(const chunk of process.stdin){
       size+=chunk.length;check(size<=2048);chunks.push(chunk);
     }
-    const input=decode(Buffer.concat(chunks).toString());
-    const result=action==='--plan'?interactivePlan(input):await interactiveComparison(input,review);
+    const input=decode(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+    const result=plan?interactivePlan(input,pin):await interactiveComparison(input,args.at(-1)!,pin);
     console.log(JSON.stringify(result,null,2));
   }catch(error){
     const message=error instanceof Error?error.message:'';

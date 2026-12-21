@@ -4,6 +4,7 @@ type Mapping = {operations:string[]; boundary:string; effect:string; reconciliat
 const bindings=new Map<string,Mapping>();
 const local={
   view:['current client window','change the displayed selection or panel','inspect the current selection or return to its parent'],
+  patchCopy:['current private review and explicit export','offer the exact Git patch as a local copy','check the copy against the displayed SHA-256 before using it'],
   form:['current client window','edit or review pending input','cancel the form or inspect the unsent values'],
   workChat:['foreground voice session and selected chat revision','allow otherwise unanswered questions to be sent as text','close the session or change the route to clear consent'],
   playback:['selected device audio route','start or stop playback or recording','stop the device session and check the visible microphone state'],
@@ -51,6 +52,10 @@ rig.research.sendSelection = @provider research.select research.check
 rig.research.abstention rig.research.synthesis = @view
 rig.research.cancel = research.cancel
 rig.delivery.reviewTypeRepair = @view
+rig.delivery.checkReview = delivery.review
+rig.delivery.patchForward rig.delivery.patchReverse = delivery.patch
+rig.delivery.patchSave = @patchCopy delivery.patch
+rig.delivery.compareFiles rig.delivery.compareConfirm = delivery.compareFiles
 rig.delivery.sendChange = @provider delivery.changeOpen delivery.changePreview
 rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
@@ -206,7 +211,12 @@ delivery-list = delivery.list
 delivery-open delivery-refresh = delivery.get
 delivery-edit-cancel delivery-manifest-close delivery-review-close delivery-review-open delivery-manifest-open = @form
 delivery-edit delivery-new = @form file.list
-delivery-review = delivery.review
+delivery-review delivery-checked-save = delivery.review
+delivery-checked-open delivery-checked-close = @view
+delivery-patch-forward delivery-patch-reverse = delivery.patch
+delivery-patch-download = @patchCopy delivery.patch
+delivery-patch-close delivery-compare-close = @view
+delivery-compare-files delivery-compare-confirm = delivery.compareFiles
 delivery-save = delivery.prepare delivery.update
 delivery-manifest = delivery.manifest
 delivery-simulate = delivery.simulate
@@ -354,7 +364,7 @@ group('Studio',`
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
-/delivery = @provider work.get delivery.runnerPacket delivery.runnerReconcile delivery.correlate delivery.reversalPreview delivery.reversalReview delivery.reversalApply delivery.reversalStatus delivery.changeOpen delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
+/delivery = @provider @patchCopy work.get delivery.review delivery.patch delivery.compareFiles delivery.runnerPacket delivery.runnerReconcile delivery.correlate delivery.reversalPreview delivery.reversalReview delivery.reversalApply delivery.reversalStatus delivery.changeOpen delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
 /research = @provider research.open research.ask research.widen research.stop research.compare research.review research.cancel research.select research.answer
 /proposal-files /files = file.list
 /file /file-text = file.open

@@ -26,7 +26,7 @@ export const adaptiveHelp=[
   'Rehearsal    /deliveries   /delivery N   /delivery manifest POLICY_JSON   /delivery reversal   /delivery simulate RECEIPTS_JSON',
   'Checks       /delivery assess {"evidenceFileIds":["ID"],"policy":{...}}   Uses the reviewed manifest policy if omitted',
   'Draft set    /delivery change-open help   /delivery change-preview JSON   /delivery change-save confirm',
-  'TAP receipt  /delivery tap-preview help   /delivery tap-preview JSON   /delivery tap-save confirm   /delivery cancel-preview',
+  'Test receipt  /delivery tap-preview help   /delivery tap-preview JSON   /delivery tap-save confirm   /delivery cancel-preview',
   'Preparation  /delivery runner POLICY_JSON   /delivery runner-reconcile JSON   /delivery correlate JSON',
   'Local undo   /delivery preview-reversal   /delivery review-reversal confirm   /delivery apply-reversal confirm   /delivery reversal-status',
   'More         /research widen   /research stop   /research compare relay|work|media QUESTION   /adaptive [OPERATION [JSON]]'
@@ -94,10 +94,12 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let changeSet:ChangeSelection|undefined,changeReview:Data|undefined,tapReview:Data|undefined;
   let modelEpoch=0,modelReview:{selection:ChangeSelection;epoch:number;projectId:string;request:ChangeRequest;revision:string;destination:string;repairKey?:string}|undefined;
   function cancelModel(){modelReview=undefined;modelEpoch++}
+  let portable:Data|undefined,fileConsent:string|undefined,checkReview:Data|undefined;
   let runner:Data|undefined,reversal:Data|undefined,reversalReview:Data|undefined,reversalPending=false;
   function clearDeliveryPreparation(){
     cancelModel();
-    failureBasis=repair=manifest=runner=reversal=reversalReview=undefined;
+    fileConsent=undefined;
+    checkReview=portable=failureBasis=repair=manifest=runner=reversal=reversalReview=undefined;
     changeSet=changeReview=tapReview=undefined;
     reversalPending=false;
   }
@@ -643,9 +645,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   async function tapCommand(action:string,body:string){
     if(body==='help'){
       say('Open the delivery with /deliveries and /delivery N. Review its policy with /delivery manifest POLICY_JSON.');
-      say('Use /delivery tap-preview {"selection":{"stage":"candidate","checkId":"unit","checkDigest":"CHECK_DEFINITION_DIGEST","observer":"engineer","receiptId":"run-1","observedAt":1700000000000},"raw":"COMPLETE NODE TAP OUTPUT"}');
-      say('Supply a complete flat Node TAP v13 report including numbered results, the trailing plan and totals. Encode each newline in JSON as \\n.');
-      say('Use the actual observation time in epoch milliseconds, the check definition digest, and TAP output you already have. Optional diagnostic fields are fileId, line and message.');
+      say('Use /delivery tap-preview {"selection":{"stage":"candidate","checkId":"unit","checkDigest":"CHECK_DEFINITION_DIGEST","observer":"engineer","receiptId":"run-1","observedAt":1700000000000},"raw":"COMPLETE TEST REPORT"}');
+      say('Choose a test check and paste the matching report as a JSON string. Escape quotes and encode newlines as \\n.');
+      say('Node accepts flat TAP v13 with plan and totals. Go accepts complete go test -json streams. Subtests and repeats count separately. Empty packages count as skipped.');
+      say('Python accepts full pytest-json-report output with every collected test and its stages. Expected failures and unexpected passes count as skipped.');
+      say('Use the actual observation time in epoch milliseconds, the check definition digest, and output you already have. Optional diagnostic fields are fileId, line and message.');
       say('Optional policy, previousDeliveryId and evidenceFileIds select the retest basis. For repairs, include the original and subsequent report IDs together. Defaults use the saved repair and reviewed policy.');
       say('Review the receipt, then /delivery tap-save confirm to save it privately.');
       return;
@@ -655,7 +659,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       tapReview=changeSet=changeReview=undefined;
       const fields=decode(body);
       only(fields,'selection raw policy evidenceFileIds previousDeliveryId');
-      if(!isRecord(fields.selection)||typeof fields.raw!=='string')throw Error('Provide the TAP text and observer selection. See /delivery tap-preview help.');
+      if(!isRecord(fields.selection)||typeof fields.raw!=='string')throw Error('Provide a test report and observer selection. See /delivery tap-preview help.');
       only(fields.selection,'stage checkId checkDigest observer receiptId observedAt diagnostic');
       const policy=fields.policy??manifest?.policy??delivery.repair?.policy;
       if(!policy)throw Error('Supply a policy or review one with /delivery manifest POLICY_JSON.');
@@ -667,7 +671,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         ...(previousDeliveryId!==undefined&&{previousDeliveryId})};
       const preview=await call('delivery.tapPreview',input);
       const {total,passed,failed,skipped,outcome}=preview.summary;
-      say('Supplied TAP',outcome,'·',total,'total ·',passed,'passed ·',failed,'failed ·',skipped,'skipped');
+      say('Supplied test report',outcome,'·',total,'total ·',passed,'passed ·',failed,'failed ·',skipped,'skipped');
       if(previousDeliveryId)say('Previous delivery',previousDeliveryId);
       if(evidenceFileIds?.length)say('Included evidence',...evidenceFileIds);
       for(const line of JSON.stringify(preview.report,null,2).split('\n'))say(line);
@@ -675,7 +679,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Use /delivery tap-save confirm to save this receipt in your private project Files across tasks, or /delivery cancel-preview.');
       return;
     }
-    if(body!=='confirm'||!tapReview)throw Error('Review the supplied TAP with /delivery tap-preview, then use /delivery tap-save confirm.');
+    if(body!=='confirm'||!tapReview)throw Error('Review the supplied test report with /delivery tap-preview, then use /delivery tap-save confirm.');
     const input=tapReview;
     tapReview=failureBasis=repair=undefined;
     const saved=await call('delivery.tapSave',input);
@@ -712,6 +716,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       for(const file of bundle.files??[])say(file.kind,file.name);
       for(const finding of delivery.critique?.assessment??[])say('•',finding);
       if(delivery.repair)say('Repair of',delivery.repair.previousDeliveryId,'· retest',delivery.repair.checkId,'with /delivery assess. Retain the original report IDs',...delivery.repair.evidenceFileIds);
+      if(delivery.reviewedChecks){
+        say('Supplied checks in this private review. Rig ran no tests.');
+        for(const row of delivery.reviewedChecks.observations)say(row.trial,row.stage,row.checkId,row.outcome,visible(row.observer),visible(row.receiptId));
+      }
+      if(delivery.proof?.current)say('Use /delivery patch or /delivery patch reverse to inspect a private Git patch. /delivery compare previews a one-time folder read.');
       say('Use /delivery manifest help, /delivery runner help, /delivery correlate help or /delivery preview-reversal.');
       return;
     }
@@ -719,14 +728,15 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(['change-open','change-preview','change-model','change-repair','change-send','change-save'].includes(action))return fileChangeCommand(action,body);
     if(action==='tap-preview'||action==='tap-save')return tapCommand(action,body);
     if(action==='cancel-preview'&&!body){
-      changeSet=changeReview=tapReview=undefined;
-      say('Cleared the draft and TAP receipt previews.');
+      fileConsent=undefined;
+      checkReview=portable=changeSet=changeReview=tapReview=undefined;
+      say('Cleared the draft and test receipt previews.');
       return;
     }
     if(body!=='help')changeSet=changeReview=tapReview=undefined;
     if((action==='manifest'||action==='runner')&&body==='help'){
       say('Example /delivery manifest {"toolchain":"node","checks":["unit"],"withheld":["negative-case"],"maxSteps":3,"maxSeconds":60,"maxOutputBytes":8192}');
-      say('Toolchains node, python, swift. Checks unit, contract and typecheck for node or python. Swift uses build in place of typecheck.');
+      say('Toolchains node, go, python, swift. Checks unit and contract, plus typecheck for node or python and build for go or swift.');
       return;
     }
     if(action==='correlate'&&body==='help'){
@@ -746,6 +756,42 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     if(!delivery)throw Error('Use /deliveries and /delivery N first.');
     const base={deliveryId:delivery.deliveryId,expectedRevision:delivery.revision};
+    if(action==='compare'){
+      const consentId=body==='confirm'?fileConsent:undefined;
+      fileConsent=undefined;
+      if(!delivery.proof?.current||body&&!consentId)throw Error('Preview the current private review with /delivery compare first.');
+      const result=await call('delivery.compareFiles',{...base,proofId:delivery.proof.proofId,consentId});
+      if(result.consentId){
+        say('Read these files once under',visible(result.root));
+        for(const name of result.paths)say(visible(name));
+        say('Use /delivery compare confirm within a minute or /delivery cancel-preview.');
+        fileConsent=result.consentId;
+      }else{
+        for(const file of result.files)say(visible(file.name),'·',file.state);
+        say('Compared selected file contents only. Git history and modes were outside this check.');
+      }
+      return;
+    }
+    if(action==='patch'){
+      const previous=portable;
+      portable=undefined;
+      if(!delivery.proof?.current||!['','reverse','bytes confirm'].includes(body))
+        throw Error('Choose a current private review. Use /delivery patch or /delivery patch reverse.');
+      const bytes=body==='bytes confirm';
+      if(bytes&&!previous)throw Error('Preview the patch first.');
+      const result=await call('delivery.patch',{...base,proofId:delivery.proof.proofId,
+        direction:bytes?previous!.direction:body||'forward',...(bytes&&{previewDigest:previous!.previewDigest})});
+      if(bytes){
+        if(result.previewDigest!==previous!.previewDigest||result.text!==previous!.text)throw Error('Review this patch again.');
+        say('Base64',Buffer.from(result.text,'utf8').toString('base64'));
+        return;
+      }
+      say(result.filename,'·',result.byteLength,'bytes · SHA-256',result.sha256);
+      for(const line of result.text.split('\n'))say(visible(line));
+      say('Private patch preview. /delivery patch bytes confirm prints the exact patch as base64 in terminal history.');
+      portable=result;
+      return;
+    }
     if(action==='runner'&&body){
       const policy=decode(body);
       runner={...await call('delivery.runnerPacket',{...base,policy}),policy};
@@ -784,7 +830,16 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       for(const part of [result.ci,result.release,result.forge])if(part.reason)say(part.reason);
       return;
     }
+    if(action==='review-checks'&&body==='confirm'){
+      const selected=checkReview;
+      clearDeliveryPreparation();
+      if(!selected||!delivery.reviewDigest)throw Error('Review the delivery and assess a complete set of reports first.');
+      delivery=await call('delivery.review',{...base,reviewDigest:delivery.reviewDigest,checkReview:selected});
+      say('Private delivery review recorded. Reopen the delivery to inspect the attached reports.');
+      return;
+    }
     if(action==='assess'&&body){
+      checkReview=undefined;
       const {policy,evidenceFileIds,previousDeliveryId=delivery.repair?.previousDeliveryId}=decode(body);
       failureBasis=repair=undefined;
       const assessment={...base,policy:policy??manifest?.policy??delivery.repair?.policy,evidenceFileIds};
@@ -792,6 +847,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(!previousDeliveryId&&!delivery.repair&&report.observations.some((row:Data)=>row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage))){
         failureBasis={...assessment,assessmentDigest:report.assessmentDigest};
         say('Use /delivery repair {"receiptId":"failed-receipt","text":"complete replacement"} to preview an edit.');
+      }
+      if(report.checkReview&&delivery.reviewDigest){
+        checkReview=report.checkReview;
+        for(const file of delivery.bundle.files)say(visible(file.diff));
+        say('Use /delivery review-checks confirm to record this private review with these supplied checks, or /delivery cancel-preview.');
       }
       say('Supplied checks only · no execution or checkout approval');
       say(JSON.stringify(report,null,2));
@@ -905,6 +965,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(shortlistOperations.has(operation))throw Error('Use /research answer followed by /research answer confirm, or /research review followed by /research select confirm.');
     if(operation==='goal.options')throw Error('Use /goal options and review the listed sources before /goal connectors.');
     if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
+    if(operation==='delivery.compareFiles')throw Error('Use /delivery compare after recording a private delivery review.');
+    if(operation==='delivery.patch')throw Error('Use /delivery patch after recording a private delivery review.');
     if(operation==='delivery.changeSave')throw Error('Use /delivery change-preview followed by /delivery change-save confirm.');
     if(operation==='delivery.tapSave')throw Error('Use /delivery tap-preview followed by /delivery tap-save confirm.');
     if(operation==='delivery.repairSave')throw Error('Use /delivery repair followed by /delivery save-repair confirm.');

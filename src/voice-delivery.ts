@@ -72,17 +72,21 @@ export function deliveryFacts(draft:Data){
   const pending=checks.filter(row=>row.status!=='reported_passed')
     .sort((a,b)=>Number(b.status==='reported_failed')-Number(a.status==='reported_failed'));
   const checkLines=pending.map(row=>name(row.name,'Unnamed check')+' is '+status(row.status)+'.');
-  const checksSummary=checks.length?pending.length?
+  const reported=draft.reviewedChecks;
+  const supplied=reported?'This private review includes '+reported.observations.length+' supplied '+reported.toolchain+
+    ' observations, including '+reported.observations.filter((row:Data)=>row.trial==='current'&&row.stage!=='baseline'&&row.outcome==='passed').length+
+    ' reported passes for the current change. ':'';
+  const checksSummary=supplied+(checks.length?pending.length?
     pending.length+' of '+checks.length+' required checks without a reported pass. '+checkLines.slice(0,3).join(' '):
     'The saved CI snapshot reports all '+checks.length+' required checks passed.':
-    'CI evidence is '+status(ci.status)+'. '+ci.reason;
+    'CI evidence is '+status(ci.status)+'. '+ci.reason);
   const issues=sourceChecks.some((check:Data)=>check.status==='issues');
   const next=issues?'Inspect the static findings in the delivery diff.':
     ci.status==='reported_fail'?'Inspect the reported failures and supply fresh results for the exact change.':
     ci.status==='mismatch'?'Replace the policy or CI snapshot with one matching these revisions.':
     ci.status==='missing'?'Attach a branch policy and CI snapshot for this change.':
     pending.length?'Refresh the open checks with current CI observations for this change.':
-    draft.repair?'Compare the failed change with its separate retest evidence.':
+    draft.repair&&!reported?'Compare the failed change with its separate retest evidence.':
     release.status==='reported_degraded'?'Investigate the reported release regression.':
     critique.openQuestions.length?'Resolve the open review questions.':
     !plan.checks.length?'Add verification checks to the plan.':

@@ -6,20 +6,27 @@ import {changes} from './operations.ts';
 import {asksForSuggestion,navigationRequest,switchRequest} from './assistant-context.ts';
 import {observation,inspectScreen,selectionCommand,panelNames} from './observed-screen.ts';
 import {artifacts} from './voice-work-artifacts.ts';
+import {expiredCorrection} from './voice-work-change.ts';
 import {analysis} from './voice-work-analysis.ts';
 
 export type VoiceResult={
   summary:string;detail?:string;workChatAnswer?:true;focusMode?:boolean;display?:Data;settingsChanged?:boolean;tab?:string;refresh?:boolean;workspace?:boolean;home?:boolean;
   review?:string;permit?:string;selectProject?:string;selectTask?:Data;resume?:string;reloadProjects?:boolean;
 };
+export type LocalCode={
+  model:string;
+  generate:(request:{format:'coordinated-v1';text:string;context:string},signal?:AbortSignal)=>Promise<string>;
+};
 export type VoiceWork={
   text:string;command:string;projectId:string;focus:Data;state:Data;confirming:boolean;screen?:Data;
   explain:(instruction:string,source:string)=>Promise<string>;
   call:(op:string,input?:Data)=>Promise<Data>;project:(op:string,input?:Data)=>Promise<Data>;
   code:(instruction:string,source:string)=>Promise<string>;
+  localCode?:()=>LocalCode|undefined;
   review:(label:string,details:string,fingerprint:unknown,apply:()=>Promise<VoiceResult>)=>Promise<VoiceResult>;
 };
 export type WorkModels={
+  localCode?:(revision:string,approval?:string)=>LocalCode|undefined;
   goalCatalog?:()=>{revision:string;connectors:unknown[]};
   research?:import('./retrieval/shortlist.ts').ResearchAdvisor;
   settings?:{status:()=>Data;preview:(a:Data)=>Data;apply:(a:Data)=>Data};
@@ -66,6 +73,7 @@ const help=[
   'Work · Create a feature called retry policy, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
   'Analysis · Plan how to verify retries, show my plan, show goal options, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show test evidence, review delivery, show delivery order, show requirement proof, show pending checks, what is next for this delivery, show delivery diff, record private review for delivery one.',
   'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
+  'TypeScript · List files, draft code for files one and two saying raise the retry limit, show type errors, fix type errors, show coordinated diff, save coordinated draft. Each on-device Code request and private save needs its own review.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
   'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
   'Review · Read the review, repeat, dismiss review. A fresh confirmation applies only the pending private operation. End conversation stops the microphone.'
@@ -234,7 +242,9 @@ function readSource(value:string){
 function reviewText(details:string,fingerprint:unknown){
   if(!isRecord(fingerprint))return details;
   if(fingerprint.op==='file.import')return fingerprint.input.text?readSource(fingerprint.input.text):details;
-  if(fingerprint.op==='delivery.review')return fingerprint.summary+' '+fingerprint.files.map((file:Data)=>
+  if(fingerprint.op==='voice.coordinated')return 'Instruction. '+readSource(fingerprint.request.text)+'. '+
+    fingerprint.files.map((file:Data,i:number)=>'Source '+(i+1)+', '+readSource(file.name)+'. '+readSource(file.text)).join('. ');
+  if(fingerprint.op==='delivery.review'||fingerprint.op==='delivery.changeSave')return fingerprint.summary+' '+fingerprint.files.map((file:Data)=>
     'File '+readSource(file.name)+'. '+reviewText(file.diff,{op:'file.saveDraft'})).join(' ');
   if(fingerprint.op!=='file.saveDraft')return details;
   return details.split('\n').slice(2).map(line=>{
@@ -305,6 +315,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
     live();
     let text:string;
     const confirming=input.permit!==undefined;
+    let approvingCode=false;
     const prior=s.pending;
     delete s.pending;
     if(confirming){
@@ -313,17 +324,28 @@ export async function drive(env:Environment):Promise<VoiceResult>{
     }else{
       text=textField(input.text,1000).trim();
       const heard=normalize(text).replace(/[., ]+/g,' ');
+      const paging=/^(?:read (?:the )?review|repeat|repeat (?:that|review)|next part|previous part)$/.test(heard);
+      if(prior?.repairExpiresAt!==undefined&&(paging||/^confirm\b/.test(heard))&&Date.now()>=prior.repairExpiresAt){
+        if(s.state.coordinated)delete s.state.coordinated.repair;
+        return {summary:expiredCorrection};
+      }
       if(/^(?:confirm|approve|accept|authorize|yes|okay|ok|do it|go ahead|looks good)\b/.test(heard)){
         if(prior&&prior.view===view&&prior.epoch===epoch&&!prior.permit&&prior.page===prior.parts.length-1&&now<prior.expires&&heard==='confirm '+prior.words){
-          prior.permit=randomUUID();prior.expires=Math.min(now+5000,prior.expires);
-          s.pending=prior;
-          return {summary:'Rechecking the selected revision.',permit:prior.permit};
-        }
-        return {summary:'No approval recorded. Request a fresh review for the specific action.'};
+          // A local suggestion has no write authority. Reconstruct its review
+          // on this cancellable read, without issuing a mutation permit.
+          if(prior.localCode){
+            approvingCode=true;
+            text=prior.text;
+          }else{
+            prior.permit=randomUUID();prior.expires=Math.min(now+5000,prior.expires);
+            s.pending=prior;
+            return {summary:'Rechecking the selected revision.',permit:prior.permit};
+          }
+        }else return {summary:'No approval recorded. Request a fresh review for the specific action.'};
       }
       if(/^(?:dismiss review|discard review|cancel review|no|never mind|nevermind)$/.test(heard))
         return {summary:'Review closed. Nothing was approved.'};
-      if(prior&&prior.view===view&&prior.epoch===epoch&&now<prior.expires&&!prior.permit&&/^(?:read (?:the )?review|repeat|repeat (?:that|review)|next part|previous part)$/.test(heard)){
+      if(prior&&prior.view===view&&prior.epoch===epoch&&now<prior.expires&&!prior.permit&&paging){
         if(heard==='next part')prior.page=Math.min(prior.page+1,prior.parts.length-1);
         if(heard==='previous part')prior.page=Math.max(0,prior.page-1);
         s.pending=prior;
@@ -350,7 +372,25 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       live();
       return out;
     }
+    let reviewedRequest:string|undefined;
     const w:VoiceWork={text,command,projectId:p,focus,state,confirming,screen,
+      localCode(){
+        const route=!models.deterministic&&models.localCode?.(revision,approval);
+        if(!route)return;
+        return {model:route.model,async generate(request){
+          if(!applying||!approvingCode||reviewedRequest!==digest(request)||performance.now()>=prior.expires)stale();
+          live();
+          reviewedRequest=undefined;
+          repeatable=false;
+          const abort=new AbortController();
+          s.questionAbort=abort;
+          const signal=env.signal?AbortSignal.any([abort.signal,env.signal]):abort.signal;
+          const reply=await route.generate(request,signal).catch(()=>undefined);
+          live();
+          if(!reply)fail(400,'On-device Code could not propose this change. Review it manually in Files.');
+          return reply;
+        }};
+      },
       explain:async(instruction,source)=>{
         if(confirming)stale();
         live();
@@ -377,14 +417,19 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       async review(label,details,fingerprint,apply){
         live();
         const proof=digest([label,details,fingerprint,view]);
-        if(!confirming){
+        const localCode=isRecord(fingerprint)&&fingerprint.op==='voice.coordinated';
+        if(!confirming&&!approvingCode){
           const parts=reviewText(details,fingerprint).match(/[\s\S]{1,290}(?:\s|$)|[\s\S]{1,290}/gu)??[''];
           if(parts.length>12||label.length>240)return {summary:'This review is too large for a spoken decision. Review it in the editor.',detail:details};
-          const pending={proposalId:randomUUID(),epoch:env.readEpoch(),label,details,parts,page:0,proof,text,view,words:challenge(),expires:performance.now()+Math.min(270000,60000+parts.length*30000)};
+          const repairExpiresAt=localCode?fingerprint.repairExpiresAt:undefined;
+          const lifetime=Math.min(270000,60000+parts.length*30000,repairExpiresAt===undefined?Infinity:repairExpiresAt-Date.now());
+          if(lifetime<=0)return {summary:expiredCorrection};
+          const pending={proposalId:randomUUID(),localCode,repairExpiresAt,epoch:env.readEpoch(),label,details,parts,page:0,proof,text,view,words:challenge(),expires:performance.now()+lifetime};
           s.pending=pending;
           return reviewResult(pending);
         }
-        if(proof!==prior.proof||applying||performance.now()>=prior.expires)stale();
+        if(approvingCode!==localCode||proof!==prior.proof||applying||performance.now()>=prior.expires)stale();
+        if(localCode)reviewedRequest=digest(fingerprint.request);
         applying=true;
         try{return await apply()}finally{applying=false}
       }
@@ -403,6 +448,8 @@ export async function drive(env:Environment):Promise<VoiceResult>{
         const draft=await notes(work)??await artifacts(work);
         if(draft)return draft;
       }
+      if(!task&&/\b(?:coordinated (?:draft|change|diff)|type(?:script)? errors?)\b/.test(work.command))
+        return {summary:'Open a private task and list its TypeScript files first.'};
       return analysis(work);
     };
     let answer:VoiceResult|undefined;
@@ -413,7 +460,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       if(confirming||hasWritten||!(error instanceof Error)||!('status' in error)||error.status!==400)throw error;
       answer={summary:bounded(error.message,300)};
     }
-    if(!answer&&confirming)stale();
+    if(!answer&&(confirming||approvingCode))stale();
     if(!answer&&/^(?:run|execute|install|send|deploy|push|publish|merge|delete|acknowledge|approve|accept|reject|release|rollback|roll back|apply|remove|save|post|grant|start|create|change|modify|write|comment|edit|add|close)\b/.test(command))
       answer={summary:'That action is unavailable here. I made no change. Say help to review supported operations.'};
     if(!answer){

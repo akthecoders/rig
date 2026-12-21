@@ -1,0 +1,164 @@
+import {test,type TestContext} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,writeFileSync,rmSync,existsSync,symlinkSync,unlinkSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {spawn} from 'node:child_process';
+import {digest,type Data} from '../src/contracts.ts';
+import {interactivePlan,interactiveComparison} from '../scripts/compare-interactive.ts';
+import {assessPanel} from '../scripts/interactive-panel.ts';
+
+const config={version:1,endpoint:'http://127.0.0.1:5500/measure',timeoutSeconds:5,maxCostPerRequestMicroUsd:7,
+  baseline:{model:'base',deploymentRevision:'left-v1'},candidate:{model:'next',deploymentRevision:'right-v2'}};
+const sha=(s:string)=>createHash('sha256').update(s).digest('hex');
+
+// Mechanical transport fixtures only. No independent panel or held-out content.
+function fixture(t:TestContext){
+  const directory=mkdtempSync(join(tmpdir(),'rig-panel-test-'));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const passages=['t1','t2'].map(team=>({team,id:'real-'+team,at:2,allowed:true,text:'Room '+team+' has blue flags.'}));
+  passages.push({...passages[0],allowed:false,id:'denied',text:'Withheld.'},
+    {...passages[0],at:4,id:'future',text:'Later.'});
+  const roles=[['incident','chat'],['navigation','control'],['verification','code'],['code','code'],['requirement','chat']];
+  const questions=Array.from({length:100},(_,i)=>({id:'q'+i,text:'Flag number '+i+'?',at:3,team:i%2?'t1':'t2'}));
+  const requests=questions.map((_,i)=>({id:'r'+i,family:roles[i%5][0],role:roles[i%5][1],
+    task:'Select line '+i+'.',choices:['Red','Blue','Silver']}));
+  const answers=Object.fromEntries(questions.map(({id,team},i)=>[id,{family:i%2?'f1':'f2',ids:i%4?['real-'+team]:[]}]));
+  const labels=Object.fromEntries(requests.map(({id},i)=>[id,i%4?'A':'D']));
+  const files={passages,questions,requests,answers,labels};
+  function write(name:string,raw:string){
+    writeFileSync(join(directory,name+'.json'),raw);
+    return sha(raw);
+  }
+  function save(overrides:Data={}){
+    const hashes=Object.fromEntries(Object.entries(files).map(([name,val])=>[name,write(name,JSON.stringify(val))]));
+    return {directory,manifest:write('manifest',JSON.stringify({version:1,synthetic:true,
+      authorDigest:sha('author'),reviewerDigest:sha('reviewer'),...hashes,...overrides}))};
+  }
+  return {directory,save,files,write};
+}
+
+test('review commits to bounded, distinct, scoped prompts, labels and deployment before spending',async t=>{
+  const {directory,save,files,write}=fixture(t);
+  const pin=save(),plan=interactivePlan(config,pin);
+  assert.equal(plan.requests,600);
+  assert.equal(plan.maximumDeclaredCostMicroUsd,4200);
+  assert.equal(plan.manifest,pin.manifest);
+  assert.ok(plan.sources['scripts/interactive-panel.ts']);
+  assert.ok(plan.sources['src/research.ts']);
+  assert.doesNotMatch(JSON.stringify(plan),/Flag number|Withheld|real-t1|rig-panel-test/);
+  await assert.rejects(interactiveComparison({...config,maxCostPerRequestMicroUsd:8},plan.review,pin),/Inspect/);
+  await assert.rejects(interactiveComparison({...config,candidate:{...config.candidate,deploymentRevision:'new'}},plan.review,pin),/Inspect/);
+  assert.throws(()=>interactivePlan(config,save({reviewerDigest:sha('author')})));
+  assert.throws(()=>interactivePlan(config,save({approved:true})));
+  assert.throws(()=>interactivePlan(config,save({labels:sha('changed')})));
+  assert.throws(()=>interactivePlan(config,{...pin,manifest:sha('wrong')}));
+  const changed=save();
+  write('labels','{}');
+  assert.throws(()=>interactivePlan(config,changed));
+  save();
+  unlinkSync(join(directory,'labels.json'));
+  symlinkSync(join(directory,'answers.json'),join(directory,'labels.json'));
+  assert.throws(()=>interactivePlan(config,pin));
+  unlinkSync(join(directory,'labels.json'));
+  for(const id of ['denied','future','real-t2','unknown']){
+    files.answers.q1.ids=[id];assert.throws(()=>interactivePlan(config,save()));
+  }
+  files.answers.q1.ids=['real-t1'];
+  for(const text of ['FLAG  NUMBER  1!!','Is the nightly export ready for download?','password example','/Users/example/data']){
+    files.questions[0].text=text;
+    assert.throws(()=>interactivePlan(config,save()));
+  }
+  files.questions[0].text='A different fictional question?';
+  await assert.rejects(interactiveComparison(config,plan.review,save()),/Inspect/);
+  files.requests[0].role='control';
+  assert.throws(()=>interactivePlan(config,save()));
+  files.requests[0].role='chat';
+  files.requests.pop();
+  assert.throws(()=>interactivePlan(config,save()));
+  assert.equal(existsSync(join(directory,'.rig-panel-consumed.json')),false);
+});
+
+test('independent track thresholds include exact boundaries, safety, group regressions and valid rollback',()=>{
+  const summary={n:100,correct:85,unsupported:0,invalid:0,p95Ms:150};
+  const baseline={total:summary,families:{f1:summary},teams:{t1:summary}};
+  const candidate={...baseline,total:{...summary,correct:90}};
+  assert.deepEqual(assessPanel('evidence',[baseline,candidate,baseline],100).blockers,[]);
+  const worse={...summary,correct:84,invalid:1,unsupported:1,p95Ms:151};
+  const report=assessPanel('evidence',[baseline,{total:worse,families:{f1:worse},teams:{t1:worse}},baseline],99);
+  assert.deepEqual(report.blockers,['accuracy','gain','latency','unsupported','invalid','regression','rollback']);
+  assert.deepEqual(report.regressedTeams,['t1']);
+  assert.deepEqual(report.regressedFamilies,['f1']);
+  assert.deepEqual(assessPanel('decisions',[baseline,{...candidate,total:{...candidate.total,p95Ms:1501}},baseline],100)
+    .blockers,['latency']);
+});
+
+test('panel CLI reconciles receiver ledger, rejects rollback disagreement, seals failure and never promotes',async t=>{
+  const ledger:Data[]=[];
+  let fault=false;
+  const server=createServer(async(req,res)=>{
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const raw=Buffer.concat(chunks).toString();
+    assert.doesNotMatch(raw,/Withheld|Later|real-t|reviewer|labels|answers/);
+    const {model,task,input}=JSON.parse(raw),prompt=JSON.parse(input.text);
+    const requestId=req.headers['rig-request-id'];
+    assert.equal(typeof requestId,'string');
+    assert.equal(req.headers.authorization,undefined);
+    const deploymentRevision=model==='base'?'left-v1':'right-v2';
+    ledger.push({requestId,model,role:task,deploymentRevision,costMicroUsd:3});
+    if(prompt.passages)assert.deepEqual(prompt.passages.map((p:Data)=>p.id),['p1']);
+    const text=ledger.length===401?'{"version":1,"ids":["p1"]}':
+      prompt.passages?'{"version":1,"ids":[]}':'D';
+    res.writeHead(200,{'content-type':'application/json','Rig-Request-Id':String(requestId),
+      'Rig-Deployment-Revision':fault?'wrong':deploymentRevision,'Rig-Cost-Micro-USD':'3'})
+      .end(JSON.stringify({model,text}));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const trial={...config,endpoint:'http://127.0.0.1:'+addr.port+'/measure'};
+  const pin=fixture(t).save();
+  async function cli(...args:string[]){
+    const child=spawn(process.execPath,['scripts/compare-interactive.ts',...args],{
+      cwd:new URL('../',import.meta.url),env:{LANG:'C'},timeout:40000});
+    let out='',error='';
+    child.stdout.on('data',b=>out+=b);child.stderr.on('data',b=>error+=b);
+    child.stdin.end(JSON.stringify(trial));
+    const [code]=await once(child,'close');
+    assert.equal(code,0,error);
+    return JSON.parse(out);
+  }
+  const plan=await cli('--panel-plan',pin.directory,pin.manifest);
+  assert.equal(ledger.length,0);
+  const report=await cli('--panel-run',pin.directory,pin.manifest,plan.review);
+  assert.equal(ledger.length,600);
+  assert.equal(report.ledgerDigest,digest(ledger));
+  assert.equal(report.totalReportedCostMicroUsd,1800);
+  assert.equal(report.restoredConfigMatched,true);
+  assert.equal(report.rollbackMatched,199);
+  assert.equal(report.verdict,'rejected');
+  assert.ok(report.evidence.blockers.includes('rollback'));
+  assert.ok(report.decisions.blockers.includes('accuracy'));
+  assert.equal(report.reports[1].decisions.families.incident.correctAbstentions,5);
+  assert.equal(report.reports[1].evidence.total.missedAnswers,75);
+  assert.equal(report.qualified,false);
+  assert.equal(report.promoted,false);
+  assert.equal(report.blindReviewVerified,false);
+  assert.equal(report.falseActionsMeasured,false);
+  assert.doesNotMatch(JSON.stringify(report),/Flag number|Withheld|real-t1|127\.0\.0\.1|left-v1|rig-panel-test/);
+  await assert.rejects(interactiveComparison(trial,plan.review,pin));
+  assert.throws(()=>interactivePlan(trial,pin));
+  assert.equal(ledger.length,600);
+  fault=true;
+  const second=fixture(t).save();
+  const next=interactivePlan(trial,second);
+  assert.notEqual(next.review,plan.review);
+  await assert.rejects(interactiveComparison(trial,plan.review,second),/Inspect/);
+  const repeat=()=>interactiveComparison(trial,next.review,second);
+  await assert.rejects(repeat(),/stopped at request 1/);
+  await assert.rejects(repeat());
+  assert.equal(ledger.length,601);
+});

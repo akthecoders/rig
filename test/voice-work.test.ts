@@ -5,12 +5,14 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {newRegistry} from '../src/registry.ts';
 import {newWorkspace} from '../src/rpc.ts';
 import type {Data} from '../src/contracts.ts';
+import type {LocalCode} from '../src/voice-work.ts';
+import {createVoice} from '../scripts/voice.ts';
 
-async function fixture(t:TestContext){
+async function fixture(t:TestContext,localCode?:LocalCode){
   const store=newRegistry(':memory:'),dir=mkdtempSync('/tmp/rig-voice-work-');
   const revision=randomUUID(),stream=randomUUID();
   const calls:string[]=[];
-  const dispatch=newWorkspace(store,dir,undefined,undefined,{available:r=>r===revision,generate:async(_,role)=>{
+  const dispatch=newWorkspace(store,dir,undefined,undefined,{available:r=>r===revision,localCode:()=>localCode,generate:async(_,role)=>{
     calls.push(role);
     return role==='code'?'const latency = 320;':'approve';
   }});
@@ -20,10 +22,13 @@ async function fixture(t:TestContext){
   let projectId:string|undefined;
   const rpc=(operation:string,input:Data={},rid=randomUUID())=>dispatch({version:2,requestId:rid,operation,projectId,input:{contextId,...input}});
   const say=(text:string)=>rpc('assistant.drive',{...view,text});
-  const confirm=async(r:Data)=>{
+  const challenge=async(r:Data)=>{
     while(r.review==='Next part')r=await say('Next part.');
     assert.match(r.review??'',/^Confirm /,r.summary);
-    const decision=await say(r.review);
+    return r.review as string;
+  };
+  const confirm=async(r:Data)=>{
+    const decision=await say(await challenge(r));
     assert.ok(decision.permit,decision.summary);
     const rid=randomUUID();
     const applied=await rpc('assistant.voiceConfirm',{...view,permit:decision.permit},rid);
@@ -41,7 +46,7 @@ async function fixture(t:TestContext){
     const {sessionId}=await rpc('session.open',{workItemId,taskId});
     view.focus={workItemId,taskId,sessionId};
   }
-  return {calls,confirm,create,view,rpc,say};
+  return {calls,challenge,confirm,create,view,rpc,say};
 }
 
 test('voice research keeps the complete grounded passage and abstains on a mismatched measure',async t=>{
@@ -381,4 +386,176 @@ test('delivery voice reviews describe the linked repositories and invalidate whe
   assert.match((await say('Show delivery order')).summary,/stale.*requirement/i);
   assert.equal((await say('Record private review for delivery one')).review,undefined);
   assert.deepEqual(calls,[]);
+});
+
+const pairRequest='Draft code for files one and two saying Raise the Inventory count to 3.';
+const inventory='export const count=0;';
+const reader='import {count} from "./inventory";export const total:number=count;';
+async function pairFixture(t:TestContext,generate?:LocalCode['generate']){
+  const f=await fixture(t,generate?{model:'Synthetic',generate}:undefined);
+  await f.create('Create feature named Inventory.');
+  const add=async(name:string,text:string)=>(await f.rpc('file.import',{...f.view.focus,name,kind:'source',text})).fileId;
+  const first=await add('inventory.ts',inventory),second=await add('reader.ts',reader);
+  await add('unselected.ts','export const privateSibling=9;');
+  const open=(fileId:string)=>f.rpc('file.open',{...f.view.focus,fileId});
+  const replace=async(fileId:string)=>{
+    const row=await open(fileId);
+    await f.rpc('file.replace',{...f.view.focus,fileId,baseDigest:row.baseDigest,expectedRevision:row.revision,text:row.text+'\n'});
+  };
+  const decide=async(command:string)=>f.say(await f.challenge(await f.say(command)));
+  return {...f,first,second,open,replace,decide};
+}
+
+test('spoken coordinated work reviews selected sources, an eligible correction and the private save separately',async t=>{
+  const requests:Data[]=[];
+  const corrected='export const count=3;';
+  const {first,second,open,say,calls,challenge,decide,confirm}=await pairFixture(t,async request=>{
+    requests.push(request);
+    return JSON.stringify({edits:[{slot:1,text:requests.length===1?'export const count="3";':corrected},
+      {slot:2,text:requests.length===1?reader:reader+'\n'}]});
+  });
+  assert.match((await say(pairRequest)).summary,/list the current/i);
+  await say('List files');
+  assert.match((await say('Edit files one and one saying duplicate')).summary,/distinct/);
+  const initial=await say(pairRequest);
+  assert.match(initial.summary,/on-device Code/);
+  assert.match(initial.detail,/Raise the Inventory count to 3\./);
+  assert.ok(initial.detail.includes(inventory)&&initial.detail.includes(reader));
+  assert.doesNotMatch(initial.detail,/privateSibling/);
+  const declined=await challenge(initial);
+  await say('Dismiss review');
+  assert.match((await say(declined)).summary,/No approval/);
+  assert.equal(requests.length,0);
+  const preview=await decide(pairRequest);
+  assert.equal(preview.permit,undefined);
+  assert.match(preview.summary,/TS2322 in reader.ts line 1/);
+  assert.match(preview.detail,/\+export const count="3"/);
+  assert.match((await say('Show type errors')).detail,/TS2322/);
+  assert.equal((await say('Save coordinated draft')).review,undefined);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].text,'Raise the Inventory count to 3.');
+  assert.deepEqual(JSON.parse(requests[0].context),{targets:[{kind:'source',slot:1,text:inventory},{kind:'source',slot:2,text:reader}]});
+  const repair=await say('Fix type errors');
+  assert.match(repair.detail,/TS2322/);
+  assert.match(repair.detail,/count="3"/);
+  assert.equal(requests.length,1);
+  const phrase=await challenge(repair);
+  const fixed=await say(phrase);
+  assert.match(fixed.summary,/No TypeScript errors/);
+  assert.match((await say(phrase)).summary,/No approval/);
+  assert.equal((await say('Fix type errors')).review,undefined);
+  assert.match((await say('Show coordinated diff')).detail,/\+export const count=3/);
+  assert.match(requests[1].text,/slot 2 .*TS2322.*Raise the Inventory count to 3\./);
+  assert.doesNotMatch(JSON.stringify(requests),/reader\.ts|inventory\.ts|privateSibling|unselected|fileId|repairKey/);
+  const save=await say('Save coordinated draft');
+  assert.match(save.detail,/inventory\.ts[\s\S]*reader\.ts/);
+  assert.equal((await open(first)).hasDraft,false);
+  assert.equal((await open(second)).hasDraft,false);
+  const result=await confirm(save);
+  assert.equal(result.action.operation,'delivery.changeSave');
+  assert.equal((await open(first)).text,corrected);
+  assert.equal((await open(first)).base,inventory);
+  assert.equal((await open(second)).text,reader+'\n');
+  assert.equal((await open(second)).base,reader);
+  assert.equal((await say('Save coordinated draft')).review,undefined);
+  assert.equal(requests.length,2);
+  assert.deepEqual(calls,[]);
+});
+
+test('spoken coordinated drafts refuse unavailable Code and reject stale read and save approvals',async t=>{
+  const unavailable=await pairFixture(t);
+  await unavailable.say('List files');
+  assert.match((await unavailable.say(pairRequest)).summary,/built-in Code.*manually in Files/);
+  assert.deepEqual(unavailable.calls,[]);
+  let attempts=0;
+  const {first,second,say,open,rpc,replace,challenge,decide,view}=await pairFixture(t,async()=>{
+    attempts++;
+    return JSON.stringify({edits:[{slot:1,text:'export const count=3;'},{slot:2,text:reader}]});
+  });
+  await say('List files');
+  const old=await challenge(await say(pairRequest));
+  await replace(first);
+  assert.match((await say(old)).summary,/No approval/);
+  assert.equal(attempts,0);
+  await say('List files');
+  assert.equal((await say('Draft code for files one and two saying Use bearer abcdefghijklmnopqrst')).review,undefined);
+  assert.equal(attempts,0);
+  assert.match((await decide(pairRequest)).summary,/No TypeScript errors/);
+  const {permit}=await decide('Save coordinated draft');
+  assert.ok(permit);
+  await replace(second);
+  await assert.rejects(rpc('assistant.voiceConfirm',{...view,permit}), (error:Data)=>error.status===409);
+  assert.equal((await open(first)).hasDraft,false);
+  assert.equal(attempts,1);
+});
+
+test('voice discard and undo follow the current coordinated draft instead of an older single file',async t=>{
+  const {say,decide,confirm,open,first}=await pairFixture(t,async()=>JSON.stringify({
+    edits:[{slot:1,text:'export const count=3;'},{slot:2,text:reader}]
+  }));
+  await say('List files');
+  await say('Replace file three saying export const privateSibling=10;');
+  await confirm(await say('Save file draft'));
+  await say('List files');
+  await decide(pairRequest);
+  assert.ok((await say('Save file draft')).review);
+  assert.match((await say('Discard proposed file draft')).summary,/Discarded.*coordinated/);
+  assert.equal((await say('Save file draft')).review,undefined);
+  assert.equal((await say('Save coordinated draft')).review,undefined);
+  assert.equal((await open(first)).hasDraft,false);
+  await decide(pairRequest);
+  await confirm(await say('Save file draft'));
+  assert.match((await say('Undo last voice file change')).summary,/no recent voice draft change/i);
+  assert.equal((await say('Save file draft')).review,undefined);
+});
+
+test('expired voice corrections retain the failed proposal without a late call or save',async t=>{
+  let now=Date.now(),calls=0;
+  t.mock.method(Date,'now',()=>now);
+  const {say,decide,open,first}=await pairFixture(t,async request=>{
+    calls++;
+    if(request.text.includes('TS2322'))now+=180_001;
+    return JSON.stringify({edits:[{slot:1,text:calls===3?'export const count=3;':'export const count="3";'},{slot:2,text:reader}]});
+  });
+  await say('List files');
+  await decide(pairRequest);
+  const review=await say('Fix type errors');
+  assert.ok(review.review);
+  now+=180_001;
+  const expired=await say('Next part');
+  assert.match(expired.summary,/expired.*fresh coordinated draft/);
+  assert.equal(expired.review,undefined);
+  assert.equal(calls,1);
+  assert.match((await say('Show type errors')).detail,/TS2322/);
+  await decide(pairRequest);
+  assert.match((await decide('Fix type errors')).summary,/expired.*fresh coordinated draft/);
+  assert.equal(calls,3);
+  assert.equal((await say('Fix type errors')).review,undefined);
+  assert.match((await say('Show type errors')).detail,/TS2322/);
+  assert.equal((await open(first)).hasDraft,false);
+});
+
+test('an aborted coordinated prompt is rejected inside the exclusive local engine before startup',async t=>{
+  const voice=createVoice({audioOnly:true});
+  t.after(()=>voice.close());
+  const signal=AbortSignal.abort(Error('cancelled'));
+  const cancelled=voice.ask('Draft',[],'{}',false,'','coordinated',signal);
+  await assert.rejects(voice.ask('Other',[],''),/busy/);
+  await assert.rejects(cancelled,/cancelled/);
+  await assert.rejects(voice.ask('Other',[],''),/audio-only/);
+});
+
+test('ending the foreground conversation cancels a reviewed local Code request and retires its proposal',async t=>{
+  const started=Promise.withResolvers<void>();
+  const {first,say,open,rpc,decide,view}=await pairFixture(t,async(_,signal)=>{
+    started.resolve();
+    return new Promise<string>((_,reject)=>signal!.addEventListener('abort',()=>reject(Error('cancelled')),{once:true}));
+  });
+  await say('List files');
+  const pending=decide(pairRequest);
+  await started.promise;
+  await rpc('assistant.endDrive',{stream:view.stream});
+  await assert.rejects(pending);
+  assert.equal((await open(first)).hasDraft,false);
+  assert.equal((await say('Save coordinated draft')).review,undefined);
 });

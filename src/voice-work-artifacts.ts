@@ -1,6 +1,7 @@
 import {digest, fail, stale, textField, type Data} from './contracts.ts';
 import {sourceName, sourceText, unified} from './source-files.ts';
 import {resolveSelection} from './observed-screen.ts';
+import {coordinatedDraft} from './voice-work-change.ts';
 import type {VoiceResult, VoiceWork} from './voice-work.ts';
 
 type Mark = {id:string; proof:string};
@@ -241,6 +242,12 @@ const nameAndText=/\s*:\s*|\s+(?:saying|with text|with the text)\s+/i;
 
 export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const command=w.command,spoken=artifactCommand(w.text);
+  const pair=/^(?:draft code for|propose (?:a )?code change (?:for|to)|edit|change|update) (?:the )?(?:source )?files?\s+(?:number )?(\w+),?\s+and\s+(?:file )?(?:number )?(\w+)(?:\s*:\s*|,?\s+(?:saying|with the instruction|to|so that)\s+)(.+)$/is.exec(spoken);
+  const pairStart=/^(?:draft code for|propose (?:a )?code change (?:for|to)|edit|change|update) (?:the )?(?:source )?files\b/i.test(spoken);
+  const pairReview=/^(?:read|show|inspect|check|review|what are|what is)(?: me)? (?:the |my )?(?:type(?:script)? errors?|type check|(?:coordinated|two[- ]file|typescript) (?:change|draft|diff|checks?))$/.test(command);
+  const pairRepair=/^(?:repair|fix|correct) (?:the )?(?:type(?:script)? errors?|(?:coordinated|two[- ]file|typescript) draft)$/.test(command);
+  const pairSave=/^(?:save|keep) (?:the |my )?(?:(?:coordinated|two[- ]file|typescript) (?:draft|change)|both (?:file )?drafts)$/.test(command);
+  const pairDiscard=/^(?:discard|clear|cancel) (?:the )?(?:coordinated|two[- ]file|typescript) (?:draft|change)$/.test(command);
   const fromBrief=/^(?:(?:make|prepare|create|draft) (?:a )?)?(?:goal|plan) from (?:the )?(?:file|ticket|requirement)(?: (.+))?$/u.exec(command);
   const critique=/^(?:critique|find (?:risks|issues) in) (?:the )?(?:proposed|pending) (?:file|code)(?: draft| change)?$/u.test(command);
   const listFiles=/^(?:list|show)(?: me)? (?:my |the |available )?(?:files|snapshots)$/.test(command);
@@ -277,7 +284,7 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const finalize=/^(?:review saving|save|make) (?:the |this )?(?:private )?document (?:as )?(?:a |the )?(?:new |current )?(?:local |private )?revision$/.test(command);
   const reviewDecision=/^review (accepting|rejecting) (?:this |the )?(?:wording )?suggestion$/.exec(command);
   const decision=/^(?:accept|approve|reject|apply) (?:the )?(?:wording |document )?(?:suggestion|proposal)$/.test(command);
-  if(![fromBrief,critique,listFiles,readFile,diff,checkFile,checkProposal,repairProposal,createFile,editFile,saveFileDraft,discardProposedFile,undoFile,reviewFile,listDocs,openDoc,readDraft,
+  if(![pair,pairStart,pairReview,pairRepair,pairSave,pairDiscard,fromBrief,critique,listFiles,readFile,diff,checkFile,checkProposal,repairProposal,createFile,editFile,saveFileDraft,discardProposedFile,undoFile,reviewFile,listDocs,openDoc,readDraft,
     createDoc,appendDoc,appendNamedDoc,replaceParagraph,saveDoc,undoDoc,saveDraft,reviewDoc,listThreads,openThread,readSuggestion,comment,commentParagraph,reply,
     suggestion,decision,reviewDecision,finalize].some(Boolean))return;
   if(!w.focus.taskId||!w.focus.sessionId)return {summary:'Open a task session before working with its private files and documents.'};
@@ -292,6 +299,26 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
       s.documentId=doc.documentId;
       s.threadId=thread?.threadId;
     }
+  }
+  if(pair||pairStart){
+    if(!pair)return {summary:'List files first, then say draft code for files one and two saying, followed by your instruction.'};
+    const rows=await files(w);
+    const selected=[pair[1],pair[2]].map(n=>indexed(rows,n,s.files,'fileId'));
+    if(selected.some(f=>!f||f.kind!=='source'||!/\.[cm]?ts$/i.test(f.name)||/\.d\.[cm]?ts$/i.test(f.name))||
+       selected[0]?.fileId===selected[1]?.fileId)
+      return {summary:'Choose two distinct TypeScript source snapshots by their list numbers.'};
+    const fileIds=selected.map(f=>f!.fileId);
+    if(s.fileDraft&&fileIds.includes(s.fileDraft.file.fileId))
+      return {summary:'Save or discard the proposed file draft before using that file in a coordinated draft.'};
+    return coordinatedDraft(w,'propose',{fileIds,instruction:content(pair[3].trim(),400),expectedTaskRevision:await taskRevision(w)});
+  }
+  if(pairReview||pairRepair||pairSave||pairDiscard)
+    return coordinatedDraft(w,pairRepair?'repair':pairSave?'save':pairDiscard?'discard':'inspect');
+  if(w.state.coordinated&&!s.fileDraft){
+    if(diff&&!diff[1]||reviewFile||checkProposal)return coordinatedDraft(w,'inspect');
+    if(discardProposedFile)return coordinatedDraft(w,'discard');
+    if(saveDraft&&s.documentDraft)return {summary:'Choose save coordinated draft or save document draft.'};
+    if(saveDraft||saveFileDraft)return coordinatedDraft(w,'save');
   }
   if(reviewDecision){
     if(!w.screen?.suggestion||!w.screen.controls.includes('suggestionDiff')||w.screen.document?.draftId)

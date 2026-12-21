@@ -1,4 +1,110 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct ReviewPatchDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [UTType(filenameExtension: "patch") ?? .plainText] }
+    let data: Data
+    init(_ text: String) { data = Data(text.utf8) }
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        data = bytes
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+private struct ReviewedPatchView: View {
+    let c: AdaptiveClient
+    let draft: Record
+    @State private var preview: Record = [:]
+    @State private var comparison: Record = [:]
+    @State private var exporting = false
+    @State private var document: ReviewPatchDocument?
+    @State private var filename = ""
+    @State private var notice = ""
+
+    private var target: Record {
+        ["deliveryId":draft.str("deliveryId"), "proofId":draft.obj("proof").str("proofId"),
+         "expectedTaskRevision":c.revision, "expectedRevision":draft.str("revision")]
+    }
+
+    private func patch(_ direction: String, save: Bool = false) {
+        let shown = preview
+        var fields = target.plus(["direction":direction])
+        if save { fields["previewDigest"] = shown.str("previewDigest") }
+        c.perform {
+            preview = [:]
+            notice = ""
+            let result = try await c.call("delivery.patch", fields, task:true)
+            if !save { preview = result; return }
+            guard !shown.isEmpty, !result.str("text").isEmpty,
+                  result.str("text").utf8.elementsEqual(shown.str("text").utf8),
+                  result.str("previewDigest") == shown.str("previewDigest"),
+                  result.str("filename") == shown.str("filename") else { throw CocoaError(.fileReadCorruptFile) }
+            document = ReviewPatchDocument(result.str("text"))
+            filename = result.str("filename")
+            exporting = true
+        }
+    }
+
+    private func compare(confirm: Bool = false) {
+        var fields = target
+        if confirm {
+            guard !comparison.str("consentId").isEmpty else { return }
+            fields["consentId"] = comparison.str("consentId")
+        }
+        c.perform {
+            comparison = [:]
+            comparison = try await c.call("delivery.compareFiles", fields, task:true)
+        }
+    }
+
+    var body: some View {
+        Panel {
+            Text("Git patch").font(.headline)
+            Text("Review the code, paths and surrounding lines before saving a private copy. Rig leaves your checkout untouched.")
+            HStack {
+                Button("Preview patch") { patch("forward") }.accessibilityIdentifier("rig.delivery.patchForward")
+                Button("Preview reverse patch") { patch("reverse") }.accessibilityIdentifier("rig.delivery.patchReverse")
+                Button("Compare project files") { compare() }.accessibilityIdentifier("rig.delivery.compareFiles")
+            }
+            if !comparison.str("consentId").isEmpty {
+                Text("Read these files once? Permission expires in one minute.")
+                Text(verbatim:comparison.str("root")).textSelection(.enabled)
+                ForEach(comparison["paths"] as? [String] ?? [],id:\.self) { Text(verbatim:$0) }
+                HStack {
+                    Button("Read and compare") { compare(confirm:true) }.accessibilityIdentifier("rig.delivery.compareConfirm")
+                    Button("Cancel") { comparison = [:] }
+                }
+            } else if !comparison.isEmpty {
+                Text("Selected contents only. Git history and file modes were outside this check.").font(.caption)
+                AdaptiveRows(rows:comparison.rows("files")) { file in
+                    Text(verbatim:file.str("name")+" · "+file.str("state"))
+                }
+                Button("Dismiss comparison") { comparison = [:] }
+            }
+            if !preview.isEmpty {
+                Text(verbatim:preview.str("filename")).bold()
+                Text(verbatim:"SHA-256 · "+preview.str("sha256")).font(.caption).textSelection(.enabled)
+                Text(verbatim:preview.str("text")).font(.body.monospaced()).textSelection(.enabled)
+                HStack {
+                    Button("Save patch…") { patch(preview.str("direction"),save:true) }.accessibilityIdentifier("rig.delivery.patchSave")
+                    Button("Close preview") { preview = [:] }
+                }
+            }
+            if !notice.isEmpty { Text(verbatim:notice) }
+        }
+        .fileExporter(isPresented:$exporting,document:document,contentType:ReviewPatchDocument.readableContentTypes[0],
+                      defaultFilename:filename) { result in
+            switch result {
+            case .success: notice = "Patch saved. No checkout change was applied."
+            case .failure: notice = "Save unconfirmed. Check the destination before trying again."
+            }
+            document = nil
+        }
+    }
+}
 
 struct AdaptiveDeliveryView: View {
     let c:AdaptiveClient
@@ -233,6 +339,18 @@ struct AdaptiveDeliveryView: View {
                     if !draft.str("reviewDigest").isEmpty { Button("Review bundle") { review = true } }
                 }
             }
+            if !draft.obj("reviewedChecks").isEmpty {
+                Panel {
+                    Text("Supplied checks in this review").font(.headline)
+                    Text("Rig ran no tests. Changes or expiry invalidate the private review.")
+                    AdaptiveRows(rows:draft.obj("reviewedChecks").rows("observations")) { row in
+                        Text(verbatim:["trial","stage","checkId","outcome","observer","receiptId"].map { row.str($0) }.joined(separator:" · "))
+                    }
+                }
+            }
+            if draft.str("status") == "reviewed", draft.obj("proof")["current"] as? Bool == true {
+                ReviewedPatchView(c:c,draft:draft).id(draft.obj("proof").str("proofId"))
+            }
             if !["stale","unavailable"].contains(draft.str("status")) {
                 AdaptiveVerificationView(c:c,draft:draft,files:$files,deliveries:list,refreshID:refreshID) { deliveryId in
                     try await load()
@@ -291,6 +409,7 @@ private struct AdaptiveVerificationView: View {
     @State private var previousDelivery = ""
     @State private var assessment:Record = [:]
     @State private var evidenceNotice = ""
+    @State private var reviewingPin = ""
     private var target:Record { ["expectedTaskRevision":c.revision,"deliveryId":draft.str("deliveryId"),"expectedRevision":draft.str("revision")] }
     private var evidenceLimit: Int { previousDelivery.isEmpty ? 12 : 21 }
     private var evidenceRequest: Record {
@@ -319,10 +438,10 @@ private struct AdaptiveVerificationView: View {
                         } }
                     } else {
                         Picker("Toolchain",selection:$toolchain) {
-                            ForEach(["node","python","swift"],id:\.self) { Text($0.capitalized).tag($0) }
+                            ForEach(["node","go","python","swift"],id:\.self) { Text($0.capitalized).tag($0) }
                         }.onChange(of:toolchain) { _,_ in normal = "unit" }
                         Picker("Baseline and candidate check",selection:$normal) {
-                            ForEach(["unit","contract",toolchain == "swift" ? "build" : "typecheck"],id:\.self) { Text($0).tag($0) }
+                            ForEach(["unit","contract",["go","swift"].contains(toolchain) ? "build" : "typecheck"],id:\.self) { Text($0).tag($0) }
                         }
                         Picker("Independent case",selection:$withheld) {
                             ForEach(["negative-case","independent-unit","independent-contract"],id:\.self) { Text($0).tag($0) }
@@ -457,6 +576,25 @@ private struct AdaptiveVerificationView: View {
                             }
                         }
                     }
+                    let selected = assessment.obj("checkReview")
+                    if !selected.str("pin").isEmpty && !draft.str("reviewDigest").isEmpty {
+                        if reviewingPin == selected.str("pin") {
+                            Text("Record the private review with these reports? Changes or expiry will invalidate it.")
+                            HStack {
+                                Button("Confirm review with reports") {
+                                    let fields = target.plus(["reviewDigest":draft.str("reviewDigest"),"checkReview":selected])
+                                    reviewingPin = ""
+                                    c.perform {
+                                        let result = try await c.call("delivery.review",fields,task:true)
+                                        try await didRepair(result.str("deliveryId"))
+                                    }
+                                }.accessibilityIdentifier("rig.delivery.checkReview")
+                                Button("Cancel") { reviewingPin = "" }
+                            }
+                        } else {
+                            Button("Review with supplied checks") { reviewingPin = selected.str("pin") }
+                        }
+                    }
                     let gaps = assessment["gaps"] as? [String] ?? []
                     ForEach(gaps.indices, id: \.self) { index in Text(verbatim: gaps[index]).foregroundStyle(.secondary) }
                     DisclosureGroup("Report targets") {
@@ -466,9 +604,9 @@ private struct AdaptiveVerificationView: View {
                             }
                         }
                     }
-                    if manifest.obj("policy").str("toolchain") == "node", evidence.count < evidenceLimit {
+                    if ["node","go","python"].contains(manifest.obj("policy").str("toolchain")), evidence.count < evidenceLimit {
                         let targets = assessment.rows("reportTargets").filter {
-                            $0.str("deliveryId") == draft.str("deliveryId") && !($0["checks"] as? [String] ?? []).isEmpty
+                            $0.str("deliveryId") == draft.str("deliveryId") && !AdaptiveTapImportView.testChecks($0).isEmpty
                         }
                         if !targets.isEmpty {
                             AdaptiveTapImportView(c: c, fields: evidenceRequest, targets: targets, patchFiles: draft.obj("bundle").rows("files")) { fileId in
@@ -509,8 +647,20 @@ private struct AdaptiveTapImportView: View {
     @State private var review: Review?
     @State private var submitted = false
 
+    static func testChecks(_ target: Record) -> [String] {
+        (target["checks"] as? [String] ?? []).filter { !["build","typecheck"].contains($0) }
+    }
+
     private var checks: [String] {
-        targets.first { $0.str("stage") == stage }?["checks"] as? [String] ?? []
+        Self.testChecks(targets.first { $0.str("stage") == stage } ?? [:])
+    }
+
+    private var reportHint: String {
+        switch fields.obj("policy").str("toolchain") {
+        case "go": "Paste complete go test -json output. Subtests and repeats count separately. An empty package counts as skipped."
+        case "python": "Paste full pytest-json-report output with all tests and stages. Expected failures and unexpected passes count as skipped."
+        default: "Paste complete, flat Node TAP v13 output including the plan and totals."
+        }
     }
 
     private func isDigest(_ value: String) -> Bool {
@@ -561,7 +711,7 @@ private struct AdaptiveTapImportView: View {
     }
 
     var body: some View {
-        DisclosureGroup("Import Node TAP evidence") {
+        DisclosureGroup("Import test report") {
             VStack(alignment: .leading, spacing: 8) {
                 if submitted {
                     Text("Check saved reports for this receipt before importing again.").font(.callout)
@@ -576,7 +726,8 @@ private struct AdaptiveTapImportView: View {
 
     private var editor: some View {
         Group {
-            Text("Paste complete, flat Node TAP v13 output from this delivery. Rig saves the reviewed result and optional diagnostic.").font(.callout)
+            Text(verbatim: reportHint).font(.callout)
+            Text("Use this exact revision. Rig cannot verify who ran the tests.").font(.callout)
             Picker("Stage", selection: $stage) {
                 Text("Choose stage").tag("")
                 ForEach(targets.map { $0.str("stage") }, id: \.self) { Text($0.capitalized).tag($0) }
@@ -599,13 +750,13 @@ private struct AdaptiveTapImportView: View {
                 TextField("Line number in the reported version", text: $diagnosticLine)
                 TextField("Diagnostic message without secrets", text: $diagnosticMessage)
             }
-            Text("Node TAP output").font(.callout)
+            Text("Test output").font(.callout)
             TextEditor(text: $raw).font(.body.monospaced()).frame(minHeight: 110)
-                .accessibilityLabel("Node TAP output")
+                .accessibilityLabel("Test output")
             if raw.utf16.count > 65_536 {
-                Text("Use a TAP report of at most 65,536 UTF-16 units.").font(.callout).foregroundStyle(.orange)
+                Text("Use a report of at most 65,536 UTF-16 units.").font(.callout).foregroundStyle(.orange)
             }
-            Button("Preview TAP import") {
+            Button("Preview test report") {
                 guard let selection else { return }
                 let input = fields.plus(["selection":selection, "raw":raw])
                 c.perform {
@@ -625,7 +776,7 @@ private struct AdaptiveTapImportView: View {
         return VStack(alignment: .leading, spacing: 6) {
             Text("Review supplied check evidence").font(.headline)
             Text(verbatim: "\(result.str("checkId")) · \(report.str("stage")) · \(summary.str("outcome"))")
-            Text("\(summary.int("total")) tests · \(summary.int("passed")) passed · \(summary.int("failed")) failed · \(summary.int("skipped")) skipped or todo")
+            Text("\(summary.int("total")) results · \(summary.int("passed")) passed · \(summary.int("failed")) failed · \(summary.int("skipped")) skipped or todo")
             LabeledContent("Observer", value: report.str("observer"))
             LabeledContent("Receipt", value: result.str("receiptId"))
             LabeledContent("Observed at", value: Date(timeIntervalSince1970: Double(result.int("observedAt")) / 1000)
@@ -642,10 +793,10 @@ private struct AdaptiveTapImportView: View {
                 LabeledContent("Check definition digest", value: result.str("checkDigest"))
                 LabeledContent("Observation time in Unix milliseconds", value: String(result.int("observedAt")))
             }.font(.caption.monospaced()).textSelection(.enabled)
-            Text("Save this normalized receipt in your private project Files, where it is available across tasks. Rig discards the pasted TAP output.")
+            Text("Save this normalized receipt in your private project Files, where it is available across tasks. Rig discards the pasted output.")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
-                Button("Save reviewed TAP evidence") { c.perform {
+                Button("Save reviewed test evidence") { c.perform {
                     guard !submitted else { return }
                     submitted = true
                     let input = reviewed.input.plus(["previewDigest":reviewed.result.str("previewDigest")])

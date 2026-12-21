@@ -1,4 +1,5 @@
 import {capabilities,classify} from './action-registry.ts';
+import {compareFiles} from './delivery/compare-files.ts';
 import {checkoutBasis} from './delivery/basis.ts';
 import {drive,type WorkModels} from './voice-work.ts';
 import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
@@ -492,6 +493,22 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(op.startsWith('goal.'))return goals(db,p,ctx,()=>mapped(p,contextId)).handle(op,a);
     if(op.startsWith('skill.'))return skills(db,p,ctx).handle(op,a);
+    if(op==='delivery.compareFiles'){
+      if(!canUseFiles(p)||ctx.target!=='checkout')missing();
+      const root=db.prepare('SELECT identity,generation FROM root_identity WHERE project_id=?').get(p);
+      const local=registry.get(p);
+      if(!root||!local.available||local.root.startsWith('detached:'))missing();
+      const scope={projectId:p,contextId,workItemId:a.workItemId,taskId:a.taskId,sessionId:ctx.sessionId,
+        principalId:actor,root:local.root,rootIdentity:String(root.identity),checkoutGeneration:String(root.generation)};
+      const patch=delivery(db,p,ctx).handle('delivery.patch',{...a,direction:'forward'});
+      const pin=digest([scope,patch.previewDigest]);
+      if(a.consentId===undefined)return {version:1,root:scope.root,paths:patch.files.map((f:Data)=>f.name),
+        consentId:issue('compare-files',contextId,{pin},60000)};
+      const consent=resolve(a.consentId,'compare-files',contextId);
+      handles.delete(a.consentId);
+      if(consent.pin!==pin)stale();
+      return compareFiles(scope,patch as Parameters<typeof compareFiles>[1]);
+    }
     if(op==='delivery.checkoutPreview'||op==='delivery.checkoutVerify'){
       if(!canUseFiles(p)||ctx.target!=='checkout')missing();
       const root=db.prepare('SELECT identity,generation FROM root_identity WHERE project_id=?').get(p);
@@ -961,7 +978,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
             });
           }
           const result=await dispatch({operation,version:2,requestId:write?rid:randomUUID(),projectId:p,input:{...fields,contextId:a.contextId}},
-            write?{operation:op,projectId:p,check:live}:undefined);
+            write?{operation:op,projectId:p,check:live}:undefined,operation==='delivery.changePreview'?signal:undefined);
           if(write&&operation==='work.save')baseline=version();
           return result;
         }
@@ -1072,7 +1089,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(!check)return preview;
       const request=!repair&&typeRepair(opened,preview,check);
       const key=request&&issue('type-repair',contextId,{binding,request,previewDigest:preview.previewDigest},180_000);
-      return {...preview,typeCheck:{...check,...(key&&{repair:{key,request}})}};
+      return {...preview,typeCheck:{...check,...(key&&{repair:{key,request,expiresAt:Date.now()+180_000}})}};
     }
     let finishGoal:(()=>Data)|undefined;
     if(op==='goal.start'){

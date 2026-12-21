@@ -224,14 +224,16 @@ async function launch(kind:keyof typeof models,signal:AbortSignal,wav?:Buffer,he
 type Worker=Awaited<ReturnType<typeof launch>>;
 type Reply={status?:string;truncated?:boolean;choices?:{finish_reason?:string;truncated?:boolean;
   message?:{content?:string;tool_calls?:unknown[];function_call?:unknown;refusal?:unknown}}[]};
-function rpc(socketPath:string,input?:object){
+function rpc(socketPath:string,input?:object,signal?:AbortSignal){
+  signal?.throwIfAborted();
   const body=input?JSON.stringify(input):'';
   const socket=lstatSync(socketPath);
   if(!socket.isSocket()||socket.uid!==process.getuid?.()||Buffer.byteLength(body)>32768)throw Error('Invalid local request');
   return new Promise<Reply>((resolve,reject)=>{
     const fail=()=>reject(Error('Local model unavailable'));
+    const timeout=AbortSignal.timeout(input?30_000:1000);
     const req=request({socketPath,agent:false,path:input?'/v1/chat/completions':'/health',method:input?'POST':'GET',
-      signal:AbortSignal.timeout(input?30_000:1000),
+      signal:signal?AbortSignal.any([signal,timeout]):timeout,
       headers:{'content-type':'application/json','content-length':Buffer.byteLength(body)}},res=>{
       const chunks:Buffer[]=[];
       let bytes=0;
@@ -248,12 +250,12 @@ function rpc(socketPath:string,input?:object){
     req.on('error',fail);req.end(body);
   });
 }
-async function ready(model:Worker){
+async function ready(model:Worker,signal?:AbortSignal){
   const deadline=Date.now()+20_000;
   while(!model.stopped&&Date.now()<deadline){
-    try{if((await rpc(model.socket)).status==='ok')return}
-    catch{ /* Poll startup only. Never replay a completion. */ }
-    await sleep(100);
+    try{if((await rpc(model.socket,undefined,signal)).status==='ok')return}
+    catch{signal?.throwIfAborted()} // Poll startup only. Never replay a completion.
+    await sleep(100,undefined,{signal});
   }
   throw Error('Local model failed to start');
 }
@@ -380,17 +382,23 @@ export function createVoice({audioOnly=false}={}){
         }finally{speech=undefined}
       });
     },
-    ask(text:string,history:Turn[],context:string,rewrite=false,workspace='',mode?:PromptMode){
+    ask(text:string,history:Turn[],context:string,rewrite=false,workspace='',mode?:PromptMode,signal?:AbortSignal){
       return exclusive(async()=>{
+        signal?.throwIfAborted();
         const input=prompt(text,history,context,rewrite,workspace,mode);
         const worker=await warmChat();
         try{
+          signal?.throwIfAborted();
           worker.expires(55_000);
-          await ready(worker);
-          const reply=answer(await rpc(worker.socket,input),mode);
+          await ready(worker,signal);
+          const reply=answer(await rpc(worker.socket,input,signal),mode);
+          signal?.throwIfAborted();
           worker.expires(60_000);
           return reply;
         }catch{
+          // Abandon only the interrupted request. Keep the engine lock
+          // through socket settlement and leave the shared worker alive.
+          signal?.throwIfAborted();
           await worker.stop();
           throw Error('Local model could not answer');
         }

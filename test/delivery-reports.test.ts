@@ -1,0 +1,126 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {newRegistry} from '../src/registry.ts';
+import {newWorkspace} from '../src/rpc.ts';
+import {digest,type Data} from '../src/contracts.ts';
+import {parseGoSummary,parsePytestSummary} from '../src/delivery/json-test-reports.ts';
+import {buildTapReport} from '../src/delivery/check-import.ts';
+
+const go=(Action:string,Test?:string,Package='sample/cart')=>({Package,Action,Test});
+const stream=(...events:Data[])=>events.map(e=>JSON.stringify(e)).join('\r\n')+'\r\n';
+const start=go('start'),end=go('pass'),run=go('run','TestPrice'),pass=go('pass','TestPrice'),fail=go('fail','TestPrice');
+const sub=go('run','TestPrice/discount'),bad=go('fail','TestPrice/discount');
+const output={...go('output','TestPrice'),Output:'private log text\n'};
+const goFailure=stream(start,run,output,sub,bad,fail,go('fail'));
+const onePass={outcome:'passed',total:1,passed:1,failed:0,skipped:0};
+
+test('Go interleaved packages, parallel subtests, skips and repeated runs retain every result',()=>{
+  const peer=(action:string,test?:string)=>go(action,test,'sample/items');
+  const mixed=stream(start,run,peer('start'),sub,{...sub,Action:'pause'},peer('run','TestPrice'),peer('pass','TestPrice'),
+    peer('pass'),{...sub,Action:'cont'},{...sub,Action:'skip'},output,pass,run,fail,go('fail'));
+  assert.deepEqual(parseGoSummary(mixed),{outcome:'failed',total:4,passed:2,failed:1,skipped:1});
+  assert.deepEqual(parseGoSummary(goFailure),{outcome:'failed',total:2,passed:0,failed:2,skipped:0});
+  assert.deepEqual(parseGoSummary(stream({...start,Time:'2026-11-01T00:00:00.123456Z'},run,{...pass,Elapsed:0.01},end)),onePass);
+  for(const raw of [stream(start,go('skip')),stream(start,end),stream(start,run,{...pass,Action:'skip'},end),
+    stream(start,run,pass,end,peer('start'),peer('skip'))])assert.equal(parseGoSummary(raw).outcome,'unavailable');
+});
+
+test('Go rejects cancellation, incomplete tests, interrupted packages, mismatches and duplicate fields',()=>{
+  for(const raw of ['',stream(start),stream(start,run,end),stream(start,run,pass),stream(run,pass,end),
+    stream(start,run,output,go('fail')),stream(start,run,go('cancel','TestPrice'),pass,end),
+    stream(start,run,{...output,Output:'panic: test timed out after 1s\n'},pass,end),
+    stream(start,run,{...output,Output:'[output truncated]\n'},pass,end),
+    stream(start,run,pass,end,start),stream(start,run,run,pass,end),stream(start,run,pass,pass,end),
+    stream(start,sub,bad,go('fail')),stream(start,run,sub,bad,pass,go('fail')),
+    stream(start,run,sub,pass,bad,go('fail')),stream(start,run,fail,end),
+    stream(start,run,go('pause','TestPrice'),pass,end),stream(start,run,go('cont','TestPrice'),pass,end),
+    stream(start,run,pass,end,go('start',undefined,'sample/other')),stream(start,{...go('fail'),FailedBuild:'build'}),
+    stream(start,run,pass,end).replace('"Action":"pass"','"Action":"fail","Action":"pass"'),
+    stream(start,run,pass,end).slice(0,-3),stream(start,run,{...pass,Elapsed:-1},end)])
+    assert.throws(()=>parseGoSummary(raw),{status:400});
+});
+
+const ok={outcome:'passed',duration:0.01};
+const row={nodeid:'test_cart.py::test_discount',outcome:'passed',setup:ok,call:ok,teardown:ok};
+const python={exitcode:0,summary:{total:1,collected:1,passed:1},tests:[row]};
+const pytest=(outcome:string,changes:Data,exitcode=0)=>JSON.stringify({...python,exitcode,
+  summary:{total:1,collected:1,[outcome]:1},tests:[{...row,outcome,...changes}]});
+test('pytest requires complete collection, matching totals, phases and exit status',()=>{
+  assert.deepEqual(parsePytestSummary(JSON.stringify(python)),onePass);
+  assert.equal(parsePytestSummary(pytest('failed',{call:{outcome:'failed'}},1)).outcome,'failed');
+  assert.equal(parsePytestSummary(pytest('error',{teardown:{outcome:'failed'}},1)).outcome,'failed');
+  assert.equal(parsePytestSummary(pytest('skipped',{setup:{outcome:'skipped'},call:undefined})).outcome,'unavailable');
+  assert.equal(parsePytestSummary(pytest('xfailed',{call:{outcome:'skipped'}})).outcome,'unavailable');
+  assert.equal(parsePytestSummary(pytest('xpassed',{})).outcome,'unavailable');
+  for(const changes of [{exitcode:1},{exitcode:2},{tests:undefined},{tests:[{...row,teardown:undefined}]},
+    {tests:[{...row,call:{outcome:'failed'}}]},{collectors:[{outcome:'failed'}]},
+    {summary:{...python.summary,collected:2,deselected:1}},{summary:{...python.summary,failed:1}},
+    {tests:[row,row],summary:{total:2,collected:2,passed:2}}])
+    assert.throws(()=>parsePytestSummary(JSON.stringify({...python,...changes})),{status:400});
+});
+
+test('report formats match the selected test check and only the normalized result survives',()=>{
+  const target={schemaVersion:1,kind:'delivery-checks',deliveryId:randomUUID(),revision:'1',bundleDigest:digest('bundle'),
+    manifestDigest:digest('manifest'),contentDigest:digest('content'),stage:'candidate',checks:['unit','build','typecheck']};
+  const selection={stage:'candidate',checkId:'unit',checkDigest:digest('test'),receiptId:'test',observer:'dev',observedAt:1};
+  const raw=JSON.stringify({...python,environment:{private:'private log text'}});
+  const normalized=buildTapReport(target,selection,raw,1,'python');
+  assert.deepEqual(normalized.summary,onePass);
+  assert.doesNotMatch(JSON.stringify(normalized),/test_cart|private log text/);
+  for(const wrong of ['go','node','swift'])assert.throws(()=>buildTapReport(target,selection,raw,1,wrong));
+  for(const checkId of ['typecheck','build'])assert.throws(()=>buildTapReport(target,{...selection,checkId},raw,1,'python'));
+  assert.throws(()=>buildTapReport(target,selection,raw+' '.repeat(65536),1,'python'));
+  const tap='TAP version 13\nok 1 - sample\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 0.12\n';
+  assert.deepEqual(buildTapReport(target,selection,tap,1,'node').summary,onePass);
+  assert.throws(()=>buildTapReport(target,selection,tap,1,'go'));
+});
+
+test('Go receipt revalidates raw bytes and observer before saving and opens one private repair',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'rig-reports-')),root=join(dir,'sample');
+  mkdirSync(root);
+  const store=newRegistry(join(dir,'store.sqlite'),'fixture'),dispatch=newWorkspace(store,dir);
+  t.after(()=>{dispatch.close();store.close();rmSync(dir,{recursive:true,force:true})});
+  const projectId=store.add(root,'Cart').id;
+  const {contextId}=await dispatch({version:2,operation:'project.list',requestId:randomUUID(),input:{}});
+  const call=(operation:string,input:Data)=>dispatch({version:2,operation,requestId:randomUUID(),projectId,input:{...input,contextId}});
+  const {workItemId}=await call('work.create',{title:'Check prices',kind:'feature'});
+  const {taskId}=await call('task.create',{workItemId,expectedRevision:'1',target:'checkout',objective:'Review a discount'});
+  const {sessionId}=await call('session.open',{taskId,workItemId});
+  const scope={workItemId,taskId,sessionId},edit={...scope,expectedTaskRevision:'1'};
+  const source='package cart\nconst Price = ';
+  const {fileId}=await call('file.import',{...scope,name:'cart.go',kind:'source',text:source+'100\n'});
+  const {baseDigest}=await call('file.open',{...scope,fileId});
+  await call('file.saveDraft',{...edit,fileId,baseDigest,expectedRevision:'0',text:source+'80\n'});
+  const delivery=await call('delivery.prepare',{...edit,repository:'sample/cart',base:'main',head:'cart/discount',fileIds:[fileId],
+    plan:{summary:'Discount cart',risks:['Wrong rate'],checks:['unit']},critique:{findings:[],openQuestions:[]},
+    pr:{title:'Adjust cart price',body:'Reduce cart price.',rollback:'Restore prior price.'}});
+  const policy={toolchain:'go',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:30,maxOutputBytes:4096};
+  const key={...edit,deliveryId:delivery.deliveryId,expectedRevision:delivery.revision,policy};
+  const selection={stage:'candidate',checkId:'unit',checkDigest:digest('unit'),receiptId:'cart-1',observer:'dev',observedAt:Date.now(),
+    diagnostic:{fileId,line:2,message:'A discount should leave 90.'}};
+  const input={...key,selection,raw:goFailure};
+  const preview=await call('delivery.tapPreview',input);
+  assert.equal(preview.summary.outcome,'failed');
+  const save={...input,previewDigest:preview.previewDigest};
+  await assert.rejects(call('delivery.tapSave',{...save,raw:goFailure.replace('private','changed')}),{status:409});
+  await assert.rejects(call('delivery.tapSave',{...save,selection:{...selection,observer:'other'}}),{status:409});
+  const saved=await call('delivery.tapSave',save);
+  const receipt=await call('file.open',{...scope,fileId:saved.fileId});
+  assert.deepEqual(JSON.parse(receipt.text),preview.report);
+  assert.doesNotMatch(receipt.text,/private log text|TestPrice|sample\/cart/);
+  const assess={...key,evidenceFileIds:[saved.fileId]};
+  const report=await call('delivery.assessChecks',assess);
+  assert.equal(report.executionAllowed,false);
+  assert.equal(report.applicationAllowed,false);
+  const repair={...assess,assessmentDigest:report.assessmentDigest,receiptId:selection.receiptId,text:source+'90\n'};
+  const change=await call('delivery.repairPreview',repair);
+  const next=await call('delivery.repairSave',{...repair,previewDigest:change.previewDigest});
+  assert.equal(next.verification,'retest_required');
+  assert.equal(next.executionAllowed,false);
+  assert.equal((await call('file.open',{...scope,fileId})).text,repair.text);
+  await assert.rejects(call('delivery.tapPreview',input),{status:409});
+});

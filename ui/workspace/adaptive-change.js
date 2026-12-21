@@ -127,10 +127,16 @@ export async function changeAction(s,action,form,call,binding){
   }
 }
 
+export const testReportFormats={node:'Node TAP',go:'go test -json',python:'pytest-json-report'};
 export function tapView(s,t){
   const {btn,submit,field,area,select,esc,json}=t;
   const cancel=btn('tap-close','Back to evidence');
   const {preview}=s.tap;
+  const {toolchain}=s.manifest.policy;
+  const format=testReportFormats[toolchain];
+  const hint=toolchain==='go'?'Include every package from start to finish. Each test, subtest and repeat counts separately. An empty package counts as one skipped result.':
+    toolchain==='python'?'Include all collected tests and their stages. Expected failures and unexpected passes count as skipped.':
+    'Use flat Node TAP v13 with numbered results, the trailing plan and totals.';
   if(preview){
     const {report,summary}=preview;
     return `<article class="ad-card ad-fields"><h3>${esc(report.stage)} · ${esc(summary.outcome)}</h3>
@@ -140,14 +146,14 @@ export function tapView(s,t){
       <div class="ad-actions">${btn('tap-save','Save check receipt',{primary:true})}${cancel}</div></article>`;
   }
   const checks=s.checkReport.reportTargets.filter(row=>row.deliveryId===s.delivery.deliveryId)
-    .flatMap(row=>row.checks.map(id=>[row.stage+'/'+id,row.stage+' · '+id]));
-  return `<form data-ad-form="tap-preview" class="ad-section ad-fields"><h3>Import Node TAP</h3>
-    <p>Use complete, flat Node TAP v13 output from a run against this exact revision. Rig cannot verify who ran the tests.</p>
+    .flatMap(row=>row.checks.filter(id=>!['build','typecheck'].includes(id)).map(id=>[row.stage+'/'+id,row.stage+' · '+id]));
+  return `<form data-ad-form="tap-preview" class="ad-section ad-fields"><h3>Import ${esc(format)}</h3>
+    <p>Paste complete output from this exact revision. ${hint} Rig cannot verify who ran the tests.</p>
     ${select('target','Stage and check',checks)}
     ${field('checkDigest','Check definition SHA-256','','required pattern="[a-f0-9]{64}"')}
     <div class="ad-form-grid">${field('observer','Observer ID','','required') }${field('receiptId','Unique receipt ID','','required')}</div>
     ${field('observedAt','Observation time in Unix milliseconds','','type="number" required min="1"')}
-    ${area('raw','TAP output','','required maxlength="65536" spellcheck="false"')}
+    ${area('raw',format+' output','','required maxlength="65536" spellcheck="false"')}
     <details class="ad-fields"><summary>Optional failure location for repair</summary>
       ${select('fileId','File',[['','No location'],...s.delivery.bundle.files.map(f=>[f.fileId,f.name])])}
       ${field('line','Line','','type="number" min="1"') }${field('message','Failure summary')}</details>

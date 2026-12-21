@@ -23,6 +23,22 @@ import {modelRoutes} from './model/routes.ts';
 import type {ResearchAdvisor} from './retrieval/shortlist.ts';
 import {checkWav} from '../scripts/voice.ts';
 import {isRecord,type Data} from './contracts.ts';
+import type {LocalCode} from './voice-work.ts';
+
+function coordinatedSource(text:string,original:string){
+  const source=decode(original);
+  only(source,'requirement targets');
+  if(source.requirement!==undefined)textField(source.requirement,6000,true);
+  if(!Array.isArray(source.targets)||!source.targets.length||source.targets.length>6)throw Error();
+  for(const [i,target] of source.targets.entries()){
+    only(target,'slot kind text');
+    if(target.slot!==i+1||!['source','test','contract'].includes(target.kind))throw Error();
+    textField(target.text,6000,true);
+  }
+  if([text,original,source.requirement??'',...source.targets.map(t=>t.text)].some(sensitiveModelInput))
+    throw Error('Remove sensitive values from the selected inputs.');
+  return {requirement:source.requirement,targets:source.targets};
+}
 
 function mediaInput(q:Data){
   only(q,'revision role text mime data');
@@ -114,18 +130,8 @@ export function voiceService(enabled:boolean,audioOnly=false){
       const text=textField(q.text,1000),original=textField(q.context,6000,true);
       if(q.format!==undefined){
         if(q.format!=='coordinated-v1'||q.critique!==undefined||q.references!==undefined||q.pairVersion!==undefined)throw Error();
-        const source=decode(original);
-        only(source,'requirement targets');
-        if(source.requirement!==undefined)textField(source.requirement,6000,true);
-        if(!Array.isArray(source.targets)||!source.targets.length||source.targets.length>6)throw Error();
-        for(const [i,target] of source.targets.entries()){
-          only(target,'slot kind text');
-          if(target.slot!==i+1||!['source','test','contract'].includes(target.kind))throw Error();
-          textField(target.text,6000,true);
-        }
-        if([text,original,source.requirement??'',...source.targets.map(t=>t.text)].some(sensitiveModelInput))
-          throw Error('Remove sensitive values from the selected inputs.');
-        const request={system:coordinatedInstruction,text:coordinatedPrompt(text,{requirement:source.requirement,targets:source.targets}),coordinatedSlots:source.targets.length};
+        const source=coordinatedSource(text,original);
+        const request={system:coordinatedInstruction,text:coordinatedPrompt(text,source),coordinatedSlots:source.targets.length};
         const result=await prompt('code',request,()=>engine!.ask(text,[],original,false,'','coordinated'),signal);
         routes.check(q);
         return result;
@@ -275,6 +281,27 @@ export function voiceService(enabled:boolean,audioOnly=false){
       return {revision,connectors:config.connectors};
     },
     settings:routes.workSettings,
+    localCode(revision:string,approval?:string):LocalCode|undefined{
+      if(!enabled||!engine||!workModels.available(revision,approval)||!routes.enabled('code'))return;
+      const route=routes.settings().config.routes.code;
+      if(route?.provider!=='builtin')return;
+      // Voice has no authority to send a source selection to a configured
+      // endpoint. Use the selected on-device engine directly, with no fallback.
+      return {model:route.model,async generate(request,signal){
+        signal?.throwIfAborted();
+        if(busy||!workModels.available(revision,approval)||request.format!=='coordinated-v1')throw Error();
+        const text=textField(request.text,1000),context=textField(request.context,6000);
+        const {requirement,targets}=coordinatedSource(text,context);
+        if(requirement!==undefined||targets.length!==2||targets.some(t=>t.kind!=='source'))throw Error();
+        busy=true;
+        try{
+          const result=await engine.ask(text,[],context,false,'','coordinated',signal);
+          signal?.throwIfAborted();
+          if(!workModels.available(revision,approval))throw Error();
+          return result;
+        }finally{busy=false}
+      }};
+    },
     available(revision:string,approval?:string){
       const state=status();
       return !!engine&&state.revision===revision&&

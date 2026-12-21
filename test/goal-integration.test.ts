@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {readFileSync,chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {digest} from '../src/contracts.ts';
+import {deliveryReadiness} from '../src/voice-delivery.ts';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {mcpService,readSchema} from '../fixtures/lab/services.ts';
@@ -2001,4 +2002,134 @@ test('structured evidence preserves rows and heading context for reviewed Chat, 
       assert.equal(preview.passages[0].text,text);
     }
   }
+});
+
+test('portable Git patch revalidates the exact review and applies in check-only mode both ways',async t=>{
+  const {call,root,edit,scope,file}=await pilot(t);
+  const cases=[
+    {name:'prices.ts',before:'export const price=20;',after:'export const price=22;'},
+    {name:'src/État du stock.txt',before:'café\r\navant\r\n',after:'café\r\naprès\r\n'},
+    {name:'docs/price notes.md',before:'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n',after:'one\ntwo\nthree\nfour\n6\n7\n8\n'}
+  ];
+  for(const dir of ['src','docs'])mkdirSync(join(root,dir));
+  const fileIds=[];
+  for(const row of cases){
+    const fileId=await file(row.name,row.before);
+    fileIds.push(fileId);
+    writeFileSync(join(root,row.name),row.before);
+    await call('file.saveDraft',{...edit,fileId,baseDigest:(await call('file.open',{...scope,fileId})).baseDigest,expectedRevision:'0',text:row.after});
+  }
+  const d=await call('delivery.prepare',{...edit,repository:'inventory/prices',base:'main',head:'update',fileIds,
+    plan:{summary:'Raise price',risks:[],checks:['prices']},critique:{findings:[],openQuestions:[]},
+    pr:{title:'Prices',body:'Update unit price.',rollback:'Review earlier prices.'}});
+  const key={...edit,deliveryId:d.deliveryId,expectedRevision:d.revision};
+  await assert.rejects(call('delivery.patch',{...key,direction:'forward',proofId:randomUUID()}),{status:409});
+  const reviewed=await call('delivery.review',{...key,reviewDigest:d.reviewDigest});
+  const fields={...key,expectedRevision:reviewed.revision,proofId:reviewed.proof.proofId,direction:'forward'};
+  const patch=await call('delivery.patch',fields);
+  const confirmed=await call('delivery.patch',{...fields,previewDigest:patch.previewDigest});
+  assert.equal(patch.sha256,confirmed.sha256);
+  assert.equal(patch.byteLength,Buffer.byteLength(confirmed.text));
+  assert.equal(patch.applicationAllowed,false);
+  assert.equal(patch.executionAllowed,false);
+  assert.ok(!patch.text.includes(root));
+  assert.equal((patch.text.match(/^diff --git /gm)??[]).length,3);
+  assert.match(patch.text,/No newline at end of file/);
+  const dryRun=(text:string)=>execFileSync('git',['apply','--no-index','--check','-'],{
+    cwd:root,input:text,env:{PATH:process.env.PATH,HOME:root,GIT_CONFIG_NOSYSTEM:'1',GIT_CEILING_DIRECTORIES:root}});
+  dryRun(confirmed.text);
+  for(const row of cases){
+    assert.equal(readFileSync(join(root,row.name),'utf8'),row.before);
+    writeFileSync(join(root,row.name),row.after);
+  }
+  await assert.rejects(call('delivery.patch',{...fields,direction:'reverse',previewDigest:patch.previewDigest}),{status:409});
+  await assert.rejects(call('delivery.patch',{...fields,proofId:randomUUID()}),{status:409});
+  const reverse=await call('delivery.patch',{...fields,direction:'reverse'});
+  dryRun(reverse.text);
+  assert.deepEqual(patch.files.map((f:Data)=>f.fromSha256),reverse.files.map((f:Data)=>f.toSha256));
+  for(const row of cases)assert.equal(readFileSync(join(root,row.name),'utf8'),row.after);
+  const changed=await call('file.open',{...scope,fileId:fileIds[0]});
+  await call('file.saveDraft',{...edit,fileId:fileIds[0],baseDigest:changed.baseDigest,expectedRevision:changed.draftRevision,text:'export const price=19;'});
+  await assert.rejects(call('delivery.patch',{...fields,previewDigest:patch.previewDigest}),{status:409});
+});
+
+test('private comparison reads only the reviewed bytes once and identifies independent local edits',async t=>{
+  const {call,key,d,fileId,scope,edit,account,root,name,before,after,dir}=await candidate(t);
+  if(!account.capabilities.includes('folder.v1'))return t.skip('Needs native descriptor support.');
+  const review=await call('delivery.review',{...key,reviewDigest:d.reviewDigest});
+  const input={...key,expectedRevision:review.revision,proofId:review.proof.proofId};
+  const compare=(consentId?:string)=>call('delivery.compareFiles',{...input,consentId});
+  const {consentId,paths}=await compare();
+  assert.deepEqual(paths,[name]);
+  const path=join(root,name);
+  writeFileSync(path,before);
+  const existing=await call('folder.grant',{...scope,consentId:(await call('folder.prompt',scope)).consentId});
+  assert.equal((await compare(consentId)).files[0].state,'original');
+  await assert.rejects(compare(consentId),{status:409});
+  await call('folder.list',{...scope,grantId:existing.grantId,directoryId:existing.rootDirectoryId});
+  for(const [text,state] of [[after,'proposed'],['const localNote="keep this";','different']]){
+    writeFileSync(path,text);
+    const result=await compare((await compare()).consentId);
+    assert.equal(result.applicationAllowed,false);
+    assert.equal(result.files[0].state,state);
+    assert.ok(!JSON.stringify(result).includes('localNote'));
+    assert.equal(readFileSync(path,'utf8'),text);
+  }
+  rmSync(path);
+  const outside=join(dir,'outside');
+  writeFileSync(outside,after);
+  symlinkSync(outside,path);
+  const symlink=await compare();
+  await assert.rejects(compare(symlink.consentId),{status:409});
+  await assert.rejects(compare(symlink.consentId),{status:409});
+  const stale=await compare();
+  await call('file.saveDraft',{...edit,fileId,baseDigest:(await call('file.open',{...scope,fileId})).baseDigest,expectedRevision:'1',text:'let replicas=4;'});
+  await assert.rejects(compare(stale.consentId),{status:409});
+});
+
+test('private review pins only complete matching reports and a changed receipt withdraws the patch',async t=>{
+  const {call,d,scope,file,key,restart}=await candidate(t);
+  const policy={toolchain:'go',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:16384};
+  const evidenceFileIds:string[]=[];
+  const assess=()=>call('delivery.assessChecks',{...key,policy,evidenceFileIds});
+  const empty=await assess();
+  assert.equal(empty.checkReview,undefined);
+  for(const {checks,...target} of empty.reportTargets){
+    const checkId=checks[0],observer=target.stage==='withheld'?'independent':'author';
+    const check={receiptId:'sample-'+target.stage,checkId,checkDigest:digest(checkId),observedAt:Date.now(),
+      outcome:target.stage==='baseline'?'failed':'passed'};
+    evidenceFileIds.push(await file(target.stage+'.json',JSON.stringify({...target,observer,checks:[check]}),'ci'));
+  }
+  const {checkReview}=await assess();
+  assert.equal(checkReview.version,1);
+  const review=(selection:Data)=>call('delivery.review',{...key,reviewDigest:d.reviewDigest,checkReview:selection});
+  await assert.rejects(review({...checkReview,pin:digest('another assessment')}),{status:409});
+  await assert.rejects(review({...checkReview,evidenceFileIds:evidenceFileIds.slice(1)}),{status:409});
+  const reviewed=await review(checkReview);
+  assert.equal(reviewed.reviewedChecks.observations.length,3);
+  const spoken=deliveryReadiness(reviewed,'checks');
+  assert.match(spoken.summary,/Rig ran no tests.*3 supplied go observations.*2 reported passes/);
+  assert.equal(reviewed.status,'reviewed');
+  assert.deepEqual(reviewed.proof.effects,[]);
+  await restart();
+  const reopen=()=>call('delivery.get',{...scope,deliveryId:key.deliveryId});
+  assert.deepEqual((await reopen()).reviewedChecks,reviewed.reviewedChecks);
+  const fields={...key,expectedRevision:reviewed.revision,proofId:reviewed.proof.proofId,direction:'forward'};
+  const patch=await call('delivery.patch',fields);
+  const advance=t.mock.method(Date,'now',()=>reviewed.reviewedChecks.expiresAt+1);
+  try{
+    const expired=await reopen();
+    assert.equal(expired.proof.current,false);
+    assert.equal(expired.reviewedChecks,undefined);
+    await assert.rejects(call('delivery.patch',fields),{status:409});
+  }finally{advance.mock.restore()}
+  const fileId=evidenceFileIds[1];
+  const receipt=await call('file.open',{...scope,fileId});
+  await call('file.replace',{...scope,fileId,expectedRevision:receipt.revision,baseDigest:receipt.baseDigest,
+    text:receipt.base.replace('sample-candidate','different-receipt')});
+  const stale=await reopen();
+  assert.equal(stale.status,'stale');
+  assert.equal(stale.reviewedChecks,undefined);
+  assert.equal(stale.proof.current,false);
+  await assert.rejects(call('delivery.patch',{...fields,previewDigest:patch.previewDigest}),{status:409});
 });

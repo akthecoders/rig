@@ -842,6 +842,26 @@ async function linkExercise(){
   assert.ok((await links.innerText()).includes(ticket));
   await links.locator('summary').click();
   assert.ok((await links.innerText()).includes(reviewed.proof.proofId));
+  const act=name=>page.locator('[data-ad-action="'+name+'"]').first().click();
+  assert.equal(await page.locator('[data-patch-panel]').count(),0);
+  await act('delivery-review-open');
+  await act('delivery-review');
+  await act('delivery-patch-forward');
+  const panel=page.locator('[data-patch-panel]');
+  await panel.getByText(/SHA-256/).waitFor();
+  const downloaded=page.waitForEvent('download');
+  await act('delivery-patch-download');
+  const artifact=await downloaded;
+  const patch=readFileSync(await artifact.path());
+  assert.match(patch.toString(),/^diff --git a\/read.js b\/read.js\n/);
+  assert.ok(!patch.toString().includes('write.js'));
+  assert.ok(artifact.suggestedFilename().endsWith(createHash('sha256').update(patch).digest('hex').slice(0,12)+'.patch'));
+  await act('delivery-patch-reverse');
+  await panel.locator('pre').filter({hasText:'-const labels=true;'}).waitFor();
+  await act('delivery-patch-close');
+  await act('delivery-compare-files');
+  await panel.getByText(/Read these files once/).waitFor();
+  await act('delivery-compare-close');
   const tasks=(await call('inbox.list',{state:'all'})).items;
   const index=tasks.findIndex(t=>t.taskId===scope.taskId);
   assert.ok(index>=0);
@@ -849,9 +869,10 @@ async function linkExercise(){
   let output='';
   terminal.stdout.on('data',chunk=>output+=chunk);
   terminal.stderr.resume();
-  terminal.stdin.end('/work\n/work '+(index+1)+'\n/deliveries\n/delivery 1\n/quit\n');
+  terminal.stdin.end('/work\n/work '+(index+1)+'\n/deliveries\n/delivery 1\n/delivery patch\n/delivery patch bytes confirm\n/quit\n');
   const [exit]=await once(terminal,'close');
   assert.equal(exit,0);
+  assert.ok(output.includes(patch.toString('base64')),'Studio patch bytes differ from the Chrome download.');
   for(const detail of [ticket,first.deliveryId,reviewed.proof.proofId])assert.ok(output.includes(detail),detail);
   assert.match(output,/Follows "daylist\/write" · private review order/);
   // Inspect the destination review with only the assigned backup active.
@@ -879,7 +900,7 @@ async function linkExercise(){
     assert.equal(contacts,0);
   }finally{server.closeAllConnections();server.close()}
   assert.deepEqual(errors,[]);
-  console.log('Daylist · Linked review order, requirement and receipt in Studio and Chrome and backup-only journey preview verified.');
+  console.log('Daylist · Linked reviews and identical Git patch bytes in Chrome and Studio, reverse preview, canceled comparison and backup-only journey preview verified.');
 }
 
 async function browserExercise(route){
@@ -1030,8 +1051,27 @@ async function browserExercise(route){
     await report.getByText(/repair-candidate/).first().waitFor();
     assert.ok(await added.isChecked()&&await added.isEnabled());
     for(const id of target.evidenceFileIds)assert.ok(await check(id).isChecked()&&await check(id).isDisabled());
+    await record(revised,fileIds[0],'repair','withheld',0);
+    await record(revised,fileIds[0],'repair','retest',0);
+    await act('delivery-checks-open');
+    for(const id of revised.evidenceFileIds.slice(-2))await check(id).check();
+    await submit('delivery-assess-checks');
+    await act('delivery-checked-open');
+    await act('delivery-checked-save');
+    const reviewed=page.locator('[data-reviewed-checks]');
+    await reviewed.getByText(/repair-retest/).waitFor();
+    await act('delivery-refresh');
+    await reviewed.getByText(/candidate-withheld/).waitFor();
+    const stored=await call('delivery.get',{...scope,deliveryId:revised.deliveryId});
+    assert.equal(stored.reviewedChecks.status,'reported_repair_for_review');
+    assert.equal(stored.reviewedChecks.observations.length,6);
+    assert.ok(stored.proof.current);
+    await act('delivery-patch-forward');
+    const patch=page.locator('[data-patch-panel] pre');
+    await patch.waitFor();
+    for(const id of fileIds)assert.ok((await patch.innerText()).includes(stored.bundle.files.find(row=>row.fileId===id).name));
     assert.deepEqual(errors,[]);
-    console.log('Chrome · Two-file review, failed check, private repair and original and new evidence selections verified.');
+    console.log('Chrome · The repaired Todo review retained all six observations after refresh and opened the matching two-file Git patch.');
   }catch(error){
     console.error('Delivery status:',await page.locator('.ad-banner').first().textContent({timeout:400}).catch(()=>'Unavailable'));
     throw error;

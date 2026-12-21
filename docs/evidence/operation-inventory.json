@@ -575,6 +575,38 @@
       ]
     },
     {
+      "operation": "delivery.designList",
+      "effect": "inspect",
+      "authority": "current access",
+      "boundary": "scoped view",
+      "postcondition": "current revision or absence",
+      "recovery": "reopen the current scope",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
+      "operation": "delivery.designRead",
+      "effect": "inspect",
+      "authority": "current access",
+      "boundary": "scoped view",
+      "postcondition": "current revision or absence",
+      "recovery": "reopen the current scope",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
       "operation": "delivery.get",
       "effect": "inspect",
       "authority": "current access",
@@ -3205,6 +3237,8 @@
         "delivery.changePreview",
         "delivery.changeSave",
         "delivery.compareFiles",
+        "delivery.designList",
+        "delivery.designRead",
         "delivery.get",
         "delivery.list",
         "delivery.manifest",
@@ -3320,10 +3354,30 @@
         {
           "path": "mac/Sources/HarnessMac/AdaptiveCoordinatedChange.swift",
           "controls": [
+            "rig.delivery.designList",
+            "rig.delivery.designRead",
             "rig.delivery.reviewTypeRepair",
             "rig.delivery.sendChange"
           ],
           "classified": [
+            {
+              "name": "rig.delivery.designList",
+              "operations": [
+                "delivery.designList"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.delivery.designList · delivery.designList",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "rig.delivery.designRead",
+              "operations": [
+                "delivery.designRead"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.delivery.designRead · delivery.designRead",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
             {
               "name": "rig.delivery.reviewTypeRepair",
               "operations": [],
@@ -3343,23 +3397,30 @@
             }
           ],
           "handlerSites": [
-            163,
-            167,
-            190,
-            204,
-            209,
-            215,
-            217,
-            227,
+            231,
             235,
-            243,
-            246,
-            248,
+            258,
+            272,
             277,
-            279,
-            309,
-            331,
-            333
+            284,
+            286,
+            297,
+            325,
+            327,
+            333,
+            337,
+            345,
+            368,
+            405,
+            413,
+            421,
+            424,
+            426,
+            461,
+            463,
+            493,
+            515,
+            517
           ],
           "component": {
             "intent": "Review a private patch and reconcile supplied delivery observations",
@@ -3367,9 +3428,9 @@
             "recovery": "check the delivery revision or reconciliation status",
             "automaticReplay": false
           },
-          "handlerLines": 17,
-          "handlerDigest": "6137554f2c5741916f7ec82d0069a4b040564b1117b37e77d6613b821cc10f03",
-          "reviewedSourceDigest": "998f8770dbcb29e96a19dd506a52f0583437242c4c3457dbaf7841d5f512a8c2"
+          "handlerLines": 24,
+          "handlerDigest": "ed39ac4222ce446679723a1b406c35304ba2707bd8d11d9f65ec7b99fa2b4573",
+          "reviewedSourceDigest": "8f5430f23b5b804c4682fc00a322bdcda3cd1d9024f568c30887d2e03a182bd4"
         },
         {
           "path": "mac/Sources/HarnessMac/AdaptiveDelivery.swift",
@@ -4801,6 +4862,8 @@
         "delivery.changeSave",
         "delivery.compareFiles",
         "delivery.correlate",
+        "delivery.designList",
+        "delivery.designRead",
         "delivery.get",
         "delivery.list",
         "delivery.manifest",
@@ -4931,6 +4994,9 @@
           "controls": [
             "change-cancel-request",
             "change-close",
+            "change-design-clear",
+            "change-design-list",
+            "change-design-read",
             "change-edit",
             "change-model",
             "change-open",
@@ -4958,6 +5024,31 @@
               "boundary": "current client window",
               "effect": "change-close · edit or review pending input",
               "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "change-design-clear",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "change-design-clear · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "change-design-list",
+              "operations": [
+                "delivery.designList"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "change-design-list · delivery.designList",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "change-design-read",
+              "operations": [
+                "delivery.designRead"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "change-design-read · delivery.designRead",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "change-edit",
@@ -5063,23 +5154,28 @@
             }
           ],
           "handlerSites": [
-            27,
-            54,
-            64,
-            66,
-            67,
-            73,
-            74,
-            75,
-            76,
-            77,
-            85,
-            88,
-            115,
+            30,
+            32,
+            89,
+            116,
+            127,
+            129,
+            130,
+            135,
+            143,
+            144,
+            154,
+            155,
+            156,
+            157,
+            158,
             166,
-            167,
-            168,
-            178
+            169,
+            198,
+            249,
+            250,
+            251,
+            261
           ],
           "component": {
             "intent": "Choose a goal, context source, skill or delivery and review transitions",
@@ -5087,9 +5183,9 @@
             "recovery": "reopen the selected item and reconcile its revision",
             "automaticReplay": false
           },
-          "handlerLines": 17,
-          "handlerDigest": "4984530693f1a04e2cb6f544dc8e223fb29f2ac8e13f984f965f6bde848cf102",
-          "reviewedSourceDigest": "dd46ba7b06c5c8f2bdec36e912fb77cc2f6b77929860c8351e4b279c02b44752"
+          "handlerLines": 22,
+          "handlerDigest": "b58b345ca4ed7966e40ebaff3a10319951fd92887868ad0c2d849164ffe09b29",
+          "reviewedSourceDigest": "8c2dffb5b1f43c0500e505184f937835d83bd7b7cdda6d3595df5611c5c9cffd"
         },
         {
           "path": "ui/workspace/adaptive-knowledge.js",
@@ -6555,6 +6651,9 @@
         {
           "path": "ui/workspace/adaptive.js",
           "controls": [
+            "change-design-clear",
+            "change-design-list",
+            "change-design-read",
             "close",
             "pane",
             "prep-correlate",
@@ -6573,6 +6672,31 @@
             "research-widen"
           ],
           "classified": [
+            {
+              "name": "change-design-clear",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "change-design-clear · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "change-design-list",
+              "operations": [
+                "delivery.designList"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "change-design-list · delivery.designList",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "change-design-read",
+              "operations": [
+                "delivery.designRead"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "change-design-read · delivery.designRead",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
             {
               "name": "close",
               "operations": [],
@@ -6743,15 +6867,18 @@
             241,
             247,
             299,
+            314,
             315,
-            420,
-            434,
-            435,
-            456,
-            470,
-            502,
-            503,
-            517
+            316,
+            318,
+            424,
+            438,
+            439,
+            460,
+            474,
+            506,
+            507,
+            521
           ],
           "component": {
             "intent": "Choose a goal, context source, skill or delivery and review transitions",
@@ -6759,9 +6886,9 @@
             "recovery": "reopen the selected item and reconcile its revision",
             "automaticReplay": false
           },
-          "handlerLines": 31,
-          "handlerDigest": "b52c6f27673699b7581bcf10a27f059c080927bf67c91891b9df22f30566790a",
-          "reviewedSourceDigest": "d8d21ddb5fbe84220b59100a8904d6481b63f96507a166e19b9ebdaa434f0b07"
+          "handlerLines": 34,
+          "handlerDigest": "0ea4f4d0ae5b923d629d193a387f3cf11bbc2290536a713ec335a28b74784543",
+          "reviewedSourceDigest": "ad05d7844b0089faa9239ddbdbac1bfa4a646a5ebf15027934e510ae466951bf"
         },
         {
           "path": "ui/workspace/app.js",
@@ -10446,6 +10573,8 @@
         "delivery.changeSave",
         "delivery.compareFiles",
         "delivery.correlate",
+        "delivery.designList",
+        "delivery.designRead",
         "delivery.get",
         "delivery.list",
         "delivery.manifest",
@@ -10612,6 +10741,8 @@
                 "delivery.reversalReview",
                 "delivery.reversalApply",
                 "delivery.reversalStatus",
+                "delivery.designList",
+                "delivery.designRead",
                 "delivery.changeOpen",
                 "delivery.changePreview",
                 "delivery.changeSave",
@@ -10625,7 +10756,7 @@
                 "delivery.repairSave"
               ],
               "boundary": "explicit provider route and current private review and explicit export and current authority for each operation",
-              "effect": "/delivery · request the selected model or change its settings; offer the exact Git patch as a local copy; work.get; delivery.review; delivery.patch; delivery.compareFiles; delivery.runnerPacket; delivery.runnerReconcile; delivery.correlate; delivery.reversalPreview; delivery.reversalReview; delivery.reversalApply; delivery.reversalStatus; delivery.changeOpen; delivery.changePreview; delivery.changeSave; delivery.tapPreview; delivery.tapSave; delivery.get; delivery.manifest; delivery.simulate; delivery.assessChecks; delivery.repairPreview; delivery.repairSave",
+              "effect": "/delivery · request the selected model or change its settings; offer the exact Git patch as a local copy; work.get; delivery.review; delivery.patch; delivery.compareFiles; delivery.runnerPacket; delivery.runnerReconcile; delivery.correlate; delivery.reversalPreview; delivery.reversalReview; delivery.reversalApply; delivery.reversalStatus; delivery.designList; delivery.designRead; delivery.changeOpen; delivery.changePreview; delivery.changeSave; delivery.tapPreview; delivery.tapSave; delivery.get; delivery.manifest; delivery.simulate; delivery.assessChecks; delivery.repairPreview; delivery.repairSave",
               "reconciliation": "check the selected route and its current status before resubmission; check the copy against the displayed SHA-256 before using it; check the classified postcondition and recovery path for each operation"
             },
             {
@@ -10718,84 +10849,86 @@
             }
           ],
           "handlerSites": [
-            34,
-            168,
-            176,
-            192,
-            193,
+            35,
+            172,
+            180,
+            196,
             197,
             201,
-            202,
-            203,
-            209,
-            217,
-            223,
-            224,
-            225,
-            230,
-            259,
-            267,
-            274,
-            280,
-            288,
-            298,
-            303,
-            460,
-            461,
-            468,
-            470,
-            471,
+            205,
+            206,
+            207,
+            213,
+            221,
+            227,
+            228,
+            229,
+            234,
+            263,
+            271,
+            278,
+            284,
+            292,
+            302,
+            307,
+            464,
+            465,
             472,
-            479,
-            480,
-            482,
-            542,
-            549,
-            550,
-            596,
-            597,
-            621,
-            658,
-            691,
-            729,
-            730,
-            737,
-            742,
-            752,
-            759,
-            775,
+            474,
+            475,
+            476,
+            483,
+            484,
+            486,
+            547,
+            554,
+            555,
+            595,
+            648,
+            649,
+            679,
+            716,
+            749,
+            786,
+            788,
+            789,
             795,
-            805,
-            814,
+            800,
+            810,
+            817,
             833,
-            841,
-            860,
-            877,
-            886,
-            902,
-            907,
-            915,
-            920,
-            921,
-            932,
-            938,
-            946,
-            966,
-            968,
-            969,
-            970,
-            971,
-            972,
+            853,
+            863,
+            872,
+            891,
+            899,
+            918,
+            935,
+            944,
+            960,
+            965,
             973,
-            984,
-            1006,
-            1007,
-            1010,
-            1012,
-            1013,
-            1014,
-            1015,
-            1016
+            978,
+            979,
+            990,
+            996,
+            1004,
+            1024,
+            1026,
+            1027,
+            1028,
+            1029,
+            1030,
+            1031,
+            1042,
+            1064,
+            1065,
+            1068,
+            1070,
+            1071,
+            1072,
+            1073,
+            1074
           ],
           "component": {
             "intent": "Choose a goal, context source, skill or delivery and review transitions",
@@ -10803,9 +10936,9 @@
             "recovery": "reopen the selected item and reconcile its revision",
             "automaticReplay": false
           },
-          "handlerLines": 78,
-          "handlerDigest": "34b3e66ee0a308981089d95148ffecbd17af9ec824d3683ea3624dfcc4f085b5",
-          "reviewedSourceDigest": "9079d2f933bfc150a56783a57c17cb82e5d33457e18ca6dbfb2624bc7b92be2d"
+          "handlerLines": 80,
+          "handlerDigest": "819b03ee25011d0afea74cecf29a9b4b628a719d6df98beb9fcb28c4dde78834",
+          "reviewedSourceDigest": "30391acf5bdf4b689b495d9062e9d2792270998a4b33d72dac1664731e260155"
         },
         {
           "path": "src/studio-files.ts",
@@ -11613,6 +11746,8 @@
                 "delivery.reversalReview",
                 "delivery.reversalApply",
                 "delivery.reversalStatus",
+                "delivery.designList",
+                "delivery.designRead",
                 "delivery.changeOpen",
                 "delivery.changePreview",
                 "delivery.changeSave",
@@ -11626,7 +11761,7 @@
                 "delivery.repairSave"
               ],
               "boundary": "explicit provider route and current private review and explicit export and current authority for each operation",
-              "effect": "/delivery · request the selected model or change its settings; offer the exact Git patch as a local copy; work.get; delivery.review; delivery.patch; delivery.compareFiles; delivery.runnerPacket; delivery.runnerReconcile; delivery.correlate; delivery.reversalPreview; delivery.reversalReview; delivery.reversalApply; delivery.reversalStatus; delivery.changeOpen; delivery.changePreview; delivery.changeSave; delivery.tapPreview; delivery.tapSave; delivery.get; delivery.manifest; delivery.simulate; delivery.assessChecks; delivery.repairPreview; delivery.repairSave",
+              "effect": "/delivery · request the selected model or change its settings; offer the exact Git patch as a local copy; work.get; delivery.review; delivery.patch; delivery.compareFiles; delivery.runnerPacket; delivery.runnerReconcile; delivery.correlate; delivery.reversalPreview; delivery.reversalReview; delivery.reversalApply; delivery.reversalStatus; delivery.designList; delivery.designRead; delivery.changeOpen; delivery.changePreview; delivery.changeSave; delivery.tapPreview; delivery.tapSave; delivery.get; delivery.manifest; delivery.simulate; delivery.assessChecks; delivery.repairPreview; delivery.repairSave",
               "reconciliation": "check the selected route and its current status before resubmission; check the copy against the displayed SHA-256 before using it; check the classified postcondition and recovery path for each operation"
             },
             {

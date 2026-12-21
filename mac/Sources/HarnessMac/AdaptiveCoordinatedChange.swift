@@ -9,13 +9,58 @@ struct AdaptiveCoordinatedChangeView: View {
     private struct Selection: Equatable {
         let fileIDs: [String]
         let requirementID, instruction: String
+        let design: DesignSelection?
 
         func fields(revision: String) -> Record {
             var fields: Record = ["fileIds": fileIDs, "expectedTaskRevision": revision]
             if !requirementID.isEmpty { fields["requirementFileId"] = requirementID }
             if !instruction.isEmpty { fields["instruction"] = instruction }
+            if let design { fields["design"] = design.wire }
             return fields
         }
+    }
+
+    private struct DesignList: Decodable {
+        struct Document: Decodable {
+            let documentId, title, revision: String
+        }
+        let version: Int
+        let documents: [Document]
+        let truncated: Bool
+    }
+
+    private struct DesignDocument: Decodable {
+        struct Discussion: Decodable {
+            let threadId, revision, quote: String
+            let messages: [String]
+        }
+        struct Passage: Decodable, Identifiable {
+            let id, text, kind: String
+            let threads: [Discussion]
+        }
+        let version, omittedBlocks, omittedThreads: Int
+        let documentId, title, revision: String
+        let sections: [Passage]
+    }
+
+    private struct DesignSelection: Decodable, Equatable {
+        struct Discussion: Decodable, Equatable {
+            let threadId, revision: String
+        }
+        let version: Int
+        let documentId, revision: String
+        let blockIds: [String]
+        let threads: [Discussion]
+
+        var wire: Record {
+            ["version": version, "documentId": documentId, "revision": revision, "blockIds": blockIds,
+             "threads": threads.map { ["threadId": $0.threadId, "revision": $0.revision] }]
+        }
+    }
+
+    private struct OpenedDesign: Decodable {
+        let title, revision, text, pin: String
+        let selection: DesignSelection
     }
 
     private struct Snapshot: Decodable, Identifiable {
@@ -44,6 +89,7 @@ struct AdaptiveCoordinatedChangeView: View {
         let basis: String
         let files: [Snapshot]
         let requirement: Requirement?
+        let design: OpenedDesign?
         let modelRequest: ModelRequest?
     }
 
@@ -95,13 +141,16 @@ struct AdaptiveCoordinatedChangeView: View {
 
             let fileId, name, kind, diff, text: String
             let checks: Checks
+            let designRefresh: Bool?
             var id: String { fileId }
+            var writesDraft: Bool { !diff.isEmpty || designRefresh == true }
         }
 
         let version: Int
         let basis, previewDigest: String
         let files: [File]
         let typeCheck: TypeCheck?
+        var hasBlockingIssues: Bool { files.contains { $0.writesDraft && $0.checks.status == .issues } }
     }
 
     private struct ReviewedChange {
@@ -138,6 +187,11 @@ struct AdaptiveCoordinatedChangeView: View {
 
     @State private var selected = Set<String>()
     @State private var requirementID = ""
+    @State private var designList: DesignList?
+    @State private var designDocument: DesignDocument?
+    @State private var showPassages = true
+    @State private var passages = Set<String>()
+    @State private var discussions = Set<String>()
     @State private var instruction = ""
     @State private var opened: Opened?
     @State private var text: [String: String] = [:]
@@ -151,7 +205,21 @@ struct AdaptiveCoordinatedChangeView: View {
 
     private var selection: Selection {
         Selection(fileIDs: selected.sorted(), requirementID: requirementID,
-                  instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines))
+                  instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines), design: designSelection)
+    }
+    private var designSelection: DesignSelection? {
+        guard let document = designDocument else { return nil }
+        let chosen = document.sections.filter { passages.contains($0.id) }
+        let threads = chosen.flatMap(\.threads).filter { discussions.contains($0.threadId) }
+        return DesignSelection(version: 1, documentId: document.documentId, revision: document.revision,
+                               blockIds: chosen.map(\.id), threads: threads.map {
+                                   DesignSelection.Discussion(threadId: $0.threadId, revision: $0.revision)
+                               })
+    }
+    private var designReady: Bool {
+        guard let design = designSelection else { return passages.isEmpty && discussions.isEmpty }
+        return (1...8).contains(design.blockIds.count) && design.blockIds.count == passages.count &&
+            design.threads.count <= 4 && design.threads.count == discussions.count
     }
     private var canUseSavedFiles: Bool { c.current && !c.model.sourceFiles.hasPendingChanges }
 
@@ -212,17 +280,127 @@ struct AdaptiveCoordinatedChangeView: View {
                     Self.requirementKinds.contains($0.str("kind")) && $0["conflict"] as? Bool == false
                 }) { file in Text(verbatim: file.str("name")).tag(file.str("fileId")) }
             }
+            designPicker
             TextField("Requested change for Code (optional)", text: $instruction, axis: .vertical).lineLimit(2...4)
             if !canUseSavedFiles { Text("Resolve unsaved file edits in Files before opening the selection.").foregroundStyle(.secondary) }
             Button("Open selected snapshots") { openSelection() }.buttonStyle(.borderedProminent)
-                .disabled(selected.isEmpty || !canUseSavedFiles || selection.instruction.utf16.count > 400)
+                .disabled(selected.isEmpty || !canUseSavedFiles || !designReady || selection.instruction.utf16.count > 400)
+        }
+    }
+
+    @ViewBuilder private var designPicker: some View {
+        if let document = designDocument {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(verbatim: "\(document.title) · Revision \(document.revision)").font(.headline)
+                    Spacer()
+                    Button("Remove design", action: clearDesign)
+                }
+                if document.sections.isEmpty {
+                    Text("No passages are available. Remove this design to continue.").foregroundStyle(.secondary)
+                } else {
+                    Text("Choose one to eight passages and up to four whole discussions. Your selection stays private until you review and send a Code request.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if document.omittedBlocks > 0 || document.omittedThreads > 0 {
+                    Text("Unavailable passages \(document.omittedBlocks) · Unavailable discussions \(document.omittedThreads)")
+                        .font(.callout).foregroundStyle(.orange)
+                }
+                if !document.sections.isEmpty {
+                    DisclosureGroup("Passages \(passages.count)/8 · Discussions \(discussions.count)/4", isExpanded: $showPassages) {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(document.sections) { passage in
+                                Divider()
+                                passageView(passage)
+                            }
+                        }
+                    }
+                }
+            }
+        } else if let list = designList {
+            HStack {
+                if list.documents.isEmpty {
+                    Text("No saved designs available in this task.").foregroundStyle(.secondary)
+                } else {
+                    Menu("Choose a saved design") {
+                        ForEach(list.documents, id: \.documentId) { document in
+                            Button { readDesign(document) } label: {
+                                Text(verbatim: "\(document.title) · Revision \(document.revision)")
+                            }
+                        }
+                    }.accessibilityIdentifier("rig.delivery.designRead")
+                }
+                Button("Cancel", action: clearDesign)
+            }
+            if list.truncated { Text("Only part of the saved design list is available.").foregroundStyle(.orange) }
+        } else {
+            Button("Add saved design…", action: listDesigns).accessibilityIdentifier("rig.delivery.designList")
+        }
+    }
+
+    private func passageView(_ passage: DesignDocument.Passage) -> some View {
+        let included = passages.contains(passage.id)
+        let hasDiscussion = passage.threads.contains { discussions.contains($0.threadId) }
+        return VStack(alignment: .leading, spacing: 5) {
+            Toggle(isOn: Binding(get: { passages.contains(passage.id) }, set: { enabled in
+                if enabled && passages.count < 8 { passages.insert(passage.id) }
+                else if !enabled && !hasDiscussion { passages.remove(passage.id) }
+            })) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: "\(passage.kind.capitalized) · Discussions \(passage.threads.count)")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: passage.text).lineLimit(included ? nil : 2).fixedSize(horizontal: false, vertical: true)
+                }
+            }.disabled(hasDiscussion || (!included && passages.count >= 8))
+            if included {
+                if hasDiscussion {
+                    Text("Deselect this passage’s discussions to remove the passage.").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(passage.threads, id: \.threadId) { thread in
+                    discussionView(thread).padding(.leading, 20)
+                }
+            }
+        }
+    }
+
+    private func discussionView(_ thread: DesignDocument.Discussion) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: Binding(get: { discussions.contains(thread.threadId) }, set: { enabled in
+                if enabled && discussions.count < 4 { discussions.insert(thread.threadId) }
+                else if !enabled { discussions.remove(thread.threadId) }
+            })) {
+                Text(verbatim: thread.quote.isEmpty ? "Include discussion on this passage" : "Include discussion on “\(thread.quote)”")
+            }.disabled(!discussions.contains(thread.threadId) && discussions.count >= 4)
+            DisclosureGroup("Messages \(thread.messages.count) · Revision \(thread.revision)") {
+                ForEach(thread.messages.indices, id: \.self) { index in
+                    Text(verbatim: thread.messages[index]).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
+                }
+            }.font(.callout)
+        }
+    }
+
+    @ViewBuilder private func designReview(_ opened: Opened) -> some View {
+        if let design = opened.design {
+            DisclosureGroup("Design · \(design.title) · Revision \(design.revision)") {
+                Text(verbatim: design.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
     private func editView(_ opened: Opened) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let canRefreshDesign = opened.design != nil && opened.files.contains { file in
+            availableFiles.contains { $0.str("fileId") == file.id && $0["changed"] as? Bool == true }
+        }
+        let edited = opened.files.contains(where: isChanged)
+        return VStack(alignment: .leading, spacing: 10) {
             if let requirement = opened.requirement {
                 DisclosureGroup("Requirement · \(requirement.name)") { readable(requirement.text) }
+            }
+            designReview(opened)
+            if opened.design != nil && opened.modelRequest == nil {
+                Text("Code is unavailable for these inputs. You can still edit the proposed contents here.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Picker("Proposed file", selection: $focusedFile) {
                 ForEach(opened.files) { file in
@@ -240,9 +418,9 @@ struct AdaptiveCoordinatedChangeView: View {
                     .border(.quaternary).id(file.id)
             }
             HStack {
-                Button("Preview combined diff") { previewEdits(opened) }.buttonStyle(.borderedProminent)
-                    .disabled(!opened.files.contains(where: isChanged))
-                if opened.modelRequest != nil, !opened.files.contains(where: isChanged) {
+                Button(canRefreshDesign && !edited ? "Preview design refresh" : "Preview combined diff") { previewEdits(opened) }
+                    .buttonStyle(.borderedProminent).disabled(!edited && !canRefreshDesign)
+                if opened.modelRequest != nil, !edited {
                     Button("Review coding model request") { prepareModelReview(opened) }
                 }
                 Button("Choose other files") { requestExit(.chooseFiles) }
@@ -251,13 +429,14 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private func previewView(_ review: ReviewedChange, opened: Opened) -> some View {
-        let hasIssues = review.preview.files.contains { !$0.diff.isEmpty && $0.checks.status == .issues }
+        let hasIssues = review.preview.hasBlockingIssues
         return VStack(alignment: .leading, spacing: 12) {
             Text("Review the combined change").font(.headline)
-            Text("Compare each diff with the requirement. Static checks do not test behavior.").font(.callout)
+            Text("Compare each change with your selected inputs. Static checks do not test behavior.").font(.callout)
             if let requirement = opened.requirement {
                 DisclosureGroup(requirement.name) { readable(requirement.text) }
             }
+            designReview(opened)
             if !selection.instruction.isEmpty { Text(verbatim: selection.instruction).textSelection(.enabled) }
             if let check = review.preview.typeCheck {
                 typeCheckView(check, opened: opened)
@@ -269,10 +448,15 @@ struct AdaptiveCoordinatedChangeView: View {
                     ForEach(file.checks.issues.indices, id: \.self) { index in
                         Text(verbatim: file.checks.issues[index]).font(.caption).foregroundStyle(.secondary)
                     }
-                    readable(file.diff.isEmpty ? "No change in this file." : file.diff)
+                    if file.designRefresh == true {
+                        Label("Saving refreshes the design link and advances this draft’s revision. The file text stays the same.",
+                              systemImage: "link")
+                    } else {
+                        readable(file.diff.isEmpty ? "No change in this file." : file.diff)
+                    }
                 }
             }
-            if hasIssues { Text("Resolve the static findings in the changed files before saving.").foregroundStyle(.orange) }
+            if hasIssues { Text("Resolve the static findings in the drafts being saved.").foregroundStyle(.orange) }
             HStack {
                 Button("Back to proposed contents") { reviewed = nil }
                 Spacer()
@@ -352,6 +536,44 @@ struct AdaptiveCoordinatedChangeView: View {
         value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
+    private func listDesigns() {
+        c.perform {
+            let result = try await c.call("delivery.designList", task: true)
+            let list = try decode(result, as: DesignList.self)
+            guard list.version == 1, Set(list.documents.map(\.documentId)).count == list.documents.count,
+                  list.documents.allSatisfy({ !$0.documentId.isEmpty && !$0.revision.isEmpty && !$0.title.isEmpty })
+            else { throw BridgeError.failed }
+            designList = list
+        }
+    }
+
+    private func readDesign(_ document: DesignList.Document) {
+        c.perform {
+            let result = try await c.call("delivery.designRead", [
+                "documentId": document.documentId, "documentRevision": document.revision
+            ], task: true)
+            let value = try decode(result, as: DesignDocument.self)
+            let threads = value.sections.flatMap(\.threads)
+            guard value.version == 1, value.documentId == document.documentId,
+                  value.revision == document.revision, value.title == document.title,
+                  value.omittedBlocks >= 0, value.omittedThreads >= 0,
+                  Set(value.sections.map(\.id)).count == value.sections.count,
+                  Set(threads.map(\.threadId)).count == threads.count,
+                  value.sections.allSatisfy({ !$0.id.isEmpty && !$0.text.isEmpty }),
+                  threads.allSatisfy({ !$0.threadId.isEmpty && !$0.revision.isEmpty && !$0.messages.isEmpty })
+            else { throw BridgeError.failed }
+            designDocument = value
+        }
+    }
+
+    private func clearDesign() {
+        designList = nil
+        designDocument = nil
+        showPassages = true
+        passages = []
+        discussions = []
+    }
+
     private func open(_ selection: Selection, repairKey: String? = nil) async throws -> Opened {
         var fields = selection.fields(revision: c.revision)
         if let repairKey { fields["repairKey"] = repairKey }
@@ -359,13 +581,19 @@ struct AdaptiveCoordinatedChangeView: View {
         let opened = try decode(result, as: Opened.self)
         guard opened.version == 1, validDigest(opened.basis), opened.files.map(\.id).sorted() == selection.fileIDs,
               opened.files.allSatisfy({ Self.kinds.contains($0.kind) && !$0.revision.isEmpty && !$0.draftRevision.isEmpty }),
+              opened.design?.selection == selection.design,
               (opened.requirement?.fileId ?? "") == selection.requirementID else { throw BridgeError.failed }
+        if let design = opened.design {
+            guard validDigest(design.pin), design.revision == design.selection.revision,
+                  design.title == designDocument?.title, !design.text.isEmpty else { throw BridgeError.failed }
+        }
         return opened
     }
 
     private func openSelection() {
         let selected = selection
-        guard canUseSavedFiles, (1...6).contains(selected.fileIDs.count), selected.instruction.utf16.count <= 400 else { return }
+        guard canUseSavedFiles, designReady, (1...6).contains(selected.fileIDs.count),
+              selected.instruction.utf16.count <= 400 else { return }
         c.perform {
             let value = try await open(selected)
             guard selected == selection else { throw CancellationError() }
@@ -387,9 +615,12 @@ struct AdaptiveCoordinatedChangeView: View {
         let preview = try decode(result, as: Preview.self)
         guard preview.version == 1, preview.basis == opened.basis, validDigest(preview.previewDigest),
               preview.typeCheck.map({ $0.version == 1 && $0.baselineCount >= 0 && $0.candidateCount >= 0 }) ?? true,
-              preview.files.map(\.id).sorted() == selected.fileIDs, preview.files.contains(where: { !$0.diff.isEmpty }),
+              preview.files.map(\.id).sorted() == selected.fileIDs, preview.files.contains(where: \.writesDraft),
               preview.files.allSatisfy({ file in
                   guard file.checks.valid, let original = opened.files.first(where: { $0.id == file.id }) else { return false }
+                  if file.designRefresh == true {
+                      guard opened.design != nil, file.diff.isEmpty, (Int64(original.draftRevision) ?? 0) > 0 else { return false }
+                  }
                   return original.name == file.name && original.kind == file.kind &&
                       (file.diff.isEmpty == original.text.utf8.elementsEqual(file.text.utf8))
               }) else { throw BridgeError.failed }
@@ -435,7 +666,7 @@ struct AdaptiveCoordinatedChangeView: View {
 
     private func verifyRequest(_ review: ModelReview, opened: Opened, selected: Selection) async throws {
         let live = try await open(selected, repairKey: review.repair?.key)
-        guard live.basis == review.basis, live.modelRequest == review.request else {
+        guard live.basis == review.basis, live.design?.pin == opened.design?.pin, live.modelRequest == review.request else {
             throw RequestError(code: "STALE_REVISION", reason: "The reviewed inputs changed. Reopen the current snapshots.")
         }
         let route = try await CodeRoute.current()
@@ -474,7 +705,7 @@ struct AdaptiveCoordinatedChangeView: View {
     private func save(_ review: ReviewedChange, opened: Opened) {
         let selected = selection
         guard canUseSavedFiles, review.preview.basis == opened.basis, review.edits == edits(opened),
-              !review.preview.files.contains(where: { !$0.diff.isEmpty && $0.checks.status == .issues }) else { return }
+              !review.preview.hasBlockingIssues else { return }
         c.perform {
             reviewed = nil
             let fields = selected.fields(revision: c.revision).plus(["basis": opened.basis, "previewDigest": review.preview.previewDigest,
@@ -483,7 +714,7 @@ struct AdaptiveCoordinatedChangeView: View {
             do {
                 result = try await c.call("delivery.changeSave", fields, task: true)
                 let files = result.rows("files")
-                let changed = review.preview.files.filter { !$0.diff.isEmpty }.map(\.id).sorted()
+                let changed = review.preview.files.filter(\.writesDraft).map(\.id).sorted()
                 guard result.int("version") == 1, result.str("status") == "saved", !files.isEmpty,
                       files.map({ $0.str("fileId") }).sorted() == changed,
                       files.allSatisfy({ saved in
@@ -491,7 +722,7 @@ struct AdaptiveCoordinatedChangeView: View {
                                 let prior = Int64(original.draftRevision), prior >= 0, prior < Int64.max else { return false }
                           return saved.str("revision") == String(prior + 1)
                       }) else { throw BridgeError.failed }
-                receipt = "Saved \(files.count) reviewed private drafts."
+                receipt = files.count == 1 ? "Saved one reviewed private draft." : "Saved \(files.count) reviewed private drafts."
             } catch let error as RequestError where ["STALE_REVISION", "INVALID_REQUEST", "NOT_AVAILABLE", "ACCESS_DENIED", "LIMIT_EXCEEDED"].contains(error.code) {
                 throw error
             } catch {
@@ -499,6 +730,7 @@ struct AdaptiveCoordinatedChangeView: View {
                 throw error
             }
             self.opened = nil
+            clearDesign()
             text = [:]
             try await didSave()
         }
@@ -518,6 +750,7 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private func reset() {
+        clearDesign()
         selected = []; requirementID = ""; instruction = ""; opened = nil; text = [:]; focusedFile = ""
         reviewed = nil; modelReview = nil; repairSent = false; receipt = ""; saveUnconfirmed = false
     }

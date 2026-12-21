@@ -1,7 +1,7 @@
 // RPC v2. One allowlist for the daemon, loopback web transport and Studio.
 const scope='workItemId taskId sessionId ';
 const edit=scope+'expectedTaskRevision ';
-const change=edit+'fileIds requirementFileId instruction';
+const change=edit+'fileIds requirementFileId instruction design';
 const tap=edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId selection raw';
 const repair=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest text';
 const goal=scope+'goalId expectedRevision';
@@ -22,6 +22,7 @@ export const adaptiveFields:Record<string,string>={
   'skill.list':scope,'skill.get':scope+'skillId','skill.teach':edit+'lesson',
   'skill.correct':edit+'skillId expectedRevision lesson reason','skill.review':edit+'skillId expectedRevision reviewDigest cases',
   'skill.use':edit+'skillId revision input','skill.withdraw':edit+'skillId expectedRevision',
+  'delivery.designList':scope,'delivery.designRead':scope+'documentId documentRevision',
   'delivery.list':scope,'delivery.get':scope+'deliveryId',
   'delivery.changeOpen':change+' repairKey','delivery.changePreview':change+' basis edits proposal repairKey',
   'delivery.changeSave':change+' basis edits previewDigest',

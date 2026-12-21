@@ -7,11 +7,12 @@ const tooLarge=()=>fail(413,'Choose fewer or shorter files for one coordinated c
 
 // Select target slots on the device. A provider sees no logical file names,
 // repository coordinates, leases, local identifiers or unselected siblings.
-function requestFor(inputs:Data[],requirement:Data|undefined,instruction?:string){
-  if(!requirement&&!instruction)return;
+function requestFor(inputs:Data[],requirement:Data|undefined,instruction?:string,design?:Data){
+  if(!requirement&&!instruction&&!design)return;
+  const requestText=design?[requirement?.text,design.text].filter(Boolean).join('\n\n'):requirement?.text;
   const targets=inputs.map(({kind,text},index)=>({slot:index+1,kind,text}));
-  const context=JSON.stringify({requirement:requirement?.text,targets});
-  if(context.length>6000||[instruction??'',requirement?.text??'',...inputs.map(f=>f.text),context].some(sensitiveModelInput))return;
+  const context=JSON.stringify({requirement:requestText,targets});
+  if(context.length>6000||[instruction??'',requestText??'',...inputs.map(f=>f.text),context].some(sensitiveModelInput))return;
   const text=instruction??'Implement the supplied requirement, preserving unrelated code and the existing file structure.';
   return {text,context,format:'coordinated-v1'};
 }
@@ -29,7 +30,7 @@ function modelEdits(raw:unknown,files:Data[]){
   });
 }
 
-export function coordinatedChange(op:string,a:Data,scope:string[],ctx:Data,workspace:Workspace):Data{
+export function coordinatedChange(op:string,a:Data,scope:string[],ctx:Data,workspace:Workspace,design?:Data,remember?:(file:Data)=>void):Data{
   expected(a.expectedTaskRevision,ctx.taskRevision);
   if(!Array.isArray(a.fileIds)||a.fileIds.length<1||a.fileIds.length>6||new Set(a.fileIds).size!==a.fileIds.length)
     fail(400,'Select one to six distinct implementation files.');
@@ -43,9 +44,9 @@ export function coordinatedChange(op:string,a:Data,scope:string[],ctx:Data,works
   const files=a.fileIds.map(key=>select(key,['source','test','contract']));
   const requirement=a.requirementFileId===undefined?undefined:select(a.requirementFileId,['ticket','decision']);
   if(Buffer.byteLength(JSON.stringify([files,requirement]))>180000)tooLarge();
-  const basis=digest(['delivery.change.v1',scope,String(ctx.taskRevision),files,requirement??null,instruction??null]);
-  const modelRequest=requestFor(files,requirement,instruction);
-  if(op==='delivery.changeOpen')return {version:1,basis,files,requirement,modelRequest};
+  const basis=digest(['delivery.change.v1',scope,String(ctx.taskRevision),files,requirement??null,instruction??null,...(design?[design.pin]:[])]);
+  const modelRequest=requestFor(files,requirement,instruction,design);
+  if(op==='delivery.changeOpen')return {version:1,basis,files,requirement,modelRequest,...(design&&{design})};
   if(a.basis!==basis)stale();
   const save=op==='delivery.changeSave';
   if(a.proposal!==undefined&&(save||a.edits!==undefined||!modelRequest))fail(400,'Review the selected files and exact changes first.');
@@ -79,16 +80,19 @@ export function coordinatedChange(op:string,a:Data,scope:string[],ctx:Data,works
       expectedTaskRevision:a.expectedTaskRevision,text:replacements.get(file.fileId)!};
     const {diff,checks}=workspace.handle('file.previewEdit',input);
     if(a.proposal!==undefined&&sensitiveModelInput(input.text))fail(400,'Remove sensitive text from the proposed change.');
-    return {input,preview:{fileId:file.fileId,name:file.name,kind:file.kind,text:input.text,diff,checks}};
+    const designRefresh=design&&!diff&&workspace.open(file.fileId).changed;
+    return {input,preview:{fileId:file.fileId,name:file.name,kind:file.kind,text:input.text,diff,checks,
+      ...(designRefresh&&{designRefresh:true})}};
   });
   const previews=changes.map(row=>row.preview);
   if(Buffer.byteLength(JSON.stringify(previews))>480000)tooLarge();
-  const changed=changes.filter(row=>row.preview.diff);
+  const changed=changes.filter(row=>row.preview.diff||row.preview.designRefresh);
   if(!changed.length)fail(400,'The submitted files are unchanged.');
   const previewDigest=digest(['delivery.change.review.v1',basis,previews]);
   if(!save)return {version:1,basis,previewDigest,files:previews};
   if(a.previewDigest!==previewDigest)stale();
   if(changed.some(row=>row.preview.checks.issues.length))fail(409,'Resolve static issues before saving the coordinated change.');
+  if(design)for(const file of files)remember?.(file);
   // The RPC transaction covers every compare-and-save and its single request
   // receipt. No filesystem, checkout or test runner is reachable here.
   return {version:1,status:'saved',files:changed.map(({input})=>workspace.handle('file.saveDraft',input))};

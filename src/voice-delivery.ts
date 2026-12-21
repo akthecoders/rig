@@ -44,6 +44,8 @@ export function deliveryBlock(draft:Data):VoiceResult|undefined{
   const {bundle,links}=draft;
   if(!bundle||draft.status==='unavailable')return {summary:'This delivery is unavailable. Check access in this task.'};
   const reasons=[];
+  if(bundle.designs?.length&&!links?.designCurrent)
+    reasons.push('A linked design or discussion changed. Review the selected passages again.');
   if(bundle.requirement&&!links?.requirementCurrent)
     reasons.push('The linked requirement changed or is unavailable. Compare the current requirement.');
   if(bundle.after&&!links?.priorCurrent)

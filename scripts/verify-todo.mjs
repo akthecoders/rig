@@ -726,6 +726,17 @@ async function typeExercise(){
   const save=async(name,text)=>(await call('file.import',{...scope,name,kind:'source',text})).fileId;
   const fileIds=[await save('inventory.ts',before),await save('reader.ts',reader)];
   await save('ignored.ts','export const unrelated = "excluded";');
+  const title='Private inventory notes';
+  const {documentId}=await call('document.create',{...scope,expectedRevision:'0',title});
+  const doc={...scope,documentId};
+  const draft=await call('document.saveDraft',{...doc,title,baseRevision:'1',expectedRevision:'0',
+    blocks:[{type:'paragraph',text:'Set the initial stock to three units.'},{type:'paragraph',text:'Excluded supplier note.'}]});
+  const {revision}=await call('document.save',{...doc,expectedRevision:'1',draftId:draft.draftId,draftRevision:draft.revision});
+  const {blocks}=await call('document.get',doc);
+  const discuss=(block,message)=>call('thread.create',{...doc,expectedRevision:revision,expectedThreadRevision:'0',
+    anchor:{blockId:block.id,from:0,to:block.text.length,quote:block.text},message});
+  const {threadId}=await discuss(blocks[0],'Keep a numeric stock count.');
+  await discuss(blocks[1],'Ignore the warehouse address.');
   const instruction='Raise the default count to three.';
   const requests=[];
   const provider=createServer(async(req,res)=>{
@@ -745,11 +756,13 @@ async function typeExercise(){
     client.stdout.on('data',chunk=>output+=chunk);
     client.stderr.resume();
     const edits=fileIds.map((fileId,i)=>({fileId,text:i?reader:broken}));
-    client.stdin.end(['/work','/work 1','/delivery change-open '+JSON.stringify({fileIds,instruction}),
+    client.stdin.end(['/work','/work 1','/delivery designs','/delivery design 1',
+      '/delivery change-open '+JSON.stringify({fileIds,instruction,sections:[1],discussions:[1]}),
       '/delivery change-preview '+JSON.stringify({edits}),'/delivery change-repair','/delivery change-send confirm',
       '/delivery cancel-preview','/quit',''].join('\n'));
     const [exit]=await once(client,'close');
     assert.equal(exit,0);
+    assert.match(output,/Selected design/);
     assert.match(output,/added TS2322/);
     assert.match(output,/No TypeScript errors in the proposed selection/);
     assert.equal(requests.length,1);
@@ -764,7 +777,17 @@ async function typeExercise(){
     await act('change-start');
     for(const id of fileIds)await form('change-open').locator('[value="'+id+'"]').check();
     await form('change-open').locator('[name=instruction]').fill(instruction);
+    await act('change-design-list');
+    await form('change-open').locator('[name=designDocumentId]').selectOption(documentId);
+    await act('change-design-read');
+    await form('change-open').locator('[name=designThreadIds][value="'+threadId+'"]').check();
+    await form('change-open').locator('[name=designBlockIds][value="'+blocks[0].id+'"]').check();
+    assert.equal(await form('change-open').locator('[name=instruction]').inputValue(),instruction);
+    assert.equal(await form('change-open').locator('[name=fileIds]:checked').count(),2);
     await form('change-open').locator('[type=submit]').click();
+    const selected=await page.locator('[data-change-design]').innerText();
+    assert.match(selected,/Keep a numeric stock count/);
+    assert.doesNotMatch(selected,/supplier|warehouse/);
     const source=form('change-preview').locator('[name=slot0]');
     assert.equal(await source.inputValue(),before);
     await source.fill(broken);
@@ -783,7 +806,11 @@ async function typeExercise(){
     assert.equal(requests.length,2);
     for(const request of requests){
       assert.match(JSON.stringify(request),/TS2322/);
-      assert.doesNotMatch(JSON.stringify(request),/excluded|ignored\.ts|reader\.ts/);
+      const payload=JSON.stringify(request);
+      assert.match(payload,/Set the initial stock to three units/);
+      assert.match(payload,/Keep a numeric stock count/);
+      assert.doesNotMatch(payload,/excluded|ignored\.ts|reader\.ts|warehouse|supplier|Private inventory notes/i);
+      for(const id of [documentId,threadId,blocks[0].id,...fileIds])assert.ok(!payload.includes(id));
     }
     await act('change-save');
     await form('delivery-save').waitFor();

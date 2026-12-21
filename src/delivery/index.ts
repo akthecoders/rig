@@ -12,6 +12,8 @@ import {assessCI, assessRelease, readCI, readMetrics, readPolicy, readRelease, t
 import {forgeIntent, readForgeSnapshot, reconcileForge} from './forge.ts';
 import {deliveryManifest} from './manifest.ts';
 import {assessCheckEvidence,readCheckReport} from './check-evidence.ts';
+import {designList,designRead,designSelection} from './design.ts';
+import {draftDesigns,type DesignLink} from './design-links.ts';
 import {coordinatedChange} from './change.ts';
 import {buildTapReport} from './check-import.ts';
 import {snapshotReversal} from './reversal.ts';
@@ -38,7 +40,7 @@ type Patch = {
 };
 export type Bundle = Target & {
   format:'private-text-patch.v1'; files:Patch[]; bundleDigest:string; taskRevision:string;
-  requirement?:Citation; after?:PriorReview;
+  requirement?:Citation; after?:PriorReview; designs?:DesignLink[];
 };
 type Citation = {fileId:string; source:Source};
 type Attachment<T> = {citation:Citation; record:T};
@@ -116,6 +118,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
   const scope=[p,ctx.workItemId,ctx.taskId,ctx.sessionId,ctx.principalId];
   const where='project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=?';
   const workspace=sourceWorkspace(db,p,ctx);
+  const designs=draftDesigns(db,p,ctx);
   function source(file:Data):Source {
     const link=ctx.resolveSource(snapshotEvidenceId(file,ctx.sessionId));
     if(!isRecord(link)||!ctx.sourceAllowed(link,true))stale();
@@ -136,7 +139,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const baseDigest=digest(files.map(file=>[file.name,file.beforeDigest]));
     const headDigest=digest(files.map(file=>[file.name,file.afterDigest]));
     const exact={format:'private-text-patch.v1' as const,repository,base,head,baseDigest,headDigest,files,
-      taskRevision:String(ctx.taskRevision),...links};
+      taskRevision:String(ctx.taskRevision),...links,...designs.forFiles(files)};
     if(Buffer.byteLength(JSON.stringify(exact))>240_000)fail(413,'Choose a smaller patch bundle.');
     const prepared={...exact,bundleDigest:digest(['delivery.patch.v1',scope,exact])};
     checkDeliveryOrder(db,scope,prepared);
@@ -185,7 +188,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       release:{...releaseReport,source:accepted.release?.citation,metrics:accepted.metrics.map(entry=>entry.citation)},
     };
   }
-  function currentParent(exact:Bundle,draft:Draft){
+  function currentParent(exact:Bundle,draft:Draft,taskId:string,sessionId:string){
+    if(!designs.status(exact.files,exact.designs,taskId,sessionId).current)return false;
     if(exact.files.some(file=>!ctx.sourceAllowed(file.source,true))||
       exact.requirement&&!ctx.sourceAllowed(exact.requirement.source,true))return false;
     const observed=assessment(exact,draft.attachments,draft.checked);
@@ -210,7 +214,9 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
         priorCurrent=false;
       }
     }
-    return {current:requirementCurrent&&priorCurrent,requirementCurrent,priorCurrent,order,findings:[
+    const design=designs.status(exact.files,exact.designs);
+    return {current:requirementCurrent&&priorCurrent&&design.current,design,requirementCurrent,priorCurrent,order,findings:[
+      ...(design.current?design.findings:['A linked design or discussion changed. Reopen the affected drafts with current passages and review the design again.']),
       ...(requirement?[requirementCurrent?'Requirement snapshot '+requirement.fileId+' · revision '+requirement.source.revision+'.':
         'The selected requirement changed or became unavailable. Compare it before preparing a new bundle.']:[]),
       ...(after?[priorCurrent?'Follows the private review of '+after.repository+' · delivery '+after.deliveryId+'. No application was verified.':
@@ -222,6 +228,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const common={schemaVersion:1,deliveryId,revision,actionMode:'local_review_only'};
     if(exact.files.some(file=>!ctx.sourceAllowed(file.source,false)))return {...common,status:'unavailable'};
     const links=linkStatus(exact);
+    if(links.design.unavailable)return {...common,status:'unavailable'};
     const current=links.current&&String(ctx.taskRevision)===exact.taskRevision&&exact.files.every(file=>ctx.sourceAllowed(file.source,true));
     const evidence=observed??assessment(exact,draft.attachments,draft.checked);
     const assessmentDigest=digest(evidence);
@@ -244,6 +251,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       ...(draft.checked&&isCurrent&&proof?.assessmentDigest===assessmentDigest&&
         {reviewedChecks:{...draft.checked.supplied,expiresAt:draft.checked.expiresAt}}),
       links:{requirementCurrent:links.requirementCurrent,priorCurrent:links.priorCurrent,
+        ...(exact.designs&&{designCurrent:links.design.current,designCount:exact.designs.length}),
         ...(exact.requirement&&links.requirementCurrent&&{requirementName:workspace.open(exact.requirement.fileId).name}),
         order:isCurrent?links.order:[]},
       status:!isCurrent?'stale':proof?proof.assessmentDigest===assessmentDigest?'reviewed':'stale':'draft',
@@ -269,6 +277,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(Number(count)>=32)fail(413,'Delivery bundle limit reached for this session.');
   }
   function handle(op:string,a:Data):Data {
+    if(op==='delivery.designList')return designList(db,p,ctx);
+    if(op==='delivery.designRead')return designRead(db,p,ctx,a.documentId,a.documentRevision);
     if(op==='delivery.list'){
       const rows=db.prepare(`SELECT e.delivery_id,e.revision,e.action FROM adaptive_delivery_events e WHERE ${where}
         AND e.revision=(SELECT max(s.revision) FROM adaptive_delivery_events s WHERE s.project_id=e.project_id
@@ -278,8 +288,15 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       return {schemaVersion:1,items:rows.map(row=>({deliveryId:row.delivery_id,revision:String(row.revision),lastAction:row.action})),
         predecessors:reviewedPredecessors(db,scope,currentParent)};
     }
-    if(op==='delivery.changeOpen'||op==='delivery.changePreview'||op==='delivery.changeSave')
-      return coordinatedChange(op,a,scope,ctx,workspace);
+    if(op==='delivery.changeOpen'||op==='delivery.changePreview'||op==='delivery.changeSave'){
+      const design=a.design===undefined?undefined:designSelection(db,p,ctx,a.design);
+      const prior=new Map<string,string>();
+      const result=coordinatedChange(op,a,scope,ctx,workspace,design,file=>{
+        prior.set(file.fileId,snapshotEvidenceId(file,ctx.sessionId));
+      });
+      if(design&&op==='delivery.changeSave')designs.attach(result.files,design,prior);
+      return result;
+    }
     if(op==='delivery.prepare'){
       expected(a.expectedTaskRevision,ctx.taskRevision);
       requireCapacity();
@@ -343,8 +360,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       if(previousDeliveryId!==undefined){
         const key=id(previousDeliveryId),draft=latest(key),file=patch(key,draft);
         if(file.files.some(row=>!ctx.sourceAllowed(row.source,false)))missing();
-        if(digest([file.requirement,file.after])!==digest([exact.requirement,exact.after]))
-          fail(409,'Compare deliveries with the same requirement and earlier review.','REPAIR_BASIS');
+        if(digest([file.requirement,file.after,file.designs])!==digest([exact.requirement,exact.after,exact.designs]))
+          fail(409,'Compare deliveries with the same requirement, design and earlier review.','REPAIR_BASIS');
         previous=trial(key,file,draft.revision);
       }
       // Up to nine original receipts and twelve for the successor, one per file.

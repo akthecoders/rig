@@ -63,7 +63,7 @@ export function typeRepair(opened:Data,preview:Data,check:Summary){
   // slot, and keep names, diagnostic text and original file IDs out of prompts.
   const locations=errors.map(f=>'slot '+(preview.files.findIndex((p:Data)=>p.name===f.name)+1)+
     ' line '+f.line+' column '+f.column+' TS'+f.code);
-  const context=JSON.stringify({requirement:opened.requirement?.text,
+  const context=JSON.stringify({requirement:JSON.parse(opened.modelRequest.context).requirement,
     targets:preview.files.map((f:Data,i:number)=>({slot:i+1,kind:f.kind,text:f.text}))});
   const text='Repair the proposed TypeScript for the original request. Preserve behavior and all checks. '+
     'Use minimal edits. Never add compiler suppressions or weaken types. Errors: '+locations.join(', ')+'. Original request: '+opened.modelRequest.text;

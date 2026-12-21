@@ -311,9 +311,13 @@ export class AdaptiveWorkspace {
     }
     if(active){
       const control=[...body.querySelectorAll('[data-ad-action]')].find(e=>e.dataset.adAction===active.action&&e.dataset.id===active.id);
-      const replacement=['research-review','research-answer'].includes(active.action)?body.querySelector('[data-research-preview]'):
+      const replacement=active.action==='change-design-list'?body.querySelector('[name=designDocumentId]'):
+        active.action==='change-design-read'?body.querySelector('[name=designBlockIds]'):
+        active.action==='change-design-clear'?body.querySelector('[data-ad-action="change-design-list"]'):
+        ['research-review','research-answer'].includes(active.action)?body.querySelector('[data-research-preview]'):
         active.action==='research-cancel'?body.querySelector('[data-ad-action="research-answer"], [data-ad-action="research-review"]'):null;
-      (control??replacement??body).focus({preventScroll:true});
+      if(active.action?.startsWith('change-design-')&&replacement)replacement.focus();
+      else (control??replacement??body).focus({preventScroll:true});
     }
     if(researchDraft){
       const input=body.querySelector('[data-ad-form="research-ask"] [name="question"]');
@@ -422,7 +426,7 @@ export class AdaptiveWorkspace {
       delete this.#state.checkReport;
       this.#dialog.querySelector('[data-check-report]')?.remove();
     }
-    const freeze=pane==='delivery'&&['change-open','change-preview','change-model','tap-preview',
+    const freeze=pane==='delivery'&&['change-design-list','change-design-read','change-open','change-preview','change-model','tap-preview',
       'delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model'].includes(action);
     const fields=freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
     for(const field of fields){

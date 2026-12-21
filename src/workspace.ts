@@ -15,6 +15,7 @@ import {nextStepSchema} from './next-step.ts';
 import {goalSchema} from './goals/index.ts';
 import {contextSchema as mapSchema} from './context/index.ts';
 import {skillSchema} from './skills/index.ts';
+import {designLinksSchema} from './delivery/design-links.ts';
 import {deliverySchema,reversalSchema} from './delivery/index.ts';
 
 const T='project_id,work_item_id,task_id';
@@ -82,7 +83,8 @@ CREATE INDEX incoming_receipt_task ON incoming_receipts(project_id,work_item_id,
 repoTrackingSchema,
 incidentLeaseSchema,
 evidenceChoiceSchema,
-nextStepSchema
+nextStepSchema,
+designLinksSchema
 ];
 export const workspaceSchemaVersion=migrations.length;
 export function transaction<T>(db:DatabaseSync,fn:()=>T):T{

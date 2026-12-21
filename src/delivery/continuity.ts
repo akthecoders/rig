@@ -10,7 +10,7 @@ export type PriorReview={
   // find grandchildren if an intermediate draft was discarded separately.
   order:string[];
 };
-type CurrentReview=(bundle:Bundle,draft:Draft)=>boolean;
+type CurrentReview=(bundle:Bundle,draft:Draft,taskId:string,sessionId:string)=>boolean;
 
 // Bound the candidate scan before validating source snapshots and ancestor
 // reviews. A stale candidate is omitted, never replaced with an older proof.
@@ -62,7 +62,7 @@ export function priorReview(db:DatabaseSync,scope:string[],repository:string|und
     verifyPatch(exact,[project,work,taskId,String(row.session_id),principal]);
     const {proof,revision}=draft;
     if(!proof||proof.reviewedBy!==principal||proof.bundleDigest!==exact.bundleDigest||
-       exact.taskRevision!==row.task_revision||!current(exact,draft))
+       exact.taskRevision!==row.task_revision||!current(exact,draft,taskId,String(row.session_id)))
       fail(409,'Refresh and review the earlier delivery in its own task.','STALE_REVISION');
     const parent=exact.after&&resolve(exact.after.deliveryId);
     if(parent&&digest(parent)!==digest(exact.after))stale();

@@ -2,7 +2,7 @@
 // dynamically constructed dispatch. Updating generated evidence never updates
 // these pins. Review changed source and its named bindings before changing one.
 export const reviewedClientSources:Readonly<Record<string,string>>={
-  'mac/Sources/HarnessMac/AdaptiveCoordinatedChange.swift':'998f8770dbcb29e96a19dd506a52f0583437242c4c3457dbaf7841d5f512a8c2',
+  'mac/Sources/HarnessMac/AdaptiveCoordinatedChange.swift':'8f5430f23b5b804c4682fc00a322bdcda3cd1d9024f568c30887d2e03a182bd4',
   'mac/Sources/HarnessMac/AdaptiveDelivery.swift':'cf91b97abc62d554ce2dc143aafc1b3fef44373daa657df61634b20bf1f362b6',
   'mac/Sources/HarnessMac/AdaptiveMap.swift':'9d6d839a30a308ae4ff905e0ce8fc0e62fbce3fe120970bdada13fb0f7affc9a',
   'mac/Sources/HarnessMac/AdaptiveSkills.swift':'c71fd3e3115b614e2855fe4b27d9e2bfa99f0e1ddbf038f01bb48253e664701b',
@@ -62,7 +62,7 @@ export const reviewedClientSources:Readonly<Record<string,string>>={
   'server/teams.ts':'aea7792542cea599ac2240f7d214fac20ecde770173095dd8211350a6141bec0',
   'src/cli.ts':'260904d1778310bd2f36d9b1871e8dc8b30715c299e3c0838368f4e91d85fde3',
   'src/daemon.ts':'adf792dfcaf885e50bc3520ff24038647505e17b35f89cbb7361eda97599fd19',
-  'src/studio-adaptive.ts':'9079d2f933bfc150a56783a57c17cb82e5d33457e18ca6dbfb2624bc7b92be2d',
+  'src/studio-adaptive.ts':'30391acf5bdf4b689b495d9062e9d2792270998a4b33d72dac1664731e260155',
   'src/studio-files.ts':'3119848615230cdb6c090b83bc80c0236c06fb87861822fb160ce373a4ef9f9c',
   'src/studio-journey.ts':'526ccc4eddc4787b3ea5975acd159793862f13d29bd8043bfd72aa8a3d02f75f',
   'src/studio-terminal.ts':'cc889813845b7a2100923feb15746a28b0c21b4c3e8be17946343acc864ef745',
@@ -71,11 +71,11 @@ export const reviewedClientSources:Readonly<Record<string,string>>={
   'src/voice-service.ts':'9249d66ded1b2a658d471cd64ac8417ef00feac52a4cce37de5e1c64d541ae0b',
   'ui/documents/index.html':'0369fa00644db256dd663df24d3cf23b0e6e27d1f5f74cd1ae7bc7d085517040',
   'ui/documents/review.js':'6bde10e6c782a47c6458dec87deb5855d148747f0e3814a4f11339a1c45ea369',
-  'ui/workspace/adaptive-change.js':'dd46ba7b06c5c8f2bdec36e912fb77cc2f6b77929860c8351e4b279c02b44752',
+  'ui/workspace/adaptive-change.js':'8c2dffb5b1f43c0500e505184f937835d83bd7b7cdda6d3595df5611c5c9cffd',
   'ui/workspace/adaptive-knowledge.js':'b222e8891e2a5f06dcd10bc0ae8c40d659f043dc5c9c771369e2518a8fa04e71',
   'ui/workspace/adaptive-priority.js':'8e5dd1ffdf693562b8aab67742ec8b4df25f0615b6284e6894db12200dccd57d',
   'ui/workspace/adaptive-work.js':'5968fd1e301413398ed4f27ce6a1f1d06622bff384ff704e324fed053a4fc41b',
-  'ui/workspace/adaptive.js':'d8d21ddb5fbe84220b59100a8904d6481b63f96507a166e19b9ebdaa434f0b07',
+  'ui/workspace/adaptive.js':'ad05d7844b0089faa9239ddbdbac1bfa4a646a5ebf15027934e510ae466951bf',
   'ui/workspace/app.js':'cd5ce23ed7df8607534af5c99b3159186fc12f57a3d6a03afb850f7a2398912c',
   'ui/workspace/art.js':'2e564c3d2b4e32f175f5dbc1fea120db0a46171e9c5c1fb5a14115ad917eed9f',
   'ui/workspace/board.js':'8e878e2e6eaa816882ae4e1011e4d23100b04ba88db043b76268770b8439f654',

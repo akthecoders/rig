@@ -12,11 +12,73 @@ function typeFindings(check,{esc,btn}){
     ${check.repair?btn('change-type-repair','Review type repair'):''}</article>`;
 }
 
+function designPicker({designList,document},{btn,select,esc}){
+  if(!designList)return `<div class="ad-actions">${btn('change-design-list','Add design context')}<small>Optional · saved documents in this task</small></div>`;
+  if(!document){
+    const choices=designList.documents.map(d=>[d.documentId,d.title+' · revision '+d.revision]);
+    return `<section class="ad-card ad-fields">
+      ${choices.length?select('designDocumentId','Saved design',[['','Choose a document'],...choices]):'<p>No saved documents are available for this task.</p>'}
+      ${designList.truncated?`<small>Showing the ${choices.length} most recent available documents.</small>`:''}
+      <div class="ad-actions">${choices.length?btn('change-design-read','Choose passages'):''}${btn('change-design-clear','Cancel design selection')}</div></section>`;
+  }
+  const {sections,omittedBlocks,omittedThreads}=document;
+  return `<section class="ad-card ad-fields">
+    <div class="ad-row"><h4 class="ad-wrap">${esc(document.title)} · revision ${esc(document.revision)}</h4>
+      ${btn('change-design-clear','Remove design')}</div>
+    ${sections.length?`<small>Choose 1–8 passages. To include a discussion, check it and its passage. You can include up to 4 discussions.</small>
+      <fieldset class="ad-checklist"><legend>Passages and discussions</legend>
+      ${sections.map((section,i)=>`<label><input type="checkbox" name="designBlockIds" value="${esc(section.id)}">
+        <span class="ad-wrap"><strong>Passage ${i+1} · ${esc(section.kind)}</strong><br>${esc(section.text)}</span></label>
+        ${section.threads.map(thread=>`<label class="ad-note"><input type="checkbox" name="designThreadIds" value="${esc(thread.threadId)}">
+          <span><strong>Discussion on passage ${i+1}</strong>${thread.quote?' · “'+esc(thread.quote)+'”':''}
+          ${thread.messages.map(message=>`<small class="ad-wrap">${esc(message)}</small>`).join('')}</span></label>`).join('')}`).join('')}
+      </fieldset>`:'<p>No passages are available. Remove this design to continue.</p>'}
+    ${omittedBlocks||omittedThreads?`<small class="ad-caution">Omitted passages · ${esc(omittedBlocks)} &nbsp; Omitted discussions · ${esc(omittedThreads)}</small>`:''}
+  </section>`;
+}
+
+function designSelection(document,form){
+  if(!document){
+    if(form.get('designDocumentId'))throw Error('Choose passages or cancel design selection before opening files.');
+    return;
+  }
+  const blockIds=form.getAll('designBlockIds'),threadIds=form.getAll('designThreadIds');
+  if(!blockIds.length||blockIds.length>8)throw Error('Choose 1–8 passages or remove the design.');
+  if(threadIds.length>4)throw Error('Choose up to 4 discussions.');
+  const sections=document.sections.filter(section=>blockIds.includes(section.id));
+  const threads=sections.flatMap(section=>section.threads).filter(thread=>threadIds.includes(thread.threadId))
+    .map(({threadId,revision})=>({threadId,revision}));
+  if(sections.length!==blockIds.length||threads.length!==threadIds.length)
+    throw Error('Select the passage for every included discussion.');
+  return {version:1,documentId:document.documentId,revision:document.revision,blockIds,threads};
+}
+
+function sameDesign(selection,design){
+  if(!selection)return !design;
+  const actual=design?.selection;
+  return actual?.version===1&&actual.documentId===selection.documentId&&actual.revision===selection.revision&&
+    design.revision===selection.revision&&design.pin&&design.text&&
+    actual.blockIds?.length===selection.blockIds.length&&selection.blockIds.every((id,i)=>actual.blockIds[i]===id)&&
+    actual.threads?.length===selection.threads.length&&selection.threads.every(({threadId,revision},i)=>
+      actual.threads[i]?.threadId===threadId&&actual.threads[i].revision===revision);
+}
+
+function changeContext({opened,input},{esc}){
+  const {requirement,design}=opened;
+  return `${requirement?`<details open><summary>${esc(requirement.name)}</summary><pre class="ad-patch">${esc(requirement.text)}</pre></details>`:''}
+    ${design?`<details open data-change-design><summary class="ad-wrap">Design · ${esc(design.title)} · revision ${esc(design.revision)}</summary>
+      <pre class="ad-patch" tabindex="0">${esc(design.text)}</pre></details>`:''}
+    ${input.instruction?`<p>${esc(input.instruction)}</p>`:''}`;
+}
+
+const savesDraft=file=>!!file.diff||file.designRefresh===true;
+
 export function changeView(s,t){
-  const {esc,btn,field,select,area,submit,lineList}=t;
+  const {esc,btn,select,area,submit,lineList}=t;
   const {opened,edits,route,preview,uncertain}=s.change;
   const cancel=btn('change-close','Back to deliveries');
   if(!opened){
+    const draft=s.change.draft??{};
     const ready=s.files.filter(f=>!f.conflict);
     const files=ready.filter(f=>['source','test','contract'].includes(f.kind));
     const requirements=ready.filter(f=>['ticket','decision'].includes(f.kind));
@@ -24,32 +86,32 @@ export function changeView(s,t){
       <h3>Coordinate file changes</h3>
       <p>Choose up to six saved snapshots. Review their changes together before saving private drafts.</p>
       <fieldset class="ad-checklist"><legend>Implementation files</legend>
-      ${files.map(f=>`<label><input type="checkbox" name="fileIds" value="${esc(f.fileId)}">
+      ${files.map(f=>`<label><input type="checkbox" name="fileIds" value="${esc(f.fileId)}" ${draft.fileIds?.includes(f.fileId)?'checked':''}>
         <span>${esc(f.name)} · ${esc(f.kind)}${f.hasDraft?' · draft':''}</span></label>`).join('')||'<p>Import source, test or contract files in Files first.</p>'}</fieldset>
-      ${select('requirementFileId','Requirement',[['','No linked requirement'],...requirements.map(f=>[f.fileId,f.name])])}
-      ${area('instruction','Optional change request','','maxlength="400"')}
+      ${select('requirementFileId','Requirement',[['','No linked requirement'],...requirements.map(f=>[f.fileId,f.name])],draft.requirementFileId)}
+      ${designPicker(s.change,t)}
+      ${area('instruction','Optional change request','\n'+(draft.instruction??''),'maxlength="400"')}
       <div class="ad-actions">${files.length?submit('Open files'):''}${cancel}</div></form>`;
   }
   if(route)return `<article class="ad-card ad-fields"><h3>Send these contents to ${esc(route.destination)}?</h3>
     <p>The Code model receives the following instruction and selected text. Review for private data.</p>
-    <pre class="ad-patch">${esc(route.request.text)}</pre><pre class="ad-patch">${esc(route.request.context)}</pre>
+    <pre class="ad-patch" tabindex="0">${esc(route.request.text)}</pre><pre class="ad-patch" tabindex="0">${esc(route.request.context)}</pre>
     <div class="ad-actions">${btn('change-send','Send to Code model',{primary:true})}${btn('change-cancel-request',route.repairKey?'Return to review':'Return to files')}</div></article>`;
   if(preview){
-    const blocked=preview.files.some(f=>f.diff&&f.checks.issues.length);
+    const blocked=preview.files.some(f=>savesDraft(f)&&f.checks.issues.length);
     return `<section class="ad-section"><h3>Review coordinated change</h3>
-      <p>Compare each diff with the requirement before saving private drafts. Static checks do not test behavior.</p>
-      ${opened.requirement?`<details open><summary>${esc(opened.requirement.name)}</summary><pre class="ad-patch">${esc(opened.requirement.text)}</pre></details>`:''}
-      ${s.change.input.instruction?`<p>${esc(s.change.input.instruction)}</p>`:''}
+      <p>Compare each diff with the requested change before saving private drafts. Static checks do not test behavior.</p>
+      ${changeContext(s.change,t)}
       ${preview.files.map(f=>`<article class="ad-card"><h4>${esc(f.name)}</h4>
-        <pre class="ad-patch" tabindex="0">${esc(f.diff||'Unchanged')}</pre>
-        ${f.diff?`<p>${esc(f.checks.summary)}</p>${lineList(f.checks.issues)}`:''}</article>`).join('')}
+        ${f.designRefresh===true?'<p class="ad-note" data-design-refresh>Saving refreshes the design link and creates a new draft revision without changing the text.</p>':
+          `<pre class="ad-patch" tabindex="0">${esc(f.diff||'Unchanged')}</pre>`}
+        ${savesDraft(f)?`<p>${esc(f.checks.summary)}</p>${lineList(f.checks.issues)}`:''}</article>`).join('')}
       ${!uncertain?typeFindings(preview.typeCheck,t):''}
       ${uncertain?'<p>Check the saved drafts in Files before starting another change. The save was not retried.</p>':''}
       <div class="ad-actions">${uncertain?'':(blocked?'':btn('change-save','Save private drafts',{primary:true}))+btn('change-edit','Edit again')}${cancel}</div></section>`;
   }
   return `<form data-ad-form="change-preview" class="ad-section ad-fields"><h3>Coordinate file changes</h3>
-    ${opened.requirement?`<details open><summary>${esc(opened.requirement.name)}</summary><pre class="ad-patch">${esc(opened.requirement.text)}</pre></details>`:''}
-    ${s.change.input.instruction?`<p>${esc(s.change.input.instruction)}</p>`:''}
+    ${changeContext(s.change,t)}
     ${opened.files.map((file,i)=>`<label>${esc(file.name)}
       <textarea name="slot${i}" rows="9" maxlength="64000" spellcheck="false">
 ${esc(edits[i].text)}</textarea></label>`).join('')}
@@ -60,14 +122,33 @@ ${esc(edits[i].text)}</textarea></label>`).join('')}
 
 export async function changeAction(s,action,form,call,binding){
   const change=s.change;
+  const draft=()=>({fileIds:form.getAll('fileIds'),requirementFileId:form.get('requirementFileId'),instruction:form.get('instruction')});
   switch(action){
     case 'change-start':
       s.files=(await call('file.list')).files;s.change={};return;
     case 'change-close':s.change=undefined;return;
+    case 'change-design-list':{
+      const designList=await call('delivery.designList',{});
+      if(designList.version!==1)throw Error('The saved document list is unavailable.');
+      s.change={draft:draft(),designList};return;
+    }
+    case 'change-design-read':{
+      const selected=change.designList.documents.find(d=>d.documentId===form.get('designDocumentId'));
+      if(!selected)throw Error('Choose a saved document first.');
+      const document=await call('delivery.designRead',{documentId:selected.documentId,documentRevision:selected.revision});
+      if(document.version!==1||document.documentId!==selected.documentId||document.revision!==selected.revision)
+        throw Error('The design changed. Cancel design selection and reopen the list.');
+      s.change={...change,draft:draft(),document};return;
+    }
+    case 'change-design-clear':s.change={draft:draft()};return;
     case 'change-open':{
-      const input={expectedTaskRevision:binding.taskRevision,fileIds:form.getAll('fileIds'),
-        requirementFileId:form.get('requirementFileId')||undefined,instruction:form.get('instruction').trim()||undefined};
+      const {fileIds,requirementFileId,instruction}=draft();
+      const input={expectedTaskRevision:binding.taskRevision,fileIds,requirementFileId:requirementFileId||undefined,
+        instruction:instruction.trim()||undefined};
+      const design=designSelection(change.document,form);
+      if(design)input.design=design;
       const opened=await call('delivery.changeOpen',input);
+      if(!sameDesign(design,opened.design))throw Error('The design differs from your selection. Remove it and choose passages again.');
       s.change={input,opened,edits:opened.files.map(({fileId,text})=>({fileId,text}))};return;
     }
     case 'change-edit':change.preview=change.route=undefined;return;
@@ -94,8 +175,9 @@ export async function changeAction(s,action,form,call,binding){
           const state=await binding.providerCall('provider-status');
           const current=await call('delivery.changeOpen',{...input,repairKey:route.repairKey});
           if(!active()||!state.code||state.codeDestination!==route.destination||state.revision!==route.revision||
-             current.basis!==opened.basis||JSON.stringify(current.modelRequest)!==JSON.stringify(route.request))
-            throw Error('Files or Code route changed. Reopen and review the request.');
+             current.basis!==opened.basis||current.design?.pin!==opened.design?.pin||!sameDesign(input.design,current.design)||
+             JSON.stringify(current.modelRequest)!==JSON.stringify(route.request))
+            throw Error('Files, design or Code route changed. Reopen and review the request.');
         };
         await guard();
         if(route.repairKey)delete change.preview.typeCheck.repair;
@@ -108,6 +190,7 @@ export async function changeAction(s,action,form,call,binding){
       if(preview.version!==1||preview.basis!==opened.basis||!preview.previewDigest||preview.files.length!==opened.files.length||
         preview.files.some((file,i)=>file.fileId!==opened.files[i].fileId||file.name!==opened.files[i].name||
           file.checks?.version!==1||file.checks.executed!==false||typeof file.text!=='string'||
+          file.designRefresh===true&&(!opened.design||file.diff||file.text!==opened.files[i].text)||
           request.edits&&request.edits[i].text!==file.text))throw Error('The preview differs from the opened files. Reopen the selection.');
       change.edits=preview.files.map(({fileId,text})=>({fileId,text}));
       change.preview=preview;return;
@@ -117,7 +200,7 @@ export async function changeAction(s,action,form,call,binding){
       change.uncertain=true;
       const saved=await call('delivery.changeSave',{...change.input,basis:change.opened.basis,edits:change.edits,
         previewDigest:change.preview.previewDigest});
-      const expected=change.preview.files.filter(f=>f.diff);
+      const expected=change.preview.files.filter(savesDraft);
       if(saved.status!=='saved'||expected.length!==saved.files.length||!expected.every(f=>saved.files.some(row=>row.fileId===f.fileId)))
         throw Error('The draft save could not be confirmed.');
       s.files=(await call('file.list')).files;

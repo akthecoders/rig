@@ -2133,3 +2133,133 @@ test('private review pins only complete matching reports and a changed receipt w
   assert.equal(stale.proof.current,false);
   await assert.rejects(call('delivery.patch',{...fields,previewDigest:patch.previewDigest}),{status:409});
 });
+
+function designDelivery(edit:Data,fileId:string){
+  return {...edit,repository:'library/catalog',base:'main',head:'expand',fileIds:[fileId],
+    plan:{summary:'Increase the loan period',risks:[],checks:['renewals']},critique:{findings:[],openQuestions:[]},
+    pr:{title:'Loans',body:'Extend the period.',rollback:'Restore the previous period.'}};
+}
+
+test('saved design feedback stays selective from proposal to review, export, stale detection and refresh',async t=>{
+  const {call,scope,edit,file,restart}=await pilot(t);
+  const fileId=await file('loan.js','export const period = 5;');
+  const title='Internal schedule',text='Increase loans to seven days.';
+  const {documentId}=await call('document.create',{...scope,title,expectedRevision:'0'});
+  const doc={...scope,documentId};
+  const draft=await call('document.saveDraft',{...doc,title,baseRevision:'1',expectedRevision:'0',
+    blocks:[{type:'paragraph',text},{type:'paragraph',text:'Unselected note.'},{type:'paragraph',text:'API_KEY=synthetic'}]});
+  const {revision}=await call('document.save',{...doc,expectedRevision:'1',draftId:draft.draftId,draftRevision:draft.revision});
+  const {blocks}=await call('document.get',doc);
+  const discuss=(i:number,message:string)=>call('thread.create',{...doc,expectedRevision:revision,expectedThreadRevision:'0',
+    anchor:{blockId:blocks[i].id,from:0,to:blocks[i].text.length,quote:blocks[i].text},message});
+  const {threadId}=await discuss(0,'Preserve renewals.');
+  const other=await discuss(1,'Hidden discussion.');
+  const reply=(threadId:string,expectedThreadRevision:string,message:string)=>
+    call('thread.reply',{...doc,threadId,expectedThreadRevision,expectedRevision:revision,message});
+  const pending={...doc,threadId,expectedRevision:revision,expectedThreadRevision:'1'};
+  await call('suggestion.prepare',{...pending,replacement:'Unaccepted wording.'});
+  await call('document.saveDraft',{...doc,title,baseRevision:revision,expectedRevision:'0',
+    blocks:[{type:'paragraph',text:'Unsaved draft.'}]});
+  assert.deepEqual((await call('delivery.designList',scope)).documents.map((d:Data)=>({...d})),[{title,documentId,revision}]);
+  const read=await call('delivery.designRead',{...doc,documentRevision:revision});
+  const feedback=read.sections[0].threads[0];
+  assert.deepEqual(feedback.messages,['Preserve renewals.']);
+  assert.doesNotMatch(JSON.stringify(read),/Unsaved|Unaccepted/);
+  const task=await call('task.create',{workItemId:scope.workItemId,expectedRevision:'2',target:'checkout',objective:'Review renewal dates'});
+  const child={workItemId:scope.workItemId,taskId:task.taskId};
+  const childScope={...child,sessionId:(await call('session.open',child)).sessionId};
+  assert.deepEqual((await call('delivery.designList',childScope)).documents,[]);
+  await assert.rejects(call('delivery.designRead',{...childScope,documentId,documentRevision:revision}),{status:404});
+  const design={version:1,documentId,revision,blockIds:[blocks[0].id],threads:[{threadId,revision:feedback.revision}]};
+  const input={...edit,fileIds:[fileId],design};
+  for(const bad of [{blockIds:[blocks[0].id,blocks[0].id]},{threads:[null]},{threads:[...design.threads,...design.threads]},
+    {blockIds:[blocks[2].id],threads:[]},{title:'Forged design'}])
+    await assert.rejects(call('delivery.changeOpen',{...input,design:{...design,...bad}}),{status:400});
+  await assert.rejects(call('delivery.changeOpen',{...input,design:{...design,threads:[{threadId:other.threadId,revision:'1'}]}}),{status:409});
+  const opened=await call('delivery.changeOpen',input);
+  const payload=opened.modelRequest.context;
+  assert.match(payload,/Preserve renewals/);
+  assert.match(payload,/Increase loans/);
+  assert.doesNotMatch(payload,/Hidden|Unselected|Unsaved|Unaccepted|API_KEY|Internal schedule/);
+  for(const id of [threadId,documentId,blocks[0].id,scope.sessionId])assert.ok(!payload.includes(id));
+  await reply(other.threadId,'1','Still unrelated.');
+  await restart();
+  assert.equal((await call('delivery.changeOpen',input)).basis,opened.basis);
+  const edits=[{fileId,text:'export const period = 7;'}];
+  async function preview(){
+    const {basis}=await call('delivery.changeOpen',input);
+    const change={...input,basis,edits};
+    const result=await call('delivery.changePreview',change);
+    return {result,save:{...change,previewDigest:result.previewDigest}};
+  }
+  const first=await preview();
+  await reply(threadId,feedback.revision,'Keep the previous return type.');
+  await assert.rejects(call('delivery.changeSave',first.save),{status:409});
+  assert.equal((await call('file.open',{...scope,fileId})).hasDraft,false);
+  design.threads[0].revision=String(Number(feedback.revision)+1);
+  const fresh=await preview();
+  await call('delivery.changeSave',fresh.save);
+  await restart();
+  const prepare=()=>call('delivery.prepare',designDelivery(edit,fileId));
+  const d=await prepare();
+  assert.equal(d.links.designCurrent,true);
+  assert.equal(d.links.designCount,1);
+  assert.doesNotMatch(JSON.stringify(d),/Preserve renewals|Internal schedule/);
+  const key={...edit,deliveryId:d.deliveryId,expectedRevision:d.revision};
+  const reviewed=await call('delivery.review',{...key,reviewDigest:d.reviewDigest});
+  const patch=()=>call('delivery.patch',{...key,expectedRevision:reviewed.revision,proofId:reviewed.proof.proofId,direction:'forward'});
+  assert.ok((await patch()).previewDigest);
+  const predecessors=async()=>(await call('delivery.list',childScope)).predecessors;
+  assert.equal((await predecessors())[0].deliveryId,d.deliveryId);
+  const next=await reply(threadId,design.threads[0].revision,'Confirm the existing maximum.');
+  const stale=await call('delivery.get',{...scope,deliveryId:d.deliveryId});
+  assert.equal(stale.status,'stale');
+  assert.equal(stale.links.designCurrent,false);
+  assert.equal(stale.proof.current,false);
+  assert.deepEqual(await predecessors(),[]);
+  await assert.rejects(patch(),{status:409});
+  await assert.rejects(prepare(),{status:409});
+  design.threads[0].revision=next.threadRevision;
+  const refreshed=await preview();
+  assert.equal(refreshed.result.files[0].designRefresh,true);
+  assert.equal(refreshed.result.files[0].diff,'');
+  await call('delivery.changeSave',refreshed.save);
+  assert.equal((await prepare()).links.designCurrent,true);
+  const row=await call('file.open',{...scope,fileId});
+  const fileKey={...edit,fileId,baseDigest:row.baseDigest,expectedRevision:row.draftRevision};
+  const updated=await call('file.saveDraft',{...fileKey,text:edits[0].text+'\n'});
+  assert.equal((await prepare()).links.designCurrent,true);
+  const gone=await call('file.discardDraft',{...scope,fileId,baseDigest:row.baseDigest,expectedRevision:updated.revision});
+  await call('file.saveDraft',{...fileKey,expectedRevision:gone.revision,text:edits[0].text});
+  assert.equal((await prepare()).bundle.designs,undefined);
+});
+
+test('a saved design can cite a coordinated target as historical input only for that delivery',async t=>{
+  const {call,scope,edit,file,restart}=await pilot(t);
+  const fileId=await file('loans.js','export const days = 5;');
+  const outcome='Extend the default loan window.';
+  const goal=await call('goal.open',{...edit,outcome,criteria:[{type:'contains',query:'days = 5',sourceIds:[fileId]}]});
+  const run={...scope,goalId:goal.goalId};
+  const plan=await call('goal.preview',{...run,expectedRevision:goal.revision});
+  const done=await call('goal.start',{...run,previewId:plan.previewId,expectedRevision:plan.revision});
+  const {previewId,previewDigest}=await call('goal.report',{...run,expectedRevision:done.revision});
+  const {documentId,revision}=await call('document.create',{...scope,previewId,previewDigest,expectedRevision:'0'});
+  const doc={...scope,documentId,documentRevision:revision};
+  const section=(await call('delivery.designRead',doc)).sections.find((row:Data)=>row.text===outcome);
+  const design={version:1,documentId,revision,blockIds:[section.id],threads:[]};
+  const input={...edit,fileIds:[fileId],design};
+  const {basis}=await call('delivery.changeOpen',input);
+  const change={...input,basis,edits:[{fileId,text:'export const days = 7;'}]};
+  const result=await call('delivery.changePreview',change);
+  await call('delivery.changeSave',{...change,previewDigest:result.previewDigest});
+  await restart();
+  await assert.rejects(call('delivery.designRead',doc),{status:409});
+  await assert.rejects(call('delivery.changeOpen',input),{status:409});
+  assert.deepEqual((await call('delivery.designList',scope)).documents,[]);
+  const prepared=await call('delivery.prepare',designDelivery(edit,fileId));
+  assert.equal(prepared.links.designCurrent,true);
+  assert.match(prepared.critique.assessment.join(' '),/pre-edit version/);
+  const base=await call('file.open',{...scope,fileId});
+  await call('file.replace',{...scope,fileId,baseDigest:base.baseDigest,expectedRevision:base.revision,text:'export const days = 6;'});
+  assert.equal((await call('delivery.get',{...scope,deliveryId:prepared.deliveryId})).status,'stale');
+});

@@ -168,6 +168,8 @@ The [local compiler](../src/delivery/typecheck-thread.ts) checks strict ES2022 t
 
 The optional repair needs a short, eligible set of source files with newly reported errors. The request includes the proposed file bodies, original instruction, any linked requirement and error codes with locations. Check the actual text for sensitive information. The review expires after three minutes and a change to the original selection requires a fresh review. The compiler works without a model.
 
+**Two files by voice.** With on-device Code explicitly selected, open Work by voice in a private task and say “List files.” For two small TypeScript source snapshots try “Draft code for files one and two saying raise the retry limit to three.” Listen to the exact request and complete its challenge. Try “Show type errors”, “Fix type errors”, “Show coordinated diff” and “Save coordinated draft.” Each model request and save has a separate review. A spoken save needs clear type and syntax checks. “Discard coordinated draft” clears the proposal. An expired correction requires a fresh request. Use the manual review screen for a connected Code provider, more than two files or a long review. Rig never switches to the local engine to satisfy this command.
+
 For a prepared delivery, try “Show delivery order”, “Show requirement proof”, “Show pending checks” or “What is next for this delivery?” in Work by voice. The answer distinguishes supplied evidence from checks Rig ran. A changed requirement invalidates linked review information.
 
 ## Map project sources and search
@@ -230,6 +232,25 @@ The [intake transaction](../src/incoming.ts) binds the source and event ID to a 
 **Related repositories.** Optionally attach a saved ticket or decision with no open draft. Under **Follow an earlier review**, choose a current review from another task in this work item. Each step uses a distinct task and repository, up to eight steps. The [private review links](../src/delivery/continuity.ts) bind the requirement revision and earlier proof. Update either and review again. In Studio, `/deliveries` lists eligible predecessors. For `/adaptive delivery.prepare`, supply `plan.requirementFileId` with `plan.requirementRevision` and/or `plan.afterDeliveryId` with `plan.afterProofId`. Use `/delivery N` to inspect the saved order. Reverse downstream drafts first. Overlapping draft selections in one session also count when Rig checks the order.
 
 Use **Edit review** for versioned policy, CI, release and metric snapshots. The [integration example](../test/goal-integration.test.ts) shows the required fields and how artifact identity, windows, objectives and control samples affect the result. A changed draft makes prior review stale. Studio supports `/deliveries` and `/delivery N`. All publication and runtime actions remain disabled.
+
+### Keep test results with a review
+
+1. In **Work plan → Delivery review**, prepare a change from saved drafts. Open **Check evidence and rehearsal** and select a toolchain, visible checks and an independent check. Inspect the verification plan. The runtime stays disabled.
+2. Assess the supplied evidence. To add a result, choose the import action, pick the stage and test, and paste the complete report from that exact revision. Include the check definition digest, observer, observation time and receipt ID. The digest identifies the check and its fixtures. Review the summary before saving it. The private receipt keeps the reported outcome and optional failure location and message. It excludes the raw log.
+3. Compare the original failure, candidate and independent results. For a reported failure with a source location, review a correction and save the new delivery. Select the earlier reports and new candidate, independent and retest results. Keep independent observers separate from the authors of visible results. A rehearsal or missing report cannot substitute for a test result.
+4. For a complete comparison, choose **Review with supplied checks** and confirm. Reopen the delivery to inspect the observations. A changed receipt, expired observation, lost access or superseded source invalidates the review. Reports remain current for up to seven days after observation. The ordinary **Record review** action excludes these selected reports.
+
+The [importers](../src/delivery/json-test-reports.ts) accept up to 65,536 UTF-16 units per report. Node uses flat TAP v13 with complete totals. Go uses `go test -json` with a start and final result for each package. Subtests and repeats count separately. Rig cannot detect a whole omitted package. Python uses a full `pytest-json-report` with all collected cases, setup, applicable calls and teardown. Skips and expected or unexpected passes marked xfail or xpass prevent an all-passed result. Rig checks report consistency and cannot authenticate the observer or execution.
+
+Studio retains `/delivery tap-preview help` for supported formats. Use `/delivery assess` with the policy and report IDs, inspect the diff and assessment, then `/delivery review-checks confirm` to record them together.
+
+### Take a reviewed patch out of Rig
+
+In a current private delivery review, choose **Preview patch** or **Preview reverse patch**. Inspect the paths, code and SHA-256, including unchanged context that may contain private material. Choose **Download .patch** in the browser or **Save patch** on Mac. The client rechecks the approved revision before offering the copy. Keep the file private. The patch represents edits to existing UTF-8 text files. It carries no file modes, renames, commits or application authority. Review linked reversals in downstream order.
+
+Use **Compare project files** to inspect the registered folder and selected names. **Read and compare** gives Rig one read-only comparison. Approval expires in one minute. Rig reports whether each file matches the original, matches the proposal or differs from both. It uses the native folder reader, checks the file again and releases access immediately. Missing, ambiguous, changed or unsafe paths can stop the comparison. Git history, staging, unselected files and attribution of changes are outside this check.
+
+In Studio select a delivery with `/deliveries` and `/delivery N`. Try `/delivery compare` and `/delivery compare confirm`. For a patch use `/delivery patch` or `/delivery patch reverse`. The preview escapes control characters. Only `/delivery patch bytes confirm` prints the exact bytes as base64, which can remain in terminal history. Use `/delivery cancel-preview` to abandon the pending step.
 
 ## Learn from action order
 
@@ -340,6 +361,17 @@ For a separately approved test gateway, prepare a private JSON file like this ex
 4. For an abstention, return `D` on a decision or `{"version":1,"ids":[]}` as the evidence selection text. Other malformed answer text counts as invalid. A structured refusal, tool request, incomplete response, transport failure, mismatched receipt or missing or excessive cost stops the run without a retry or partial score. Check the gateway ledger for the final attempt.
 
 The diagnostic reports per-family outcomes and request latency, total reported cost and restoration agreement. It cannot authenticate billing, establish quality on new tasks, authorize a live provider or promote a model. See [the F18 evidence](ACCEPTANCE.md#f18).
+
+### Independent model comparison inputs
+
+The [panel reader](../scripts/interactive-panel.ts) accepts a separately prepared synthetic directory outside the checkout. Use the same trial configuration and gateway contract as above. The examples in [the panel tests](../test/interactive-panel.test.ts) demonstrate the data layout. Those cases are training material for the test harness and are ineligible for a model decision.
+
+- Supply `passages.json`, `questions.json`, `requests.json`, `answers.json` and `labels.json`. Use 100–300 unique evidence questions across teams and 100–300 engineering decisions. Each decision family needs an answerable case and an abstention. Keep the expected answers independent of the tested providers.
+- In `manifest.json` include version 1, `synthetic` set to true, distinct pseudonymous SHA-256 values for `authorDigest` and `reviewerDigest`, and the five file digests under their stem names. Obtain the reviewed manifest digest separately.
+- Inspect `node scripts/compare-interactive.ts --panel-plan "$PANEL" "$MANIFEST_SHA256" < trial.json`. It commits to the inputs, source revisions, destination, limits and three phases. The plan does not contact the gateway.
+- After approval of the exact destination and volume, use `node scripts/compare-interactive.ts --panel-run "$PANEL" "$MANIFEST_SHA256" "$REVIEW" < trial.json`. The runner writes a one-use marker before the first request. Interrupted runs consume the directory too. Check the external ledger before considering another trial.
+
+The runner checks archived wording and directory reuse. Copied panels, paraphrases and the independence of reviewers need separate review. The result includes grouped accuracy, abstentions, p95 latency, reported spend, restoration comparisons and a digest of the receiving ledger. Deployment identity, billing and unintended actions need independent evidence. No outcome changes a user's default.
 
 ## Monitoring exports
 

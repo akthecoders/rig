@@ -405,7 +405,7 @@ enum VoiceIssue: LocalizedError {
     }
 }
 
-// A connected question route offered by the daemon for one settings revision.
+// Chat and Code use the same endpoint format, with independent approvals.
 struct WorkChatRoute: Equatable {
     struct Endpoint: Equatable {
         let model, destination: String
@@ -483,11 +483,18 @@ final class NativeVoice {
     private(set) var speakLocal = false
     private(set) var workChat: WorkChatRoute?
     private(set) var activeWorkChat: WorkChatRoute?
+    private(set) var workCode: WorkChatRoute?
+    private(set) var activeWorkCode: WorkChatRoute?
 
     func admitsWorkChat(_ selected: WorkChatRoute?) -> Bool {
         guard revision != nil, canTranscribe, canSpeak else { return false }
         guard let selected else { return talkLocal }
         return !talkLocal && audioLocal && canChat && selected == workChat && selected.revision == revision
+    }
+
+    func admitsWorkCode(_ selected: WorkChatRoute?) -> Bool {
+        guard let selected else { return true }
+        return audioLocal && canTranscribe && canSpeak && selected == workCode && selected.revision == revision
     }
 
     private var localConversationAudio: Bool {
@@ -557,14 +564,17 @@ final class NativeVoice {
         let newSpeakLocal = newRevision != nil && speak && fields["speakLocal"] as? Bool == true
         let offered = !newTalkLocal && newAudioLocal && chat && transcribe && speak
             ? WorkChatRoute(fields["workChat"] as? Record, revision:newRevision) : nil
-        let changedWorkAudio = workConversation && (workChat != offered || newAudioLocal != audioLocal)
+        let codeRoute = newAudioLocal && transcribe && speak && fields["code"] as? Bool == true
+            ? WorkChatRoute(fields["workCode"] as? Record, revision:newRevision) : nil
+        let offeredCode = codeRoute?.approval == offered?.approval ? nil : codeRoute
+        let changedWorkRoute = workConversation && (workChat != offered || workCode != offeredCode || newAudioLocal != audioLocal)
         let destination = fields.str("chatDestination")
         let labels = fields["talkDestinations"] as? [String] ?? []
         let complete = labels.count == 3 && labels.allSatisfy {
             !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && $0.rangeOfCharacter(from:.controlCharacters) == nil
         }
         let destinations = complete ? labels : []
-        if changedWorkAudio || revision != newRevision || canChat != chat || chatDestination != destination || talkDestinations != destinations ||
+        if changedWorkRoute || revision != newRevision || canChat != chat || chatDestination != destination || talkDestinations != destinations ||
             canTranscribe != transcribe || canSpeak != speak || speakLocal != newSpeakLocal || remote != newRemote || talkLocal != newTalkLocal {
             cancel()
             // Sharing and automatic send/playback consent belong to this route only.
@@ -586,6 +596,7 @@ final class NativeVoice {
         audioLocal = newAudioLocal
         speakLocal = newSpeakLocal
         workChat = offered
+        workCode = offeredCode
         if !localConversationAudio { allowInterruptions = false }
     }
     private func releaseInput() {
@@ -610,6 +621,7 @@ final class NativeVoice {
         conversation = nil
         workConversation = false
         activeWorkChat = nil
+        activeWorkCode = nil
         trialTimings.clearTurn()
         capturingInterruption = false
         interruptedWithoutRequest = false
@@ -628,11 +640,14 @@ final class NativeVoice {
         cancel()
         includeCheckpoint = false; allowInterruptions = false; issue = ""
     }
-    func startConversation(workSession:Bool = false, workChat selected:WorkChatRoute? = nil, _ completed:@escaping (String)->Void) {
+    func startConversation(workSession:Bool = false, workChat selected:WorkChatRoute? = nil,
+                           workCode:WorkChatRoute? = nil, _ completed:@escaping (String)->Void) {
         guard canTranscribe, canSpeak, idle, NSApp.isActive,
-              workSession ? admitsWorkChat(selected) : selected == nil && (talkLocal || canReviewConversation) else { return }
+              workSession ? admitsWorkChat(selected) && admitsWorkCode(workCode) :
+                  selected == nil && workCode == nil && (talkLocal || canReviewConversation) else { return }
         workConversation = workSession
         activeWorkChat = selected
+        activeWorkCode = workCode
         interruptedWithoutRequest = false
         conversation = completed
         interruptThisConversation = allowInterruptions && localConversationAudio && revision != nil

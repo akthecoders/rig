@@ -3,7 +3,7 @@ import {sensitive} from './local-search.ts';
 import type {VoiceWork,VoiceResult} from './voice-work.ts';
 
 type Selection={fileIds:string[];instruction:string;expectedTaskRevision:string};
-type Draft={selection:Selection;basis:string;previewDigest:string;files:Data[];check:Data;repair?:{key:string;expiresAt:number}};
+type Draft={connected?:'primary'|'fallback';selection:Selection;basis:string;previewDigest:string;files:Data[];check:Data;repair?:{key:string;expiresAt:number}};
 export const expiredCorrection='The correction expired. No files were saved. Say list files and request a fresh coordinated draft.';
 
 function findings(draft:Draft){
@@ -24,7 +24,9 @@ function findings(draft:Draft){
 function inspect(draft:Draft):VoiceResult{
   const {summary,detail}=findings(draft);
   const changed=draft.files.filter(f=>f.diff).map(f=>f.name);
-  return {summary:'Proposed changes to '+changed.join(' and ')+'. '+summary,detail,tab:'files'};
+  const source=draft.connected==='fallback'?'Connected Code fallback. ':draft.connected?'Connected Code. ':'';
+  return {summary:source+'Proposed changes to '+changed.join(' and ')+'. '+summary,detail,tab:'files',
+    ...(draft.connected&&{workCodeAnswer:true as const})};
 }
 
 export async function coordinatedDraft(w:VoiceWork,action:'propose'|'inspect'|'repair'|'save'|'discard',selection?:Selection):Promise<VoiceResult>{
@@ -63,7 +65,8 @@ export async function coordinatedDraft(w:VoiceWork,action:'propose'|'inspect'|'r
   if(action==='save'){
     const draft=prior!;
     const {clean,detail,summary:status}=findings(draft);
-    if(!clean)return {summary:'Saving by voice requires clear type and syntax checks. '+status,detail};
+    if(!clean)return {summary:'Saving by voice requires clear type and syntax checks. '+status,detail,
+      ...(draft.connected&&{workCodeAnswer:true as const})};
     const files=draft.files.filter(f=>f.diff);
     if([...opened.files,...files].some(f=>/\r(?!\n)/.test(f.text)))
       return {summary:'Review bare carriage returns in Files before saving.',detail};
@@ -82,29 +85,36 @@ export async function coordinatedDraft(w:VoiceWork,action:'propose'|'inspect'|'r
       });
   }
 
-  const local=w.localCode?.();
-  if(!local)return {summary:'Voice drafting requires built-in Code. Choose it in Settings, or review a connected Code request manually in Files.'};
+  const code=w.reviewedCode?.();
+  if(!code)return {summary:'Enable connected Code for this voice session, choose built-in Code in Settings, or review a request manually in Files.'};
   const request=opened.modelRequest;
   if(!request)return {summary:'Use smaller selections without sensitive values, or edit the files manually.'};
   // In a repair the reviewed input is the failed proposal, not the base.
-  // Require the exact two source slots before presenting either request.
+  // Require the exact selected source slots before presenting either request.
   const files:Data[]=repair?prior!.files:opened.files;
   const targets=files.map(({text,kind},i)=>({slot:i+1,kind,text}));
   if(request.format!=='coordinated-v1'||request.context!==JSON.stringify({targets})||
-    files.length!==2||files.some((f,i)=>f.fileId!==input.fileIds[i]||f.kind!=='source'))stale();
-  const label=(repair?'Request one correction':'Request a coordinated draft')+' from on-device Code, '+local.model+'.';
-  const detail=[label,'No files will be saved.',request.text,...files.map((f,i)=>'Source '+(i+1)+' · '+f.name+'\n'+f.text)].join('\n\n');
-  if(sensitive(detail))return {summary:'Review sensitive text manually in Files. No model was called.'};
+    files.length<1||files.length>6||files.length!==input.fileIds.length||files.some((f,i)=>f.fileId!==input.fileIds[i]||f.kind!=='source'))stale();
+  const {plan}=code;
+  const label=(repair?'Request one correction':'Request a coordinated draft')+
+    (plan?' from connected Code.':' from on-device Code, '+code.model+'.');
+  const contents=[request.text,...files.map((f,i)=>'Source '+(i+1)+' · '+f.name+'\n'+f.text)].join('\n\n');
+  if(sensitive(contents))return {summary:'Review sensitive text manually in Files. No model was called.'};
+  const destination=plan?['Send the instruction and the contents of '+files.length+' selected '+(files.length===1?'file.':'files.')+' File labels stay here.',
+    'Primary · '+plan.model+' · '+plan.destination,plan.fallback?
+      'If unavailable, send the same request to '+plan.fallback.model+' · '+plan.fallback.destination:'No fallback.']:[];
+  const detail=[label,...destination,'No files will be saved.',contents].join('\n\n');
   currentGrant();
-  return w.review(label,detail,{op:'voice.coordinated',request,files,fields,basis:opened.basis,repairExpiresAt:grant?.expiresAt},async()=>{
+  return w.review(label,detail,{op:'voice.coordinated',plan,request,files,fields,basis:opened.basis,repairExpiresAt:grant?.expiresAt},async()=>{
     // Consume a single repair attempt even if the response cannot be parsed.
     currentGrant();
     if(repair)delete prior!.repair;
-    const proposal=await local.generate(request);
+    const {text:proposal,usedFallback}=await code.generate(request);
     const result=await read('delivery.changePreview',{...fields,basis:opened.basis,proposal});
     if(!result.typeCheck||result.basis!==opened.basis)stale();
     const {repair:correction,...check}=result.typeCheck;
     const draft:Draft={selection:input,basis:result.basis,previewDigest:result.previewDigest,
+      ...(plan&&{connected:usedFallback?'fallback':'primary'}),
       files:result.files,check,...(!repair&&correction?.key&&Number.isSafeInteger(correction.expiresAt)&&
         {repair:{key:correction.key,expiresAt:correction.expiresAt}})};
     if(sensitive(findings(draft).detail))return {summary:'The result may contain sensitive text. I discarded the new proposal. No files were saved.'};

@@ -930,10 +930,10 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       let baseline=version();
       let appliedSetting=false;
       const signal=op==='assistant.drive'?requestSignal:undefined;
-      const selected:WorkModels={...models,available:(r,approval)=>appliedSetting||models.available(r,approval)};
+      const selected:WorkModels={...models,available:(r,approval,code)=>appliedSetting||models.available(r,approval,code)};
       const check=()=>{
         signal?.throwIfAborted();
-        if(resolve(a.contextId,'context','')!==current||!selected.available(a.revision,a.workChatApproval))stale();
+        if(resolve(a.contextId,'context','')!==current||!selected.available(a.revision,a.workChatApproval,a.workCodeApproval))stale();
         if(p)active(p);
         if(version()!==baseline)stale();
       };

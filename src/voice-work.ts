@@ -10,28 +10,35 @@ import {expiredCorrection} from './voice-work-change.ts';
 import {analysis} from './voice-work-analysis.ts';
 
 export type VoiceResult={
-  summary:string;detail?:string;workChatAnswer?:true;focusMode?:boolean;display?:Data;settingsChanged?:boolean;tab?:string;refresh?:boolean;workspace?:boolean;home?:boolean;
+  summary:string;detail?:string;workChatAnswer?:true;workCodeAnswer?:true;focusMode?:boolean;display?:Data;settingsChanged?:boolean;tab?:string;refresh?:boolean;workspace?:boolean;home?:boolean;
   review?:string;permit?:string;selectProject?:string;selectTask?:Data;resume?:string;reloadProjects?:boolean;
 };
 export type LocalCode={
   model:string;
   generate:(request:{format:'coordinated-v1';text:string;context:string},signal?:AbortSignal)=>Promise<string>;
 };
+type CodeRequest=Parameters<LocalCode['generate']>[0];
+type CodePlan={destination:string;model:string;fallback?:{model:string;destination:string}};
+type CodeReply={text:string;usedFallback:boolean};
+export type ConnectedCode=CodePlan & {
+  generate:(request:CodeRequest,signal:AbortSignal,recheck:()=>void)=>Promise<CodeReply>;
+};
 export type VoiceWork={
   text:string;command:string;projectId:string;focus:Data;state:Data;confirming:boolean;screen?:Data;
   explain:(instruction:string,source:string)=>Promise<string>;
   call:(op:string,input?:Data)=>Promise<Data>;project:(op:string,input?:Data)=>Promise<Data>;
   code:(instruction:string,source:string)=>Promise<string>;
-  localCode?:()=>LocalCode|undefined;
+  reviewedCode?:()=>{model:string;plan?:CodePlan;generate:(request:CodeRequest)=>Promise<CodeReply>}|undefined;
   review:(label:string,details:string,fingerprint:unknown,apply:()=>Promise<VoiceResult>)=>Promise<VoiceResult>;
 };
 export type WorkModels={
   localCode?:(revision:string,approval?:string)=>LocalCode|undefined;
+  connectedCode?:(revision:string,codeApproval:string,approval?:string)=>ConnectedCode|undefined;
   goalCatalog?:()=>{revision:string;connectors:unknown[]};
   research?:import('./retrieval/shortlist.ts').ResearchAdvisor;
   settings?:{status:()=>Data;preview:(a:Data)=>Data;apply:(a:Data)=>Data};
   deterministic?:boolean;
-  available:(revision:string,approval?:string)=>boolean;
+  available:(revision:string,approval?:string,codeApproval?:string)=>boolean;
   generate:(revision:string,role:'code'|'chat'|'control',text:string,source:string,approval?:string)=>Promise<string>;
   question?:(revision:string,approval:string,text:string,signal?:AbortSignal)=>Promise<string>;
 };
@@ -73,7 +80,7 @@ const help=[
   'Work · Create a feature called retry policy, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
   'Analysis · Plan how to verify retries, show my plan, show goal options, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show test evidence, review delivery, show delivery order, show requirement proof, show pending checks, what is next for this delivery, show delivery diff, record private review for delivery one.',
   'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
-  'TypeScript · List files, draft code for files one and two saying raise the retry limit, show type errors, fix type errors, show coordinated diff, save coordinated draft. Each on-device Code request and private save needs its own review.',
+  'TypeScript · List files, draft code for files one and two saying raise the retry limit, show type errors, fix type errors, show coordinated diff, save coordinated draft. Each Code request and private save needs its own review. Connected Code also needs separate session consent.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
   'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
   'Review · Read the review, repeat, dismiss review. A fresh confirmation applies only the pending private operation. End conversation stops the microphone.'
@@ -242,8 +249,15 @@ function readSource(value:string){
 function reviewText(details:string,fingerprint:unknown){
   if(!isRecord(fingerprint))return details;
   if(fingerprint.op==='file.import')return fingerprint.input.text?readSource(fingerprint.input.text):details;
-  if(fingerprint.op==='voice.coordinated')return 'Instruction. '+readSource(fingerprint.request.text)+'. '+
-    fingerprint.files.map((file:Data,i:number)=>'Source '+(i+1)+', '+readSource(file.name)+'. '+readSource(file.text)).join('. ');
+  if(fingerprint.op==='voice.coordinated'){
+    const plan:CodePlan|undefined=fingerprint.plan;
+    const route=(r:CodePlan)=>readSource(r.model)+' at '+readSource(r.destination)+'. ';
+    const consent=plan?'Send the instruction and the contents of '+fingerprint.files.length+' selected '+
+      (fingerprint.files.length===1?'file':'files')+' to '+route(plan)+
+      (plan.fallback?'If unavailable, also allow the same request to '+route(plan.fallback):'No fallback. '):'';
+    return consent+'Instruction. '+readSource(fingerprint.request.text)+'. '+
+      fingerprint.files.map((file:Data,i:number)=>'Source '+(i+1)+', '+readSource(file.name)+'. '+readSource(file.text)).join('. ');
+  }
   if(fingerprint.op==='delivery.review'||fingerprint.op==='delivery.changeSave')return fingerprint.summary+' '+fingerprint.files.map((file:Data)=>
     'File '+readSource(file.name)+'. '+reviewText(file.diff,{op:'file.saveDraft'})).join(' ');
   if(fingerprint.op!=='file.saveDraft')return details;
@@ -273,7 +287,10 @@ export async function drive(env:Environment):Promise<VoiceResult>{
   const approval=input.workChatApproval;
   if(approval!==undefined&&(models.deterministic||!models.question||typeof approval!=='string'||!/^[a-f0-9]{64}$/.test(approval)))
     fail(400,'Invalid connected chat selection.');
-  if(!models.available(revision,approval))fail(409,'Review the current voice and chat destinations before starting.');
+  const codeApproval=input.workCodeApproval;
+  if(codeApproval!==undefined&&(models.deterministic||!models.connectedCode||typeof codeApproval!=='string'||
+    !/^[a-f0-9]{64}$/.test(codeApproval)||codeApproval===approval))fail(400,'Invalid connected Code selection.');
+  if(!models.available(revision,approval,codeApproval))fail(409,'Review the current voice and model destinations before starting.');
   if(typeof input.workspace!=='boolean'||!Object.hasOwn(panelNames,input.panel))fail(400,'Unknown work surface.');
   const focus:Data=input.focus??{};
   only(focus,'workItemId taskId sessionId');
@@ -283,7 +300,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
   }
   const task=rows.find(t=>t.taskId===focus.taskId&&t.workItemId===focus.workItemId&&t.projectId===p);
   if(focus.taskId&&!task)stale();
-  const scope=digest([stream,revision,approval??null,projects.find(x=>x.id===p),focus,env.taskVersion]);
+  const scope=digest([stream,revision,approval??null,codeApproval??null,projects.find(x=>x.id===p),focus,env.taskVersion]);
   const screen=observation(input);
   if(screen?.client?!models.deterministic:!nativePanels.has(input.panel))fail(400,'Unknown client work surface.');
   const view=digest([scope,input.panel,input.workspace,screen??null]);
@@ -300,7 +317,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
   let repeatable=true;
   const live=()=>{
     check();
-    if(session.work!==s||!models.available(revision,approval)||performance.now()>=s.until)stale();
+    if(session.work!==s||!models.available(revision,approval,codeApproval)||performance.now()>=s.until)stale();
   };
   s.running=true;
   s.until=now+300000;
@@ -331,9 +348,9 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       }
       if(/^(?:confirm|approve|accept|authorize|yes|okay|ok|do it|go ahead|looks good)\b/.test(heard)){
         if(prior&&prior.view===view&&prior.epoch===epoch&&!prior.permit&&prior.page===prior.parts.length-1&&now<prior.expires&&heard==='confirm '+prior.words){
-          // A local suggestion has no write authority. Reconstruct its review
+          // A proposal request has no write authority. Reconstruct its review
           // on this cancellable read, without issuing a mutation permit.
-          if(prior.localCode){
+          if(prior.codeRequest){
             approvingCode=true;
             text=prior.text;
           }else{
@@ -374,10 +391,13 @@ export async function drive(env:Environment):Promise<VoiceResult>{
     }
     let reviewedRequest:string|undefined;
     const w:VoiceWork={text,command,projectId:p,focus,state,confirming,screen,
-      localCode(){
-        const route=!models.deterministic&&models.localCode?.(revision,approval);
-        if(!route)return;
-        return {model:route.model,async generate(request){
+      reviewedCode(){
+        if(models.deterministic)return;
+        const remote=codeApproval===undefined?undefined:models.connectedCode?.(revision,codeApproval,approval);
+        const local=codeApproval===undefined?models.localCode?.(revision,approval):undefined;
+        if(!remote&&!local)return;
+        const plan=remote&&{model:remote.model,destination:remote.destination,fallback:remote.fallback};
+        return {model:remote?.model??local!.model,plan,async generate(request){
           if(!applying||!approvingCode||reviewedRequest!==digest(request)||performance.now()>=prior.expires)stale();
           live();
           reviewedRequest=undefined;
@@ -385,9 +405,20 @@ export async function drive(env:Environment):Promise<VoiceResult>{
           const abort=new AbortController();
           s.questionAbort=abort;
           const signal=env.signal?AbortSignal.any([abort.signal,env.signal]):abort.signal;
-          const reply=await route.generate(request,signal).catch(()=>undefined);
-          live();
-          if(!reply)fail(400,'On-device Code could not propose this change. Review it manually in Files.');
+          // The primary may take long enough for a draft to change or the
+          // review to expire. Check again before any second destination.
+          const recheck=()=>{
+            signal.throwIfAborted();
+            live();
+            if(prior.repairExpiresAt!==undefined&&Date.now()>=prior.repairExpiresAt)fail(400,expiredCorrection);
+            if(env.readEpoch()!==prior.epoch||performance.now()>=prior.expires)stale();
+          };
+          recheck();
+          const reply=await (remote?remote.generate(request,signal,recheck):
+            local!.generate(request,signal).then(text=>({text,usedFallback:false}))).catch(()=>undefined);
+          recheck();
+          if(!reply?.text||reply.usedFallback&&!plan?.fallback)fail(400,(remote?'Connected':'On-device')+
+            ' Code could not propose this change. Review it manually in Files.');
           return reply;
         }};
       },
@@ -410,26 +441,27 @@ export async function drive(env:Environment):Promise<VoiceResult>{
         if(confirming)stale();
         live();
         if(models.deterministic)fail(400,'Code generation requires an enabled, authorized model. Use the editor or Work by voice.');
-        const reply=await models.generate(revision,'code',instruction,source,approval);
+        const reply=await models.generate(revision,'code',instruction,source,approval).catch(()=>undefined);
         live();
+        if(!reply)fail(400,'This operation needs on-device Code. For connected drafting, enable reviewed Code requests and name the selected TypeScript files.');
         return reply;
       },
       async review(label,details,fingerprint,apply){
         live();
         const proof=digest([label,details,fingerprint,view]);
-        const localCode=isRecord(fingerprint)&&fingerprint.op==='voice.coordinated';
+        const codeRequest=isRecord(fingerprint)&&fingerprint.op==='voice.coordinated';
         if(!confirming&&!approvingCode){
           const parts=reviewText(details,fingerprint).match(/[\s\S]{1,290}(?:\s|$)|[\s\S]{1,290}/gu)??[''];
           if(parts.length>12||label.length>240)return {summary:'This review is too large for a spoken decision. Review it in the editor.',detail:details};
-          const repairExpiresAt=localCode?fingerprint.repairExpiresAt:undefined;
+          const repairExpiresAt=codeRequest?fingerprint.repairExpiresAt:undefined;
           const lifetime=Math.min(270000,60000+parts.length*30000,repairExpiresAt===undefined?Infinity:repairExpiresAt-Date.now());
           if(lifetime<=0)return {summary:expiredCorrection};
-          const pending={proposalId:randomUUID(),localCode,repairExpiresAt,epoch:env.readEpoch(),label,details,parts,page:0,proof,text,view,words:challenge(),expires:performance.now()+lifetime};
+          const pending={proposalId:randomUUID(),codeRequest,repairExpiresAt,epoch:env.readEpoch(),label,details,parts,page:0,proof,text,view,words:challenge(),expires:performance.now()+lifetime};
           s.pending=pending;
           return reviewResult(pending);
         }
-        if(approvingCode!==localCode||proof!==prior.proof||applying||performance.now()>=prior.expires)stale();
-        if(localCode)reviewedRequest=digest(fingerprint.request);
+        if(approvingCode!==codeRequest||proof!==prior.proof||applying||performance.now()>=prior.expires)stale();
+        if(codeRequest)reviewedRequest=digest(fingerprint.request);
         applying=true;
         try{return await apply()}finally{applying=false}
       }

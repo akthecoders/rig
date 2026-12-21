@@ -4531,11 +4531,19 @@
         {
           "path": "mac/Sources/HarnessMac/VoiceWorkspace.swift",
           "controls": [
+            "rig.voiceWork.codeConsent",
             "rig.voiceWork.connectedConsent",
             "rig.voiceWork.end",
             "rig.voiceWork.start"
           ],
           "classified": [
+            {
+              "name": "rig.voiceWork.codeConsent",
+              "operations": [],
+              "boundary": "foreground voice session and explicitly selected Code destinations",
+              "effect": "rig.voiceWork.codeConsent · allow a separate review for each source proposal or correction",
+              "reconciliation": "end the session or change the route to clear consent"
+            },
             {
               "name": "rig.voiceWork.connectedConsent",
               "operations": [],
@@ -4564,19 +4572,21 @@
             }
           ],
           "handlerSites": [
-            446,
-            469,
-            497,
-            501,
+            481,
+            494,
+            518,
             546,
-            548,
-            551,
-            554,
-            569,
-            570,
-            571,
-            572,
-            573
+            550,
+            595,
+            597,
+            600,
+            603,
+            619,
+            620,
+            621,
+            622,
+            623,
+            624
           ],
           "component": {
             "intent": "Control a local conversation or invoke a selected voice route",
@@ -4584,9 +4594,9 @@
             "recovery": "check microphone, cancel and inspect the current receipt",
             "automaticReplay": false
           },
-          "handlerLines": 13,
-          "handlerDigest": "bc6766c4b67fd0081c7bd9c54a1fb95ba55de991c34970b6dea5a5108bdaf972",
-          "reviewedSourceDigest": "a08f4705f346c53fb29e518cb01e37017d3313c1c325e452218166b5528d0f57"
+          "handlerLines": 15,
+          "handlerDigest": "777bb3b4b8a5ccda68c4f928cc07e992423642e816a7d51b7728b253c626853d",
+          "reviewedSourceDigest": "deaea1ad74b5b1aa9780f74173075a915c2b4037950de90dfc32f7d5e4965fdf"
         },
         {
           "path": "mac/Sources/HarnessMac/WebGuide.swift",
@@ -13961,22 +13971,22 @@
             }
           ],
           "handlerSites": [
-            78,
-            79,
-            80,
-            86,
-            113,
-            121,
-            122,
-            128,
-            201,
-            205,
+            94,
+            95,
+            96,
+            102,
+            129,
+            137,
+            138,
+            144,
+            217,
             221,
-            222,
-            223,
-            231,
-            236,
-            240
+            237,
+            238,
+            239,
+            247,
+            252,
+            256
           ],
           "component": {
             "intent": "Control a local conversation or invoke a selected voice route",
@@ -13986,7 +13996,7 @@
           },
           "handlerLines": 16,
           "handlerDigest": "4f94c2e958da1ed1a9543f98722554a465eb79692d34c45ec297a7bcb672ab92",
-          "reviewedSourceDigest": "9249d66ded1b2a658d471cd64ac8417ef00feac52a4cce37de5e1c64d541ae0b"
+          "reviewedSourceDigest": "937bbfdc6e1ddeb6389df0de16578a95ab9c7a3e83bd19728d09cdea8d16a94e"
         },
         {
           "path": "src/voice-client.ts",

@@ -11,17 +11,17 @@ extension RigState {
     func driveVoice(_ text:String, workspace:Bool, generation:UUID,
                     observe:(() -> VoiceScreenObservation?)? = nil) async throws -> Record {
         guard let revision = workVoice.revision else { throw CancellationError() }
-        let selected = workVoice.activeWorkChat
-        return try await voiceTurn(text, workspace:workspace, revision:revision, workChat:selected, observe:observe) {
+        let chat = workVoice.activeWorkChat, code = workVoice.activeWorkCode
+        return try await voiceTurn(text, workspace:workspace, revision:revision, workChat:chat, workCode:code, observe:observe) {
             self.workVoice.conversing && self.workVoice.generation == generation &&
-            self.workVoice.revision == revision && self.workVoice.activeWorkChat == selected &&
-            self.workVoice.admitsWorkChat(selected) && self.guide.foreground
+            self.workVoice.revision == revision && self.workVoice.activeWorkChat == chat && self.workVoice.activeWorkCode == code &&
+            self.workVoice.admitsWorkChat(chat) && self.workVoice.admitsWorkCode(code) && self.guide.foreground
         }
     }
 
     // Only the local work session supplies transcripts here. A model reply is
     // display data. It can never be passed back into this method as a command.
-    func voiceTurn(_ text:String, workspace:Bool, revision:String, workChat:WorkChatRoute? = nil,
+    func voiceTurn(_ text:String, workspace:Bool, revision:String, workChat:WorkChatRoute? = nil, workCode:WorkChatRoute? = nil,
                    observe:(() -> VoiceScreenObservation?)? = nil, active:() -> Bool) async throws -> Record {
         let stream = workVoiceStream, originalProfile = profileID
         let originalProject = activeProject, originalTask = session, panel = taskTab, initialContext = context
@@ -68,7 +68,8 @@ extension RigState {
             return ["summary":"The task and project filter differ. Select the task’s project first."]
         }
         let project = taskVisible ? source : activeProject
-        let binding = [stream, revision, workChat?.approval ?? "", initialContext, project, originalTask, panel, String(workspace)]
+        let binding = [stream, revision, workChat?.approval ?? "", workCode?.approval ?? "",
+                       initialContext, project, originalTask, panel, String(workspace)]
         let choices = pendingVoiceSessions
         pendingVoiceSessions = []
         if !choices.isEmpty, choices.first?["binding"] as? [String] == binding {
@@ -96,11 +97,27 @@ extension RigState {
             else { throw CancellationError() }
             fields["workChatApproval"] = workChat.approval
         }
+        if let workCode {
+            guard workCode.revision == revision, workVoice.activeWorkCode == workCode, workVoice.admitsWorkCode(workCode)
+            else { throw CancellationError() }
+            fields["workCodeApproval"] = workCode.approval
+        }
         if taskVisible { fields["focus"] = target }
         if let initialScreen { fields["screen"] = initialScreen.fields }
         let filter:String? = project.isEmpty ? nil : project
         var response = try await rpc("assistant.drive", fields.plus(["text":text]), project:filter)
         try check()
+        if response["workCodeAnswer"] as? Bool == true {
+            // A connected proposal can show the Files tab. Drop all other
+            // navigation and action fields before interpreting the result.
+            guard workCode != nil, taskVisible, !response.str("summary").isEmpty,
+                  response["workChatAnswer"] == nil, response["permit"] == nil,
+                  response["review"] == nil, response["refresh"] == nil,
+                  response["tab"] == nil || response.str("tab") == "files" else { throw BridgeError.failed }
+            var proposal:Record = ["summary":response.str("summary"), "detail":response.str("detail"), "workCodeAnswer":true]
+            if response.str("tab") == "files" { proposal["tab"] = "files" }
+            response = proposal
+        }
         if response["workChatAnswer"] as? Bool == true {
             guard workChat != nil, !response.str("summary").isEmpty else { throw BridgeError.failed }
             return ["summary":response.str("summary"), "detail":response.str("detail"), "workChatAnswer":true]
@@ -114,6 +131,7 @@ extension RigState {
             // retry on timeout, or interpret a recovered receipt as a new grant.
             response = try await rpc("assistant.voiceConfirm", fields.plus(["permit":response.str("permit")]), project:filter)
             try check()
+            guard response["workCodeAnswer"] == nil else { throw BridgeError.failed }
             if response["recovered"] as? Bool == true {
                 await clearVoiceWork()
                 return ["summary":"The change has a receipt. Check the current workspace before continuing."]

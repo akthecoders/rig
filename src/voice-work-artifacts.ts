@@ -242,7 +242,9 @@ const nameAndText=/\s*:\s*|\s+(?:saying|with text|with the text)\s+/i;
 
 export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const command=w.command,spoken=artifactCommand(w.text);
-  const pair=/^(?:draft code for|propose (?:a )?code change (?:for|to)|edit|change|update) (?:the )?(?:source )?files?\s+(?:number )?(\w+),?\s+and\s+(?:file )?(?:number )?(\w+)(?:\s*:\s*|,?\s+(?:saying|with the instruction|to|so that)\s+)(.+)$/is.exec(spoken);
+  const group=/^(?:draft code for|propose (?:a )?code change (?:for|to)|edit|change|update) (?:the )?(?:source )?files?\s+(.{1,180}?)(?:\s*:\s*|,?\s+(?:saying|with the instruction|to|so that)\s+)(.+)$/is.exec(spoken);
+  const requestedFiles=group?.[1].split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map(n=>n.replace(/^file\s+/i,''));
+  const multiple=requestedFiles&&requestedFiles.length>1;
   const pairStart=/^(?:draft code for|propose (?:a )?code change (?:for|to)|edit|change|update) (?:the )?(?:source )?files\b/i.test(spoken);
   const pairReview=/^(?:read|show|inspect|check|review|what are|what is)(?: me)? (?:the |my )?(?:type(?:script)? errors?|type check|(?:coordinated|two[- ]file|typescript) (?:change|draft|diff|checks?))$/.test(command);
   const pairRepair=/^(?:repair|fix|correct) (?:the )?(?:type(?:script)? errors?|(?:coordinated|two[- ]file|typescript) draft)$/.test(command);
@@ -284,7 +286,7 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const finalize=/^(?:review saving|save|make) (?:the |this )?(?:private )?document (?:as )?(?:a |the )?(?:new |current )?(?:local |private )?revision$/.test(command);
   const reviewDecision=/^review (accepting|rejecting) (?:this |the )?(?:wording )?suggestion$/.exec(command);
   const decision=/^(?:accept|approve|reject|apply) (?:the )?(?:wording |document )?(?:suggestion|proposal)$/.test(command);
-  if(![pair,pairStart,pairReview,pairRepair,pairSave,pairDiscard,fromBrief,critique,listFiles,readFile,diff,checkFile,checkProposal,repairProposal,createFile,editFile,saveFileDraft,discardProposedFile,undoFile,reviewFile,listDocs,openDoc,readDraft,
+  if(![multiple,pairStart,pairReview,pairRepair,pairSave,pairDiscard,fromBrief,critique,listFiles,readFile,diff,checkFile,checkProposal,repairProposal,createFile,editFile,saveFileDraft,discardProposedFile,undoFile,reviewFile,listDocs,openDoc,readDraft,
     createDoc,appendDoc,appendNamedDoc,replaceParagraph,saveDoc,undoDoc,saveDraft,reviewDoc,listThreads,openThread,readSuggestion,comment,commentParagraph,reply,
     suggestion,decision,reviewDecision,finalize].some(Boolean))return;
   if(!w.focus.taskId||!w.focus.sessionId)return {summary:'Open a task session before working with its private files and documents.'};
@@ -300,17 +302,17 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
       s.threadId=thread?.threadId;
     }
   }
-  if(pair||pairStart){
-    if(!pair)return {summary:'List files first, then say draft code for files one and two saying, followed by your instruction.'};
+  if(multiple||pairStart){
+    if(!group||!requestedFiles||requestedFiles.length<2||requestedFiles.length>6)return {summary:'List files first, then say draft code for files one and two saying, followed by your instruction.'};
     const rows=await files(w);
-    const selected=[pair[1],pair[2]].map(n=>indexed(rows,n,s.files,'fileId'));
+    const selected=requestedFiles.map(n=>indexed(rows,n,s.files,'fileId'));
     if(selected.some(f=>!f||f.kind!=='source'||!/\.[cm]?ts$/i.test(f.name)||/\.d\.[cm]?ts$/i.test(f.name))||
-       selected[0]?.fileId===selected[1]?.fileId)
-      return {summary:'Choose two distinct TypeScript source snapshots by their list numbers.'};
+       new Set(selected.map(f=>f?.fileId)).size!==selected.length)
+      return {summary:'Choose two to six distinct TypeScript source snapshots by their list numbers.'};
     const fileIds=selected.map(f=>f!.fileId);
     if(s.fileDraft&&fileIds.includes(s.fileDraft.file.fileId))
       return {summary:'Save or discard the proposed file draft before using that file in a coordinated draft.'};
-    return coordinatedDraft(w,'propose',{fileIds,instruction:content(pair[3].trim(),400),expectedTaskRevision:await taskRevision(w)});
+    return coordinatedDraft(w,'propose',{fileIds,instruction:content(group[2].trim(),400),expectedTaskRevision:await taskRevision(w)});
   }
   if(pairReview||pairRepair||pairSave||pairDiscard)
     return coordinatedDraft(w,pairRepair?'repair':pairSave?'save':pairDiscard?'discard':'inspect');
@@ -474,6 +476,12 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
     if(current.conflict)stale();
     if(!writing&&!['source','test','contract','ci'].includes(current.kind))fail(400,'Choose a source, test, contract or CI snapshot.');
     const before=s.fileDraft?.file.fileId===current.fileId?s.fileDraft:undefined;
+    if(!writing&&w.reviewedCode?.()?.plan){
+      if(current.kind!=='source'||!/[.][cm]?ts$/.test(current.name)||/[.]d[.][cm]?ts$/.test(current.name))
+        return {summary:'Connected voice drafting requires a TypeScript implementation snapshot. Review other file types manually in Files.'};
+      if(before)return {summary:'Save or discard the proposed file draft first.'};
+      return coordinatedDraft(w,'propose',{fileIds:[current.fileId],instruction:content(supplied.text,400),expectedTaskRevision:revision});
+    }
     if(before)compareFile(current,before.file);
     const base=before?.text??current.text;
     const text=writing?(operation==='replace'?supplied.text:base+(base&&!/[\r\n]$/.test(base)?'\n':'')+supplied.text):

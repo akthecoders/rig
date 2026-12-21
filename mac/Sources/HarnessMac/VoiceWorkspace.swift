@@ -42,30 +42,43 @@ final class VoiceWorkspaceSession {
         didSet {
             navigationRevision = consent ? voice.revision : nil
             navigationChat = consent ? voice.workChat : nil
+            navigationCode = consent ? voice.workCode : nil
         }
     }
     private var navigationRevision: String?
     private var navigationChat: WorkChatRoute?
+    private var navigationCode: WorkChatRoute?
     private(set) var approvedChat: WorkChatRoute?
+    private(set) var approvedCode: WorkChatRoute?
     var routeOffered: Bool {
         model.capabilities.contains("voiceWork.v1") && (local || voice.workChat != nil)
     }
+    private var routesMatch: Bool {
+        navigationRevision == voice.revision && navigationChat == voice.workChat && navigationCode == voice.workCode
+    }
     var consentedRoute: Bool {
-        routeOffered && consent && navigationRevision == voice.revision && navigationChat == voice.workChat &&
-            voice.admitsWorkChat(approvedChat)
+        routeOffered && consent && routesMatch && voice.admitsWorkChat(approvedChat) && voice.admitsWorkCode(approvedCode)
+    }
+    private var activeConsent: Bool {
+        consentedRoute && voice.activeWorkChat == approvedChat && voice.activeWorkCode == approvedCode
     }
     func approveQuestions(_ offer: WorkChatRoute, enabled: Bool) {
         guard presented, stage == .introduction || stage == .ended else { return }
         approvedChat = enabled && voice.workChat == offer ? offer : nil
     }
+    func approveCode(_ offer: WorkChatRoute, enabled: Bool) {
+        guard presented, stage == .introduction || stage == .ended else { return }
+        approvedCode = enabled && voice.workCode == offer ? offer : nil
+    }
     func routeChanged() {
-        guard presented, consent && (navigationRevision != voice.revision || navigationChat != voice.workChat) ||
-                approvedChat != nil && approvedChat != voice.workChat else { return }
+        guard presented, consent && !routesMatch || approvedChat != nil && approvedChat != voice.workChat ||
+                approvedCode != nil && approvedCode != voice.workCode else { return }
         if stage == .running || stage == .paused || stage == .starting {
             end(message:"Voice routes changed. Review the new settings before starting again.")
         } else {
             consent = false
             approvedChat = nil
+            approvedCode = nil
             voice.allowInterruptions = false
         }
     }
@@ -97,6 +110,7 @@ final class VoiceWorkspaceSession {
         sessionLocation = location
         consent = false
         approvedChat = nil
+        approvedCode = nil
         measureTrial = false
         voice.trialTimings.reset()
         lastReply = false
@@ -122,6 +136,7 @@ final class VoiceWorkspaceSession {
         let id = lifetime
         let reviewedRevision = voice.revision
         let reviewedChat = approvedChat
+        let reviewedCode = approvedCode
         let interruptions = voice.allowInterruptions
         voice.trialTimings.reset(enabled:measureTrial)
         activeWorkspace = workspace
@@ -135,7 +150,8 @@ final class VoiceWorkspaceSession {
             guard let self else { return }
             await voice.check()
             guard !Task.isCancelled, current(id) else { return }
-            guard consentedRoute, approvedChat == reviewedChat, voice.revision == reviewedRevision, !model.busy else {
+            guard consentedRoute, approvedChat == reviewedChat, approvedCode == reviewedCode,
+                  voice.revision == reviewedRevision, !model.busy else {
                 end(message: "The voice settings or workspace changed. Review them before starting again.")
                 return
             }
@@ -144,7 +160,7 @@ final class VoiceWorkspaceSession {
             stage = .running
             operation = nil
             voice.allowInterruptions = interruptions
-            voice.startConversation(workSession: true, workChat: reviewedChat) { [weak self] words in
+            voice.startConversation(workSession: true, workChat: reviewedChat, workCode: reviewedCode) { [weak self] words in
                 self?.submit(words, workspace: workspace, navigate: navigate)
             }
             if !voice.conversing { end(message: "Could not start the local microphone. Check the voice settings.") }
@@ -166,7 +182,7 @@ final class VoiceWorkspaceSession {
 
     private func submit(_ words: String, workspace: @escaping () -> Bool, navigate: @escaping (Record) -> Void) {
         let id = lifetime, generation = voice.generation
-        guard current(id), stage == .running, voice.conversing, consentedRoute, voice.activeWorkChat == approvedChat, !processing else { end(); return }
+        guard current(id), stage == .running, voice.conversing, activeConsent, !processing else { end(); return }
         let reviewed = reviewScreen
         let command = Self.replayCommand(words)
         let repeatRequested = ["repeat","repeat that","say that again"].contains(command)
@@ -192,7 +208,7 @@ final class VoiceWorkspaceSession {
             guard let self else { return }
             do {
                 await voice.check()
-                guard !Task.isCancelled, current(id), voice.conversing, voice.generation == generation, consentedRoute, voice.activeWorkChat == approvedChat else {
+                guard !Task.isCancelled, current(id), voice.conversing, voice.generation == generation, activeConsent else {
                     if current(id) { end(message: "Voice access changed. Start a new session when you are ready.") }
                     return
                 }
@@ -237,8 +253,9 @@ final class VoiceWorkspaceSession {
                     return
                 }
                 context = model.context
-                let connectedAnswer = result["workChatAnswer"] as? Bool == true
-                if !connectedAnswer { navigate(result) }
+                let chatAnswer = result["workChatAnswer"] as? Bool == true
+                let connectedAnswer = chatAnswer || result["workCodeAnswer"] as? Bool == true
+                if !chatAnswer { navigate(result) }
                 sessionLocation = location
                 replyWorkspace = workspace()
                 summary = result.str("summary")
@@ -409,6 +426,7 @@ final class VoiceWorkspaceSession {
         status = message
         consent = false
         approvedChat = nil
+        approvedCode = nil
         measureTrial = false
         summary = ""; detail = ""; review = ""
         checking = false; processing = false; lastReply = false
@@ -431,6 +449,60 @@ struct VoiceWorkspace: View {
     @FocusState private var recoveryFocused:Bool
     private var active: Bool { session.stage == .running || session.stage == .starting }
 
+    private func destinations(_ offer: WorkChatRoute, role: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: "Connected \(role) · Primary · \(offer.model)").font(.subheadline.bold())
+            Text(verbatim: offer.destination).font(.caption.monospaced())
+            if let fallback = offer.fallback {
+                Text(verbatim: "Fallback · " + fallback.model).font(.subheadline.bold())
+                Text(verbatim: fallback.destination).font(.caption.monospaced())
+                Text("If the primary model is unavailable, Rig can send the same request to this fallback.")
+                    .font(.caption)
+            }
+        }.fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+    }
+
+    @ViewBuilder private var connectedRoutes: some View {
+        if active || session.stage == .paused {
+            if session.approvedChat != nil || session.approvedCode != nil {
+                DisclosureGroup("Connected models for this session") {
+                    if let chat = session.approvedChat { destinations(chat, role: "Chat") }
+                    if let code = session.approvedCode { destinations(code, role: "Code") }
+                }
+            }
+        } else if session.voice.workChat != nil || session.voice.workCode != nil {
+            Text("Speech recognition and playback stay on this Mac. The microphone pauses during reviews and connected replies.")
+                .font(.callout)
+            if let chat = session.voice.workChat {
+                VStack(alignment: .leading, spacing: 5) {
+                    destinations(chat, role: "Chat")
+                    Text("Chat receives only the text of spoken questions Rig cannot answer locally, without attached workspace data, source files or prior replies.")
+                        .font(.caption)
+                    Toggle(chat.fallback == nil ? "Allow this model to answer those questions" :
+                           "Allow the primary and fallback models to answer those questions", isOn: Binding(
+                        get: { session.approvedChat == chat },
+                        set: { session.approveQuestions(chat, enabled: $0) }))
+                        .toggleStyle(.checkbox)
+                        .accessibilityIdentifier("rig.voiceWork.connectedConsent")
+                }
+            }
+            if let code = session.voice.workCode {
+                VStack(alignment: .leading, spacing: 5) {
+                    destinations(code, role: "Code")
+                    Text("Code receives your spoken instruction as text and the contents of one to six selected TypeScript snapshots. For a correction, it receives the proposed contents and compiler error locations. Rig adds no filenames.")
+                    Text("Each request needs a separate review and spoken confirmation phrase. You can use Work by voice with connected Code turned off.")
+                    Toggle(code.fallback == nil ? "Allow reviewed Code requests for this session" :
+                           "Allow reviewed Code requests to the primary and fallback for this session", isOn: Binding(
+                        get: { session.approvedCode == code },
+                        set: { session.approveCode(code, enabled: $0) }))
+                        .font(.body)
+                        .toggleStyle(.checkbox)
+                        .accessibilityIdentifier("rig.voiceWork.codeConsent")
+                }.font(.caption)
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center) {
@@ -451,30 +523,7 @@ struct VoiceWorkspace: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let offer = session.voice.workChat {
-                        VStack(alignment:.leading, spacing:5) {
-                            Text(verbatim:"Connected chat · " + offer.model).font(.subheadline.bold())
-                            Text(verbatim:offer.destination).font(.caption.monospaced())
-                                .fixedSize(horizontal:false, vertical:true).textSelection(.enabled)
-                            if let fallback = offer.fallback {
-                                Text(verbatim:"Fallback · " + fallback.model).font(.subheadline.bold())
-                                Text(verbatim:fallback.destination).font(.caption.monospaced())
-                                    .fixedSize(horizontal:false, vertical:true).textSelection(.enabled)
-                                Text("If the primary model is unavailable, Rig can send the same question to this fallback.")
-                                    .font(.caption)
-                            }
-                            Text("Speech recognition and playback stay on this Mac. Rig sends only the text of spoken questions it cannot answer locally, without attaching workspace data, source files or prior replies. The microphone pauses while a connected answer plays.")
-                                .font(.caption)
-                            if !active && session.stage != .paused {
-                                Toggle(offer.fallback == nil ? "Allow this model to answer those questions" :
-                                       "Allow the primary and fallback models to answer those questions", isOn:Binding(
-                                    get:{ session.approvedChat == offer },
-                                    set:{ session.approveQuestions(offer, enabled:$0) }))
-                                    .toggleStyle(.checkbox)
-                                    .accessibilityIdentifier("rig.voiceWork.connectedConsent")
-                            }
-                        }
-                    }
+                    connectedRoutes
                     if session.voice.trialTimings.enabled {
                         DisclosureGroup("Local timing results") {
                             VStack(alignment:.leading, spacing:6) {
@@ -545,13 +594,14 @@ struct VoiceWorkspace: View {
                 if session.stage != .paused {
                     Toggle("Measure local voice timings for this run", isOn: $session.measureTrial)
                         .toggleStyle(.checkbox)
-                    Toggle("Allow interruptions while Rig speaks, except during reviews",
+                    Toggle("Allow interruptions except during reviews and connected replies",
                            isOn: Binding(get: { session.voice.allowInterruptions }, set: { session.voice.allowInterruptions = $0 }))
                         .toggleStyle(.checkbox)
                     Toggle("Allow voice navigation and reviewed private changes in this window", isOn: $session.consent)
                         .toggleStyle(.checkbox)
                 }
-                Button(session.stage == .paused ? "Continue for \(NativeVoice.workConversationLimit) turns" : session.voice.workChat == nil ? "Start local conversation" : "Start conversation", systemImage: "mic.fill") {
+                Button(session.stage == .paused ? "Continue for \(NativeVoice.workConversationLimit) turns" :
+                       session.voice.workChat == nil && session.approvedCode == nil ? "Start local conversation" : "Start conversation", systemImage: "mic.fill") {
                     session.start(workspace: workspace, navigate: navigate)
                 }.buttonStyle(.borderedProminent)
                     .disabled(!session.consentedRoute || session.checking || session.clearing || !session.voice.idle || session.model.busy)
@@ -568,6 +618,7 @@ struct VoiceWorkspace: View {
         .task { await session.checkRoutes() }
         .onChange(of: session.voice.revision) { _, _ in session.routeChanged() }
         .onChange(of: session.voice.workChat) { _, _ in session.routeChanged() }
+        .onChange(of: session.voice.workCode) { _, _ in session.routeChanged() }
         .onChange(of: session.voice.conversing) { _, _ in session.conversationChanged() }
         .onChange(of: session.stage) { _, stage in if stage == .paused && !session.clearing { recoveryFocused = true } }
         .onChange(of: session.clearing) { _, busy in if !busy && session.stage == .paused { recoveryFocused = true } }

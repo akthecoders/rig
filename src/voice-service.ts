@@ -23,7 +23,7 @@ import {modelRoutes} from './model/routes.ts';
 import type {ResearchAdvisor} from './retrieval/shortlist.ts';
 import {checkWav} from '../scripts/voice.ts';
 import {isRecord,type Data} from './contracts.ts';
-import type {LocalCode} from './voice-work.ts';
+import type {ConnectedCode,LocalCode} from './voice-work.ts';
 
 function coordinatedSource(text:string,original:string){
   const source=decode(original);
@@ -38,6 +38,19 @@ function coordinatedSource(text:string,original:string){
   if([text,original,source.requirement??'',...source.targets.map(t=>t.text)].some(sensitiveModelInput))
     throw Error('Remove sensitive values from the selected inputs.');
   return {requirement:source.requirement,targets:source.targets};
+}
+
+function coordinatedInput(text:string,source:ReturnType<typeof coordinatedSource>){
+  return {system:coordinatedInstruction,text:coordinatedPrompt(text,source),coordinatedSlots:source.targets.length};
+}
+
+function voiceCodeInput(request:Parameters<LocalCode['generate']>[0]){
+  only(request,'format text context');
+  if(request.format!=='coordinated-v1')throw Error();
+  const text=textField(request.text,1000),context=textField(request.context,6000);
+  const source=coordinatedSource(text,context);
+  if(source.requirement!==undefined||source.targets.some(t=>t.kind!=='source'))throw Error();
+  return {text,context,source};
 }
 
 function mediaInput(q:Data){
@@ -64,10 +77,13 @@ export function voiceService(enabled:boolean,audioOnly=false){
     const assigned=config.routes.chat,plan=routes.providerPlan('chat');
     const workChat=audioLocal&&current.chat&&plan?
       {...plan,approval:digest(['work-chat-question.v2',current.revision,assigned,plan])}:undefined;
+    const codePlan=routes.providerPlan('code');
+    const workCode=audioLocal&&current.code&&codePlan?
+      {...codePlan,approval:digest(['work-code-coordinated.v1',current.revision,config.routes.code,codePlan])}:undefined;
     const designDestination=current.chat&&assigned?(plan?.fallback?current.chatDestination:
       (assigned.provider==='builtin'?'On-device':current.chatDestination)+' · '+assigned.model):undefined;
     const pairDestination=current.code?designDestination:undefined;
-    return {...current,speakLocal,audioLocal,workChat,...(pairDestination?{pairDestination}:{}),...(designDestination?{designDestination}:{})};
+    return {...current,speakLocal,audioLocal,workChat,workCode,...(pairDestination?{pairDestination}:{}),...(designDestination?{designDestination}:{})};
   }
   const prompt=async(role:'chat'|'control'|'code',input:Data,local:()=>Promise<string>,signal:AbortSignal)=>{
     const value=await routes.run(role,input,async()=>({text:await local()}),signal);
@@ -131,7 +147,7 @@ export function voiceService(enabled:boolean,audioOnly=false){
       if(q.format!==undefined){
         if(q.format!=='coordinated-v1'||q.critique!==undefined||q.references!==undefined||q.pairVersion!==undefined)throw Error();
         const source=coordinatedSource(text,original);
-        const request={system:coordinatedInstruction,text:coordinatedPrompt(text,source),coordinatedSlots:source.targets.length};
+        const request=coordinatedInput(text,source);
         const result=await prompt('code',request,()=>engine!.ask(text,[],original,false,'','coordinated'),signal);
         routes.check(q);
         return result;
@@ -285,14 +301,11 @@ export function voiceService(enabled:boolean,audioOnly=false){
       if(!enabled||!engine||!workModels.available(revision,approval)||!routes.enabled('code'))return;
       const route=routes.settings().config.routes.code;
       if(route?.provider!=='builtin')return;
-      // Voice has no authority to send a source selection to a configured
-      // endpoint. Use the selected on-device engine directly, with no fallback.
+      // This route stays on-device even when a connected route is approved.
       return {model:route.model,async generate(request,signal){
         signal?.throwIfAborted();
-        if(busy||!workModels.available(revision,approval)||request.format!=='coordinated-v1')throw Error();
-        const text=textField(request.text,1000),context=textField(request.context,6000);
-        const {requirement,targets}=coordinatedSource(text,context);
-        if(requirement!==undefined||targets.length!==2||targets.some(t=>t.kind!=='source'))throw Error();
+        if(busy||!workModels.available(revision,approval))throw Error();
+        const {text,context}=voiceCodeInput(request);
         busy=true;
         try{
           const result=await engine.ask(text,[],context,false,'','coordinated',signal);
@@ -302,9 +315,42 @@ export function voiceService(enabled:boolean,audioOnly=false){
         }finally{busy=false}
       }};
     },
-    available(revision:string,approval?:string){
+    connectedCode(revision:string,codeApproval:string,approval?:string):ConnectedCode|undefined{
+      const plan=status().workCode;
+      if(!plan||plan.approval!==codeApproval||!workModels.available(revision,approval,codeApproval))return;
+      const {model,destination,fallback}=plan;
+      return {model,destination,...(fallback&&{fallback:{...fallback}}),async generate(request,signal,recheck){
+        signal?.throwIfAborted();
+        if(busy)throw Error('Provider busy.');
+        const {text,source}=voiceCodeInput(request);
+        const timeout=AbortSignal.timeout(55_000);
+        const cancel=signal?AbortSignal.any([signal,timeout]):timeout;
+        const check=()=>{
+          cancel.throwIfAborted();
+          recheck();
+          cancel.throwIfAborted();
+          if(!workModels.available(revision,approval,codeApproval))throw Error('Code route changed.');
+        };
+        busy=true;
+        try{
+          // Revalidate the reviewed selection before either disclosure and
+          // before accepting a reply. Both attempts share one deadline.
+          check();
+          const result=await routes.runTracked('code',coordinatedInput(text,source),async()=>{throw Error()},cancel,()=>{
+            if(!fallback)throw Error('No approved Code fallback.');
+            check();
+          });
+          check();
+          if(Buffer.isBuffer(result.output)||result.model!==(result.usedFallback?fallback?.model:model))
+            throw Error('Code route changed.');
+          return {text:textField(result.output.text,12000),usedFallback:result.usedFallback};
+        }finally{busy=false}
+      }};
+    },
+    available(revision:string,approval?:string,codeApproval?:string){
       const state=status();
       return !!engine&&state.revision===revision&&
+        (codeApproval===undefined||state.workCode?.approval===codeApproval)&&
         (approval===undefined?state.talkLocal:!!state.workChat&&state.workChat.approval===approval);
     },
     async question(revision:string,approval:string,text:string,signal?:AbortSignal){

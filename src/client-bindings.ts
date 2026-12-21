@@ -6,6 +6,7 @@ const local={
   view:['current client window','change the displayed selection or panel','inspect the current selection or return to its parent'],
   patchCopy:['current private review and explicit export','offer the exact Git patch as a local copy','check the copy against the displayed SHA-256 before using it'],
   form:['current client window','edit or review pending input','cancel the form or inspect the unsent values'],
+  workCode:['foreground voice session and explicitly selected Code destinations','allow a separate review for each source proposal or correction','end the session or change the route to clear consent'],
   workChat:['foreground voice session and selected chat revision','allow otherwise unanswered questions to be sent as text','close the session or change the route to clear consent'],
   playback:['selected device audio route','start or stop playback or recording','stop the device session and check the visible microphone state'],
   provider:['explicit provider route','request the selected model or change its settings','check the selected route and its current status before resubmission'],
@@ -60,6 +61,7 @@ rig.delivery.designList = delivery.designList
 rig.delivery.designRead = delivery.designRead
 rig.delivery.sendChange = @provider delivery.changeOpen delivery.changePreview
 rig.voiceWork.connectedConsent = @workChat
+rig.voiceWork.codeConsent = @workCode
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
 rig.voiceWork.end = @playback assistant.endDrive
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize

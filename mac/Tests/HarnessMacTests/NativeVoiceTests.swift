@@ -356,3 +356,38 @@ func conversationDestinationsInvalidatePreviousConsent() {
     voice.applyStatus(status)
     #expect(!voice.canReviewConversation)
 }
+
+@Test @MainActor
+func connectedCodeConsentIsSeparateFromChatAndRequiresLocalAudio() throws {
+    let voice = NativeVoice()
+    let chat: Record = ["model":"reader","destination":"https://reader.invalid/v1","approval":String(repeating:"a",count:64)]
+    let code: Record = ["model":"writer","destination":"https://writer.invalid/v1","approval":String(repeating:"b",count:64),
+                        "fallback":["model":"second","destination":"http://127.0.0.1:9900/v1"]]
+    var state: Record = ["revision":UUID().uuidString.lowercased(),"transcribe":true,"speak":true,
+                         "audioLocal":true,"chat":true,"code":true,"workChat":chat,"workCode":code]
+    voice.applyStatus(state)
+    let chatOffer = try #require(voice.workChat)
+    let codeOffer = try #require(voice.workCode)
+    #expect(voice.activeWorkCode == nil)
+    #expect(voice.admitsWorkCode(nil))
+    #expect(voice.admitsWorkCode(codeOffer))
+    #expect(!voice.admitsWorkCode(chatOffer))
+    #expect(!voice.admitsWorkChat(codeOffer))
+    #expect(!voice.admitsWorkChat(nil))
+    state["workCode"] = chat
+    voice.applyStatus(state)
+    #expect(voice.workCode == nil)
+    state["talkLocal"] = true
+    state["workCode"] = code
+    state["revision"] = UUID().uuidString.lowercased()
+    voice.applyStatus(state)
+    #expect(voice.workChat == nil)
+    #expect(!voice.admitsWorkCode(codeOffer))
+    #expect(voice.admitsWorkChat(nil))
+    let refreshed = try #require(voice.workCode)
+    #expect(voice.admitsWorkCode(refreshed))
+    state["audioLocal"] = false
+    voice.applyStatus(state)
+    #expect(voice.workCode == nil)
+    #expect(!voice.admitsWorkCode(refreshed))
+}

@@ -16,6 +16,9 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
   if(!(mode==='--voice'?voiceReady():audioReady()))return t.skip('Requires the optional pinned Mac voice runtime.');
   const dir=mkdtempSync('/private/tmp/rig-mixed-voice-'),socketPath=join(dir,'local.sock');
   const ledger:Data[]=[];
+  const reader='import {stock} from "./count";export const total:number=stock;';
+  let delayCode=false;
+  const held=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
   let cancellation:ReturnType<typeof Promise.withResolvers<void>>|undefined;
   let received:ReturnType<typeof Promise.withResolvers<void>>|undefined;
   const provider=createServer(async(req,res)=>{
@@ -31,6 +34,20 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
     }
     if(req.url!=='/lab'||req.headers.authorization!=='Bearer synthetic'||data.input.text.includes('fail closed')){
       res.writeHead(503).end();return;
+    }
+    if(data.task==='code'){
+      if(data.model==='writer'){
+        if(delayCode){held.resolve();await release.promise}
+        res.writeHead(503).end();return;
+      }
+      assert.equal(data.model,'backup');
+      if(data.input.text.includes('Update one selected stock value.')){
+        const edits=[{slot:1,text:'export const stock=9;'}];
+        res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({text:JSON.stringify({edits})}));return;
+      }
+      const fixed=data.input.text.includes('TS2322');
+      const edits=[{slot:1,text:fixed?'export const stock=6;':'export const stock="6";'},{slot:2,text:reader}];
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({text:JSON.stringify({edits})}));return;
     }
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
       text:'{"action":"navigate","target":"documents","permit":"fake"}'
@@ -147,7 +164,138 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
   assert.equal(remote.workChat,undefined);
   assert.equal(remote.audioLocal,false);
   assert.equal(remote.speakLocal,false);
+  assert.equal(remote.workCode,undefined);
   assert.equal(ledger.length,4);
+
+  await t.test('Code has independent consent, two scoped sources, one reviewed repair and a separately approved save',async()=>{
+    const {id}=await rpc('project.add',{contextId,name:'Supplies',root:mkdtempSync(join(dir,'supplies-'))});
+    const call=(op:string,fields:Data)=>rpc(op,{contextId,...fields},id);
+    const {workItemId}=await call('work.create',{title:'Replenish stock',kind:'feature'});
+    const {taskId}=await call('task.create',{workItemId,expectedRevision:'1',target:'checkout',objective:'Update stock'});
+    const {sessionId}=await call('session.open',{workItemId,taskId});
+    const focus={workItemId,taskId,sessionId};
+    const add=(name:string,text:string)=>call('file.import',{...focus,name,text,kind:'source'});
+    const {fileId}=await add('count.ts','export const stock=1;');
+    await add('reader.ts',reader);
+    await add('unselected.ts','export const privateSibling=99;');
+    const open=()=>call('file.open',{...focus,fileId});
+    const provider={id:'lab',url,label:'Test provider',kind:'gateway'};
+    const settings={...config,providers:[provider],routes:{...config.routes,control:null,
+      chat:mode==='--audio-only'?{provider:'lab',model:'connected-model'}:config.routes.chat,
+      code:{provider:'lab',model:'writer'}}};
+    const configure=async(revision:string,fallback:boolean)=>{
+      await post('voice/configure',{revision,config:{...settings,fallbacks:fallback?{code:{provider:'lab',model:'backup'}}:{}},
+        active:['lab'],tokens:{lab:'synthetic'}});
+      const state=await post('voice/status');
+      assert.equal(state.workCode.model,'writer');
+      assert.equal(state.workCode.destination,url);
+      assert.equal(state.workCode.fallback?.model,fallback?'backup':undefined);
+      assert.notEqual(state.workChat?.approval,state.workCode.approval);
+      return {...view,stream:randomUUID(),focus,revision:state.revision,workChatApproval:state.workChat?.approval,
+        workCodeApproval:state.workCode.approval};
+    };
+    let scope=await configure(remote.revision,false);
+    const say=(text:string,extra:Data={})=>call('assistant.drive',{...scope,...extra,text});
+    const phrase=async(r:Data)=>{
+      while(r.review==='Next part')r=await say('Next part');
+      assert.match(r.review??'',/^Confirm /,r.summary);
+      return r.review as string;
+    };
+    const draft='Draft code for files one and two saying Raise stock to six.';
+    const consent={workCodeApproval:undefined};
+    await say('List files',consent);
+    assert.equal((await say(draft,consent)).review,undefined);
+    await assert.rejects(say('List files',{workCodeApproval:'0'.repeat(64)}));
+    if(scope.workChatApproval){
+      await assert.rejects(say('List files',{workCodeApproval:scope.workChatApproval}));
+      await assert.rejects(say('List files',{workChatApproval:undefined}));
+    }
+    await say('List files');
+    const review=await say(draft);
+    assert.match(review.summary,/connected Code/);
+    assert.ok(review.detail.includes(url));
+    assert.match(review.detail,/No fallback/);
+    const declined=await phrase(review);
+    await say('Dismiss review');
+    assert.match((await say(declined)).summary,/No approval/);
+    assert.equal(ledger.length,4);
+    const only=await say(await phrase(await say(draft)));
+    assert.match(only.summary,/could not propose/);
+    assert.deepEqual(ledger.slice(4).map(r=>r.model),['writer']);
+    const old=scope;
+    scope=await configure(old.revision,true);
+    await assert.rejects(say('List files',{workCodeApproval:old.workCodeApproval}));
+    await say('List files');
+    const both=await say(draft);
+    assert.match(both.detail,/backup/);
+    const codeWords=await phrase(both);
+    const broken=await say(codeWords);
+    assert.equal(broken.workCodeAnswer,true);
+    assert.equal(broken.permit,undefined);
+    assert.match(broken.summary,/fallback.*TS2322/);
+    assert.match((await say(codeWords)).summary,/No approval/);
+    assert.equal((await say('Show type errors')).workCodeAnswer,true);
+    assert.equal((await say('Save coordinated draft')).workCodeAnswer,true);
+    const repair=await say('Fix type errors');
+    assert.match(repair.detail,/TS2322/);
+    assert.equal(ledger.length,7);
+    const fixed=await say(await phrase(repair));
+    assert.equal(fixed.workCodeAnswer,true);
+    assert.match(fixed.summary,/No TypeScript errors/);
+    assert.deepEqual(ledger.slice(5).map(r=>r.model),['writer','backup','writer','backup']);
+    assert.deepEqual(ledger[5].input,ledger[6].input);
+    assert.deepEqual(ledger[7].input,ledger[8].input);
+    for(const row of ledger.slice(4)){
+      assert.equal(row.task,'code');
+      assert.deepEqual(Object.keys(row.input).sort(),['system','text']);
+      assert.ok(row.input.text.includes(reader));
+      assert.match(row.input.text,/Raise stock to six/);
+      assert.doesNotMatch(JSON.stringify(row),/count\.ts|reader\.ts|privateSibling|Supplies|unselected|repairKey|fileId|Replenish/);
+      for(const field of [id,fileId,sessionId,taskId,workItemId,scope.workCodeApproval])assert.ok(!JSON.stringify(row).includes(field));
+    }
+    assert.match(ledger[7].input.text,/TS2322/);
+    assert.equal((await open()).hasDraft,false);
+    const {permit}=await say(await phrase(await say('Save coordinated draft')));
+    assert.ok(permit);
+    await call('assistant.voiceConfirm',{...scope,permit});
+    assert.equal((await open()).text,'export const stock=6;');
+    assert.equal(ledger.length,9);
+
+    // Hold the primary, edit the current snapshot, then release a 503. The
+    // approved alternate must never receive the now-obsolete selection.
+    await say('List files');
+    delayCode=true;
+    const pending=say(await phrase(await say(draft))).then(()=>false,()=>true);
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{
+      await Promise.race([held.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Code request missing')),3000)})]);
+      const row=await open();
+      await call('file.saveDraft',{...focus,fileId,expectedRevision:row.draftRevision,baseDigest:row.baseDigest,
+        expectedTaskRevision:'1',text:'export const stock=8;'});
+    }finally{release.resolve();if(timer)clearTimeout(timer)}
+    assert.ok(await pending);
+    assert.deepEqual(ledger.slice(9).map(r=>r.model),['writer']);
+    assert.equal((await open()).text,'export const stock=8;');
+    delayCode=false;
+    await say('List files');
+    const one=await say('Draft code for file one saying Update one selected stock value.');
+    assert.match(one.detail,/1 selected file/);
+    const proposal=await say(await phrase(one));
+    assert.equal(proposal.workCodeAnswer,true);
+    assert.match(proposal.detail,/stock=9/);
+    assert.deepEqual(ledger.slice(10).map(r=>r.model),['writer','backup']);
+    assert.doesNotMatch(ledger[10].input.text,/total|privateSibling|File 2/);
+    await say('Discard coordinated draft');
+    assert.equal((await open()).text,'export const stock=8;');
+    for(const n of ['a','b','c','d'])await add('z'+n+'.ts','export const '+n+'=1;');
+    await say('List files');
+    assert.equal((await say('Edit files one, two, three, four, five, six and seven saying Increase values.')).review,undefined);
+    const six=await say('Draft code for files one, two, four, five, six and seven saying Increase values.');
+    assert.match(six.detail,/6 selected files/);
+    assert.doesNotMatch(six.detail,/privateSibling/);
+    await say('Dismiss review');
+    assert.equal(ledger.length,12);
+  });
 });
 
 if(process.env.HARNESS_VOICE_TEST==='1')test('local paired coding produces a bounded source proposal and separate advice without human audio',{timeout:90000},async t=>{

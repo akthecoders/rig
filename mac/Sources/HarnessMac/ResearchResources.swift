@@ -80,7 +80,7 @@ struct ResearchResourceExcerpt {
     }
     let name, mimeType, source, endpoint, protocolName, stamp, status: String
     let observed, expiry: Date
-    let limited: Bool
+    let limited, callsTool: Bool
     let passages: [Passage]
 
     init(_ reply:Record, turn:String, choice:GoalResourceChoice, now:Date = .now) throws {
@@ -96,6 +96,7 @@ struct ResearchResourceExcerpt {
               status == (rows.isEmpty ? (bounded ? "limited" : "no_match") : "matched")
         else { throw BridgeError.failed }
         name = choice.name
+        callsTool = choice.callsTool
         source = choice.source
         endpoint = choice.endpoint
         protocolName = choice.protocolName
@@ -159,6 +160,7 @@ struct ResearchResources: View {
         case .read(let choice):
             guard chosen?.id == choice.id, let expiry, expiry > .now else { return }
             fields["resourceToken"] = choice.id
+            if choice.callsTool { fields["readMethod"] = "tools/call" }
             message = "Checking the listing and reading one resource…"
         }
         // Retire both approvals before dispatch. A cancelled or uncertain
@@ -281,8 +283,8 @@ struct ResearchResources: View {
                     Text(verbatim:chosen.name + " · " + chosen.mimeType).textSelection(.enabled)
                     Text(verbatim:chosen.source + " · " + chosen.protocolName + " · " + chosen.endpoint)
                         .font(.callout.monospaced()).textSelection(.enabled)
-                    Text("Rig will recheck this endpoint’s catalog and send the resource selector once. No tools will run.")
-                    Button("Read this resource once") { start(.read(chosen)) }
+                    Text(verbatim:chosen.readNotice)
+                    Button(chosen.callsTool ? "Call rig_read_record once" : "Read this resource once") { start(.read(chosen)) }
                         .accessibilityIdentifier("rig.research.readResource")
                 }
             }
@@ -294,6 +296,7 @@ struct ResearchResources: View {
         Text(verbatim:result.source + " · " + result.protocolName + " · " + result.endpoint)
             .font(.callout.monospaced()).textSelection(.enabled)
         Text(verbatim:result.name + " · " + result.mimeType).bold().textSelection(.enabled)
+        if result.callsTool { Text("Read with rig_read_record · tools/call") }
         Text("Observed \(result.observed.formatted(date:.abbreviated,time:.standard))").font(.caption)
         Text(verbatim:"Stamp · " + result.stamp).font(.caption.monospaced()).textSelection(.enabled)
         if result.limited {

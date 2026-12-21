@@ -5,7 +5,8 @@ import {consistentPagerIdentity} from '../provider-intake.ts';
 import {inspectIncident} from '../investigation-intake.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
-import {relayBytes} from './relay.ts';
+import {pairedPagerStamp,relayBytes} from './relay.ts';
+import {incidentBridge} from '../provider-relay/issuer.ts';
 import {preserveConnectorPause} from '../connector-pacing.ts';
 
 export type PagerTarget={port:number;serviceId:string;incidentId:string;instance?:string};
@@ -18,12 +19,16 @@ const identifier=(s:unknown)=>typeof s==='string'&&/^[A-Z0-9]{1,32}$/.test(s)&&s
 const clock=(n:number)=>Number.isSafeInteger(n)&&n>0&&n<=253402300799999;
 const state=(s:unknown):s is PagerStatus=>s==='triggered'||s==='acknowledged'||s==='resolved';
 
+export function validPagerService(serviceId:unknown,instance?:unknown){
+  return identifier(serviceId)&&(instance===undefined||
+    typeof instance==='string'&&/^[a-z][a-z0-9-]{0,31}$/.test(instance)&&safe(instance));
+}
+
 export function pagerTarget(input:unknown):PagerTarget{
   if(!isRecord(input))return invalid();
   only(input,'port serviceId incidentId instance');
   const {port,serviceId,incidentId,instance}=input;
-  if(!Number.isSafeInteger(port)||port<1024||port>65535||!identifier(serviceId)||!identifier(incidentId)||
-    instance!==undefined&&(typeof instance!=='string'||!/^[a-z][a-z0-9-]{0,31}$/.test(instance)||!safe(instance)))
+  if(!Number.isSafeInteger(port)||port<1024||port>65535||!identifier(incidentId)||!validPagerService(serviceId,instance))
     return invalid();
   return {port,serviceId,incidentId,...(instance!==undefined&&{instance})};
 }
@@ -49,7 +54,7 @@ export function pagerBasis(db:DatabaseSync,p:string,ctx:Data,input:unknown){
   if(!identity)missing();
   const {port,instance,incidentId,serviceId}=target;
   const source='urn:rig:pagerduty:'+serviceId;
-  const bridge=digest(['loopback-incident-bridge.v1','127.0.0.1',port,'/rig/v1/events',...(instance?[instance]:[])]);
+  const bridge=incidentBridge(port,instance,pairedPagerStamp(port,p,source,instance));
   const namespace=digest(['provider-incident-scope.v1',p,actor,identity,bridge,'pagerduty-v3',source]);
   const occurrence=digest(['pagerduty.incident.v1',source,incidentId]);
   const caseKey=digest(['provider-occurrence.v1',namespace,occurrence]);
@@ -137,14 +142,14 @@ export function decodePagerObservation(basis:PagerBasis,bytes:Buffer,now=Date.no
   return comparePagerObservation(basis,decodeIntegerRecord(raw),now);
 }
 
-export async function readPagerObservation(input:PagerTarget,basis:PagerBasis,abort:AbortSignal){
+export async function readPagerObservation(input:PagerTarget,basis:PagerBasis,abort:AbortSignal,scope?:string){
   const target=pagerTarget(input);
   if(digest(target)!==digest(basis.target))stale();
   const start=Date.now(),deadline=performance.now()+4000;
   const signal=AbortSignal.any([abort,AbortSignal.timeout(4000)]);
   try{
     signal.throwIfAborted();
-    const bytes=await relayBytes(target.port,path(target),signal);
+    const bytes=await relayBytes(target.port,path(target),signal,scope);
     signal.throwIfAborted();
     const result=decodePagerObservation(basis,bytes);
     if(Date.now()<start||performance.now()>=deadline)return malformed();

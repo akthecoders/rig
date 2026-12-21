@@ -131,7 +131,7 @@ final class AdaptiveClient: Identifiable {
               folderPanel == nil, !orientation.blocked, page == expected, availablePages.contains(page),
               selection.project == project, selection.work == work else { return false }
         if let request {
-            return request.window == ObjectIdentifier(host) && initial == request.page && page == initial &&
+            return request.window == ObjectIdentifier(host) && initial == request.page.adaptive && page == initial &&
                 request.selection == selection
         }
         return PanelEvidence.pages.contains(page.panelID)
@@ -309,6 +309,11 @@ struct AdaptiveRows<Content: View>: View {
 
 struct GoalResourceChoice: Identifiable {
     let id, source, name, endpoint, protocolName, mimeType: String
+    let callsTool:Bool
+    var readNotice:String {
+        callsTool ? "Rig rechecks the catalog and calls the read-only rig_read_record tool once for this record (tools/call)." :
+            "Rig rechecks the catalog and reads this record once (resources/read)."
+    }
 
     init(_ descriptor: Record, sources: [String]) throws {
         id = descriptor.str("resourceToken")
@@ -317,14 +322,18 @@ struct GoalResourceChoice: Identifiable {
         endpoint = descriptor.str("endpoint")
         protocolName = descriptor.str("protocol")
         mimeType = descriptor.str("mimeType")
+        callsTool = descriptor["readMethod"] as? String == "tools/call"
         guard !id.isEmpty, !name.isEmpty, sources.contains(source),
+              descriptor["readMethod"] == nil || callsTool && mimeType == "text/plain",
+              callsTool == name.hasPrefix("Tool read - "),
               ["current","legacy"].contains(protocolName),
               ["text/plain","text/markdown","application/json"].contains(mimeType),
               let port = URLComponents(string:endpoint)?.port, (1024...65535).contains(port),
               endpoint == "http://127.0.0.1:\(port)/mcp" else { throw BridgeError.failed }
     }
     func matches(_ row: Record) -> Bool {
-        source == row.str("source") && name == row.str("name") && endpoint == row.str("endpoint") &&
+        (callsTool ? row["readMethod"] as? String == "tools/call" : row["readMethod"] == nil) &&
+            source == row.str("source") && name.utf8.elementsEqual(row.str("name").utf8) && endpoint == row.str("endpoint") &&
             protocolName == row.str("protocol") && mimeType == row.str("mimeType")
     }
 }
@@ -484,6 +493,7 @@ private struct GoalOptionsView: View {
             guard filterRevision == revision, options.current(goal) else { return }
             var fields: Record = ["goalId":options.goalId,"expectedRevision":options.revision,
                                   "reviewToken":options.reviewToken,"resourceToken":choice.id]
+            if choice.callsTool { fields["readMethod"] = "tools/call" }
             if !filter.isEmpty { fields["resourceFilter"] = filter }
             let row = try await c.call("goal.resourcePreview",fields,task:true)
             guard filterRevision == revision, options.current(goal) else { return }
@@ -517,10 +527,10 @@ private struct GoalOptionsView: View {
             }
             if let choice = options.resources.first(where: { $0.id == resource }) {
                 describe(choice)
-                Text("Rig rechecks this server’s catalog and sends only the listed selector for one read. Your goal stays private. No tool runs.")
+                Text(verbatim:choice.readNotice + " Your goal stays private.")
                     .font(.callout)
                 HStack {
-                    Button("Read once for review") { read(choice,from:options) }
+                    Button(choice.callsTool ? "Call rig_read_record once" : "Read once for review") { read(choice,from:options) }
                         .accessibilityIdentifier("rig.goal.resourcePreview")
                     Button("Cancel",action:clearReview)
                 }
@@ -531,6 +541,7 @@ private struct GoalOptionsView: View {
         VStack(alignment:.leading,spacing:8) {
             Text("Review untrusted text").font(.headline)
             describe(copy.choice)
+            if copy.choice.callsTool { Text("Read with rig_read_record · tools/call") }
             Text("Read \(copy.observed.formatted()) · Expires \(copy.expiry.formatted(date:.omitted,time:.standard))")
             Text(verbatim:"Digest · "+copy.digest).font(.caption.monospaced()).textSelection(.enabled)
             Text(verbatim:copy.text).font(.body.monospaced()).textSelection(.enabled)

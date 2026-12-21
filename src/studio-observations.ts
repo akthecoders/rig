@@ -221,7 +221,7 @@ function pagerPreview(target:PagerTarget,view:Data,history:Data|undefined,reply:
     r.reportedAt===reportedAt&&r.transition!=='incident.'+reportedStatus||
     r.reportedAt===firstReportedAt&&r.transition!=='incident.triggered')))refuse();
   return ['GET '+reply.endpoint,...pagerDetails(target,reply),
-    'Only the incident ID goes to the enrolled local relay. This read cannot acknowledge or resolve the incident.'];
+    'The path includes the incident ID. This read cannot acknowledge or resolve the incident.'];
 }
 function pagerLines(row:Data,offer:Offer&{kind:'pager'}){
   const {observation,...echo}=row;
@@ -579,12 +579,16 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
         if(review)details.push('GitHub Actions · workflow '+review.target.workflowId+' · run '+review.target.runId+
           ' · supplied attempt '+review.target.attempt+' · '+review.conclusion+' · '+jobCount(review.jobs),
           'Supplied CI '+review.ciStatus.replaceAll('_',' ')+' · updated '+utc(review.updatedAt),
-          'Only the repository and run ID go to the local relay. Compare the current run. Job results remain unverified.');
+          'The path includes the repository and run ID. Compare the current run. Job results remain unverified.');
         else if(protection)details.push('GitHub branch protection · base '+protection.target.branch+
           ' · reviewed check names '+protection.reviewedCount+' · supplied CI '+protection.ciStatus.replaceAll('_',' '),
-          'Only the repository and base branch go to the local relay. Compare required check names.',
+          'The path includes the repository and base branch. Compare required check names.',
           'App identity, protection revision and effective rules remain unverified.');
-        else details.push('Only the repository and PR number go to the local relay. It must supply v1 pull, tips and protection observations.');
+        else details.push('The path includes the repository and PR number. Compare the pull request, both tips and protection.');
+        details.push(kind==='pull'?'The Rig relay may make up to 10 GitHub GETs for repository access, both tips, the pull request and base protection.':
+          kind==='branch'?'The Rig relay may make up to 6 GitHub GETs for repository access, the base tip and branch protection.':
+          'The Rig relay may make up to 4 GitHub GETs for repository access and the workflow run.');
+        details.push('Check any other relay’s policy separately. The reported comparison remains unverified.');
         details.push('No submission, patch application or test execution.');
       }
       const now=Date.now();
@@ -594,14 +598,15 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
       check();
       if(!valid(offer))refuse();
       for(const line of details)say(line);
-      say('One local GET · no credentials, cookies or retry. Terminal scrollback may retain the output.');
+      say('One local GET · no cookies or retry. A paired relay receives its session authorization. Terminal scrollback may retain the output.');
       say('/observe '+kind+' confirm · next command only · expires '+utc(until)+' · /observe cancel to dismiss.');
       pending=offer;
       timer=setTimeout(reset,until-now).unref();
     }catch(error){
       if(request.signal.aborted||signal?.aborted)return;
       if(error instanceof Guidance)throw error;
-      const pause=studioConnectorPause(error);
+      const pause=isRecord(error)&&error.code==='RELAY_SCOPE'?
+        'Check the paired project and ask for a current relay pairing before reviewing again.':studioConnectorPause(error);
       if(pause){
         check();
         throw new Guidance(pause+(kind==='branch'?' Branch protection remains unknown.':''));

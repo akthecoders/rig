@@ -14,13 +14,23 @@ import {panelGuide} from './panel-guidance.ts';
 import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
 import {goalReport} from './goals/report.ts';
 import {goals} from './goals/index.ts';
+import {originalIntakeGoal} from './goals/intake.ts';
+import {assignmentSummary} from './incoming-assignment.ts';
+import {comparisonIndex,comparisonSections} from './onboarding/comparison.ts';
+import {advise} from './onboarding/advice.ts';
+import {boardBrief} from './onboarding/managed.ts';
+import {library,knowledgeHeads} from './onboarding/library.ts';
+import {toolCatalog} from './onboarding/catalog.ts';
 import {playbook} from './playbooks.ts';
 import {delivery} from './delivery/index.ts';
+import {operatorGuidance} from './delivery/operator-guidance.ts';
+import {matchesOperatorReview,operatorReference} from './delivery/operator-reference.ts';
 import {sensitiveModelInput} from './source-checks.ts';
 import {typeCheck,typeRepair} from './delivery/typecheck.ts';
 import {skills,reviewedLessons} from './skills/index.ts';
 import {canDiscover,goalResourceFilter,optionChecks,rankGoalResources} from './goals/options.ts';
-import {connectorManifest,discoverGoalNames,readGoalResource} from './lab/manifest.ts';
+import {connectorManifest,discoverGoalNames,readGoalResource,taskGatewaySurvey} from './lab/manifest.ts';
+import {gatewayLease} from './lab/manifest-gateway.ts';
 import {ConnectorRateLimit} from './connector-pacing.ts';
 import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
@@ -31,13 +41,15 @@ import {parseSelection} from './retrieval/selection.ts';
 import {shortlist,parseResearchAnswer} from './retrieval/shortlist.ts';
 import {research,verifyResearchBasis,verifyReviewedResearch,followPrivateResearch,type ResearchTurn} from './research.ts';
 import {stagedResearch,isStagedResearch,type StagedResearchTurn} from './context/research-stages.ts';
+import {createForgeMap} from './forge/map.ts';
 import {createRevisionMonitor} from './context/revision-monitor.ts';
 import {createRepoTracking} from './context/tracking.ts';
 import {incidentLeaseStore} from './incident-lease.ts';
 import {mapReader} from './map-reader.ts';
 import {validPatternCommand} from '../server/pattern-catalog.ts';
 import {deliver,providerHistory} from './incoming.ts';
-import {incidentFeed} from './incident-feed.ts';
+import {incidentFeed,pairedFeeds} from './incident-feed.ts';
+import {journeyPolicy,journeyRead} from './journey-grant.ts';
 import {currentJourneyApprovals,incomingSummary,journey} from './journey.ts';
 import {authorizeReplay,guideTemplate} from './guide-templates.ts';
 import {createFolderGrants} from './folder-grant.ts';
@@ -69,6 +81,17 @@ import {incidentUpdates} from './investigation-updates.ts';
 import {incidentInvestigation,investigations} from './investigations.ts';
 import {localSearch} from './local-search.ts';
 
+// Recovery is a live, installation-only callback. A serialized lookalike
+// must never authorize reading private operator receipts.
+const operatorRecoveries=new WeakSet<object>();
+const operatorDeliveries=new WeakSet<object>();
+export function isOperatorDelivery(value:unknown):boolean{
+  return typeof value==='object'&&value!==null&&operatorDeliveries.has(value);
+}
+export function isOperatorRecovery(value:unknown):boolean{
+  return typeof value==='function'&&operatorRecoveries.has(value);
+}
+
 export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:string,team?:TeamSettings,onIncoming?:()=>void,workModels?:WorkModels){
   const db=registry.db, owner=upgrade(db), actor=owner.principalId;
   let lastStepSweep=Date.now();
@@ -77,7 +100,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   const handles=new Map<string,Data>();
   function issue(type:string,ctx:string,value:Data,ttl=60_000){
     const key=randomUUID();
-    if(type==='turn'||type==='source-review'||type==='type-repair'||type==='code-review'||type==='patch-comparison'||type==='patch-recheck'){
+    if(type==='library-comparison'||type==='knowledge-advice'||type==='knowledge-preview'||type==='discovery-preview'||type==='turn'||type==='source-review'||type==='type-repair'||type==='code-review'||type==='patch-comparison'||type==='patch-recheck'){
       const history=[...handles].filter(([,h])=>h.ctx===ctx&&h.type===type);
       if(history.length>=10)handles.delete(history[0][0]);
     }
@@ -194,7 +217,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   function remove(p:string){
     purgeCatalog(db,p);
     db.prepare('DELETE FROM claim_basis WHERE claim_id IN (SELECT id FROM claims WHERE project_id=?)').run(p);
-    for(const name of ['adaptive_goal_heads','adaptive_skill_events','adaptive_delivery_reversals','adaptive_delivery_events','incoming_inputs','incoming_receipts','private_playbook_runs','private_playbook_templates','engineering_journey_events','guide_templates','private_preferences','source_drafts','source_entries','claim_heads','documents','flow_basis','flow_draft','drafts','checkpoints','sessions','tasks','work_items','lab_evidence',
+    for(const name of ['private_knowledge_sources','adaptive_goal_heads','adaptive_skill_events','adaptive_delivery_reversals','adaptive_delivery_events','incoming_inputs','incoming_receipts','private_playbook_runs','private_playbook_templates','engineering_journey_events','guide_templates','private_preferences','source_drafts','source_entries','claim_heads','documents','flow_basis','flow_draft','drafts','checkpoints','sessions','tasks','work_items','lab_evidence',
       'lab_reports','lab_projects','approvals','claims','project_knowledge','evidence_policy','git_identity','root_identity','sync_outbox','device_events'])
       db.prepare('DELETE FROM '+name+' WHERE project_id=?').run(p);
     db.prepare('DELETE FROM projects WHERE id=?').run(p);
@@ -251,11 +274,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         summary:'Resume the intake session to review its observations.',gaps:[]};
       return result;
     }
-    // The first goal and the receipt belong to the same intake transaction.
-    // Preserve this scoped association independently of later journey edits.
-    const original=db.prepare(`SELECT goal_id,json_type(body,'$.brief') AS basis FROM adaptive_goal_heads
-      WHERE project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=? ORDER BY rowid LIMIT 1`)
-      .get(p,a.workItemId,a.taskId,row.session_id,context.principalId);
+    const original=originalIntakeGoal(db,p,context);
     const incoming:Data={sessionId:row.session_id,kind:context.kind,
       summary:'Review the available assignment inputs in Files before continuing.',gaps:[]};
     result.incoming=incoming;
@@ -287,6 +306,10 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       source.hasResearch=true;
       incoming.summary=initial.summary;
       incoming.gaps=initial.gaps;
+    }
+    if(context.kind==='feature'){
+      const revision=assignmentSummary(db,p,context);
+      if(revision)Object.assign(incoming,revision);
     }
     if(context.kind==='incident'){
       const history=providerHistory(db,p,context);
@@ -342,10 +365,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   }
   const researchAccess={
     issue,resolve,drop:(key:string)=>{handles.delete(key)},
-    verify:(turn:ResearchTurn,contextId:string,p?:string)=>verifyResearchBasis(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId,true))
+    verify:(turn:ResearchTurn,contextId:string,p?:string)=>verifyResearchBasis(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId,true),false,researchLibrary(p))
   };
-  const researchSources=privateConnectors({...researchAccess,settings:()=>!team?workModels?.goalCatalog?.():undefined});
-  const direct=directResearch({...researchAccess,settings:()=>!team?workModels?.goalCatalog?.():undefined});
+  const researchSources=privateConnectors({...researchAccess,listed:(context,sources,listing)=>catalog.listed(context,sources,listing),settings:()=>!team?workModels?.goalCatalog?.():undefined});
+  const direct=directResearch({...researchAccess,settings:()=>!team?workModels?.goalCatalog?.():undefined,
+    preferences:context=>catalog.directPreferences(context)});
   const activeResearch=new Map<string,{previewId:string;abort:AbortController;turn:ResearchTurn}>();
   function stopResearch(turnId:string){
     const old=activeResearch.get(turnId);
@@ -384,7 +408,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const snapshot=(key:string)=>mapped(key,contextId,true);
       // Reprojection verifies the saved heads and every previously
       // consulted map as part of the same read.
-      const result=research(db,actor,'research.recheck',{mode:turn.mode},p,eligible,snapshot,turn,()=>turnId);
+      const result=research(db,actor,'research.recheck',{mode:turn.mode},p,eligible,snapshot,turn,()=>turnId,researchLibrary(p));
       const review=shortlist(result,turn.question,advisor.route(),answering);
       if(!review||review.basis!==expectedBasis)stale();
       return review;
@@ -414,7 +438,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       resolve(contextId,'context','');
       if(resolve(turnId,'research',contextId)!==turn||turn.filter!==p||
          digest(advisor.route()??null)!==routePin||(answering?turn.answerBasis:turn.reviewBasis)!==expectedBasis)stale();
-      verifyReviewedResearch(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId,true));
+      verifyReviewedResearch(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId,true),researchLibrary(p));
     };
     try{
       let rejected=false;
@@ -476,9 +500,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const eligible=!team&&canUseFiles(p)&&canDiscover(goal);
       const settings=eligible?workModels?.goalCatalog?.():undefined;
       const connectors=settings?.connectors.length?connectorManifest({version:1,sources:settings.connectors}).sources:[];
+      const lease=gatewayLease(connectors);
       const basis=digest([p,actor,a.workItemId,a.taskId,a.sessionId,ctx.taskRevision,info.checkoutGeneration,
-        goalId,goal.revision,goal.status,goal.reviewToken,lessons,settings?.revision,connectors]);
-      return {goal,lessons,eligible,connectors,basis,ctx};
+        goalId,goal.revision,goal.status,goal.reviewToken,lessons,settings?.revision,connectors,...(lease?.pins??[null])]);
+      return {goal,lessons,eligible:eligible&&!!lease,connectors:lease?connectors:[],basis,ctx,
+        gatewayExpiry:lease?.expiresAt??Infinity};
   }
   function clearGoalCopies(context:Data){
     for(const key of context.goalResourceTokens??[])handles.delete(key);
@@ -487,8 +513,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     delete context.goalCopy;
   }
   const resourceFilterPin=(filter?:string)=>digest(['goal-resource-filter.v1',filter??null]);
-  // Discovery cannot authorize a connector call. After a separate review
-  // grant a single read for one listed text resource, never for a tool.
+  // Discovery cannot authorize a connector call. Only a paired, explicitly
+  // reviewed record can select the fixed read-only tool instead of a URI.
   async function goalOptions(p:string,a:Data,rid:string,signal?:AbortSignal){
     const {contextId,goalId,connectorToken}=a;
     const context=resolve(contextId,'context','');
@@ -502,10 +528,10 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const filter=goalResourceFilter(a.resourceFilter);
     const filterPin=resourceFilterPin(filter);
     const inspect=()=>inspectGoalOptions(p,a,rid,context,signal);
-    const {goal,lessons,eligible,connectors,basis}=inspect();
+    const {goal,lessons,eligible,connectors,basis,gatewayExpiry}=inspect();
     const labels=new Map(connectors.map(source=>[source.id,'fixture' in source?source.id+' (fixture)':source.id]));
     const sources=[...labels.values()];
-    const expiresAt=Math.min(Date.now()+60_000,goal.expiresAt??Infinity,...lessons.map(s=>s.expiresAt??Infinity));
+    const expiresAt=Math.min(Date.now()+60_000,gatewayExpiry,goal.expiresAt??Infinity,...lessons.map(s=>s.expiresAt??Infinity));
     const result={version:1,goalId,revision:goal.revision,reviewToken:goal.reviewToken,expiresAt};
     if(!review){
       const catalog:Data={sources,status:!eligible?'restricted':sources.length?'available':'unconfigured'};
@@ -536,27 +562,29 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       fail(503,'Connector discovery was incomplete. Review the sources again.');
     });
     check();
-    const checks=optionChecks(goal,lessons,comparison.entries);
+    const preferences=team?undefined:catalog.listed(contextId,connectors,comparison);
+    const checks=optionChecks(goal,lessons,comparison.entries,preferences);
     for(const row of checks)for(const entry of row.connectors)entry.source=labels.get(entry.source)!;
     valid();
     const previous=context.lastGoalCatalog;
     const status=previous?.basis!==basis?'compared':previous.stamp===comparison.stamp?'unchanged':'changed';
     context.lastGoalCatalog={basis,stamp:comparison.stamp};
     const resources:Data[]=[];
-    const eligibleEntries=rankGoalResources(goal,comparison.entries,filter);
+    const eligibleEntries=rankGoalResources(goal,comparison.entries,filter,preferences);
     valid();
     let omittedResources=0;
     for(const entry of eligibleEntries){
-      const {name,mimeType,source,identity,stamp}=entry;
+      const {name,mimeType,source,identity,stamp,readMethod}=entry;
       if(!mimeType||!identity)continue;
       const connector=connectors.find(row=>row.id===source);
       if(!connector||!('url' in connector))continue;
       if(resources.length>=32){omittedResources++;continue;}
-      const descriptor={name,mimeType,source,protocol:connector.protocol,endpoint:connector.url};
+      const descriptor={name,mimeType,source,protocol:connector.protocol,endpoint:connector.url,...(readMethod&&{readMethod})};
       const permit={basis,filterPin,descriptor,identity,stamp,expiresAt:result.expiresAt,ticket};
       const resourceToken=issue('goal-resource',contextId,permit,result.expiresAt-Date.now());
       resources.push({...descriptor,resourceToken});
     }
+    check();
     context.goalResourceTokens=resources.map(row=>row.resourceToken);
     return {...result,checks,catalog:{status,sources,stamp:comparison.stamp,...(resources.length&&{resources}),
       ...(filter!==undefined&&{matchedResources:resources.length+omittedResources}),...(omittedResources&&{omittedResources})}};
@@ -576,24 +604,27 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       return state;
     };
     const {descriptor,identity,stamp}=permit;
+    if(a.readMethod!==descriptor.readMethod)stale();
     const endpoint=check().connectors.find(row=>row.id===descriptor.source);
     if(!endpoint||!('url' in endpoint)||endpoint.url!==descriptor.endpoint)stale();
-    const text=await readGoalResource(endpoint,stamp,check,signal).catch(error=>{
+    const text=await readGoalResource(endpoint,stamp,check,signal,descriptor.readMethod).catch(error=>{
       check();
       if(error instanceof ConnectorRateLimit)throw error;
       fail(503,'The listed resource could not be verified. Review the connector again.');
     });
-    check();
+    const {gatewayExpiry}=check();
     const {source,name,mimeType}=descriptor;
     const copy={source,name,mimeType,observedAt:Date.now(),text,stamp,
       identity:digest(['goal-resource-address.v1',endpoint,identity])};
     const previewDigest=filter===undefined?digest(['goal-resource-preview.v1',permit.basis,copy]):
       digest(['goal-resource-preview.v2',permit.basis,permit.filterPin,copy]);
-    const expiresAt=Date.now()+60_000;
-    const previewId=issue('goal-resource-preview',contextId,{copy,basis:permit.basis,ticket,previewDigest,expiresAt});
+    const expiresAt=Math.min(copy.observedAt+60_000,gatewayExpiry);
+    const ttl=expiresAt-Date.now();
+    if(ttl<=0)stale();
+    const previewId=issue('goal-resource-preview',contextId,{copy,basis:permit.basis,ticket,previewDigest,expiresAt},ttl);
     context.goalCopy=previewId;
     // Do not keep the unconfirmed text for the lifetime of the daemon.
-    setTimeout(()=>handles.delete(previewId),60_000).unref();
+    setTimeout(()=>handles.delete(previewId),ttl).unref();
     return {version:1,goalId:a.goalId,revision:a.expectedRevision,previewId,previewDigest,expiresAt,...descriptor,
       observedAt:copy.observedAt,text,verification:'supplied_text_only'};
   }
@@ -615,12 +646,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         if(!previous||previous.filter!==p)missing();
         researchSources.current(previous as ResearchTurn);
         direct.current(previous as ResearchTurn);
-        verifyResearchBasis(db,actor,previous as ResearchTurn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId,true));
+        verifyResearchBasis(db,actor,previous as ResearchTurn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId,true),false,researchLibrary(p));
         return {current:true};
       }
       if(op==='research.review'||op==='research.select'||op==='research.answer'||op==='research.cancel')missing();
       const result:Data=research(db,actor,op,a,p,()=>eligibleResearchProjects(p),
-        key=>mapped(key,contextId,true),previous as Parameters<typeof research>[7],t=>issue('research',contextId,t,15*60_000));
+        key=>mapped(key,contextId,true),previous as Parameters<typeof research>[7],t=>issue('research',contextId,t,15*60_000),researchLibrary(p));
       if(previous){
         stopResearch(a.turnId);
         direct.end(a.turnId,previous as ResearchTurn);
@@ -630,7 +661,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         const turn=resolve(result.turnId,'research',contextId) as ResearchTurn;
         if(direct.available(turn)){
           result.canReadDirect=true;
-          const list=direct.suggestions(turn);
+          const list=direct.suggestions(turn,contextId);
           if(list.length)result.directSources=list;
         }
       }
@@ -798,7 +829,21 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       }
       return delivery(db,p,ctx).handle(op,{...base,...supplied});
     }
-    if(op.startsWith('delivery.'))return delivery(db,p,ctx).handle(op,a);
+    if(op.startsWith('delivery.')){
+      const view=delivery(db,p,ctx).handle(op,a);
+      // Only a fresh private read can display the reference. Never put it
+      // into a write receipt, acquire a checkout handle or renew a grant.
+      if(op==='delivery.get'&&!team&&ctx.target==='checkout'&&ctx.principalId===actor&&
+        view.status==='reviewed'&&canUseFiles(p)){
+        requireOwner();
+        // adaptiveProject already checked availability against these identities.
+        const bound=db.prepare(`SELECT 1 FROM root_identity r JOIN git_identity g USING(project_id)
+          WHERE project_id=? AND r.identity<>'' AND g.identity<>'' AND r.generation=?`).get(p,info.checkoutGeneration);
+        const ref=bound&&operatorReference(ctx,view);
+        if(ref)return {...view,operatorReference:ref,operatorGuidance:operatorGuidance(view.bundle)};
+      }
+      return view;
+    }
     return missing();
   }
   function incidentAuthority(p:string,contextId:string){
@@ -811,9 +856,26 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const actual=db.prepare('SELECT profile_id AS profileId, device_id AS deviceId, principal_id AS principalId, generation FROM store_identity').get();
     if(!actual||digest(actual)!==digest(owner))missing();
   }
+  const onboardingPrincipal=digest(['profile.knowledge.v1',owner]);
+  const catalog=toolCatalog(db,{principal:onboardingPrincipal,issue,resolve,drop:key=>{handles.delete(key)},
+    settings:()=>!team?workModels?.goalCatalog?.():undefined,verify:context=>{
+      if(team)missing();
+      requireOwner();
+      resolve(context,'context','');
+    }});
   function ownedProject(p:string){
     requireOwner();
     return adaptiveProject(p);
+  }
+  const comparisons=comparisonIndex(team?undefined:workModels?.comparison);
+  function knowledgeScope(projectId?:string){
+    requireOwner();
+    const info=projectId?ownedProject(projectId):undefined;
+    return {projectId,principal:onboardingPrincipal,
+      authority:info?digest([onboardingPrincipal,projectId,info.checkoutGeneration]):onboardingPrincipal};
+  }
+  function researchLibrary(p?:string){
+    return team?undefined:()=>knowledgeHeads(db,knowledgeScope(p));
   }
   function currentPrivateProject(p:string){
     try{return !!ownedProject(p)}catch{return false}
@@ -836,11 +898,13 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     return {authority,metric:view.basis,validUntil:view.validUntil};
   }));
   const tracking=createRepoTracking(db,actor,ownedProject);
-  const revisions=createRevisionMonitor(db,actor,(p,contextId)=>{
+  const revisionAuthority=(p:string,contextId:string)=>{
     if(!canUseFiles(p))missing();
     return digest([incidentAuthority(p,contextId),ownedProject(p).localRevision]);
-  });
-  function clearTracking(p:string){tracking.clear(p);revisions.clear(p)}
+  };
+  const revisions=createRevisionMonitor(db,actor,revisionAuthority);
+  const forgeMap=createForgeMap(db,actor,revisionAuthority);
+  function clearTracking(p:string){tracking.clear(p);revisions.clear(p);forgeMap.clear(p)}
   const leases=team?undefined:incidentLeaseStore(db,p=>{
     const info=ownedProject(p);
     return digest([owner.profileId,owner.deviceId,owner.generation,actor,p,info.checkoutGeneration,info.localRevision]);
@@ -894,6 +958,25 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   }
   function internal(op:string,p:string,a:Data,rid:string):Data{
     const context=a.contextId;
+    if(op.startsWith('discovery.')){
+      if(p||team)missing();
+      return catalog.local(op,a);
+    }
+    if(op.startsWith('onboarding.')){
+      const result=library(db,{...knowledgeScope(p),contextId:context,issue,resolve,
+        saveTemplate:definition=>adaptive('playbook.save',p,{...a,definition},rid)},op,a);
+      if(op==='onboarding.withdraw')comparisons.clear();
+      if(!team&&(op==='onboarding.save'||op==='onboarding.get')){
+        const source=knowledgeHeads(db,knowledgeScope(p)).sources.find(s=>s.sourceId===(op==='onboarding.get'?a.sourceId:result.sourceId));
+        if(op==='onboarding.save')comparisons.prune(source);
+        else if(source){
+          const choices=comparisonSections(source).map(({sectionId,line})=>({sectionId,line}));
+          if(choices.length)result.comparison={choices,enabled:!!workModels?.comparison?.route()};
+        }
+      }
+      if(op==='onboarding.brief'&&!team&&workModels?.research?.answer&&workModels.research.route())result.advisor=true;
+      return result;
+    }
     if(Object.hasOwn(adaptiveFields,op))return adaptive(op,p,a,rid);
     if(op==='lab.seed')return seed(a.route);
     if(op==='work.create'&&typeof a.reference==='string'&&['DEV-284','INC-42','RFC-12'].includes(a.reference.toUpperCase())
@@ -1190,7 +1273,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(op.startsWith('guide.template.')){
       if(!canUseFiles(p))missing();
-      if(a.kind==='imported'||a.kind==='importedTable')ownedProject(p);
+      if(a.kind==='imported'||a.kind==='importedTable'||a.kind==='localJourney')ownedProject(p);
       const entry=guideTemplate(db,op,ctx,a);
       if((a.kind===undefined||a.kind==='fixture')&&op!=='guide.template.list'&&!db.prepare('SELECT 1 FROM lab_projects WHERE project_id=?').get(p)){
         const logs=db.prepare(`SELECT 1 FROM guide_templates t,
@@ -1272,10 +1355,63 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(p)fail(400,'No project filter expected.');
       only(a,'');
       return {...owner,contextId:issue('context','',{},8*3600_000),projects:db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY name,id').all().map(r=>project(String(r.id))),
-        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1','panelInteraction.v1','panelEvidence.v1','panelSelection.v1','panelDisclosure.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentPager.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryBranchReadback.v1','deliveryActionsReadback.v1']:[]),
+        home:layout(db,actor),capabilities:['onboarding.v1',...(!team?['toolCatalog.v1']:[]),'assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1','panelInteraction.v1','panelEvidence.v1','panelSelection.v1','panelDisclosure.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentPager.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryBranchReadback.v1','deliveryActionsReadback.v1']:[]),
           ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1','serviceRecovery.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
     }
     resolve(a.contextId,'context','');
+    if(op==='guide.journeyPolicy'||op==='guide.journeyRead'){
+      if(!p||team||voiceReceipt||process.platform!=='darwin')missing();
+      const scope=()=>{
+        resolve(a.contextId,'context','');
+        const info=ownedProject(p);
+        const ctx=checkSession(p,a,rid);
+        if(!canUseFiles(p))missing();
+        return {projectId:p,workItemId:ctx.workItemId,taskId:ctx.taskId,sessionId:ctx.sessionId,
+          authority:digest([owner,info.checkoutGeneration,info.localRevision,ctx.taskRevision,ctx.checkpointRevision])};
+      };
+      return op==='guide.journeyPolicy'?journeyPolicy(scope()):journeyRead(a,scope,requestSignal);
+    }
+    if(op==='discovery.task'){
+      if(!p||team||voiceReceipt)missing();
+      const scope=()=>{
+        requireOwner();
+        resolve(a.contextId,'context','');
+        const info=project(p);
+        if(!info.available||info.detached||info.authority!=='local'||info.lab&&!info.enabled)missing();
+        const work=session(db,p,a,actor);
+        if(a.revision!==undefined){
+          const config=workModels?.goalCatalog?.();
+          if(!config||config.revision!==a.revision||digest(config.connectors)!==digest(a.sources))stale();
+        }
+        return digest([owner,a.contextId,p,info.localRevision,info.grantRevision,info.checkoutGeneration,
+          a.workItemId,a.taskId,work,a.revision??null]);
+      };
+      try{return await taskGatewaySurvey(a,scope,requestSignal)}
+      catch(error){
+        if(error instanceof Fault)throw error;
+        fail(409,'The selected MCP metadata is no longer available. Review the current task and pairing.','ACCESS_DENIED');
+      }
+    }
+    if(op.startsWith('discovery.')&&(voiceReceipt||p||team))missing();
+    if(op.startsWith('onboarding.')&&voiceReceipt)missing();
+    if(op==='onboarding.compareReview'||op==='onboarding.compare'){
+      if(team)missing();
+      return comparisons.compare({contextId:a.contextId,issue,
+        consume(key,type,ctx){const grant=resolve(key,type,ctx);handles.delete(key);return grant},
+        read(){resolve(a.contextId,'context','');return knowledgeHeads(db,knowledgeScope(p))}
+      },a,op==='onboarding.compareReview',requestSignal);
+    }
+    if(op==='onboarding.adviceReview'||op==='onboarding.advice'){
+      if(team||!workModels?.research?.answer)missing();
+      return advise({advisor:workModels.research,contextId:a.contextId,issue,
+        consume(key,type,ctx){const grant=resolve(key,type,ctx);handles.delete(key);return grant},
+        load(query){
+          resolve(a.contextId,'context','');
+          return internal('onboarding.brief',p!,{contextId:a.contextId,query},rid) as import('./onboarding/knowledge.ts').KnowledgeBrief;
+        }},op,a,requestSignal);
+    }
+    if(op==='discovery.scan')return catalog.scan(a);
+    if(op==='discovery.inspect')return catalog.inspect(a,requestSignal);
     if(op==='assistant.capabilities'){
       if(p)active(p);
       return {version:1,actions:capabilities,scope:'Discovery only. Each operation checks current authority.'};
@@ -1350,7 +1486,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const reviewedId=confirming?current.work?.pending?.proposalId:undefined;
       let executed:string|undefined;
       const readEpoch=()=>digest([db.prepare('SELECT total_changes()-? AS changes').get(leases?.schedulingWrites()??0),db.prepare('PRAGMA data_version').get(),projects,rows]);
-      const answer=await drive({readEpoch,session:current,input:a,projectId:p??'',models:selected,rows,projects,check,taskVersion:baseline,signal,
+      const answer=await drive({toolCatalog:!team,readEpoch,session:current,input:a,projectId:p??'',models:selected,rows,projects,check,taskVersion:baseline,signal,
         async execute(operation,fields,write,live){
           if(write&&!confirming||/^(goal\.resource|context\.revision)/.test(operation)||operation==='goal.options'&&fields.connectorToken!==undefined)stale();
           if(write)executed=operation;
@@ -1394,7 +1530,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
               return result;
             });
           }
-          const result=await dispatch({operation,version:2,requestId:write?rid:randomUUID(),projectId:p,input:{...fields,contextId:a.contextId}},
+          // Saved tools are private to this device account. Check the
+          // selected project's epoch before and after the local read but
+          // do not treat the project as an authority to scan or call tools.
+          const requestProject=operation==='discovery.list'&&!write?undefined:p;
+          const result=await dispatch({operation,version:2,requestId:write?rid:randomUUID(),projectId:requestProject,input:{...fields,contextId:a.contextId}},
             write?{operation:op,projectId:p,check:live}:undefined,operation==='delivery.changePreview'?signal:undefined);
           if(write&&operation==='work.save')baseline=version();
           return result;
@@ -1431,13 +1571,19 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(voiceReceipt||team)missing();
       const turn=resolve(a.turnId,'research',a.contextId);
       if(isStagedResearch(turn)||turn.fictional)missing();
-      return direct.request(op==='research.directRead',p,a,requestSignal);
+      const start=performance.now();
+      const result=await direct.request(op==='research.directRead',p,a,requestSignal);
+      if(op==='research.directRead')catalog.observed(a.contextId,result,performance.now()-start);
+      return result;
     }
     if(op==='research.resources'||op==='research.resourceRead'){
       if(voiceReceipt||team||!workModels?.goalCatalog)missing();
       const turn=resolve(a.turnId,'research',a.contextId);
       if(isStagedResearch(turn)||turn.fictional)missing();
-      return researchSources.request(op,p,a,requestSignal);
+      const start=performance.now();
+      const result=await researchSources.request(op,p,a,requestSignal);
+      if(op==='research.resourceRead')catalog.observed(a.contextId,result,performance.now()-start);
+      return result;
     }
     if(op==='research.review'||op==='research.select'||op==='research.answer'||op==='research.cancel'){
       if(voiceReceipt)missing();
@@ -1457,7 +1603,10 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if((op==='project.add'||op==='lab.seed')&&p)fail(400,'Unexpected project.');
     if(op.startsWith('feed.')){
       if(team)missing();
-      if(op==='feed.status'&&!p)return {...feed.status(),projectId:watch?.p};
+      if(op==='feed.status'&&!p){
+        const pairings=voiceReceipt?[]:pairedFeeds(currentPrivateProject);
+        return {...feed.status(),projectId:watch?.p,...(pairings.length?{pairings}:{})};
+      }
       if(op==='feed.stop'&&!p){watch=undefined;return feed.stop()}
       if(op!=='feed.start'||!p||watch&&feed.status().running)fail(409,'Stop the previous feed first.');
       const generation=incidentAuthority(p,a.contextId);
@@ -1495,7 +1644,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(op==='request.status'||op==='request.fenceLocal')return transaction(db,()=>recover(p,a,op==='request.fenceLocal'));
     const archived=op==='project.deletePreview'||op==='project.delete';
     if(p){if(!linking)active(p,archived)}
-    else if(!op.startsWith('research.')&&!['inbox.list','assistant.route','assistant.clear','assistant.brief','lab.seed','project.add'].includes(op))missing();
+    else if(!op.startsWith('research.')&&!op.startsWith('onboarding.')&&!op.startsWith('discovery.')&&!['inbox.list','assistant.route','assistant.clear','assistant.brief','lab.seed','project.add'].includes(op))missing();
     const {contextId,inspectionToken,...business}=a;
     const hash=digest([op,p,business]),mutation=!!voiceReceipt||changes.has(op);
     let reservation:string|undefined;
@@ -1510,6 +1659,15 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(p&&Object.hasOwn(adaptiveFields,op))adaptiveProject(p);
     const prior=existing();
     if(prior)return prior;
+    let finishForge:((rid:string)=>Data)|undefined;
+    if(op.startsWith('context.forge')){
+      if(!p||team||voiceReceipt)missing();
+      const {contextId,...args}=a;
+      if(op==='context.forgeReview')return forgeMap.review(p,contextId,args);
+      if(op==='context.forgeRead')return forgeMap.read(p,contextId,args,requestSignal);
+      if(op==='context.forgeApply')finishForge=await forgeMap.apply(p,contextId,args,requestSignal);
+      else missing();
+    }
     if(op==='context.revisionPreview'){
       const {contextId,...args}=a;
       return revisions.preview(p!,contextId,args,requestSignal);
@@ -1673,7 +1831,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         tracking.record(p!,sourceId,captured.trackingGrant);
       }
       voiceReceipt?.check();
-      let result=report??finishGoal?.()??internal(op,p!,a,rid);
+      let result=report??finishGoal?.()??finishForge?.(rid)??internal(op,p!,a,rid);
       // Clients invalidate just the hint. No client needs to know which
       // combination of operations the learner recognized, or the history.
       if(mutation&&p&&rememberStep(db,p,actor,a,op,()=>{
@@ -1784,14 +1942,16 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(q.operation==='team.list'){
       if(!device)missing();
-      only(q.input,'contextId');
+      only(q.input,'contextId briefTaskId');
+      const briefTaskId=q.input.briefTaskId===undefined?undefined:id(q.input.briefTaskId);
       const {contextId}=q.input,projectId=id(q.projectId),rid=id(q.requestId),started=performance.now();
       resolve(contextId,'context','');
       const board=await device.board(projectId,'list',{},rid,contextId).catch(()=>missing());
       if(typeof board.validForMs!=='number'||!Number.isSafeInteger(board.validForMs)||board.validForMs<=0||board.validForMs>5000)missing();
+      const onboarding=boardBrief(board,Date.now(),briefTaskId);
       const validForMs=viewLifetime(contextId,started,board.validForMs);
       const {incarnation,policyVersion,visibilityVersion,...content}=board;
-      return {...content,validForMs,managedView:{contextId,scopeId:projectId,validForMs,incarnation,policyVersion,visibilityVersion}};
+      return {...content,...(onboarding&&{onboarding}),validForMs,managedView:{contextId,scopeId:projectId,validForMs,incarnation,policyVersion,visibilityVersion}};
     }
     if(q.operation==='team.resolutionDetail'){
       if(!device||q.projectId!==undefined)missing();
@@ -1870,6 +2030,72 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const {stamp,paragraph}=providerBasis(db,ctx,route,selection,request);
     return {basis:digest([info,stamp]),paragraph};
   }
+  // Installation code can bind a reviewed private delivery without exposing
+  // an execution operation, a root path or a customer-supplied view over RPC.
+  function selectionFor(input:Data,recover:boolean){
+    only(input,'version contextId projectId workItemId taskId sessionId deliveryId'+(recover?'':' expectedTaskRevision expectedRevision proofId'));
+    if(team||input.version!==1)missing();
+    const contextId=id(input.contextId),p=id(input.projectId),workItemId=id(input.workItemId),
+      taskId=id(input.taskId),sessionId=id(input.sessionId),deliveryId=id(input.deliveryId),proofId=recover?undefined:id(input.proofId);
+    const {expectedTaskRevision,expectedRevision}=input;
+    const scope=Object.freeze([p,workItemId,taskId,sessionId,actor]),args={contextId,workItemId,taskId,sessionId};
+    const rid=randomUUID();
+    function authorized(){
+      resolve(contextId,'context','');
+      const local=ownedProject(p),ctx=checkSession(p,args,rid);
+      if(ctx.target!=='checkout'||!canUseFiles(p)||ctx.principalId!==actor||ctx.sessionId!==sessionId)missing();
+      const root=db.prepare('SELECT identity FROM root_identity WHERE project_id=?').get(p);
+      const git=db.prepare('SELECT identity FROM git_identity WHERE project_id=?').get(p);
+      if(!root||!git||!registry.operatorCheckoutBound(p))missing();
+      const checkoutGeneration=local.checkoutGeneration,checkoutIdentity=String(root.identity),gitIdentity=String(git.identity);
+      const authority=digest(['rig.installation.delivery.v1',owner,scope,checkoutGeneration,checkoutIdentity,gitIdentity]);
+      return {ctx,authority,checkoutGeneration,checkoutIdentity,gitIdentity,checkoutRoot:registry.get(p).root,localRevision:local.localRevision};
+    }
+    const {authority,checkoutGeneration,checkoutIdentity,gitIdentity,localRevision}=authorized();
+    function recoveryScope(){
+      const state=authorized();
+      if(state.authority!==authority)stale();
+      return Object.freeze({scope,deliveryId,authority,checkoutGeneration,checkoutIdentity,gitIdentity,...(recover&&{checkoutRoot:state.checkoutRoot})});
+    }
+    function priorReview(){
+      const state=authorized();
+      if(!recover||state.authority!==authority)stale();
+      const view=delivery(db,p,state.ctx).handle('delivery.get',{deliveryId});
+      if(!['reviewed','stale'].includes(view.status)||!view.proof||view.proof.reviewedBy!==actor||
+        !view.bundle||view.evidenceBlock||view.links?.requirementCurrent!==true||
+        view.links?.priorCurrent!==true||view.bundle.designs&&view.links?.designCurrent!==true)missing();
+      // Only reconstruct a privately recorded, spent attempt. No actionable
+      // status or current review can be derived from this projection.
+      return structuredClone({deliveryId,revision:view.revision,proof:{...view.proof,current:false},bundle:view.bundle});
+    }
+    function currentView(){
+      const state=authorized();
+      if(recover||state.authority!==authority||state.localRevision!==localRevision)stale();
+      expected(expectedTaskRevision,state.ctx.taskRevision);
+      const view=delivery(db,p,state.ctx).handle('delivery.get',{deliveryId});
+      expected(expectedRevision,view.revision);
+      if(!proofId||!matchesOperatorReview(view,actor,proofId))stale();
+      return structuredClone(view);
+    }
+    if(!recover)currentView();
+    return Object.freeze({scope,deliveryId,authority,checkoutGeneration,checkoutIdentity,gitIdentity,currentView,recoveryScope,priorReview});
+  }
+  const bindOperatorDelivery=(input:Data)=>{
+    const selection=selectionFor(input,false);
+    operatorDeliveries.add(selection);
+    return selection;
+  };
+  const bindOperatorRecovery=(input:Data)=>{
+    const {recoveryScope:recover,priorReview}=selectionFor(input,true);
+    const inspect=()=>{
+      const record=recover();
+      if(!record.checkoutRoot)missing();
+      return Object.freeze({...record,checkoutRoot:record.checkoutRoot});
+    };
+    const history=Object.freeze(Object.assign(inspect,{priorReview}));
+    operatorRecoveries.add(history);
+    return history;
+  };
   function bindProviderSource(pin:Data,route:string,routeRevision:string,request:Data){
     only(pin,'version contextId reviewId');
     const {contextId,reviewId}=pin;
@@ -1909,5 +2135,5 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const context=read();
     return {context,recheck(){if(read()!==context)stale()}};
   }
-  return Object.assign(dispatch,{bound,transient,confirmResolution,bindCheckpoint,bindProviderSource,close(){direct.interrupt();observations.interrupt();for(const key of activeResearch.keys())stopResearch(key);feed.suspend();tracking.close();revisions.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
+  return Object.assign(dispatch,{bound,transient,confirmResolution,bindCheckpoint,bindProviderSource,bindOperatorDelivery,bindOperatorRecovery,close(){comparisons.clear();direct.interrupt();observations.interrupt();for(const key of activeResearch.keys())stopResearch(key);feed.suspend();tracking.close();revisions.close();forgeMap.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
 }

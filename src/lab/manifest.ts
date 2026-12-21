@@ -17,6 +17,9 @@ import {datasets,seed,sourceFor} from '../../fixtures/lab/seeds.ts'
 import {mcpClient} from './broker.ts'
 import {toolTopics} from './catalog.ts'
 import {compareDiscoveryScope,discoveryLabel,discoveryScope,discoveryTerms,relatedKinds} from './intents.ts'
+import {bindGateway,gatewayBinding,gatewaySession} from './manifest-gateway.ts'
+import {boundText,exactTool,readLabel,selector,textHash,toolRequest} from '../gateway/wire.ts'
+export {gatewayStatus} from './manifest-gateway.ts'
 
 const fields={
   id:z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
@@ -47,6 +50,15 @@ export function connectorManifest(value:unknown){
     new Set(sources.map(s=>'url' in s?s.url:s.fixture)).size!==sources.length)throw Error('Duplicate source.');
   return manifest;
 }
+// Daemon launch only, from an explicit private bootstrap. Never accept a
+// pairing from a settings row, provider response or discovery operation.
+export function pairGateway(value:unknown,current:()=>boolean=()=>true){
+  if(isRecord(value)){
+    const source=endpoint.safeParse(value.source)
+    if(source.success&&'url' in source.data)return bindGateway(value,source.data,current)
+  }
+  throw Error('Invalid controlled gateway pairing.')
+}
 function readManifest(file:string){
   try{
     if(!isAbsolute(file)||!file.endsWith('.json')||file.length>4096)throw Error()
@@ -72,7 +84,7 @@ const limit=256*1024
 
 // Use a literal IPv4 address and a fixed path. No proxy, authentication,
 // redirects, cookie jar, ambient headers or unbounded event streams.
-function loopback(endpoint:string):Wire{
+function loopback(endpoint:string,session:ReturnType<typeof gatewaySession>):Wire{
   const url=new URL(endpoint)
   const port=Number(url.port)
   const localFetch:Wire['localFetch']=async(target,init)=>{
@@ -85,14 +97,18 @@ function loopback(endpoint:string):Wire{
     }
     return new Promise<Response>((resolve,reject)=>{
       input.signal.throwIfAborted()
+      session.authorize(headers)
+      const signal=session.signal?AbortSignal.any([input.signal,session.signal]):input.signal
       assertConnectorReady('mcp',port)
       const req=request({hostname:'127.0.0.1',port,path:'/mcp',agent:false,
-        method:'POST',headers,signal:input.signal,maxHeaderSize:8192},res=>{
+        method:'POST',headers,signal,maxHeaderSize:8192},res=>{
         if(res.statusCode===429){
           reject(pauseConnector('mcp',port,res.headersDistinct['retry-after']))
           res.destroy()
           return
         }
+        try{session.response(res.statusCode,res.headersDistinct['rig-mcp-catalog'])}
+        catch{res.destroy();reject(Error());return}
         // A complete HTTP frame can still be only part of a catalog. Check
         // before narrowing the headers passed through to the SDK.
         if(!res.statusCode||![200,202,204].includes(res.statusCode)||res.headersDistinct['content-range']||
@@ -109,6 +125,7 @@ function loopback(endpoint:string):Wire{
           if(!res.complete||res.trailersDistinct['content-range']){reject(Error('Discovery response was interrupted.'));return}
           const metadata=new Headers()
           try{
+            signal.throwIfAborted();session.check()
             for(const key of ['content-type','mcp-protocol-version','mcp-session-id']){
               const value=res.headers[key]
               if(typeof value==='string')metadata.set(key,value)
@@ -119,7 +136,17 @@ function loopback(endpoint:string):Wire{
       })
       req.maxHeadersCount=0
       req.on('error',reject)
-      req.end(body)
+      req.once('socket',socket=>{
+        const transmit=()=>{
+          try{
+            signal.throwIfAborted()
+            session.check()
+            if(req.destroyed||socket.remoteAddress!=='127.0.0.1'||socket.remotePort!==port)throw Error()
+            req.end(body)
+          }catch{req.destroy();reject(Error('Connector authorization changed.'))}
+        }
+        if(socket.connecting)socket.once('connect',transmit);else transmit()
+      })
     })
   }
   return {url,localFetch,close:async()=>{}}
@@ -127,7 +154,7 @@ function loopback(endpoint:string):Wire{
 
 type Budget={deadline:number,remaining:number,bytes:number,signal:AbortSignal;check:(signal?:AbortSignal)=>Promise<void>;
   limited?:ConnectorRateLimit;invalidated?:boolean}
-type ReviewedRead={stamp:string;uri?:string;consumed?:boolean;text?:string}
+type ReviewedRead={stamp:string;readMethod?:'tools/call';uri?:string;toolHandle?:string;consumed?:boolean;text?:string}
 
 // The SDK can invalidate its own cache, but pages already collected by
 // Rig belong to the earlier catalog. Reject the entire response, even if
@@ -236,8 +263,13 @@ function restricted(wire:Wire,budget:Budget,pages:ReturnType<typeof skillPages>,
     if(--budget.remaining<0||body.length>16384)return fail()
     const message=decode(body)
     if(message.method==='skills/list')pages.sent(message)
-    if(message.method==='resources/read'){
-      if(!read?.uri||read.consumed||message.params?.uri!==read.uri)return fail()
+    if(message.method==='tools/call'){
+      if(!read?.toolHandle||read.consumed||!isRecord(message.params))return fail()
+      const {_meta,...params}=message.params
+      if(metadataStamp(params)!==metadataStamp(toolRequest(read.toolHandle)))return fail()
+      read.consumed=true
+    }else if(message.method==='resources/read'){
+      if(!read?.uri||read.toolHandle||read.consumed||message.params?.uri!==read.uri)return fail()
       read.consumed=true
     }else if(!methods.has(message.method))return fail()
     const duration=Math.ceil(Math.min(3500,budget.deadline-performance.now()))
@@ -267,7 +299,7 @@ function restricted(wire:Wire,budget:Budget,pages:ReturnType<typeof skillPages>,
   }}
 }
 
-type Item={source:string,protocol:string,kind:string,name:string,identity:string,stamp:string,fixture:boolean,mimeType?:string}
+type Item={source:string,protocol:string,kind:string,name:string,identity:string,stamp:string,fixture:boolean,mimeType?:string,readMethod?:'tools/call'}
 // Catalog names can be much longer than ordinary search prose, and tools
 // that manage tokens are valid. Withhold recognizable values before any
 // punctuation replacement, ranking, voting or resource selection.
@@ -292,7 +324,8 @@ function readable(row:Data){
     (row.size===undefined||Number.isSafeInteger(row.size)&&row.size>0&&row.size<=8192)
 }
 async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
-  const wire='url' in entry?loopback(entry.url):
+  const gateway='url' in entry?gatewaySession(entry):undefined
+  const wire='url' in entry?loopback(entry.url,gateway!):
     await listen(providers(seed(entry.fixture,{relay:'journey',media:'reuse',work:'me'}[entry.fixture])).handle)
   const items:Item[]=[]
   try{
@@ -303,13 +336,26 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
       const caps=client.getServerCapabilities()
       if(!caps)return fail()
       const skills=new SkillsClient(client)
-      const authority=metadataStamp([entry,client.getServerVersion(),caps])
+      const authorityParts:unknown[]=[entry,client.getServerVersion(),caps]
+      if(gateway?.paired)authorityParts.push(gateway.stamp())
+      const authority=metadataStamp(authorityParts)
+      let toolListed=false,toolRecords=false
       const seen=new Set<string>()
       // Count raw labels before sanitizing, including ineligible resources on
       // later pages. A displayed choice must be unambiguous on both visits.
       const resourceNames=new Map<string,number>()
       const collect=(kind:string,rows:Data[])=>{
         for(const row of rows){
+          let toolRead=false
+          if(gateway?.paired){
+            if(kind==='tool'){
+              if(toolListed||!exactTool(row))return fail()
+              toolListed=true
+            }else if(kind==='resource'){
+              toolRead=selector(row).tool
+              if(toolRead)toolRecords=true
+            }else return fail()
+          }
           const meta=kind==='skill'?row.frontmatter:row
           const name=meta?.name
           const identity=kind==='resource'||kind==='skill'?row.uri:kind==='template'?row.uriTemplate:name
@@ -327,10 +373,13 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
           // Only bounded names are displayed. URIs, schemas, descriptions and
           // instructions are neither ranked nor returned to a user or model.
           const stamp=metadataStamp([authority,kind,row])
-          const eligible=kind==='resource'&&'url' in entry&&readable(row)
+          // An anonymous source may advertise a title that resembles a
+          // paired tool. Leave it metadata-only, never a callable choice.
+          const eligible=kind==='resource'&&'url' in entry&&readable(row)&&(toolRead||!name.startsWith(readLabel))
           if(eligible&&read?.stamp===stamp)selected=row
           items.push({source:entry.id,protocol:entry.protocol,kind,name:name.replace(/[^\p{L}\p{N} ._-]/gu,'?'),
-            identity:digest([entry.id,id]),stamp,fixture:'fixture' in entry,...(eligible&&{mimeType:row.mimeType})})
+            identity:digest([entry.id,id]),stamp,fixture:'fixture' in entry,...(eligible&&{mimeType:row.mimeType}),
+            ...(eligible&&toolRead&&{readMethod:'tools/call' as const})})
         }
       }
       // Read validated SDK pages explicitly. A provider repeating a cursor is
@@ -354,27 +403,37 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
       }
       if(caps.prompts)await pages('prompts/list','prompts','prompt')
       if(skills.supported)collect('skill',await skillWalk.list(client,skills,256-seen.size))
+      gateway?.check()
+      if(gateway?.paired&&(!caps.resources||toolListed!==toolRecords))return fail()
       for(const item of items)if(item.mimeType&&resourceNames.get(discoveryLabel(item.name))!==1)delete item.mimeType
       if(read){
         await budget.check()
         if(!selected||resourceNames.get(discoveryLabel(selected.name))!==1)return fail()
         read.uri=selected.uri
-        const result:Data=await client.request({method:'resources/read',params:{uri:selected.uri}},{timeout:4000})
+        const record=gateway?.paired?selector(selected):undefined
+        // A visible title cannot authorize a method. Match the reviewed
+        // method against the re-enumerated, paired selector before dispatch.
+        if(read.readMethod!==(record?.tool?'tools/call':undefined))return fail()
+        if(record?.tool)read.toolHandle=record.handle
+        const result:Data=read.toolHandle?
+          boundText(selected,await client.request({method:'tools/call',params:toolRequest(read.toolHandle)},{timeout:4000})):
+          await client.request({method:'resources/read',params:{uri:selected.uri}},{timeout:4000})
         await budget.check()
+        gateway?.check()
         const value=result.contents?.[0]
         if(!read.consumed||!Array.isArray(result.contents)||result.contents.length!==1||
            value?.uri!==selected.uri||value.mimeType!==undefined&&value.mimeType!==selected.mimeType||
            typeof value.text!=='string'||value.blob!==undefined||!value.text.trim()||!value.text.isWellFormed()||
            Buffer.byteLength(value.text)>8192||selected.size!==undefined&&selected.size!==Buffer.byteLength(value.text)||
            /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(value.text)||
-           sensitiveModelInput(value.text)||sensitive(value.text))return fail()
+           record&&record.digest!==textHash(value.text)||sensitiveModelInput(value.text)||sensitive(value.text))return fail()
         if(selected.mimeType==='application/json')decode(value.text)
         read.text=value.text
       }
       if(budget.invalidated)return fail()
       if(budget.limited)throw budget.limited
       return {items,withheld:seen.size-items.length}
-    }finally{await client.close()}
+    }finally{await client.close();gateway?.check()}
   }catch(error){
     if(budget.limited){
       await budget.check()
@@ -386,11 +445,12 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
 
 // Only the daemon can supply a stamped descriptor issued by its own
 // complete goal discovery. Never accept a client-supplied endpoint or URI.
-export async function readGoalResource(source:Endpoint,stamp:string,check:()=>void,cancel?:AbortSignal){
+export async function readGoalResource(source:Endpoint,stamp:string,check:()=>void,cancel?:AbortSignal,readMethod?:'tools/call'){
   if(!('url' in source)||!endpoint.safeParse(source).success)return fail()
   const signal=AbortSignal.any([AbortSignal.timeout(10000),...(cancel?[cancel]:[])])
-  const valid=async(request=signal)=>{request.throwIfAborted();signal.throwIfAborted();check()}
-  const read:ReviewedRead={stamp}
+  const gateway=gatewaySession(source)
+  const valid=async(request=signal)=>{request.throwIfAborted();signal.throwIfAborted();check();gateway.check()}
+  const read:ReviewedRead={stamp,readMethod}
   await valid()
   assertConnectorReady('mcp',Number(new URL(source.url).port))
   await enumerate(source,{deadline:performance.now()+10000,remaining:64,bytes:0,signal,check:valid},read)
@@ -401,7 +461,7 @@ export async function readGoalResource(source:Endpoint,stamp:string,check:()=>vo
 
 type Match='exact'|'related'|'other'
 export type DiscoveryResult={
-  version:string,sources:number,withheld?:number,drift:{added:number,removed:number,changed:number}|null,
+  version:string,sources:number,expiresAt?:number,withheld?:number,drift:{added:number,removed:number,changed:number}|null,
   entries:{index:number,source:string,protocol:string,kind:string,name:string,match:Match,reasons:string[],helpful:boolean|null,
     usefulness:{useful:number,lessUseful:number}}[]
 }
@@ -472,12 +532,75 @@ class AccessLost extends Error {
   constructor(){super('Workspace access changed. Reopen the task and discover again.')}
 }
 type Binding={contextId:string,projectId:string,workItemId:string,taskId:string,sessionId:string}
+type TaskRoute={binding:Binding;revision?:string}
+type TaskPlan={pin:string;paired:string[];expiresAt?:number}
+function expired(plan:TaskPlan){return !!plan.paired.length&&(!Number.isSafeInteger(plan.expiresAt)||plan.expiresAt!<=Date.now())}
+function rateLimited(error:unknown){
+  return error instanceof ConnectorRateLimit||error instanceof Error&&'code' in error&&error.code==='CONNECTOR_RATE_LIMIT'
+}
+
+// A gateway belongs to the daemon, while a manifest, its query and the
+// usefulness votes belong to the foreground client. Plan before making any
+// request, then use the remaining shared budget for the authenticated subset.
+// An unpaired file entry is never a destination the daemon may contact.
+export async function taskGatewaySurvey(a:Data,scope:()=>string,cancel?:AbortSignal){
+  const {sources}=connectorManifest({version:1,sources:a.sources})
+  const inspect=()=>{
+    cancel?.throwIfAborted()
+    const authority=scope(),paired:string[]=[],pins:string[]=[]
+    let expiresAt=Infinity
+    for(const source of sources){
+      if(!('url' in source))continue
+      const {status,stamp}=gatewayBinding(source)
+      if(status.state==='unpaired')continue
+      if(status.state!=='paired'||!stamp||status.expiresAt===undefined)return fail()
+      expiresAt=Math.min(expiresAt,status.expiresAt)
+      paired.push(source.id);pins.push(stamp)
+      assertConnectorReady('mcp',Number(new URL(source.url).port))
+    }
+    return {pin:digest(['task.gateway.v1',authority,sources,pins]),paired,...(paired.length&&{expiresAt})}
+  }
+  const plan=inspect()
+  if(a.pin===undefined){
+    if(a.remaining!==undefined||a.bytes!==undefined||a.count!==undefined)return fail()
+    return plan
+  }
+  if(a.pin!==plan.pin||!plan.paired.length||
+    !Number.isInteger(a.remaining)||a.remaining<1||a.remaining>128||
+    !Number.isInteger(a.bytes)||a.bytes<0||a.bytes>2*1024*1024||
+    !Number.isInteger(a.count)||a.count<0||a.count>512)return fail()
+  const signal=AbortSignal.any([AbortSignal.timeout(15000),...(cancel?[cancel]:[])])
+  const deadline=performance.now()+15000
+  const check=async(request?:AbortSignal)=>{
+    request?.throwIfAborted()
+    signal.throwIfAborted()
+    if(performance.now()>=deadline||inspect().pin!==plan.pin)return fail()
+  }
+  const budget:Budget={signal,check,deadline,remaining:a.remaining,bytes:a.bytes}
+  const items:Item[]=[]
+  let withheld=0
+  for(const source of sources)if(plan.paired.includes(source.id)){
+    await check()
+    const result=await enumerate(source,budget)
+    items.push(...result.items)
+    withheld+=result.withheld
+    if(a.count+items.length+withheld>512)return fail()
+    await check()
+  }
+  // Only display-safe item metadata plus opaque identity/stamp digests.
+  return {pin:plan.pin,items,withheld}
+}
+
+function daemonSelection({binding,revision}:TaskRoute,sources:Endpoint[],signal:AbortSignal,extra:Data={}){
+  const {projectId,...task}=binding
+  return invoke('discovery.task',{...task,sources,...(revision!==undefined&&{revision}),...extra},projectId,signal)
+}
 // A task can remain readable after a lab grant is withdrawn. Check both
 // authorities, and never carry votes across a regrant or checkout relink.
-export function createTaskDiscovery({contextId,projectId,workItemId,taskId,sessionId}:Binding,guard?:(signal:AbortSignal)=>Promise<void>){
+export function createTaskDiscovery({contextId,projectId,workItemId,taskId,sessionId}:Binding,guard?:(signal:AbortSignal)=>Promise<void>,revision?:string){
   if([contextId,projectId,workItemId,taskId,sessionId].some(id=>typeof id!=='string'||!id))throw new AccessLost()
   let authority:string|undefined
-  return createDiscovery(async signal=>{
+  return discoverySession(async signal=>{
     await guard?.(signal)
     try{
       signal.throwIfAborted()
@@ -492,7 +615,7 @@ export function createTaskDiscovery({contextId,projectId,workItemId,taskId,sessi
       if(authority!==undefined&&authority!==current)throw new AccessLost()
       authority=current
     }catch{signal.throwIfAborted();throw new AccessLost()}
-  })
+  },undefined,{binding:{contextId,projectId,workItemId,taskId,sessionId},revision})
 }
 export function createDiscovery(checkAccess:(signal:AbortSignal)=>Promise<void>=async()=>{}){
   return discoverySession(checkAccess)
@@ -511,17 +634,17 @@ export async function discoverGoalNames(sources:unknown[],checkAccess:(signal:Ab
     const visible=observed.map(({identity,stamp})=>[identity,stamp])
     return {
       stamp:digest(withheld?{visible,withheld}:visible),...(withheld&&{withheld}),
-      entries:observed.map(({source,kind,name,protocol,stamp,identity,mimeType})=>({
-        source,kind,name,protocol,stamp,...(mimeType&&{identity,mimeType})}))
+      entries:observed.map(({source,kind,name,protocol,stamp,identity,mimeType,readMethod})=>({
+        source,kind,name,protocol,stamp,...(mimeType&&{identity,mimeType,...(readMethod&&{readMethod})})}))
     }
   }finally{reader.clear()}
 }
 
-function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalItems?:Item[]){
+function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalItems?:Item[],task?:TaskRoute){
   let approved:ReturnType<typeof readManifest>|undefined
   let query:ReturnType<typeof prepareQuery>|undefined
   let version='',shown:string[]=[],epoch=0,busy=false,salt=randomUUID()
-  let previous:Map<string,string>|undefined,previousWithheld=0
+  let previous:Map<string,string>|undefined,previousWithheld=0,sourcePin:string|undefined
   const votes=new Map<string,Observation>()
   let watchTimer:ReturnType<typeof setTimeout>|undefined,watchEpoch=0
   let watchCancel:AbortController|undefined,lastFailure=-1
@@ -531,7 +654,7 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
   function clear(){
     controller?.abort()
     unwatch()
-    approved=undefined;query=undefined;version='';shown=[];previous=undefined;previousWithheld=0;votes.clear();salt=randomUUID();epoch++;lastFailure=-1
+    approved=undefined;query=undefined;version='';shown=[];sourcePin=undefined;previous=undefined;previousWithheld=0;votes.clear();salt=randomUUID();epoch++;lastFailure=-1
   }
   async function run(phrase?:string,rating?:Rating,file?:string,expected?:string,cancel?:AbortSignal,background=false):Promise<DiscoveryResult>{
     if(!background&&observation)await observation.catch(()=>{})
@@ -553,6 +676,7 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
     const deadline=performance.now()+15_000
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15_000),...(cancel?[cancel]:[])])
     let accessLost:AccessLost|undefined
+    const sessions:ReturnType<typeof gatewaySession>[]=[]
     const current=async(request:AbortSignal=signal)=>{
       request.throwIfAborted()
       let interrupt=()=>{}
@@ -564,6 +688,7 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
       catch(error){if(error instanceof AccessLost)accessLost=error;throw error}
       finally{request.removeEventListener('abort',interrupt)}
       request.throwIfAborted()
+      for(const session of sessions)session.check()
       if(scope!==epoch||manifest.file&&manifest.stamp!==readManifest(manifest.file).stamp)throw Error()
     }
     const budget:Budget={deadline,remaining:128,bytes:0,signal,check:current}
@@ -571,19 +696,45 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
       await current()
       // Validate the entire approved set before contacting even the first
       // source. The transport checks again for pauses between pages.
-      for(const source of manifest.sources)if('url' in source)
+      let plan:TaskPlan|undefined
+      if(task&&manifest.sources.some(s=>'url' in s)){
+        const result=await daemonSelection(task,manifest.sources,signal)
+        if(!/^[a-f0-9]{64}$/.test(result.pin)||!Array.isArray(result.paired)||
+           result.paired.some(id=>!manifest.sources.some(s=>'url' in s&&s.id===id)))return fail()
+        plan={pin:result.pin,paired:result.paired,expiresAt:result.expiresAt}
+        // A renewed or revoked session needs a new explicit selection, even
+        // when the server reused its URL, display names and revision.
+        if(expired(plan)||sourcePin!==undefined&&sourcePin!==plan.pin)return fail()
+        sourcePin=plan.pin
+        await current()
+      }
+      for(const source of manifest.sources)if('url' in source&&!plan?.paired.includes(source.id)){
+        sessions.push(gatewaySession(source))
         assertConnectorReady('mcp',Number(new URL(source.url).port))
+      }
       // Never serve a cached capability. Atomic failure prevents ranking a
       // partial list, applying a stale vote, or silently dropping a provider.
       const items:Item[]=[]
       let withheld=0
       for(const source of manifest.sources){
+        if(plan?.paired.includes(source.id))continue
         const result=await enumerate(source,budget)
         items.push(...result.items)
         withheld+=result.withheld
         if(items.length+withheld>512||budget.deadline<performance.now())return fail()
         await current()
       }
+      if(task&&plan?.paired.length){
+        const response=await daemonSelection(task,manifest.sources,signal,{pin:plan.pin,bytes:budget.bytes,
+          remaining:budget.remaining,count:items.length+withheld})
+        if(response.pin!==plan.pin||!Array.isArray(response.items)||!Number.isInteger(response.withheld)||response.withheld<0||
+           response.items.some(i=>!plan!.paired.includes(i.source)))return fail()
+        items.push(...response.items)
+        withheld+=response.withheld
+        if(items.length+withheld>512||budget.deadline<performance.now())return fail()
+        await current()
+      }
+      if(plan&&expired(plan))return fail()
       const live=new Set(items.map(i=>i.stamp))
       for(const [key,old] of votes)if(!live.has(old.stamp))votes.delete(key)
       query=phrase===undefined?query??prepareQuery('',salt):prepareQuery(phrase,salt)
@@ -612,11 +763,11 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
       if(!version||phrase!==undefined||rating||drift?.added||drift?.removed||drift?.changed||withheld!==previousWithheld)version=randomUUID()
       previousWithheld=withheld
       goalItems?.push(...items)
-      return {version,sources:manifest.sources.length,...(withheld&&{withheld}),drift,entries:ranked.map(({source,protocol,kind,name,match,helpful,usefulness,reasons},i)=>({
+      return {version,sources:manifest.sources.length,...(plan?.expiresAt&&{expiresAt:plan.expiresAt}),...(withheld&&{withheld}),drift,entries:ranked.map(({source,protocol,kind,name,match,helpful,usefulness,reasons},i)=>({
         index:i+1,source,protocol,kind,name,match,reasons,helpful,usefulness
       }))}
     }catch(error){
-      const limited=error instanceof ConnectorRateLimit&&scope===epoch&&!signal.aborted
+      const limited=rateLimited(error)&&scope===epoch&&!signal.aborted
       if(scope===epoch&&(budget.invalidated||accessLost||!background||!cancel?.aborted)){clear();lastFailure=scope}
       if(accessLost)throw accessLost
       if(limited)throw error
@@ -650,7 +801,7 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
             // run clears the session on failure. Never revive it or display
             // old metadata after the user changed tasks or stopped watching.
             if(lastFailure===scope&&watchEpoch===generation+1&&!approved){
-              if(error instanceof ConnectorRateLimit)notify(null,error.message)
+              if(error instanceof Error&&rateLimited(error))notify(null,error.message)
               else notify(null)
             }
             return

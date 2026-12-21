@@ -8,6 +8,7 @@ export function bindIntake(api){
   const form=document.querySelector('#intake-form');
   const status=document.querySelector('#intake-status');
   const refresh=document.querySelector('#intake-refresh');
+  const pairs=document.querySelector('#intake-pairs');
   const stop=document.querySelector('#intake-stop');
   const dialog=document.querySelector('#intake-review');
   const details=document.querySelector('#intake-review-fields');
@@ -59,6 +60,8 @@ export function bindIntake(api){
   }
 
   function render(result){
+    pairs.hidden=true;
+    pairs.replaceChildren();
     form.hidden=true;
     stop.hidden=true;
     if(result.unavailable){
@@ -69,6 +72,19 @@ export function bindIntake(api){
     const selected=projects.find(p=>p.id===feed.projectId)??projects.find(p=>p.id===project.value);
     project.replaceChildren(...projects.map(p=>new Option(p.name,p.id)));
     if(selected)project.value=selected.id;
+    for(const pairing of feed.running?[]:feed.pairings??[]){
+      const target=projects.find(p=>p.id===pairing.projectId);
+      if(!target||Date.now()>=pairing.expiresAt)continue;
+      const button=document.createElement('button'),description=document.createElement('small');
+      const scope=pairing.config.subscription;
+      button.type='button';
+      button.dataset.intakeAction='intake-pair';
+      button.textContent='Review '+(scope.purpose==='incident'?'page intake':'assigned work')+' for '+target.name;
+      description.textContent=scope.source+(scope.maxIncidents?' · New assigned pages, limit '+scope.maxIncidents:'')+
+        ' · Paired until '+new Date(pairing.expiresAt).toLocaleTimeString()+' · No restart recovery';
+      button.onclick=()=>act('review',pairing);
+      pairs.append(button,description);pairs.hidden=false;
+    }
     form.hidden=feed.running||!projects.length;
     stop.hidden=!feed.running;
     const parts=[
@@ -88,7 +104,7 @@ export function bindIntake(api){
   }
 
   function confirmReview(review,hasToken){
-    const {projectName,config}=review;
+    const {projectName,config,assignmentScope}=review;
     const {url,interval,subscription}=config;
     if(!subscription){
       // Built-in macOS Settings recognizes this existing local-feed prompt.
@@ -101,6 +117,10 @@ export function bindIntake(api){
       ['Poll interval',interval+' seconds'],
       ['Bridge payload',formats[config.format]?.label??'CloudEvents'],
       ['Exact event source',subscription.source],
+      ...(config.pairId&&subscription.maxIncidents?[
+        ['New incident limit',subscription.maxIncidents+' distinct assigned incidents across this pairing, including restarts of polling.'],
+        ['Assignment check','The relay reads each reported incident from PagerDuty before delivery. Reassignment or a conflict can stop the entire feed.']
+      ]:[]),
       [subscription.types?'Exact event types':'Exact event type',subscription.types?.join(', ')??subscription.type],
       ...(subscription.instance?[['Bridge instance',subscription.instance]]:[]),
       ...(subscription.evidence?[['Additional evidence',subscription.evidence.join(', ')+' · Each observation uses one admission.']]:[]),
@@ -108,7 +128,10 @@ export function bindIntake(api){
       ['Event limit',subscription.events+' new events'],
       ['Lease duration',subscription.seconds+' seconds'],
       ...(config.resume?[['Restart recovery','Resume polling during this lease with the remaining event limit. Stop local feed revokes it.']]:[]),
-      ['Bridge access',hasToken?'Token for this feed only':'No token supplied']
+      ...(assignmentScope?[['Task updated',assignmentScope.taskUpdatedAt],
+        ['Requirement revision','Version '+assignmentScope.pageVersion+' · '+assignmentScope.pageUpdatedAt],
+        ['When work already exists','Attach new versions as separate files. Keep the original requirement, plan and analysis unchanged.']]:[]),
+      ['Bridge access',config.pairId?'Operator-paired session · Stops on expiry or loss of access':hasToken?'Token for this feed only':'No token supplied']
     ];
     details.replaceChildren(...fields.flatMap(([name,value])=>{
       const term=document.createElement('dt'),description=document.createElement('dd');
@@ -126,18 +149,18 @@ export function bindIntake(api){
     });
   }
 
-  async function act(action){
+  async function act(action,pairing){
     if(pending)return;
     pending=true;
-    form.inert=refresh.disabled=stop.disabled=true;
+    pairs.inert=form.inert=refresh.disabled=stop.disabled=true;
     try{
       if(action!=='review')return render(await api('intake',{action}));
-      let token=bridgeToken.value;
+      let token=pairing?'':bridgeToken.value;
       bridgeToken.value='';
       const fields=new FormData(form);
       try{
-        const config={url:fields.get('url').trim(),interval:Number(fields.get('interval'))};
-        if(enabled.checked){
+        const config=pairing?.config??{url:fields.get('url').trim(),interval:Number(fields.get('interval'))};
+        if(!pairing&&enabled.checked){
           const format=fields.get('format'),provider=formats[format];
           if(provider)config.format=format;
           if(provider&&fields.has('resume')){
@@ -154,7 +177,7 @@ export function bindIntake(api){
             events:Number(fields.get('events')),seconds:Number(fields.get('seconds'))
           };
         }
-        const review=await api('intake',{action:'preview',projectId:fields.get('project'),config});
+        const review=await api('intake',{action:'preview',projectId:pairing?.projectId??fields.get('project'),config});
         if(review.unavailable)return render(review);
         if(document.hidden||!await confirmReview(review,!!token)||document.hidden){
           token=undefined;
@@ -167,7 +190,7 @@ export function bindIntake(api){
       status.textContent=error.message||'Unable to confirm the local feed state. Refresh status before retrying.';
     }finally{
       pending=false;
-      form.inert=refresh.disabled=stop.disabled=false;
+      pairs.inert=form.inert=refresh.disabled=stop.disabled=false;
     }
   }
 

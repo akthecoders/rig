@@ -1,7 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {decodeIntegerRecord,digest,id,only,stale,type Data} from './contracts.ts';
 import {incidentInstant,millisecondsToNs} from './incident-time.ts';
-import {baselineDisputes,projectSignal} from './incident-signals.ts';
+import {baselineDisputes,projectSignal,signalSelection} from './incident-signals.ts';
 import {snapshotEvidenceId} from './snapshot-evidence.ts';
 import {investigateReports,type Observation,type Projection} from './investigation-timeline.ts';
 
@@ -30,17 +30,20 @@ function observation(r:Receipt,file:File):Observation{
   if(kind!=='metrics'&&kind!=='logs'&&kind!=='release'||transition!=='evidence.'+kind||
     r.bodyHash!==digest(['native-evidence-receipt.v1',r.caseKey,reportedAt,kind,[{kind,text:content}]]))stale();
   const reading=decodeIntegerRecord(content);
-  if(reading.version!==1||reading.at!==reportedAt||reading.kind!==kind)stale();
+  if(reading.at!==reportedAt||reading.kind!==kind)stale();
+  if(reading.version===2){
+    if(typeof reading.selector!=='string'||!sha.test(reading.selector))stale();
+  }else if(reading.version!==1||'selector' in reading)stale();
   if(kind==='release'){
     // The original deployment identifier never survives intake.
-    only(reading,'version kind at deployment phase');
+    only(reading,'version kind at deployment phase selector');
     if(typeof reading.deployment!=='string'||!/^[0-9a-f]{20}$/.test(reading.deployment)||
       !['started','completed','rolled_back'].includes(reading.phase))stale();
   }else{
     // Reapply the existing bounds and baseline rules to the stored signal.
     // Its native ID is absent and plays no part in the normalized projection.
-    const {version,...fields}=reading;
-    if(projectSignal({...fields,id:fileId},incidentInstant,'','').text!==content)stale();
+    const {version,selector,...fields}=reading;
+    if(projectSignal({...fields,id:fileId},incidentInstant,'','',selector).text!==content)stale();
   }
   return {fileId,receivedAt,reportedAt,time:ns,kind,reading};
 }
@@ -139,7 +142,9 @@ export function inspectIncident(db:DatabaseSync,p:string,ctx:Data,asOf:number){
       if(!file)stale();
       return observation(r,file);
     });
-    const links=baselineDisputes(reports.filter(r=>r.time<=millisecondsToNs(Math.min(r.receivedAt,asOf))));
+    const selected=signalSelection(reports.map(r=>r.reading).reverse());
+    for(const report of reports)if(report.kind!=='pager'&&!selected(report.reading))report.outsideSelection=true;
+    const links=baselineDisputes(reports.filter(r=>!r.outsideSelection&&r.time<=millisecondsToNs(Math.min(r.receivedAt,asOf))));
     for(const report of reports)if(links.has(report.fileId))report.disputes=links.get(report.fileId);
     return result(investigateReports(reports,asOf),[receipts,identity],files.length,reports);
   }catch{

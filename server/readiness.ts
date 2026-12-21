@@ -15,6 +15,13 @@ async function scope(db:PoolClient,org:string){
   await db.query("SELECT set_config('rig.org',$1,true)",[org]);
 }
 
+// Called only from the disposable operator handoff. Use the very same
+// role and tenant selection as the serving readiness check.
+export async function scopeRecovery(db:PoolClient,org:string){
+  await scopedRole(db);
+  await scope(db,org);
+}
+
 // Only bootstrap an unused organization. A crash between the independent
 // journal commit and the PostgreSQL commit leaves a fence, never permission
 // to synthesize an empty row on the next start. No request calls this path.

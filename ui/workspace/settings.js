@@ -1,3 +1,4 @@
+import {openDiscovery} from './discovery.js';
 import {bindIntake} from './settings.intake.js';
 
 const $=selector=>document.querySelector(selector);
@@ -20,13 +21,14 @@ const roles={
   speak:['Speech output','Text selected for playback'],
   image:['Image understanding','Selected image and prompt'],
   video:['Video understanding','Selected video and prompt'],
+  embed:['Embedding comparison','One question and reviewed sections from a single source. Only used for explicit comparisons in Knowledge.'],
   control:['Assistant control','Typed settings requests and available settings choices']
 };
 const providerTypes={ollama:'Ollama',compatible:'OpenAI-compatible',gateway:'Rig gateway'};
 const capabilities={
   builtin:['chat','code','transcribe','speak','control'],
-  ollama:['chat','code','image','control'],
-  compatible:['chat','code','transcribe','speak','image','control'],
+  ollama:['chat','code','image','control','embed'],
+  compatible:['chat','code','transcribe','speak','image','control','embed'],
   gateway:Object.keys(roles)
 };
 const fixtures={relay:'Relay fixture',media:'Media fixture',work:'Work fixture'};
@@ -82,6 +84,19 @@ async function api(action,body={},format='json',revision,signal){
   if(!response.ok)throw Object.assign(Error(data.error||'The request failed.'),{status:response.status});
   return data;
 }
+
+$('#tool-catalog').addEventListener('click',async event=>{
+  const control=event.currentTarget;
+  control.disabled=true;
+  try{
+    const account=await api('workspace',{op:'project.list'});
+    if(!account.capabilities?.includes('toolCatalog.v1'))throw Error('Tool discovery is available in a private device profile.');
+    const stop=new AbortController();
+    const current=()=>!stop.signal.aborted&&sessionStorage.getItem('rig')===key;
+    const call=(op,fields={})=>api('workspace',{op,input:{...fields,contextId:account.contextId}},'json',undefined,stop.signal);
+    openDiscovery({current,call,onClose:()=>stop.abort(),onSettings:()=>{stop.abort();els.addConnector.focus();notice('Review the connection and save Settings before scanning again.')}});
+  }catch(e){error(e)}finally{control.disabled=false}
+});
 
 function notice(message){
   clearTimeout(noticeTimer);
@@ -202,7 +217,12 @@ function accept(settings){
   clearSuggestion();
   renderHistory();
   render();
-  if(first&&!window.scrollY)sections.find(({link})=>link.hash===location.hash)?.panel.scrollIntoView();
+  if(first){
+    const hint=nativeSettings?document.documentElement.dataset.rigSettingsSection:location.hash.slice(1);
+    delete document.documentElement.dataset.rigSettingsSection;
+    const chosen=sections.find(({panel})=>panel.id===hint);
+    if(chosen&&!window.scrollY)showSection(chosen);
+  }
   scheduleSection();
 }
 
@@ -253,6 +273,7 @@ function pinFields(role,route,backup=false){
 }
 
 function fallbackFields(role){
+  if(role==='embed')return '<small>Each comparison stays on one model so all scores use the same scale.</small>';
   const primary=draft.routes[role],route=draft.fallbacks[role];
   if(!primary||primary.provider==='builtin')return '';
   const choices=modelChoices.get(routeOwners.get(route))??[];
@@ -1248,6 +1269,20 @@ document.addEventListener('keydown',event=>{
 // The rail follows the section in view, including when a source is added
 // below the fold. Never change the address, history or focus while scrolling.
 const sections=[...document.querySelectorAll('.rail nav a')].map(link=>({link,panel:document.getElementById(link.hash.slice(1))}));
+function showSection(section){
+  const title=section.panel.querySelector('h2');
+  if(title){
+    title.tabIndex=-1;
+    title.focus({preventScroll:true});
+  }
+  section.panel.scrollIntoView();
+  markSection(section);
+}
+// The native window rejects every further navigation, even fragment links.
+if(nativeSettings)for(const section of sections)section.link.addEventListener('click',event=>{
+  event.preventDefault();
+  if(!els.content.hidden)showSection(section);
+});
 let sectionFrame;
 function markSection(active){
   if(!active||active.link.hasAttribute('aria-current'))return;

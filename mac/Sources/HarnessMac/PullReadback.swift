@@ -236,9 +236,9 @@ struct PullReadbackView:View {
                   let read = permission.fields(input,kind:run,port:local) else { clear("Review the destination again."); return }
             fields = read
             switch run {
-            case .pull: message = "Reading the reviewed pull request once…"
-            case .actions: message = "Reading the reviewed workflow run once…"
-            case .branch: message = "Reading the reviewed branch protection once…"
+            case .pull: message = "Comparing the reviewed pull request…"
+            case .actions: message = "Comparing the reviewed workflow run…"
+            case .branch: message = "Comparing the reviewed branch protection…"
             }
         } else {
             guard review == nil, expiry == nil else { return }
@@ -329,7 +329,7 @@ struct PullReadbackView:View {
                     Text("Compare a GitHub Actions run with its complete version 2 history. Use a version 3 policy with independent branch tips. The relay must supply a version 1 run observation.")
                         .foregroundStyle(.secondary)
                 case .pull:
-                    Text("Use a version 3 policy with independent branch tips and a complete CI inventory. The controlled relay must supply version 1 observations for the pull request, branch tips and protection.")
+                    Text("Use a version 3 policy with independent branch tips and a complete CI inventory. The relay must supply the pull request, branch tips and protection together.")
                         .foregroundStyle(.secondary)
                 case .branch:
                     if branchReady {
@@ -389,24 +389,25 @@ struct PullReadbackView:View {
         if permission.fields(input,kind:kind,port:PullReadbackInput.port(port) ?? -1) != nil {
             Text(verbatim:"GET "+permission.endpoint).font(.callout.monospaced()).bold()
                 .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+            Text("Rig sends one local GET. A paired relay receives its session authorization. Check any other relay’s policy separately.")
             switch permission {
             case .pull:
                 Text(verbatim:input.policy.label+" · "+input.pipeline.label)
-                Text("One GET sends the repository and pull request number to this relay. No credentials, private text, submission or automatic retry.")
-                Button("Read this pull request once") { start(permission) }
+                Text("The relay receives the repository and pull request number. The Rig relay may make up to 10 GitHub GETs for repository access, both branch tips, the pull request and base protection. No private text, submission or automatic retry.")
+                Button("Compare this pull request") { start(permission) }
                     .accessibilityIdentifier("rig.delivery.pullRead")
             case .actions(let selected):
                 Text(verbatim:selected.target.summary)
-                Text("One GET sends the repository and run ID to this relay to check for a later attempt. The reported status is unverified. No credentials, job labels, file contents, submission or automatic retry.")
-                Button("Read this workflow run once") { start(permission) }
+                Text("The relay receives the repository and run ID. The Rig relay may make up to 4 GitHub GETs for repository access and the workflow run. The reported status is unverified. No job labels, file contents, submission or automatic retry.")
+                Button("Compare this workflow run") { start(permission) }
                     .accessibilityIdentifier("rig.delivery.actionsRead")
             case .branch(let selected):
                 Text(verbatim:"Base branch · " + selected.target.branch)
                 Text(verbatim:input.policy.label + " · " + input.pipeline.label)
                 LabeledContent("Required names in saved policy",value:String(selected.evidence.reviewedCount))
                 LabeledContent("Supplied CI",value:selected.evidence.ciStatus.replacingOccurrences(of:"_",with:" "))
-                Text("One GET sends only the repository and base branch to this relay. The comparison covers check names and reported app restrictions. It cannot verify effective rules. No credentials, file contents, submission or automatic retry.")
-                Button("Read branch protection once") { start(permission) }
+                Text("The relay receives the repository and base branch. The Rig relay may make up to 6 GitHub GETs for repository access, the base tip and branch protection. Compare check names and reported app restrictions only. Effective rules remain unverified. No file contents, submission or automatic retry.")
+                Button("Compare branch protection") { start(permission) }
                     .accessibilityIdentifier("rig.delivery.branchRead")
             }
         }

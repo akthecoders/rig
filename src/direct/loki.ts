@@ -90,14 +90,14 @@ export function compareLoki(review:LokiQuery,input:unknown,now=Date.now()):LokiR
     stamp:digest(['loki.count.v1',query,'reported',count])};
 }
 
-export async function readLoki(review:LokiQuery,abort?:AbortSignal):Promise<LokiReading>{
+export async function readLoki(review:LokiQuery,abort?:AbortSignal,scope?:string):Promise<LokiReading>{
   const start=Date.now(),query=verified(review,start);
   const budget=Math.min(4000,query.to+lifetime-start),deadline=performance.now()+budget;
   const timeout=AbortSignal.timeout(budget);
   const signal=abort?AbortSignal.any([abort,timeout]):timeout;
   try{
     signal.throwIfAborted();
-    const bytes=await relayBytes(query.target.port,path(query.expression,query.to),signal);
+    const bytes=await relayBytes(query.target.port,path(query.expression,query.to),signal,scope);
     signal.throwIfAborted();
     // The only numeric token is the whole-second evaluation timestamp. Do
     // not let JSON.parse round a different instant to the reviewed second.

@@ -3,6 +3,8 @@ import {isRecord, type Data} from './contracts.ts';
 import {nextStepSuggestion} from './next-step.ts';
 import {sensitive} from './local-search.ts';
 import {taskProgress,type TaskProgressInput} from './task-progress.ts';
+import {libraryRequest,libraryVoiceHelp} from './voice-library.ts';
+import {requestedPanel,panelLabel,settingsSection} from '../ui/workspace/private-panels.js';
 
 type Question = 'status'|'next'|'blocker'|'objective'|'tried'|'open'|'checkpoint';
 type Focus = {projectId:string; workItemId:string; taskId:string; sessionId:string};
@@ -192,6 +194,7 @@ export function switchRequest(input:string){
 }
 
 export function projectSwitchRequest(input:string){
+  if(requestedPanel(input))return;
   const command=navigationCommand(input);
   const prefix=/^(?:open|go to|switch to|take me to|move me to|navigate to) (?:the )?project (.+)$/.exec(command);
   const suffix=/^(?:switch to|go to|open|take me to|move me to|navigate to) (?:the )?(.+?) project$/.exec(command);
@@ -228,6 +231,36 @@ export function asksForSuggestion(command:string){
     /^(?:what(?:'s| is)|(?:show|read|tell|give)(?: me)?) (?:my |the )?(?:private |personal |learned )?(?:next[ -]step suggestion|suggested next step|usual next step)$/.test(command);
 }
 
+// A request for private evidence is a local lookup, even if it sounds
+// like a general question. Ordinary Chat can explain where to do it.
+// Work by voice may use a scoped private research turn, never a connector.
+export function privateEvidenceRequest(input:string):{kind:'library'|'connector'|'source';query?:string;number?:number}|undefined{
+  const text=normalize(input).replace(/^(?:can|could|would) you (?:please )?/,'');
+  const query=/^(?:search|check|ask|look (?:up )?in) (?:(?:my|our|the) )?(?:private )?(?:knowledge )?library (?:for |about )?(.+)$/.exec(text)?.[1]??
+    /^what does (?:(?:my|our|the) )?(?:private )?(?:knowledge )?library (?:say|have|know) (?:about|on) (.+)$/.exec(text)?.[1]??
+    /^(?:in|from|according to) (?:(?:my|our|the) )?(?:private )?(?:knowledge )?library[, ]+(.+)$/.exec(text)?.[1];
+  if(query)return {kind:'library',query};
+  if(/^(?:what|which|who|where|why|when|how|can|does|is|are|explain|tell|compare|summari[sz]e|describe|read|check|search|list)\b.*\b(?:(?:my|our|private|saved) (?:knowledge|library)|knowledge (?:library|sources?))\b/.test(text))
+    return {kind:'library'};
+  if(/^(?:(?:which|what) (?:mcp )?(?:connectors?|sources?|servers?) (?:has|have|contains?|lists?|offers?|holds?|can (?:find|read))\b|(?:what|which|who|where|why|when|how|can|does|is|are|explain|tell|compare|summari[sz]e|describe|read|check|search|list|inspect)\b.*\b(?:(?:my|our|saved|paired|configured|private) (?:mcp|connectors?|tool catalog)|mcp (?:resources?|connectors?) (?:for|with|about|named|called)))\b/.test(text))
+    return {kind:'connector'};
+  const numbered=/^(?:read|show|describe|explain|cite|what is|what was|where is)(?: me)? (?:the )?(?:source|citation|passage|excerpt) (?:number )?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen)$/.exec(text);
+  if(numbered){
+    const number=numbered[1];
+    return {kind:'source',number:/^\d+$/.test(number)?Number(number):[...numbers,'eleven','twelve','thirteen','fourteen','fifteen','sixteen'].indexOf(number)+1};
+  }
+  if(/^(?:(?:which|what) (?:source|passage|citation) (?:supports? (?:this|that|it|(?:the|your) answer)|did you (?:use|cite))|(?:what is|what was|show|read|cite) (?:the|your) (?:source|citation)(?: for (?:this|that|it))?|which source|where did (?:you (?:find|get) (?:that|this|it)|that come from))$/.test(text))
+    return {kind:'source'};
+}
+
+export function privateEvidenceHint(kind:'library'|'connector'|'source'){
+  if(kind==='connector')
+    return 'Use “Open research panel” in Private commands. Search locally, then review the connector destinations and select one resource to read. No connector was contacted.';
+  if(kind==='library')
+    return 'In Private commands, say “Search my library for” followed by your question. Use “Open knowledge panel” to inspect the original sources.';
+  return 'Use “Research” followed by your question in Private commands. Then ask “Which source?” or “Read passage one” for its citation.';
+}
+
 export function contextualRoute(input:string,scope:Scope){
   const prompt=normalize(input);
   const text=prompt.replace(/^(?:(?:can|could|would) you )?(?:tell me|show me) (?:please )?(?=(?:what|where|why|who|which|how|if) )/,'')
@@ -239,6 +272,34 @@ export function contextualRoute(input:string,scope:Scope){
     return reply('I’m Rig, your engineering workspace assistant. I can help you find work, inspect saved context and prepare private reviews.');
   if(/^(?:what can (?:you|rig) (?:do|help (?:me|us) with)(?: here| for me)?|how can (?:you|rig) help(?: me)?|what are your capabilities|what do you do|what can i (?:do with|ask) (?:you|rig))$/.test(text))
     return reply('I can find projects and tasks, answer checkpoint questions and prepare plans and reviews. In a workspace, try “Go to Documents” or “Switch to another project”. You confirm where to go.');
+
+  // Ordinary Chat can explain the exact private handoff, but cannot invoke it.
+  // Keep the topic out of the hint and any connected Chat request. A
+  // first-task brief here must not resolve to the ordinary inbox briefing.
+  const library=libraryRequest(navigationCommand(text).replace(/^(?:i (?:want|need) (?:you )?to |please |(?:hey )?rig[, ]+|(?:can|could|would|will) you |let's ){1,4}/,''));
+  if(library&&library.kind!=='help'){
+    const example={list:'List my saved tools',rank:'Rank my saved tools for latency logs',
+      brief:'Give me a first task brief',questions:'Which onboarding questions are unresolved?'}[library.kind];
+    const topic=library.kind==='rank'?' Replace “latency logs” with your topic.':
+      library.kind==='list'?'':' Open a task first or add “for” and a topic to the command.';
+    return reply('Use Private commands on a private device profile. Try “'+example+'”.'+topic+
+      ' In Studio, prefix the command with /do. No library or tool lookup has started.');
+  }
+  const panel=requestedPanel(input)??requestedPanel(text.replace(/^(?:show(?: me)?|where (?:is|are)|how (?:do|can) i (?:open|use|find)) (?:my )?/,'open '));
+  if(panel&&settingsSection(panel)!==undefined)
+    return reply('Use “Open '+panelLabel(panel)+'” in Private commands, even from Home. You can review saved settings there. No change, sample or provider check has started. In Studio, use /settings.');
+  if(panel==='context')return reply('Select a private project, then use “Open repository map” in Private commands. Choose Compare tracked commits to review destinations before reading. In Studio, use /context-map.');
+  if(panel==='journey')return reply('Open a private task and use “Open engineering journey” in Private commands to review its stages. In Studio, use /journey.');
+  if(panel==='teaching'||panel==='siteJourney')return reply('In Rig for Mac, open a private task and use “Open '+panelLabel(panel)+'” in Private commands. Choose pages or review a specific site read there. No site was opened.');
+  if(panel==='knowledge'||/^(?:(?:open|show|where is|how (?:do|can) i (?:open|use|find)) (?:my |the )?(?:knowledge (?:library|panel)|first[ -]task brief|onboarding)|how (?:do|can) i add (?:knowledge|(?:a )?knowledge source))$/.test(text))
+    return reply('In Private commands, enter “Open knowledge panel”. Choose a private source to review or First task for a cited brief. Team and organization labels do not publish sources. In Studio, use /library or /onboard.');
+  if(panel==='discovery'||/^(?:(?:open|show|where (?:is|are)|how (?:do|can) i (?:open|use|find)) (?:my |the )?(?:tool (?:discovery(?: panel)?|catalog)|saved tools)|how (?:do|can) i (?:discover|scan for) tools|(?:what|which) tools (?:are in (?:my |the )?(?:tool )?catalog|have i saved))$/.test(text))
+    return reply('Use “Open tool discovery panel” in Private commands on a private device profile. Choose Saved tools to check your catalog or pick locations for a local scan. In Studio, use /tools. No tools were inspected.');
+  if(panel)return reply('Use “Open '+panelLabel(panel)+'” in Private commands. Finish any pending review before changing panels.');
+  if(library)return reply('Use Private commands on a private device profile, or /do in Studio. '+libraryVoiceHelp);
+  const evidence=privateEvidenceRequest(text);
+  if(evidence)return reply(privateEvidenceHint(evidence.kind));
+  if(/^(?:research|look up in (?:my |the )?saved work) .+/.test(text))return reply(privateEvidenceHint('source'));
 
   if(/^(?:where (?:is|are)|how (?:do|can) i (?:open|use)|can you (?:control|see)) (?:the |my )?(?:screen|browser|desktop|offline browser|built.in browser|guide(?: and act)?|screen control)$/.test(text))
     return reply('In Rig for Mac, open a local task in Workspace. Guide & Act can highlight a control or request one navigation step. The offline browser is for practice pages only.');

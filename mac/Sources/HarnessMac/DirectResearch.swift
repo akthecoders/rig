@@ -1,9 +1,13 @@
 import SwiftUI
 
-// Only display the daemon's bounded wait guidance. RequestError appends the
+// Only display fixed pairing or bounded wait guidance. RequestError appends the
 // operation name locally. Never show a relay header, response or unknown text.
 func connectorPauseMessage(_ error: Error) -> String? {
-    guard let failure = error as? RequestError, failure.code == "CONNECTOR_RATE_LIMIT" else { return nil }
+    guard let failure = error as? RequestError else { return nil }
+    if failure.code == "RELAY_SCOPE" {
+        return "Check the paired project and ask for a current relay pairing before reviewing again."
+    }
+    guard failure.code == "CONNECTOR_RATE_LIMIT" else { return nil }
     let fallback = "A local connector is rate limited. Wait before starting a fresh review."
     var reason = failure.reason
     guard reason.utf8.count <= 180 else { return fallback }
@@ -447,11 +451,11 @@ struct DirectResearch: View {
     @ViewBuilder private func confirm(_ approval:DirectResearchReview) -> some View {
         destination(approval.target)
         if approval.target.provider == .confluencePage {
-            Text("Use a synthetic public page. The local relay receives the tenant, space and page IDs. Rig searches only the title and plain page text, and shows the reported version and state separately. Comments and attachments are excluded.")
+            Text("Use a synthetic public page. The relay receives the tenant, space and page IDs and can check the linked assignment before and after fetching the page. Rig searches only the title and plain page text, and shows the reported version and state separately. Comments and attachments are excluded.")
         } else {
             Text("Rig searches the title and description and shows the reported status separately.")
         }
-        Text("The relay receives the path shown here and may log it. Rig sends no question, credentials or project files. Only this GET is allowed. Rig follows no redirects and performs no automatic retries.")
+        Text("The relay receives the path shown here and may log it. A paired relay receives its session authorization. Your question and project files stay local. Only this GET is allowed. Rig follows no redirects and performs no automatic retries.")
         Toggle("I control this approved local test relay and authorize one read of this record.",isOn:$confirmed)
         Button("Read this record once") { start(approval) }
             .buttonStyle(.borderedProminent).disabled(!confirmed).accessibilityIdentifier("rig.research.readDirect")

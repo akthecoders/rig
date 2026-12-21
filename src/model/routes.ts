@@ -65,6 +65,9 @@ export type Provider=z.infer<typeof provider>;
 export type Assignment=z.infer<typeof assignment>;
 type Config=Omit<z.infer<typeof schema>,'directSources'>&{directSources?:DirectSource[]};
 function validate(input:unknown):Config{
+  // Version 1 settings written before the comparison role require no migration.
+  if(isRecord(input)&&isRecord(input.routes)&&!Object.hasOwn(input.routes,'embed'))
+    input={...input,routes:{...input.routes,embed:null}};
   const {directSources:catalog,...next}=schema.parse(input);
   for(const p of next.providers){
     if(p.kind!=='gateway')p.url=p.url.replace(/\/+$/,'');
@@ -75,6 +78,8 @@ function validate(input:unknown):Config{
   if(next.connectors.length)next.connectors=connectorManifest({version:1,sources:next.connectors}).sources;
   for(const role of roleNames){
     const primary=next.routes[role],backup=next.fallbacks?.[role];
+    if(role==='embed'&&(backup||primary?.provider==='builtin'))
+      throw Error('Use one explicit embedding provider for each comparison.');
     if(backup&&(!primary||primary.provider==='builtin'||backup.provider==='builtin'||
       (primary.model===backup.model&&primary.voice===backup.voice&&
         byId.get(primary.provider)?.url===byId.get(backup.provider)?.url)))throw Error('Choose two distinct provider assignments.');
@@ -95,7 +100,7 @@ function validate(input:unknown):Config{
 }
 function defaults(builtin:boolean,natural:boolean,audioOnly:boolean):Config{
   const local=builtin?{provider:'builtin',model:'Qwen'}:null;
-  return {providers:[],connectors:[],timeout:45,controlFallback:false,routes:{chat:local,control:local,code:local,image:null,video:null,
+  return {providers:[],connectors:[],timeout:45,controlFallback:false,routes:{chat:local,control:local,code:local,image:null,video:null,embed:null,
     transcribe:builtin||audioOnly?{provider:'builtin',model:'Whisper'}:null,speak:builtin||audioOnly?{provider:'builtin',model:natural?'Kokoro':'macOS'}:null}};
 }
 const targets=['checkpoint','documents','files','signals','investigate','sources','activity','attached.overview','attached.history','attached.logs'] as const;
@@ -189,7 +194,7 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       return describe(plan,r.voice)+(plan.fallback?' → fallback '+describe(plan.fallback,config.fallbacks?.[role]?.voice):'');
     });
     return {revision,codeDestination,chatDestination,talkLocal,talkDestinations,enabled:roleNames.some(enabled),chat:enabled('chat'),speak:enabled('speak'),transcribe:enabled('transcribe'),
-      image:enabled('image'),video:enabled('video'),rewrite:enabled('chat'),code:enabled('code'),control:enabled('control'),remote,connectors:config.connectors.length,
+      image:enabled('image'),video:enabled('video'),embed:enabled('embed'),rewrite:enabled('chat'),code:enabled('code'),control:enabled('control'),remote,connectors:config.connectors.length,
       description:[...(ids.has('builtin')?['On-device']:[]),...names].join(' · ')||'No model connected'};
   }
   function check(q:Data){if(q.revision!==revision)throw Error('Refresh settings.')}
@@ -198,6 +203,7 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     // Older clients rebuild the known settings fields. Omission keeps the
     // source catalog unchanged. An explicit empty list removes all entries.
     const next=validate(isRecord(q.config)?{...q.config,
+      ...(isRecord(q.config.routes)&&!Object.hasOwn(q.config.routes,'embed')&&{routes:{...q.config.routes,embed:config.routes.embed}}),
       ...(q.config.controlFallback===undefined&&config.controlFallback!==undefined&&{controlFallback:config.controlFallback}),
       ...(q.config.directSources===undefined&&config.directSources!==undefined&&{directSources:config.directSources})
     }:q.config);

@@ -21,6 +21,8 @@ function sources(dir,extension){
   }).sort();
 }
 const select=(code,rule)=>unique(Array.from(code.matchAll(rule),m=>m[1]).filter(Boolean));
+const operatorFiles=['scripts/worker-review.ts','scripts/delivery-operator.ts','scripts/build-checkout-operator.ts',
+  ...sources('src/operator',/\.ts$/),'server/failover-operator.ts','server/failover-authority.ts','server/failover-session.ts'];
 const contexts={
   'Rig for Mac':sources('mac/Sources/HarnessMac',/\.swift$/),
   Web:sources('ui/workspace',/\.(js|html)$/),
@@ -28,8 +30,9 @@ const contexts={
     'mac/Sources/HarnessMac/Resources/Review/index.html','mac/Sources/HarnessMac/Resources/Review/review.js'],
   Studio:sources('src',/^studio.*\.ts$/),
   CLI:['src/cli.ts','src/daemon.ts'],
-  Managed:sources('server',/\.ts$/).filter(p=>!p.includes('check-')),
-  Provider:['src/voice-service.ts','src/voice-client.ts','scripts/web.ts']
+  Managed:sources('server',/\.ts$/).filter(p=>!p.includes('check-')&&!operatorFiles.includes(p)),
+  Operator:operatorFiles,
+  Provider:['src/voice-service.ts','src/voice-client.ts','scripts/web.ts','scripts/mcp-gateway.ts','scripts/provider-relay.ts','scripts/private-pipe.ts']
 };
 const surfaces=[];
 const routes=new Map();
@@ -49,6 +52,34 @@ function namedControls(client,path,source){
   }
   if(client==='Web')names.push(...select(source,/\b(?:action|cmd|act)\s*===\s*['"]([a-z][\w.-]*)['"]/g),
     ...select(source,/\b(?:command|cmd)\(['"]([a-z][\w.-]*)['"]/g));
+  if(client==='Web')names.push(...select(source,/data-(?:form|knowledge|discovery-act)=["']([a-z][\w.-]*)["']/g));
+  if(path==='ui/workspace/discovery.js'){
+    const toggles=source.match(/const toggles=\[([^\]]+)\]\.map/)?.[1];
+    assert(toggles&&source.includes("data-discovery-act=\"'+act+'"));
+    const verbs=select(toggles,/'([a-z]+)'/g);
+    assert.deepEqual(verbs,['clear','ignore','keep']);
+    assert(source.includes('if(['+toggles+'].includes(action))'));
+    names.push(...verbs);
+  }
+  if(path==='ui/workspace/settings.intake.js'){
+    const pairs=select(source,/\.dataset\.intakeAction=['"]([\w-]+)['"]/g);
+    assert.deepEqual(pairs,['intake-pair']);
+    names.push(...pairs);
+  }
+  if(path==='scripts/worker-review.ts')names.push('manifest','verify');
+  if(path==='scripts/build-checkout-operator.ts')names.push('build');
+  if(path==='src/operator/effects.ts'){
+    for(const match of source.matchAll(/\[('[a-z]+'(?:,'[a-z]+')+)\]\.includes\(operation\)/g)){
+      names.push(...select(match[1],/'([a-z]+)'/g));
+    }
+  }
+  if(path==='src/operator/session.ts'){
+    const choices=source.match(/action:z.enum\(\[([^\]]+)\]/)?.[1];
+    assert(choices);
+    names.push(...select(choices,/'([a-z]+)'/g));
+  }
+  if(path==='scripts/mcp-gateway.ts')names.push('gateway-pair','gateway-demo');
+  if(path==='scripts/provider-relay.ts')names.push('relay-start','relay-loopback');
   if(client==='Web')names.push(...select(source,/data-ad-(?:action|form)=["']([a-z][\w.-]*)["']/g));
   if(client==='Rig for Mac'){
     // Include each literal branch of a ternary identifier, including
@@ -92,7 +123,7 @@ for(const [client,files] of Object.entries(contexts)){
     const lines=text.split('\n');
     const relevant=s=>client==='Rig for Mac'?
       /\b(?:Button|Picker|Toggle|TextField|TextEditor|Slider|Menu|Link|SecureField|Stepper|CommandMenu|CommandGroup|KeyboardShortcut)\b|\.on(?:Tap|Submit|Change|KeyPress|Receive)|\.keyboardShortcut/.test(s):
-      /data-(?:action|act|file-act|board|adaptive|ad-action|ad-form)|addEventListener\(|\bon(?:click|submit|input|keydown)|<(?:button|input|textarea|select)\b|(?:action|cmd|command|operation|route|op)\s*===|\bcase ['"]/.test(s);
+      /data-(?:action|act|file-act|board|adaptive|ad-action|ad-form|knowledge|discovery-act|form)|addEventListener\(|\bon(?:click|submit|input|keydown)|<(?:button|input|textarea|select)\b|(?:action|cmd|command|operation|route|op)\s*===|\bcase ['"]/.test(s);
     const handlerSites=lines.flatMap((line,i)=>relevant(line)?[i+1]:[]);
     const handlers=handlerSites.map(i=>lines[i-1]);
     if(!controls.length&&!handlers.length)return [];

@@ -89,8 +89,8 @@ function priorReceipts(raw:unknown,scope:string){
 }
 
 // Only a currently visible private receipt may contribute. A native
-// observation has one exact snapshot. An ordinary delivery creates a new
-// task with its own set of incoming files. Never inspect file contents.
+// observation has one exact snapshot, a renewed assignment has an exact
+// pair. An ordinary delivery has its own task. Never inspect file contents.
 function intakeState(db:DatabaseSync,ids:Keys,principal:string,sessionId?:string){
   // The task-level inbox and an unscoped work.get navigate to the first
   // intake session. A different session can review the shared checkpoint
@@ -103,8 +103,10 @@ function intakeState(db:DatabaseSync,ids:Keys,principal:string,sessionId?:string
     JOIN projects p ON p.id=r.project_id AND p.archived=0
     JOIN root_identity root ON root.project_id=r.project_id
     LEFT JOIN provider_incident_observations o ON o.project_id=r.project_id AND o.event_key=r.event_key
+    LEFT JOIN paired_assignment_revisions a ON a.project_id=r.project_id AND a.event_key=r.event_key
     JOIN incoming_inputs i ON i.project_id=r.project_id AND i.work_item_id=r.work_item_id AND i.task_id=r.task_id
-      AND (i.file_id=o.file_id OR o.file_id IS NULL AND NOT EXISTS(
+      AND (i.file_id=o.file_id OR i.file_id IN (a.ticket_file_id,a.page_file_id) OR
+        o.file_id IS NULL AND a.event_key IS NULL AND NOT EXISTS(
         SELECT 1 FROM incoming_receipts other WHERE other.project_id=r.project_id
           AND other.work_item_id=r.work_item_id AND other.task_id=r.task_id AND other.event_key<>r.event_key))
     JOIN source_entries f ON f.project_id=i.project_id AND f.file_id=i.file_id

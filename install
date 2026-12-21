@@ -6,13 +6,15 @@ root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 cd "$root"
 for arg in "$@"; do
   if [ "$arg" = --help ]; then
-    echo 'Usage: ./install [--local | --central [HTTPS_URL]] [--voice | --audio-only | --no-voice] [--mac | --no-open] [--port N] [--mcp-manifest /path/to/rig.json] [--check]'
+    echo 'Usage: ./install [--local | --central [HTTPS_URL]] [--voice | --audio-only | --no-voice] [--mac | --no-open] [--port N] [--mcp-manifest /path/to/rig.json] [--gateway-stdin | --connections-stdin] [--check]'
     echo 'Central setup prompts for a token. It is never accepted in an argument.'
+    echo 'For a paired local MCP gateway, pipe one operator-issued session to --local --gateway-stdin.'
+    echo 'For a private profile with paired sources, pipe its operator session to --local --connections-stdin.'
     exit 0
   fi
 done
 . "$root/scripts/node-runtime.sh"
-rig_setup_node
+rig_setup_node </dev/null
 runtime_dependencies_ready(){
   node -e '
     const {readFileSync} = require("node:fs");
@@ -37,8 +39,8 @@ prepare_dependencies(){
     npm ci --ignore-scripts --no-audit --no-fund
   fi
 }
-if ! runtime_dependencies_ready; then
-  if ! prepare_dependencies || ! runtime_dependencies_ready; then
+if ! runtime_dependencies_ready </dev/null; then
+  if ! prepare_dependencies </dev/null || ! runtime_dependencies_ready </dev/null; then
     echo 'Could not prepare the locked Rig dependencies. Check npm registry access and confirm this checkout is writable before retrying.' >&2
     exit 1
   fi

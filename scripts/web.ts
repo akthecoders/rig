@@ -4,17 +4,26 @@ import {once} from 'node:events';
 import {mkdtempSync,readFileSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {adaptiveFields} from '../src/adaptive-operations.ts';
+import {onboardingFields} from '../src/operations.ts';
 import {invoke,transientBoard} from '../src/client.ts';
 import {stateDir} from '../src/config.ts';
-import {decode,isRecord,only,textField,type Data} from '../src/contracts.ts';
+import {decode,digest,id,isRecord,only,textField,type Data} from '../src/contracts.ts';
 import {createTaskDiscovery,manifestStamp} from '../src/lab/manifest.ts';
 import {connectorPauseText} from '../src/connector-pacing.ts';
 import {localVoice} from '../src/voice-client.ts';
 import {providerFeedFormat} from '../src/provider-intake.ts';
 import {teams,people,tasks} from '../fixtures/org/people.ts';
 
+// The embedded Settings session shares the catalog UI, never the full
+// workspace or its session. Do not expand either list by prefix.
+const settingsAssets=new Set(['/settings.html','/settings.js','/settings.css','/settings.intake.js',
+  '/discovery.js','/discovery.css','/onboarding.css','/views.js','/art.js']);
+const settingsDiscovery=new Set(['discovery.list','discovery.scan','discovery.inspect','discovery.save',
+  'discovery.feedback','discovery.forget']);
 const staticFiles=new Map(Object.entries({
+  '/private-panels.js':'private-panels.js',
   '/adaptive-change.js':'adaptive-change.js','/adaptive-priority.js':'adaptive-priority.js','/adaptive.js':'adaptive.js','/adaptive-knowledge.js':'adaptive-knowledge.js','/adaptive-work.js':'adaptive-work.js','/adaptive.css':'adaptive.css',
+  '/onboarding.js':'onboarding.js','/onboarding.css':'onboarding.css','/discovery.js':'discovery.js','/discovery.css':'discovery.css',
   '/evidence-summary.js':'evidence-summary.js',
   '/playbooks.js':'playbooks.js','/playbooks.css':'playbooks.css',
   '/checkout-readback.js':'checkout-readback.js','/team.html':'index.html','/observations.js':'observations.js','/incident-updates.js':'incident-updates.js',
@@ -43,6 +52,8 @@ async function rpc(q:Data,central:boolean,signal?:AbortSignal){
   const {op,projectId,input={}}=q;
   if(!isRecord(input))throw Error();
   if(op==='project.list')return invoke(op);
+  if(typeof op==='string'&&Object.hasOwn(onboardingFields,op)&&(!central||!op.startsWith('discovery.')))
+    return invoke(op,input,projectId,signal);
   if(op==='research.stage'){
     if(!central||typeof projectId!=='string')throw Error('Operation unavailable.');
     return transientBoard(input,projectId,true);
@@ -123,7 +134,7 @@ function browserCatalog(path:string){
 
 function intakeConfig(input:unknown){
   if(!isRecord(input))throw Error('Enter the local event bridge settings.');
-  only(input,'url interval subscription format resume');
+  only(input,'url interval subscription format resume pairId');
   const {url,interval,subscription}=input;
   const address=typeof url==='string'?/^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/rig\/v1\/events$/u.exec(url):null;
   if(!address||Number(address[1])>65535)throw Error('Enter the IPv4 loopback event bridge address and port.');
@@ -131,12 +142,12 @@ function intakeConfig(input:unknown){
     typeof value==='number'&&Number.isSafeInteger(value)&&value>=min&&value<=max;
   if(!bounded(interval,5,300))throw Error('Choose a polling interval from 5 to 300 seconds.');
   if(subscription===undefined){
-    if(input.format!==undefined||input.resume!==undefined)throw Error('A provider format or restart recovery requires a scoped subscription.');
+    if(input.format!==undefined||input.resume!==undefined||input.pairId!==undefined)throw Error('A provider format or restart recovery requires a scoped subscription.');
     return {url:url as string,interval};
   }
   if(!isRecord(subscription))throw Error('Enter the enrolled event scope.');
-  only(subscription,'source type types instance purpose events seconds evidence');
-  const {source,type,types,instance,purpose,events,seconds,evidence}=subscription;
+  only(subscription,'source type types instance purpose events seconds evidence maxIncidents');
+  const {source,type,types,instance,purpose,events,seconds,evidence,maxIncidents}=subscription;
   if(typeof source!=='string'||!/^(?:urn:|\/)[a-zA-Z0-9.:/_-]{1,155}$/u.test(source)||
      type!==undefined&&(typeof type!=='string'||!/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/u.test(type)))
     throw Error('Enter an exact CloudEvent source and type.');
@@ -147,7 +158,12 @@ function intakeConfig(input:unknown){
     ...(instance===undefined?{}:{instance}),...(evidence===undefined?{}:{evidence}),purpose};
   const format=providerFeedFormat(input.format,scope);
   if(input.resume!==undefined&&(input.resume!==true||!format||!scope.instance))throw Error('Choose a labeled provider feed for restart recovery.');
-  return {url:url as string,interval,...(format?{format}:{}),...(input.resume===true?{resume:true}:{}),subscription:{...scope,events,seconds}};
+  const pairId=input.pairId===undefined?undefined:id(input.pairId);
+  if(maxIncidents!==undefined&&(!pairId||format!=='pagerduty-v3'||input.resume!==undefined||
+    !scope.instance||!scope.types||events>64||!bounded(maxIncidents,1,8)))
+    throw Error('Review the approved page pairing and its incident limit.');
+  return {url:url as string,interval,...(pairId?{pairId}:{}),...(format?{format}:{}),...(input.resume===true?{resume:true}:{}),
+    subscription:{...scope,events,seconds,...(maxIncidents!==undefined&&{maxIncidents})}};
 }
 
 export async function startWeb({central,voice,port,stop,manifest,settingsOnly=false}:{settingsOnly?:boolean;manifest?:string;central:boolean;voice:boolean;port:number;stop:()=>Promise<void>}){
@@ -188,7 +204,7 @@ export async function startWeb({central,voice,port,stop,manifest,settingsOnly=fa
       if(!origin||'http://'+req.headers.host!==origin||(req.headers.origin&&req.headers.origin!==origin))
         return send(403,{error:'Access denied.'});
       if(req.method==='GET'){
-        if(settingsOnly&&!['/settings.html','/settings.js','/settings.css','/settings.intake.js'].includes(path))return send(404,{error:'Page unavailable.'});
+        if(settingsOnly&&!settingsAssets.has(path))return send(404,{error:'Page unavailable.'});
         if(path==='/report')return send(200,report());
         const file=staticFiles.get(path);
         if(!file)return send(404,{error:'Page unavailable.'});
@@ -227,15 +243,25 @@ export async function startWeb({central,voice,port,stop,manifest,settingsOnly=fa
           const project=available.find(p=>p.id===q.projectId);
           if(!project)throw Error('Choose a private project.');
           const config=intakeConfig(q.config);
+          let assignmentScope:Data|undefined;
+          if('pairId' in config&&config.pairId){
+            const feed=await invoke('feed.status',{contextId});
+            const enrolled=feed.pairings?.find((pair:Data)=>
+              pair.projectId===project.id&&pair.expiresAt>Date.now()&&digest(pair.config)===digest(config));
+            if(res.destroyed||epoch!==intakeEpoch||!enrolled)
+              throw Error('Refresh the approved connections before reviewing this feed.');
+            assignmentScope=enrolled.assignmentScope;
+          }
           const id=randomBytes(24).toString('hex');
           intakeReview={id,config,projectId:project.id,binding:intakeBinding(account,project),expires:performance.now()+60_000};
-          return send(200,{reviewId:id,projectName:project.name,config});
+          return send(200,{reviewId:id,projectName:project.name,config,...(assignmentScope&&{assignmentScope})});
         }
         if(q.action==='start'&&review){
           const project=available.find(p=>p.id===review.projectId);
           if(performance.now()>=review.expires||!project||intakeBinding(account,project)!==review.binding)
             throw Error('The event feed review expired or the private project changed.');
           const {token}=q;
+          if(token!==undefined&&'pairId' in review.config&&review.config.pairId)throw Error('Paired feeds use only their private session.');
           if(token!==undefined&&'resume' in review.config&&review.config.resume)throw Error('Restart recovery requires a token-free bridge.');
           if(token!==undefined&&(typeof token!=='string'||!/^[a-zA-Z0-9._~+/=-]{1,256}$/u.test(token)))
             throw Error('Enter a valid local bridge token.');
@@ -255,6 +281,17 @@ export async function startWeb({central,voice,port,stop,manifest,settingsOnly=fa
         const reply=action==='configure'?await localVoice(action,body):
           await providerRequest(action,body,typeof revision==='string'?revision:undefined);
         return send(200,decode(reply.toString()));
+      }
+      if(settingsOnly&&path==='/api/workspace'){
+        if(!central&&q.op==='project.list'){
+          only(q,'op');
+          const account=await invoke('project.list');
+          return send(200,{contextId:account.contextId,
+            capabilities:account.capabilities?.includes('toolCatalog.v1')?['toolCatalog.v1']:[]});
+        }
+        if(central||!settingsDiscovery.has(q.op))return send(404,{error:'Settings only.'});
+        only(q,'op input');
+        return send(200,await requestBound(signal=>rpc(q,false,signal)));
       }
       if(settingsOnly&&!['/api/transcribe','/api/ask','/api/rewrite','/api/speak'].includes(path))
         return send(404,{error:'Settings only.'});
@@ -284,6 +321,8 @@ export async function startWeb({central,voice,port,stop,manifest,settingsOnly=fa
       if((path==='/api/workspace'||path==='/api/mcp')&&['INVALID_CONTEXT','ACCESS_DENIED','NOT_AVAILABLE','UNAUTHENTICATED','PROFILE_MISMATCH'].includes(String(code))){
         return send(403,{code:'ACCESS_LOST',error:'Workspace access changed. Reopen a current task.'});
       }
+      if(central&&path==='/api/workspace'&&code==='ONBOARDING_FORMAT')
+        return send(409,{code,error:'Onboarding requires a plain title and complete, readable text.'});
       const message=e instanceof Error?e.message:'';
       if(code==='CONNECTOR_RATE_LIMIT'&&['/api/workspace','/api/mcp','/api/discover'].includes(path))
         return send(429,{code,error:connectorPauseText(message)});
@@ -322,7 +361,7 @@ function configuredCatalog(){
       active?.reader.clear();
       const reader=createTaskDiscovery(binding,async current=>{
         if((await settings(current)).revision!==config.revision)throw Error();
-      });
+      },config.revision);
       active={key,reader};
       return reader.configured(config.config.connectors,signal);
     }

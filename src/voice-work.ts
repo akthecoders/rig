@@ -4,14 +4,16 @@ import {reads as readOps,reviewed as writeOps} from './action-registry.ts';
 import {routeCommand} from './route-command.ts';
 import {changes} from './operations.ts';
 import {voicePlaybooks,playbookVoiceHelp,voicePlaybookChoices} from './voice-playbooks.ts';
+import {libraryRequest,libraryVoiceHelp,voiceLibrary} from './voice-library.ts';
 import {progressRequest} from './task-progress.ts';
 import {asksForSuggestion,navigationRequest,switchRequest} from './assistant-context.ts';
 import {observation,inspectScreen,selectionCommand,panelNames} from './observed-screen.ts';
 import {artifacts} from './voice-work-artifacts.ts';
 import {pinLabel,type ReviewedEndpoint} from './model/identity.ts';
 import {expiredCorrection} from './voice-work-change.ts';
-import {analysis} from './voice-work-analysis.ts';
+import {analysis,voiceResearch} from './voice-work-analysis.ts';
 import {assignmentLabel,ordinal,projectLabel,taskLabel,taskTitle,workLists} from './voice-work-lists.ts';
+import {requestedPanel,panelLabel,settingsSection} from '../ui/workspace/private-panels.js';
 
 export type VoiceResult={
   summary:string;detail?:string;observedTrend?:true;workChatAnswer?:true;workCodeAnswer?:true;unsavedProposal?:true;
@@ -47,6 +49,7 @@ export type WorkModels={
   connectedCode?:(revision:string,codeApproval:string,approval?:string)=>ConnectedCode|undefined;
   goalCatalog?:()=>{revision:string;connectors:unknown[];directSources?:unknown[]};
   research?:import('./retrieval/shortlist.ts').ResearchAdvisor;
+  comparison?:import('./onboarding/comparison.ts').ComparisonModel;
   settings?:{status:()=>Data;preview:(a:Data)=>Data;apply:(a:Data)=>Data};
   deterministic?:boolean;
   commandsOnly?:(revision:string)=>boolean;
@@ -56,7 +59,7 @@ export type WorkModels={
 };
 type Environment={
   session:Data; input:Data; projectId:string; projects:Data[]; rows:Data[];
-  readEpoch:()=>string; check:()=>void; taskVersion:string; models:WorkModels; signal?:AbortSignal;
+  readEpoch:()=>string; check:()=>void; taskVersion:string; models:WorkModels; signal?:AbortSignal;toolCatalog?:boolean;
   execute:(op:string,input:Data,write:boolean,live:()=>void)=>Promise<Data>;
 };
 const wordList='amber silver winter meadow river purple garden sunset lemon tiger window summer forest panda ocean copper echo falcon dragon island paper pencil seven blue yellow orange apple mountain planet coffee velvet violet'.split(' ');
@@ -82,16 +85,15 @@ function payload(original:string,suffix:string){
 }
 const spokenName=(name:string)=>normalize(name).replace(/[-–—.,_·]/g,' ').replace(/\s+/g,' ').trim();
 const nativePanels=new Set(['overview','checkpoint','documents','sources','files','activity']);
-// Presentation-only requests. These phrases are matched against the actual
-// user input before any routing or model inference can substitute an action.
-const panelRequests=new Map([
-  ['open research panel','research'],['open delivery review panel','delivery'],
-  ['open goals panel','goals'],['open playbooks panel','playbooks'],['open project map panel','context'],['open private skills panel','skills']
-]);
+const panelExamples=['research','knowledge','discovery','settings','context','goals','playbooks','skills','delivery','journey','teaching','siteJourney'];
 const help=[
   'Progress · What is left on this task? Check goals, private playbook, stages, document reviews and delivery evidence in the current task.',
   ...playbookVoiceHelp,
   'Panels · Open research panel, open project map panel, open goals panel, open playbooks panel, open private skills panel, open delivery review panel. The panel opens without starting a search or approving a change.',
+  libraryVoiceHelp,
+  'Knowledge and tools · Open knowledge panel to add sources or prepare a first-task brief. In a private device profile, open tool discovery panel to choose scan locations. Opening these panels ends voice control. Review each request in the panel.',
+  'Navigation · Open onboarding, open repository map, show engineering journey status, open engineering journey. In a private Mac task, open browser teaching or open browser journey. Choose the page and approve any reads there. Use “open project named Map” or “open task named Settings” for work with a panel name.',
+  'Sources · Search my library for who owns Catalog. Which source? Read passage one for its citation. What does it depend on? Search checks private saved work and the library, and shows only library matches. Connector reads need separate manual review.',
   'Workspace · Enter focus mode, exit focus mode, list projects, read more projects, next projects, create project named Cedar, open project Cedar, list tasks, read task five, next tasks, previous tasks, resume DEV 284, next tab, what is on screen?',
   'Assignments · List assignments, next assignments, previous assignments, open assignment one, review my assignment, show assignment plan, preview assignment reads, run assignment investigation or review incident follow-up. This uses the original intake session and separately reviewed local reads.',
   'Work · Create a feature called retry policy, add a related task named update the reader, list related tasks, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
@@ -99,7 +101,7 @@ const help=[
   'Files · List files, read file one, open file named One, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
   'Code · List files, next files, list files matching a name, check files one and two. In Work by voice, draft code for files one and two saying raise the retry limit. Review the coordinated diff before a separate private save. TypeScript requires clear types and syntax. Try show type errors or fix type errors. Classic JavaScript gets syntax checks only. Python, Go, Swift, Rust and Java proposals need manual review in Files. Each Code request requires review. Connected Code also needs session consent.',
   'Documents · List documents, read document one, read document named Recovery, read document draft, create document titled Recovery, append paragraph saying the worker retried, save document draft, discard proposed document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
-  'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
+  'Settings · Open settings, open model settings, open provider settings, open MCP settings, open research source settings, open intake settings, open settings diagnostics or open settings assistant. Show model routes to read them here. Changes need a fresh review.',
   'Incidents · What changed in this incident? Read the next incident checks. Show the incident evidence timeline. Read the latency trend.',
   'Delivery · What are the risks for delivery one? What needs retesting for delivery one? Resume the delivery review. Rig reads supplied observations only.',
   'Review · Read the review, repeat, dismiss review, cancel that, hold off on saving. Ask where did we leave off, or resume my coordinated draft. Resuming checks the proposal again. Each send and save needs a fresh review. End conversation stops the microphone.'
@@ -284,9 +286,10 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
   }
   // An explicit project command always wins. Bare navigation belongs
   // to the displayed workspace even if another project has the tab name.
-  const subject=spokenName((select??'').replace(/^(?:the )?(?:task|work item|incident|feature) /,''));
-  const index=ordinal(subject);
-  if(select&&index<0){
+  const literalTask=/^(?:the )?(?:task|work item) (?:named|called|titled) (.+)$/.exec(select??'')?.[1];
+  const subject=spokenName(literalTask??(select??'').replace(/^(?:the )?(?:task|work item|incident|feature) /,''));
+  const index=literalTask?-1:ordinal(subject);
+  if(select&&!literalTask&&index<0){
     const matches=projects.filter(t=>spokenName(t.name)===spokenName(select));
     if(matches.length===1)return {summary:'Selected '+projectLabel(matches[0])+'.',selectProject:matches[0].id,workspace:true};
   }
@@ -461,7 +464,11 @@ export async function drive(env:Environment):Promise<VoiceResult>{
   const epoch=env.readEpoch();
   // Numbered playbook choices describe a page in one foreground view.
   // Returning to a previous view does not restore its old positions.
-  if(s.playbookView!==view){delete s.state.playbookPage;s.playbookView=view}
+  if(s.playbookView!==view){
+    delete s.state.playbookPage;
+    delete s.state.analysisResearch;
+    s.playbookView=view;
+  }
   if(s.lastView!==view||s.lastEpoch!==epoch){delete s.last;delete s.lastView;delete s.lastEpoch}
   let repeatable=true;
   const live=()=>{
@@ -536,7 +543,8 @@ export async function drive(env:Environment):Promise<VoiceResult>{
     if(!confirming&&/^(?:approve|accept|confirm|authorize|do it|go ahead)\b/.test(command))
       return {summary:'No approval recorded. Use the exact phrase for a current private review.'};
     const state=s.state as Data;
-    const page=panelRequests.get(command);
+    // Match only the original literal request. Model-selected actions never pass this gate.
+    const page=requestedPanel(text);
     if(!confirming&&!approvingCode&&(page||command==='which panels can i open')){
       // Sheet handoff can end the entire stream. Do not silently discard
       // provisional changes, carry over approvals, or replay this result.
@@ -549,14 +557,19 @@ export async function drive(env:Environment):Promise<VoiceResult>{
         return {summary:'A private proposal is still open. Finish or discard it before changing panels.'};
       if(project?.lab||screen?.document||input.focus&&!input.workspace)
         return {summary:'Return to a regular private workspace or the Assistant first.'};
-      const allowed=([...panelRequests] as const).filter(([,panel])=>
-        panel==='research'||(panel==='context'?!!project:!!task&&input.workspace));
-      if(!page)return {summary:'Available commands. '+allowed.map(([phrase])=>phrase).join(', ')+'.'};
-      if(!allowed.some(([,panel])=>panel===page))
-        return {summary:page==='context'?'Select a private project first.':'Open a private task first.'};
+      const allowed=(panel:string)=>panel==='research'||panel==='knowledge'||settingsSection(panel)!==undefined||
+        (panel==='discovery'?env.toolCatalog===true:panel==='context'?!!project:!!task&&input.workspace);
+      if(!page)return {summary:'Available commands. '+panelExamples.filter(allowed).map(value=>
+        (value==='teaching'?'On Mac, ':'')+'open '+panelLabel(value)).join(', ')+'.'};
+      if(!allowed(page))
+        return {summary:page==='discovery'?'Use a private device profile for tool discovery.':
+          page==='context'?'Select a private project first.':'Open a private task first.'};
       live();
       delete state.playbookPage;
-      return {summary:'Opening the '+command.slice(5)+'.',display:{kind:'adaptive',page}};
+      if(page==='knowledge'||page==='discovery')
+        return {summary:page==='knowledge'?'Private knowledge. Choose the sources to review.':
+          'Tool discovery. Choose the locations to review. No scan has started.',display:{kind:'adaptive',page}};
+      return {summary:'Requested '+panelLabel(page)+'.',display:{kind:'adaptive',page}};
     }
     if(!confirming&&/^(?:repeat|repeat that|say that again)$/.test(command))
       return s.lastView===view&&s.last?s.last:{summary:'No earlier answer in this task.'};
@@ -569,7 +582,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       }else if(!readOps.has(op))fail(403,'That read is unavailable in voice mode.');
       // Transient sources and generated answers have no durable revision
       // proof. Their contents must not enter replay or later model prompts.
-      if(write||/^(?:assistant\.|playbook\.|feed\.|investigation\.|delivery\.|research\.|context\.|impact\.|graph\.|goal\.(?:report|options)|knowledge\.)/.test(op))repeatable=false;
+      if(write||/^(?:assistant\.|playbook\.|feed\.|investigation\.|delivery\.|research\.|context\.|impact\.|graph\.|goal\.(?:report|options)|knowledge\.|onboarding\.|discovery\.)/.test(op))repeatable=false;
       const out=await env.execute(op,fields,write,live);
       if(op==='work.get'&&out.incoming)repeatable=false;
       live();
@@ -697,7 +710,26 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       return analysis(work);
     };
     let answer:VoiceResult|undefined;
-    try{ answer=await handle(w) }
+    try{
+      // Local evidence commands must be explicit. Never synthesize a
+      // citation or a search from a model-selected action.
+      if(!confirming&&!approvingCode){
+        const request=libraryRequest(command);
+        if(request){
+          repeatable=false;
+          if(state.analysisResearch){
+            delete state.analysisResearch.cited;
+            delete state.analysisResearch.labels;
+          }
+          const allowed=env.toolCatalog===true&&!screen?.document&&(!p||projects.some(x=>x.id===p&&!x.lab));
+          answer=await voiceLibrary(w,request,allowed,request.topic?payload(text,request.topic):'',
+            input.workspace&&task?{title:task.title}:undefined);
+          if(env.readEpoch()!==epoch)stale();
+        }else answer=await voiceResearch(w);
+      }
+      if(answer)repeatable=false;
+      else answer=await handle(w);
+    }
     catch(error){
       // Invalid selections and unsupported inputs can be corrected on the next
       // turn. Never continue an uncertain write or a stale access check.

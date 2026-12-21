@@ -56,6 +56,60 @@ struct ManagedDirectory: Decodable, Equatable {
     }
 }
 
+struct TeamKnowledgeAudience: Decodable, Hashable {
+    static let format = "Use a plain title and short paragraphs. Excluded lines, links, code blocks and sensitive values block onboarding. Put each statement on its own line, such as “Owner: Support”."
+    let version:Int
+    let level, purpose:String
+    let teamId:String?
+    var valid:Bool {
+        version == 1 && ["practice","policy"].contains(purpose) &&
+            (level == "organization" ? teamId == nil : level == "team" && teamId.map(teamUUID) == true)
+    }
+    var fields:Record {
+        var row:Record = ["version":version,"level":level,"purpose":purpose]
+        if let teamId { row["teamId"] = teamId }
+        return row
+    }
+    var title:String {
+        (teamId.map { "Team "+$0 } ?? "Organization")+" · "+purpose
+    }
+    var description:String { title+" · Project and source access required" }
+}
+
+// Display abbreviations exist only inside this lease. IDs and permissions
+// used by review actions always come from the original, complete record.
+struct TeamPublicationReference {
+    let summary:String
+    let details:String
+
+    init(id:String,source:String,revision:String,audience:TeamKnowledgeAudience?,
+         ids:[String],teams:[String],proposed:Bool = false,line:Int? = nil,boardRevision:String? = nil) {
+        func compact(_ value:String,_ visible:[String]) -> String {
+            let prefix = String(value.prefix(8))
+            return visible.contains { $0 != value && $0.hasPrefix(prefix) } ? value : prefix
+        }
+        let kind = proposed ? "Proposal " : "Publication "
+        let level = (audience?.teamId).map { "Team "+compact($0,teams) } ?? (audience == nil ? "Project" : "Organization")
+        let fields:[String?] = [kind+compact(id,ids),level,audience?.purpose,"Revision "+revision,line.map { "Line \($0)" }]
+        summary = fields.compactMap { $0 }.joined(separator:" · ")
+        let full:[String?] = [kind+id,"Source "+source,audience?.description ?? "Project members with source access",
+                              boardRevision.map { "Board "+$0 }]
+        details = full.compactMap { $0 }.joined(separator:"\n")
+    }
+}
+
+struct TeamPublicationNote: View {
+    let reference:TeamPublicationReference
+    var body:some View {
+        DisclosureGroup {
+            Text(verbatim:reference.details).fixedSize(horizontal:false,vertical:true)
+                .frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.secondary)
+        } label: {
+            Text(verbatim:reference.summary).fixedSize(horizontal:false,vertical:true)
+        }.font(.caption)
+    }
+}
+
 private struct TeamBoardSnapshot: Decodable, Equatable {
     enum Role: String, Decodable { case view, admin, prepare, review }
     enum TaskKind: String, Decodable, CaseIterable {
@@ -77,6 +131,22 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
         enum Status: String, Decodable { case proposed, published }
         let knowledgeId, taskId, title, text, sourceId, sourceRevision, authorId: String
         let reviewerId, replaces: String?
+        let audience:TeamKnowledgeAudience?
+        let onboardingLines:[Int]?
+        let onboardingBlocked:Bool?
+        var onboardingReview:String? {
+            guard onboardingBlocked != true, let lines = onboardingLines, lines.count <= 96 else { return nil }
+            if lines.isEmpty { return "Passage only. No labeled statements were found for the brief." }
+            let rows = text.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n").components(separatedBy:"\n")
+            var result = "By publishing, you confirm these statements for the brief. Other prose remains available as a passage."
+            var previous = 0
+            for n in lines {
+                guard n > previous, n <= rows.count, !rows[n-1].trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return nil }
+                result += "\nLine \(n) · \(rows[n-1])"
+                previous = n
+            }
+            return result
+        }
         let kind: KnowledgeKind
         let status: Status
         var id: String { knowledgeId }
@@ -98,7 +168,46 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
     let memberIds, teamIds: [String]
     let tasks: [Assignment]
     let knowledge: [Knowledge]
+    func reference(_ entry:Knowledge,line:Int? = nil) -> TeamPublicationReference {
+        TeamPublicationReference(id:entry.id,source:entry.sourceId,revision:entry.sourceRevision,audience:entry.audience,
+                                 ids:knowledge.map(\.id),teams:knowledge.compactMap { $0.audience?.teamId },
+                                 proposed:entry.status == .proposed,line:line)
+    }
+    func publications(matching query:String) -> [Knowledge] {
+        knowledge.filter { entry in
+            guard entry.status == .published else { return false }
+            let ref = reference(entry)
+            return [entry.title,entry.text,entry.sourceId,ref.summary,"Publication "+entry.id,entry.audience?.teamId ?? ""]
+                .joined(separator:" ").localizedCaseInsensitiveContains(query)
+        }
+    }
     let publicationReviewUnavailable: Bool?
+    struct Audiences:Decodable,Equatable {
+        let version:Int
+        let teams:[String]
+        var choices:[TeamKnowledgeAudience] {
+            (teams.map { Optional($0) } + [nil]).flatMap { team in
+                ["practice","policy"].map {
+                    TeamKnowledgeAudience(version:version,level:team == nil ? "organization":"team",purpose:$0,teamId:team)
+                }
+            }
+        }
+    }
+    struct Brief:Decodable,Equatable {
+        struct Item:Decodable,Equatable {
+            struct Citation:Decodable,Equatable {
+                let title, sourceId, revision, knowledgeId:String
+                let line:Int
+            }
+            let text:String
+            let citations:[Citation]
+        }
+        let version, sourceCount, omitted:Int
+        let briefTaskId:String?
+        let points,questions:[Item]
+    }
+    let knowledgeAudiences:Audiences?
+    let onboarding:Brief?
     let sources: [Source]
     let audit: [Audit]
     struct CatalogEntry: Decodable, Equatable, Identifiable {
@@ -173,7 +282,29 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
         tasks.count <= 128 && knowledge.count <= 160 && audit.count <= 1024 &&
         tasks.allSatisfy { task in task.intakeRef.map { task.kind == .oncall && $0.valid } ?? true } &&
         teamIDs(tasks.map(\.id)) && teamIDs(knowledge.map(\.id)) && teamIDs(sources.map(\.id)) &&
-        teamIDs(memberIds) && teamIDs(teamIds) && patternProjectionIsValid
+        teamIDs(memberIds) && teamIDs(teamIds) && patternProjectionIsValid && onboardingIsValid
+    }
+
+    private var onboardingIsValid:Bool {
+        if let options = knowledgeAudiences, options.version != 1 || !teamIDs(options.teams) { return false }
+        guard knowledge.allSatisfy({ $0.audience?.valid != false }) else { return false }
+        guard let brief = onboarding else { return true }
+        if let id=brief.briefTaskId, tasks.filter({ $0.id == id }).count != 1 { return false }
+        let eligible = knowledge.filter { $0.status == .published && $0.audience != nil }
+        guard brief.version == 1, (0...160).contains(brief.sourceCount),
+              brief.omitted >= 0,
+              brief.omitted == eligible.count - brief.sourceCount,
+              brief.omitted == 0 || (brief.points.isEmpty && brief.questions.isEmpty),
+              brief.points.count <= 6, brief.questions.count <= 6 else { return false }
+        return (brief.points + brief.questions).allSatisfy { item in
+            !item.text.isEmpty && (1...6).contains(item.citations.count) && item.citations.allSatisfy { c in
+                c.line > 0 && eligible.contains { entry in
+                    entry.id == c.knowledgeId && entry.sourceId == c.sourceId &&
+                    entry.sourceRevision == c.revision && entry.title == c.title &&
+                    entry.reviewerId != nil && entry.reviewerId != entry.authorId
+                }
+            }
+        }
     }
 
     private var patternProjectionIsValid: Bool {
@@ -227,15 +358,20 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
     func publicationDetails(for entry: Knowledge) -> [(String, String)]? {
         guard roles.contains(.review), entry.status == .proposed, entry.authorId != principalId else { return nil }
         let task = tasks.first { $0.id == entry.taskId }
-        var details = [("Task", task?.title ?? entry.taskId)]
+        var details = [("Task", task?.title ?? entry.taskId),("Proposal",entry.id)]
+        if entry.audience != nil {
+            guard let review = entry.onboardingReview else { return nil }
+            details.append(("Onboarding",review))
+        }
         if let replaces = entry.replaces {
             let matches = knowledge.filter { $0.id == replaces }
             guard matches.count == 1, let prior = matches.first, prior.status == .published,
-                  prior.taskId == entry.taskId, prior.kind == entry.kind, teamUUID(entry.taskId),
+                  prior.taskId == entry.taskId, prior.kind == entry.kind, prior.audience == entry.audience, teamUUID(entry.taskId),
                   teamUUID(prior.sourceId), teamCounter(prior.sourceRevision),
                   !prior.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             details.append(("Effect", "Publishing this correction supersedes the published item and closes any other pending corrections to it."))
             details.append(("Published title", prior.title))
+            details.append(("Publication",prior.id))
             details.append(("Published source", "\(prior.sourceId) · Revision \(prior.sourceRevision)"))
         }
         return details + [("Title", entry.title), ("Type", entry.kind.rawValue),
@@ -464,6 +600,7 @@ private struct TeamEdit {
     var owner = ""
     var task = ""
     var source = ""
+    var audience:TeamKnowledgeAudience?
     var intakeRef: TeamIntakeReference?
 }
 
@@ -472,12 +609,13 @@ private struct TeamChange {
     let fields: [String:String]
     let details: [(String, String)]
     var intakeRef: TeamIntakeReference? = nil
+    var audience:TeamKnowledgeAudience? = nil
 }
 
 @MainActor @Observable
 private final class TeamBoardOverlay: PrivateOverlay {
     enum Stage: Equatable {
-        case hidden, loading, directory, board, searching, study, rechecking, sending, unavailable, expired, changed, saved, uncertain
+        case hidden, loading, directory, board, searching, study, rechecking, sending, unavailable, expired, changed, saved, uncertain, invalidOnboarding
 
         var message: String {
             switch self {
@@ -490,6 +628,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
             case .expired: "This view expired. Check the shared projects to continue."
             case .changed: "The board or your access changed. Check the shared projects and review the current board."
             case .saved: "Change recorded. Check the shared projects to see the current board."
+            case .invalidOnboarding: "Onboarding text rejected. Reopen the board for review. " + TeamKnowledgeAudience.format
             case .uncertain: "Rig could not confirm the outcome. Reopen the board and reconcile the current state before making another change."
             case .directory, .board, .study: ""
             }
@@ -592,10 +731,22 @@ private final class TeamBoardOverlay: PrivateOverlay {
 
     func open(_ id: String, _ m: RigState) {
         guard stage == .directory, visible(m), let current = scope, let selected = directory.first(where: { $0.id == id }) else { return }
+        loadBoard(selected,current,m,briefTaskId:nil)
+    }
+
+    func focusBrief(_ task: String?, _ m: RigState) {
+        guard stage == .board, visible(m), let current=scope, let selected=project,
+              let board, board.onboarding != nil, preview == nil, edit == nil, study == nil,
+              task == nil || board.tasks.contains(where: { $0.id == task }) else { return }
+        loadBoard(selected,current,m,briefTaskId:task)
+    }
+
+    private func loadBoard(_ selected: TeamProject, _ current: TeamScope, _ m: RigState, briefTaskId: String?) {
+        let id=selected.id
         let requestId = transition(.loading, scope: current)
         requestTask = Task { [weak self, weak m] in
             do {
-                let (response, expires) = try await Self.fetch(current, id)
+                let (response, expires) = try await Self.fetch(current, id, briefTaskId)
                 guard let self, let m, valid(m, requestId), ContinuousClock.now < expires else { return }
                 guard response.board.shareLabel == selected.shareLabel else { clear(to: .changed); return }
                 project = selected
@@ -609,14 +760,15 @@ private final class TeamBoardOverlay: PrivateOverlay {
         }
     }
 
-    private static func fetch(_ current: TeamScope, _ project: String) async throws -> (TeamBoardLease, ContinuousClock.Instant) {
+    private static func fetch(_ current: TeamScope, _ project: String, _ briefTaskId: String?) async throws -> (TeamBoardLease, ContinuousClock.Instant) {
         let start = ContinuousClock.now
-        let data = try await Bridge.managedBoard(context: current.context, project: project)
+        let data = try await Bridge.managedBoard(context: current.context, project: project, briefTaskId: briefTaskId)
         let result = try JSONDecoder().decode(TeamReply<TeamBoardLease>.self, from: data).result
         let auth = result.authority
         let expires = start + .milliseconds(result.duration)
         guard auth.contextId == current.context, auth.scopeId == project, teamUUID(auth.incarnation),
               teamCounter(auth.policyVersion), teamCounter(auth.visibilityVersion),
+              result.board.onboarding?.briefTaskId == briefTaskId,
               result.board.valid, ContinuousClock.now < expires else { throw BridgeError.failed }
         return (result, expires)
     }
@@ -639,7 +791,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
                         continue
                     }
                     guard stage == .board else { return }
-                    let (response, expires) = try await Self.fetch(scope, project)
+                    let (response, expires) = try await Self.fetch(scope, project, lease?.board.onboarding?.briefTaskId)
                     guard stage == .board, valid(m, id), !Task.isCancelled else { return }
                     guard lease?.matches(response) == true else { clear(to: .changed); return }
                     setDeadline(expires, id: id)
@@ -741,7 +893,8 @@ private final class TeamBoardOverlay: PrivateOverlay {
             if let replaces {
                 guard let prior = board.knowledge.first(where: { $0.id == replaces && $0.status == .published }) else { return }
                 let selected = board.sources.first { $0.id == prior.sourceId } ?? source
-                edit = TeamEdit(action: action, knowledgeKind: prior.kind, task: prior.taskId, source: selected.id)
+                edit = TeamEdit(action: action, knowledgeKind: prior.kind, task: prior.taskId,
+                                source: selected.id, audience:prior.audience)
             } else {
                 edit = TeamEdit(action: action, task: task.id, source: source.id)
             }
@@ -749,7 +902,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
             guard let entry = board.knowledge.first(where: { $0.id == id }),
                   let details = board.publicationDetails(for: entry) else { return }
             preview = TeamChange(action: action, fields: ["knowledgeId": id, "expectedRevision": board.revision],
-                                 details: details)
+                                 details: details, audience:entry.audience)
         case .withdraw(let id):
             guard board.roles.contains(.admin), let source = board.visibleSources.first(where: { $0.id == id }) else { return }
             let affected = board.knowledge.filter { $0.sourceId == id }.map(\.title)
@@ -803,7 +956,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
         var newReference: TeamIntakeReference?
         switch edit.action {
         case .propose(let replaces):
-            guard let task = board.tasks.first(where: { $0.id == edit.task }),
+            guard board.roles.contains(.prepare), let task = board.tasks.first(where: { $0.id == edit.task }),
                   let source = board.sources.first(where: { $0.id == edit.source }),
                   (1...120).contains(title.unicodeScalars.count), (1...3000).contains(text.unicodeScalars.count) else { return nil }
             fields["taskId"] = task.id
@@ -814,9 +967,18 @@ private final class TeamBoardOverlay: PrivateOverlay {
             fields["text"] = text
             var rows = [("Task", task.title), ("Type", edit.knowledgeKind.rawValue), ("Title", title),
                         ("Text", text), ("Source", "\(source.sourceId) · Revision \(source.sourceRevision)")]
-            if let replaces, let prior = board.knowledge.first(where: { $0.id == replaces }) {
+            if let audience = edit.audience {
+                guard board.knowledgeAudiences?.choices.contains(audience) == true, title.utf16.count <= 120,
+                      !title.contains("/"), !title.contains("\\"), text.utf16.count <= 3000 else { return nil }
+                rows.append(("After publication",audience.description))
+                rows.append(("Onboarding",TeamKnowledgeAudience.format))
+            }
+            if let replaces {
+                guard let prior = board.knowledge.first(where: { $0.id == replaces && $0.status == .published }),
+                      prior.audience == edit.audience, prior.kind == edit.knowledgeKind, prior.taskId == task.id else { return nil }
                 fields["replaces"] = replaces
                 rows.append(("Corrects", prior.title))
+                rows.append(("Publication",prior.id))
             }
             details = rows
         case .assign, .handoff:
@@ -856,7 +1018,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
         case .withdraw, .promote, .pattern, .catalog:
             return nil
         }
-        return TeamChange(action: edit.action, fields: fields, details: details, intakeRef: newReference)
+        return TeamChange(action: edit.action, fields: fields, details: details, intakeRef: newReference, audience:edit.audience)
     }
 
     func confirm(_ m: RigState) {
@@ -865,10 +1027,11 @@ private final class TeamBoardOverlay: PrivateOverlay {
         heartbeat = nil
         let id = request
         stage = .rechecking
+        let briefTaskId=lease?.board.onboarding?.briefTaskId
         surface?.clear()
         requestTask = Task { [weak self, weak m] in
             do {
-                let (response, expires) = try await Self.fetch(current, project)
+                let (response, expires) = try await Self.fetch(current, project, briefTaskId)
                 guard let self, let m, stage == .rechecking, valid(m, id) else { return }
                 guard lease?.matches(response) == true, let change = preview,
                       ContinuousClock.now < expires else { clear(to: .changed); return }
@@ -880,6 +1043,9 @@ private final class TeamBoardOverlay: PrivateOverlay {
                 try await Self.send(change, scope: current, project: project, stamp: response.authority.stamp)
                 guard request == id else { return }
                 clear(to: .saved)
+            } catch is TeamOnboardingFormatError {
+                guard let self, let m, stage == .sending, valid(m,id) else { return }
+                clear(to: .invalidOnboarding)
             } catch {
                 self?.failed(id)
             }
@@ -890,7 +1056,7 @@ private final class TeamBoardOverlay: PrivateOverlay {
         var fields = change.fields
         fields["expectedView"] = stamp
         let data = try await Bridge.managedTeamChange(change.action.operation, context: scope.context,
-                                                      project: project, fields: fields, intakeRef: change.intakeRef)
+                                                      project: project, fields: fields, intakeRef: change.intakeRef, audience:change.audience)
         struct Receipt: Decodable { let status: String }
         let receipt = try JSONDecoder().decode(TeamReply<Receipt>.self, from: data).result
         guard change.action.accepts(receipt.status) else { throw BridgeError.failed }
@@ -1064,6 +1230,21 @@ private struct TeamBoardContent: View {
         }
     }
 
+    private func briefItems(_ items:[TeamBoardSnapshot.Brief.Item],board:TeamBoardSnapshot) -> some View {
+        ForEach(items.indices,id:\.self) { i in
+            let row = items[i]
+            Text(verbatim:row.text).fixedSize(horizontal:false,vertical:true)
+            ForEach(row.citations.indices,id:\.self) { j in
+                let c = row.citations[j]
+                // onboardingIsValid has checked each full citation and title.
+                if let entry=board.knowledge.first(where: { $0.id == c.knowledgeId }) {
+                    Text(verbatim:c.title).font(.caption).foregroundStyle(.secondary)
+                    TeamPublicationNote(reference:board.reference(entry,line:c.line))
+                }
+            }
+        }
+    }
+
     private func overview(_ board: TeamBoardSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -1076,6 +1257,32 @@ private struct TeamBoardContent: View {
                 }
                 if board.roles.contains(.prepare) && !board.tasks.isEmpty && !board.sources.isEmpty {
                     Button("Propose knowledge") { overlay.start(.propose(nil), m) }
+                }
+            }
+            if let brief = board.onboarding {
+                GroupBox("Onboarding brief") {
+                    VStack(alignment:.leading,spacing:8) {
+                        if let task=board.tasks.first(where: { $0.id == brief.briefTaskId }) {
+                            Text(verbatim:task.title).font(.headline)
+                            Button("All assignments") { overlay.focusBrief(nil,m) }
+                                .accessibilityIdentifier("rig.team.focusBrief")
+                            if brief.omitted == 0, brief.questions.isEmpty, brief.points.isEmpty {
+                                Text("No matching guidance. Choose All assignments to see the project brief.")
+                            }
+                        }
+                        if brief.omitted > 0 {
+                            Text("Brief withheld. Publications that could not be fully indexed · \(brief.omitted). Review the flagged entries below. A correction or source withdrawal requires a separate decision.")
+                                .foregroundStyle(.orange).accessibilityIdentifier("rig.team.onboardingWithheld")
+                        } else {
+                            Text("Published sources in this view · \(brief.sourceCount)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        briefItems(brief.points,board:board)
+                        if !brief.questions.isEmpty {
+                            Text("Questions to resolve").font(.headline)
+                            briefItems(brief.questions,board:board)
+                        }
+                    }.frame(maxWidth:.infinity,alignment:.leading)
                 }
             }
             if let jobs=board.intakeInvestigations, jobs.contains(where: { $0.status != "complete" }) {
@@ -1116,6 +1323,10 @@ private struct TeamBoardContent: View {
                             if let reference = assignment.intakeRef {
                                 Text(verbatim: "Linked service event · " + reference.label).font(.caption)
                             }
+                            if board.onboarding?.omitted == 0, board.onboarding?.briefTaskId != assignment.id {
+                                Button("View brief") { overlay.focusBrief(assignment.id,m) }
+                                    .accessibilityIdentifier("rig.team.focusBrief")
+                            }
                             if board.roles.contains(.admin) {
                                 Button(assignment.kind == .oncall ? "Rotate on call" : "Hand off") {
                                     overlay.start(.handoff(assignment.id), m)
@@ -1130,10 +1341,15 @@ private struct TeamBoardContent: View {
                     textInput("Search this board",value:Binding(get:{overlay.search},set:{ if overlay.visible(m) { overlay.search = $0 } }),limit:180)
                     if !overlay.search.isEmpty {
                         let query = overlay.search
-                        ForEach(board.knowledge.filter { $0.status == .published && [$0.title,$0.text,$0.sourceId].joined(separator:" ").localizedCaseInsensitiveContains(query) }) { k in
-                            DisclosureGroup(k.title) {
-                                Text(verbatim:k.text)
-                                Text(verbatim:k.sourceId+" · "+k.sourceRevision).font(.caption)
+                        ForEach(board.publications(matching:query)) { k in
+                            DisclosureGroup {
+                                Text(verbatim:k.text).fixedSize(horizontal:false,vertical:true)
+                                Text(verbatim:board.reference(k).details).font(.caption).foregroundStyle(.secondary)
+                            } label: {
+                                VStack(alignment:.leading) {
+                                    Text(verbatim:k.title)
+                                    Text(verbatim:board.reference(k).summary).font(.caption)
+                                }
                             }
                         }
                         ForEach(board.allPatterns.filter { $0.status == .approved && $0.patternId.label.localizedCaseInsensitiveContains(query) }) { r in
@@ -1154,10 +1370,13 @@ private struct TeamBoardContent: View {
                             Text(verbatim: entry.title).font(.headline)
                             Text(verbatim: "\(entry.kind.rawValue.capitalized) · \(entry.status.rawValue.capitalized) · \(entry.authorId)")
                                 .font(.callout).foregroundStyle(.secondary)
+                            TeamPublicationNote(reference:board.reference(entry))
                             Text(verbatim: entry.text).fixedSize(horizontal: false, vertical: true)
-                            Text(verbatim: "Source \(entry.sourceId) · Revision \(entry.sourceRevision)")
-                                .font(.caption).foregroundStyle(.secondary)
-                            if board.roles.contains(.review), entry.status == .proposed, entry.authorId != board.principalId {
+                            if entry.onboardingBlocked == true {
+                                Text(entry.status == .published ? "This publication blocks the brief. Propose a corrected version." :
+                                    "Publication blocked. Submit a new proposal with fully readable text.")
+                                    .foregroundStyle(.orange).accessibilityIdentifier("rig.team.onboardingBlocked")
+                            } else if board.roles.contains(.review), entry.status == .proposed, entry.authorId != board.principalId {
                                 if board.publicationDetails(for: entry) != nil {
                                     Button("Review for publication") { overlay.start(.promote(entry.id), m) }
                                 } else {
@@ -1296,6 +1515,8 @@ private struct TeamBoardContent: View {
         case .propose(let replaces):
             if let replaces, let prior = board.knowledge.first(where: { $0.id == replaces }) {
                 Text(verbatim: "Correcting \(prior.title)")
+                Text(verbatim: "Publication \(prior.id)").font(.caption)
+                if let audience = prior.audience { Text(verbatim:"Same audience · "+audience.description) }
             } else {
                 Picker("Task", selection: binding(\.task, "")) {
                     ForEach(board.tasks) { Text(verbatim: $0.title).tag($0.id) }
@@ -1305,6 +1526,19 @@ private struct TeamBoardContent: View {
                         Text($0.rawValue.capitalized).tag($0)
                     }
                 }.pickerStyle(.radioGroup)
+                if let options = board.knowledgeAudiences {
+                    Picker("Onboarding audience",selection:binding(\.audience,nil)) {
+                        Text("Project knowledge only").tag(TeamKnowledgeAudience?.none)
+                        ForEach(options.choices,id:\.self) { item in
+                            Text(verbatim:item.title).tag(Optional(item))
+                        }
+                    }.pickerStyle(.radioGroup).accessibilityIdentifier("rig.team.knowledgeAudience")
+                    Text("A second engineer reviews the proposal. Published onboarding guidance requires both project and source access.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if edit.audience != nil {
+                Text(TeamKnowledgeAudience.format).font(.callout).accessibilityIdentifier("rig.team.onboardingFormat")
             }
             textInput("Title", value: binding(\.title, ""), limit: 120)
             textInput("Proposal text", value: binding(\.text, ""), limit: 3000, multiline: true)
@@ -1315,7 +1549,9 @@ private struct TeamBoardContent: View {
             EmptyView()
         }
         if overlay.editError {
-            Text("Fill in the required fields and select a current owner, team or source.").foregroundStyle(.orange)
+            Text(edit.audience == nil ? "Fill in the required fields and select a current owner, team or source." :
+                "Choose a current source and audience. Enter a title of up to 120 characters without slashes and up to 3,000 characters of plain text.")
+                .foregroundStyle(.orange)
         }
         HStack {
             Button("Review change") { overlay.review(m) }.buttonStyle(.borderedProminent)
@@ -1365,7 +1601,8 @@ private struct TeamBoardContent: View {
     private func confirmation(_ change: TeamChange, _ project: TeamProject) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(change.action.name).font(.headline)
-            let rows = [("Project", project.shareLabel), ("Project ID", project.id), ("Audience", change.action.audience)] + change.details
+            let audience = change.action.operation == "team.promote" ? change.audience?.description : nil
+            let rows = [("Project", project.shareLabel), ("Project ID", project.id), ("Audience", audience ?? change.action.audience)] + change.details
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(row.0).font(.caption.bold()).foregroundStyle(.secondary)

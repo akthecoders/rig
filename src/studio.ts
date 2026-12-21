@@ -7,7 +7,9 @@ import {adaptiveFields} from './adaptive-operations.ts';
 import {diagnosticInput} from './service-recovery.ts';
 import {studioObservations,observationHelp,studioConnectorPause} from './studio-observations.ts';
 import {adaptiveCapability,adaptiveHelp,isAdaptiveCommand,studioAdaptive} from './studio-adaptive.ts';
+import {studioLibrary} from './onboarding/studio.ts';
 import {studioJourney} from './studio-journey.ts';
+import {requestedPanel,verifiedPanel,settingsSection,panelLabel,panelDenial} from '../ui/workspace/private-panels.js';
 import {trendRows,trendDetail,trendShape} from './incident-trends.ts';
 import {localVoice} from './voice-client.ts';
 import {fileHelp,isFileCommand,studioFiles} from './studio-files.ts';
@@ -26,6 +28,7 @@ const help=[
   'Private      /do REQUEST   /do help   /capabilities [GROUP]   /stop to end private commands and discard unsaved proposals',
   'Assistant    /voice for browser setup   /ask TEXT for private navigation   /model TEXT for Chat   /clear to cancel',
   'Local MCP    /mcp discover /absolute/sources.json   /mcp refresh   /mcp watch   /mcp unwatch   /mcp rank TEXT   /mcp rate N yes|no   /mcp clear',
+  'Onboarding  /library   /onboard [TOPIC]   /onboard add TITLE | TEXT   /tools [TOPIC]',
   'Navigation   /home   /project N   /brief   /review   /attention   /unseen   /focus [on|off]   /task   /quit',
   'Switch       /work   /work N to resume   /open N for a new session   /build (features)   /page (incidents)   /doc (designs)',
   'Recovery     /pending   /fence REQUEST_ID    (cancel a local edit with unknown outcome)',
@@ -107,6 +110,10 @@ export async function studio(){
     projectId:task.projectId,contextId:profile.contextId,workItemId:task.workItemId,taskId:task.taskId,sessionId,kind:task.kind
   }:undefined,adaptiveEnabled,say,modelSession.signal);
   const adaptiveProject=()=>privateProjectFor()?.id as string|undefined;
+  const library=studioLibrary(ask,say,()=>({projectId:adaptiveProject(),scope:privateProjectFor()?.name??'Personal library',
+    selected:task?.projectId??projectId,context:profile.contextId,rich,tools:adaptiveEnabled('toolCatalog.v1'),library:adaptiveEnabled('onboarding.v1'),
+    target:task&&sessionId&&adaptiveProject()&&adaptiveEnabled('playbooks.v1')?
+      {workItemId:task.workItemId,taskId:task.taskId,sessionId,expectedTaskRevision:String(task.taskRevision)}:undefined}));
   const adaptive=studioAdaptive(async(operation,input={},researchProject,signal)=>{
     if(operation==='document.create'&&adaptiveEnabled('adaptiveGoals.v1'))return scoped(operation,input);
     if(!adaptiveEnabled(adaptiveCapability(operation)))throw Error('This profile does not provide that operation.');
@@ -119,10 +126,13 @@ export async function studio(){
     }
     const project=adaptiveProject();
     if(!project)throw Error('Open a project with /projects and /project N first.');
-    return ask(operation,input,project);
+    return ask(operation,input,project,signal);
   },adaptiveProject,adaptiveEnabled,say,async()=>String((await scoped('work.get')).taskRevision),modelCall,
     ()=>task&&sessionId&&privateProjectFor(task.projectId)?JSON.stringify([profile.contextId,task.projectId,task.workItemId,
-      task.taskId,sessionId,commandPanel,doc?.documentId]):undefined);
+      task.taskId,sessionId,commandPanel,doc?.documentId]):undefined,
+    ()=>task&&sessionId&&privateProjectFor(task.projectId)&&!adaptiveEnabled('centralBoard.v1')?
+      {profileId:profile.profileId,projectId:task.projectId,workItemId:task.workItemId,taskId:task.taskId,
+       sessionId,taskRevision:String(task.taskRevision)}:undefined);
   const paper=(operation:string,input:Data={})=>{
     if(!doc)throw Error('Open a document with /docs and /doc N.');
     return scoped(operation,{documentId:doc.documentId,...input});
@@ -229,6 +239,7 @@ export async function studio(){
     return first;
   }
   function reset(){
+    library.clear();
     void endCommands()?.catch(()=>{});
     lastChart=undefined;
     documentPresentation=undefined;
@@ -553,6 +564,10 @@ export async function studio(){
     }
     const prior=commandReview,started=performance.now();
     let answer=await ask('assistant.command',{...view,text},p);
+    if(requestedPanel(text)&&!panelDenial(answer)&&!verifiedPanel(answer,text)){
+      commandReview=undefined;
+      throw Error('The panel command was not recognized. Refresh and ask again.');
+    }
     unsavedProposal=answer.unsavedProposal===true;
     if(answer.permit){
       const {version,proposalId,phase,automaticRetry,remainingMs}=answer.action??{};
@@ -585,20 +600,43 @@ export async function studio(){
     if(answer.detail&&answer.detail!==answer.summary)for(const line of answer.detail.split('\n'))say(line);
     if(answer.review)say('Review only. Use /do',answer.review,'or /do dismiss review. Other commands outside /do close this review.');
     if(answer.display?.kind==='adaptive'){
-      const {page}=answer.display;
-      if(answer.action?.phase!=='display_requested'||answer.action?.automaticRetry!==false||answer.review||
-         !['research','context','goals','playbooks','skills','delivery'].includes(page)||doc||aiDraft||
-         p&&!privateProjectFor(p)||page!=='research'&&!p||!['research','context'].includes(page)&&!view.focus)
+      const page=verifiedPanel(answer,text);
+      if(!page||prior)throw Error('Finish the current review and request the panel again.');
+      const knowledge=page==='knowledge'||page==='discovery';
+      const settings=settingsSection(page);
+      if(unsavedProposal||doc||aiDraft||p&&!privateProjectFor(p)||
+         !knowledge&&settings===undefined&&(page!=='research'&&!p||!['research','context'].includes(page)&&!view.focus))
         throw Error('Return to a private workspace before opening this panel.');
       // Revalidate the same project before changing the terminal view.
       if(p){
         const project=privateProjectFor(p)!,current=await ask('project.get',{},p);
         if(!current.available||current.detached||current.lab||current.authority!=='local'||
-          ['id','localRevision','checkoutGeneration'].some(key=>project[key]!==current[key]))
+          ['id','localRevision','grantRevision','checkoutGeneration'].some(key=>project[key]!==current[key]))
           throw Error('Project changed. Refresh before opening the panel.');
       }
-      if(view.focus)await scoped('work.get');
+      if(view.focus){
+        const current=await scoped('work.get');
+        if(current.taskRevision!==task?.taskRevision||current.taskId!==view.focus.taskId||
+           current.workItemId!==view.focus.workItemId||!current.sessions?.some((row:Data)=>row.sessionId===view.focus.sessionId))
+          throw Error('The task or session changed. Refresh before opening the panel.');
+      }
       await endCommands();
+      if(settings!==undefined){
+        say('Use /settings in a private interactive terminal to open Settings.'+
+          (settings?' Select '+panelLabel(page)+' in the settings sidebar.':'')+' No settings changed.');
+        return;
+      }
+      if(page==='teaching'||page==='siteJourney'){
+        say('Use “Open '+panelLabel(page)+'” in Rig for Mac from a private task. No site was opened.');
+        return;
+      }
+      if(page==='journey')return command('/journey');
+      if(knowledge){
+        if(!adaptiveEnabled(page==='knowledge'?'onboarding.v1':'toolCatalog.v1'))throw Error('Private panel unavailable in this profile.');
+        if(page==='knowledge')say('Use /library to list private sources or /onboard TOPIC for a cited brief. /onboard add TITLE | TEXT previews a private note.');
+        else say('Use /tools to list saved tools, /tools TOPIC to rank them, or /tools scan rig to review configured connections. No scan or inspection started.');
+        return;
+      }
       if(page==='research'){
         if(!adaptiveEnabled('research.v1'))throw Error('Private Research is unavailable.');
         say('Private Research · /research QUESTION searches private projects. Use /research project QUESTION for the selected project.');
@@ -678,6 +716,7 @@ export async function studio(){
     if(!isFileCommand(cmd)||!cmd.startsWith('/file-model'))files?.cancelModel();
     if(!isAdaptiveCommand(cmd))adaptive.cancelResearchReview();
     if(cmd!=='/draft-ai')rewriteConsent=undefined;
+    if(cmd!=='/onboard'&&cmd!=='/tools'&&cmd!=='/library')library.clear();
     if(cmd==='/stop'&&!arg){
       await endCommands();
       say('Private commands ended. Unsaved command proposals were discarded. Saved work is unchanged.');
@@ -746,7 +785,7 @@ export async function studio(){
       const status=await modelCall('status');
       if(cmd==='/models'){
         say(status.description);
-        for(const role of ['chat','code','speak','transcribe','image','video','control'])say(role,status[role]?'ready':'off');
+        for(const role of ['chat','code','speak','transcribe','image','video','control','embed'])say(role,status[role]?'ready':'off');
         return;
       }
       if(!arg)throw Error('Enter a message. Only this text goes to the configured provider.');
@@ -840,6 +879,7 @@ export async function studio(){
       leaveDocument();commandPanel='checkpoint';
       return refresh();
     }
+    if(cmd==='/onboard'||cmd==='/tools'||cmd==='/library')return library.run(cmd,arg);
     if(cmd==='/brief'){
       const r=await ask('assistant.brief',{},projectId);say(r.summary);list(r.items);
       await showPreferenceNotices(preferenceProject());
@@ -1070,7 +1110,7 @@ export async function studio(){
         discovery=createTaskDiscovery({contextId:profile.contextId,projectId:task.projectId,
           taskId:task.taskId,workItemId:task.workItemId,sessionId:sessionId!},prefs?async()=>{
             if((await modelCall('status')).revision!==prefs.revision)throw Error('Refresh settings.');
-          }:undefined);
+          }:undefined,prefs?.revision);
       }
       if(!discovery)throw Error('Select an authorized manifest with /mcp discover first.');
       if(arg==='unwatch'){discovery.unwatch();say('Automatic discovery refresh stopped.');return}
@@ -1097,7 +1137,9 @@ export async function studio(){
         /^rate [1-9]\d* (yes|no)$/.test(arg)?await discovery.rate(discoveryVersion,Number(words[1]),words[2]==='yes'):undefined;
       if(!result)throw Error('Use /mcp help for local discovery commands.');
       discoveryVersion=result.version;
-      heading('Local MCP  ·  '+result.sources+' source(s)  ·  '+result.entries.length+' capabilities');
+      heading('Local MCP  ·  '+result.sources+(result.sources===1?' source':' sources')+
+        '  ·  '+result.entries.length+(result.entries.length===1?' capability':' capabilities'));
+      if(result.expiresAt)say('Pairing expires',new Date(result.expiresAt).toLocaleString(),'· Refresh to check current access.');
       if(result.withheld)say(result.withheld,'withheld because a name or selector may contain a private value.');
       if(result.drift&&(result.drift.added||result.drift.changed||result.drift.removed)){
         say(result.drift.added,'added ·',result.drift.changed,'changed ·',result.drift.removed,'removed');
@@ -1233,7 +1275,7 @@ export async function studio(){
       if(!incoming||incoming.sessionId!==sessionId)throw Error('Open the original incident intake session to review readings.');
       const {selected,options,more}=trendRows(incoming.providerHistory?.assessment?.telemetry,choice[1],choice[2]);
       leaveDocument();commandPanel='signals';lastChart=undefined;
-      if(!selected.length){say(options?'No matching trend in the displayed series. Available · '+options:'No supplied metrics in this incident.');return}
+      if(!selected.length){say(options?'No matching trend in the displayed series. Available · '+options:'No comparable metrics in the displayed selection.');return}
       if(selected.length===1)lastChart={kind:'reported',readingId:selected[0].points.at(-1).readingId};
       heading('Reported windows · oldest to newest');
       say('Bars show individual readings, equally spaced by order. ! conflict · ? future. Freshness at read time.'+more);
@@ -1590,7 +1632,7 @@ export async function studio(){
       if(action==='confirm')add('/research select confirm','Send the reviewed question and passages to local Chat once');
     }
     if(adaptiveProject()&&adaptiveEnabled('projectContext.v1'))
-      all([['/context-map','Review project context sources'],['/graph','Explore the project map']]);
+      all([['/context-map','Review project context sources'],['/context-map forge','Review paired GitHub reference reads'],['/graph','Explore the project map']]);
     if(['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
       add('/adaptive','List and run adaptive operations');
     if(preferenceProject()){
@@ -1658,15 +1700,15 @@ export async function studio(){
     }
   }
   async function closeStudio(){
-    modelSession.abort();files?.cancelModel();
+    library.clear();modelSession.abort();files?.cancelModel();
     await endCommands()?.catch(()=>{});
     await closePanel();
   }
   await home();
-  if(rich)try{return await terminal(view,run,()=>{adaptive.cancelMapping();observations.reset();sessionChoices=undefined;abandonSelection()})}
+  if(rich)try{return await terminal(view,run,()=>{library.clear();adaptive.cancelResearchReview();observations.reset();sessionChoices=undefined;abandonSelection()})}
   finally{await closeStudio()}
   const rl=createInterface({input:process.stdin,output:process.stdout,terminal:!!process.stdin.isTTY,historySize:0,crlfDelay:Infinity});
-  rl.once('SIGINT',()=>{modelSession.abort();files?.cancelModel();rl.close()});
+  rl.once('SIGINT',()=>{library.clear();modelSession.abort();files?.cancelModel();rl.close()});
   try{
     const prompt=()=>{if(process.stdin.isTTY)process.stdout.write('  '+plain(task?.reference??'Rig')+' › ')};
     prompt();

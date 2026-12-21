@@ -14,7 +14,7 @@ export const adaptiveFields:Record<string,string>={
   'playbook.start':edit+'templateId expectedRevision','playbook.stop':edit+'runId expectedRevision reviewToken',
   'playbook.decide':edit+'runId expectedRevision reviewToken stepId decision reason goalId',
   'goal.list':scope,'goal.get':scope+'goalId','goal.brief':scope+'fileId','goal.open':edit+'outcome criteria budget brief intakeBasis',
-  'goal.resourcePreview':goal+' reviewToken resourceToken resourceFilter',
+  'goal.resourcePreview':goal+' reviewToken resourceToken resourceFilter readMethod',
   'goal.resourceSave':goal+' reviewToken expectedTaskRevision previewId previewDigest',
   'goal.resourceForget':goal+' reviewToken expectedTaskRevision resourceId resourceRevision',
   'goal.options':goal+' reviewToken connectorToken resourceFilter','goal.report':goal+' format advice','goal.revise':goal+' outcome criteria brief reviewToken','goal.preview':goal+' proposal','goal.start':goal+' previewId',
@@ -23,6 +23,7 @@ export const adaptiveFields:Record<string,string>={
   'context.refresh':'sourceId version generation revision files entities relations gaps expiresAt remote deployment',
   'context.remove':'sourceId version generation',
   'context.scanPreview':'sourceId version generation root','context.scanApply':'previewId files track',
+  'context.forgeReview':'generation','context.forgeRead':'reviewId','context.forgeApply':'previewId',
   'context.revisionPreview':'sourceId version generation repositorySourceId port ref service environment watch',
   'context.revisionApply':'previewId','context.revisionStatus':'','context.revisionStop':'watchId',
   'context.trackStop':'sourceId version generation trackingId',
@@ -30,7 +31,7 @@ export const adaptiveFields:Record<string,string>={
   'graph.neighbors':'nodeId generation direction kind environment limit cursor','graph.detail':'nodeId edgeId generation',
   'impact.preview':impact,'impact.start':impact,'impact.get':'runId generation cursor','impact.cancel':'runId generation',
   'research.directReview':'turnId target','research.directRead':'turnId directToken',
-  'research.resources':'turnId connectorToken resourceFilter','research.resourceRead':'turnId resourceToken resourceFilter',
+  'research.resources':'turnId connectorToken resourceFilter','research.resourceRead':'turnId resourceToken resourceFilter readMethod',
   'research.compare':'question dataset','research.open':'question mode','research.ask':'turnId question mode','research.widen':'turnId','research.check':'turnId','research.review':'turnId purpose','research.cancel':'turnId previewId','research.answer':'turnId previewId previewDigest','research.select':'turnId previewId previewDigest','research.stop':'turnId',
   'skill.list':scope,'skill.get':scope+'skillId','skill.teach':edit+'lesson demonstration',
   'skill.correct':edit+'skillId expectedRevision lesson reason','skill.review':edit+'skillId expectedRevision reviewDigest cases',
@@ -66,7 +67,7 @@ export const adaptiveFields:Record<string,string>={
 export const adaptiveChanges=new Set([
   'playbook.save','playbook.remove','playbook.start','playbook.stop','playbook.decide',
   'goal.resourceSave','goal.resourceForget','goal.open','goal.preview','goal.revise','goal.start','goal.pause','goal.resume','goal.stop','goal.decide',
-  'trigger.import','context.apply','context.remove','context.refresh','context.import','context.scanApply','context.trackStop','context.revisionApply',
+  'trigger.import','context.apply','context.remove','context.refresh','context.import','context.scanApply','context.trackStop','context.revisionApply','context.forgeApply',
   'skill.teach','skill.correct','skill.review','skill.withdraw',
   'delivery.prepare','delivery.changeSave','delivery.tapSave','delivery.runnerSave','delivery.repairSave','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
 ]);

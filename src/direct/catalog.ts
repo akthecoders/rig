@@ -1,6 +1,6 @@
 // A catalog entry is a local routing hint. It never carries a record, an
 // access token or permission to contact the relay.
-import {fail,isRecord,only} from '../contracts.ts';
+import {digest,fail,isRecord,only} from '../contracts.ts';
 import {incidentInstant} from '../incident-time.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
@@ -103,13 +103,13 @@ function directQuestion(catalog:readonly DirectSource[],question:string){
 
 // Match complete ASCII identifiers. No fuzzy search, path suffix matching,
 // word substitution or inference from a previous question or model output.
-export function rankDirectSources(sources:readonly DirectSource[],question:string):DirectSuggestion[]{
+export function rankDirectSources(sources:readonly DirectSource[],question:string,preferences?:ReadonlyMap<string,number>):DirectSuggestion[]{
   const catalog=directSources(sources);
   const parsed=directQuestion(catalog,question);
-  return parsed?rank(catalog,parsed):[];
+  return parsed?rank(catalog,parsed,preferences):[];
 }
 
-function rank(catalog:readonly DirectSource[],parsed:NonNullable<ReturnType<typeof directQuestion>>){
+function rank(catalog:readonly DirectSource[],parsed:NonNullable<ReturnType<typeof directQuestion>>,preferences?:ReadonlyMap<string,number>){
   const {words,refs,tenants,ambiguous,tokens,families,pull,issue,page,hits}=parsed;
   const rows=catalog.map(source=>{
     const family=source.provider.split('_')[0],provider=families.includes(family);
@@ -140,9 +140,11 @@ function rank(catalog:readonly DirectSource[],parsed:NonNullable<ReturnType<type
     const score=({reference:40,alias:30,project:20,provider:10,configured:0})[match]+
       (provider?2:0)+(typeHint&&match!=='configured'?1:0);
     const suggestion:DirectSuggestion={...source,match,reason,...(select?{number:refs[0].number}:{})};
-    return {suggestion,score};
+    // Use the complete normalized route, never just the alias. Reference
+    // selection and ambiguity checks above are independent of this order.
+    return {suggestion,score,preference:preferences?.get(digest(source))??0};
   });
-  return rows.sort((a,b)=>b.score-a.score||(a.suggestion.id<b.suggestion.id?-1:a.suggestion.id>b.suggestion.id?1:0))
+  return rows.sort((a,b)=>b.score-a.score||b.preference-a.preference||(a.suggestion.id<b.suggestion.id?-1:a.suggestion.id>b.suggestion.id?1:0))
     .map(row=>row.suggestion);
 }
 

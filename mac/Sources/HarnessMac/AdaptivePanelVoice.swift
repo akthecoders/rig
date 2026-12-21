@@ -290,9 +290,10 @@ final class AdaptivePanelVoice {
         return .summary(label.selectionID)
     }
 
-    convenience init(request:CommandPanelRequest, model:RigState, route:PanelAudioRoute, remaining:Int, cleanup:Task<Void,Never>,
+    convenience init?(request:CommandPanelRequest, model:RigState, route:PanelAudioRoute, remaining:Int, cleanup:Task<Void,Never>,
                      interaction:Bool = false) {
-        self.init(request:request,selection:request.selection,page:request.page,window:nil,model:model,
+        guard let page = request.page.adaptive else { return nil }
+        self.init(request:request,selection:request.selection,page:page,window:nil,model:model,
                   route:route,remaining:remaining,cleanup:cleanup,interaction:interaction)
     }
 

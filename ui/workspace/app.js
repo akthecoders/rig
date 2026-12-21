@@ -6,7 +6,10 @@ import {renderReport} from './reports.js';
 import {createSpeech,isEndRequest} from './speech.js';
 import {FileWorkspace} from './files.js';
 import {planFields,previewPlan,progressView,cardView} from './engineering.js';
+import {openOnboarding} from './onboarding.js';
+import {openDiscovery} from './discovery.js';
 import {openJourney,leaveJourney} from './journey.js';
+import {requestedPanel,verifiedPanel,settingsSection,panelLabel,panelDenial} from './private-panels.js';
 import {TeamBoard} from './board.js';
 import {AdaptiveWorkspace} from './adaptive.js';
 import {preferencePanel,preferenceFields,preferenceNotice,evidenceControls,taskEvidenceNotice,taskNextStepNotice} from './preferences.js';
@@ -62,6 +65,8 @@ async function api(path,body={},reviewedRevision,signal){
     const pause=connectorPause(result.error);
     throw Object.assign(Error(pause),{connectorPause:pause});
   }
+  if(path==='workspace'&&r.status===409&&result?.code==='ONBOARDING_FORMAT'&&['team.propose','team.promote'].includes(body.op))
+    throw Object.assign(Error('Check the onboarding text.'),{onboardingFormat:true});
   if(!r.ok)throw Object.assign(Error(result.error),{accessLost:result.code==='ACCESS_LOST'});
   afterChange?.(result);
   return result;
@@ -287,10 +292,46 @@ function incidentIndicator(){
   });
 }
 
+let onboardingPanel;
+function closeOnboarding(){
+  const panel=onboardingPanel;
+  onboardingPanel=undefined;
+  panel?.stop.abort();
+  panel?.close?.();
+}
+function onboarding(tools=false,chooseFirst=false){
+  if(!supportsAdaptive(tools?'toolCatalog.v1':'onboarding.v1'))throw Error('Refresh Rig to check available settings.');
+  closeOnboarding();pauseAudio();
+  const panel=onboardingPanel={stop:new AbortController()};
+  const selected=screen==='workspace'?project:displayProject();
+  const chosen=adaptiveProject(selected)?selected:undefined;
+  const projectId=tools?undefined:chosen?.id;
+  const {contextId,profileId,principalId,deviceId,generation}=account,at=screen,job=jobKey();
+  const linked=chosen&&at==='workspace'&&job&&task?.projectId===chosen.id;
+  const title=linked?taskTitle(task).slice(0,400):'';
+  const current=()=>onboardingPanel===panel&&screen===at&&job===jobKey()&&
+    account.profileId===profileId&&account.principalId===principalId&&account.generation===generation&&
+    account.deviceId===deviceId&&account.contextId===contextId&&(screen==='workspace'?project:displayProject())?.id===selected?.id&&
+    (!chosen||account.projects.some(p=>p.id===chosen.id&&adaptiveProject(p)&&
+      ['checkoutGeneration','localRevision','grantRevision'].every(key=>p[key]===chosen[key])));
+  const check=()=>{if(!current())throw Error('The workspace changed. Reopen your library.')};
+  const call=async(op,input={})=>{
+    check();
+    const result=await api('workspace',{op,projectId,input:{...input,contextId}},undefined,panel.stop.signal);
+    check();return result;
+  };
+  const target=linked&&canUseAdaptiveWork()&&supportsAdaptive('playbooks.v1')?
+    {...taskIds(task),sessionId,expectedTaskRevision:task.taskRevision}:undefined;
+  panel.close=tools?openDiscovery({call,current,query:title,chooseFirst,onClose:()=>panel.stop.abort(),onSettings:openSettings,onKnowledge:()=>onboarding()}):
+    openOnboarding({call,current,query:title,projectName:chosen?.name,onClose:()=>panel.stop.abort(),
+      onTools:supportsAdaptive('toolCatalog.v1')?()=>onboarding(true):undefined,
+      savePlaybook:target?fields=>call('onboarding.playbook',{...fields,...target}):undefined});
+}
+window.addEventListener('pagehide',closeOnboarding);
 function setScreen(page){
   stopIncidentUpdates?.();stopIncidentUpdates=undefined;
   const previous=screen;
-  if(previous!==page)adaptive.close(false);
+  if(previous!==page){adaptive.close(false);closeOnboarding()}
   screen=page;
   document.title='Rig · '+({workspace:'Workspace',assistant:'Assistant',harbor:'Harbor rehearsal',checks:'System checks'}[page]);
   const hash=page==='workspace'?workspacePath():'#'+page;
@@ -316,6 +357,7 @@ function lockWorkspace(reason){
   error(reason);
 }
 function clearTask(){
+  closeOnboarding();
   leaveJourney();cancelStepRead();
   incidentSelection={};
   adaptive.close(false);
@@ -324,6 +366,7 @@ function clearTask(){
   tab='checkpoint';documents=[];threads=[];blockKind='paragraph';filter='open';bodyMode='edit';windowSize=30;
 }
 async function directory(){
+  closeOnboarding();
   account=await rpc('project.list');
   if(account.home?.revision!=='0'&&account.home){
     layout=layouts.includes(account.home.mode)?account.home.mode:'adaptive';
@@ -1123,7 +1166,8 @@ function measuredSeries(){
 
 function content(){
   if(!task){
-    const knowledge=canMap(project)?`<div class="actions">${btn('adaptive-context','Project knowledge','primary')}</div>`:'';
+    const knowledge=`<div class="actions">${supportsAdaptive('onboarding.v1')&&(!project||adaptiveProject(project))?btn('onboard','Add knowledge'):''}
+      ${canMap(project)?btn('adaptive-context','Map sources'):''}${supportsAdaptive('toolCatalog.v1')&&!project?.lab?btn('discover-tools','Review tools'):''}</div>`;
     if(rows.length)return `<div class="stack">${knowledge}${rows.map((t,i)=>item('select',t.kind==='incident'?'page':'stack',taskTitle(t),t.taskId?t.kind:'Finish creating task',i)).join('')}</div>`;
     return `<div class="empty"><span class="placeholderMark">${ic('stack',27)}</span>
       <h2>${project?'Start your first task':'Keep engineering work in one place'}</h2>
@@ -1197,7 +1241,7 @@ function assistantState(){
   return {projectName:displayProject()?.name,tasks:scopedTasks(),chat,result,mode,task,attach,paper,query,spoken,talk,thinking,
     savedContext:task&&attach&&checkpoint?{revision:checkpoint.checkpointRevision,
       fields:{Title:task.title,...Object.fromEntries(Object.entries(checkpointFields).map(([key,label])=>[label,checkpoint.checkpoint[key]]))}}:undefined,
-    researchAvailable:supportsAdaptive('research.v1'),
+    researchAvailable:supportsAdaptive('research.v1'),onboardingAvailable:supportsAdaptive('onboarding.v1')&&(!displayProject()||adaptiveProject(displayProject())),
     paused:visual.paused,interruptions,handsFree:conversation?.left??0,layout,pins,preferenceHint:personal?.projectId===scope?preferenceNotice(personal?.state):''};
 }
 function mountAssistantPanel(){
@@ -1570,7 +1614,7 @@ function privatePrompt(reply,comparison,started){
     ${comparison?beforeAfter(comparison)+'<small>Type “review accepting this suggestion” or “review rejecting this suggestion”. A separate confirmation is required.</small>':''}
     ${review?'<div class="stack" data-command-review>':''}
     ${reply?`<p role="status">${esc(reply.summary)}</p>${reply.detail?`<pre class="code">${esc(reply.detail)}</pre>`:''}`:
-      '<p>Try “list projects”, “open research panel”, “which panels can I open” or “help”. You can review changes before saving them.</p>'}
+      '<p>Try “list projects”, “open onboarding”, “open tools”, “open provider settings” or “which panels can I open”. In a task, try “open repository map” or “open engineering journey”. Opening a panel ends this session.</p>'}
     ${review?`<strong>${esc(reply.review)} · or type dismiss review</strong></div>`:''}
     <label>Command<input id="private-command" autocomplete="off" maxlength="1000" autofocus></label>
     <div class="actions">${btn('private-run','Continue','primary')}${btn('private-end',commandProposal?'End and discard':'End session')}</div>
@@ -1626,9 +1670,15 @@ async function privateRun(){
       prior??=fresh;
     };
   };
+  const at=jobKey(),sameView=()=>token===account.contextId&&profile===account.profileId&&location===screen&&section===tab&&
+    at===jobKey()&&p===(screen==='workspace'?project?.id:scope);
   const prior=commandReview,started={tick:performance.now(),wall:Date.now()};
   let result=await rpc('assistant.command',{...binding,text},p);
   ensureCurrent();
+  if(requestedPanel(text)&&!panelDenial(result)&&!verifiedPanel(result,text)){
+    clearCommandReview();
+    throw Error('This panel request was not recognized. Check the current workspace and ask again.');
+  }
   if(!result.recovered)commandProposal=result.unsavedProposal===true;
   const current=prior&&commandReview===prior&&prior.field===input&&commandRemaining(prior)>0;
   clearCommandReview();
@@ -1645,30 +1695,55 @@ async function privateRun(){
   if(commandProposal&&(result.selectTask||result.selectProject||result.home||result.display?.kind==='adaptive'))return keepProposal();
   if(result.recovered)return privatePrompt({summary:'Previous action recorded. Refresh before continuing.'});
   if(result.display?.kind==='adaptive'){
-    const page=result.display.page;
-    if(result.action?.phase!=='display_requested'||result.action?.automaticRetry!==false||
-       !['research','context','goals','playbooks','skills','delivery'].includes(page)||result.review||result.permit||
-       original||comparison||editing||files.dirty||adaptive.active||board.active||
-       !['assistant','workspace'].includes(location)||page!=='research'&&!p||
-       !['research','context'].includes(page)&&!target)
+    const page=verifiedPanel(result,text);
+    if(!page||prior||commandProposal)throw Error('Finish the current review and request the panel again.');
+    const knowledge=page==='knowledge'||page==='discovery';
+    const settings=settingsSection(page),browser=page==='teaching'||page==='siteJourney';
+    // A document can remain cached after moving to a different tab.
+    const viewingDocument=location==='workspace'&&original&&['docs','review'].includes(section);
+    if(knowledge&&!supportsAdaptive(page==='knowledge'?'onboarding.v1':'toolCatalog.v1')||
+       page==='journey'&&!canPlan()||
+       viewingDocument||comparison||editing||files.dirty||files.formDirty||adaptive.active||board.active||
+       !['assistant','workspace'].includes(location)||!knowledge&&settings===undefined&&
+       (page!=='research'&&!p||!['research','context'].includes(page)&&!target))
       throw Error('Finish the current review and return to private work before opening this panel.');
+    if(!sameView())throw Error('The workspace changed. Request the panel again.');
     if(p){
       const previous=account.projects.find(row=>row.id===p);
       const fresh=await rpc('project.get',{},p);
       ensureCurrent();
       if(!adaptiveProject(previous)||!adaptiveProject(fresh)||
-        ['id','localRevision','checkoutGeneration'].some(key=>previous[key]!==fresh[key]))
+        ['id','localRevision','grantRevision','checkoutGeneration'].some(key=>previous[key]!==fresh[key]))
         throw Error('Project changed. Refresh before opening the panel.');
     }
     if(target){
       const work=await scoped('work.get');
       ensureCurrent();
-      if(work.taskRevision!==task.taskRevision)throw Error('Task changed. Reopen it before continuing.');
+      if(work.taskRevision!==task.taskRevision||work.taskId!==task.taskId||work.workItemId!==task.workItemId||
+         !work.sessions?.some(row=>row.sessionId===target))throw Error('Task changed. Reopen it before continuing.');
     }
     await rpc('assistant.endDrive',{stream:commandStream});
     ensureCurrent();
+    if(!sameView())throw Error('The workspace changed. Request the panel again.');
     commandActive=false;commandStream=crypto.randomUUID();
     sheet.replaceChildren();
+    if(settings!==undefined){
+      // A round trip can outlast browser popup activation. Use a fresh click
+      // bound to this exact view, without placing a settings URL in the DOM.
+      popup('Rig Settings','<p>Review the saved configuration in a separate window. Nothing will be tested or changed.</p>'+
+        '<button type="button" class="primary" data-open-settings autofocus>'+esc('Open '+panelLabel(page))+'</button>');
+      const button=sheet.querySelector('[data-open-settings]');
+      button.onclick=()=>{
+        if(!sheet.open||!button.isConnected||working)return;
+        sheet.close();
+        if(!foreground()||!sameView())return note('The workspace changed. Request Settings again.');
+        openSettings(settings);
+      };
+      return;
+    }
+    if(browser)return action('guide-help');
+    if(page==='journey'){tab='plan';workspace();return journeyPanel()}
+    if(knowledge)return onboarding(page==='discovery',true);
     return adaptivePanel(page);
   }
   if(result.selectProject){
@@ -1753,6 +1828,8 @@ function menu(){
   popup('Rig',`<div class="dialoglist">
   ${item('private-command','pen','Private commands','Navigate work and review changes without a model')}
   ${item('providers','sliders','Settings','Models, audio, media and MCP')}
+  ${supportsAdaptive('onboarding.v1')?item('onboard','book','Add knowledge','Library, onboarding and first-task brief'):''}
+  ${supportsAdaptive('toolCatalog.v1')?item('discover-tools','search','Review tools','Private discovery and saved catalog'):''}
   ${item('assistant','wave','Assistant',mode.description||'Local search')}
   ${item('workspace','stack','Workspace')}
   ${item('guide-help','web','Guide & offline browser','Where to find these in Rig for Mac')}
@@ -2072,6 +2149,8 @@ async function action(id,i){
     case 'private-run':return privateRun();
     case 'private-end':sheet.replaceChildren();await resetCommands();return note('Private command session ended.');
     case 'settings':return menu();
+    case 'onboard':return onboarding();
+    case 'discover-tools':return onboarding(true);
     case 'providers':sheet.close();return openSettings();
     case 'inbound-open':return enter(task,'open',checkpoint.incoming.sessionId);
     case 'inbound-plan':
@@ -2421,7 +2500,7 @@ async function action(id,i){
     case 'reply':case 'resolve':case 'reopen':case 'comment':return discussion(id,i);
     case 'record':return record();
     case 'send':return ask();
-    case 'guide-help':return popup('Guide & offline browser',`<div class="stack"><p>In Rig for Mac, open a supported task in Workspace. Choose <strong>Guide & Act</strong> to highlight a control or approve one navigation step. Choose <strong>Open offline browser</strong> to try the built-in practice pages.</p><p>These tools stay inside Rig. They cannot open live websites, control this browser or use other apps.</p>${btn('close','Done')}</div>`);
+    case 'guide-help':return popup('Guide & browser teaching',`<div class="stack"><p>In Rig for Mac, open a private task. Choose <strong>Guide & Act</strong> to highlight a control or approve one navigation step. Choose <strong>Open offline browser</strong> for the practice pages.</p><p>In Private commands, use <strong>Open browser teaching</strong> for local pages or <strong>Open browser journey</strong> to review a permitted test site. Review any site reads separately on the Mac. No site was opened here.</p>${btn('close','Done')}</div>`);
     case 'silence':audioEpoch++;return speech.silence();
     case 'listen':
       if(!canReadReply(chat[i],mode))return note('Playback is unavailable for this answer.');
@@ -2637,9 +2716,12 @@ async function settingsChanged(){
   refreshModelControls();
   if(await updateProviders())refreshModelControls();
 }
-function openSettings(){
+function openSettings(section=''){
   settingsScope=jobKey();
-  settingsWindow=window.open('/settings.html#key='+key,'_blank');
+  // Same-origin settings opened here inherit a copy of this tab's session
+  // storage. Keep section fragments separate from the strict key handoff.
+  const link=section&&sessionStorage.getItem('rig')===key?section:'key='+key;
+  settingsWindow=window.open('/settings.html#'+link,'_blank');
   if(!settingsWindow)note('Allow this local settings window and try again.');
 }
 window.addEventListener('message',async event=>{
@@ -2714,6 +2796,7 @@ function adaptivePanel(pane,initialGoalId){
     finally{working=view.inert=false}
   };
   adaptive.open(pane,{current,panes:available,projectLabel:target?.name,taskLabel:ids?task.title:undefined,taskKind:ids?task.kind:undefined,
+    operatorScope:!mode.central&&ids&&adaptiveProject(target)?{profileId,projectId,...ids,taskRevision}:undefined,
     canReadPull:!mode.central&&supportsAdaptive('deliveryReadback.v1'),
     canReadBranch:!mode.central&&supportsAdaptive('deliveryBranchReadback.v1'),
     canReadActions:!mode.central&&supportsAdaptive('deliveryActionsReadback.v1'),

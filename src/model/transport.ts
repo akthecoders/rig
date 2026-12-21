@@ -1,3 +1,4 @@
+import {embeddingReply} from './embedding.ts';
 import {decodeProvider,textField,type Data,isRecord} from '../contracts.ts';
 import type {Assignment,Provider,Role} from './routes.ts';
 
@@ -164,7 +165,13 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
   if(token)headers.authorization='Bearer '+token;
   if(observe?.requestId)headers['Rig-Request-Id']=observe.requestId;
   let path='',body:string|FormData|undefined;
-  if(gateway){
+  if(role==='embed'){
+    if(!r||Object.keys(input).length!==1||!Array.isArray(input.texts)||!input.texts.length||input.texts.length>13||
+      input.texts.some((text:unknown)=>typeof text!=='string'||!text.trim()||text.length>800))throw Error();
+    path=gateway?'':ollama?'/api/embed':'/embeddings';
+    body=JSON.stringify(gateway?{version:1,task:'embed',model:r.model,input:{texts:input.texts}}:
+      {model:r.model,input:input.texts,...(ollama?{truncate:false}:{encoding_format:'float'})});
+  }else if(gateway){
     const {coordinatedSlots:_,...payload}=input;
     body=JSON.stringify({version:1,task:role,model:r?.model,voice:r?.voice,input:payload});
   }else if(role==='probe'){
@@ -240,6 +247,11 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
     const reportedModel=res.headers.get('Rig-Model');
     if(reportedModel!==null&&result.model!==undefined&&reportedModel!==result.model)
       throw new ProviderIdentityError('Conflicting provider model identity.');
+    if(role==='embed'){
+      const batch=embeddingReply(result,p.kind,input.texts.length);
+      observe?.accept(res.headers,result.model);
+      return batch;
+    }
     message=requireCompletion(result,gateway||role==='speak'||role==='transcribe'?'plain':ollama?'ollama':'compatible');
   }else if(result.error)throw Error();
   observe?.accept(res.headers,result.model);

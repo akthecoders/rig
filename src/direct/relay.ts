@@ -1,6 +1,86 @@
 import {request} from 'node:http';
+import {randomUUID} from 'node:crypto';
+import {digest,fail,id} from '../contracts.ts';
 import {assertConnectorReady,pauseConnector} from '../connector-pacing.ts';
+import {confirmsIssuer,issuerCondition,type PagerIssuer} from '../provider-relay/issuer.ts';
 import {isBranchPolicyPath} from './branch-policy.ts';
+
+// One private, startup-only pairing per loopback port. Keep a deny marker
+// when it ends. An old preview must never silently become an anonymous
+// request, or start using a different user's pairing at the same port.
+type Pair={binding:string;projectId?:string;issuer?:PagerIssuer;expiresAt:number;check:()=>string;signal:AbortSignal;stop:()=>void};
+const pairs=new Map<number,Pair>();
+function unavailable():never{
+  fail(409,'Check the paired project and ask for a current relay pairing before reviewing again.','RELAY_SCOPE');
+}
+function scoped(port:number,projectId?:string){
+  const entry=pairs.get(port);
+  // Do not end another project's pairing on a misdirected request.
+  if(entry?.projectId!==undefined&&entry.projectId!==projectId)unavailable();
+  return entry;
+}
+// Bind reviews to this pairing, never a credential or just a listener address.
+export function relayBinding(port:number,projectId?:string){
+  const entry=scoped(port,projectId);
+  entry?.check();
+  return entry?.binding;
+}
+// Clip the displayed one-use consent too. The transport independently
+// checks both clocks and current access even if this timestamp is later.
+export function relayExpiry(port:number,projectId?:string){
+  return scoped(port,projectId)?.expiresAt??Infinity;
+}
+export function pairedPagerStamp(port:number,projectId:string,source:string,instance?:string){
+  const pair=scoped(port,projectId);
+  pair?.check();
+  if(pair?.issuer){
+    if(pair.issuer.source!==source||pair.issuer.instance!==instance)unavailable();
+    return pair.issuer.stamp;
+  }
+}
+export function providerRelayHeaders(port:number,projectId?:string):{authorization:string;signal:AbortSignal;issuer?:PagerIssuer}|undefined{
+  const entry=scoped(port,projectId);
+  if(entry)return {authorization:'Bearer '+entry.check(),signal:entry.signal,...(entry.issuer&&{issuer:entry.issuer})};
+}
+export function providerRelayState(port:number):'unpaired'|'paired'|'ended'{
+  const entry=pairs.get(port);
+  if(!entry)return 'unpaired';
+  try{entry.check();return 'paired'}catch{return 'ended'}
+}
+// Settings discovery may invalidate local metadata, but it cannot obtain
+// the scoped binding, a credential, or permission to use a paired route.
+export function relayDiscovery(port:number){
+  const state=providerRelayState(port);
+  const pin=digest(['relay.discovery.v1',state,pairs.get(port)?.binding??null]);
+  return {pin,ended:state==='ended'};
+}
+export function pairProviderRelay(input:{port:number;bearer:string;expiresAt:number;projectId?:string;issuer?:PagerIssuer},authorized:()=>boolean){
+  const {port,expiresAt}=input,start=Date.now(),remaining=expiresAt-start;
+  const projectId=input.projectId===undefined?undefined:id(input.projectId);
+  const issuer=input.issuer===undefined?undefined:Object.freeze({...input.issuer});
+  let key=input.bearer;
+  if(!Number.isSafeInteger(port)||port<1024||port>65535||pairs.has(port)||pairs.size>=32||
+     issuer&&(!projectId||typeof issuer.stamp!=='string'||!/^[a-f0-9]{64}$/.test(issuer.stamp)||
+       typeof issuer.source!=='string'||!/^urn:rig:pagerduty:[A-Z0-9]{1,32}$/.test(issuer.source)||
+       typeof issuer.instance!=='string'||!/^[a-z][a-z0-9-]{0,31}$/.test(issuer.instance))||
+     typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key)||!Number.isSafeInteger(expiresAt)||
+     remaining<=0||remaining>900000||typeof authorized!=='function')
+    throw Error('Invalid provider relay pairing.');
+  const until=performance.now()+remaining,abort=new AbortController();
+  const timer=setTimeout(stop,remaining).unref();
+  function stop(){clearTimeout(timer);key='';abort.abort()}
+  function check(){
+    try{
+      if(!abort.signal.aborted&&Date.now()>=start&&Date.now()<expiresAt&&performance.now()<until&&
+        authorized()===true&&!abort.signal.aborted&&Date.now()>=start&&Date.now()<expiresAt&&performance.now()<until)return key;
+    }catch{}
+    stop();
+    return unavailable();
+  }
+  check();
+  pairs.set(port,{binding:randomUUID(),projectId,issuer,expiresAt,check,signal:abort.signal,stop});
+  return stop;
+}
 
 // Callers reconstruct these paths from reviewed typed selectors. Independently
 // constrain the transport to the supported paths and literal loopback address.
@@ -29,17 +109,39 @@ const maxBytes = 64*1024;
 
 // Single, bounded read. A fresh socket avoids pooled connections and global
 // agent proxy settings. No cookies, forwarded headers, redirects or retries.
-export function relayBytes(port:number,path:string,signal:AbortSignal){
+export function relayBytes(port:number,path:string,signal:AbortSignal,projectId?:string,observation?:'pull'){
+  if(observation!==undefined&&(observation!=='pull'||!/^\/repos\/[^/]+\/[^/]+\/pulls\/[1-9]\d*$/.test(path)))
+    throw Error('Invalid review purpose.');
   if(!Number.isSafeInteger(port)||port<1024||port>65535||!route(path))throw Error('Invalid reviewed relay request.');
   signal.throwIfAborted();
+  const pair=scoped(port,projectId);
+  const issuer=path.startsWith('/incidents/')?pair?.issuer:undefined;
+  function current(){
+    signal.throwIfAborted();
+    if(scoped(port,projectId)!==pair)unavailable();
+    return pair?.check();
+  }
+  current();
+  if(pair)signal=AbortSignal.any([signal,pair.signal]);
   return new Promise<Buffer>((resolve, reject) => {
     assertConnectorReady('direct',port);
+    let sent=false;
     const outgoing = request({host:'127.0.0.1', port, method:'GET', path,
       agent:false, signal, maxHeaderSize:8192, headers:{Accept:'application/json'}}, response => {
       const refuse = () => { reject(new Error()); response.destroy(); };
       response.on('error', refuse);
       response.on('aborted', refuse);
+      if(!sent||response.socket.remoteAddress!=='127.0.0.1'||response.socket.remotePort!==port)return refuse();
+      try{current()}catch{return refuse()}
+      if(pair&&[401,403,410].includes(response.statusCode??0)){
+        pair.stop();
+        return refuse();
+      }
       const headers = response.headersDistinct;
+      if(response.statusCode===200&&!confirmsIssuer(headers['rig-issuer-scope'],issuer)){
+        pair?.stop();
+        return refuse();
+      }
       if(response.statusCode===429){
         reject(pauseConnector('direct',port,headers['retry-after']));
         response.destroy();
@@ -60,6 +162,7 @@ export function relayBytes(port:number,path:string,signal:AbortSignal){
         chunks.push(chunk);
       });
       response.on('end', () => {
+        try{current()}catch{return refuse()}
         if (signal.aborted || !response.complete || !bytes || response.rawTrailers.length ||
             (length && Number(length[0]) !== bytes)) return refuse();
         resolve(Buffer.concat(chunks, bytes));
@@ -69,7 +172,18 @@ export function relayBytes(port:number,path:string,signal:AbortSignal){
     outgoing.maxHeadersCount = 0;
     outgoing.on('information', () => { reject(new Error()); outgoing.destroy(); });
     outgoing.on('upgrade', (_response, socket) => { socket.destroy(); reject(new Error()); });
-    outgoing.on('error', reject);
-    outgoing.end();
+    outgoing.on('error', ()=>reject(Error('Relay unavailable.')));
+    outgoing.once('socket',socket=>socket.once('connect',()=>{
+      try{
+        if(socket.remoteAddress!=='127.0.0.1'||socket.remotePort!==port)throw Error();
+        assertConnectorReady('direct',port);
+        const bearer=current();
+        if(bearer)outgoing.setHeader('Authorization','Bearer '+bearer);
+        if(bearer&&observation)outgoing.setHeader('Rig-Observation',observation);
+        if(issuer)outgoing.setHeader('Rig-If-Issuer',issuerCondition(issuer));
+        sent=true;
+        outgoing.end();
+      }catch(error){reject(error);outgoing.destroy()}
+    }));
   });
 }

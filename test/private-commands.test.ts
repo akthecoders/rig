@@ -431,6 +431,10 @@ test('explicit private panel navigation is literal, scoped, nonreplayable and ca
   const revision=randomUUID(),{rpc,request,view,focus}=await setup(t,revision);
   const voice=(text:string)=>rpc('assistant.drive',{...view,revision,text});
   for(const [text,page] of [['open research panel','research'],['open delivery review panel','delivery'],
+      ['open knowledge panel','knowledge'],['open tool discovery panel','discovery'],
+      ['open project map','context'],['open onboarding','knowledge'],['open tools','discovery'],
+      ['open settings','settings'],['open model settings','settingsRoutes'],['open MCP settings','settingsConnectors'],
+      ['open engineering journey','journey'],['open browser teaching','teaching'],['open browser journey','siteJourney'],
       ['open goals panel','goals'],['open project map panel','context'],['open private skills panel','skills']]){
     for(const run of [request,voice]){
       const answer=await run('Please '+text+'!');
@@ -443,6 +447,18 @@ test('explicit private panel navigation is literal, scoped, nonreplayable and ca
   }
   const home=(text:string)=>rpc('assistant.command',{text,stream:randomUUID(),workspace:false,panel:'overview'},null);
   assert.equal((await home('open research panel')).display.page,'research');
+  assert.equal((await home('open knowledge panel')).display.page,'knowledge');
+  assert.equal((await home('open tool discovery panel')).display.page,'discovery');
+  for(const [text,page] of [['open settings','settings'],['open MCP sources','settingsConnectors'],
+      ['open intake settings','settingsIntake'],['open provider settings','settingsProviders'],
+      ['open research source settings','settingsRecords'],['open settings assistant','settingsAssistant'],
+      ['open settings diagnostics','settingsDiagnostics']]){
+    const answer=await home(text);
+    assert.equal(answer.display?.page,page);
+    assert.equal(answer.action.phase,'display_requested');
+  }
+  for(const text of ['open browser journey','open browser teaching','open engineering journey','open settings and connect a tool'])
+    assert.equal((await home(text)).display,undefined);
   for(const text of ['open project map panel','open goals panel','open delivery review panel','open private skills panel'])
     assert.equal((await home(text)).display,undefined);
   const proposal=await request('set next step to review the test results');

@@ -3,7 +3,7 @@ import {digest,fail,id,stale,type Data} from '../contracts.ts';
 import {ConnectorRateLimit} from '../connector-pacing.ts';
 import type {PullBasis} from '../delivery/pull-observation.ts';
 import {branchPolicyEndpoint,branchPolicyTarget,readBranchPolicyObservation,type BranchPolicyTarget} from './branch-policy.ts';
-import {relayBytes} from './relay.ts';
+import {relayBinding,relayBytes,relayExpiry} from './relay.ts';
 import {pagerEndpoint,readPagerObservation,type PagerBasis,type PagerTarget} from './pager.ts';
 import {lokiQuery,readLoki,type LokiQuery} from './loki.ts';
 import {actionsTarget,actionsEndpoint,readActionsObservation,type ActionsBasis,type ActionsTarget} from './actions.ts';
@@ -76,11 +76,13 @@ export function observationReviews(select:(p:string,a:Data,rid:string,kind:Kind,
       };
       const evidence=verify();
       const selection=read?.selection??choose(kind,evidence,a,start);
-      const fingerprint=(current:Evidence)=>digest([key,current.authority,selection,
+      const port=('query' in selection?selection.query.target:selection.target).port;
+      const fingerprint=(current:Evidence)=>digest([key,current.authority,selection,relayBinding(port,p),
         'metric' in current?[basis,current.metric,current.pager?.pin]:[deliveryId,revision,proofId,expectedTaskRevision,
           branchPolicyFileId,pipelineFileId,current.pull.pin]]);
       const pin=fingerprint(evidence);
       const expiresAt=read?.expiresAt??Math.min(
+        relayExpiry(port,p),
         ('query' in selection?selection.query.to:start)+lifetime,
         'metric' in evidence?evidence.validUntil??Infinity:Infinity);
       const entry=read??{project:p,selection,token:randomUUID(),pin,started:start,expiresAt,deadline:tick+(expiresAt-start)};
@@ -114,20 +116,21 @@ export function observationReviews(select:(p:string,a:Data,rid:string,kind:Kind,
       let result:Data;
       try{
         if('query' in selection&&'metric' in evidence){
-          const reading=selection.kind==='log'?await readLoki(selection.query,cancel):await readPrometheus(selection.query,cancel);
+          const reading=selection.kind==='log'?await readLoki(selection.query,cancel,p):await readPrometheus(selection.query,cancel,p);
           result={version:1,query:selection.query,basis,expiresAt,reading};
         }else if(selection.kind==='pager'){
           if(!pager||!incident)stale();
-          result={...incident,observation:await readPagerObservation(selection.target,pager,cancel)};
+          result={...incident,observation:await readPagerObservation(selection.target,pager,cancel,p)};
         }else if('target' in selection&&'pull' in evidence&&pull){
           const observation=selection.kind==='actions'?
-            ('snapshot' in evidence.pull?await readActionsObservation(selection.target,evidence.pull,cancel):stale()):
-            selection.kind==='branch'?await readBranchPolicyObservation(selection.target,evidence.pull,cancel,relayBytes):
-            await readPullObservation(selection.target,evidence.pull,cancel);
+            ('snapshot' in evidence.pull?await readActionsObservation(selection.target,evidence.pull,cancel,p):stale()):
+            selection.kind==='branch'?await readBranchPolicyObservation(selection.target,evidence.pull,cancel,
+              (selected,path,signal)=>relayBytes(selected,path,signal,p)):
+            await readPullObservation(selection.target,evidence.pull,cancel,p);
           result={...pull,observation};
         }else return stale();
       }catch(error){
-        if(error instanceof ConnectorRateLimit){
+        if(error instanceof ConnectorRateLimit||!cancel.aborted){
           revalidate();
           cancel.throwIfAborted();
         }

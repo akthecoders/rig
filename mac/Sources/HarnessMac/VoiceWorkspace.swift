@@ -373,7 +373,7 @@ final class VoiceWorkspaceSession {
                     let interaction = guidePanels && panelInteraction && canInteractWithPanels
                     operation = nil
                     end(close:true)
-                    if canGuidePanels, let route, route == PanelAudioRoute(voice), remaining > 0, let cleanup {
+                    if request.page.adaptive != nil, canGuidePanels, let route, route == PanelAudioRoute(voice), remaining > 0, let cleanup {
                         self.handoff = AdaptivePanelVoice(request:request,model:model,route:route,
                                                          remaining:remaining,cleanup:cleanup,interaction:interaction)
                     }
@@ -743,7 +743,7 @@ struct VoiceWorkspace: View {
                     if !active, session.stage != .paused, session.canGuidePanels, let route = PanelAudioRoute(session.voice) {
                         Toggle("Continue with local panel guidance",isOn:$session.guidePanels)
                             .toggleStyle(.checkbox).accessibilityIdentifier("rig.voiceWork.panelConsent")
-                        Text("After a spoken open-panel request, Rig ends Work by voice and listens for up to four remaining turns or 90 seconds. Ask about visible controls. Escape stops the microphone.")
+                        Text("In Research, Project map, Goals, Playbooks, Private skills or Delivery review, ask about visible controls for up to four remaining turns or 90 seconds. Escape stops the microphone. Opening Settings, Knowledge, Tools, browser teaching or either journey ends listening.")
                             .font(.caption).foregroundStyle(.secondary)
                         if session.guidePanels, session.canInteractWithPanels {
                             Toggle("Allow panel navigation and a private Research draft",isOn:$session.panelInteraction)

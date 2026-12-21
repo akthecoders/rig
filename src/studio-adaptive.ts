@@ -1,11 +1,13 @@
-import {readbackMatches,readbackTitle,comparisonLine,patchRehearsalSummary} from '../ui/workspace/checkout-readback.js';
+import {readbackMatches,readbackTitle,comparisonLine,patchRehearsalSummary,operatorReferenceText} from '../ui/workspace/checkout-readback.js';
 import {adaptiveFields} from './adaptive-operations.ts';
 import {studioPlaybooks} from './studio-playbooks.ts';
 import {pinLabel} from './model/identity.ts';
 import {directSourceTarget,type DirectSuggestion} from './direct/catalog.ts';
 import {directEndpoint,directReviewFields,directTarget,type DirectTarget} from './direct/index.ts';
+import {isGitObjectId} from './delivery/git-index.ts';
+import {destination} from './forge/basis.ts';
 import {incidentInstant,millisecondsToNs} from './incident-time.ts';
-import {decode,decodeIntegerRecord,digest,isRecord,only,type Data} from './contracts.ts';
+import {decode,decodeIntegerRecord,digest,id as requireId,isRecord,only,type Data} from './contracts.ts';
 
 const capabilities:Record<string,string>={
   playbook:'playbooks.v1',goal:'adaptiveGoals.v1',trigger:'adaptiveGoals.v1',context:'projectContext.v1',graph:'projectContext.v1',
@@ -29,6 +31,7 @@ export const adaptiveHelp=[
   'Revisions    /context-map revisions SERVICE_N REPO_N PORT REF [SERVICE ENV] [watch INTERVAL SECONDS]',
   'Watch        /context-map revisions-apply confirm   /context-map revisions-status   /context-map revisions-stop confirm',
   'Sources      /context-map   /context-map add repo|folder|link|service NAME   /context-map bind confirm',
+  'GitHub refs  /context-map forge   /context-map forge-read confirm   /context-map forge-apply confirm',
   'Snapshots    /context-map scan N [ABSOLUTE_ROOT]   /context-map scan-confirm FILE_NUMBER...   /context-map remove N confirm',
   'Task files   /context-map import N ["FILE_ID", ...]   /proposal-files lists file IDs',
   'Map          /graph   /graph N   /graph next   /impact [1–3] [incoming|outgoing|both]',
@@ -68,9 +71,19 @@ type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewD
 type ConnectorReview={projectId:string;goalId:string;revision:string;reviewToken:string;expiresAt:number;sources:string[];token:string;resourceFilter?:string};
 type GitReview={record:Data;readback?:boolean;comparison?:Data;projectId:string;root:string;paths:string[];expiresAt:number;
   consentId?:string;verifyId?:string;previewDigest?:string;observation?:string};
+type ForgeReview={projectId:string;scope?:string;basis:string;review:Data;deadline:number;started:number;
+  preview?:{previewId:string;updated:string[]}};
 const gitOperations=new Set(['delivery.checkoutPreview','delivery.checkoutVerify']);
 const shortlistOperations=new Set(['research.review','research.cancel','research.select','research.answer']);
 const resourceOperations=new Set(['research.resources','research.resourceRead','research.directReview','research.directRead']);
+function resourceMethod(row:Data){
+  if(typeof row?.name==='string'){
+    const marked=row.name.startsWith('Tool read - ');
+    if(row.readMethod===undefined&&!marked)return 'resources/read';
+    if(row.readMethod==='tools/call'&&marked&&row.mimeType==='text/plain')return 'tools/call · rig_read_record (read-only)';
+  }
+  throw Error('The connector read method is ambiguous. Refresh the catalog with a current daemon.');
+}
 function validChatRoute(route:unknown){
   if(!isRecord(route)||![route.destination,route.model].every(value=>typeof value==='string'&&value.trim()&&
     value.isWellFormed()&&!/[\p{Cc}\p{Cf}]/u.test(value)))return false;
@@ -108,12 +121,93 @@ function word(text:string){
   return space<0?[text,''] as const:[text.slice(0,space),text.slice(space).trimStart()] as const;
 }
 
+function requireMap(ok:unknown):asserts ok{
+  if(!ok)throw Error('The repository selection changed or expired. Refresh /context-map and review the exact reads again.');
+}
+const pairedRef=(name:string)=>/^(?:refs|heads|remotes|tags|origin)\//.test(name)||/_HEAD$/.test(name)||isGitObjectId(name)
+  ?'refs/heads/'+name:name;
+function forgeBindings(review:Data,sources:Data[]){
+  const {origin,organization,subject}=review;
+  const local=typeof origin==='string'&&/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(origin);
+  requireMap(review.available===true&&review.version===1&&requireId(review.reviewId)&&
+    (origin==='https://api.github.com'||local&&Number(local[1])>=1024&&Number(local[1])<=65535)&&
+    [organization,subject].every(s=>typeof s==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(s))&&
+    Array.isArray(review.sources)&&review.sources.length>0&&review.sources.length<=8);
+  const map=new Map(sources.map(s=>[s.id,s]));
+  requireMap(map.size===sources.length);
+  const used=new Set<string>(),names=new Set<string>(),repos=new Set<string>();
+  function binding(id:string,kind:string,mode:string){
+    const source=map.get(requireId(id));
+    requireMap(source&&source.kind===kind&&source.mode===mode&&!used.has(id)&&typeof source.name==='string'&&
+      (source.expiresAt==null||source.expiresAt>=review.expiresAt));
+    used.add(id);
+    return source;
+  }
+  for(const s of review.sources){
+    const {sourceId,repository,accountId,repoId,base,head,baseCommit,headCommit,local}=s;
+    destination(repository,accountId,repoId,base,head);
+    const repo=binding(sourceId,'repo','snapshot'),path='/repos/'+repository;
+    requireMap(!names.has(repository.toLowerCase())&&!repos.has(repoId)&&
+      Array.isArray(s.paths)&&digest(s.paths)===digest([path,path+'/git/ref/heads/'+base,path+'/git/ref/heads/'+head])&&
+      isGitObjectId(baseCommit)&&isGitObjectId(headCommit)&&baseCommit.length===headCommit.length&&
+      repo.checkout&&isGitObjectId(local?.commit)&&local.commit.length===baseCommit.length&&
+      repo.checkout.commit===local.commit&&repo.checkout.branch===local.branch&&repo.checkedAt===local.checkedAt&&
+      Number.isSafeInteger(local.checkedAt)&&local.checkedAt>0&&local.checkedAt<=Date.now()&&
+      (local.branch===null||typeof local.branch==='string')&&(s.baseServiceId||s.headServiceId));
+    names.add(repository.toLowerCase());repos.add(repoId);
+    for(const side of ['base','head']){
+      const key=s[side+'ServiceId'];
+      if(key===undefined)continue;
+      const service=binding(key,'service','reference'),old=service.remote;
+      requireMap((!service.deployment||service.deployment.repositorySourceId===sourceId)&&
+        (!old||old.repositorySourceId===sourceId&&[pairedRef(s[side]),'refs/heads/'+s[side]].includes(old.ref)&&
+          isGitObjectId(old.commit)&&old.commit.length===baseCommit.length&&Number.isSafeInteger(old.observedAt)));
+    }
+  }
+  return map;
+}
+
+// Reconstruct the entire local update from the reviewed service slots.
+// In particular the display name of a service is never its identity.
+function forgeChanges(review:Data,map:Map<string,Data>,result:Data,started:number){
+  const {rows,proposals,previewId,retryAfterSeconds}=result;
+  requireMap(result.version===1&&result.generation===review.generation&&result.expiresAt===review.expiresAt&&
+    Array.isArray(rows)&&rows.length===review.sources.length&&Array.isArray(proposals)&&proposals.length<=16&&
+    (retryAfterSeconds===undefined||Number.isSafeInteger(retryAfterSeconds)&&retryAfterSeconds>0));
+  const changes:Data[]=[];
+  for(const [i,row] of rows.entries()){
+    const s=review.sources[i];
+    requireMap(row?.sourceId===s.sourceId);
+    if(['unavailable','rate_limited'].includes(row.status)){
+      requireMap(row.revision===undefined&&row.observedAt===undefined);
+      continue;
+    }
+    const moved=['base','head'].filter(side=>row.revision?.[side+'Commit']!==s[side+'Commit']);
+    requireMap(row.status===(moved.length?'moved':'matched')&&Number.isSafeInteger(row.observedAt)&&
+      row.observedAt>=started&&row.observedAt<=Date.now());
+    for(const side of ['base','head']){
+      const commit=row.revision?.[side+'Commit'],sourceId=s[side+'ServiceId'];
+      requireMap(isGitObjectId(commit)&&commit.length===s.baseCommit.length&&row[side+'Moved']===moved.includes(side));
+      if(!sourceId||retryAfterSeconds)continue;
+      const old=map.get(sourceId)!.remote,name=s[side];
+      if(old&&old.commit===commit&&old.observedAt>=row.observedAt-7*86400000)continue;
+      requireMap(!old||old.observedAt<row.observedAt);
+      changes.push({sourceId,repositorySourceId:s.sourceId,ref:old?.ref??pairedRef(name),commit,
+        observedAt:row.observedAt,...(old&&{previousCommit:old.commit})});
+    }
+  }
+  requireMap(digest(changes)===digest(proposals)&&(changes.length?
+    requireId(previewId)!==review.reviewId:previewId===undefined));
+  return changes;
+}
+
 export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say,taskRevision?:()=>Promise<string>,modelCall?:ModelCall,
-  deliveryScope?:()=>string|undefined){
+  deliveryScope?:()=>string|undefined,operatorScope?:()=>Data|undefined){
   const playbooks=studioPlaybooks(call,say,project,taskRevision);
   let brief:Data|undefined;
   let goals:Data[]=[],goal:Data|undefined,report:Data|undefined;
   let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
+  let sourceProject:string|undefined;
   let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
   let researchTurn:ResearchTurn|undefined,researchReview:ResearchReview|undefined;
   let researchCatalog:ResearchCatalog|undefined,resourceRequest:AbortController|undefined,directReview:ResearchDirect|undefined;
@@ -121,12 +215,17 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   // These invitations last one command only. Do not retain raw resource text.
   let pendingResource:Data|undefined,pendingRevision:Data|undefined,pendingIntake:Data|undefined;
   let pendingGit:GitReview|undefined;
+  let pendingForge:ForgeReview|undefined,forgeRequest:AbortController|undefined;
+  let forgeTimer:ReturnType<typeof setTimeout>|undefined;
   function cancelReviews(sending?:ResearchReview){
     const pending=researchReview;
     resourceRequest?.abort();researchCatalog=undefined;directReview=undefined;
     researchReview=connectorReview=undefined;
     pendingResource=pendingRevision=pendingIntake=undefined;
     pendingGit=undefined;
+    clearTimeout(forgeTimer);
+    pendingForge=undefined;
+    forgeRequest?.abort();
     reviewEpoch++;
     // Revoke only this handle. A later preview may already be open when
     // the daemon sees this notification.
@@ -270,8 +369,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(resourceFilter)say('Local resource filter',compare?'· '+catalog.matchedResources+' matches':'· Applied to names and source IDs on this device.');
     if(compare&&catalog.resources?.length){
       for(const [i,r] of catalog.resources.entries())
-        say('Resource',i+1,visible(r.name),'·',visible(r.source),'·',visible(r.endpoint),'·',visible(r.mimeType));
-      say('Use /goal resource N next to request one text resource from its endpoint. Rig sends no goal text and invokes no tools.');
+        say('Resource',i+1,visible(r.name),'·',visible(r.source),'·',visible(r.endpoint),'·',visible(r.mimeType),'·',resourceMethod(r));
+      say('Use /goal resource N next to approve the listed method once for the selected record. Your goal text stays in Rig.');
       if(catalog.omittedResources)say('Other text resources outside this list',catalog.omittedResources);
       pendingResource={projectId,selected,expiresAt,choices:catalog.resources,resourceFilter};
     }
@@ -302,14 +401,15 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='resource'&&pending.choices){
       const choice=itemAt(pending.choices,rest,'a resource');
       const preview=await call('goal.resourcePreview',{...base,resourceToken:choice.resourceToken,
+        ...(choice.readMethod&&{readMethod:choice.readMethod}),
         ...(pending.resourceFilter&&{resourceFilter:pending.resourceFilter})});
       const {previewId,previewDigest,expiresAt}=preview;
       if(epoch!==reviewEpoch||goal!==selected||project()!==projectId||preview.goalId!==base.goalId||
         preview.revision!==base.expectedRevision||preview.verification!=='supplied_text_only'||
         !Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()||pending.expiresAt<=Date.now()||
-        ['name','source','endpoint','protocol','mimeType'].some(key=>choice[key]!==preview[key]))
+        ['name','source','endpoint','protocol','mimeType','readMethod'].some(key=>choice[key]!==preview[key]))
         throw Error('The selection changed. Compare names again.');
-      say('Untrusted supplied text ·',visible(choice.name),'·',visible(choice.source),'·',visible(choice.endpoint));
+      say('Untrusted supplied text ·',visible(choice.name),'·',visible(choice.source),'·',visible(choice.endpoint),'·',resourceMethod(choice));
       say(visible(preview.text));
       say('Use /goal keep-resource confirm next to save this private copy for this goal. This replaces an earlier copy and resets related decisions. Text is excluded from designs and reports.');
       pendingResource={projectId,selected,expiresAt,keep:{previewId,previewDigest}};
@@ -415,13 +515,16 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   }
 
   async function showSources(){
+    const projectId=project(),epoch=reviewEpoch;
     const result=await call('context.list');
+    requireMap(epoch===reviewEpoch&&projectId===project());
+    sourceProject=projectId;
     mapGeneration=result.generation;
     sources=result.sources;
     say('Project context · generation',mapGeneration);
     for(const [i,source] of sources.entries()){
       say(i+1,source.kind,source.name,'·',source.mode,source.revision??'',source.checkedAt?'· checked '+new Date(source.checkedAt).toLocaleString():'',
-        '·',source.id);
+        '·',source.id,...(result.sourceRefs?.[source.id]?['· #'+result.sourceRefs[source.id]]:[]));
       if(source.tracking)say('Auto-refresh',source.tracking.status,'·',source.tracking.fileCount,'files · /context-map stop-tracking '+(i+1)+' confirm');
       if(source.checkout)say('Local HEAD',source.checkout.branch===null?'detached':source.checkout.branch||'branch unknown',
         '·',source.checkout.commit??'commit unknown');
@@ -437,6 +540,102 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     if(!sources.length)say('Use /context-map add KIND NAME to review a binding.');
     else say('Use /context-map scan N to review a local folder or /graph to open the map.');
+    if(sources.some(s=>s.kind==='repo'&&s.checkout))
+      say('Use /context-map forge to review operator-paired GitHub references. No network read until confirmation.');
+  }
+  async function forgeCommand(action:string,rest:string,pending?:ForgeReview){
+    const projectId=project(),epoch=reviewEpoch,scope=deliveryScope?.(),generation=mapGeneration;
+    if(!projectId||sourceProject!==projectId||!Number.isSafeInteger(generation))
+      throw Error('List the selected project with /context-map first.');
+    const basis=digest([generation,sources]);
+    const started=Date.now(),mono=performance.now();
+    const request=forgeRequest=new AbortController();
+    function current(){
+      requireMap(epoch===reviewEpoch&&project()===projectId&&deliveryScope?.()===scope&&
+        !request.signal.aborted&&has('projectContext.v1'));
+    }
+    function live(item:ForgeReview){
+      current();
+      requireMap(item.projectId===projectId&&item.scope===scope&&item.review.generation===generation&&
+        item.basis===basis&&digest([mapGeneration,sources])===basis&&Date.now()>=item.started&&
+        Date.now()<item.review.expiresAt&&performance.now()<item.deadline);
+    }
+    function offer(item:ForgeReview){
+      live(item);
+      pendingForge=item;
+      forgeTimer=setTimeout(()=>{if(pendingForge===item)pendingForge=undefined},
+        Math.max(0,Math.min(item.deadline-performance.now(),item.review.expiresAt-Date.now()))).unref();
+    }
+    try{
+      if(action==='forge'&&!rest){
+        const review=structuredClone(await call('context.forgeReview',{generation}));
+        current();
+        if(review.available===false){
+          say('No eligible repository and service pair. An operator can pair specific references at startup.');
+          return;
+        }
+        requireMap(Number.isSafeInteger(review.expiresAt)&&review.expiresAt<=Date.now()+60000);
+        const item={projectId,scope,basis,review,deadline:mono+Math.min(60000,review.expiresAt-started),started};
+        live(item);
+        const map=forgeBindings(review,sources);
+        say('Review repository reads ·',review.organization,'·',review.subject,'·',review.origin);
+        for(const s of review.sources){
+          say(visible(map.get(s.sourceId)!.name),s.sourceId,'→',s.repository,'· owner',s.accountId,'· repository',s.repoId);
+          say('Saved HEAD',s.local.branch===null?'detached':visible(s.local.branch),s.local.commit,
+            '· checked',new Date(s.local.checkedAt).toISOString());
+          for(const side of ['base','head']){
+            const service=map.get(s[side+'ServiceId']);
+            say(side,s[side],'· expected',s[side+'Commit'],...(service?['→',visible(service.name),service.id]:['· compare only']));
+          }
+          for(const path of s.paths)say('GET',review.origin+path);
+        }
+        say('Each path is read twice to detect movement. No file contents sent, no checkout or map changes.');
+        say('/context-map forge-read confirm next ·',validUntil(review.expiresAt),'· Any other command cancels.');
+        offer(item);
+        return;
+      }
+      if(!pending||rest!=='confirm')throw Error('Use /context-map forge, then confirm the displayed request immediately.');
+      live(pending);
+      const {review,preview}=pending,map=forgeBindings(review,sources);
+      if(action==='forge-read'&&!preview){
+        const observation=await call('context.forgeRead',{reviewId:review.reviewId},undefined,request.signal);
+        live(pending);
+        const changes=forgeChanges(review,map,observation,started);
+        say('Reported commits · compared with paired expectations ·',review.organization,review.subject,review.origin);
+        for(const [i,row] of observation.rows.entries()){
+          const s=review.sources[i];
+          say(s.repository,'·',row.status,row.observedAt?new Date(row.observedAt).toISOString():'');
+          if(row.revision)for(const side of ['base','head'])
+            say(side,s[side],row.revision[side+'Commit'],'·',row[side+'Moved']?'moved':'matched');
+        }
+        if(observation.retryAfterSeconds)say('Rate limited. Wait at least',observation.retryAfterSeconds,'seconds before reviewing again.');
+        if(!changes.length){say('No eligible local updates. Nothing saved.');return}
+        say('Proposed service observations · an unchanged commit can refresh a week-old report.');
+        for(const p of changes){
+          const service=map.get(p.sourceId)!;
+          say(visible(service.name),p.sourceId,'·',p.ref,'·',p.previousCommit??'unrecorded','→',p.commit,
+            '·',new Date(p.observedAt).toISOString());
+        }
+        say('Saving repeats each GET twice for affected repositories only. Changed evidence stops the local update.');
+        for(const s of review.sources)if(changes.some(p=>p.repositorySourceId===s.sourceId))
+          for(const path of s.paths)say('GET',review.origin+path);
+        say('No checkout changes. /context-map forge-apply confirm next ·',validUntil(review.expiresAt),'· Any other command cancels.');
+        offer({...pending,preview:{previewId:observation.previewId,updated:changes.map(p=>p.sourceId)}});
+        return;
+      }
+      if(action!=='forge-apply'||!preview)throw Error('Confirm the exact repository reads before reviewing local changes.');
+      // Consume the selection before a write, including a lost reply.
+      // Inspect the ordinary receipt and reload the map, never retry.
+      sources=nodes=[];mapGeneration=sourceProject=selected=scan=mapPreview=graphCursor=undefined;
+      graphRequest={};
+      const result=await call('context.forgeApply',{previewId:preview.previewId});
+      current();
+      if(result.recovered===true)say('A map update receipt was recovered. Check /context-map for the latest references.');
+      else if(result.version===1&&result.generation===review.generation+preview.updated.length&&
+        Array.isArray(result.updated)&&digest(result.updated)===digest(preview.updated))
+        say('Saved',preview.updated.length,'service observations locally. Use /context-map to inspect the updated references.');
+      else say('The update could not be confirmed. Check the receipt and /context-map before another change.');
+    }finally{if(forgeRequest===request)forgeRequest=undefined}
   }
   async function revisionCommand(action:string,rest:string,pending?:Data){
     const projectId=project(),epoch=reviewEpoch;
@@ -488,9 +687,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     pendingRevision={projectId,previewId,expiresAt};
     say('Use /context-map revisions-apply confirm next to save these reports'+(watch?' and start watching.':'.'));
   }
-  async function contextCommand(arg:string,pending?:Data){
+  async function contextCommand(arg:string,pending?:Data,forge?:ForgeReview){
     const [action,rest]=word(arg);
     if(!action)return showSources();
+    if(action.startsWith('forge'))return forgeCommand(action,rest,forge);
     if(action.startsWith('revisions'))return revisionCommand(action,rest,pending);
     if(action==='add'){
       const [kind,name]=word(rest);
@@ -617,7 +817,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(result.answer?.kind==='passage'&&result.results?.length)say('Saved excerpt · From evidence',result.answer.citations.join(', '),'·',result.answer.text);
     if(result.answer?.kind==='abstain')say('No supported answer yet.');
     for(const [index,match] of (result.results??[]).entries())say(index+1,match.projectName,'·',match.title,'·',match.tier,
-      match.revision?'· revision '+match.revision:'',match.line?'· line '+match.line:'',match.excerpt??'');
+      ...(match.tier==='context'&&match.sourceRef?['·',visible(match.sourceLabel),'· #'+match.sourceRef]:[]),
+      match.revision?'· revision '+match.revision:'',match.line?'· line '+match.line:'',
+      ...(match.tier==='knowledge'?[match.heading,match.scope,match.group,match.purpose,match.state].filter(Boolean).map(visible):[]),
+      match.excerpt??'');
+    if(result.knowledgeValidUntil)say('Recheck the private library by',new Date(result.knowledgeValidUntil).toISOString());
     if(result.truncated)say('Additional results may exist beyond the search limit.');
   }
   async function researchChat(arg:string,reviewed?:ResearchReview){
@@ -713,7 +917,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     let result:Data;
     try{
       result=await call(read?'research.resourceRead':'research.resources',{turnId:turn.id,...(filter&&{resourceFilter:filter}),
-        ...(discover&&{connectorToken:prior!.connectorToken}),...(item&&{resourceToken:item.resourceToken})},turn.projectId,controller.signal);
+        ...(discover&&{connectorToken:prior!.connectorToken}),...(item&&{resourceToken:item.resourceToken}),
+        ...(item&&item.readMethod&&{readMethod:item.readMethod})},turn.projectId,controller.signal);
     }finally{if(resourceRequest===controller)resourceRequest=undefined}
     const {expiresAt,sources,resources,omittedResources,connectorToken}=result;
     if(controller.signal.aborted||epoch!==reviewEpoch||turn!==researchTurn||project()!==atProject||
@@ -724,14 +929,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     const token=(value:unknown)=>typeof value==='string'&&!!value.trim();
     if(item){
       const {status,observedAt,stamp,passages,limited}=result;
-      if(!['source','endpoint','protocol','name','mimeType'].every(key=>result[key]===item[key])||
+      if(!['source','endpoint','protocol','name','mimeType','readMethod'].every(key=>result[key]===item[key])||
         !Number.isSafeInteger(observedAt)||observedAt<1||observedAt>expiresAt||typeof stamp!=='string'||!/^[0-9a-f]{64}$/.test(stamp)||
         status==='limited'&&!limited||status==='no_match'&&limited||
         !['matched','no_match','limited'].includes(status)||typeof limited!=='boolean'||!Array.isArray(passages)||
         passages.length>5||(status==='matched')!==!!passages.length||passages.some(p=>!Number.isSafeInteger(p?.line)||p.line<1||
           !Number.isSafeInteger(p.endLine)||p.endLine<p.line||!token(p.text)||p.text.length>320))
         throw Error('The resource response could not be matched to the selection. Review the sources again.');
-      say('One read consumed · Unverified source text',visible(item.name),item.mimeType);
+      say('One read consumed · Unverified source text',visible(item.name),item.mimeType,'·',resourceMethod(item));
       say('Source',...origin(item).map(visible),'· observed',new Date(observedAt).toISOString(),'· stamp',stamp);
       say('These excerpts stay out of saved work and Chat. Terminal scrollback may retain printed text.');
       if(status==='no_match')say('No matching passage in this resource.');
@@ -760,10 +965,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if(!resources.length)say('No matching text resources. Try another filter with /research sources FILTER.');
-    for(const [i,row] of resources.entries())say(i+1,visible(row.name),row.mimeType,'·',...origin(row).map(visible));
+    for(const [i,row] of resources.entries())say(i+1,visible(row.name),row.mimeType,'·',...origin(row).map(visible),'·',resourceMethod(row));
     if(omittedResources)say(omittedResources,'additional resources omitted. Narrow the filter with /research sources FILTER.');
     if(!resources.length)return;
-    say('Rig rechecks the catalog and reads one selected resource once. Treat the resulting text as untrusted.');
+    say('Rig rechecks the catalog and uses the listed method once for your selected record. Treat the resulting text as untrusted.');
     say('/research resource N confirm ·',validUntil(expiresAt),'· Any other command cancels.');
     researchCatalog={...review,resources};
   }
@@ -810,9 +1015,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('One local relay request · GET',endpoint,...(target.tenant?[page?'· Confluence tenant':'· Jira tenant',target.tenant]:[]));
       if(page){
         say('Synthetic Rig relay only · space',target.project,'· page',target.number);
-        say('Confirm only a public sample page you may read. Rig searches its title and plain text and shows the supplied page status and version.');
+        say('Confirm only a public sample page you may read. A paired relay can check the linked assignment before and after fetching the page. Rig searches the title and plain text and shows the supplied page status and version.');
       }else say('Only confirm a relay you control and a record you may read. Rig searches the title and description, and shows the reported status separately.');
-      say('Your question stays local. No credentials, search, follow-up calls or writes. Terminal scrollback may retain printed passages.');
+      say('Your question stays local. A paired relay receives its session authorization. No remote search or writes. Terminal scrollback may retain printed passages.');
       say('/research direct confirm ·',validUntil(expiresAt),'· Any other command cancels.');
       return;
     }
@@ -1395,6 +1600,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         }
       }
       if(delivery.proof?.current){
+        const reference=operatorReferenceText(delivery,operatorScope?.());
+        if(reference){
+          say('Private operator reference · Keep these IDs on this device. The operator must recheck this selection.');
+          say('This fragment grants no execution or checkout access.');
+          for(const line of delivery.operatorGuidance??[])say(line);
+          for(const line of reference.split('\n'))say(line);
+        }
         say('Use /delivery patch or /delivery patch reverse to inspect a private Git patch.');
         if(!bundle.snapshotRoot){
           say('/delivery compare previews a one-time folder read.');
@@ -1849,7 +2061,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     // parsing fails, a mapping is cancelled or a write reply is lost.
     if(operation==='delivery.prepare')clearDeliverySelection();
     if(!operation){
-      for(const name of Object.keys(adaptiveFields))if(!/^(playbook\.|goal\.resource|context\.revision)/.test(name)&&!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
+      for(const name of Object.keys(adaptiveFields))if(!/^(playbook\.|goal\.resource|context\.(?:revision|forge))/.test(name)&&!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
         !shortlistOperations.has(name)&&!resourceOperations.has(name)&&!gitOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
       say('Use /adaptive OPERATION JSON for an available operation.');
       return;
@@ -1859,6 +2071,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(operation==='research.directReview'||operation==='research.directRead')throw Error('Use /research direct and review the exact GET first.');
     if(resourceOperations.has(operation))throw Error('Use /research sources to review configured endpoints before selecting a resource.');
     if(gitOperations.has(operation))throw Error('Use /delivery git and review the displayed scope before each local read.');
+    if(operation.startsWith('context.forge'))throw Error('Use /context-map forge to review the exact repository reads and service bindings first.');
     if(/^(goal\.resource|context\.revision)/.test(operation))throw Error('Use /goal or /context-map to review the selected source and its scope first.');
     if(operation==='goal.open'&&body&&decode(body).intakeBasis!==undefined)throw Error('Use /goals to review later observations before creating a follow-up.');
     if(operation==='goal.options')throw Error('Use /goal options and review the listed sources before /goal connectors.');
@@ -1955,6 +2168,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       const reviewed=cmd==='/research'&&(arg==='select confirm'||arg==='answer confirm')?researchReview:undefined;
       const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
       const resource=pendingResource,revision=pendingRevision,intake=pendingIntake,catalog=researchCatalog,direct=directReview,git=pendingGit;
+      const forge=pendingForge;
       cancelReviews(reviewed);
       if(cmd!=='/delivery'||!(arg==='change-send confirm'&&modelReview||arg==='repair-send confirm'&&repairReview))cancelModel();
       const books=cmd==='/playbook'||cmd==='/playbooks';
@@ -1963,7 +2177,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');
       if(books)return playbooks.command(cmd,arg);
       if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg,connectors,resource,intake);
-      if(cmd==='/context-map')return contextCommand(arg,revision);
+      if(cmd==='/context-map')return contextCommand(arg,revision,forge);
       if(cmd==='/graph')return graphCommand(arg);
       if(cmd==='/impact')return impactCommand(arg);
       if(cmd==='/delivery'||cmd==='/deliveries')return deliveryCommand(cmd,arg,git);
@@ -1978,7 +2192,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       brief=goal=report=mapPreview=scan=selected=graphCursor=undefined;
       delivery=undefined;
       clearDeliveryPreparation();
-      mapGeneration=undefined;
+      mapGeneration=sourceProject=undefined;
       graphRequest={};
       if(full||researchTurn?.projectId)researchTurn=undefined;
     },

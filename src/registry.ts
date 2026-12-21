@@ -279,6 +279,28 @@ export function newRegistry(dbPath:string,binding?:string) {
     tx(()=>{db.prepare('UPDATE projects SET archived=1,revision=revision+1 WHERE id=?').run(id);const alias=db.prepare('SELECT label FROM explicit_shares WHERE project_id=?').get(id);if(alias)stage(id,'project.archived',String(alias.label));dropAccess(id);});
     return {archived:true};
   }
+  // A private operator can take a process-lifetime pin after explicit
+  // confirmation of the current project. This is deliberately a separate
+  // handle. It cannot enable evidence reads by RPC or survive a relink.
+  function pinOperatorCheckout(id:string,revision:unknown){
+    const p=current(id,revision),key=id+'/operator';
+    const git=db.prepare('SELECT identity FROM git_identity WHERE project_id=?').get(id);
+    if(!p.available||!git||pins.has(key))throw new Fault(409,'An existing Git checkout is required.');
+    const pin=pinCheckout(p.root,true);
+    if(!pin.valid()||pin.gitId!==git.identity||!sameRoot(id,p.root)){
+      pin.close();throw new Fault(409,'The checkout changed.');
+    }
+    pins.set(key,pin);
+    return ()=>{if(pins.get(key)===pin){pins.delete(key);pin.close()}};
+  }
+  function operatorCheckoutBound(id:string){
+    const pin=pins.get(id+'/operator');
+    if(!pin)return evidenceTarget(id,'read_git_revision').gitHandle!==undefined;
+    const p=get(id);
+    if(p.available&&pin.valid()&&sameRoot(id,p.root)&&
+      db.prepare('SELECT identity FROM git_identity WHERE project_id=?').get(id)?.identity===pin.gitId)return true;
+    release(id);return false;
+  }
   function evidencePolicy(id:string,revision:unknown,action:unknown,enabled:unknown){
     current(id,revision);
     if((action!=='read_upload_contract'&&action!=='read_git_revision')||typeof enabled!=='boolean')throw new Fault(400,'Unknown evidence policy.');
@@ -402,5 +424,5 @@ export function newRegistry(dbPath:string,binding?:string) {
       .run(CONTRACTS.approval,id,row.id,version,decision,field(note??'',200),new Date().toISOString()));
     return knowledge(id);
   }
-  return {db,lastHead,linkTeam,unlinkTeam,share,get,list,add,resume,relink,archive,pending,acknowledge,position,ingest,synced,link,evidencePolicy,evidenceTarget,recordEvidence,knowledge,approve,close:()=>{for(const p of pins.values())p.close();db.close()}};
+  return {db,lastHead,linkTeam,unlinkTeam,share,get,list,add,resume,relink,archive,pending,acknowledge,position,ingest,synced,link,evidencePolicy,evidenceTarget,pinOperatorCheckout,operatorCheckoutBound,recordEvidence,knowledge,approve,close:()=>{for(const p of pins.values())p.close();db.close()}};
 }

@@ -1002,3 +1002,33 @@ test('voice and typed lists page, read aloud and revalidate numbered project, ta
   assert.match(stale.summary,/unavailable or changed/);
   assert.deepEqual(calls,[]);
 });
+
+test('voice cites a reviewed library source, follows its subject, and retires the old conversation on withdrawal',async t=>{
+  const {rpc,say,create,calls}=await fixture(t);
+  await create('Create a feature named Catalog access.');
+  const entry={title:'Support manual',origin:'Manual note',scope:'team',group:'Platform',purpose:'practice',
+    projectOnly:true,text:'# Catalog\nOwner: Release team\nDepends on: Inventory'};
+  const {review,index}=await rpc('onboarding.preview',{entry});
+  const reviewedFactIds=index.sections.flatMap((s:Data)=>s.facts.map((f:Data)=>f.factId));
+  const added=await rpc('onboarding.save',{entry,review,reviewedFactIds});
+  const first=await say('Search my library for who owns Catalog?');
+  assert.match(first.summary,/Support manual/);assert.match(first.summary,/Release team/);
+  assert.match(first.summary,/line 2/);assert.match(first.summary,/reviewed/);
+  for(const request of ['Which source?','Read passage one.']){
+    const found=await say(request);
+    assert.match(found.summary,/Cited source.*Support manual/);
+    assert.doesNotMatch(JSON.stringify(found),/Release team|Inventory/);
+  }
+  const next=await say('What does it depend on?');
+  assert.match(next.detail,/Inventory/);
+  assert.match((await say('Which connector has the migration notes?')).summary,/review.*connector|Open research panel/i);
+  assert.doesNotMatch((await say('Read passage one.')).summary,/Support manual/);
+  assert.match((await say('Research who owns Catalog?')).summary,/Release team/);
+  assert.match((await say('Research '+('large '.repeat(53)))).summary,/short research question/);
+  assert.match((await say('Who owns it?')).summary,/Name the service|Begin a local search/);
+  await say('Research who owns Catalog?');
+  await rpc('onboarding.withdraw',{sourceId:added.sourceId,expectedRevision:added.revision});
+  await assert.rejects(say('Which source?'),(err:Data)=>err.status===409);
+  assert.match((await say('Who owns it?')).summary,/Name the service|Begin a local search/);
+  assert.deepEqual(calls,[]);
+});

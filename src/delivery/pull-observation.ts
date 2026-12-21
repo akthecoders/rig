@@ -27,6 +27,10 @@ function positive(value: unknown) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) invalid();
   return value;
 }
+function textDigest(value: unknown) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) invalid();
+  return value;
+}
 
 function time(value: unknown) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)) invalid();
@@ -97,9 +101,13 @@ function protection(value: unknown, basis: PullBasis, ref: string) {
 export function comparePullObservation(basis: PullBasis, input: unknown, now = Date.now()) {
   const row = record(input, 'version observedAt pull branchTips protection');
   const {target, ciStatus} = basis;
-  if (row.version !== 1 || target.provider !== 'github') invalid();
+  if ((row.version !== 1 && row.version !== 2) || target.provider !== 'github') invalid();
   const observedAt = positive(row.observedAt);
-  const pull = record(row.pull, 'id number url html_url issue_url state draft merged closed_at merged_at created_at updated_at title body base head');
+  // A delivery-only relay compares the exact text by commitment. It must
+  // never include narrative fields alongside or instead of the digests.
+  const hashed = row.version === 2;
+  const pull = record(row.pull, 'id number url html_url issue_url state draft merged closed_at merged_at created_at updated_at base head '+
+    (hashed ? 'titleDigest bodyDigest' : 'title body'));
   const recordId = String(positive(pull.id)), api = 'https://api.github.com/repos/'+target.repository;
   if (String(positive(pull.number)) !== target.pullRequestId || (basis.recordId && recordId !== basis.recordId) ||
       pull.url !== api+'/pulls/'+target.pullRequestId ||
@@ -117,8 +125,8 @@ export function comparePullObservation(basis: PullBasis, input: unknown, now = D
       (pull.state === 'closed') !== !!closedAt || pull.merged !== !!mergedAt || createdAt > updatedAt ||
       (closedAt && (closedAt < createdAt || closedAt > updatedAt)) ||
       (mergedAt && (!closedAt || pull.draft || mergedAt < createdAt || mergedAt > closedAt))) invalid();
-  const title = textField(pull.title, 256);
-  const body = pull.body === null ? null : textField(pull.body, 32_768, true);
+  const titleDigest = hashed ? textDigest(pull.titleDigest) : digest(textField(pull.title, 256));
+  const bodyDigest = hashed ? textDigest(pull.bodyDigest) : digest(pull.body === null ? null : textField(pull.body, 32_768, true));
   const common = {version:1, origin:'supplied_relay', ciStatus, rollback:'not_observed',
     submissionAllowed:false, retryAllowed:false, applicationAllowed:false, executionAllowed:false, effects:[]};
   const earliest = Math.max(basis.evidenceAt, now-60_000, updatedAt);
@@ -128,7 +136,7 @@ export function comparePullObservation(basis: PullBasis, input: unknown, now = D
   const refsMatch = base.ref === target.base && head.ref === target.head;
   const baseMoved = base.sha !== target.baseCommit || baseTip.commit !== target.baseCommit;
   const headMoved = head.sha !== target.headCommit || headTip.commit !== target.headCommit;
-  const titleMatches = digest(title) === basis.titleDigest, bodyMatches = digest(body) === basis.bodyDigest;
+  const titleMatches = titleDigest === basis.titleDigest, bodyMatches = bodyDigest === basis.bodyDigest;
   const result = (status: string, reason: string) => ({...common, status, reason, observedAt, updatedAt, recordId,
     refsMatch, baseMoved, headMoved, titleMatches, bodyMatches, protectionMatches:rule.matches});
   if (mergedAt) return result('merged', 'The relay reports this pull request was merged.');
@@ -139,5 +147,7 @@ export function comparePullObservation(basis: PullBasis, input: unknown, now = D
   if (pull.draft) return result('draft', 'The relay reports a draft pull request.');
   if (!titleMatches || !bodyMatches) return result('edited', 'The pull request title or body differs from the private review.');
   if (ciStatus !== 'reported_pass') return result('needs_review', 'The pull request fields match. Supplied CI evidence still needs review.');
-  return result('reported_match', 'The relay reports matching pull request fields, branch tips, protection revision and check names.');
+  return result('reported_match', hashed ?
+    'The relay reports matching text digests, branch tips and required check settings. Other branch rules remain unverified.' :
+    'The relay reports matching pull request fields, branch tips, protection revision and check names.');
 }

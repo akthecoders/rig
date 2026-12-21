@@ -6,7 +6,7 @@ export async function showCatalog({read,popup,current=()=>true}){
   const initial=await read({operation:'discover'});
   if(!initial||!current())return;
   popup('MCP capabilities',`
-    <p>Only the launcher’s approved local sources are listed. Searches and feedback stay here. No tool runs.</p>
+    <p>Only approved sources from Settings or the selected manifest are listed. Searches and feedback stay here. No tool runs.</p>
     <form id="sourcesForm" class="stack"><label>What are you investigating?
       <input name="query" maxlength="200" placeholder="On-call rotation, latency, build failures…" autocomplete="off"></label>
       <div class="actions"><button type="submit" class="primary">Rank capabilities</button>
@@ -16,14 +16,28 @@ export async function showCatalog({read,popup,current=()=>true}){
   const form=document.querySelector('#sourcesForm'),status=document.querySelector('#sourceCount');
   const panel=form.closest('dialog'),list=document.querySelector('#sourceList');
   const watch=panel.querySelector('#sourceWatch'),lifetime=new AbortController();
-  let busy=false,version,timer,requestController,observing=false;
-  const open=()=>form.isConnected&&panel.open;
+  let busy=false,version,timer,requestController,observing=false,expiry,expiresAt;
+  const open=()=>!lifetime.signal.aborted&&form.isConnected&&panel.open;
   function stop(){
     clearTimeout(timer);watch.checked=false;
     if(observing)requestController?.abort();
   }
   function leave(){
-    stop();requestController?.abort();observer.disconnect();lifetime.abort();
+    clearTimeout(expiry);stop();requestController?.abort();observer.disconnect();lifetime.abort();
+  }
+  function end(message){
+    form.hidden=true;watch.parentElement.hidden=true;list.replaceChildren();
+    status.textContent=message;
+    leave();
+  }
+  function expire(){
+    end('Pairing expired. Reconnect the source in Settings and reopen discovery.');
+  }
+  function fresh(){
+    if(!open())return false;
+    if(!expiresAt||Date.now()<expiresAt)return true;
+    expire();
+    return false;
   }
   function schedule(){
     clearTimeout(timer);
@@ -35,15 +49,22 @@ export async function showCatalog({read,popup,current=()=>true}){
   panel.addEventListener('close',leave,{once:true,signal:lifetime.signal});
   window.addEventListener('pagehide',leave,{once:true,signal:lifetime.signal});
   window.addEventListener('blur',stop,{signal:lifetime.signal});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()},{signal:lifetime.signal});
+  window.addEventListener('focus',fresh,{signal:lifetime.signal});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else fresh()},{signal:lifetime.signal});
   watch.onchange=()=>{if(watch.checked)schedule();else stop()};
   const render=data=>{
+    clearTimeout(expiry);
+    expiresAt=data.expiresAt;
+    if(!fresh())return;
+    if(expiresAt)expiry=setTimeout(expire,Math.max(0,expiresAt-Date.now()));
     const prior=version,delta=data.drift;
     version=data.version;
     const change=delta&&(delta.added||delta.changed||delta.removed)?
       ' · '+delta.added+' added, '+delta.changed+' changed, '+delta.removed+' removed':'';
     const hidden=data.withheld?' · '+data.withheld+' withheld for possible private values':'';
-    status.textContent=data.sources+' sources · '+data.entries.length+' capabilities'+hidden+' · Checked '+new Date().toLocaleTimeString()+change;
+    const lease=expiresAt?' · Pairing expires '+new Date(expiresAt).toLocaleTimeString():'';
+    status.textContent=data.sources+(data.sources===1?' source':' sources')+' · '+data.entries.length+
+      (data.entries.length===1?' capability':' capabilities')+hidden+' · Checked '+new Date().toLocaleTimeString()+change+lease;
     if(prior===version&&list.childElementCount)return;
     list.innerHTML=data.entries.map(entry=>`<section class="thread">
       <strong>${esc(entry.name)}</strong><br><small>${esc(entry.source)} · ${esc(entry.protocol)} · ${esc(entry.kind)} · ${esc(entry.match)}</small>
@@ -53,7 +74,7 @@ export async function showCatalog({read,popup,current=()=>true}){
       </section>`).join('');
   };
   async function update(request){
-    if(!open())return leave();
+    if(!fresh())return leave();
     if(busy)return;
     observing=request.operation==='observe';
     if(observing&&(!watch.checked||document.hidden||!document.hasFocus())){stop();return}
@@ -68,9 +89,8 @@ export async function showCatalog({read,popup,current=()=>true}){
       if(data&&open()&&!signal.aborted)render(data);
     }catch(error){
       if(open()&&!signal.aborted){
-        status.textContent=error?.connectorPause?error.connectorPause+' Close and reopen discovery.':
-          'The catalog changed or access is unavailable. Close and reopen discovery.';
-        form.hidden=true;watch.parentElement.hidden=true;list.replaceChildren();leave();
+        end(error?.connectorPause?error.connectorPause+' Close and reopen discovery.':
+          'The catalog changed or access is unavailable. Close and reopen discovery.');
       }
     }finally{busy=false;observing=false;requestController=undefined;form.inert=false;list.inert=false;schedule()}
   }
@@ -80,7 +100,7 @@ export async function showCatalog({read,popup,current=()=>true}){
     const vote=event.target.closest('[data-index]');
     if(vote)void update({operation:'rate',version,index:Number(vote.dataset.index),helpful:vote.dataset.help==='true'});
   };
-  render(initial);form.elements.query.focus();
+  render(initial);if(open())form.elements.query.focus();
 }
 
 export function showPlan(data,popup){

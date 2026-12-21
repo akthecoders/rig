@@ -21,22 +21,82 @@ const option=(id,label=id)=>`<option value="${esc(id)}">${esc(label)}</option>`;
 const namedField=(name,text,body)=>`<label>${text}<select name="${name}">${body}</select></label>`;
 const field=(name,label,value='',max=160)=>`<label>${label}<input name="${name}" maxlength="${max}" value="${esc(value)}" required></label>`;
 const titleOf=record=>record.title||record.taskId||record.knowledgeId;
+const permissionLabel=audience=>audience?
+  (audience.level==='team'?'Team '+audience.teamId:'Organization')+' · '+audience.purpose+' · project and source access required':'Project members with source access';
+const validAudience=a=>a?.version===1&&['policy','practice'].includes(a.purpose)&&
+  (a.level==='team'?typeof a.teamId==='string'&&uuid.test(a.teamId):a.level==='organization'&&a.teamId===undefined);
+const onboardingFormat='Use a plain title and short paragraphs. Excluded lines, links, code blocks and sensitive values block onboarding. Put each statement on its own line, such as “Owner: Support”.';
+function onboardingReview(entry){
+  const lines=entry.onboardingLines;
+  if(entry.onboardingBlocked===true||!Array.isArray(lines)||lines.length>96||typeof entry.text!=='string')return;
+  const text=entry.text.split(/\r\n?|\n/);
+  if(!lines.every((n,i)=>Number.isInteger(n)&&n>(lines[i-1]??0)&&text[n-1]?.trim()))return;
+  return lines.length?'By publishing, you confirm these statements for the brief. Other prose remains available as a passage.\n'+
+    lines.map(n=>'Line '+n+' · '+text[n-1]).join('\n'):'Passage only. No labeled statements were found for the brief.';
+}
+// Alias prefixes are for reading only. Resolve the full publication inside
+// this one authorized view, including when a source has multiple audiences.
+function publicationReference(entries,row,line){
+  const {knowledgeId,sourceId,audience}=row;
+  const revision=row.sourceRevision??row.revision;
+  if(!uuid.test(knowledgeId)||!uuid.test(sourceId)||typeof revision!=='string'||!/^[1-9]\d{0,18}$/.test(revision)||
+    entries.filter(e=>e.knowledgeId===knowledgeId).length!==1||audience!==undefined&&!validAudience(audience))return;
+  const short=(id,ids)=>ids.some(other=>typeof other==='string'&&other!==id&&other.startsWith(id.slice(0,8)))?id:id.slice(0,8);
+  const kind=row.status==='proposed'?'Proposal':'Publication';
+  const name=kind+' '+short(knowledgeId,entries.map(e=>e.knowledgeId));
+  const group=audience?.teamId?'Team '+short(audience.teamId,entries.map(e=>e.audience?.teamId)):
+    audience?'Organization':'Project';
+  const label=[name,group,audience?.purpose,'Revision '+revision,line&&'Line '+line].filter(Boolean).join(' · ');
+  const full=[kind+' '+knowledgeId,'Source '+sourceId,permissionLabel(audience)];
+  if(row.boardRevision)full.push('Board '+row.boardRevision);
+  return {search:[label,kind+' '+knowledgeId,audience?.teamId].join(' '),
+    html:'<details class="boardReference"><summary>'+esc(label)+'</summary>'+
+      full.map(text=>'<div>'+esc(text)+'</div>').join('')+'</details>'};
+}
+function onboardingBrief(board){
+  const result=board.onboarding;
+  if(result?.version!==1)return '';
+  if(result.omitted)return '<section data-onboarding-withheld><h3>Onboarding brief withheld</h3><p>'+
+    'Publications that could not be fully indexed · '+esc(String(result.omitted))+'. Review the flagged entries below. A correction or source withdrawal requires a separate decision.</p></section>';
+  const selected=board.tasks.find(t=>t.taskId===result.briefTaskId);
+  const scope=board.tasks.length?'<div class="actions"><label>Focus on an assignment '+
+    '<select data-brief-task><option value="">All assignments</option>'+board.tasks.map(t=>
+      '<option value="'+esc(t.taskId)+'"'+(t===selected?' selected':'')+'>'+esc(titleOf(t))+'</option>'
+    ).join('')+'</select></label>'+button('brief-task','View brief')+'</div>':'';
+  const line=item=>'<article><p class="boardText">'+esc(item.text)+'</p>'+item.citations.map(c=>{
+    const row=board.knowledge.find(e=>e.knowledgeId===c.knowledgeId&&e.status==='published'&&e.audience&&
+      e.title===c.title&&e.sourceId===c.sourceId&&e.sourceRevision===c.revision);
+    const ref=row&&publicationReference(board.knowledge,row,c.line);
+    if(!ref||!Number.isSafeInteger(c.line)||c.line<1)throw Error();
+    return '<small>'+esc(c.title)+'</small>'+ref.html;
+  }).join('')+'</article>';
+  return '<section><h3 data-brief-title tabindex="-1">Onboarding brief'+(selected?' · '+esc(titleOf(selected)):'')+'</h3>'+scope+
+    '<p>Published sources in your current view · '+esc(String(result.sourceCount))+'</p>'+
+    (selected&&!result.points.length&&!result.questions.length?'<p>No matching guidance. Choose All assignments to see the project brief.</p>':'')+
+    '<div class="boardRows">'+result.points.map(line).join('')+'</div>'+
+    (result.questions.length?'<h4>Questions to resolve</h4><div class="boardRows">'+result.questions.map(line).join('')+'</div>':'')+'</section>';
+}
 function publicationDetails(board,entry){
+  const onboarding=entry.audience!==undefined&&onboardingReview(entry);
   if(!board.roles.includes('review')||entry.status!=='proposed'||entry.authorId===board.principalId||
+    entry.audience!==undefined&&(!validAudience(entry.audience)||!onboarding)||
     board.knowledge.filter(row=>row.knowledgeId===entry.knowledgeId).length!==1)return;
   const details=[];
   if(Object.hasOwn(entry,'replaces')){
     const matches=board.knowledge.filter(row=>row.knowledgeId===entry.replaces);
     const prior=matches[0];
     if(matches.length!==1||prior.status!=='published'||prior.taskId!==entry.taskId||prior.kind!==entry.kind||
+      prior.audience!==undefined&&!validAudience(prior.audience)||prior.audience?.level!==entry.audience?.level||
+      prior.audience?.teamId!==entry.audience?.teamId||prior.audience?.purpose!==entry.audience?.purpose||
       !['fact','runbook','procedure'].includes(entry.kind)||typeof prior.title!=='string'||!prior.title.trim()||
       ![entry.replaces,entry.taskId,prior.sourceId].every(value=>typeof value==='string'&&uuid.test(value))||
       typeof prior.sourceRevision!=='string'||!/^[1-9]\d{0,18}$/.test(prior.sourceRevision)||
       BigInt(prior.sourceRevision)>9223372036854775807n)return;
     details.push(['Effect','Publishing this correction supersedes the published item and closes any other pending corrections to it.'],
-      ['Published title',prior.title],['Published source',prior.sourceId+' · Revision '+prior.sourceRevision]);
+      ['Published title',prior.title],['Publication',prior.knowledgeId],['Published source',prior.sourceId+' · Revision '+prior.sourceRevision]);
   }
-  return [...details,['Title',entry.title],['Kind',entry.kind],['Text',entry.text],['Source',entry.sourceId+' · '+entry.sourceRevision]];
+  if(entry.audience)details.push(['Audience',permissionLabel(entry.audience)],['Onboarding',onboarding]);
+  return [...details,['Proposal',entry.knowledgeId],['Title',entry.title],['Kind',entry.kind],['Text',entry.text],['Source',entry.sourceId+' · '+entry.sourceRevision]];
 }
 const patternRows=record=>[...(record.patterns??[]),...(record.catalogPatterns??[])];
 const namesFor=board=>({...patternNames,...Object.fromEntries((board.patternCatalog??[]).map(e=>[e.patternId,e.label]))});
@@ -87,7 +147,7 @@ export class TeamBoard {
   #pending;
   #study;
   #signature(record){return JSON.stringify([record.shareLabel,record.managedView?.incarnation,record.managedView?.policyVersion,record.managedView?.visibilityVersion,record.principalId,record.roles,record.memberIds,record.teamIds,record.sources,record.patterns,record.patternTeams,record.patternOrganizationReview,record.patternCatalog,record.catalogPatterns,record.procedureSteps,
-    record.intakeBriefs,record.intakeInvestigations,record.tasks?.map(task=>[task.taskId,task.intakeRef]),record.knowledge])}
+    record.intakeBriefs,record.intakeInvestigations,record.tasks?.map(task=>[task.taskId,task.intakeRef]),record.knowledge,record.knowledgeAudiences,record.onboarding])}
   #studySignature(view,generation=view.generation){return JSON.stringify([view.incarnation,view.policyVersion,view.visibilityVersion,generation])}
 
   get active(){return this.#dialog?.open===true}
@@ -100,6 +160,10 @@ export class TeamBoard {
     dialog.onclick=event=>{const control=event.target.closest('[data-board-act]');if(control)this.#action(control)};
     dialog.oninput=event=>{
       if(event.target.matches('[data-knowledge-search], [data-search-scope]'))this.#search();
+      if(event.target.matches('[data-research] [name=question]')){
+        const next=dialog.querySelector('[data-board-act="research-next"]');
+        if(next)next.disabled=!!event.target.value;
+      }
     };
     dialog.onsubmit=event=>{
       event.preventDefault();
@@ -162,12 +226,14 @@ export class TeamBoard {
     return true;
   }
 
-  async #list(refresh=false){
+  async #list(refresh=false,briefTaskId=this.#record?.onboarding?.briefTaskId,refocus=false){
     if(!this.active||!this.#binding?.current()||document.hidden||!document.hasFocus()){this.close();return}
     const sequence=this.#sequence,binding=this.#binding,start=performance.now(),wallStart=Date.now();
     try{
-      const record=await binding.call(binding.select?'team.directory':'team.list');
+      const record=await binding.call(binding.select?'team.directory':'team.list',briefTaskId?{briefTaskId}:{});
       if(sequence!==this.#sequence||!this.active)return;
+      if(record.onboarding?.briefTaskId!==briefTaskId||briefTaskId&&
+        record.tasks.filter(t=>t.taskId===briefTaskId).length!==1)throw Error();
       const expires=start+record.validForMs,wallExpires=wallStart+record.validForMs;
       const remaining=Math.min(expires-performance.now(),wallExpires-Date.now());
       if(!binding.current()||document.hidden||!document.hasFocus()){this.close();return}
@@ -190,6 +256,7 @@ export class TeamBoard {
         return this.#research('widen');
       }
       if(!refresh)this.#render();
+      if(refocus)this.#dialog.querySelector('[data-brief-title]')?.focus();
     }catch{
       if(sequence===this.#sequence&&this.active)this.#invalidate('Team access could not be verified. Reload the board to continue.');
     }
@@ -215,6 +282,7 @@ export class TeamBoard {
         <div class="actions">${this.#binding.privateCall?button('research-start','Research across scopes'):''}${admin?button('assign','Assign work','',true):''}
           ${prepare&&tasks.length&&sources.length?button('propose','Propose knowledge','',!admin):''}</div>
       </div>
+      ${onboardingBrief(this.#record)}
       ${this.#record.intakeInvestigations?.some(job=>job.status!=='complete')?`<section><h3>Investigations</h3>
         ${this.#record.intakeInvestigations.filter(job=>job.status!=='complete').map(job=>
           `<p>${esc([job.eventId,job.status,job.reason].filter(Boolean).join(' · ').replaceAll('_',' '))}</p>`).join('')}</section>`:''}
@@ -241,8 +309,12 @@ export class TeamBoard {
           ${this.#record.publicationReviewUnavailable===true?'<p>Independent publication review needs an updated team service. Other members’ proposals are hidden.</p>':''}
           ${knowledge.map(entry=>`<article><strong>${esc(entry.title)}</strong>
             <p class="boardMeta">${esc(entry.kind)} · ${esc(entry.status)} · ${esc(entry.authorId)}</p>
-            <p class="boardText">${esc(entry.text)}</p><small>${esc(entry.sourceId)} · Revision ${esc(entry.sourceRevision)}</small>
-            <div class="actions">${review&&entry.status==='proposed'&&entry.authorId!==principalId
+            ${publicationReference(knowledge,entry)?.html??'<small>'+esc(permissionLabel(entry.audience))+' · '+esc(entry.sourceId)+' · Revision '+esc(entry.sourceRevision)+'</small>'}
+            <p class="boardText">${esc(entry.text)}</p>
+            ${entry.onboardingBlocked===true?'<p data-onboarding-blocked>'+ (entry.status==='published'
+              ?'This publication blocks the brief. Propose a corrected version.'
+              :'Publication blocked. Submit a new proposal with fully readable text.')+'</p>':''}
+            <div class="actions">${review&&entry.status==='proposed'&&entry.authorId!==principalId&&entry.onboardingBlocked!==true
               ?publicationDetails(this.#record,entry)?button('promote','Review for publication',entry.knowledgeId)
                 :'<small>Publication unavailable. Reload to verify the current knowledge entries.</small>':''}
               ${prepare&&entry.status==='published'?button('propose','Propose a correction',entry.knowledgeId):''}</div>
@@ -250,7 +322,7 @@ export class TeamBoard {
         </div></section>
       </div>
       <section class="boardSearch" aria-label="Search published knowledge">
-        <label>Search published knowledge<input type="search" data-knowledge-search placeholder="Title, source or procedure" maxlength="180" autocomplete="off"></label>
+        <label>Search published knowledge<input type="search" data-knowledge-search placeholder="Title, publication, source or procedure" maxlength="180" autocomplete="off"></label>
         <label>Scope<select data-search-scope><option value="all">All visible</option><option value="knowledge">Published knowledge</option>
           <option value="team">Team patterns</option><option value="organization">Project-wide patterns</option></select></label>
         <div data-search-results aria-live="polite"></div>
@@ -279,10 +351,15 @@ export class TeamBoard {
 
   #renderStudy(reply){
     const {scope,nextScope}=this.#study;
-    const names={private:'Private work',team:'Team publications',organization:'Approved organization patterns',connected:'Fictional services'};
+    const names={private:'Private work',team:'Team and project publications',organization:'Organization publications and patterns',connected:'Fictional services'};
     const coverage=(reply?.coverage??[]).map(row=>`<li>${esc(names[row.scope])} · ${esc(row.matches)} ${row.matches===1?'match':'matches'}${row.truncated?' · limited coverage':''}${row.conflict?' · differing accounts':''}</li>`);
-    const rows=(reply?.results??[]).map((row,index)=>`<article><strong>${index+1} · ${esc(row.title)}</strong>
-      <p>${esc(row.excerpt)}</p><small>${esc([row.projectName,row.sourceId,row.revision&&'Revision '+row.revision,row.capability].filter(Boolean).join(' · '))}</small></article>`);
+    const rows=(reply?.results??[]).map((row,index)=>{
+      const ref=(scope==='team'||scope==='organization')&&publicationReference(reply.results,row,row.line);
+      const context=ref?[row.projectName]:[row.projectName,row.audience&&permissionLabel(row.audience),
+        row.sourceId,row.revision&&'Revision '+row.revision,row.capability];
+      return `<article><strong>${index+1} · ${esc(row.title)}</strong><p>${esc(row.excerpt)}</p>
+        <small>${esc(context.filter(Boolean).join(' · '))}</small>${ref?ref.html:''}</article>`;
+    });
     this.#frame('Research across scopes',`<div class="boardBody stack" data-stage="${scope}">
       <div class="boardToolbar"><h3>${names[scope]}</h3>${button('research-end','End research')}</div>
       <p>Questions stay on this device. Each search replaces the previous view. Closing this window clears the results.</p>
@@ -307,7 +384,7 @@ export class TeamBoard {
     if(!study||study.pending||!this.#usable())return;
     const binding=this.#binding,start=performance.now(),wallStart=Date.now(),{turnId,scope,nextScope}=study;
     const widening=action==='widen',renew=action==='check',target=widening?nextScope:scope;
-    if(!target||renew&&!turnId)return;
+    if(!target||renew&&!turnId||widening&&this.#dialog.querySelector('[data-research] [name=question]')?.value)return;
     const dataset=widening&&target==='connected'?this.#dialog.querySelector('[name=dataset]')?.value:undefined;
     const staged=renew||target!=='private';
     // A new request supersedes any background check. Keep the old hard
@@ -345,7 +422,8 @@ export class TeamBoard {
              typeof row.truncated!=='boolean'||typeof row.conflict!=='boolean')||
            reply.nextScope!==order[levels]||reply.coverage.at(-1).matches!==reply.results.length||
            reply.compareScopes!==(reply.coverage.filter(row=>row.matches>0).length>1)||
-           reply.results.some(row=>row.tier!==(target==='connected'?'fictional':target))||
+           reply.results.some(row=>row.tier!==(target==='connected'?'fictional':target)||row.audience!==undefined&&
+             (!validAudience(row.audience)||row.audience.level!==target))||
            reply.answer?.kind==='passage'&&reply.coverage.some(row=>row.conflict||row.truncated||row.scope!==target&&row.matches>0))throw Error();
       }
       if(view.scopeId!==binding.projectId||view.contextId!==binding.contextId||proof.scope!==target||view.validForMs!==validForMs||
@@ -374,8 +452,11 @@ export class TeamBoard {
     if(!query)return;
     const names=namesFor(board);
     const records=[
-      ...board.knowledge.filter(k=>k.status==='published').map(k=>({kind:'knowledge',id:k.knowledgeId,label:k.title,
-        source:k.sourceId,body:k.text,reference:k.sourceId+' · Revision '+k.sourceRevision})),
+      ...board.knowledge.filter(k=>k.status==='published').map(k=>{
+        const ref=publicationReference(board.knowledge,k);
+        return {kind:'knowledge',id:k.knowledgeId,label:k.title,source:k.sourceId,body:k.text,ref,
+          reference:ref?.search??k.sourceId+' · Revision '+k.sourceRevision};
+      }),
       ...patternRows(board).filter(k=>k.status==='approved'&&['team','organization'].includes(k.level)).map(k=>({
         kind:k.level,id:k.patternId+'/'+(k.teamId??''),label:names[k.patternId],source:k.teamId||'Project-wide',
         body:names[k.patternId],reference:k.patternId
@@ -387,7 +468,7 @@ export class TeamBoard {
     const selected=matches.find(r=>r.id===detail);
     results.innerHTML=`<p>${matches.length} visible result${matches.length===1?'':'s'}</p><div class="boardRows">`+
       matches.slice(0,24).map(r=>`<article>${button('search-detail',esc(r.label),r.id)}
-        <small>${esc(r.source)}</small>${selected===r?`<p class="boardText">${esc(r.body)}</p><small>${esc(r.reference)}</small>`:''}</article>`).join('')+
+        ${r.ref?.html??'<small>'+esc(r.source)+'</small>'}${selected===r?`<p class="boardText">${esc(r.body)}</p>${r.ref?'':'<small>'+esc(r.reference)+'</small>'}`:''}</article>`).join('')+
       '</div>'+(matches.length>24?'<p>Narrow the search to see further results.</p>':'');
   }
 
@@ -527,13 +608,22 @@ export class TeamBoard {
         +namedField('kind','Knowledge type',['fact','runbook','procedure'].map(k=>option(k)).join(''))
         +field('title','Title',knowledge?.title)+`<label>Text<textarea name="text" maxlength="3000" required rows="7">${esc(knowledge?.text)}</textarea></label>`
         +namedField('sourceId','Source',board.sources.map(s=>option(s.sourceId,s.sourceId+' · '+s.sourceRevision)).join(''));
-      if(knowledge)fields+=`<p class="hint">Correction to ${esc(knowledge.title)}.</p>`;
+      if(!knowledge&&board.knowledgeAudiences?.version===1){
+        const choices=board.knowledgeAudiences.teams.flatMap(team=>['practice','policy'].map(p=>option(team+'/'+p,permissionLabel({level:'team',teamId:team,purpose:p}))));
+        fields+=namedField('audience','Onboarding audience',option('','Project knowledge only')+choices.join('')+
+          ['practice','policy'].map(p=>option('organization/'+p,permissionLabel({level:'organization',purpose:p}))).join(''))+
+          '<p class="hint">Optional. A second engineer must review the exact text. Only members with project and source access can read it.</p>';
+      }
+      if(knowledge?.audience)fields+='<p>'+esc(permissionLabel(knowledge.audience))+'</p>';
+      if(knowledge?.audience||!knowledge&&board.knowledgeAudiences?.version===1)
+        fields+='<p class="hint" data-onboarding-format>For onboarding, use the full text you want reviewed. '+esc(onboardingFormat)+'</p>';
+      if(knowledge)fields+=`<p class="hint">Correction to ${esc(knowledge.title)} · Publication ${esc(knowledge.knowledgeId)}</p>`;
     }
     if(id==='promote'){
       const details=knowledge&&publicationDetails(board,knowledge);
       if(!details)return;
-      return this.#confirm(id,{knowledgeId:knowledge.knowledgeId,expectedRevision:board.revision},details,
-        'Project members who can view published knowledge');
+      return this.#confirm(id,{knowledgeId:knowledge.knowledgeId,expectedRevision:board.revision,...(knowledge.audience&&{audienceReview:knowledge.audience})},details,
+        knowledge.audience?permissionLabel(knowledge.audience):'Project members who can view published knowledge');
     }
     if(id==='withdraw'&&source){
       const affected=board.knowledge.filter(k=>k.sourceId===source.sourceId).map(k=>k.title);
@@ -642,7 +732,17 @@ export class TeamBoard {
       if(!input.title||!input.text)return warn('Enter a title and text for the proposal.');
       details=[['Task',titleOf(board.tasks.find(t=>t.taskId===input.taskId))],['Kind',input.kind],['Title',input.title],
         ['Text',input.text],['Source',input.sourceId+' · '+input.sourceRevision]];
-      if(target)details.push(['Corrects',titleOf(board.knowledge.find(k=>k.knowledgeId===target))]);
+      if(correction?.audience)input.audience=correction.audience;
+      if(!correction&&data.get('audience')){
+        const [level,purpose]=String(data.get('audience')).split('/');
+        if(!['policy','practice'].includes(purpose)||level!=='organization'&&!board.knowledgeAudiences?.teams.includes(level))return warn('Choose an available audience.');
+        input.audience=level==='organization'?{version:1,level,purpose}:{version:1,level:'team',teamId:level,purpose};
+      }
+      if(input.audience){
+        if(input.title.length>120||/[\\/]/.test(input.title))return warn('Use a title of up to 120 characters without slashes.');
+        details.push(['After publication',permissionLabel(input.audience)],['Onboarding',onboardingFormat]);
+      }
+      if(target)details.push(['Corrects',titleOf(correction)],['Publication',target]);
       audience='Members authorized to review proposed knowledge in this shared project';
     }
     this.#confirm(id,input,details,audience);
@@ -669,10 +769,14 @@ export class TeamBoard {
     this.#clear();this.#message('Sending your confirmed change…');
     const sequence=this.#sequence;
     try{
-      await binding.call(op,input);
+      const receipt=await binding.call(op,input);
+      if((op==='team.propose'&&receipt?.status!=='proposed')||(op==='team.promote'&&receipt?.status!=='published'))throw Error();
       if(sequence===this.#sequence&&this.active&&binding.current())this.#message('Change recorded. Reload to review the current board.',true);
-    }catch{
-      if(sequence===this.#sequence&&this.active)this.#message('The change could not be confirmed. Reload to check the current board before taking another action.',true);
+    }catch(error){
+      if(sequence!==this.#sequence||!this.active)return;
+      if(error?.onboardingFormat===true&&binding.current()&&(input.audience||input.audienceReview))
+        this.#message('Onboarding text rejected. Reload to review the board. '+onboardingFormat,true);
+      else this.#message('The change could not be confirmed. Reload to check the current board before taking another action.',true);
     }
   }
 
@@ -700,6 +804,12 @@ export class TeamBoard {
     if(this.#study){
       if(id==='research-next')void this.#research('widen');
       return;
+    }
+    if(id==='brief-task'&&!this.#phase&&this.#record.onboarding){
+      const field=this.#dialog.querySelector('[data-brief-task]');
+      if(!field||field.value&&!this.#record.tasks.some(t=>t.taskId===field.value))return;
+      const target=field.value||undefined;
+      this.#clear();this.#message('Checking current access…');void this.#list(false,target,true);return;
     }
     if(id==='back'){this.#render();return}
     if(id==='commit'){void this.#commit();return}

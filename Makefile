@@ -1,4 +1,4 @@
-.PHONY: access-review install start check-setup walkthrough ui-practice waymark waymark-open voice-check voice-natural voice-mac
+.PHONY: access-review install start check-setup walkthrough ui-practice voice-check voice-natural voice-mac
 install start:
 	./install $(ARGS)
 check-setup:
@@ -11,10 +11,14 @@ walkthrough:
 ui-practice:
 	./rig mac --build-only
 	node scripts/walkthrough.ts --practice
+# The multi-service exercise requires the source checkout and Docker fixtures.
+ifneq ($(wildcard scripts/org-lifecycle.ts),)
+.PHONY: waymark waymark-open
 waymark:
 	node scripts/waymark.ts --run
 waymark-open:
 	node scripts/waymark.ts --open
+endif
 voice-natural:
 	node scripts/natural-voice.ts --install
 voice-check:

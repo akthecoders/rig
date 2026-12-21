@@ -6,6 +6,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {matchesOfflineView,type teamClient} from './client.ts';
 import {teamOrigin} from './endpoint.ts';
 import {checkJournalSchema,journalSchema,type RegistrationWitness} from './registration-witness.ts';
+import {audienceIndex} from '../onboarding/sections.ts';
 
 type TeamClient=ReturnType<typeof teamClient>;
 type Client=Pick<TeamClient,'open'|'call'>&Partial<Pick<TeamClient,'recovery'|'clear'>>;
@@ -504,7 +505,8 @@ export function openTeamDevice(settings:Settings){
   }
   // Keep only authority coordinates. Queue time and the identity check count
   // against the original lease. A later refresh cannot renew an enqueued write.
-  const boardViews=new Map<string,{revision:string;view:string;until:number;publicationReview:boolean}>();
+  const boardViews=new Map<string,{revision:string;view:string;until:number;publicationReview:boolean;
+    blocked:Set<string>}>();
   function board(projectId:string,action:string,input:Record<string,unknown>,requestId:string,contextId:string,publishReview=true,checkRead?:()=>void){
     must(publishReview||action==='list');
     const key=JSON.stringify([contextId,projectId]);
@@ -517,6 +519,10 @@ export function openTeamDevice(settings:Settings){
       if(action!=='list'){
         must(review&&review===boardViews.get(key)&&review.view===expectedView&&
           review.revision===command.expectedRevision&&performance.now()<review.until,'RESYNC_REQUIRED');
+        if(action==='propose'&&command.audience!==undefined)
+          must(audienceIndex(command.title,command.text),'ONBOARDING_FORMAT');
+        if(action==='promote'&&typeof command.knowledgeId==='string')
+          must(!review.blocked.has(hash(command.knowledgeId)),'ONBOARDING_FORMAT');
       }
       checkRead?.();
       if(publishReview)boardViews.delete(key);
@@ -562,13 +568,29 @@ export function openTeamDevice(settings:Settings){
         checked.audit=checked.audit.filter(row=>row.action!=='propose'||identifiers.has(row.knowledgeId)||row.actorId===after.principalId);
         if(checked.roles.includes('review'))checked.publicationReviewUnavailable=true;
       }
+      // Derive review details only after confirming the same permitted view.
+      // A service predating the format gate can still have older proposals.
+      const blocked=new Set<string>();
+      if(publishReview){
+        must(Array.isArray(checked.knowledge)&&checked.knowledge.length<=160);
+        checked.knowledge=checked.knowledge.map(row=>{
+          const {onboardingLines:_,onboardingBlocked:__,...entry}=row;
+          if(entry.audience===undefined)return entry;
+          must(uuid(entry.knowledgeId));
+          const index=audienceIndex(entry.title,entry.text,entry.knowledgeId);
+          if(index)return entry.status==='proposed'
+            ?{...entry,onboardingLines:index.sections.flatMap(s=>s.facts.map(f=>f.line))}:entry;
+          if(entry.status==='proposed')blocked.add(hash(entry.knowledgeId));
+          return {...entry,onboardingBlocked:true};
+        });
+      }
       const until=Math.min(submitted+5000,expires,recheckedAt+Math.min(checkedLifetime,5000));
       const remaining=Math.floor(until-performance.now());
       must(remaining>0,'RESYNC_REQUIRED');
       for(const [k,v] of boardViews)if(v.until<=performance.now())boardViews.delete(k);
       if(publishReview){
         if(boardViews.size>=64)boardViews.delete(boardViews.keys().next().value!);
-        boardViews.set(key,{view:scope(after),revision:body.revision,until,publicationReview});
+        boardViews.set(key,{view:scope(after),revision:body.revision,until,publicationReview,blocked});
       }
       return {...checked,principalId:after.principalId,validForMs:remaining,incarnation,policyVersion,visibilityVersion};
     });

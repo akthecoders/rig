@@ -28,9 +28,10 @@ const patterns=['error','timeout','restart','rejected'];
 
 // Only counters, bounded times, fixed categories and a local opaque deployment
 // reference survive projection. No log lines, labels, URLs or source credentials.
-export function projectSignal(row:Data,instant:Instant,instance:string,occurrence:string){
+export function projectSignal(row:Data,instant:Instant,instance:string,occurrence:string,selector?:string){
   const common='kind id source occurrence at',at=instant(row.at),id=opaque(row.id),kind=row.kind as SignalKind;
-  const value:Data={version:1,kind,at:at.text};
+  if(selector!==undefined&&(typeof selector!=='string'||!/^[a-f0-9]{64}$/.test(selector)))invalid();
+  const value:Data={version:selector===undefined?1:2,kind,at:at.text,...(selector!==undefined&&{selector})};
   if(kind==='metrics'){
     only(row,common+' metric value samples windowSeconds baseline');
     if(typeof row.metric!=='string'||!Object.hasOwn(measures,row.metric))invalid();
@@ -57,6 +58,21 @@ export function projectSignal(row:Data,instant:Instant,instance:string,occurrenc
   return {id,kind,at:at.text,text:JSON.stringify(value)};
 }
 
+// Newest receipt first, before ordering readings by their provider clock.
+// Preserve standalone legacy history. Once a selector is known, incompatible
+// or unbound evidence remains available for inspection, never as a fallback.
+export function signalSelection(readings:Data[]) {
+  for(const row of readings){
+    if(row.version===2){
+      if(typeof row.selector!=='string'||!/^[a-f0-9]{64}$/.test(row.selector))invalid();
+    }else if(row.version!==undefined&&row.version!==1||'selector' in row)invalid();
+  }
+  const selector=readings.find(row=>row.version===2)?.selector;
+  return (row:Data)=>row.selector===selector;
+}
+
+export const signalSelectionNotice='Only the most recently received monitoring selection is compared. Other or unscoped readings are excluded.';
+
 // Compare claims about the same provider interval before display limits or
 // freshness filters hide earlier evidence. Referenced windows may be much older
 // than the newest reading. Never let a future-dated receipt arbitrate a match.
@@ -67,7 +83,7 @@ export function baselineDisputes(reports:{fileId:string;reading:Data}[]){
     if(reading.kind!=='metrics')continue;
     for(const row of [reading,reading.baseline]){
       if(!row)continue;
-      const key=JSON.stringify([reading.metric,row.windowSeconds,incidentInstant(row.at).text]);
+      const key=JSON.stringify([reading.selector,reading.metric,row.windowSeconds,incidentInstant(row.at).text]);
       const claims=windows.get(key)??[];
       claims.push({fileId,value:row.value,samples:row.samples,reference:row!==reading});
       windows.set(key,claims);
@@ -99,12 +115,15 @@ function describe(s:Data){
 export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
   if(!rows.length)return;
   const clock=millisecondsToNs(now);
-  const entries=rows.map(row=>{
+  const received=rows.map(row=>{
     const s:Data=JSON.parse(row.body);
     const group=s.kind==='metrics'?[s.kind,s.metric,s.windowSeconds]:s.kind==='logs'?[s.kind,s.pattern,s.windowSeconds]:[s.kind,s.deployment];
     const time=incidentInstant(s.at).ns,future=time>millisecondsToNs(row.receivedAt)||time>clock;
     return {s,group:JSON.stringify(group),fileId:row.fileId,time,future,fresh:!future&&clock-time<=millisecondsToNs(15*60000)};
-  }).sort((a,b)=>a.time<b.time?1:a.time>b.time?-1:0);
+  });
+  const selected=signalSelection(received.map(e=>e.s));
+  const ordered=received.sort((a,b)=>a.time<b.time?1:a.time>b.time?-1:0);
+  const entries=ordered.filter(e=>selected(e.s));
   const links=baselineDisputes(entries.filter(e=>!e.future).map(e=>({fileId:e.fileId,reading:e.s})));
   const latest=new Map<string,typeof entries>();
   for(const entry of entries){
@@ -142,6 +161,7 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
       release.time<=metric.time?'The reported deployment fell within the measured window.':'The reported deployment followed the measured window.');
   }
   const gaps:string[]=[];
+  if(ordered.length!==entries.length)gaps.push(signalSelectionNotice);
   if(conflict.length)gaps.push('Same-time reports disagree for the same evidence series. Reconcile their cited snapshots.');
   if(disputed.length)gaps.push('A supplied baseline disagrees with another report for that same window. Confirm the value and sample count.');
   if(entries.some(e=>e.future))gaps.push('A report was dated after receipt or after the local clock. Verify its timestamp.');
@@ -159,9 +179,10 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
     !metric.s.baseline?'Compare the measured window with an earlier baseline of the same duration.':
     metric.s.value>metric.s.baseline.value?'Check whether the reported increase also appears in a second service measure and affects users.':
     'Check current user symptoms and corroborate the measured window before declaring recovery.';
-  const timeline=entries.slice(0,12).map(e=>({fileId:e.fileId,kind:e.s.kind,at:e.s.at,
+  const timeline=ordered.slice(0,12).map(e=>({fileId:e.fileId,kind:e.s.kind,at:e.s.at,
     freshness:e.future?'future':e.fresh?'recent':'historical',
-    summary:links.has(e.fileId)?'The supplied baseline is disputed. Comparison withheld.':
+    summary:!selected(e.s)?'Outside the most recently received monitoring selection. Comparison withheld.':
+      links.has(e.fileId)?'The supplied baseline is disputed. Comparison withheld.':
       ambiguous.has(e.group)&&latest.get(e.group)?.[0].time===e.time?'Same-time reports disagree. Values withheld.':describe(e.s)}));
   const conflictFiles=conflict.flatMap(group=>{
     const first=group[0],different=group.find(e=>JSON.stringify(e.s)!==JSON.stringify(first.s));

@@ -2,6 +2,8 @@ import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {canonical,fail,id,missing,only,stale,textField,type Data} from '../contracts.ts';
 import {impactPath,inspectImpact} from '../impact/index.ts';
+import {sensitive} from '../retrieval/runtime-rank.ts';
+import {sensitiveModelInput} from '../source-checks.ts';
 import {
   choice,directions,edgeSummary,hash,mapId,nodeSummary,numberField,opaqueId,optText,pathField,recipe,sourceRecipe,relationKinds,snapshotInput,
   sourceKinds,type Binding,type Citation,type Edge,type Entity,type Facts,type LocalCheckout,type MappedFile,type Node,type NodeSummary,type Relation,type Snapshot
@@ -20,6 +22,26 @@ const keyWhere='project_id=? AND principal=?';
 type SourceRow={binding:string;fingerprint:string|null;entities:string;relations:string};
 type NodeRow=NodeSummary&{body?:string};
 type EdgeRow={id:string;from:string;to:string;kind:Edge['kind'];certainty:Edge['certainty']};
+
+// A local display handle for the binding, independent of its changing
+// contents. Never expose its root, reference, checkout or tracking grant.
+function snapshotRefs(project:string,sources:Binding[]){
+  const pins=sources.filter(s=>s.mode==='snapshot').map(s=>({id:s.id,pin:hash('snapshot.source.v1',project,s.id)}));
+  return Object.fromEntries(pins.map(({id,pin})=>{
+    let length=12;
+    while(pins.some(other=>other.id!==id&&other.pin.startsWith(pin.slice(0,length)))){
+      if(length>=pin.length)stale();
+      length+=4;
+    }
+    return [id,pin.slice(0,length)];
+  }));
+}
+function snapshotLabel(source:Binding){
+  const kind={repo:'Repository',folder:'Folder',link:'Link',service:'Service'}[source.kind];
+  const name=source.name;
+  return /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._()-]{0,79}$/u.test(name)&&name===name.trim()&&
+    !sensitive(name)&&!sensitiveModelInput(name)?kind+' · '+name:kind;
+}
 
 function safeReference(value:unknown):string|null{
   const ref=optText(value,360);
@@ -40,7 +62,7 @@ export function mapAuthority(db:DatabaseSync,p:string,actor:string){
   return actor+'@'+String(generation);
 }
 export function projectContext(db:DatabaseSync,p:string,actor:string,contextId='local'){
-  return mapForAuthority(db,p,mapAuthority(db,p,actor),contextId);
+  return mapForAuthority(db,p,mapAuthority(db,p,actor),contextId,actor);
 }
 
 // A confirmed authority change may have already advanced the checkout epoch.
@@ -55,7 +77,7 @@ export function withdrawTrackedProject(db:DatabaseSync,p:string,actor:string,gra
   }
   for(const [principal,ids] of byAuthority)mapForAuthority(db,p,principal,'local').invalidateTracked(ids);
 }
-function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:string){
+function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:string,actor?:string){
   const scoped=[p,principal];
   const readGeneration=()=>Number(db.prepare('SELECT generation FROM adaptive_map_heads WHERE '+keyWhere).get(...scoped)?.generation??0);
   function pin(candidate:unknown,current:number,required=false){
@@ -72,6 +94,20 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
   }
   const bindingOf=(row:SourceRow):Binding=>JSON.parse(row.binding);
   function bindings(){return sourceRows().map(bindingOf)}
+  // A failed tracked read withdraws its bytes. Only a still-authorized
+  // selection awaiting another check can leave a gap in a fresh search.
+  // A stopped, expired or untracked reference is outside that search.
+  const withdrawn=(s:Binding)=>s.kind==='repo'&&s.mode==='reference'&&s.revision===null&&!!s.checkoutFence;
+  function waitingSelections(admitted:Binding[]){
+    const waiting=new Map<string,string>();
+    if(!actor||!admitted.some(withdrawn))return waiting;
+    const rows=db.prepare(`SELECT source_id,grant_id FROM adaptive_map_tracking
+      WHERE ${keyWhere} AND owner=? AND status='waiting'`).all(...scoped,actor);
+    for(const row of rows){
+      if(admitted.some(s=>withdrawn(s)&&s.id===row.source_id))waiting.set(String(row.source_id),String(row.grant_id));
+    }
+    return waiting;
+  }
   function fileRows(sourceId:string):MappedFile[]{
     return db.prepare(`SELECT f.path,f.language,f.service,f.blob_id AS blobId,b.facts
       FROM adaptive_map_files f JOIN adaptive_map_blobs b
@@ -511,8 +547,17 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
         pin(a.generation,generation);
         const nodes=nodePage(21,0,null,null);
         const now=Date.now(),sources=bindings();
-        return {generation,sources:sources.map(source=>source.expiresAt===null||source.expiresAt>now?source:
-          {...source,checkout:undefined,remote:undefined,deployment:undefined}),
+        const admitted=sources.filter(s=>s.expiresAt===null||s.expiresAt>now);
+        const sourceRefs=snapshotRefs(p,admitted),waiting=waitingSelections(admitted);
+        return {generation,sources:sources.map(source=>{
+          if(!admitted.includes(source))return {...source,checkout:undefined,remote:undefined,deployment:undefined};
+          if(!withdrawn(source))return source;
+          const note=waiting.has(source.id)?
+            'Tracking is waiting for a successful read. Research that includes project snapshots has incomplete coverage.':
+            'This reference is outside project snapshot research. Review a new selection to include it again.';
+          return {...source,gaps:[...source.gaps,note]};
+        }),
+          ...(Object.keys(sourceRefs).length&&{sourceRefs}),
           revisionComparisons:revisionComparisons(sources,now),nodes:nodes.slice(0,20),moreNodes:nodes.length>20};
       }
       case 'context.preview':return preview(a,generation);
@@ -532,6 +577,8 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     const current=bindings();
     const admitted=current.filter(binding=>binding.expiresAt===null||binding.expiresAt>Date.now());
     const sources=new Map(admitted.map(b=>[b.id,b]));
+    const refs=metadataOnly&&researchCoverage?snapshotRefs(p,admitted):undefined;
+    const labels=refs&&new Map(admitted.filter(s=>s.mode==='snapshot').map(s=>[s.id,snapshotLabel(s)]));
     const files=db.prepare(`SELECT f.source_id,f.path,f.evidence_id,b.id,
       CASE WHEN ? THEN '' ELSE substr(b.content,1,3600) END AS snippet,
       length(CAST(b.content AS BLOB)) AS bytes FROM adaptive_map_files f JOIN adaptive_map_blobs b
@@ -541,18 +588,20 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       const source=sources.get(String(file.source_id));
       if(!source||source.mode!=='snapshot')return [];
       return [{id:String(file.evidence_id),name:String(file.path),sourceId:source.id,kind:'file',text:String(file.snippet),
-        ...(metadataOnly&&researchCoverage&&{sourceVersion:source.version,expiresAt:source.expiresAt}),
+        ...(refs&&{sourceVersion:source.version,expiresAt:source.expiresAt,sourceRef:refs[source.id],sourceLabel:labels?.get(source.id)}),
         revision:hash(source.revision,file.id),bytes:Number(file.bytes),partial:source.gaps.length!==0}];
     });
     // A snapshot with gaps can have zero readable files. Research needs
     // that coverage signal even though there is no passage to retrieve.
     if(metadataOnly&&researchCoverage){
       const present=new Set(rows.map(row=>row.sourceId));
+      const waiting=waitingSelections(admitted);
       for(const source of admitted){
-        if(source.mode!=='snapshot'||!source.gaps.length||present.has(source.id))continue;
+        const pending=waiting.get(source.id);
+        if(!pending&&(source.mode!=='snapshot'||!source.gaps.length||present.has(source.id)))continue;
         rows.push({id:source.id,name:'',sourceId:source.id,kind:'coverage',text:'',bytes:0,
           sourceVersion:source.version,expiresAt:source.expiresAt,
-          revision:hash(source.revision,source.version,source.gaps),partial:true,coverageOnly:true});
+          revision:hash(source.revision,source.version,source.gaps,...(pending?[pending]:[])),partial:true,coverageOnly:true});
       }
     }
     return rows;

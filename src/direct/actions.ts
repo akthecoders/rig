@@ -139,13 +139,13 @@ export function compareActionsObservation(basis: ActionsBasis, input: unknown, n
 
 export type ActionsObservation = ReturnType<typeof compareActionsObservation>;
 
-export async function readActionsObservation(target: ActionsTarget, basis: ActionsBasis, abort: AbortSignal) {
+export async function readActionsObservation(target: ActionsTarget, basis: ActionsBasis, abort: AbortSignal, scope?:string) {
   const route = path(target);
   if (digest(target) !== digest(actionsTarget(basis, target.port))) invalid();
   const signal = AbortSignal.any([abort, AbortSignal.timeout(4000)]);
   try {
     signal.throwIfAborted();
-    const bytes = await relayBytes(target.port, route, signal);
+    const bytes = await relayBytes(target.port, route, signal, scope);
     signal.throwIfAborted();
     const raw = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
     const result = compareActionsObservation(basis, decodeIntegerRecord(raw));

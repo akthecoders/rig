@@ -8,6 +8,27 @@ const keys=(row,names)=>row&&typeof row==='object'&&!Array.isArray(row)&&
 const labels=['proposed','base','different'];
 const reason=row=>row.reason===undefined||typeof row.reason==='string'&&/^[a-z_]{1,100}$/.test(row.reason);
 
+// Display only. Accept the authenticated projection for the exact open
+// session and review. Never serialize a whole delivery or local binding.
+export function operatorReferenceText(record,binding){
+  const ref=record?.operatorReference,scope=ref?.scope,review=ref?.review;
+  const ids=['projectId','workItemId','taskId','sessionId'];
+  const uuid=value=>token(value)&&value[14]==='4'&&/[89ab]/.test(value[19]);
+  const revision=value=>typeof value==='string'&&/^[1-9][0-9]{0,17}$/.test(value);
+  if(!binding||!keys(ref,'profileId scope review')||!keys(scope,'projectId workItemId taskId sessionId deliveryId')||
+     !keys(review,'proofId expectedTaskRevision expectedRevision')||
+     !uuid(ref.profileId)||ref.profileId!==binding.profileId||ids.some(k=>!uuid(scope[k])||scope[k]!==binding[k])||
+     !uuid(scope.deliveryId)||scope.deliveryId!==record.deliveryId||
+     !uuid(review.proofId)||review.proofId!==record.proof?.proofId||
+     !revision(review.expectedTaskRevision)||review.expectedTaskRevision!==binding.taskRevision||
+     review.expectedTaskRevision!==record.bundle?.taskRevision||
+     !revision(review.expectedRevision)||review.expectedRevision!==record.revision||
+     record.status!=='reviewed'||record.proof.current!==true||record.evidenceBlock||record.bundle.snapshotRoot!==undefined||
+     record.reviewedChecks!==undefined&&!(Number.isSafeInteger(record.reviewedChecks?.expiresAt)&&record.reviewedChecks.expiresAt>Date.now()))
+    return;
+  return JSON.stringify(ref,null,2);
+}
+
 // The daemon checks the exact exported bytes. A recovery patch has its own
 // count and digest. Never borrow a claim from the full patch or Git readback.
 export function patchRehearsalSummary(patch){

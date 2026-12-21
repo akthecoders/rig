@@ -50,11 +50,15 @@ struct RigWorkspace: View {
     @State private var bootstrapped = false
     @State private var guiding = false
     @State private var importedTeaching: WebGuideImportScope?
+    @State private var beginSiteJourney = false
+    @State private var engineeringJourney = false
     @State private var adaptiveSheet: AdaptiveSheet?
     private var adaptive: AdaptiveClient? { adaptiveSheet?.client }
     @State private var adaptiveHost = AdaptiveWindowReference()
     @State private var settings = false
+    @State private var settingsSection: String?
     @State private var teamConnection: TeamConnectionScope?
+    @State private var knowledge:KnowledgeSession?
     @State private var navigationReview: NavigationReview?
     @State private var switchContext: SwitchContext?
     @State private var displayedSwitch: WorkspaceSwitch?
@@ -95,14 +99,14 @@ struct RigWorkspace: View {
     }
 
     private func openVoiceWork() {
-        guard importedTeaching == nil, !commands.presented, !voiceWork.presented,
+        guard knowledge == nil, importedTeaching == nil, !commands.presented, !voiceWork.presented,
               adaptive == nil, !settings, m.webGuide.attachmentID == nil else { return }
         dismissNavigation()
         voiceWork.present()
     }
 
     private func openCommands() {
-        guard importedTeaching == nil, !voiceWork.presented, !commands.presented, !settings,
+        guard knowledge == nil, importedTeaching == nil, !voiceWork.presented, !commands.presented, !settings,
               adaptive == nil, m.webGuide.attachmentID == nil else { return }
         dismissNavigation()
         commands.present()
@@ -113,20 +117,45 @@ struct RigWorkspace: View {
             guard outcome.count == 1, phase == .active,
                   !voiceWork.presented, !commands.presented, m.workVoice.idle,
                   !m.workVoice.microphoneOn, !m.workVoice.conversing,
-                  adaptive == nil, importedTeaching == nil, !settings, !m.legacy, !m.making,
+                  adaptive == nil, knowledge == nil, teamConnection == nil,
+                  importedTeaching == nil, !settings, !engineeringJourney, !m.legacy, !m.making,
                   m.choiceTask.isEmpty, m.proposed.isEmpty, navigationReview == nil,
                   m.navigationProposal == nil, m.workspaceSwitch == nil,
                   let host = adaptiveHost.window, request.window == ObjectIdentifier(host),
                   NSApp.keyWindow === host, host.attachedSheet == nil,
                   adaptiveSelection == request.selection,
                   request == CommandPanelRequest(request.page,model:m,workspace:!home) else {
-                m.notice = "The workspace changed. Open the panel again from Investigate."
+                m.notice = "The workspace changed. Request the panel again."
                 return
             }
+            if request.page == .knowledge || request.page == .discovery {
+                openKnowledge(tools:request.page == .discovery)
+                return
+            }
+            if let section = request.page.settingsSection {
+                settingsSection = section
+                openSettings()
+                return
+            }
+            if request.page == .journey {
+                m.voice.cancel()
+                m.guide.revoke()
+                engineeringJourney = true
+                return
+            }
+            if request.page == .teaching || request.page == .siteJourney {
+                guard let scope = WebGuideImportScope(model:m) else {
+                    m.notice = "Open a private task before teaching a browser procedure."
+                    return
+                }
+                openTeaching(scope,site:request.page == .siteJourney)
+                return
+            }
+            guard let page = request.page.adaptive else { return }
             m.voice.cancel()
             m.guide.revoke()
             adaptiveSheet = AdaptiveSheet(client:AdaptiveClient(m,project:request.selection.project,
-                                                                work:request.selection.work,initial:request.page,host:host,
+                                                                work:request.selection.work,initial:page,host:host,
                                                                 guidance:voiceWork.takePanelGuidance(for:request)))
             return
         }
@@ -460,6 +489,28 @@ struct RigWorkspace: View {
         settings = true
     }
 
+    private func openTeaching(_ scope:WebGuideImportScope,site:Bool) {
+        guard canAttachFixture, m.guide.foreground, !m.busy, m.webGuide.attachmentID == nil,
+              WebGuideImportScope(model:m) == scope else { return }
+        dismissNavigation()
+        m.guide.revoke()
+        if voiceWork.presented { voiceWork.end(close:true) }
+        m.voice.cancel()
+        guiding = false
+        companion = false
+        beginSiteJourney = site
+        importedTeaching = scope
+    }
+
+    private func openKnowledge(tools:Bool) {
+        guard connectionAvailable, knowledge == nil, teamConnection == nil, !m.busy,
+              m.guide.foreground, m.webGuide.attachmentID == nil, let selection = adaptiveSelection,
+              m.capabilities.contains(tools ? "toolCatalog.v1" : "onboarding.v1") else { return }
+        m.voice.cancel()
+        m.guide.revoke()
+        knowledge = KnowledgeSession(m,selection:selection,tools:tools)
+    }
+
     init(model: RigState = RigState(), assistant: Bool = true, target: TaskWindowTarget? = nil) {
         _m = State(initialValue:model)
         let voice = VoiceWorkspaceSession(model)
@@ -577,7 +628,8 @@ struct RigWorkspace: View {
                     HSplitView {
                         Group {
                             if let importedTeaching, importedTeaching == WebGuideImportScope(model: m) {
-                                WebGuideImportedTeaching(model: m, scope: importedTeaching, close: { self.importedTeaching = nil })
+                                WebGuideImportedTeaching(model: m, scope: importedTeaching, close: { self.importedTeaching = nil },
+                                                         beginSiteJourney:beginSiteJourney)
                             } else if canAttachFixture && m.webGuide.attachmentID != nil {
                                 GuidedFixtureTab(model:m)
                             } else {
@@ -836,11 +888,20 @@ struct RigWorkspace: View {
                 AdaptiveWorkspace(client:sheet.client)
             }
         }
-        .sheet(isPresented: $settings, onDismiss: { Task { await refreshVoiceSettings() } }) {
-            NativeSettingsSheet(onReview: reviewSettingsTarget)
+        .sheet(isPresented: $settings, onDismiss: { settingsSection = nil; Task { await refreshVoiceSettings() } }) {
+            NativeSettingsSheet(onReview:reviewSettingsTarget,initialSection:settingsSection)
         }
+        .sheet(isPresented:$engineeringJourney) {
+            EngineeringJourneyView(m:m,investigation:m.sourceFiles.proposal)
+        }
+        .onChange(of:currentSwitchContext) { _,_ in engineeringJourney = false }
         .sheet(item:$teamConnection) { scope in
             TeamConnection(model:m,scope:scope,available:{ teamConnection?.id == scope.id && connectionAvailable })
+        }
+        .sheet(item:$knowledge) { session in
+            KnowledgePanel(client:session,available:{
+                knowledge === session && connectionAvailable && adaptiveSelection == session.selection
+            })
         }
         .sheet(isPresented:Binding(get:{ !m.choiceTask.isEmpty },set:{ if !$0 { m.dismissSessionChoices() } })) {
             sessionPicker
@@ -948,14 +1009,7 @@ struct RigWorkspace: View {
                         }
                         if let scope = WebGuideImportScope(model: m) {
                             Button("Teach from local pages…") {
-                                guard m.guide.foreground, !m.busy, WebGuideImportScope(model: m) == scope else { return }
-                                dismissNavigation()
-                                m.guide.revoke()
-                                voiceWork.end(close: true)
-                                m.voice.cancel()
-                                guiding = false
-                                companion = false
-                                importedTeaching = scope
+                                openTeaching(scope,site:false)
                             }
                         }
                         Text("Serves three synthetic pages on this Mac while attached.")
@@ -1056,6 +1110,18 @@ struct RigWorkspace: View {
                     }
                 } label: { Label("Investigate",systemImage:"scope") }
                     .menuStyle(.borderlessButton).fixedSize().help("Research and investigate work")
+            }
+            if m.capabilities.contains("onboarding.v1"), adaptiveSelection != nil {
+                Menu {
+                    Button("Add knowledge…",systemImage:"books.vertical") { openKnowledge(tools:false) }
+                        .accessibilityIdentifier("rig.knowledge.open")
+                    if m.capabilities.contains("toolCatalog.v1") {
+                        Button("Discover tools…",systemImage:"wrench.and.screwdriver") { openKnowledge(tools:true) }
+                            .accessibilityIdentifier("rig.discovery.open")
+                    }
+                } label: { Label("Knowledge",systemImage:"books.vertical") }
+                .menuStyle(.borderlessButton).fixedSize().help("Add knowledge or review device tools")
+                .disabled(!connectionAvailable || m.busy || m.webGuide.attachmentID != nil || teamConnection != nil)
             }
             Button("Settings", systemImage: "gearshape", action: openSettings).labelStyle(.iconOnly).help("Rig Settings")
             if home {

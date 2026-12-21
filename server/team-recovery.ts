@@ -2,11 +2,12 @@
 // inert ledger outside the simulated service failure. No endpoint or cutover.
 import {binding, bytesDigest, digest, fields, object, requireThat, validId, type Identity} from './team-access.ts';
 import {grantFingerprints, rosterFingerprints} from './recovery-authority.ts';
-import type {FixtureLedger} from './ledger.ts';
+import type {FixtureLedger,Interruption} from './ledger.ts';
 import {reconcileRestored} from './team-runs.ts';
-import {bump, type State} from './team-state.ts';
+import {bump, type State, type Store} from './team-state.ts';
 import {sweepIntake} from './team-intake.ts';
 import {privatePaths, publishArtifact, readArtifact, type RecoveryPaths} from './recovery-files.ts';
+import {provisioned} from './failover-authority.ts';
 
 const interval = 300_000;
 type Snapshot = {at:number; watermark:number; state:State};
@@ -26,7 +27,7 @@ function projectHistory(s:State, actors:Identity[], ledger:FixtureLedger, prior:
   const retired=[...new Set([...prior,...grantFingerprints(s.orgId,actors)])].sort();
   requireThat(retired.length<=65536,'INCOMPLETE_HISTORY',409);
   return {
-    actors: roster, retired,
+    actors: roster, retired, stateDigest:digest(s),
     boards:Object.entries(s.boards??{}).map(([projectId,board])=>({projectId,hash:digest(board),
       withdrawn:structuredClone(board.withdrawn),revision:board.revision})),
     head: ledger.head(s.orgId),
@@ -44,7 +45,22 @@ function projectHistory(s:State, actors:Identity[], ledger:FixtureLedger, prior:
 }
 type History = ReturnType<typeof projectHistory>;
 
-export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>number, paths?:RecoveryPaths) {
+// The operator retains this position separately from the two artifacts.
+// A journal head alone cannot identify a newer offboarding or withdrawal.
+function position(orgId:string,incarnation:string,sequence:number,witnessDigest:string,backupDigest:string,latest:History){
+  const {head,stateDigest,actors,retired,boards,lifecycle}=latest;
+  const revocationDigest=digest(['fixture.revocations.v1',orgId,incarnation,actors,retired,lifecycle,boards]);
+  return {version:1 as const,orgId,incarnation,sequence,head,stateDigest,witnessDigest,backupDigest,revocationDigest};
+}
+export type RecoveryPosition=ReturnType<typeof position>;
+
+function resetRoster(actors:Identity[]):Identity[]{
+  return actors.map(a=>({...structuredClone(a),credentialVersion:bump(a.credentialVersion),
+    visibilityVersion:bump(a.visibilityVersion),grants:[]}));
+}
+
+export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>number, paths?:RecoveryPaths,
+  prior?:RecoveryPosition) {
   const epoch = ledger.epoch(org);
   let backupHash = '', historyHash = '', stopped = false;
   const files = paths && privatePaths(paths);
@@ -54,6 +70,20 @@ export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>num
   // The fixture simulates a separate private replica. Keep the authoritative
   // board image out of the public history and replace it on every acknowledgement.
   let replica:State['boards'];
+  if(prior!==undefined){
+    requireThat(files&&prior.orgId===org&&prior.incarnation===epoch,'STALE_RECOVERY_WITNESS',409);
+    const saved=readCold(org,files,prior.witnessDigest);
+    requireThat(saved.epoch===epoch&&saved.history.head===ledger.head(org)&&
+      digest(position(org,epoch,saved.sequence,prior.witnessDigest,saved.backupDigest,saved.history))===digest(prior),
+      'STALE_RECOVERY_WITNESS',409);
+    latest=saved.history;
+    replica=saved.replica;
+    backupDigest=saved.backupDigest;
+    witnessDigest=prior.witnessDigest;
+    backupHash=digest(saved.copy);
+    historyHash=digest(latest);
+    sequence=saved.sequence;
+  }
   function publishWitness() {
     if (!files || !latest) return;
     // A publication failure invalidates this writer instance. Do not return
@@ -68,14 +98,33 @@ export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>num
       ledger.checkAuthority(org,actors,state) === epoch, 'WRITER_FENCED', 409);
   }
   return {
-    // In disk mode the old pin must become unusable before the primary
-    // transaction starts. An ambiguous COMMIT leaves the witness incomplete.
+    assertWritable(state:State) {
+      checkOrigin(state);
+      requireThat(!mutationPending,'INCOMPLETE_HISTORY',409);
+      if(files&&latest)requireThat(latest.stateDigest===digest(state)&&latest.head===ledger.head(org),
+        'STALE_RECOVERY_WITNESS',409);
+    },
+    // An issuer change or a new withdrawal cannot be undone by recovering
+    // an earlier position, even if the interrupted SQL write rolled back.
+    priorForReservation(state:State,actors:Identity[]){
+      if(!latest||!witnessDigest||!backupDigest||latest.head!==ledger.head(org))return;
+      const prior=position(org,epoch,sequence,witnessDigest,backupDigest,latest);
+      const next=projectHistory(state,actors,ledger,latest.retired);
+      if(position(org,epoch,sequence,witnessDigest,backupDigest,next).revocationDigest===prior.revocationDigest)
+        return prior;
+    },
+    // In retained mode the independent ledger already fences the prior
+    // witness. Keep the exact files until the database reply. The standalone
+    // rehearsal still has to invalidate its only witness directly.
     beginMutation() {
       if (!files) return;
       requireThat(!stopped && !mutationPending && ledger.checkAuthority(org) === epoch, 'RECOVERY_REQUIRED', 409);
       try {
-        witnessDigest = publishArtifact(files.witnessPath, {schemaVersion:2, kind:'fixture-recovery-witness',
-          org, epoch, sequence:++sequence, phase:'pending'}, witnessDigest);
+        const retained=ledger.servicePosition(org);
+        if(retained)requireThat(retained.epoch===epoch&&'pending' in retained.value&&retained.value.pending,
+          'MUTATION_FENCE_REQUIRED',409);
+        else witnessDigest = publishArtifact(files.witnessPath, {schemaVersion:2, kind:'fixture-recovery-witness',
+            org, epoch, sequence:++sequence, phase:'pending'}, witnessDigest);
         mutationPending = true;
       } catch (error) { stopped = true; witnessDigest = undefined; throw error; }
     },
@@ -93,6 +142,9 @@ export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>num
     snapshot(state:State):Snapshot {
       checkOrigin(state);
       requireThat(!mutationPending, 'INCOMPLETE_HISTORY', 409);
+      // Never restamp an older row with a current time or journal head.
+      if(files&&latest)requireThat(latest.stateDigest===digest(state)&&latest.head===ledger.head(org),
+        'STALE_RECOVERY_WITNESS',409);
       const copy = {at:clock(), watermark:ledger.head(org), state:structuredClone(state)};
       if (files) {
         try {
@@ -107,6 +159,11 @@ export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>num
     currentWitnessDigest() {
       requireThat(files && !mutationPending && backupDigest && witnessDigest, 'INCOMPLETE_HISTORY', 409);
       return witnessDigest;
+    },
+    currentPosition():RecoveryPosition {
+      requireThat(files && !mutationPending && backupDigest && witnessDigest && latest &&
+        ledger.checkAuthority(org)===epoch && ledger.head(org)===latest.head,'INCOMPLETE_HISTORY',409);
+      return position(org,epoch,sequence,witnessDigest,backupDigest,latest);
     },
     stop() {
       requireThat(!stopped && !mutationPending && latest && backupHash, 'INCOMPLETE_HISTORY', 409);
@@ -127,8 +184,49 @@ export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>num
   };
 }
 
+// Pair one controlled organization's store with its independent witness.
+// The store acquires the row and runs a synchronous transition before
+// writing. A rejected transition can roll back without invalidating the
+// previous pin. Once the transition is accepted the old pin is unusable,
+// even when the UPDATE or COMMIT reply is lost.
+export function witnessedStore(orgId:string,store:Store,actors:Identity[],witness:ReturnType<typeof serviceRehearsal>,
+  retention?:{assertCurrent:(state:State)=>void;reserve:(prior?:RecoveryPosition)=>void;retain:(position:RecoveryPosition)=>void}):Store{
+  let tail=Promise.resolve();
+  const roster=()=>actors.filter(a=>a.orgId===orgId);
+  function enqueue<T>(org:string,run:()=>Promise<{state:State;roster:Identity[];value:T}>){
+    const result=tail.then(async()=>{
+      requireThat(org===orgId,'WRITER_FENCED',409);
+      const committed=await run();
+      requireThat(digest(roster())===digest(committed.roster),'UNKNOWN_AUTHORITY',409);
+      witness.acknowledge(committed.state,committed.roster);
+      if(retention){
+        witness.snapshot(committed.state);
+        retention.retain(witness.currentPosition());
+      }
+      return committed.value;
+    });
+    tail=result.then(()=>{},()=>{});
+    return result;
+  }
+  function capture<T>(s:State,epoch:string,transition:()=>T){
+    requireThat(s.orgId===orgId&&s.incarnation===epoch,'WRITER_FENCED',409);
+    retention?.assertCurrent(s);
+    witness.assertWritable(s);
+    const value=transition();
+    retention?.reserve(witness.priorForReservation(s,roster()));
+    witness.beginMutation();
+    return {value,state:structuredClone(s),roster:structuredClone(roster())};
+  }
+  const {mutateTimed}=store;
+  return {
+    mutate:(org,epoch,write)=>enqueue(org,()=>store.mutate(org,epoch,state=>capture(state,epoch,()=>write(state)))),
+    ...(mutateTimed?{mutateTimed:<T>(org:string,epoch:string,write:(s:State,now:number)=>T)=>
+      enqueue(org,()=>mutateTimed(org,epoch,(state,now)=>capture(state,epoch,()=>write(state,now))))}:{})
+  };
+}
+
 function recoverState(org:string, ledger:FixtureLedger, clock:()=>number, epoch:string, copy:Snapshot,
-  independent:History, replica:State['boards'],witness:string) {
+  independent:History, replica:State['boards'],witness:string,actors=resetRoster(independent.actors)) {
   const now = clock(), age = now - copy.at;
   requireThat(epoch === ledger.checkAuthority(org,independent.actors,copy.state), 'RECOVERY_REQUIRED', 409);
   requireThat(age >= 0 && age <= interval, 'INVALID_SNAPSHOT', 409);
@@ -161,12 +259,6 @@ function recoverState(org:string, ledger:FixtureLedger, clock:()=>number, epoch:
   }
   s.events = s.events.filter(e => !changed.has(String(e.projectId)));
   s.visibility = bump(s.visibility);
-  const actors = structuredClone(independent.actors);
-  for (const a of actors) {
-    a.credentialVersion = bump(a.credentialVersion);
-    a.visibilityVersion = bump(a.visibilityVersion);
-    a.grants = []; // A new grant requires fresh confirmation.
-  }
   // rotate() validates journal continuity and fences the old writer. Any
   // subsequent failure leaves both service incarnations unavailable.
   reconcileRestored(s, ledger, copy.watermark, now, {epoch, head:independent.head,
@@ -211,8 +303,7 @@ function recoverState(org:string, ledger:FixtureLedger, clock:()=>number, epoch:
 
 // Only a pin independently retained after the final acknowledged operation
 // establishes currency. The backup and witness cannot attest to themselves.
-export function recoverColdRehearsal(org:string, ledger:FixtureLedger, clock:()=>number,
-  paths:RecoveryPaths, expectedWitnessDigest:string) {
+function readCold(org:string,paths:RecoveryPaths,expectedWitnessDigest:string) {
   requireThat(validId(org) && typeof expectedWitnessDigest === 'string' &&
     /^[0-9a-f]{64}$/.test(expectedWitnessDigest), 'CURRENT_WITNESS_REQUIRED', 409);
   const files = privatePaths(paths);
@@ -231,5 +322,79 @@ export function recoverColdRehearsal(org:string, ledger:FixtureLedger, clock:()=
     record.copy.state.orgId === org && record.copy.state.incarnation === record.epoch, 'INVALID_SNAPSHOT', 409);
   const copy = record.copy as Snapshot;
   const history = witness.latest as History;
-  return recoverState(org, ledger, clock, witness.epoch, copy, history, witness.replica as State['boards'],expectedWitnessDigest);
+  return {epoch:witness.epoch,copy,history,replica:witness.replica as State['boards'],
+    sequence:Number(witness.sequence),backupDigest:bytesDigest(backup)};
+}
+
+export function recoverColdRehearsal(org:string, ledger:FixtureLedger, clock:()=>number,
+  paths:RecoveryPaths, expectedWitnessDigest:string) {
+  const {epoch,copy,history,replica}=readCold(org,paths,expectedWitnessDigest);
+  return recoverState(org,ledger,clock,epoch,copy,history,replica,expectedWitnessDigest);
+}
+
+// Local preflight has no database authority. During installation repeat
+// these checks under the primary lock and journal transaction.
+function pinned(ledger:FixtureLedger,paths:RecoveryPaths,expected:RecoveryPosition,now:number,maxLossMs:number,
+  interruption?:Interruption){
+  const {orgId,witnessDigest}=expected;
+  const retained=ledger.servicePosition(orgId);
+  const prior=interruption&&ledger.interruptedPosition(orgId);
+  requireThat(prior?digest(prior.interruption)===digest(interruption)&&digest(prior.position)===digest(expected):
+    !retained||retained.epoch===expected.incarnation&&digest(retained.value)===digest(expected),
+    'STALE_RECOVERY_WITNESS',409);
+  const {epoch,copy,history,replica,sequence,backupDigest}=readCold(orgId,paths,witnessDigest);
+  requireThat(digest(position(orgId,epoch,sequence,witnessDigest,backupDigest,history))===digest(expected)&&
+    ledger.checkAuthority(orgId)===epoch&&ledger.head(orgId)===history.head,
+    'STALE_RECOVERY_WITNESS',409);
+  requireThat(Number.isSafeInteger(maxLossMs)&&maxLossMs>=0&&maxLossMs<=interval&&
+    Number.isSafeInteger(now)&&Number.isSafeInteger(copy.at)&&now>=copy.at&&now-copy.at<=maxLossMs,
+    'INVALID_SNAPSHOT',409);
+  if(prior)requireThat(copy.at<=prior.interruption.reservedAt&&prior.interruption.reservedAt<=now&&copy.watermark===expected.head&&
+    digest(copy.state)===expected.stateDigest,'STALE_RECOVERY_WITNESS',409);
+  return {epoch,copy,history,replica};
+}
+export function inspectInterruptedWrite(ledger:FixtureLedger,paths:RecoveryPaths,installed:State,now:number){
+  const {position,interruption}=ledger.interruptedPosition(installed.orgId);
+  const {epoch}=pinned(ledger,paths,position,now,interval,interruption);
+  requireThat(digest(installed)===position.stateDigest&&ledger.checkAuthority(installed.orgId,undefined,installed)===epoch,
+    'STALE_RECOVERY_WITNESS',409);
+  return {position,interruption};
+}
+function replacementRoster(history:History,actors:Identity[],now:number){
+  // The issuer supplies a complete replacement roster. Bind the same
+  // principals, devices, policy and memberships. Permit explicit
+  // offboarding and independently advanced credential versions only.
+  const prior=new Map(history.actors.map(a=>[binding(a),a]));
+  for(const actor of actors){
+    const old=prior.get(binding(actor));
+    requireThat(old&&prior.delete(binding(actor))&&(!actor.active||old.active&&old.expiresAt>now)&&
+      BigInt(actor.credentialVersion)>BigInt(old.credentialVersion)&&
+      BigInt(actor.visibilityVersion)>BigInt(old.visibilityVersion)&&actor.expiresAt<=old.expiresAt&&
+      digest(actor)===digest({...old,active:actor.active,credentialVersion:actor.credentialVersion,
+        visibilityVersion:actor.visibilityVersion,expiresAt:actor.expiresAt,grants:[]}), 'UNKNOWN_AUTHORITY',409);
+  }
+  requireThat(prior.size===0,'UNKNOWN_AUTHORITY',409);
+}
+export function reviewReplacement(ledger:FixtureLedger,paths:RecoveryPaths,expected:RecoveryPosition,
+  actors:Identity[],now:number,maxLossMs:number,interruption?:Interruption){
+  const {history}=pinned(ledger,paths,expected,now,maxLossMs,interruption);
+  replacementRoster(history,actors,now);
+}
+
+// Caller owns the exclusive organization row lock. No older witness
+// without a commitment to the live row can be used for a handoff.
+export function recoverPinnedOrganization(ledger:FixtureLedger,paths:RecoveryPaths,expected:RecoveryPosition,
+  installed:State,actors:Identity[],now:number,maxLossMs:number,approval:string,permit?:object,interruption?:Interruption){
+  const {orgId}=expected;
+  const {epoch,copy,history,replica}=pinned(ledger,paths,expected,now,maxLossMs,interruption);
+  requireThat(ledger.checkAuthority(orgId,undefined,installed)===epoch&&digest(installed)===history.stateDigest,
+    'STALE_RECOVERY_WITNESS',409);
+  if(permit){
+    requireThat(provisioned(permit,approval,actors),'UNKNOWN_AUTHORITY',409);
+    replacementRoster(history,actors,now);
+  }else{
+    const identities=(roster:Identity[])=>digest(roster.map(digest).sort());
+    requireThat(identities(actors)===identities(resetRoster(history.actors)), 'UNKNOWN_AUTHORITY',409);
+  }
+  return recoverState(orgId,ledger,()=>now,epoch,copy,history,replica,approval,actors);
 }

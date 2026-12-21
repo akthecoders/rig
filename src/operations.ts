@@ -4,19 +4,21 @@ import {adaptiveChanges,adaptiveFields} from './adaptive-operations.ts';
 export function cancellableTimeout(operation:string,input?:{report?:unknown}){
   switch(operation){
     case 'sync.status':return input?.report==='recovery'?8500:undefined;
+    case 'guide.journeyRead':return 8800;
+    case 'discovery.task':return 16000;
     case 'incident.updates':return 4600;
     case 'incident.metricReview':case 'incident.metricRead':case 'delivery.pullReview':case 'delivery.pullRead':
     case 'delivery.branchReview':case 'delivery.branchRead':
     case 'incident.pagerReview':case 'incident.pagerRead':
     case 'incident.logReview':case 'incident.logRead':case 'delivery.actionsReview':case 'delivery.actionsRead':return 8500;
     case 'delivery.changeSuggest':case 'delivery.repairSuggest':return 68_000;
-    case 'assistant.drive':case 'research.select':case 'research.answer':
+    case 'onboarding.compare':case 'onboarding.advice':case 'discovery.inspect':case 'assistant.drive':case 'research.select':case 'research.answer':
     case 'research.resources':case 'research.resourceRead':case 'research.directReview':case 'research.directRead':
-    case 'goal.options':case 'goal.resourcePreview':case 'context.revisionPreview':case 'delivery.changePreview':return 62_000;
+    case 'goal.options':case 'goal.resourcePreview':case 'context.revisionPreview':case 'context.forgeRead':case 'delivery.changePreview':return 62_000;
   }
 }
 // Shared by the socket client and daemon. Unknown operations are never writes.
-export const changes=new Set([...adaptiveChanges,'assistant.voiceConfirm','assistant.commandConfirm',
+export const changes=new Set([...adaptiveChanges,'onboarding.save','onboarding.withdraw','onboarding.playbook','discovery.save','discovery.forget','discovery.feedback','assistant.voiceConfirm','assistant.commandConfirm',
   'preference.dismiss','preference.forget','preference.configure','preference.observe','assistant.keep',
   'journey.start','journey.review','journey.submit','guide.template.save','guide.template.remove','folder.import','file.import','file.replace','file.remove','file.saveDraft','file.discardDraft',
   'home.save','sync.link','sync.unlink','catalog.feedback','lab.seed','lab.read','lab.access','work.create','task.create','session.open','work.saveDraft','work.rebaseDraft','work.review','work.save','work.discardDraft',
@@ -24,10 +26,20 @@ export const changes=new Set([...adaptiveChanges,'assistant.voiceConfirm','assis
   'thread.create','thread.reply','thread.resolve','thread.reopen','thread.reattach','suggestion.prepare','suggestion.decide',
   'project.add','project.relink','project.archive','project.delete','knowledge.decide'
 ]);
-export function localOnly(op:string){return op==='assistant.commandConfirm'||op==='assistant.voiceConfirm'||adaptiveChanges.has(op)||changes.has(op)&&/^(?:sync\.(?:link|unlink)$|assistant\.keep$|(?:journey|guide|folder|preference|file|home|work|flow|thread|document|suggestion)\.)/.test(op)}
+export function localOnly(op:string){return op==='assistant.commandConfirm'||op==='assistant.voiceConfirm'||adaptiveChanges.has(op)||changes.has(op)&&/^(?:sync\.(?:link|unlink)$|assistant\.keep$|(?:onboarding|discovery|journey|guide|folder|preference|file|home|work|flow|thread|document|suggestion)\.)/.test(op)}
 export const scope='workItemId taskId sessionId';
 const pullSelection=scope+' deliveryId expectedRevision expectedTaskRevision proofId branchPolicyFileId pipelineFileId';
-export const allowed:Record<string,string>={...adaptiveFields,
+export const onboardingFields:Record<string,string>={
+  'onboarding.compareReview':'sourceId revision sectionId query','onboarding.compare':'sourceId revision sectionId query previewId',
+  'onboarding.adviceReview':'query basis purpose','onboarding.advice':'query basis purpose previewId',
+  'onboarding.list':'','onboarding.get':'sourceId revision','onboarding.preview':'entry',
+  'onboarding.save':'entry review reviewedFactIds','onboarding.withdraw':'sourceId expectedRevision','onboarding.brief':'query',
+  'onboarding.playbook':scope+' expectedTaskRevision query basis definition',
+  'discovery.list':'query','discovery.scan':'locations','discovery.inspect':'review id',
+  'discovery.save':'review decisions','discovery.forget':'basis id stamp','discovery.feedback':'basis id stamp useful'
+};
+export const allowed:Record<string,string>={...adaptiveFields,...onboardingFields,
+  'discovery.task':scope+' sources revision pin remaining bytes count',
   'delivery.branchReview':pullSelection+' port','delivery.branchRead':pullSelection+' branchToken',
   'delivery.actionsReview':pullSelection+' port','delivery.actionsRead':pullSelection+' actionsToken',
   'incident.pagerReview':scope+' basis target','incident.pagerRead':scope+' basis pagerToken',
@@ -74,13 +86,14 @@ export const allowed:Record<string,string>={...adaptiveFields,
   'assistant.keep':scope+' expectedRevision expectedTaskRevision style',
   'team.pattern':'expectedView expectedRevision patternId level teamId decision',
   'research.stage':'turnId action question scope dataset',
-  'team.list':'','team.assign':'expectedView expectedRevision title kind teamId ownerId intakeRef',
+  'team.list':'briefTaskId','team.assign':'expectedView expectedRevision title kind teamId ownerId intakeRef',
   'team.handoff':'expectedView expectedRevision taskId teamId ownerId intakeRef',
-  'team.propose':'expectedView expectedRevision taskId kind title text sourceId sourceRevision replaces',
-  'team.promote':'expectedView expectedRevision knowledgeId','team.withdraw':'expectedView expectedRevision sourceId',
+  'team.propose':'expectedView expectedRevision taskId kind title text sourceId sourceRevision replaces audience',
+  'team.promote':'expectedView expectedRevision knowledgeId audienceReview','team.withdraw':'expectedView expectedRevision sourceId',
   'journey.get':scope,'journey.start':scope+' kind expectedTaskRevision ticketFileId expectedRevision',
   'journey.submit':scope+' stage text expectedRevision fileIds investigationId verdict',
   'journey.review':scope+' expectedRevision decision stage reviewToken note',
+  'guide.journeyPolicy':scope,'guide.journeyRead':scope+' grantId origin path',
   'guide.template.list':scope+' kind',
   'guide.template.save':scope+' kind expectedTaskRevision name steps templateId expectedRevision',
   'guide.template.remove':scope+' kind expectedTaskRevision templateId expectedRevision',

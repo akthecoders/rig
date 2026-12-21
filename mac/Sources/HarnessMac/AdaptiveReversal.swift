@@ -5,6 +5,7 @@ import SwiftUI
 struct AdaptiveReversalView: View {
     let c: AdaptiveClient
     let draft: Record
+    let hideReference: @MainActor () -> Void
     let reload: @MainActor () async throws -> Void
 
     @State private var preview: Record = [:]
@@ -64,6 +65,7 @@ struct AdaptiveReversalView: View {
         guard available, !uncertain, !digest.isEmpty, approved.isEmpty else { return }
         c.perform {
             guard available, digest == preview.str("previewDigest") else { return }
+            hideReference()
             uncertain = true
             let value = try await c.call("delivery.reversalReview",target.plus(["previewDigest":digest]),task:true)
             guard value["recovered"] as? Bool != true, available, matches(value),

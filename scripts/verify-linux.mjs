@@ -17,6 +17,8 @@ function archive(){
   const lock=json('package-lock.json');
   assert.deepEqual(lock.packages[''].dependencies,json('package.json').dependencies);
   const inputs=['rig','install','package.json','package-lock.json','src','ui/workspace',
+    'scripts/incident-envelope.ts','scripts/producer-result.ts','scripts/rollout-observation.ts',
+    'scripts/mcp-gateway.ts','scripts/provider-relay.ts','scripts/private-pipe.ts',
     'scripts/setup.ts','scripts/node-runtime.sh','scripts/build-folder.mjs','scripts/web.ts','scripts/private-runtime.ts','scripts/voice.ts','scripts/natural-voice.ts','scripts/voice-models.sh',
     'server/pattern-catalog.ts','fixtures/events.ts','fixtures/mcp.ts','fixtures/lab/seeds.ts','fixtures/lab/services.ts','fixtures/org/people.ts',
     'docs/examples/media-scenario.json','docs/examples/work-scenario.json',
@@ -38,6 +40,7 @@ function archive(){
       assert.ok(info.isDirectory()||info.isFile(),'Refusing links or special files.');
       assert.doesNotMatch(local,/(^|\/)\.(?:env|git|npmrc|netrc|ssh|aws)(?:$|[./])/);
       if(name==='src'&&local!=='src/folder-helper.c')assert.match(local,info.isDirectory()?/^src(?:\/[\w-]+)*$/:/^src\/(?:[\w-]+\/)*[\w-]+\.(?:ts|mjs)$/);
+      if(local==='ui/workspace/private-panels.d.ts'||local==='ui/workspace/checkout-readback.d.ts')return false;
       if(name==='ui/workspace'&&info.isFile()&&local!=='ui/workspace/settings.intake.js')
         assert.match(local,/^ui\/workspace\/[\w-]+\.(?:js|css|html)$/);
       if(name.startsWith('node_modules/'))assert.ok(!relative(source,path).split(sep).includes('node_modules'));
@@ -66,7 +69,9 @@ async function verify(){
   assert.equal(process.getuid(),1000);
   assert.equal(process.versions.node,'24.24.0');
   assert.ok(Object.values(networkInterfaces()).flat().every(n=>n.internal));
-  for(const name of ['/var/run/docker.sock','/runtime/.git','/runtime/node_modules/typescript','/runtime/test','/runtime/mac']){
+  // TypeScript powers the local draft checks and is pinned by the runtime lock.
+  assert.ok(lstatSync('/runtime/node_modules/typescript/lib/typescript.js').isFile());
+  for(const name of ['/var/run/docker.sock','/runtime/.git','/runtime/node_modules/esbuild','/runtime/test','/runtime/mac']){
     assert.ok(!existsSync(name));
   }
   const env={PATH:'/usr/local/bin:/usr/bin:/bin',HOME:'/tmp/home',HARNESS_HOME:'/tmp/profile',TMPDIR:'/tmp',

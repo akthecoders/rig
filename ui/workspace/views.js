@@ -92,7 +92,7 @@ export function home(state){
     'aNode '+(i%2?'east':'west')+' '+(types[task.kind]?task.kind:'local'),i,taskTitle(task)+' · '+taskLabel(task))).join('');
   const tabs=Object.entries(assistantLayouts).map(([id,[label,glyph]])=>
     `<button type="button" data-act="layout" data-i="${id}" aria-pressed="${layout===id}">${ic(glyph,15)}${label}</button>`).join('');
-  const empty=tasks.length?'':`<div class="aSuggestions aStart">${nav(projectName?'task':'project','plus',projectName?'New task':'Create a project')}${mode.central?nav('directory','web','Shared projects'):nav('relay','build','Explore Relay')}</div>`;
+  const empty=tasks.length?'':`<div class="aSuggestions aStart">${nav(projectName?'task':'project','plus',projectName?'New task':'Create a project')}${state.onboardingAvailable?nav('onboard','book','Add knowledge'):''}${mode.central?nav('directory','web','Shared projects'):nav('relay','build','Explore Relay')}</div>`;
   const right=layout==='command'?['service']:pins;
   return `<div id="studio" class="aMode unight aStudy ${paused?'aStill':''}" data-layout="${layout}">
     <canvas id="aStars" aria-hidden="true"></canvas>

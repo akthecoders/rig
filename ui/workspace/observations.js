@@ -292,6 +292,11 @@ function actionsComparison(r,g){
 
 // A disclosure owns its request and ticket. No observation becomes part of
 // the thread, assistant context, task status, saved CI or incident history.
+export function relayScopeMessage(error){
+  const message='Check the paired project and ask for a current relay pairing before reviewing again.';
+  return error?.message===message?message:undefined;
+}
+
 export function mountObservation(host,{basis,pull,logs=false,actions=false,branch=false,pager=false,call,current,lost}){
   if(!host)return;
   const incident=!pull,initial=incident?'metric':'pull';
@@ -319,10 +324,15 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
     actions:'Compare the latest reported run with the selected version 2 history. This reads run metadata only. No job execution or retry.',
     branch:'Compare required check names on the reviewed base branch. The GET identifies the repository and branch. App identity, protection revision and effective rules remain unverified.'
   };
+  const upstream={
+    pull:'The Rig relay may make up to 10 GitHub GETs to compare repository access, both branch tips, the pull request and base protection.',
+    actions:'The Rig relay may make up to 4 GitHub GETs to compare repository access and the workflow run.',
+    branch:'The Rig relay may make up to 6 GitHub GETs to compare repository access, the base tip and branch protection.'
+  };
   host.innerHTML=`<details class="relayReview" data-relay="${initial}" data-relay-selection="${initial}">
     <summary>${incident?'Inspect a Prometheus window':'Compare a GitHub pull request'}${modes.slice(1).map(mode=>' or '+names[mode]).join('')}</summary>
     <p><span data-relay-hint>${hints[initial]}</span>
-      Only the reviewed GET goes to your local relay. No credentials or work text are sent.</p>
+      Rig sends one reviewed local GET without work text. A paired relay receives its session authorization.</p>
     <form class="relayForm" autocomplete="off">
       <div class="relayFields">${choice}${field('port','Local relay port',true,'inputmode="numeric" pattern="[1-9][0-9]{3,4}" maxlength="5"')}
         ${pagerFields}${incident?field('metric','Metric')+category+field('service','Service')+field('environment','Environment')+
@@ -337,7 +347,7 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
     </form>
     <div role="status" data-relay-status></div>
     <div data-relay-comparison></div>
-    <div class="actions"><button class="ub mainact" type="button" data-action="relay-read" hidden>Read once</button>
+    <div class="actions"><button class="ub mainact" type="button" data-action="relay-read" hidden>${incident?'Read once':'Request comparison'}</button>
       <button class="ub" type="button" data-action="relay-clear" hidden>Clear review</button></div></details>`;
   const root=host.firstElementChild,form=root.querySelector('form'),status=root.querySelector('[data-relay-status]');
   const result=root.querySelector('[data-relay-comparison]'),read=root.querySelector('[data-action=relay-read]');
@@ -371,7 +381,8 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
   function fail(error,generation){
     if(last!==generation)return;
     const branch=root.dataset.relaySelection==='branch';
-    reset(error?.connectorPause?error.connectorPause+(branch?' Protection remains unknown.':''):branch?
+    const guidance=error?.connectorPause||relayScopeMessage(error);
+    reset(guidance?guidance+(branch?' Protection remains unknown.':''):branch?
       'Unable to compare the reviewed branch. Protection remains unknown. Recheck the selection and review again.':
       'Unable to verify this request. Recheck the selection and review again.');
     if(error?.accessLost)lost(error);
@@ -462,7 +473,9 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
           'The earlier half includes '+utc((reply.from+reply.to)/2)+'. No additional GET.</p>':'')+
         (policy?'<p>Base branch · '+esc(reply.target.branch)+'<br>Required names in supplied policy · '+pull.reviewedCount+'</p>':'')+
         (run?'<p>Workflow '+reply.target.workflowId+' · run '+reply.target.runId+' · supplied attempt '+reply.target.attempt+'</p>':'');
-      result.innerHTML=ticket.details+(log||run||page||policy?'<p>Confirm one GET to your approved local relay. The reply is unverified. No credentials or execution.</p>':'');
+      result.innerHTML=ticket.details+(!incident?
+        '<p>Confirm one GET to your approved local relay. '+upstream[mode]+' Check any other relay’s policy separately. The reply is unverified. No submission, patch application or test execution.</p>':
+        log||page?'<p>Confirm one GET to your approved local relay. The reply is unverified. Nothing will be executed.</p>':'');
       read.hidden=false;read.focus({preventScroll:true});
       clearTimeout(expires);
       expires=setTimeout(expired,Math.max(0,Math.min(deadline-performance.now(),reply.expiresAt-Date.now())));

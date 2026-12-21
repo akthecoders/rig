@@ -4,6 +4,7 @@ import WebKit
 
 struct NativeSettingsSheet: View {
     let onReview: (GuideTarget) -> Bool
+    var initialSection: String? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var settings = NativeSettingsSession()
@@ -65,7 +66,7 @@ struct NativeSettingsSheet: View {
         .onExitCommand { finish() }
         .background(PrivateWindow(onDeactivate: { settings.close(unavailable: true) }).accessibilityHidden(true))
         .task {
-            await settings.start { finish(review: $0) }
+            await settings.start(initialSection:initialSection) { finish(review: $0) }
         }
         .onDisappear { settings.close() }
         .onChange(of: phase) { _, value in
@@ -114,7 +115,7 @@ final class NativeSettingsSession {
     @ObservationIgnored private var delegate: SettingsBrowserDelegate?
     @ObservationIgnored private var generation = UUID()
 
-    func start(review: @escaping (GuideTarget) -> Void) async {
+    func start(initialSection:String? = nil,review: @escaping (GuideTarget) -> Void) async {
         let env = Bridge.clientEnvironment
         let ticket = generation
         guard child == nil, !unavailable, let node = env["HARNESS_NODE"], node.hasPrefix("/"),
@@ -180,6 +181,13 @@ final class NativeSettingsSession {
             configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
             configuration.userContentController.add(rules)
             configuration.userContentController.add(proxy, name: "rigNavigate")
+            // Keep the one-use settings URL and its navigation policy intact.
+            // The trusted page can focus one rail heading after the first load.
+            if let initialSection, ["routes","providers","connectors","records","intake","diagnostics","assistant"].contains(initialSection) {
+                let script = WKUserScript(source:"document.documentElement.dataset.rigSettingsSection = '\(initialSection)'",
+                                          injectionTime:.atDocumentEnd,forMainFrameOnly:true,in:.defaultClient)
+                configuration.userContentController.addUserScript(script)
+            }
             let browser = WKWebView(frame: .zero, configuration: configuration)
             browser.navigationDelegate = proxy
             browser.uiDelegate = proxy

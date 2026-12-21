@@ -13,11 +13,17 @@ Rig · Local engineering workspace
   ./rig start --help                 Show startup and central server options
   ./rig --version                    Print the installed Rig version
 
-With a running workspace, open a second terminal in the same checkout.
+For a central workspace use the selector printed by the running launcher.
+Keep the same HARNESS_HOME parent and put the selector before the command.
+
+  ./rig --central-profile SELECTOR studio
+  ./rig --central-profile SELECTOR sync-status [limit-ms]
+  ./rig --central-profile SELECTOR mac [--voice]
+
+For a local workspace, open a second terminal in the same checkout.
 
   ./rig studio                       Work in the terminal
   ./rig projects                     Browse registered projects
-  ./rig sync-status [limit-ms]       Review observed team connection intervals
   ./rig list                         List projects as JSON
   ./rig add <folder> [name]          Register a local project
   ./rig get <project-id>             Read the current project record
@@ -37,6 +43,24 @@ esac
 if ! rig_use_node; then
   echo 'Rig needs Node 24.12 or newer. Run ./rig start to set up the local runtime.' >&2
   exit 1
+fi
+if [ "${1:-}" = --central-profile ]; then
+  case "$#:${3:-}:${4:-}" in
+    3:studio:|3:list:|3:projects:|3:sync-status:|4:sync-status:*|3:mac:|4:mac:--voice) ;;
+    *) echo 'Use ./rig --central-profile SELECTOR studio, sync-status [limit-ms], list, projects or mac [--voice].' >&2; exit 2 ;;
+  esac
+  HARNESS_HOME="$(node "$root/src/central-profile.ts" "$2")" || exit 1
+  export HARNESS_HOME
+  shift 2
+else
+  case "${1:-}" in
+    studio|sync-status|projects|list|mac)
+      for arg in "$@"; do
+        case "$arg" in
+          --central-profile|--central-profile=*) echo 'Put --central-profile SELECTOR before the client command.' >&2; exit 2 ;;
+        esac
+      done ;;
+  esac
 fi
 case "${1:-}" in
   --version|-v) exec node -e 'console.log("Rig " + require(process.argv[1]).version)' "$root/package.json" ;;

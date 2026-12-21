@@ -358,8 +358,28 @@ export function voiceService(enabled:boolean,audioOnly=false){
       }finally{busy=false}
     }
   };
+  const comparison:import('./onboarding/comparison.ts').ComparisonModel={
+    route(){
+      const plan=routes.providerPlan('embed');
+      if(plan&&!plan.fallback)return {...plan,revision:routes.status().revision};
+    },
+    async embed(route,texts,signal,recheck){
+      const current=()=>digest(comparison.route()??null)===digest(route);
+      if(busy||!current())throw Error('Review the embedding provider.');
+      busy=true;
+      try{
+        recheck();
+        const {output,usedFallback}=await routes.runTracked('embed',{texts},async()=>{throw Error()},signal,recheck,()=>{
+          recheck();
+          return current();
+        });
+        if(usedFallback||Buffer.isBuffer(output)||!current())throw Error();
+        return output.vectors;
+      }finally{busy=false}
+    }
+  };
   const workModels={
-    research,
+    comparison,research,
     goalCatalog(){
       const {revision,config}=routes.settings();
       return {revision,connectors:config.connectors,directSources:config.directSources};

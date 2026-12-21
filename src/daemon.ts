@@ -1,3 +1,8 @@
+import {pairGateway} from './lab/manifest.ts';
+import {enrollRelay} from './incident-feed.ts';
+import {pairForgeMap} from './forge/map.ts';
+import {pairJourney} from './journey-grant.ts';
+import {decodeIntegerRecord,digest,id,isRecord} from './contracts.ts';
 import {voiceService} from './voice-service.ts';
 import {connect} from 'node:net';
 import {exclusive,inspectStore,continuity,storeStartupCode} from './storage.ts';
@@ -6,7 +11,7 @@ import {teamSettings,type TeamSettings} from './teams/endpoint.ts';
 import {cancellableTimeout} from './operations.ts';
 import {newWorkspace} from './rpc.ts';
 import { createServer } from 'node:http';
-import { chmodSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs';
+import { chmodSync, fstatSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { stateDir, socketPath } from './config.ts';
 import { Fault,newRegistry } from './registry.ts';
@@ -16,6 +21,7 @@ import {workerPermission} from './isolation.ts';
 
 const localAI=process.argv.includes('--voice',2);
 const audioOnly=process.argv.includes('--audio-only',2);
+let privateSession:Data|undefined,legacyGateway:Data|undefined;
 async function bootstrap():Promise<TeamSettings|undefined>{
   const args=process.argv.slice(2);
   if(localAI&&audioOnly)throw Error('Select one local voice mode.');
@@ -27,7 +33,9 @@ async function bootstrap():Promise<TeamSettings|undefined>{
     if(!origin||!token)throw Error('Choose one explicit synthetic sync profile.');
     return teamSettings({origin,token});
   }
-  if(args.length!==1||args[0]!=='--central-stdin')throw Error('Unknown daemon option.');
+  if(args.length!==1||!['--central-stdin','--gateway-stdin','--connections-stdin'].includes(args[0]))throw Error('Unknown daemon option.');
+  const gateway=args[0]!=='--central-stdin',bundle=args[0]==='--connections-stdin';
+  if(gateway&&!fstatSync(0).isFIFO()&&!fstatSync(0).isSocket())throw Error('Use a private gateway input pipe.');
   if(process.stdin.isTTY||origin||token||process.env.HARNESS_SYNC_URL||process.env.HARNESS_SYNC_TOKEN)
     throw Error('Use a private central input pipe without fixture sync settings.');
   const bytes:Buffer[]=[];
@@ -35,13 +43,19 @@ async function bootstrap():Promise<TeamSettings|undefined>{
     let length=0;
     for await(const chunk of process.stdin){
       length+=chunk.length;
-      if(length>4096)throw Error();
+      if(length>(bundle?32768:4096))throw Error();
       bytes.push(chunk);
     }
-    const settings=decode(new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(bytes)));
+    const settings=(bundle?decodeIntegerRecord:decode)(new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(bytes)));
+    if(bundle){privateSession=settings;return}
+    if(gateway){
+      legacyGateway=settings;
+      return;
+    }
     only(settings,'origin token expectedProfile');
     return teamSettings({origin:settings.origin,token:settings.token,expectedProfile:settings.expectedProfile,central:true});
-  }catch{throw Error('Invalid central setup input.')}
+  }catch{throw Error(gateway?'Invalid gateway setup input.':'Invalid central setup input.')}
+  finally{for(const part of bytes)part.fill(0)}
 }
 
 process.umask(0o077);
@@ -73,6 +87,57 @@ const db=newRegistry(join(stateDir,'registry.sqlite'),config?.binding);
 // initial continuity check seals these receipts before accepting any client.
 let sealIncoming:(()=>void)|undefined;
 const dispatch=newWorkspace(db,stateDir,team,()=>sealIncoming?.(),voice.workModels);
+const identity=()=>db.db.prepare('SELECT profile_id,device_id,principal_id,generation FROM store_identity').get();
+if(legacyGateway){
+  try{
+    const actor=identity(),stamp=digest(actor);
+    if(config||team||!actor)throw Error();
+    pairGateway(legacyGateway,()=>digest(identity())===stamp);
+  }catch{throw Error('The private gateway was unavailable for this profile.')}
+  finally{legacyGateway=undefined}
+}
+if(privateSession){
+  try{
+    only(privateSession,'version profileId providers gateway journey forge');
+    const {version,profileId,providers=[],gateway,journey,forge}=privateSession;
+    const actor=identity(),stamp=digest(actor);
+    if(config||team||version!==1||!actor||actor.profile_id!==id(profileId)||!Array.isArray(providers)||
+      providers.length>8||!providers.length&&!gateway&&!journey&&!forge)throw Error();
+    const current=()=>digest(identity())===stamp;
+    function projectAccess(projectId:string){
+      // A project-scoped assignment ends on archive, relink or loss of
+      // private ownership, even if this actor and port are still current.
+      const binding=db.db.prepare(`SELECT identity,generation FROM root_identity WHERE project_id=?
+        AND NOT EXISTS (SELECT 1 FROM lab_projects WHERE project_id=?)
+        AND NOT EXISTS (SELECT 1 FROM explicit_shares WHERE project_id=?)
+        AND NOT EXISTS (SELECT 1 FROM sync_links WHERE id=?)`);
+      function pin(){
+        const root=binding.get(projectId,projectId,projectId,projectId);
+        if(!root?.identity||!db.get(projectId).available)throw Error();
+        return digest(root);
+      }
+      const initial=pin();
+      return ()=>current()&&pin()===initial;
+    }
+    const ports=new Set<number>();
+    for(const entry of providers){
+      if(!isRecord(entry)||ports.has(entry.port))throw Error();
+      enrollRelay(entry,entry.projectId===undefined?current:projectAccess(id(entry.projectId)));
+      ports.add(entry.port);
+    }
+    if(gateway!==undefined){
+      if(!isRecord(gateway)||!isRecord(gateway.source)||ports.has(Number(new URL(gateway.source.url).port)))throw Error();
+      pairGateway(gateway,current);
+      ports.add(Number(new URL(gateway.source.url).port));
+    }
+    if(journey!==undefined)pairJourney(journey,current);
+    if(forge!==undefined){
+      if(ports.has(forge?.origin?.port))throw Error();
+      pairForgeMap(forge,current);
+    }
+  }catch{throw Error('The private connections were unavailable for this profile.')}
+  finally{privateSession=undefined}
+}
 const history=continuity(db.db,stateDir);
 sealIncoming=()=>history.advance();
 process.off('uncaughtExceptionMonitor',reportStartup);

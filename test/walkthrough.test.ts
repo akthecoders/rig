@@ -98,7 +98,7 @@ test('walkthrough rehearsal verifies Studio and daemon transitions without enter
   assert.equal(pending.acceptanceGranted,false);
   assert.equal(pending.gaps.length,15);
   const result=run('--rehearse');
-  assert.equal(result.status,0,result.stderr.match(/Check line \d+/)?.[0]??'Synthetic verification failed.');
+  assert.equal(result.status,0,result.stderr.match(/Check line \d+(?:\. Terminal lines [\d, ]+)?/)?.[0]??'Synthetic verification failed.');
   assert.ok(!/1387|private-queue|queue\.delay|[a-f0-9]{8}-[a-f0-9]{4}-|\/tmp\/|\/Users\//.test(result.stdout+result.stderr));
   const report=JSON.parse(result.stdout);
   assert.equal(report.mode,'synthetic-rehearsal');

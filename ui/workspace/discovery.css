@@ -1,0 +1,50 @@
+/* Shared onboarding dialog, controls and dark palette live in onboarding.css. */
+.discoveryDialog .kn-nav { flex-wrap: wrap }
+.discoveryDialog .kn-nav > span { flex: 1 }
+.discoveryDialog :where(h4,p,li,small) { overflow-wrap: anywhere }
+.discoveryDialog .kn-card :where(h4,p,small) { margin: 0 }
+.discoveryDialog .kn-card small { display: block; line-height: 1.45 }
+.discoveryDialog .kn-card strong { color: #ffd49d }
+.discoveryDialog .kn-card > .kn-choice { font-size: 1rem; color: var(--ink) }
+.discoveryDialog label.kn-card { cursor: pointer }
+.discoveryDialog label.kn-card:hover { border-color: #736bac }
+.discoveryDialog .ds-search { align-items: end }
+.discoveryDialog .ds-search input { margin-top: 6px; width: 100% }
+.discoveryDialog .ds-search button { min-height: 42px }
+.discoveryDialog .ds-decisions { gap: 5px }
+.discoveryDialog .ds-decisions button { background: transparent; color: var(--muted) }
+.discoveryDialog .ds-decisions button[aria-pressed=true] { color: var(--ink); border-color: #6c7897; background: #263451 }
+.discoveryDialog [data-discovery-act=keep][aria-pressed=true] { color: #a6f5e1; background: #153b3a; border-color: #3a8179 }
+.discoveryDialog [data-discovery-act=ignore][aria-pressed=true] { color: #eadcff; background: #3d3257; border-color: #8270a0 }
+.discoveryDialog .ds-choices {
+  position: sticky;
+  top: calc(0px - var(--pad));
+  z-index: 1;
+  background: var(--paper);
+  border-block: 1px solid var(--line);
+  padding: 11px 0;
+}
+.discoveryDialog .ds-choices small { display: block; margin-top: 2px }
+.discoveryDialog .kn-card { scroll-margin-top: 100px }
+.discoveryDialog .ds-pages { min-height: 40px }
+.discoveryDialog .ds-locations, .discoveryDialog .ds-summary {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 7px 16px;
+  color: var(--muted);
+  font-size: .92rem;
+}
+.discoveryDialog .ds-locations { grid-template-columns: repeat(auto-fit,minmax(min(260px,100%),1fr)) }
+.discoveryDialog .ds-locations b { color: var(--ink); font-weight: 550 }
+.discoveryDialog .ds-summary { margin-top: 8px }
+.discoveryDialog details button { margin-top: 10px }
+@media (max-width: 700px) {
+  .discoveryDialog .kn-nav > span { display: none }
+  .discoveryDialog .kn-nav button { flex: 1 1 40% }
+  .discoveryDialog .ds-choices { position: static }
+  .discoveryDialog .ds-decisions button { flex: 1; padding-inline: 5px }
+}
+@media (max-height: 600px) {
+  .discoveryDialog .ds-choices { position: static }
+}

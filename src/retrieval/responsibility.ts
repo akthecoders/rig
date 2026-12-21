@@ -57,7 +57,7 @@ function requested(body:string,role:Role,be:string){
   }
 }
 
-const uncertain=/\b(?:probably|possibly|maybe|might|could|should|would|will|not|never|no|former|previous|proposed|expected|pending|planned|unconfirmed|unknown|unassigned|tbd|none|either|or|and|if|until|instead)\b|n't\b|\?/;
+const uncertain=/\b(?:probably|possibly|maybe|might|could|should|would|will|not|never|no|former|previous|proposed|expected|pending|planned|unconfirmed|unknown|unassigned|unclear|tentative|unresolved|withdrawn|revoked|tbd|tba|none|either|or|and|if|until|instead)\b|n't\b|\?/;
 const indirect=/\b(?:ask(?:ed)?|please|awaiting|request(?:ed)?|suggested|reported|said|says|thinks?|believes?|claims?|observed|told|wrote|noted|apparently|that|who|which|for|from|by|to|of|with|the|it|they|we|i|you|he|she|someone|nobody|is|was|are|were|has|had)\b/;
 function named(agent:string){
   const name=agent.replace(/^the /,'');

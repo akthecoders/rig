@@ -5,7 +5,7 @@ import {privateResearchBasis,researchSubject,type ResearchAnchor,type ResearchBa
   type ResearchRequest,type ResearchTurn} from '../research.ts';
 import {differences,statement} from '../evidence-comparison.ts';
 import {supportsContext,supportsTopic,topicalTerms} from '../research-evidence.ts';
-import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,type Focus,type Restriction} from '../research-answer.ts';
+import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,privateReader,type Focus,type Reader,type Restriction} from '../research-answer.ts';
 import {procedure} from '../../server/pattern-catalog.ts';
 
 const phases=['team','organization','connected'] as const;
@@ -14,7 +14,7 @@ const datasets=['relay','work','media'] as const;
 type Dataset=(typeof datasets)[number];
 const maxResults=16;
 const maxLease=5000;
-const labels={team:'Shared project',organization:'Approved project-wide patterns',connected:'Fictional connected services'};
+const labels={team:'Team and project publications',organization:'Organization publications and patterns',connected:'Fictional connected services'};
 const patternNames=new Map([
   ['incident.compare-signals','Compare incident signals'],
   ['design.compare-contract','Compare the proposed change with the contract'],
@@ -29,6 +29,9 @@ type View={incarnation:string;policyVersion:string;visibilityVersion:string;gene
 type BoardSnapshot={board:Data;view:View;basis:string;until:number;checkedAt:number};
 export type StagedResearchTurn=Focus&{restriction?:Restriction;kind:'staged-research';projectId:string;scope:Stage;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];
   boardBasis:string;view:View;privateBasis:ResearchBasis;privateCoverage:ResearchCoverage;dataset?:Dataset;connectedBasis?:string;agreement?:FixtureAgreement};
+// Widening keeps the compiled relation for this exact ephemeral turn. Never
+// put a question, an answer or a reader in a board request or a serialized turn.
+const relations=new WeakMap<StagedResearchTurn,Reader>();
 export function isStagedResearch(value:unknown):value is StagedResearchTurn{
   return isRecord(value)&&value.kind==='staged-research';
 }
@@ -69,20 +72,34 @@ function rows(value:unknown,max:number):Data[]{
   return value;
 }
 
-function sharedHits(projectId:string,stage:'team'|'organization',board:Data,lookup:string[],anchors:ResearchAnchor[],focus:string[],policy:Focus){
+// The board is already filtered by current membership and source grants.
+// The operator still chooses which of those publications to search. Only
+// records predating audience labels belong to the original project tier.
+function publicationAudience(row:Data){
+  const a=row.audience;
+  if(a===undefined)return;
+  if(!isRecord(a)||a.version!==1||!['policy','practice'].includes(a.purpose)||
+    !uuid(row.authorId)||!uuid(row.reviewerId)||row.authorId===row.reviewerId)missing();
+  if(a.level==='team'&&uuid(a.teamId))return {version:1,level:a.level,purpose:a.purpose,teamId:a.teamId};
+  if(a.level==='organization'&&a.teamId===undefined)return {version:1,level:a.level,purpose:a.purpose};
+  missing();
+}
+
+function sharedHits(projectId:string,stage:'team'|'organization',board:Data,lookup:string[],anchors:ResearchAnchor[],focus:string[],policy:Focus,reader?:Reader){
   const words=new Set(lookup),hits:Data[]=[];
   const projectName=typeof board.shareLabel==='string'&&board.shareLabel.length<=240&&!sensitive(board.shareLabel)
     ?board.shareLabel:'Shared project';
-  if(stage==='team'){
-    for(const row of rows(board.knowledge,160)){
-      const {title,text,knowledgeId,sourceId,sourceRevision}=row;
-      if(row.status!=='published'||!['fact','runbook','procedure'].includes(row.kind)||!uuid(knowledgeId)||!uuid(sourceId)||
-        !counter(sourceRevision)||typeof title!=='string'||title.length>240||typeof text!=='string'||text.length>6000||
-        sensitive(title)||sensitive(text))continue;
-      const hit=focusedPassage(title,text,words,anchors,focus,policy);
-      if(hit)hits.push({...hit,projectId,projectName,title,tier:stage,kind:row.kind,sourceId,knowledgeId,
-        revision:sourceRevision,boardRevision:board.revision,...(uuid(row.replaces)?{correction:true}:{})});
-    }
+  for(const row of rows(board.knowledge,160)){
+    if(row.status!=='published')continue;
+    const audience=publicationAudience(row);
+    if((audience?.level??'team')!==stage)continue;
+    const {title,text,knowledgeId,sourceId,sourceRevision}=row;
+    if(!['fact','runbook','procedure'].includes(row.kind)||!uuid(knowledgeId)||!uuid(sourceId)||
+      !counter(sourceRevision)||typeof title!=='string'||title.length>240||typeof text!=='string'||text.length>6000||
+      sensitive(title)||sensitive(text))continue;
+    const hit=focusedPassage(title,text,words,anchors,focus,policy,reader);
+    if(hit)hits.push({...hit,projectId,projectName,title,tier:stage,kind:row.kind,sourceId,knowledgeId,
+      revision:sourceRevision,boardRevision:board.revision,...(audience&&{audience}),...(uuid(row.replaces)?{correction:true}:{})});
   }
   const memberships=stage==='team'?new Set(rows(board.patternTeams??[],256).map(row=>row.teamId)):undefined;
   const seen=new Set<string>();
@@ -143,6 +160,11 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
   const priorRestriction=previous.restriction??(!isStagedResearch(previous)?answerRestriction(previous.question,previous.anchors):undefined);
   const restriction=action==='ask'?answerRestriction(question,anchors,priorRestriction):priorRestriction;
   const focus=action==='ask'?evidenceFocus(question,anchors,policy.facet,policy.subjects):previous.focus??[];
+  // A follow-up must establish its own subject and predicate. In particular,
+  // do not rebuild a count, duration or owner assignment from search tokens.
+  const relation=policy.facet==='owner'||policy.facet==='quantity'?policy.facet:undefined;
+  const reader=!relation||restriction?undefined:action==='widen'&&prior?
+    relations.get(prior):privateReader(request,policy,relation);
   // The initial private projection has already been checked. Reuse only
   // its aggregate when widening. A new question needs a new private search
   // against the same inputs, never a count borrowed from the original ask.
@@ -162,7 +184,7 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
   // read. Only the current tier can contribute rows or quoted passages.
   let current:Data[]=[];
   for(const stage of ['team','organization'] as const){
-    const hits=sharedHits(projectId,stage,start.board,lookup,anchors,focus,policy);
+    const hits=sharedHits(projectId,stage,start.board,lookup,anchors,focus,policy,reader);
     current=hits.slice(0,maxResults);
     coverage.push(summarize(stage,current,hits.length>maxResults));
     if(stage===nextScope)break;
@@ -190,9 +212,9 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
   }else{
     if(nextScope==='connected')missing();
     const results=current;
-    const blocked=!!restriction||coverage.some(row=>row.truncated||row.conflict||
+    const blocked=!!restriction||!!relation&&!reader||coverage.some(row=>row.truncated||row.conflict||
       row.scope!==nextScope&&row.matches>0);
-    const answer=groundedAnswer(request,lookup,anchors,results,blocked,policy.facet,focus);
+    const answer=groundedAnswer(request,lookup,anchors,results,blocked,policy.facet,focus,reader);
     const reason=answer.kind==='passage'?'Passage '+answer.citations[0]+' records the requested detail in the published revision.':differentAccounts(results)?
       'The published passages give distinct accounts. Compare the cited revisions.':results.some(hit=>hit.competingPassages)?
       'Published passages contain competing or qualified observations. Review the cited revision.':results.some(hit=>hit.correction)?'A published correction matched. Check the cited revision.':
@@ -209,6 +231,7 @@ export async function stagedResearch(a:Data,projectId:string,previous:ResearchTu
   const nextStage=phases[phases.indexOf(nextScope)+1];
   const next:StagedResearchTurn={kind:'staged-research',projectId,scope:nextScope,words,lookup,anchors,focus,...policy,restriction,privateBasis,privateCoverage,
     boardBasis:start.basis,view:start.view,dataset:connectedDataset,connectedBasis,agreement};
+  if(reader&&nextScope!=='connected')relations.set(next,reader);
   return {next,result:{...result,coverage,compareScopes,checkedAt:start.checkedAt,scope:nextScope,canWiden:!!nextStage,nextScope:nextStage,...lease(until)}};
 }
 

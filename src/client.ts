@@ -37,8 +37,10 @@ function transport(path:string,input:object,timeout=5000,signal?:AbortSignal):Pr
 }
 export function call<T>(input:object):Promise<T>{return transport('/v1/registry',input) as Promise<T>}
 function send(q:Data,signal?:AbortSignal){
-  // Model requests may need longer. Confirmed writes keep the ordinary deadline.
-  return transport('/v2/rpc',{version:2,requestId:randomUUID(),...q},cancellableTimeout(q.operation,q.input),signal);
+  // This one confirmed local update first rechecks the service heads.
+  // Preserve its ordinary durable write marker and recovery semantics.
+  const limit=q.operation==='context.forgeApply'?20_000:cancellableTimeout(q.operation,q.input);
+  return transport('/v2/rpc',{version:2,requestId:randomUUID(),...q},limit,signal);
 }
 const markers=new Map<string,Data>();
 const record=(path:string,values:Data)=>{

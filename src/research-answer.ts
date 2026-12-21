@@ -107,11 +107,12 @@ export function evidenceFocus(question:string,anchors:ResearchAnchor[],facet?:Fa
 }
 export type Reader={subject:string;read:(text:string)=>'supported'|'ambiguous'|undefined};
 
-// Prepare the relation once per standalone question. The reader stays in this
-// call. Neither the question nor a new predicate is retained on a shared turn.
-export function privateReader(question:string,policy:Focus):Reader|undefined{
+// A managed turn can require a specific relation. Do not let an unrelated
+// reader or a bag of topical terms stand in for an unsupported question.
+export function privateReader(question:string,policy:Focus,required?:'owner'|'quantity'):Reader|undefined{
   if(policy.subjects||referent.test(question)||/[\r\n]|\?\s*\S/.test(question))return;
-  const reader=prepareResponsibility(question)??prepareQuantity(question)??prepareApplicability(question)??
+  const reader=required==='owner'?prepareResponsibility(question):required==='quantity'?prepareQuantity(question):
+    prepareResponsibility(question)??prepareQuantity(question)??prepareApplicability(question)??
     (questionFacet(question)?undefined:prepareDefinition(question));
   if(!reader)return;
   // Ignore a list marker for matching only. Rechecking a returned passage

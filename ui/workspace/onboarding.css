@@ -1,0 +1,143 @@
+dialog.knowledgeDialog {
+  --paper: #121827;
+  --pale: #192337;
+  --ink: #eef2ff;
+  --line: #334058;
+  --muted: #afbdd6;
+  --ac: #bfb7ff;
+  --risk: #ffb3bd;
+  --good: #88e2cd;
+  --pad: clamp(16px, 3vw, 28px);
+  color-scheme: dark;
+  width: min(940px, 96vw);
+  max-width: 96vw;
+  max-height: 91dvh;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: 0 25px 100px #040713aa;
+}
+.knowledgeDialog[open] {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+.knowledgeDialog::backdrop { background: #040914b8; backdrop-filter: blur(6px) }
+.knowledgeDialog :where(h3, h4, ol, ul, dl, dd, fieldset) { margin: 0 }
+.knowledgeDialog :where(h3, h4) { line-height: 1.3; letter-spacing: -.018em }
+.knowledgeDialog h3 { font-size: 1.32rem }
+.knowledgeDialog h4 { font-size: 1.07rem }
+.knowledgeDialog :where(p, small, dt) { color: var(--muted) }
+.knowledgeDialog :where(button, summary, input, select, textarea) { touch-action: manipulation }
+.knowledgeDialog :focus-visible { outline: 2px solid #92ccff; outline-offset: 3px }
+.knowledgeDialog :where(button, label, summary) { font-size: .96rem; font-weight: 550 }
+.knowledgeDialog button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--pale);
+  line-height: 1.35;
+}
+.knowledgeDialog button:not(:disabled):hover { border-color: var(--ac); background: #26304b }
+.knowledgeDialog button.kn-main { color: #181535; background: var(--ac); border-color: transparent; font-weight: 650 }
+.knowledgeDialog button.kn-main:not(:disabled):hover { background: #d1cbff }
+.knowledgeDialog button.kn-link { color: var(--ac); background: transparent; border-color: transparent; padding-inline: 7px }
+.knowledgeDialog button.kn-danger { color: var(--risk); border-color: #754250; background: #36212e }
+.knowledgeDialog svg { flex: none }
+.knowledgeDialog input:not([type=checkbox]), .knowledgeDialog select, .knowledgeDialog textarea {
+  background: #0e1525;
+  border-color: #3c4964;
+  font-size: 1rem;
+  padding: 9px 11px;
+}
+.knowledgeDialog :is(input, textarea)::placeholder { color: #8f9db6; opacity: 1 }
+.knowledgeDialog textarea { resize: vertical; line-height: 1.55 }
+.knowledgeDialog input[type=checkbox] { flex: none; width: 17px; height: 17px; margin: 2px 0 0 }
+.knowledgeDialog summary { cursor: pointer; color: var(--ac); padding-block: 5px }
+.knowledgeDialog details[open] > summary { margin-bottom: 8px }
+.knowledgeDialog details > summary::marker { color: var(--muted) }
+.knowledgeDialog [role=alert] { margin: 0 }
+.kn-head, .kn-nav, .kn-status { padding-inline: var(--pad) }
+.kn-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 19px 12px;
+  background: radial-gradient(ellipse at left top, #2a2751, transparent 67%);
+}
+.kn-mark {
+  display: grid;
+  place-content: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 13px;
+  background: #3b3569;
+  color: #d7ceff;
+}
+.kn-head > div { flex: 1 }
+.kn-head small { display: inline-flex; align-items: center; gap: 5px; color: var(--good) }
+.kn-nav { display: flex; gap: 6px; align-items: center; border-bottom: 1px solid var(--line); padding-block: 4px 13px }
+.kn-nav button { background: transparent; border-color: transparent; color: var(--muted) }
+.kn-nav button[aria-current] { color: #dbd6ff; border-color: #47436f; background: #2b294c }
+.kn-status:not(:empty) { padding-block: 10px; background: #1c2840; max-height: 22dvh; overflow: auto }
+.kn-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--pad); scrollbar-color: #43516b transparent }
+.kn-body [tabindex="-1"]:focus { outline: none }
+.kn-stack, .kn-card, .kn-split, .kn-pair, .kn-list { display: grid; min-width: 0; align-content: start; gap: 16px }
+.kn-stack > *, .kn-card > *, .kn-split > *, .kn-pair > *, .kn-list > * { min-width: 0 }
+.kn-split { grid-template-columns: minmax(0, 1.6fr) minmax(245px, 1fr); gap: 22px; align-items: start }
+.kn-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.kn-row, .kn-between, .kn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px }
+.kn-between, .kn-actions { justify-content: space-between }
+.kn-search { align-items: end }
+.kn-grow { flex: 1 1 200px; min-width: 0 }
+.kn-actions { padding-top: 14px; border-top: 1px solid var(--line); background: var(--paper) }
+.kn-card { gap: 11px; background: #182136; padding: 16px; border: 1px solid var(--line); border-radius: 14px }
+.kn-list { gap: 10px }
+.kn-token {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: .86rem;
+  line-height: 1.45;
+  color: #b5dafa;
+  background: #203352;
+}
+.kn-warning { color: #ffd49d; background: #382c26; border-left: 3px solid #dda46c; border-radius: 5px 9px 9px 5px; padding: 10px 13px }
+.kn-quote { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; color: var(--ink); font-size: 1.04rem; line-height: 1.6 }
+.kn-choice { display: flex; align-items: flex-start; gap: 10px; cursor: pointer }
+.kn-choice .kn-quote { display: block; font-weight: 400 }
+.kn-ref button { max-width: 100%; text-align: start }
+.kn-ref section { margin-block: 4px }
+.kn-card .kn-card { background: #10192b }
+.kn-card:has(.kn-choice input:checked) { border-color: #786fb6; background: #211f3c }
+.kn-list:empty { display: none }
+@media (min-width: 701px) and (min-height: 600px) {
+  .kn-body { scroll-padding-block: 10px 90px }
+  .kn-actions {
+    position: sticky;
+    bottom: calc(-1 * var(--pad));
+    margin-bottom: calc(-1 * var(--pad));
+    padding-block: 15px;
+  }
+}
+@media (max-width: 700px) {
+  dialog.knowledgeDialog { max-height: 96dvh; border-radius: 14px }
+  .kn-split, .kn-pair { grid-template-columns: minmax(0, 1fr); gap: 14px }
+  .kn-head { padding-block: 12px 8px; gap: 8px }
+  .kn-mark, .kn-nav svg { display: none }
+  .kn-nav { padding-bottom: 9px; gap: 3px }
+  .kn-nav button { flex: 1; padding-inline: 4px }
+  .kn-card { padding: 12px }
+  .knowledgeDialog button { min-height: 42px }
+}
+@media (max-height: 500px) {
+  dialog.knowledgeDialog[open] { display: block; max-height: 96dvh; overflow: auto }
+  .kn-body { overflow: visible }
+}
+@media (prefers-reduced-motion: reduce) {
+  .knowledgeDialog button { transition: none }
+}

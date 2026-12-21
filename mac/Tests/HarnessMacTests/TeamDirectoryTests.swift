@@ -3,6 +3,20 @@ import Testing
 @testable import HarnessMac
 
 struct TeamDirectoryTests {
+    @Test func publicationReferencesExpandWhenTeamsOrKeysCollide() {
+        let first = "0a12cdef-0000-4000-9000-000000000001"
+        let second = "0a12cdef-0000-4000-9000-000000000002"
+        let source = UUID().uuidString.lowercased()
+        let audience = TeamKnowledgeAudience(version:1,level:"team",purpose:"practice",teamId:second)
+        let unique = TeamPublicationReference(id:first,source:source,revision:"3",audience:audience,
+                                               ids:[first],teams:[second],line:2)
+        #expect(unique.summary == "Publication 0a12cdef · Team 0a12cdef · practice · Revision 3 · Line 2")
+        #expect(unique.details.contains(first) && unique.details.contains(source) && unique.details.contains(second))
+        let shared = TeamPublicationReference(id:first,source:source,revision:"3",audience:audience,
+                                               ids:[first,second],teams:[first,second],line:2)
+        #expect(shared.summary.contains(first) && shared.summary.contains(second))
+    }
+
     @Test @MainActor func sharedBoardRetiresPendingAudio() {
         let model = RigState()
         let pending = model.voice.generation

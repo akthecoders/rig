@@ -5,6 +5,109 @@ const formatted=value=>String(value??'').replaceAll('-',' ');
 
 const revisionTime=ms=>new Date(ms).toLocaleString();
 const liveSource=source=>source.expiresAt==null||source.expiresAt>Date.now();
+// Bind the displayed destinations and proposed changes to the map visible
+// here. The daemon independently checks the grant and actual repository.
+const forgeCommit=value=>typeof value==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)&&!/^[0]+$/.test(value);
+const forgeId=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+const forgePath=value=>typeof value==='string'&&value.split('/').every(part=>/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(part));
+function matchesForgeMap(map,review){
+  const port=/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(review.origin)?.[1];
+  if(review.version!==1||!forgeId(review.reviewId)||!review.subject||!review.organization||
+     (review.origin!=='https://api.github.com'&&!(port>=1024&&port<=65535))||
+     review.generation!==map.generation||!Number.isSafeInteger(review.expiresAt)||!(forgeRemaining(review)>0)||
+     !Array.isArray(review.sources)||!review.sources.length||review.sources.length>8)return false;
+  const seen=new Set();
+  function binding(id,kind){
+    const matches=map.sources.filter(s=>s.id===id);
+    if(!forgeId(id)||seen.has(id)||matches.length!==1||matches[0].kind!==kind||!liveSource(matches[0]))return;
+    seen.add(id);
+    return matches[0];
+  }
+  return review.sources.every(item=>{
+    const repo=binding(item.sourceId,'repo'),root='/repos/'+item.repository;
+    const paths=[root,...['base','head'].map(side=>root+'/git/ref/heads/'+item[side])];
+    return repo?.mode==='snapshot'&&repo.tracking?.status!=='waiting'&&repo.checkout&&
+      item.local?.commit===repo.checkout.commit&&item.local.branch===repo.checkout.branch&&
+      item.local.checkedAt>0&&item.local.checkedAt<=Date.now()&&forgeCommit(item.local.commit)&&
+      item.accountId&&item.repoId&&forgePath(item.repository)&&item.repository.split('/').length===2&&
+      item.base!==item.head&&(item.baseServiceId||item.headServiceId)&&
+      JSON.stringify(item.paths)===JSON.stringify(paths)&&['base','head'].every(side=>{
+        const service=item[side+'ServiceId'],commit=item[side+'Commit'];
+        return forgePath(item[side])&&forgeCommit(commit)&&commit.length===item.local.commit.length&&
+          (service===undefined||binding(service,'service')?.mode==='reference');
+      });
+  });
+}
+function matchesForgeChanges(map,review,result){
+  if(!matchesForgeMap(map,review)||result.version!==1||result.generation!==review.generation||
+     result.expiresAt!==review.expiresAt||!Array.isArray(result.rows)||result.rows.length!==review.sources.length||
+     !Array.isArray(result.proposals)||new Set(result.proposals.map(p=>p.sourceId)).size!==result.proposals.length||
+     (result.proposals.length?(!forgeId(result.previewId)||result.previewId===review.reviewId||result.retryAfterSeconds!==undefined):result.previewId!==undefined))return false;
+  let matched=0;
+  for(const [i,item] of review.sources.entries()){
+    const row=result.rows[i];
+    if(row.sourceId!==item.sourceId)return false;
+    if(row.revision===undefined){
+      if(!['unavailable','rate_limited'].includes(row.status))return false;
+      continue;
+    }
+    if(!Number.isSafeInteger(row.observedAt)||row.observedAt<=0||row.observedAt>=review.expiresAt)return false;
+    let moved=false;
+    for(const side of ['base','head']){
+      const commit=row.revision[side+'Commit'],expected=item[side+'Commit'],service=item[side+'ServiceId'];
+      if(!forgeCommit(commit)||commit.length!==expected.length||row[side+'Moved']!==(commit!==expected))return false;
+      moved||=commit!==expected;
+      const change=service&&result.proposals.find(p=>p.sourceId===service);
+      if(!change)continue;
+      const old=map.sources.find(s=>s.id===service).remote;
+      if(change.repositorySourceId!==item.sourceId||change.observedAt!==row.observedAt||change.commit!==commit||
+         ![item[side],'refs/heads/'+item[side]].includes(change.ref)||change.previousCommit!==old?.commit||
+         old&&(old.ref!==change.ref||old.repositorySourceId!==item.sourceId||old.observedAt>=change.observedAt))return false;
+      matched++;
+    }
+    if(row.status!==(moved?'moved':'matched'))return false;
+  }
+  return matched===result.proposals.length;
+}
+function forgeControls(s,{btn,esc}){
+  const review=s.forgeReview,result=s.forgeObservation;
+  if(!review)return '';
+  const expired=forgeRemaining(review)<=0;
+  const affected=result?new Set(result.proposals.map(p=>p.repositorySourceId)):null;
+  const count=affected?.size??review.sources.length;
+  const title=id=>esc(s.list.sources.find(row=>row.id===id)?.name??'Unavailable source');
+  return `<section class="ad-card ad-accent" data-forge-review tabindex="-1">
+    <h3>${result?'Compare tracked commits':'Review repository reads'}</h3>
+    <p class="ad-wrap">${esc(review.organization)} · ${esc(review.subject)} · ${esc(review.origin)}</p>
+    ${count?`<p data-forge-count>Up to ${count*6} GETs · each listed path twice. Only repository metadata and branch references.
+      ${review.origin.startsWith('https:')?'Uses the paired GitHub account.':'Uses an operator-paired local relay.'}</p>`:''}
+    ${review.sources.map(item=>{
+      const row=result?.rows.find(entry=>entry.sourceId===item.sourceId);
+      return `<details open><summary>${title(item.sourceId)} · ${esc(item.repository)}</summary>
+        <p class="ad-wrap">Map source <code>${esc(item.sourceId)}</code><br>Account ${esc(item.accountId)} · Repository ${esc(item.repoId)}<br>
+          Saved checkout ${esc(item.local.branch??'detached')} · <code>${esc(item.local.commit)}</code><br>Checked ${esc(revisionTime(item.local.checkedAt))}</p>
+        ${['base','head'].map(side=>{
+          const service=item[side+'ServiceId'];
+          return `<p class="ad-wrap">${side==='base'?'Base':'Head'} · ${esc(item[side])}${service?' → '+title(service)+' · <code>'+esc(service)+'</code>':' · compare only'}<br>
+            Expected <code>${esc(item[side+'Commit'])}</code>${row?.revision?
+              `<br>Observed <code>${esc(row.revision[side+'Commit'])}</code> · ${row[side+'Moved']?'Moved':'Matched'}`:''}</p>`;
+        }).join('')}
+        ${row?`<p>${esc(formatted(row.status))} ${row.observedAt?' · '+esc(revisionTime(row.observedAt)):''}</p>`:''}
+        ${!affected||affected.has(item.sourceId)?item.paths.map(path=>
+          `<div class="ad-wrap" data-forge-get><code>GET ${esc(review.origin+path)}</code></div>`).join(''):''}
+      </details>`;
+    }).join('')}
+    ${result?result.proposals.length?`<h4>Changes to the saved map</h4>
+      ${result.proposals.map(p=>`<p class="ad-wrap" data-forge-change>${title(p.sourceId)} · <code>${esc(p.sourceId)}</code> · ${esc(p.ref)}<br>
+        <code>${esc(p.previousCommit??'Unrecorded')}</code> → <code>${esc(p.commit)}</code><br>Observed ${esc(revisionTime(p.observedAt))}</p>`).join('')}
+      <small>Saving rechecks only the affected repositories. An unchanged commit can refresh a week-old observation. File contents and local checkouts stay unchanged.</small>`:
+      `<p>No eligible changes to save. Only confirmed reads can update a source.</p>`:''}
+    ${result?.retryAfterSeconds?`<p>Rate limited. Wait ${esc(result.retryAfterSeconds)} seconds before a fresh review.</p>`:''}
+    <small>Review expires ${esc(revisionTime((result??review).expiresAt))}.</small>
+    <div class="ad-actions">${!result?btn('forge-read','Read approved references',{primary:true,disabled:expired}):
+      result.previewId?btn('forge-apply','Recheck and save changes',{primary:true,disabled:expired}):''}
+      ${btn('sources','Close')}</div></section>`;
+}
 function revisionControls(s,{btn,field,select,submit,esc}){
   const watch=s.revisionWatch;
   const status=watch?`<section class="ad-card" role="status"><div class="ad-row">
@@ -91,7 +194,7 @@ function sourcesView(s,t){
   const {esc,btn,field,select,submit}=t;
   const listing=s.list.sources;
   const cards=listing.map(source=>`<article class="ad-card">
-    <div class="ad-row"><div><strong>${esc(source.name)}</strong><small>${esc(sourceKinds.find(([kind])=>kind===source.kind)?.[1]??source.kind)}</small></div>
+    <div class="ad-row"><div><strong>${esc(source.name)}</strong><small>${esc(sourceKinds.find(([kind])=>kind===source.kind)?.[1]??source.kind)}${s.list.sourceRefs?.[source.id]?' · #'+esc(s.list.sourceRefs[source.id]):''}</small></div>
       <span class="ad-status">${source.mode==='snapshot'?'Snapshot':'Reference only'}</span></div>
     ${source.reference?`<p class="ad-wrap">${esc(source.reference)}</p>`:''}
     ${source.revision?`<small class="ad-wrap">Revision ${esc(source.revision)}</small>`:''}
@@ -154,8 +257,8 @@ function sourcesView(s,t){
   return `<div class="ad-section"><div class="ad-row"><div><h3>Project sources</h3><p>Choose what Rig can map from this project.</p>
       ${listing.some(source=>source.kind==='service'&&source.mode==='reference'&&liveSource(source))?'':
         '<small>To compare revisions from a local bridge, add a repository and a service reference.</small>'}</div>
-      <div class="ad-actions">${btn('revision-status','Check revision watch')}${s.intakeAvailable?btn('intake-open','Import event'):''}${btn('source-add','Add source',{primary:s.mode!=='add'})}</div></div>
-    ${revisionControls(s,t)}
+      <div class="ad-actions">${listing.some(source=>source.kind==='repo'&&liveSource(source))?btn('forge-review','Compare tracked commits'):''}${btn('revision-status','Check revision watch')}${s.intakeAvailable?btn('intake-open','Import event'):''}${btn('source-add','Add source',{primary:s.mode!=='add'})}</div></div>
+    ${forgeControls(s,t)}${revisionControls(s,t)}
     ${s.mode==='add'&&!pending?add:''}${preview}${scanView}${edit}${importView}${remove}${intake}
     ${s.summary?`<p class="ad-note">${esc(s.summary)}</p>`:''}
     ${s.intakeReceived?btn('intake-inbox','Open inbox'):''}
@@ -339,11 +442,19 @@ async function shortlistAction(s,action,call){
   throw Error('Review the current request before sending.');
 }
 
+export function resourceMethod(row){
+  if(typeof row?.name!=='string')return;
+  const marked=row.name.startsWith('Tool read - ');
+  if(row.readMethod===undefined&&!marked)return 'resources/read';
+  if(row.readMethod==='tools/call'&&marked&&row.mimeType==='text/plain')return 'tools/call · rig_read_record (read-only)';
+}
+
 function researchSources(s,{btn,field,submit,esc}){
   if(s.research.canBrowseResources!==true||s.shortlist?.preview)return '';
   const review=s.researchResource;
   const endpoint=item=>`<bdi>${esc(item.source)}</bdi> · ${esc(item.protocol)} · <code>${esc(item.endpoint)}</code>`;
-  const entry=item=>`<strong><bdi>${esc(item.name)}</bdi></strong> · ${esc(item.mimeType)}<br>${endpoint(item)}`;
+  const entry=item=>`<strong><bdi>${esc(item.name)}</bdi></strong> · ${esc(item.mimeType)}<br>${endpoint(item)}
+    <br>Method · ${esc(resourceMethod(item))}`;
   const quote=review?.passages;
   const panel=!review?'':quote?`
     <h4>Unverified source text</h4>
@@ -357,10 +468,10 @@ function researchSources(s,{btn,field,submit,esc}){
       <pre class="ad-wrap" dir="auto">${esc(row.text)}</pre></article>`).join('')}
     <p>Permission consumed. These excerpts stay out of saved work, Chat and follow-up questions.</p>`:
     review.resources?`<h4>Choose one text resource</h4>
-      <p>Rig rechecks the catalog and requests the selected resource once. Its contents are untrusted.</p>
+      <p>Rig rechecks the catalog and uses the displayed method once for the selected record. Its contents are untrusted.</p>
       ${review.resources.map((row,i)=>`<article class="ad-card ad-fields">
         <p class="ad-wrap">${entry(row)}</p>
-        <div class="ad-actions">${btn('research-resource-read','Read '+row.name+' once',{id:String(i)})}</div>
+        <div class="ad-actions">${btn('research-resource-read',row.readMethod?'Call rig_read_record once for '+row.name:'Read '+row.name+' once',{id:String(i)})}</div>
       </article>`).join('')||'<p>No matching text resources. Change or clear the filter to try again.</p>'}
       ${review.omittedResources?`<p>${review.omittedResources} additional resources omitted. Narrow the filter and review again.</p>`:''}`:
     `<h4>Review configured sources</h4>
@@ -395,13 +506,14 @@ async function resourceAction(s,action,id,form,call){
     record.expiresAt>Date.now()&&record.expiresAt<=8640000000000000;
   if((discover||read)&&(!fresh(review)||review.filter!==filter))stale();
   const selected=read?review.resources?.[Number(id)]:undefined;
-  if(discover&&!token(review.connectorToken)||read&&(!selected||String(Number(id))!==id||!token(selected.resourceToken)))stale();
+  if(discover&&!token(review.connectorToken)||read&&(!resourceMethod(selected)||String(Number(id))!==id||!token(selected.resourceToken)))stale();
   const result=await call(read?'research.resourceRead':'research.resources',{turnId,...(filter&&{resourceFilter:filter}),
-    ...(discover&&{connectorToken:review.connectorToken}),...(read&&{resourceToken:selected.resourceToken})});
+    ...(discover&&{connectorToken:review.connectorToken}),...(read&&{resourceToken:selected.resourceToken}),
+    ...(read&&selected.readMethod&&{readMethod:selected.readMethod})});
   if(s.research!==turn||!fresh(result)||(discover||read)&&!fresh(review))stale();
   if(read){
     const {status,passages,limited,observedAt,stamp}=result;
-    if(!sameResource(selected,result,[...resourceFields,'name','mimeType'])||!Number.isSafeInteger(observedAt)||
+    if(!sameResource(selected,result,[...resourceFields,'name','mimeType','readMethod'])||!Number.isSafeInteger(observedAt)||
       observedAt<1||observedAt>result.expiresAt||typeof stamp!=='string'||!/^[0-9a-f]{64}$/.test(stamp)||typeof limited!=='boolean'||
       status==='limited'&&!limited||status==='no_match'&&limited||
       !['matched','no_match','limited'].includes(status)||!Array.isArray(passages)||passages.length>5||
@@ -414,7 +526,7 @@ async function resourceAction(s,action,id,form,call){
       new Set(sources.map(item=>item.source)).size!==sources.length||!discover&&(!token(connectorToken)||resources))stale();
     if(discover&&(sources.length!==review.sources.length||sources.some((row,i)=>!sameResource(row,review.sources[i],resourceFields))||
       !Array.isArray(resources)||resources.length>32||!Number.isSafeInteger(omittedResources)||omittedResources<0||
-      resources.some(item=>!token(item?.name)||!token(item.resourceToken)||!['text/plain','text/markdown','application/json'].includes(item.mimeType)||
+      resources.some(item=>!token(item?.name)||!resourceMethod(item)||!token(item.resourceToken)||!['text/plain','text/markdown','application/json'].includes(item.mimeType)||
         !sources.some(row=>sameResource(row,item,resourceFields)))||new Set(resources.map(item=>item.resourceToken)).size!==resources.length||
       new Set(resources.map(item=>JSON.stringify([item.source,item.name]))).size!==resources.length))stale();
   }
@@ -497,8 +609,8 @@ function directView(s,{btn,field,select,submit,esc}){
         ${passages.map(row=>`<article><small>${row.endLine===row.line?'Line '+row.line:'Lines '+row.line+'–'+row.endLine}</small>
           <pre class="ad-wrap" dir="auto">${esc(row.text)}</pre></article>`).join('')}
         <p>Permission consumed. Excerpts stay out of Chat, saved work and follow-up questions.</p>`:
-        page?'<p>Allow one GET to your local test relay for a synthetic public page. The relay receives the tenant, space and page IDs and may log them. Rig sends no question or credentials. Rig searches the title and plain page text locally and shows the reported state and page version separately. Comments and attachments are excluded.</p>':
-        '<p>Allow this request once. Rig sends no question or credentials. Rig searches the title and body only. The reported status is shown separately. Comments and attachments are excluded.</p>'}
+        page?'<p>Allow one GET to your local test relay for a synthetic public page. The relay receives the tenant, space and page IDs and may log them. A paired relay receives its session authorization and can check the linked assignment before and after fetching the page. Rig keeps your question local, searches the title and plain page text and shows the reported state and page version separately. Comments and attachments are excluded.</p>':
+        '<p>Allow this request once. A paired relay receives its session authorization. Rig keeps your question local and searches the title and body only. The reported status is shown separately. Comments and attachments are excluded.</p>'}
       <small>Expires ${esc(new Date(review.expiresAt).toISOString())}</small>
       <div class="ad-actions">${btn('research-direct-dismiss','Dismiss')}${passages?'':btn('research-direct-read','Read record once',{primary:true})}</div>
     </section>`:''}
@@ -549,6 +661,7 @@ function directInput(form,sources){
 
 export const directRemaining=review=>review&&Date.now()>=review.started?
   Math.min(review.until-performance.now(),review.expiresAt-Date.now()):0;
+export const forgeRemaining=directRemaining;
 
 async function directAction(s,action,form,call){
   const review=s.researchDirect,turn=s.research,read=action==='research-direct-read';
@@ -619,9 +732,11 @@ function researchView(s,t){
       <div class="ad-cards">${result.results.map((hit,index)=>{
         const suggested=s.shortlist?.ordinals?.includes(index+1);
         return `<article class="ad-card${suggested?' ad-accent':''}">
-        <div class="ad-row"><strong>${index+1} · ${esc(hit.title)}</strong><span class="ad-status">${hit.tier==='private'?'Saved work':'Project snapshot'}</span></div>
+        <div class="ad-row"><strong>${index+1} · ${esc(hit.title)}</strong><span class="ad-status">${hit.tier==='private'?'Saved work':hit.tier==='knowledge'?'Library':'Project snapshot'}</span></div>
         ${suggested?s.shortlist.answer?'<strong data-research-cited>Cited by Chat · Verify this passage</strong>':'<strong data-research-suggested>Suggested by Chat · Unverified</strong>':''}
+        ${hit.tier==='context'&&hit.sourceRef?`<small data-research-source>${esc(hit.sourceLabel)} · #${esc(hit.sourceRef)}</small>`:''}
         <small>${esc(hit.projectName)} · Revision ${esc(hit.revision)}${hit.line?' · line '+esc(hit.line):''}</small>
+        ${hit.tier==='knowledge'?'<small>'+[hit.heading,hit.scope,hit.group,hit.purpose,hit.state].filter(Boolean).map(esc).join(' · ')+'</small>':''}
         ${hit.excerpt?`<blockquote>${esc(hit.excerpt)}</blockquote>`:''}
         ${hit.taskId?btn('research-open-hit','Open cited work',{id:index}):''}
       </article>`}).join('')}</div>
@@ -707,7 +822,8 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
   // Only the dedicated confirmation can consume a review. Edit, navigation
   // and retries always discard it before another request can be made.
   const review=action==='revision-apply'?s.revisionReview:undefined;
-  s.revisionReview=undefined;
+  const forge=s.forgeReview,observation=s.forgeObservation;
+  s.revisionReview=s.forgeReview=s.forgeObservation=undefined;
   const clearMode=()=>{
     s.source=s.sourcePreview=s.scan=s.summary=s.intakeReceived=s.revisionDraft=s.revisionWatch=undefined;
     s.mode='sources';
@@ -725,6 +841,37 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
   switch(action){
     case 'load':await load();return;
     case 'sources':clearMode();await load();return;
+    case 'forge-review':{
+      clearMode();
+      const started=Date.now(),until=performance.now()+60_000;
+      const result=await call('context.forgeReview',{generation:s.list.generation});
+      if(result.available===false){s.summary='No eligible repository session. Check the pairing, saved checkout and service references.';return}
+      const review={...result,started,until:Math.min(until,performance.now()+result.expiresAt-Date.now())};
+      if(review.available!==true||review.expiresAt>Date.now()+60_000||!matchesForgeMap(s.list,review))
+        throw Error('The reviewed repository selection does not match the current map. Refresh the sources.');
+      s.forgeReview=review;return;
+    }
+    case 'forge-read':{
+      if(!forge||observation||!matchesForgeMap(s.list,forge))
+        throw Error('Review the current reference selection again.');
+      const result=await call('context.forgeRead',{reviewId:forge.reviewId});
+      if(!matchesForgeChanges(s.list,forge,result))throw Error('The map or access changed during this read.');
+      s.forgeReview=forge;s.forgeObservation=result;return;
+    }
+    case 'forge-apply':{
+      if(!forge||!observation?.previewId||!matchesForgeChanges(s.list,forge,observation))
+        throw Error('Review the latest observations again.');
+      clearMode();
+      s.summary='Refresh the project map before making another change.';
+      const result=await call('context.forgeApply',{previewId:observation.previewId});
+      const ids=observation.proposals.map(p=>p.sourceId);
+      if(result.recovered!==true&&(result.version!==1||result.generation!==forge.generation+ids.length||
+        JSON.stringify(result.updated)!==JSON.stringify(ids)))
+        throw Error('The saved update could not be confirmed. Refresh the map before reviewing another change.');
+      await load();
+      s.summary=result.recovered?'That map update was already recorded. The latest references are shown.':
+        'Updated '+result.updated.length+' service references.';return;
+    }
     case 'revision-open':{
       clearMode();
       const source=choose();

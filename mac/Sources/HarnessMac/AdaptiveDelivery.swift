@@ -1,6 +1,34 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+// The daemon decides eligibility. Only display the exact private identifiers
+// for the open selection, never a serialized delivery, task or profile.
+enum DeliveryOperatorReference {
+    static func text(_ record:Record, profileID:String, projectID:String, work:Record,
+                     sessionID:String, taskRevision:String) -> String? {
+        let ref = record.obj("operatorReference"), scope = ref.obj("scope"), review = ref.obj("review")
+        let proof = record.obj("proof"), bundle = record.obj("bundle")
+        let keys = ["projectId","workItemId","taskId","sessionId","deliveryId"]
+        guard Set(ref.keys) == ["profileId","scope","review"], Set(scope.keys) == Set(keys),
+              Set(review.keys) == ["proofId","expectedTaskRevision","expectedRevision"],
+              record.str("status") == "reviewed", proof["current"] as? Bool == true,
+              record["evidenceBlock"] == nil, bundle["snapshotRoot"] == nil,
+              ref.str("profileId") == profileID, scope.str("projectId") == projectID,
+              scope.str("workItemId") == work.str("workItemId"), scope.str("taskId") == work.str("taskId"),
+              scope.str("sessionId") == sessionID, scope.str("deliveryId") == record.str("deliveryId"),
+              review.str("proofId") == proof.str("proofId"), review.str("expectedTaskRevision") == taskRevision,
+              taskRevision == bundle.str("taskRevision"), review.str("expectedRevision") == record.str("revision")
+        else { return nil }
+        if record["reviewedChecks"] != nil,
+           Double(record.obj("reviewedChecks").int("expiresAt")) <= Date().timeIntervalSince1970 * 1000 { return nil }
+        let ids = keys.map { scope.str($0) } + [profileID,proof.str("proofId")]
+        guard ids.allSatisfy({ $0.wholeMatch(of:/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}/) != nil }),
+              [taskRevision,record.str("revision")].allSatisfy({ $0.wholeMatch(of:/[1-9][0-9]{0,17}/) != nil }),
+              let data = try? JSONSerialization.data(withJSONObject:ref,options:[.prettyPrinted,.sortedKeys]) else { return nil }
+        return String(data:data,encoding:.utf8)
+    }
+}
+
 // These are logical names from the private file list. Never resolve them
 // against a folder or use them to infer a checkout for another repository.
 enum DeliverySnapshotPaths {
@@ -305,10 +333,11 @@ struct AdaptiveDeliveryView: View {
         }
     }
     private func lines(_ s:String) -> [String] { s.components(separatedBy:.newlines).map { $0.trimmingCharacters(in:.whitespaces) }.filter { !$0.isEmpty } }
-    private func load() async throws {
-        refreshID = UUID()
+    private func load(refresh token:UUID = UUID()) async throws {
+        refreshID = token
         let deliveries = try await c.call("delivery.list",task:true)
         let snapshots = try await c.call("file.list",task:true)
+        guard refreshID == token else { throw CancellationError() }
         list = deliveries.rows("items")
         predecessors = deliveries.rows("predecessors").filter {
             !$0.str("deliveryId").isEmpty && !$0.str("proofId").isEmpty
@@ -444,6 +473,42 @@ struct AdaptiveDeliveryView: View {
         if !draft.isEmpty { input["deliveryId"] = draft.str("deliveryId"); input["expectedRevision"] = draft.str("revision") }
         c.perform { choose(try await c.call("delivery."+op,input,task:true)); try await load() }
     }
+    private func recordReview(_ fields:Record) async throws {
+        let selected = refreshID, id = draft.str("deliveryId"), revision = draft.str("revision")
+        let digest = draft.str("reviewDigest"), bundle = draft.obj("bundle").str("bundleDigest")
+        guard !refreshRequired, !runnerSave.needsRefresh, !id.isEmpty, !digest.isEmpty, !bundle.isEmpty,
+              let prior = Int(revision), (1..<32).contains(prior), c.page == .delivery,
+              fields.str("deliveryId") == id, fields.str("expectedRevision") == revision,
+              fields.str("expectedTaskRevision") == c.revision, fields.str("reviewDigest") == digest
+        else { throw BridgeError.failed }
+        let saved = try await c.call("delivery.review",fields,task:true)
+        guard refreshID == selected, c.page == .delivery, draft.str("deliveryId") == id,
+              draft.str("revision") == revision else { return }
+        let next = String(prior + 1)
+        guard saved.str("deliveryId") == id, saved.str("revision") == next else {
+            needsDeliveryCheck = true
+            throw BridgeError.failed
+        }
+        // The receipt is durable even if refreshing fails. Only a matching
+        // read may restore current evidence, patch controls and guidance.
+        let proof = saved.obj("proof"), proofID = proof.str("proofId")
+        let pin = fields["checkReview"] == nil ? digest : fields.obj("checkReview").str("pin")
+        let matched = !proofID.isEmpty && !pin.isEmpty && proof.str("reviewedRevision") == revision &&
+            proof.str("reviewDigest") == pin && proof.str("bundleDigest") == bundle
+        choose(["deliveryId":id,"revision":next,"status":"unavailable","reviewReceipt":true,
+                "receiptID":matched ? proofID : ""])
+        guard matched else { return }
+        let token = UUID()
+        try await load(refresh:token)
+        guard refreshID == token, c.page == .delivery else { return }
+        let fresh = try await c.call("delivery.get",["deliveryId":id],task:true)
+        guard refreshID == token, c.page == .delivery, draft.str("receiptID") == proofID,
+              fresh.str("deliveryId") == id, fresh.str("revision") == next, fresh.str("status") == "reviewed",
+              fresh.obj("proof")["current"] as? Bool == true, fresh.obj("proof").str("proofId") == proofID,
+              fresh.obj("proof").str("reviewDigest") == pin, fresh.obj("bundle").str("bundleDigest") == bundle,
+              fresh.obj("bundle").str("taskRevision") == c.revision else { return }
+        choose(fresh)
+    }
     var body:some View {
         if coordinating {
             AdaptiveCoordinatedChangeView(c:c,availableFiles:files,close:returnToDelivery,didSave:{
@@ -463,8 +528,10 @@ struct AdaptiveDeliveryView: View {
                 Button("Record private review") {
                     guard !refreshRequired, !runnerSave.needsRefresh, draft.str("evidenceBlock").isEmpty,
                           !draft.str("reviewDigest").isEmpty else { return }
-                    save("review",["reviewDigest":draft.str("reviewDigest")])
-                }
+                    let fields:Record = ["deliveryId":draft.str("deliveryId"),"expectedRevision":draft.str("revision"),
+                                         "expectedTaskRevision":c.revision,"reviewDigest":draft.str("reviewDigest")]
+                    c.perform { try await recordReview(fields) }
+                }.accessibilityIdentifier("rig.delivery.recordReview")
             } message: { Text(verbatim:PanelConfirmation.recordReview.message) }
             .panelConfirmation(.recordReview,open:review,client:c)
     }
@@ -626,6 +693,26 @@ struct AdaptiveDeliveryView: View {
         let notes = value.attention == 1 ? "1 assessment note" : "\(value.attention) assessment notes"
         return prefix + " · " + files + " · " + (runnerSave.needsRefresh || refreshRequired ? "Refresh required" : notes)
     }
+    @ViewBuilder private var operatorReference:some View {
+        let model = c.model
+        if c.current, c.work, !c.busy, c.message.isEmpty, model.source == c.project,
+           !model.capabilities.contains("centralBoard.v1"),
+           privatePresentationProject(model.projects,id:c.project) != nil,
+           let text = DeliveryOperatorReference.text(draft,profileID:model.profileID,projectID:c.project,
+                                                     work:model.work,sessionID:model.session,taskRevision:c.revision) {
+            Panel {
+                DisclosureGroup("Private operator reference") {
+                    Text("Keep these identifiers on this device. The operator must recheck this selection. This fragment grants no execution or checkout access.")
+                        .foregroundStyle(.secondary)
+                    ForEach(draft["operatorGuidance"] as? [String] ?? [],id:\.self) { line in
+                        Text(verbatim:line).font(.callout)
+                    }
+                    Text(verbatim:text).font(.callout.monospaced()).textSelection(.enabled)
+                        .fixedSize(horizontal:false,vertical:true).privacySensitive()
+                }.accessibilityIdentifier("rig.delivery.operatorReference")
+            }.id(refreshID)
+        }
+    }
     private var detail:some View {
         VStack(alignment:.leading,spacing:13) {
             let fact = panelEvidence
@@ -636,6 +723,13 @@ struct AdaptiveDeliveryView: View {
                 Text(verbatim:draft.obj("pr").str("title","Delivery")).font(.title3.bold())
                 Text(verbatim:panelStatus(fact)).foregroundStyle(.tint)
                     .panelVoiceEvidence(fact,entity:refreshID,expiry:expiry,recheck:checkPanel)
+                if draft["reviewReceipt"] as? Bool == true {
+                    Text("Private review recorded. Refresh to check the latest evidence and any operator guidance. No need to submit the review again.")
+                        .foregroundStyle(.orange)
+                    if !draft.str("receiptID").isEmpty {
+                        Text(verbatim:"Receipt · " + draft.str("receiptID")).font(.caption).textSelection(.enabled)
+                    }
+                }
                 if runnerSave.needsRefresh {
                     Text(runnerSave.uncertain ?
                         "Checkpoint save unconfirmed. Refresh this delivery and inspect its saved history before any further review or save." :
@@ -700,13 +794,14 @@ struct AdaptiveDeliveryView: View {
                 }
             }
             if fact.state == .reviewed {
+                operatorReference
                 ReviewedPatchView(c:c,draft:draft).id(draft.obj("proof").str("proofId"))
                 if draft.obj("bundle")["snapshotRoot"] == nil, let checkout = SelectedCheckoutView(c:c,draft:draft) {
                     checkout.id(checkout.identity + [refreshID.uuidString])
                 }
             }
             if showAssessment, draft.str("status") != "unavailable" {
-                AdaptiveReversalView(c:c, draft:draft) {
+                AdaptiveReversalView(c:c, draft:draft, hideReference:{ draft.removeValue(forKey:"operatorReference") }) {
                     let id = draft.str("deliveryId")
                     choose(try await c.call("delivery.get",["deliveryId":id],task:true))
                     try await load()
@@ -716,7 +811,7 @@ struct AdaptiveDeliveryView: View {
             if !["stale","unavailable"].contains(draft.str("status")) {
                 if showAssessment { DeliveryCorrelationView(c:c,draft:draft,files:files).id(refreshID) }
                 AdaptiveVerificationView(c:c,draft:draft,files:$files,deliveries:list,refreshID:refreshID,
-                                         runnerSave:$runnerSave) { deliveryId in
+                                         runnerSave:$runnerSave,recordReview:recordReview) { deliveryId in
                     try await load()
                     choose(try await c.call("delivery.get",["deliveryId":deliveryId],task:true))
                 }.id(draft.str("deliveryId")+"/"+draft.str("revision"))
@@ -761,6 +856,7 @@ private struct AdaptiveVerificationView: View {
     let deliveries: [Record]
     let refreshID: UUID
     @Binding var runnerSave:RunnerSaveState
+    let recordReview: @MainActor (Record) async throws -> Void
     let didRepair: @MainActor (String) async throws -> Void
     @State private var toolchain = "node"
     @State private var normal = "unit"
@@ -871,7 +967,7 @@ private struct AdaptiveVerificationView: View {
                 SuppliedAttemptView(c:c, target:target, policy:manifest.obj("policy"), evidence:evidence.sorted(),
                                     manualComparison:!previousDelivery.isEmpty && draft.obj("repair").isEmpty,
                                     reviewDigest:draft.str("reviewDigest"),bundle:draft.obj("bundle"),
-                                    runnerSave:$runnerSave,didRepair:didRepair) {
+                                    runnerSave:$runnerSave,recordReview:recordReview,didRepair:didRepair) {
                     // Saving a conflicting sibling can invalidate a previously
                     // passing report selection without changing its file IDs.
                     assessment = [:]
@@ -980,10 +1076,7 @@ private struct AdaptiveVerificationView: View {
                                 Button("Confirm review with reports") {
                                     let fields = target.plus(["reviewDigest":draft.str("reviewDigest"),"checkReview":selected])
                                     reviewingPin = ""
-                                    c.perform {
-                                        let result = try await c.call("delivery.review",fields,task:true)
-                                        try await didRepair(result.str("deliveryId"))
-                                    }
+                                    c.perform { try await recordReview(fields) }
                                 }.accessibilityIdentifier("rig.delivery.checkReview")
                                 Button("Cancel") { reviewingPin = "" }
                             }
@@ -1420,6 +1513,7 @@ private struct RunnerRecommendationView: View {
     let target, result: Record
     let reviewDigest: String
     let bundle: Record
+    let recordReview: @MainActor (Record) async throws -> Void
     let didRepair: @MainActor (String) async throws -> Void
     @State private var observations: [Record] = []
     @State private var submitted = false
@@ -1466,9 +1560,7 @@ private struct RunnerRecommendationView: View {
                     Button("Confirm private review with these checks") { c.perform {
                         guard !submitted, !observations.isEmpty else { return }
                         submitted = true
-                        let saved = try await c.call("delivery.review",fields,task:true)
-                        guard saved.str("deliveryId") == target.str("deliveryId") else { throw BridgeError.failed }
-                        try await didRepair(saved.str("deliveryId"))
+                        try await recordReview(fields)
                     } }.accessibilityIdentifier("rig.delivery.runnerReview")
                     Button("Cancel") { observations = [] }
                 }
@@ -1523,6 +1615,7 @@ private struct SuppliedAttemptView: View {
     let reviewDigest: String
     let bundle: Record
     @Binding var runnerSave:RunnerSaveState
+    let recordReview: @MainActor (Record) async throws -> Void
     let didRepair: @MainActor (String) async throws -> Void
     let historyChanged: @MainActor () -> Void
     @State private var packet: Record = [:]
@@ -1706,7 +1799,7 @@ private struct SuppliedAttemptView: View {
         }
         if permitted, result.str("resultStatus") == "matched" {
             RunnerRecommendationView(c:c, target:target, result:result, reviewDigest:reviewDigest,
-                                     bundle:bundle,didRepair:didRepair).id(reviewed.id)
+                                     bundle:bundle,recordReview:recordReview,didRepair:didRepair).id(reviewed.id)
         }
         if status == "unavailable" {
             Text("Saving is blocked until the saved history can be checked.").foregroundStyle(.orange)

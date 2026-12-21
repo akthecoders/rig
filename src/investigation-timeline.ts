@@ -1,9 +1,10 @@
 import {digest,type Data} from './contracts.ts';
 import {millisecondsToNs} from './incident-time.ts';
-import type {SignalKind} from './incident-signals.ts';
+import {signalSelectionNotice,type SignalKind} from './incident-signals.ts';
 
 export type Observation={
   fileId:string;receivedAt:number;reportedAt:string;time:bigint;kind:'pager'|SignalKind;reading:Data;disputes?:string[];
+  outsideSelection?:true;
 };
 type Note={summary:string;fileIds:string[]};
 type Row=Note&{
@@ -29,7 +30,8 @@ function seriesLabel({kind,reading:r}:Observation){
   const name=kind==='metrics'?labels[r.metric]:r.pattern+' log count';
   return name+' · '+r.windowSeconds+' s';
 }
-function describe({row,label,kind,reading:r,disputes}:Point){
+function describe({row,label,kind,reading:r,disputes,outsideSelection}:Point){
+  if(outsideSelection)return label+' · Outside the most recently received monitoring selection. Comparison withheld.';
   if(disputes)return label+' · The supplied baseline conflicts with another report. Comparison withheld.';
   if(row.conflict)return label+' · Same-time reports disagree. Values withheld.';
   if(row.state==='excluded')return label+' · Time ahead of receipt or local clock. Excluded.';
@@ -48,16 +50,16 @@ function timelineOf(reports:Observation[],now:number){
   let validUntil:number|undefined;
   for(const report of reports){
     const {kind,reading:r,time,reportedAt,receivedAt,fileId}=report;
-    const series=JSON.stringify([kind,r.deployment??r.metric??r.pattern,r.windowSeconds]);
+    const series=JSON.stringify([kind,r.deployment??r.metric??r.pattern,r.windowSeconds,r.selector]);
     const ahead=time>millisecondsToNs(receivedAt);
-    const excluded=ahead||time>clock;
-    const key=JSON.stringify([series,reportedAt,excluded]);
+    const future=ahead||time>clock,excluded=future||!!report.outsideSelection;
+    const key=JSON.stringify([series,reportedAt,future,report.outsideSelection?fileId:undefined]);
     const late=!excluded&&time<(highWater.get(series)??-1n);
     if(!late&&!excluded)highWater.set(series,time);
     const expiry=Number(time/1_000_000n)+recentMs+1;
-    const freshness=excluded?'future':now<expiry?'recent':'historical';
+    const freshness=future?'future':now<expiry?'recent':'historical';
     if(!ahead&&now<expiry){
-      const next=excluded?Number((time+999999n)/1_000_000n):expiry;
+      const next=future?Number((time+999999n)/1_000_000n):expiry;
       validUntil=Math.min(validUntil??next,next);
     }
     const fingerprint=digest(r),prior=byInstant.get(key);
@@ -110,7 +112,8 @@ export function investigateReports(reports:Observation[],now:number):Projection{
   const {points,histories,validUntil}=timelineOf(reports,now);
   const heads=points.filter(p=>p.row.state==='latest');
   const disputed=heads.filter(p=>p.row.conflict);
-  const excluded=points.filter(p=>p.row.state==='excluded');
+  const excluded=points.filter(p=>p.row.freshness==='future'&&!p.outsideSelection);
+  const outside=points.filter(p=>p.outsideSelection);
   const page=heads.find(p=>p.kind==='pager');
   const fresh=(p:Point)=>!p.row.conflict&&p.row.freshness==='recent';
   const metrics=heads.filter(p=>p.kind==='metrics'&&fresh(p));
@@ -121,11 +124,13 @@ export function investigateReports(reports:Observation[],now:number):Projection{
   const status=disputed.length?'conflict':!page?'unknown':page.row.freshness==='recent'?'recent':'historical';
   const summary=['Retained evidence only. No live read.',
     page?'Latest provider time '+page.reportedAt+' ('+page.row.freshness+'). '+page.row.summary:'No usable provider event time.',
+    ...(outside.length?[signalSelectionNotice]:[]),
     ...(disputed.length?['Conflicting latest reports require review.']:[]),
     'Impact, cause and recovery remain unverified.'].join(' ');
   const changes:Note[]=[],nextChecks:Note[]=[];
   const last=points.find(p=>p.row.fileIds.includes(reports.at(-1)!.fileId))!;
-  if(last.row.state==='excluded')changes.push(note('The newest receipt was ahead of the clock and cannot update the sequence.',last));
+  if(last.outsideSelection)changes.push(note(last.row.summary,last));
+  else if(last.row.state==='excluded')changes.push(note('The newest receipt was ahead of the clock and cannot update the sequence.',last));
   else if(last.row.late)changes.push(note('A late receipt describes an earlier '+last.kind+' event. The later report keeps its place.',
     last,histories.get(last.series)![0]));
   else if(last.row.fileIds.length>1&&!last.row.conflict)changes.push(note('More than one receipt describes the same '+last.kind+

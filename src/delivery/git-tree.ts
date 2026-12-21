@@ -103,5 +103,10 @@ export function readCommitTree(reader: SafeReader, root: number, commit: string)
     blobs.set(oid,bytes);
     return bytes;
   }
-  return {rootTree,path,blob};
+  const parents = headers.filter(h=>h.startsWith('parent ')).map(h=>h.slice(7));
+  // A one-patch forge review requires an ordinary, direct parent. Other
+  // repository readers still accept signed and extended commits.
+  const simpleParent = headers.length===3 && headers[0].startsWith('parent ') && validOid.test(headers[0].slice(7)) &&
+    headers[1].startsWith('author ') && headers[2].startsWith('committer ') && !headers.some(h=>/[\x00-\x1f\x7f]/.test(h));
+  return {rootTree,path,blob,entries,parents,simpleParent};
 }

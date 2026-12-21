@@ -6,6 +6,7 @@ import type {reviewedLessons} from '../skills/index.ts';
 import type {Criterion} from './planner.ts';
 
 type Entry={name:string;source:string;kind:string;identity?:string;mimeType?:string};
+export type ListingPreferences=ReadonlyMap<object,number>;
 type Lessons=ReturnType<typeof reviewedLessons>;
 type Check={number:number;criterion:Criterion;result:Data};
 
@@ -59,9 +60,9 @@ function score(query:Profile,candidate:Profile){
   return common.length*4+matches*3+Number(query.intent===candidate.intent)+Number(!!query.verb&&query.verb===candidate.verb);
 }
 
-function best<T>(rows:{value:T;score:number;key:string}[]){
+function best<T>(rows:{value:T;score:number;key:string;preference?:number}[]){
   return rows.filter(row=>row.score>0)
-    .sort((a,b)=>b.score-a.score||(a.key<b.key?-1:a.key>b.key?1:0))
+    .sort((a,b)=>b.score-a.score||(b.preference??0)-(a.preference??0)||(a.key<b.key?-1:a.key>b.key?1:0))
     .slice(0,3).map(row=>row.value);
 }
 
@@ -121,25 +122,26 @@ function filterScore(entry:Entry,filter:string|undefined){
 // The three suggestions for a check may all be tools. Rank readable
 // resources separately and reserve a best match for every eligible check
 // before the daemon applies its choice limit. This never initiates a read.
-export function rankGoalResources<T extends Entry>(goal:Data,entries:T[],resourceFilter?:string):T[]{
+export function rankGoalResources<T extends Entry>(goal:Data,entries:T[],resourceFilter?:string,preferences?:ListingPreferences):T[]{
   const queries=unresolved(goal).map(subject).filter(query=>query!==undefined);
-  return rankResources(queries,entries,resourceFilter);
+  return rankResources(queries,entries,resourceFilter,preferences);
 }
 
-export function rankQuestionResources<T extends Entry>(question:string,entries:T[],resourceFilter?:string):T[]{
+export function rankQuestionResources<T extends Entry>(question:string,entries:T[],resourceFilter?:string,preferences?:ListingPreferences):T[]{
   const query=profile(question,true);
-  return rankResources([query],entries,resourceFilter,query.scope);
+  return rankResources([query],entries,resourceFilter,preferences,query.scope);
 }
 
-function rankResources<T extends Entry>(queries:Profile[],entries:T[],resourceFilter?:string,scope?:Profile['scope']):T[]{
+function rankResources<T extends Entry>(queries:Profile[],entries:T[],resourceFilter?:string,preferences?:ListingPreferences,scope?:Profile['scope']):T[]{
   const filter=resourceFilter&&discoveryLabel(resourceFilter);
   const rows=names(entries.filter(entry=>entry.kind==='resource')).flatMap(row=>{
     if(scope&&compareDiscoveryScope(scope,row.label.scope).conflict)return [];
     const choice=row.readable&&filterScore(row.entry,filter);
     if(!choice)return [];
     const scores=queries.map(query=>nameScore(query,row,true));
-    return [{entry:row.entry,key:row.key,scores,maximum:Math.max(0,...scores),exact:choice===2}];
-  }).sort((a,b)=>b.maximum-a.maximum||(a.key<b.key?-1:a.key>b.key?1:0));
+    return [{entry:row.entry,key:row.key,scores,maximum:Math.max(0,...scores),exact:choice===2,
+      preference:preferences?.get(row.entry)??0}];
+  }).sort((a,b)=>b.maximum-a.maximum||b.preference-a.preference||(a.key<b.key?-1:a.key>b.key?1:0));
   const ordered=new Set<T>();
   for(const row of rows)if(row.exact)ordered.add(row.entry);
   for(const i of queries.keys()){
@@ -169,7 +171,7 @@ function guidance(goal:Data,{criterion:c,result:r}:Check){
   return advice.join(' ');
 }
 
-export function optionChecks(goal:Data,lessons:Lessons,entries:Entry[]=[]){
+export function optionChecks(goal:Data,lessons:Lessons,entries:Entry[]=[],preferences?:ListingPreferences){
   const procedures=lessons.map(({title,intent,skillId,revision,requires,excludes})=>({
     value:{title,skillId,revision,requires,excludes},key:skillId,labels:[profile(title),profile(intent)]
   }));
@@ -181,7 +183,8 @@ export function optionChecks(goal:Data,lessons:Lessons,entries:Entry[]=[]){
         p.intent==='change'&&p.verb!==query.verb);
       return {value,key,score:conflict?0:Math.max(...labels.map(p=>score(query,p)))};
     })):[];
-    const connectors=query?best(catalog.map(row=>({value:row.value,key:row.key,score:nameScore(query,row)}))):[];
+    const connectors=query?best(catalog.map(row=>({value:row.value,key:row.key,score:nameScore(query,row),
+      preference:preferences?.get(row.entry)}))):[];
     let advice=guidance(goal,check);
     if(skills.length)advice+=' Recheck skill conditions, inputs and controls before use.';
     if(connectors.length)advice+=' MCP names are unverified. They grant no access and provide no evidence.';

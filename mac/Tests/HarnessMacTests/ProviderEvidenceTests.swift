@@ -158,6 +158,12 @@ extension ProviderEvidenceTests {
                              "display":["kind":"adaptive","page":"delivery"],"action":action]
         let page = try #require(CommandPanelRequest.validatedPage(packet,text:request))
         #expect(page == .delivery)
+        for (word,destination) in [("knowledge","knowledge"),("tool discovery","discovery")] {
+            let msg:Record = ["summary":"Opening the panel.","display":["kind":"adaptive","page":destination],"action":action]
+            let direct = try #require(CommandPanelRequest.validatedPage(msg,text:"open "+word+" panel"))
+            #expect(direct.adaptive == nil)
+            #expect(CommandPanelRequest.validatedPage(msg,text:request) == nil)
+        }
         #expect(CommandPanelRequest.validatedPage(packet,text:"open research panel") == nil)
         #expect(CommandPanelRequest.validatedPage(packet,text:"open delivery review panel and approve") == nil)
         for bad:Record in [["review":"Confirm"],["permit":"other"],["tab":"overview"],

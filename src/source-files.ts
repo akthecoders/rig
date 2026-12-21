@@ -156,7 +156,9 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
         checks:checkSource(row.name,row.text,candidate)};
     }
     if(op==='file.replace'||op==='file.remove'){
-      if(db.prepare('SELECT 1 FROM provider_incident_observations WHERE project_id=? AND file_id=?').get(p,fileId))
+      if(db.prepare(`SELECT 1 FROM provider_incident_observations WHERE project_id=? AND file_id=?
+          UNION ALL SELECT 1 FROM paired_assignment_revisions WHERE project_id=? AND (ticket_file_id=? OR page_file_id=?)`)
+        .get(p,fileId,p,fileId,fileId))
         fail(409,'The original provider observation is immutable. Save a private draft to annotate it.');
       expected(a.expectedRevision,row.revision);
       if(op==='file.remove'){

@@ -210,8 +210,19 @@ struct AdaptiveResearchView: View {
             } else if case .answered(let synthesis) = review, synthesis.ordinals.contains(number) {
                 Label("Cited by Chat", systemImage:"quote.bubble").font(.caption).foregroundStyle(.tint)
             }
+            if row.str("tier") == "context", !row.str("sourceRef").isEmpty {
+                let line = row.int("line") > 0 ? " · line " + String(row.int("line")) : ""
+                Text(verbatim:row.str("sourceLabel")+" · #"+row.str("sourceRef")+line)
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             Text(verbatim:[row.str("projectName"),row.str("tier"),row.str("revision")].filter { !$0.isEmpty }.joined(separator:" · "))
                 .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            if row.str("tier") == "knowledge" {
+                let labels = ["heading","scope","group","purpose","state"].map { row.str($0) }.filter { !$0.isEmpty }
+                let line = row.int("line") > 0 ? ["line " + String(row.int("line"))] : []
+                Text(verbatim:(labels + line).joined(separator:" · "))
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             Text(verbatim:row.str("excerpt")).textSelection(.enabled)
         }
         .padding(10)
@@ -431,6 +442,14 @@ struct AdaptiveResearchView: View {
         }
     }
 
+    private func libraryDeadline(_ data:Record, _ limit:ContinuousClock.Instant) -> ContinuousClock.Instant {
+        guard data["knowledgeValidUntil"] != nil else { return limit }
+        guard let date = data["knowledgeValidUntil"] as? Int, date >= 0 else { return .now }
+        if date == 0 { return limit }
+        let remaining = max(0, min(5000, date - Int(Date().timeIntervalSince1970 * 1000)))
+        return min(limit, .now.advanced(by:.milliseconds(remaining)))
+    }
+
     private func expireResearch(_ expiry: ContinuousClock.Instant) async {
         do { try await ContinuousClock().sleep(until: expiry, tolerance: .zero) }
         catch { return }
@@ -442,6 +461,8 @@ struct AdaptiveResearchView: View {
         do { try await clock.sleep(until: expiry.advanced(by: .seconds(-2)), tolerance: .zero) }
         catch { return }
         guard evidenceExpiry == expiry, !Task.isCancelled else { return }
+        let sourceExpiry = result.int("knowledgeValidUntil")
+        if sourceExpiry > 0, sourceExpiry <= Int(Date().timeIntervalSince1970 * 1000) + 2000 { return }
         let turn = result.str("turnId"), started = clock.now
         guard c.current, !turn.isEmpty, started < expiry else {
             purgeResearch("Private evidence expired. Search again.")
@@ -451,7 +472,7 @@ struct AdaptiveResearchView: View {
             let checked = try await c.call("research.check", ["turnId":turn])
             guard evidenceExpiry == expiry, !Task.isCancelled else { return }
             if checked["current"] as? Bool == true, clock.now < expiry {
-                evidenceExpiry = started.advanced(by: .seconds(5))
+                evidenceExpiry = libraryDeadline(result, started.advanced(by: .seconds(5)))
             } else {
                 purgeResearch("Private evidence changed or expired. Search again.")
             }
@@ -467,9 +488,10 @@ struct AdaptiveResearchView: View {
         if !turn.isEmpty { input["turnId"] = turn }
         c.perform {
             purgeResearch()
-            let clock = ContinuousClock(), expiry = clock.now.advanced(by: .seconds(5))
+            let clock = ContinuousClock(), limit = clock.now.advanced(by: .seconds(5))
             let reply = try await c.call(widen ? "research.widen" : turn.isEmpty ? "research.open" : "research.ask",input)
-            if !reply.rows("results").isEmpty || reply["canBrowseResources"] as? Bool == true || directEnabled(reply) {
+            let expiry = libraryDeadline(reply,limit)
+            if !reply.rows("results").isEmpty || reply["knowledgeSnapshot"] != nil || reply["canBrowseResources"] as? Bool == true || directEnabled(reply) {
                 guard clock.now < expiry else {
                     purgeResearch("Private evidence expired. Search again.")
                     return
@@ -853,9 +875,21 @@ struct AdaptiveMapView: View {
         return " · Environment " + value
     }
     private var source: Record { map.rows("sources").first { $0.str("id") == sourceID } ?? [:] }
+    private func sourceTitle(_ row: Record) -> String {
+        let ref = map.obj("sourceRefs").str(row.str("id"))
+        return row.str("name")+" · "+row.str("kind")+(ref.isEmpty ? "" : " · #"+ref)
+    }
     private var localRevisions: Bool {
         !c.model.capabilities.contains("centralBoard.v1") && !c.model.capabilities.contains("teamBoard.v1") &&
             map.rows("sources").contains { $0.str("kind") == "service" && $0.str("mode") == "reference" }
+    }
+    private var canCompareCommits: Bool {
+        guard !c.model.capabilities.contains("centralBoard.v1"), !c.model.capabilities.contains("teamBoard.v1"),
+              scan.isEmpty, preview.isEmpty, selectedSaved.isEmpty, impact.isEmpty, !removing else { return false }
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        return map.rows("sources").contains { row in
+            row.str("kind") == "repo" && (row["expiresAt"] as? Int ?? Int.max) > now
+        }
     }
 
     private func load() async throws {
@@ -899,12 +933,16 @@ struct AdaptiveMapView: View {
                 .panelVoiceControl(.reloadMap)
         }
         if !c.model.capabilities.contains("centralBoard.v1") { AdaptiveEventImport(c:c) }
+        if canCompareCommits {
+            ForgeMapView(c:c,map:map,reload:load)
+                .id([c.project,String(generation),sourceID])
+        }
         if localRevisions { RevisionWatchView(c:c,status:$revisionStatus) }
         Panel {
             Text("Context sources").font(.headline)
             Picker("Active source",selection:$sourceID) {
                 Text("Choose a source").tag("")
-                AdaptiveRows(rows:map.rows("sources")) { s in Text(verbatim:s.str("name")+" · "+s.str("kind")).tag(s.str("id")) }
+                AdaptiveRows(rows:map.rows("sources")) { s in Text(verbatim:sourceTitle(s)).tag(s.str("id")) }
             }.onChange(of:sourceID) { _,_ in scan = [:]; selectedSaved = [] }
             if !source.isEmpty {
                 Text(verbatim:[source.str("mode"),source.str("revision","Awaiting snapshot"),source.str("reference")].filter { !$0.isEmpty }.joined(separator:" · "))

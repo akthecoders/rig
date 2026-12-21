@@ -3,3 +3,12 @@
 !package-lock.json
 !server/
 !server/**
+!src/
+src/*
+!src/source-checks.ts
+!src/retrieval/
+src/retrieval/*
+!src/retrieval/runtime-rank.ts
+!src/onboarding/
+src/onboarding/*
+!src/onboarding/core.ts

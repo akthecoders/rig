@@ -92,6 +92,19 @@ function decimal(value:string) {
     magnitude:BigInt(exponent)+BigInt(digits.length-fraction.length),digits:digits.replace(/0+$/,'')};
 }
 
+const scalar=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+function validScalar(value:unknown):value is string {
+  return typeof value==='string'&&value.length<=64&&scalar.test(value)&&Number.isFinite(Number(value));
+}
+
+// Only for comparing observations of the same sample. Receipt digests and
+// presentation keep the original spelling, even when values compare equal.
+export function prometheusSampleIdentity(value:string) {
+  if(!validScalar(value))malformed();
+  const {sign,magnitude,digits}=decimal(value);
+  return sign===0 ? '0' : [sign,magnitude.toString(),digits];
+}
+
 function direction(before:string,after:string):NonNullable<Windows['direction']> {
   const a=decimal(before),b=decimal(after);
   if(a.sign!==b.sign)return b.sign>a.sign?'higher':'lower';
@@ -148,8 +161,7 @@ export function reviewedWindows(query:PrometheusQuery,reading:PrometheusReading)
     if(!isRecord(last)||typeof firstAt!=='number'||!Number.isSafeInteger(firstAt)||!Number.isSafeInteger(last.at)||
       firstAt<=from||last.at>to||last.at-firstAt<row.count-1||(row.count===1&&firstAt!==last.at)||
       !Number.isSafeInteger(maxGapMs)||maxGapMs>to-from||
-      typeof last.value!=='string'||last.value.length>64||
-      !scalar.test(last.value)||!Number.isFinite(Number(last.value))||
+      !validScalar(last.value)||
       firstAt>=reading.points[0].at||(visible.length?digest(last)!==digest(visible.at(-1)):last.at>=reading.points[0].at))
       malformed();
     only(last,'at value');
@@ -168,8 +180,6 @@ export function reviewedWindows(query:PrometheusQuery,reading:PrometheusReading)
      digest(result)!==digest(comparison(splitAt,earlier,later)))malformed();
   return result;
 }
-
-const scalar=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 export function comparePrometheus(review:PrometheusQuery, input:unknown, now=Date.now()):PrometheusReading {
   const query = verified(review, now);
@@ -209,8 +219,7 @@ export function comparePrometheus(review:PrometheusQuery, input:unknown, now=Dat
     const at = Math.round(seconds*1000);
     if (!Number.isSafeInteger(at) || at/1000 !== seconds || at <= previous || at > query.to) malformed();
     if (['NaN','+Inf','Inf','-Inf'].includes(value)) return unknown('The series includes a nonfinite reading.');
-    if (value.length > 64 || !scalar.test(value) ||
-        !Number.isFinite(Number(value))) malformed();
+    if (!validScalar(value)) malformed();
     samples.push({at,value});
     previous = at;
   }
@@ -231,14 +240,14 @@ export function comparePrometheus(review:PrometheusQuery, input:unknown, now=Dat
     stamp:digest(['prometheus.range.v1',query,samples])};
 }
 
-export async function readPrometheus(review:PrometheusQuery, abort?:AbortSignal):Promise<PrometheusReading> {
+export async function readPrometheus(review:PrometheusQuery, abort?:AbortSignal, scope?:string):Promise<PrometheusReading> {
   const start = Date.now(), query = verified(review,start);
   const budget = Math.min(4000,query.to+lifetime-start), deadline = performance.now()+budget;
   const timeout = AbortSignal.timeout(budget);
   const signal = abort ? AbortSignal.any([abort,timeout]) : timeout;
   try {
     signal.throwIfAborted();
-    const bytes = await relayBytes(query.target.port,path(query.expression,query.to),signal);
+    const bytes = await relayBytes(query.target.port,path(query.expression,query.to),signal,scope);
     signal.throwIfAborted();
     const raw = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
     const input = decodeProvider(raw);

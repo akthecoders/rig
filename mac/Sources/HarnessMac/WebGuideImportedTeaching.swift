@@ -80,6 +80,8 @@ struct WebGuideImportedTeaching: View {
     let model: RigState
     let scope: WebGuideImportScope
     let close: () -> Void
+    var beginSiteJourney = false
+    @State private var acceptedInitialView = false
     @Environment(\.scenePhase) private var phase
     @State private var canvas = WebGuideImportedCanvas()
     @State private var pages: [WebGuideImportedPage] = []
@@ -90,6 +92,7 @@ struct WebGuideImportedTeaching: View {
     @State private var origins: [String:GuidePageAddress] = [:]
     @State private var pendingOrigin: GuidePageAddress?
     @State private var readConsent: GuidePageReadConsent?
+    @State private var journey:GuideJourneySession?
     @State private var pageKeys: [String] = []
     @State private var pageID = ""
     // Only a demonstration kept in this view can replay without a saved
@@ -123,7 +126,7 @@ struct WebGuideImportedTeaching: View {
     private var authorized: Bool { WebGuideImportScope(model: model) == scope }
     private var revisionLocked: Bool { unconfirmedSave || revisionReceipt != nil || revisionConflict != nil }
     private var foreground: Bool { authorized && phase == .active && model.guide.foreground && !model.busy }
-    private var available: Bool { foreground && selection == nil && !checking && spoken == nil && readConsent == nil && mapped == nil && tableRun == nil }
+    private var available: Bool { foreground && selection == nil && !checking && spoken == nil && readConsent == nil && mapped == nil && tableRun == nil && journey == nil }
     private var mayImport: Bool {
         available && !recording && !reviewing && !removing && remap == nil && pendingPages.isEmpty
     }
@@ -153,7 +156,9 @@ struct WebGuideImportedTeaching: View {
                 }
                 Button("Close", action: finish).keyboardShortcut(readConsent == nil ? .cancelAction : nil)
             }
-            if let readConsent, authorized {
+            if let journey, authorized {
+                journeyView(journey)
+            } else if let readConsent, authorized {
                 readReview(readConsent)
             } else if let spoken {
                 ImportedPageVoice(voice:spoken.voice,replaying:spoken.position != nil,current:{ isCurrent(spoken) },
@@ -171,10 +176,17 @@ struct WebGuideImportedTeaching: View {
                         .disabled(replayPosition != nil || (!pages.isEmpty && (!canvas.ready || canvas.unavailable)))
                         .accessibilityIdentifier("rig.imported.table.open")
                 }.disabled(!mayImport)
+                if pages.isEmpty {
+                    Button("Walk a test site…") {
+                        guard mayImport, pages.isEmpty, replayPosition == nil else { return }
+                        status = ""
+                        journey = GuideJourneySession(tab:model.taskTab,project:model.activeProject)
+                    }.disabled(!mayImport || replayPosition != nil).accessibilityIdentifier("rig.journey.open")
+                }
                 Text("Click headings and controls to teach highlights. Use Table lookups to read a row or compare two offline copies.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            if authorized, readConsent == nil {
+            if authorized, readConsent == nil, journey == nil {
                 if let tableRun {
                     if isCurrentTable(tableRun) { tables(tableRun) }
                 } else if !pendingPages.isEmpty {
@@ -193,7 +205,17 @@ struct WebGuideImportedTeaching: View {
         }
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .privacySensitive()
-        .task { await refreshTemplates() }
+        .task {
+            if beginSiteJourney, !acceptedInitialView {
+                acceptedInitialView = true
+                // Setup only. No address, grant, read or replay is selected.
+                if mayImport, pages.isEmpty, replayPosition == nil {
+                    journey = GuideJourneySession(tab:model.taskTab,project:model.activeProject)
+                    return
+                }
+            }
+            if journey == nil { await refreshTemplates() }
+        }
         .task {
             canvas.onSelection = { presentation, target in requestFocus(target,on:presentation) }
             await canvas.install()
@@ -207,7 +229,7 @@ struct WebGuideImportedTeaching: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in finish() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in finish() }
         .onDisappear { clear() }
-        .onChange(of: foreground) { _, active in if !active { stopReading() } }
+        .onChange(of: foreground) { _, active in if !active { stopReading(); stopJourney() } }
         .onChange(of: model.taskTab) { _,_ in contextChanged() }
         .onChange(of: model.activeProject) { _,_ in contextChanged() }
         .onChange(of: pageID) { _,_ in stopReading() }
@@ -219,6 +241,25 @@ struct WebGuideImportedTeaching: View {
         }
     }
 
+    private func journeyView(_ run:GuideJourneySession) -> some View {
+        let access = GuideJourneySession.Access(model:model,revision:scope.task.revision,foreground:{
+            journey === run && foreground && model.taskTab == run.tab && model.activeProject == run.project &&
+                selection == nil && pages.isEmpty && pendingPages.isEmpty && readConsent == nil && spoken == nil &&
+                mapped == nil && tableRun == nil && !checking && !recording && !reviewing && !removing
+        },verify:{ try await verifyImportedScope($0) })
+        return GuideJourneyView(session:run,access:access,dismiss:{
+            if journey === run {
+                stopJourney()
+                if beginSiteJourney { Task { await refreshTemplates() } }
+            }
+        }).id(run.id)
+    }
+
+    private func stopJourney() {
+        journey?.end()
+        journey = nil
+    }
+
     private func stopReading() {
         guard let readConsent else { return }
         readConsent.revoke()
@@ -226,6 +267,7 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func contextChanged() {
+        stopJourney()
         stopReading()
         if let spoken { closeVoice(spoken) }
         if replayPosition != nil { interruptReplay("The active view changed. Review the procedure again.") }
@@ -1373,6 +1415,7 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func clear() {
+        stopJourney()
         stopReading()
         mapped = nil
         tableRun = nil

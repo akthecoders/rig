@@ -1,11 +1,13 @@
 import {spawn,spawnSync,type ChildProcess} from 'node:child_process';
 import {get} from 'node:http';
+import {fstatSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {isAbsolute,join} from 'node:path';
 import {createInterface} from 'node:readline/promises';
 import {Writable} from 'node:stream';
 import {teamClient} from '../src/teams/client.ts';
 import {centralOrigin,teamProfile} from '../src/teams/endpoint.ts';
+import {centralSelector} from '../src/central-profile.ts';
 
 process.umask(0o077);
 const flags=process.argv.slice(2);
@@ -19,22 +21,26 @@ async function prompt(label:string,secret=false){
   try{return (await rl.question('')).trim()}
   finally{rl.close();if(secret)process.stdout.write('\n')}
 }
-async function credential(){
+async function credential(limit=4096){
   if(interactive)return prompt('Device token (hidden)  ',true);
   let s='';
   for await(const chunk of process.stdin){
     s+=chunk;
-    if(s.length>4096)throw Error('Credential exceeds the setup limit.');
+    if(Buffer.byteLength(s)>limit)throw Error('Credential exceeds the setup limit.');
   }
   return s.trim();
 }
 async function main(){
-  let manifest:string|undefined;
+  let manifest:string|undefined,gateway:string|undefined;
   let local=false,remote=false,server='',port=0,open=true,check=false,mac=false;
   let voiceMode:'--voice'|'--audio-only'|'--no-voice'|undefined;
   while(flags.length){
     const flag=flags.shift();
     if(flag==='--local')local=true;
+    else if(flag==='--gateway-stdin'||flag==='--connections-stdin'){
+      if(gateway)throw Error('Pass one controlled gateway session.');
+      gateway=flag;
+    }
     else if(flag==='--central'){
       remote=true;
       if(flags[0]&&!flags[0].startsWith('-'))server=flags.shift()!;
@@ -54,6 +60,8 @@ async function main(){
       port=Number(raw);
     }else throw Error('Unknown option. See ./install --help.');
   }
+  if(gateway&&(!local||remote||interactive||!fstatSync(0).isFIFO()&&!fstatSync(0).isSocket()))
+    throw Error('Use --local '+gateway+' with one private input pipe.');
   if(manifest&&!local)throw Error('Use --local for metadata-only MCP discovery.');
   if(manifest)(await import('../src/lab/manifest.ts')).manifestStamp(manifest);
   if(mac&&(process.platform!=='darwin'||!open||check))throw Error('Use --mac on macOS without --no-open or --check.');
@@ -111,7 +119,9 @@ async function main(){
   const env:NodeJS.ProcessEnv={};
   for(const k of ['HOME','PATH','LANG','TMPDIR','HARNESS_HOME','NODE_EXTRA_CA_CERTS'])
     if(process.env[k])env[k]=process.env[k];
-  const daemon=spawn(process.execPath,['src/daemon.ts',...(voice?[voiceMode!]:[]),...(central?['--central-stdin']:[])],{env,stdio:'pipe'});
+  let pairing=gateway?await credential(gateway==='--connections-stdin'?32768:4096):'';
+  if(gateway&&!pairing)throw Error('Missing controlled gateway session.');
+  const daemon=spawn(process.execPath,['src/daemon.ts',...(voice?[voiceMode!]:[]),...(central?['--central-stdin']:gateway?[gateway]:[])],{env,stdio:'pipe'});
   const daemonClosed=new Promise<void>(resolve=>daemon.once('close',()=>resolve()));
   let app:Awaited<ReturnType<typeof import('./web.ts').startWeb>>|undefined,stopping:Promise<void>|undefined,running=false,checked=false;
   let desktop:ChildProcess|undefined,desktopClosed:Promise<void>|undefined,interrupted=false;
@@ -130,15 +140,19 @@ async function main(){
   });
   daemon.stdin.on('error',()=>{});
   try{
-    daemon.stdin.end(central?JSON.stringify(central):'');
+    daemon.stdin.end(central?JSON.stringify(central):pairing);pairing='';
     try{await ready(daemon)}catch(error){if(stopping)return;throw error}
     if(stopping)return;
     daemon.once('exit',()=>{
       if(!stopping){console.error('The workspace daemon exited.');process.exitCode=1;void stop()}
     });
     const {invoke}=await import('../src/client.ts');
-    const {contextId}=await invoke('project.list');
-    if(central)await invoke('sync.start',{contextId});
+    const {contextId,capabilities}=await invoke('project.list');
+    const selector=central?centralSelector(env.HARNESS_HOME!):undefined;
+    if(central){
+      if(!capabilities?.includes('centralBoard.v1'))throw Error('Central profile unavailable.');
+      await invoke('sync.start',{contextId});
+    }
     if(stopping)return;
     const {startWeb}=await import('./web.ts');
     if(stopping)return;
@@ -147,7 +161,14 @@ async function main(){
     await verifyWeb(app.link);
     if(stopping)return;
     if(check){checked=true;return}
+    if(selector&&selector!==centralSelector(env.HARNESS_HOME!))throw Error('Central workspace changed. Restart the launcher.');
     console.log('Rig is running. Keep this terminal open. Press Ctrl+C to stop.\nPrivate workspace link (keep on this device)\n'+app.link+'\n');
+    if(selector){
+      const command='./rig --central-profile '+selector;
+      console.log('In a second terminal with the same HARNESS_HOME parent, use these commands until Rig stops.');
+      console.log('  '+command+' studio\n  '+command+' sync-status');
+      if(process.platform==='darwin'&&!mac)console.log('  '+command+' mac'+(voice?' --voice':''));
+    }
     if(mac){
       desktop=spawn('./run-mac',voice?['--voice']:[],{env,detached:true,stdio:['ignore','inherit','inherit']});
       desktopClosed=new Promise<void>(resolve=>desktop!.once('close',()=>resolve()));

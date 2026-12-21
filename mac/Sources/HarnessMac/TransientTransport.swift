@@ -1,6 +1,8 @@
 import Foundation
 import Darwin
 
+struct TeamOnboardingFormatError: Error {}
+
 struct TeamIntakeReference: Decodable, Hashable {
     let version: Int
     let sourceId, eventId: String
@@ -69,8 +71,9 @@ extension Bridge {
         try await managedTeamRequest(.directory, context: context)
     }
 
-    static func managedBoard(context: String, project: String) async throws -> Data {
-        try await managedTeamRequest(.teamBoard, context: context, project: project)
+    static func managedBoard(context: String, project: String, briefTaskId: String? = nil) async throws -> Data {
+        try await managedTeamRequest(.teamBoard, context: context, project: project,
+                                     fields: briefTaskId.map { ["briefTaskId":$0] } ?? [:])
     }
 
     // The private seed has no project filter. Only the local daemon's
@@ -106,7 +109,7 @@ extension Bridge {
     }
 
     static func managedTeamChange(_ operation: String, context: String, project: String, fields: [String:String],
-                                  intakeRef: TeamIntakeReference? = nil) async throws -> Data {
+                                  intakeRef: TeamIntakeReference? = nil, audience:TeamKnowledgeAudience? = nil) async throws -> Data {
         guard let route = PrivateRoute(rawValue: operation), [.assign, .handoff, .propose, .promote, .withdraw, .pattern].contains(route) else {
             throw BridgeError.failed
         }
@@ -115,12 +118,18 @@ extension Bridge {
                 throw BridgeError.failed
             }
         }
-        return try await managedTeamRequest(route, context: context, project: project, fields: fields, intakeRef: intakeRef)
+        return try await managedTeamRequest(route, context: context, project: project, fields: fields,
+                                            intakeRef: intakeRef, audience:audience)
     }
 
     private static func managedTeamRequest(_ route: PrivateRoute, context: String, project: String? = nil,
-                                           fields: [String:String] = [:], intakeRef: TeamIntakeReference? = nil) async throws -> Data {
+                                           fields: [String:String] = [:], intakeRef: TeamIntakeReference? = nil,
+                                           audience:TeamKnowledgeAudience? = nil) async throws -> Data {
         var input: Record = fields
+        if let audience {
+            guard audience.valid, route == .propose || route == .promote else { throw BridgeError.failed }
+            input[route == .promote ? "audienceReview" : "audience"] = audience.fields
+        }
         if let intakeRef {
             input["intakeRef"] = ["version": intakeRef.version, "sourceId": intakeRef.sourceId, "eventId": intakeRef.eventId] as Record
         }
@@ -191,6 +200,9 @@ extension Bridge {
             }
         } else {
             let error = reply.obj("error")
+            if (route == .propose || route == .promote), status == 409, reply["result"] == nil,
+               query.obj("input")[route == .promote ? "audienceReview" : "audience"] is Record,
+               error.str("code") == "ONBOARDING_FORMAT" { throw TeamOnboardingFormatError() }
             guard route == .resume, (400...599).contains(status), reply["result"] == nil,
                   !error.str("code").isEmpty, !error.str("message").isEmpty else { throw BridgeError.failed }
         }

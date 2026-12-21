@@ -33,6 +33,18 @@ test('a supplied incident baseline cannot override a retained window or another 
   const primary=report('new',sample);
   const assess=(other:Data,receivedAt=now)=>assessSignals([primary,report('old',other,receivedAt)],now)!;
   const retained={...claim,metric:sample.metric,kind:'metrics'};
+  const a='a'.repeat(64),b='b'.repeat(64);
+  const scoped=report('fresh',{...sample,version:2,selector:a});
+  const first=report('previous',{...retained,version:2,selector:b,value:200});
+  const prior=report('old',{...retained,version:1,value:100});
+  const isolated=assessSignals([scoped,prior,first],now)!;
+  assert.equal(isolated.status,'reported');
+  assert.equal(isolated.trends[0].points.length,1);
+  assert.match(isolated.gaps.join(' '),/monitoring selection/);
+  assert.equal(assessSignals([scoped,report('same',{...retained,version:2,selector:a,value:200})],now)!.status,'conflict');
+  const logs=report('logs',{kind:'logs',pattern:'error',count:1,windowSeconds:60,at,version:2,selector:b});
+  assert.equal(assessSignals([logs,scoped],now)!.trends.length,0);
+  assert.throws(()=>assessSignals([report('bad',{...sample,version:2,selector:'raw'})],now));
   const unchallenged=assess(retained);
   assert.equal(unchallenged.status,'reported');
   assert.match(unchallenged.summary,/difference was \+60/);

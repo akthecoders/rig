@@ -69,7 +69,30 @@ export async function verifyPaths({assignment,call,project,origin,key,openBrowse
   await mapping.waitFor();
   assert.match(await mapping.innerText(),/workspace\/api\/test\/filter\.js → test\/filter\.js/);
   await act('delivery-review-open');
+  const endpoint=origin+'/api/workspace';
+  let reviews=0,reads=0;
+  const interrupt=async route=>{
+    const op=route.request().postDataJSON()?.op;
+    if(op==='delivery.review')reviews++;
+    if(op==='delivery.get'&&reviews&&++reads===1){
+      const response=await route.fetch();
+      const fresh=await response.json();
+      assert.ok(fresh.proof.proofId);
+      fresh.proof.proofId=crypto.randomUUID();
+      return route.fulfill({response,json:fresh});
+    }
+    return route.continue();
+  };
+  await page.route(endpoint,interrupt);
   await act('delivery-review');
+  const receipt=page.locator('[data-review-receipt]');
+  await receipt.getByText(/Private review recorded/).waitFor();
+  assert.equal(reviews,1);assert.equal(reads,1);
+  assert.equal(await page.locator('[data-operator-reference],[data-ad-action=delivery-patch-forward]').count(),0);
+  await act('delivery-refresh');
+  await page.locator('[data-ad-action=delivery-patch-forward]').waitFor();
+  assert.equal(reviews,1);assert.equal(reads,2);
+  await page.unroute(endpoint,interrupt);
   await act('delivery-patch-forward');
   const panel=page.locator('[data-patch-panel]');
   await panel.getByText(/SHA-256/).waitFor();

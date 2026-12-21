@@ -1,6 +1,6 @@
 import {test,type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync,symlinkSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {readFileSync,chmodSync,renameSync} from 'node:fs';
@@ -52,7 +52,11 @@ async function pilot(t:TestContext,models?:import('../src/voice-work.ts').WorkMo
     const {generation,source}=await call('context.apply',{previewId});
     return {sourceId:source.id,generation,version:source.version};
   }
-  return {call,scope,edit,file,restart,account,p,root,bind,dir,db:()=>store.db,advance:()=>witness!.advance(),
+  const anotherContext=async()=>{
+    const {contextId}=await dispatch({version:2,operation:'project.list',requestId:randomUUID(),input:{}});
+    return (operation:string,args:Data={})=>dispatch({version:2,operation,requestId:randomUUID(),projectId:p,input:{...args,contextId}});
+  };
+  return {call,scope,edit,file,restart,anotherContext,account,p,root,bind,dir,operator:(args:Data)=>dispatch.bindOperatorDelivery(args),recover:(args:Data)=>dispatch.bindOperatorRecovery(args),db:()=>store.db,advance:()=>witness!.advance(),
     facts:()=>store.db.prepare('SELECT f.path,f.language,b.facts FROM adaptive_map_files f JOIN adaptive_map_blobs b ON b.project_id=f.project_id AND b.principal=f.principal AND b.source_id=f.source_id AND b.id=f.blob_id ORDER BY f.path').all(),
     enableHead:()=>store.evidencePolicy(p,store.get(p).revision,'read_git_revision',true)};
 }
@@ -2941,6 +2945,11 @@ test('tracked source rechecks the approved selection after restart and retires w
   await restart();
   await tracked('waiting');
   assert.equal(evidence(),undefined);
+  const waitView=await call('research.open',{question:'Who owns Parcel?',mode:'context'});
+  assert.equal(waitView.incompleteSnapshot,true);
+  assert.equal(waitView.answer.kind,'abstain');
+  assert.equal(waitView.canReview,undefined);
+  assert.equal(waitView.canAnswer,undefined);
   writeFileSync(path,body);
   writeFileSync(join(root,'unselected.ts'),'export const privateField = 1;');
   db().prepare('UPDATE adaptive_map_tracking SET due_at=? WHERE grant_id=?').run(Date.now()+86400000,watch.id);
@@ -5115,4 +5124,454 @@ test('research proof rechecks unmatched content and source authority after selec
     if(mode==='bytes')assert.equal(db().prepare('UPDATE adaptive_map_blobs SET content=? WHERE content=?')
       .run(other,'Compass is owned by Rose.').changes,1);
   }
+});
+
+test('reviewed delivery binds the exact Git pair, rejects a failed check and recovers one authorized fixture PR',async t=>{
+  const {dir,root,p,account,call,scope,edit,file,enableHead,operator,recover}=await pilot(t);
+  if(!account.capabilities.includes('folder.v1'))return t.skip('Needs native descriptor support.');
+  const {DatabaseSync}=await import('node:sqlite');
+  const {cpSync}=await import('node:fs');
+  const {identity}=await import('../src/checkout.ts');
+  const {controlledForge,forgeBasis,readBareForge,startForge}=await import('../src/forge/index.ts');
+  const {checkoutVerification}=await import('../src/delivery/checkout-operator.ts');
+  const env={PATH:process.env.PATH,HOME:dir,LANG:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',
+    GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'writer@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'writer@example.invalid'};
+  const git=(...args:string[])=>execFileSync('git',['-c','core.hooksPath=/dev/null',...args],{env,cwd:root,timeout:8000,encoding:'utf-8'}).trim();
+  const name='loan.js',before='export const period = 5;\n',after='export const period = 7;\n';
+  git('init','-q','--initial-branch=main','--object-format=sha1');
+  writeFileSync(join(root,name),before);writeFileSync(join(root,'note.md'),'kept\n');
+  git('add','--',name,'note.md');git('commit','-qm','Initial fixture');
+  const baseCommit=git('rev-parse','HEAD');
+  git('switch','-q','-c','expand');
+  writeFileSync(join(root,name),after);git('add','--',name);git('commit','-qm','Change loan period');
+  const headCommit=git('rev-parse','HEAD'),bare=join(dir,'origin.git');
+  cpSync(join(root,'.git'),bare,{recursive:true});
+  git('--git-dir='+bare,'config','core.bare','true');
+  git('switch','-q','main');enableHead();
+  const fileId=await file(name,before);
+  const {baseDigest}=await call('file.open',{...scope,fileId});
+  await call('file.saveDraft',{...edit,fileId,expectedRevision:'0',baseDigest,text:after});
+  const draft=await call('delivery.prepare',designDelivery(edit,fileId));
+  const {deliveryId,reviewDigest}=draft;
+  const reviewed=await call('delivery.review',{...edit,deliveryId,expectedRevision:draft.revision,reviewDigest});
+  const select={version:1,contextId:account.contextId,projectId:p,...edit,deliveryId,expectedRevision:reviewed.revision,proofId:reviewed.proof.proofId};
+  const selection=operator(select);
+  const {isOperatorDelivery,isOperatorRecovery}=await import('../src/rpc.ts');
+  assert.ok(isOperatorDelivery(selection));
+  assert.ok(!isOperatorDelivery({...selection}));
+  const restore=recover({version:1,contextId:account.contextId,projectId:p,...scope,deliveryId});
+  assert.ok(isOperatorRecovery(restore));assert.ok(!isOperatorRecovery(()=>restore()));
+  assert.equal(restore().checkoutRoot,root);
+  assert.equal(restore().authority,selection.authority);
+  assert.equal(isOperatorRecovery(selection.recoveryScope),false);
+  assert.ok(!('checkoutRoot' in selection.recoveryScope()));
+  assert.throws(()=>operator({...select,proofId:randomUUID()}));
+  assert.throws(()=>operator({...select,projectId:randomUUID()}));
+  const target={repository:'library/catalog',rootIdentity:identity(root),gitIdentity:identity(join(root,'.git')),
+    checkoutGeneration:selection.checkoutGeneration,branch:'main',commit:baseCommit};
+  const controls={version:1 as const,attemptId:randomUUID(),epoch:1,preparedAt:Date.now(),toolchain:'node' as const,
+    checks:[{checkId:'unit' as const,path:'spec.mjs',text:"import test from 'node:test'; test('length',()=>{});"}],
+    independent:{reviewerId:randomUUID(),sourceRevision:'1',checks:[{checkId:'independent-unit' as const,
+      path:'case.mjs',text:"import test from 'node:test'; test('renewal',()=>{});"}]},support:[],maxSteps:6,maxSeconds:60,maxOutputBytes:65536};
+  const prepared=checkoutVerification(selection.scope,selection.currentView(),target,controls);
+  assert.equal(prepared.review.planned.length,3);
+  assert.equal(prepared.applicationAllowed,false);
+  assert.throws(()=>checkoutVerification(selection.scope,selection.currentView(),{...target,checkoutGeneration:'99'},controls));
+  const database=(name:string)=>{
+    const path=join(dir,name+'.sqlite');
+    const db=new DatabaseSync(path);chmodSync(path,0o600);
+    db.exec('PRAGMA synchronous=FULL');return db;
+  };
+  const {generateKeyPairSync,sign}=await import('node:crypto');
+  const {provisionApprovals,signatureBytes}=await import('../src/isolation/approvals.ts');
+  const {operatorHandoff}=await import('../src/delivery/operator-handoff.ts');
+  const signer=generateKeyPairSync('ed25519'),independent=generateKeyPairSync('ed25519');
+  for(const name of ['approver','auditor'])mkdirSync(join(dir,name),{mode:0o700});
+  const installation={installationId:randomUUID(),projectId:p,runtimeDigest:digest('unadmitted'),endpoint:'system-socket' as const,
+    operatorKey:signer.publicKey,reviewerKey:independent.publicKey,authorized:()=>true,
+    journalPath:join(dir,'approver','state.sqlite'),witnessPath:join(dir,'auditor','status.sqlite')};
+  provisionApprovals(installation,'operator');
+  const journal=database('operator-jobs');
+  t.after(()=>journal.close());
+  const config:import('../src/delivery/operator-handoff.ts').OperatorHandoffOptions={
+    version:1,db:journal,installation,selection,target,controls,recoveryScope:restore,current:r=>r.packetDigest===prepared.review.packetDigest};
+  assert.throws(()=>operatorHandoff({...config,selection:{...selection}}));
+  assert.throws(()=>operatorHandoff({...config,recoveryScope:Object.assign(()=>restore(),{priorReview:restore.priorReview})}));
+  assert.throws(()=>operatorHandoff({...config,target:{...target,checkoutGeneration:'22'}}));
+  assert.throws(()=>operatorHandoff({...config,successorRecovery:restore}));
+  const openOperator=()=>operatorHandoff(config);
+  let installer=openOperator();
+  const {plans,gateAllowed}=installer.prepare();
+  assert.equal(gateAllowed,false);assert.equal(plans.length,3);
+  const plan=plans[0];
+  assert.equal(installer.status().gateAllowed,false);
+  assert.doesNotMatch(JSON.stringify(installer.status()),/renewal|independent-unit|case\.mjs|journalPath|operatorSignature/);
+  assert.throws(()=>installer.forge(digest('supplied report')));
+  assert.throws(()=>installer.approve({plan,operatorSignature:sign(null,signatureBytes(plan,'operator'),signer.privateKey),
+    reviewerSignature:sign(null,signatureBytes(plan,'reviewer'),independent.privateKey)}));
+  assert.equal((await installer.run()).status,'blocked');
+  installer.close();installer=openOperator();
+  assert.deepEqual(installer.prepare().plans,plans);
+  installer.close();
+  const reopened=operatorHandoff({...config,selection:undefined});
+  assert.throws(()=>reopened.prepare());
+  reopened.cancel();assert.equal(reopened.status().status,'cancelled');reopened.close();
+  let check:'failed'|'passed'='failed',statusAllowed=false,grants=0;
+  const binding={root:bare,rootIdentity:identity(bare),repository:target.repository,accountId:'37',repoId:'2',base:'main',head:'expand'};
+  let pinnedTime:number|undefined;
+  const read=()=>readBareForge({...binding,revision:check==='failed'?'1':'2',paths:[name],observedAt:pinnedTime??Date.now(),
+    protectionRevision:'policy-1',requiredChecks:['renewals'],checks:[{name:'renewals',baseCommit,headCommit,outcome:check}]});
+  const source=read();
+  assert.equal(source.target.headCommit,headCommit);
+  const basis=()=>forgeBasis([...selection.scope],selection.authority,selection.currentView(),source.target,source.requiredChecks);
+  let authorization:import('../src/forge/protocol.ts').Authorization|undefined;
+  async function open(){
+    const db=database('provider'),ledger=database('ledger'),local=database('local');
+    const provider=await startForge({db,ledger,read,expiresAt:Date.now()+120000,
+      authorized:kind=>kind!=='status'||statusAllowed,
+      approve:request=>{
+        const current=authorization;authorization=undefined;
+        if(!current||current.reviewDigest!==request.reviewDigest||current.operationKey!==request.operationKey)return;
+        grants++;return current;
+      }});
+    const client=controlledForge({db:local,server:provider.server,basis,recoveryScope:()=>({
+      ...selection.recoveryScope(),scope:[...selection.scope]})});
+    let closed=false;
+    const close=async()=>{if(closed)return;closed=true;await provider.close();db.close();ledger.close();local.close()};
+    t.after(close);
+    return {client,close};
+  }
+  const first=await open();
+  assert.ok((await first.client.preview()).blocked.includes('checks_incomplete'));
+  check='passed';
+  const review=await first.client.preview();
+  assert.equal(review.status,'review');
+  assert.ok('reviewDigest' in review);
+  const confirmed={confirmed:true as const,reviewDigest:review.reviewDigest,reviewId:review.reviewId};
+  authorization={approvalId:randomUUID(),reviewDigest:review.reviewDigest,operationKey:review.operationKey,expiresAt:review.expiresAt};
+  const uncertain=await first.client.submit(confirmed);
+  assert.equal(uncertain.status,'needs_reconciliation');
+  assert.equal(grants,1);
+  await assert.rejects(first.client.submit(confirmed));
+  await first.close();
+  statusAllowed=true;
+  const second=await open();
+  assert.equal(second.client.operations().entries.length,1);
+  assert.equal((await second.client.status(review.operationKey)).status,'recorded_once');
+  assert.ok((await second.client.preview()).blocked.includes('already_reserved'));
+  assert.equal(grants,1);
+  // Exercise both sides of the authenticated gateway over an isolated socket.
+  const {controlledForgeHandler,operatorForge,recoverForge,recoverFixtureForge}=await import('../src/forge/index.ts');
+  type GatewayGrant=import('../src/forge/index.ts').GatewayGrant;
+  const authority={organization:'Sample',subject:'Mika',session:'paired',revision:'1',expiresAt:Date.now()+180000};
+  const issued=new Map<string,{context:typeof authority;grant:GatewayGrant}>(),byPin=new Map<string,GatewayGrant>();
+  const httpServer=createServer();
+  httpServer.listen(0,'127.0.0.1');await once(httpServer,'listening');
+  const socket=httpServer.address();assert.ok(socket&&typeof socket!=='string');
+  const privateDbs=['gateway','gateway-provider','gateway-witness','gateway-client'].map(database);
+  const [outbox,origin,witness,local]=privateDbs;
+  let known=false,decisions=0,requests=0,posts=0;
+  const api=controlledForgeHandler({db:outbox,port:socket.port,lookup:id=>issued.get(id),
+    forge:{db:origin,ledger:witness,read,expiresAt:authority.expiresAt-10000,authorized:kind=>kind!=='status'||known,
+      approve:request=>{
+        const current=authorization;authorization=undefined;
+        if(!current||current.reviewDigest!==request.reviewDigest||current.operationKey!==request.operationKey)return;
+        decisions++;return current;
+      }}});
+  httpServer.on('request',(req,res)=>{requests++;if(req.method==='POST')posts++;api.handler(req,res)});
+  t.after(async()=>{
+    api.close();httpServer.closeAllConnections();
+    await new Promise<void>(done=>httpServer.close(()=>done()));
+    for(const db of privateDbs)db.close();
+  });
+  const gatewayConfig={db:local,context:()=>authority,destination:{providerId:api.providerId,
+    protocol:'http' as const,address:'127.0.0.1' as const,port:socket.port},
+    grant:(request:import('../src/forge/index.ts').GatewayRequest)=>{
+      const pin=digest(request);
+      let grant=byPin.get(pin);
+      if(!grant){
+        grant={grantId:randomUUID(),requestPin:pin,expiresAt:authority.expiresAt,bearer:randomBytes(32).toString('hex')};
+        byPin.set(pin,grant);issued.set(grant.grantId,{context:authority,grant});
+      }
+      return grant;
+    }};
+  const {forgeComparisons}=await import('../src/forge/client.ts');
+  const comparison=forgeComparisons();
+  t.after(comparison.close);
+  const wrong=operatorForge({...gatewayConfig,basis,
+    recoveryScope:()=>({...selection.recoveryScope(),scope:[...selection.scope]}),
+    grant(request){
+      const grant=gatewayConfig.grant(request);
+      return request.method==='POST'?{...grant,requestPin:digest('wrong')}:grant;
+    }});
+  try{
+    const bad=await wrong.preview(undefined,comparison);
+    assert.ok(bad.changed.length>0);
+    assert.ok('reviewDigest' in bad);
+    await assert.rejects(wrong.submit({reviewId:bad.reviewId,reviewDigest:bad.reviewDigest,confirmed:true}));
+    assert.equal(wrong.operations().entries.length,0);
+    assert.equal(posts,0);
+  }finally{wrong.close()}
+  const active=operatorForge({...gatewayConfig,basis:()=>{assert.ok(!local.isTransaction);return basis()},
+    recoveryScope:()=>({...selection.recoveryScope(),scope:[...selection.scope]})});
+  t.after(active.close);
+  pinnedTime=Date.now();
+  assert.deepEqual((await active.preview(undefined,comparison)).changed,[]);
+  pinnedTime-=100;
+  await assert.rejects(active.preview(undefined,comparison),{code:'STALE_REVISION'});
+  pinnedTime+=100;check='failed';
+  await assert.rejects(active.preview(undefined,comparison),{code:'STALE_REVISION'});
+  check='passed';pinnedTime=undefined;
+  const isolated=forgeComparisons();
+  const independentReader=operatorForge({...gatewayConfig,basis,recoveryScope:()=>({...selection.recoveryScope(),scope:[...selection.scope]})});
+  try{assert.ok((await independentReader.preview(undefined,isolated)).changed.length>0)}
+  finally{independentReader.close()}
+  isolated.close();
+  await assert.rejects(active.preview(undefined,isolated));
+  const offered=await active.preview(undefined,comparison);
+  assert.ok('reviewDigest' in offered);
+  const signOff={confirmed:true as const,reviewId:offered.reviewId,reviewDigest:offered.reviewDigest};
+  const submission=active.submitRequest(signOff.reviewId,signOff.reviewDigest);
+  assert.equal(submission.method,'POST');
+  assert.equal(submission.operationKey,offered.operationKey);
+  assert.equal(submission.reviewDigest,offered.reviewDigest);
+  assert.throws(()=>active.submitRequest(signOff.reviewId,digest('other')));
+  assert.equal(posts,0);
+  assert.equal(byPin.has(digest(submission)),false);
+  authorization={approvalId:randomUUID(),reviewDigest:offered.reviewDigest,operationKey:offered.operationKey,expiresAt:offered.expiresAt};
+  assert.equal((await active.submit(signOff)).status,'needs_reconciliation');
+  assert.equal(decisions,1);assert.equal(posts,1);
+  assert.equal(byPin.has(digest(submission)),true);
+  assert.throws(()=>active.submitRequest(signOff.reviewId,signOff.reviewDigest));
+  await assert.rejects(active.submit(signOff));
+  active.close();
+  known=true;
+  const unrelated=recoverForge({...gatewayConfig,recoveryScope:restore});
+  assert.equal(unrelated.operations().entries.length,0);
+  unrelated.close();
+  const prior=recoverFixtureForge({...gatewayConfig,recoveryScope:restore});
+  t.after(prior.close);
+  assert.equal('submit' in prior,false);
+  assert.equal(prior.operations().entries.length,1);
+  const calls=requests;
+  assert.equal((await prior.status(offered.operationKey)).status,'recorded_once');
+  assert.ok(requests>calls);assert.equal(posts,1);assert.equal(decisions,1);
+  assert.equal(outbox.prepare('SELECT count(*) n FROM forge_gateway_hold_v1').get()?.n,1);
+  assert.equal(readFileSync(join(root,name),'utf8'),before);
+  await call('file.saveDraft',{...edit,fileId,expectedRevision:'1',baseDigest,text:'export const period = 9;\n'});
+  assert.throws(()=>selection.currentView());
+  assert.equal((await prior.status(offered.operationKey)).status,'recorded_once');
+  assert.equal(posts,1);
+  const spent=restore.priorReview();
+  assert.equal(spent.proof.current,false);
+  assert.equal(spent.proof.proofId,reviewed.proof.proofId);
+  assert.ok(!('status' in spent));
+  assert.equal(spent.bundle.files[0].after,after);
+  assert.equal((await second.client.status(review.operationKey)).status,'recorded_once');
+});
+
+test('remote references need two reviews, compare only the selected service, and reject movement before applying',async t=>{
+  const {call,bind,root,p,account,anotherContext}=await pilot(t);
+  if(!account.capabilities.includes('folder.v1'))return t.skip('Needs native descriptor support.');
+  const repo=await bind('Library','repo');
+  mkdirSync(join(root,'.git','refs','heads'),{recursive:true});
+  const base='1'.repeat(40),saved='2'.repeat(40);
+  writeFileSync(join(root,'.git','HEAD'),'ref: refs/heads/main\n');
+  writeFileSync(join(root,'.git','refs','heads','main'),base+'\n');
+  writeFileSync(join(root,'loans.ts'),'export const hours = 72;\n');
+  const {previewId,files}=await call('context.scanPreview',repo);
+  await call('context.scanApply',{previewId,files});
+  const service=await bind('Reservations','service'),other=await bind('Dispatch','service');
+  const list=async()=>call('context.list');
+  const find=(result:Data,id:string)=>result.sources.find((s:Data)=>s.id===id);
+  const before=await list(),entry=find(before,repo.sourceId);
+  const pair=(await import('../src/forge/map.ts')).pairForgeMap;
+  const history:string[]=[];
+  let branch=saved,limit=false;
+  const holds=[Promise.withResolvers<import('node:http').ServerResponse>(),Promise.withResolvers<import('node:http').ServerResponse>()];
+  let held=0;
+  const source=createServer((req,res)=>{
+    const path=req.url!;history.push(path);
+    if(limit){
+      const slot=holds[held++];
+      if(slot)slot.resolve(res);
+      else res.writeHead(500).end();
+      return;
+    }
+    const url='https://api.github.com/repos/acme/demo';
+    const name=path.endsWith('/main')?'main':'topic',sha=name==='main'?base:branch;
+    const body=path==='/repos/acme/demo'?{id:99,owner:{id:45,login:'acme'},name:'demo',full_name:'acme/demo',url,private:false}:
+      {ref:'refs/heads/'+name,url:url+'/git/refs/heads/'+name,object:{type:'commit',sha,url:url+'/git/commits/'+sha}};
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(body));
+  });
+  source.listen(0,'127.0.0.1');await once(source,'listening');
+  t.after(()=>{source.closeAllConnections();source.close()});
+  const address=source.address();assert.ok(address&&typeof address!=='string');
+  const review=async()=>call('context.forgeReview',{generation:(await list()).generation});
+  assert.equal((await review()).available,false);
+  const stop=pair({version:1,context:{organization:'fictional',subject:'Alex',session:'trial',revision:'1',expiresAt:Date.now()+120000},
+    origin:{port:address.port},sources:[{projectId:p,sourceId:repo.sourceId,checkoutGeneration:'1',checkoutInstance:entry.checkout.instance,
+      repository:'acme/demo',accountId:'45',repoId:'99',base:'main',head:'topic',baseCommit:base,headCommit:saved,headServiceId:service.sourceId}]},()=>true);
+  t.after(stop);
+  const read=(reviewId:string)=>call('context.forgeRead',{reviewId});
+  const apply=(previewId:string,rid=randomUUID())=>call('context.forgeApply',{previewId},false,rid);
+  const approved=await review();
+  assert.equal(approved.available,true);assert.equal(history.length,0);
+  const first=await read(approved.reviewId);
+  assert.equal(history.length,6);assert.equal(first.proposals.length,1);
+  assert.equal(first.proposals[0].sourceId,service.sourceId);
+  assert.equal(find(await list(),service.sourceId).remote,undefined);
+  await assert.rejects(read(approved.reviewId));
+  branch='3'.repeat(40);
+  await assert.rejects(apply(first.previewId));
+  assert.equal(find(await list(),service.sourceId).remote,undefined);
+  const fresh=await read((await review()).reviewId);
+  assert.equal(fresh.rows[0].headMoved,true);
+  const rid=randomUUID(),result=await apply(fresh.previewId,rid);
+  assert.deepEqual(result.updated,[service.sourceId]);
+  const reads=history.length;
+  assert.equal((await apply(fresh.previewId,rid)).recovered,true);
+  await assert.rejects(apply(fresh.previewId));
+  assert.equal(history.length,reads);
+  const after=await list();
+  assert.equal(find(after,service.sourceId).remote.commit,branch);
+  assert.deepEqual(find(after,other.sourceId),find(before,other.sourceId));
+  assert.deepEqual(find(after,repo.sourceId),entry);
+  const same=await read((await review()).reviewId);assert.equal(same.proposals.length,0);
+  const {studioAdaptive}=await import('../src/studio-adaptive.ts');
+  const consoleLines:string[]=[];
+  const terminal=studioAdaptive((op,args)=>call(op,args),()=>p,()=>true,(...message)=>consoleLines.push(message.join(' ')));
+  const run=(arg:string)=>terminal.command('/context-map',arg);
+  const count=history.length;
+  branch='4'.repeat(40);
+  await run('');await run('forge');
+  assert.match(consoleLines.join(' '),/GET http:\/\/127\.0\.0\.1:\d+\/repos\/acme\/demo/);
+  assert.equal(history.length,count);
+  terminal.cancelResearchReview();
+  await assert.rejects(run('forge-read confirm'));
+  await assert.rejects(terminal.command('/adaptive','context.forgeRead {}'));
+  assert.equal(history.length,count);
+  await run('forge');await run('forge-read confirm');
+  assert.equal(history.length-count,6);
+  assert.equal(find(await list(),service.sourceId).remote.commit,'3'.repeat(40));
+  await run('forge-apply confirm');
+  await assert.rejects(run('forge-apply confirm'));
+  assert.equal(history.length-count,12);
+  assert.equal(find(await list(),service.sourceId).remote.commit,branch);
+  assert.deepEqual(find(await list(),other.sourceId),find(before,other.sourceId));
+  // Each context has separate consent. A late shorter delay must never
+  // replace an earlier, longer provider pause on the shared service.
+  limit=true;
+  const second=await anotherContext();
+  const next=await second('context.forgeReview',{generation:(await list()).generation});
+  const ongoing=read((await review()).reviewId);
+  const firstHeld=await Promise.race([holds[0].promise,ongoing.then(()=>assert.fail())]);
+  const shorter=second('context.forgeRead',{reviewId:next.reviewId});
+  const lastHeld=await Promise.race([holds[1].promise,shorter.then(()=>assert.fail())]);
+  firstHeld.writeHead(429,{'Retry-After':'60'}).end();
+  assert.ok((await ongoing).retryAfterSeconds>=59);
+  lastHeld.writeHead(429,{'Retry-After':'1'}).end();
+  assert.ok((await shorter).retryAfterSeconds>=55);
+  assert.ok((await read((await review()).reviewId)).retryAfterSeconds>=55);
+  assert.equal(held,2);
+  const old=await review();stop();
+  await assert.rejects(read(old.reviewId));assert.equal((await review()).available,false);
+});
+
+test('same-named files in two repositories keep private citations and flag copied or conflicting evidence',async t=>{
+  const sent:Data[]=[];
+  const {call,bind,restart}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),research:{
+    route:()=>({revision:'1',model:'observer',destination:'http://127.0.0.1:9999/message'}),
+    select:async()=>assert.fail(),
+    answer:async(route,input)=>{sent.push(JSON.parse(input.text));return {
+      raw:'{"version":2,"text":"Compass is owned by Azure.","citations":["p1"]}',model:route.model,usedFallback:false}}
+  }});
+  const files=[{path:'README.md',text:'Compass is owned by Azure.'}];
+  const first=await bind('North','repo');
+  await call('context.refresh',{...first,revision:'one',files});
+  const second=await bind('South','repo');
+  const current=await call('context.refresh',{...second,revision:'one',files});
+  const ask=()=>call('research.open',{question:'Who owns Compass?',mode:'context'});
+  const refs=(await call('context.list')).sourceRefs;
+  assert.ok(refs[first.sourceId]&&refs[second.sourceId]);
+  assert.notEqual(refs[first.sourceId],refs[second.sourceId]);
+  await restart();
+  const turn=await ask();
+  assert.deepEqual(turn.results.map((r:Data)=>[r.title,r.sourceLabel,r.sourceRef]).sort(),[
+    ['README.md','Repository · North',refs[first.sourceId]],['README.md','Repository · South',refs[second.sourceId]]]);
+  assert.match(turn.reason,/may be copies/);
+  assert.equal(turn.canAnswer,true);
+  const {turnId}=turn,preview=await call('research.review',{turnId,purpose:'answer'});
+  await call('research.answer',{turnId,previewId:preview.previewId,previewDigest:preview.previewDigest});
+  assert.equal(sent.length,1);
+  for(const value of ['North','South','README.md',first.sourceId,second.sourceId,refs[first.sourceId],refs[second.sourceId]])
+    assert.equal(JSON.stringify([preview,sent]).includes(value),false);
+  await call('context.refresh',{sourceId:second.sourceId,version:current.source.version,generation:current.generation,
+    revision:'two',files:[{...files[0],text:'Compass is owned by Copper.'}]});
+  await assert.rejects(call('research.check',{turnId}));
+  const conflict=await ask();
+  assert.equal(conflict.answer.kind,'abstain');
+  assert.doesNotMatch(conflict.reason,/may be copies/);
+  assert.deepEqual((await call('context.list')).sourceRefs,refs);
+});
+
+test('direct tool votes and proven usage belong to exactly one current relay pairing',async t=>{
+  const {pairProviderRelay}=await import('../src/direct/relay.ts');
+  let paired=false,reads=0;
+  const bearer=randomBytes(32).toString('hex'),repository='https://api.github.com/repos/orbit/queue';
+  async function server(){
+    const service=createServer((req,res)=>{
+      assert.equal(req.url,'/repos/orbit/queue/issues/7');
+      assert.equal(req.headers.authorization,paired?'Bearer '+bearer:undefined);
+      reads++;
+      res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({
+        id:123,number:7,url:repository+'/issues/7',repository_url:repository,title:'Routing ownership',
+        body:'Redwood is owned by Sable.',updated_at:'2026-01-02T12:00:00Z'}));
+    });
+    service.listen(0,'127.0.0.1');await once(service,'listening');
+    t.after(()=>{service.closeAllConnections();service.close()});
+    const addr=service.address();assert.ok(addr&&typeof addr!=='string');return addr.port;
+  }
+  const port=await server(),other=await server();
+  const target={provider:'github_issue',port,project:'orbit/queue'};
+  const {call}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),
+    goalCatalog:()=>({revision:'1',connectors:[],directSources:[{...target,id:'tickets'},{...target,port:other,id:'requests'}]})});
+  const scan=()=>call('discovery.scan',{locations:['rig']},true);
+  const save=(s:Data)=>call('discovery.save',{review:s.review,
+    decisions:s.entries.map(({id,stamp}:Data)=>({id,stamp,decision:'kept'}))},true);
+  const list=()=>call('discovery.list',{query:'issues'},true);
+  const first=await scan();assert.equal(first.entries.length,2);
+  const id=first.entries[0].id;
+  const find=(s:Data)=>s.entries.find((e:Data)=>e.id===id);
+  const vote=(s:Data)=>call('discovery.feedback',{basis:s.basis,id,stamp:find(s).stamp,useful:true},true);
+  await save(first);
+  await vote(await list());
+  const previous=await scan();
+  const stop=pairProviderRelay({port,bearer,expiresAt:Date.now()+90000},()=>true);
+  paired=true;t.after(stop);
+  await assert.rejects(save(previous));
+  const replace=await list();assert.equal(find(replace).stale,true);assert.equal(find(replace).useful,0);
+  const fresh=await scan();
+  assert.notEqual(find(fresh).stamp,find(first).stamp);
+  await save(fresh);
+  assert.equal(reads,0);
+  const {turnId}=await call('research.open',{question:'Who owns Redwood?'},true);
+  const {directToken}=await call('research.directReview',{turnId,target:{...target,number:7}},true);
+  assert.equal((await call('research.directRead',{turnId,directToken},true)).status,'matched');
+  await vote(await list());
+  const live=find(await list());
+  assert.equal(live.proven,true);assert.equal(live.useful,1);assert.equal(live.cost,'low');
+  const pending=await scan();
+  stop();
+  await assert.rejects(save(pending));
+  const ended=await list();
+  await assert.rejects(vote(ended));
+  assert.equal(find(ended).stale,true);assert.equal(find(ended).proven,false);
+  assert.equal(find(ended).useful,0);assert.equal(find(ended).cost,undefined);
+  assert.equal(ended.entries.find((e:Data)=>e.id!==id).stale,false);
+  const last=await scan();assert.match(find(last).description,/Pairing ended/);
+  await save(last);
+  assert.equal(find(await list()).stale,true);
+  assert.equal(reads,1);
+  assert.doesNotMatch(JSON.stringify([ended,last]),new RegExp(bearer+'|orbit/queue|tickets|requests'));
 });

@@ -1,4 +1,4 @@
-import {goalResourceFilter,rankQuestionResources} from './goals/options.ts';
+import {goalResourceFilter,rankQuestionResources,type ListingPreferences} from './goals/options.ts';
 import {compareDiscoveryScope,discoveryScope} from './lab/intents.ts';
 import type {ResearchTurn} from './research.ts';
 import {answerRestriction,focusedPassage,privateReader} from './research-answer.ts';
@@ -16,10 +16,10 @@ const prompt=(turn:ResearchTurn)=>[turn.question,...turn.anchors.map(a=>a.text),
 // The manifest supplies mimeType only for a listed, eligible text resource.
 // Keep even ineligible names in the ambiguity check before narrowing by type.
 // Ranking cannot turn a label, a filter or a match into authority to read.
-export function rankedResearchResources<T extends Entry>(turn:ResearchTurn,entries:T[],resourceFilter?:string):T[]{
+export function rankedResearchResources<T extends Entry>(turn:ResearchTurn,entries:T[],resourceFilter?:string,preferences?:ListingPreferences):T[]{
   const filter=goalResourceFilter(resourceFilter);
   if(!canReadResearchResources(turn))return [];
-  return rankQuestionResources(prompt(turn),entries,filter).filter(row=>
+  return rankQuestionResources(prompt(turn),entries,filter,preferences).filter(row=>
     !row.fixture&&!!row.identity&&!!row.mimeType&&supported.has(row.mimeType)&&!unsafe(row.name));
 }
 

@@ -1,6 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {digest,fail,missing,stale,textField,type Data} from './contracts.ts';
 import {savedProjection} from './local-search.ts';
+import {currentLibrary,libraryPassages,type LibraryPin,type ResearchLibrary} from './onboarding/retrieval.ts';
 import {normalizeResearch as normalize,orderResearchHits,researchAnchorMatches,researchAnchors,
   resultLimit,sensitive,snapshotByteLimit,type ResearchAnchor} from './retrieval/runtime-rank.ts';
 import {differences,statement} from './evidence-comparison.ts';
@@ -13,14 +14,14 @@ export {researchAnchors,researchAnchorMatches,researchPassage,type ResearchAncho
 // The protected board has its own leased, non-printing presentation channel.
 type Scope={id:string;name:string;generation:string};
 export type ResearchCoverage={matches:number;truncated:boolean;conflict:boolean};
-export type ResearchTurn=Focus&{namedSubject?:string;restriction?:Restriction;filter?:string;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];question:string;mode:string;basis:Scope[];
+export type ResearchTurn=Focus&LibraryPin&{namedSubject?:string;restriction?:Restriction;filter?:string;words:string[];lookup:string[];anchors:ResearchAnchor[];focus?:string[];question:string;mode:string;basis:Scope[];
   scopeTruncated:boolean;evidenceBasis:Record<string,string>;localBasis:string;localProof?:Record<string,{input:string;hits:string;bound?:boolean}>;
   privateCoverage?:ResearchCoverage;consultedSnapshots?:boolean};
-export type ResearchBasis=Pick<ResearchTurn,'filter'|'lookup'|'anchors'|'focus'|'facet'|'subjects'|'scopeTruncated'|'evidenceBasis'|'localBasis'|'localProof'>&{
+export type ResearchBasis=LibraryPin&Pick<ResearchTurn,'filter'|'lookup'|'anchors'|'focus'|'facet'|'subjects'|'scopeTruncated'|'evidenceBasis'|'localBasis'|'localProof'>&{
   basis:Pick<Scope,'id'|'generation'>[];consultedSnapshots?:boolean};
 
 // Keep the original private filter separate from the selected team board.
-// Drop project names, answer subjects, question text and any pending reviews.
+// Drop library pins, project names, answer subjects, question text and any pending reviews.
 export function privateResearchBasis(turn:ResearchTurn):ResearchBasis{
   const {filter,lookup,anchors,focus,facet,subjects,scopeTruncated,localBasis,localProof,evidenceBasis,consultedSnapshots}=turn;
   const basis=turn.basis.map(({id,generation})=>({id,generation}));
@@ -75,6 +76,7 @@ function snapshotReader(mapped:(projectId:string)=>Data[]){
       expiresAt=Math.min(expiresAt,row.expiresAt);
     }
     evidenceBasis[project.id]=digest(rows.map(row=>[row.id,row.sourceId,row.name,row.kind,row.revision,
+      row.sourceRef??null,row.sourceLabel??null,
       row.bytes??null,row.complete===true,row.coverageOnly===true,row.sourceVersion??null,row.expiresAt??null]));
     return rows;
   }
@@ -97,7 +99,7 @@ type ReviewProof={pin:string;content:string;matches:number[];saved:{count:number
 const proofs=new WeakMap<ResearchTurn,ReviewProof>();
 function reviewPin(turn:ResearchTurn){
   return digest([turn.question,turn.words,turn.mode,turn.restriction,turn.privateCoverage,
-    turn.basis,privateResearchBasis(turn)]);
+    turn.basis,privateResearchBasis(turn),turn.knowledgeSnapshot,turn.knowledgeValidUntil]);
 }
 function proofFor(turn:ResearchTurn){
   const proof=proofs.get(turn);
@@ -202,18 +204,21 @@ function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search
   return {results,truncated,localBasis,localProof,saved};
 }
 
-export function verifyResearchBasis(db:DatabaseSync,actor:string,previous:ResearchBasis,eligible:()=>Scope[],mapped:(projectId:string)=>Data[],strict=false){
+export function verifyResearchBasis(db:DatabaseSync,actor:string,previous:ResearchBasis,eligible:()=>Scope[],mapped:(projectId:string)=>Data[],strict=false,
+  library?:ResearchLibrary){
   const {selected,scopeTruncated}=select(eligible(),previous,previous.filter);
   if(strict&&scopeTruncated!==previous.scopeTruncated)stale();
   const reader=snapshotReader(mapped);
   checkSnapshots(selected,reader,previous);
   savedWork(db,actor,selected,undefined,previous,undefined,strict);
+  currentLibrary(library,previous);
   reader.checkExpiry();
 }
 
 // For a synchronous send-boundary or response check. The caller separately
 // verifies the exact turn handle, consent generation and model route.
-export function verifyReviewedResearch(db:DatabaseSync,actor:string,turn:ResearchTurn,eligible:()=>Scope[],mapped:(projectId:string)=>Data[]){
+export function verifyReviewedResearch(db:DatabaseSync,actor:string,turn:ResearchTurn,eligible:()=>Scope[],mapped:(projectId:string)=>Data[],
+  library?:ResearchLibrary){
   const proof=proofFor(turn);
   const {selected,scopeTruncated}=select(eligible(),turn,turn.filter);
   if(scopeTruncated)stale();
@@ -224,6 +229,7 @@ export function verifyReviewedResearch(db:DatabaseSync,actor:string,turn:Researc
   const final=select(eligible(),turn,turn.filter);
   if(final.scopeTruncated||digest(final.selected)!==digest(turn.basis))stale();
   for(const check of checks)check();
+  currentLibrary(library,turn);
   reader.checkExpiry();
 }
 
@@ -246,7 +252,8 @@ export function followPrivateResearch(db:DatabaseSync,actor:string,previous:Rese
 }
 
 export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:string|undefined,
-  eligible:()=>Scope[],mapped:(projectId:string)=>Data[],previous:ResearchTurn|undefined,save:(t:ResearchTurn)=>string){
+  eligible:()=>Scope[],mapped:(projectId:string)=>Data[],previous:ResearchTurn|undefined,save:(t:ResearchTurn)=>string,
+  library?:ResearchLibrary){
   if(previous&&filter!==previous.filter)missing();
   if(op==='research.stop')return {stopped:true};
   if(previous&&!Array.isArray(previous.basis))missing();
@@ -265,14 +272,14 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   const mode=op==='research.widen'?'context':a.mode??previous?.mode??'auto';
   if(!['auto','private','context'].includes(mode))fail(400,'Choose a research scope.');
   const {turn,result}=projectResearch(db,actor,filter,eligible,previous,selected,scopeTruncated,reader,
-    {question,words,lookup,anchors,focus,...policy,restriction},mode,reprojection,proof);
+    {question,words,lookup,anchors,focus,...policy,restriction},mode,reprojection,proof,library);
   if(proof&&proofFor(turn).pin!==proof.pin)stale();
   return {turnId:save(turn),...result};
 }
 
 function projectResearch(db:DatabaseSync,actor:string,filter:string|undefined,eligible:()=>Scope[],
   previous:ResearchBasis|undefined,selected:Scope[],scopeTruncated:boolean,reader:ReturnType<typeof snapshotReader>,
-  request:ResearchRequest,mode:string,strict=false,proof?:ReviewProof){
+  request:ResearchRequest,mode:string,strict=false,proof?:ReviewProof,library?:ResearchLibrary){
   const {question,words,lookup,anchors,focus=[],restriction,facet,subjects}=request;
   const policy={facet,subjects,unresolvedChoice:request.unresolvedChoice};
   const absence=restriction==='absence';
@@ -294,7 +301,10 @@ function projectResearch(db:DatabaseSync,actor:string,filter:string|undefined,el
     scan=scanSnapshots(selected,reader,(project,r,text,contentDigest)=>{
       const match=focusedPassage(r.name,text,query,anchors,focus,policy,readClaim);
       if(!match)return false;
+      // Preserve file identity for passage replay. The mapped source label
+      // is local citation metadata only, never a search term or model input.
       const hit={projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,title:r.name,kind:r.kind,sourceId:r.id,
+        ...(r.sourceRef&&{sourceRef:r.sourceRef,sourceLabel:r.sourceLabel}),
         revision:r.revision,excerpt:match.excerpt,line:match.line,tier:'context',terms:match.terms,
         ...('canQuote' in match&&{canQuote:match.canQuote,competingPassages:match.competingPassages}),coverage:r.complete===true?'complete':'partial'};
       results.push(hit);
@@ -306,12 +316,29 @@ function projectResearch(db:DatabaseSync,actor:string,filter:string|undefined,el
   const incompleteSnapshot=scan?.incomplete===true;
   orderResearchHits(results,lookup.length);
   truncated||=results.length>resultLimit;
-  const displayed=results.slice(0,resultLimit);
-  if(displayed.length){
+  // This aggregate may later be shown on a managed board. Compute it
+  // before consulting the owner's library, including before its caps.
+  const projectHits=results.slice(0,resultLimit);
+  const privateCoverage={matches:projectHits.length,truncated:truncated||incompleteSnapshot,
+    conflict:projectHits.some(hit=>hit.competingPassages)||differentAccounts(projectHits)||
+      differences(projectHits.map(hit=>statement(hit.excerpt))).length>0};
+  if(projectHits.length||library){
     const final=select(eligible(),{basis:selected,scopeTruncated},filter);
     if(final.scopeTruncated!==scopeTruncated||digest(final.selected)!==digest(selected))stale();
-    for(const hit of displayed)snapshotChecks.get(hit)?.();
+    for(const hit of projectHits)snapshotChecks.get(hit)?.();
   }
+  // Resolve the owner's library last, after any file callbacks.
+  const view=currentLibrary(library,previous);
+  const knowledge=view&&libraryPassages(view,request,readClaim);
+  const hasKnowledge=!!knowledge?.hits.length;
+  const mixed=hasKnowledge&&!!results.length;
+  if(view?.sources.length)checked.push('Private library');
+  if(knowledge){
+    results.push(...knowledge.hits);
+    if(hasKnowledge)orderResearchHits(results,lookup.length);
+    truncated||=knowledge.truncated||results.length>resultLimit;
+  }
+  const displayed=results.slice(0,resultLimit);
   const qualified=displayed.some(hit=>negated.test(hit.excerpt));
   const competing=differences(displayed.map(hit=>statement(hit.excerpt)));
   for(const index of competing)displayed[index].compare=true;
@@ -328,26 +355,40 @@ function projectResearch(db:DatabaseSync,actor:string,filter:string|undefined,el
   else if(truncated)reason='The search reached a coverage limit. Check the cited revisions or narrow the question.';
   else if(qualified)reason='A cited passage contains an explicit negation or refusal. Read the full context before treating the match as affirmative evidence.';
   else if(singleMatch)reason='One saved passage matches the search terms. No external lookup was made.';
-  else if(new Set(displayed.map(hit=>hit.projectId)).size>1)
+  else if(!mixed&&new Set(displayed.map(hit=>hit.projectId)).size>1)
     reason='The cited passages come from different projects. Identify the intended project before combining their evidence.';
   if(competing.length)reason='Compare passages '+competing.map(i=>i+1).join(', ')+'. Their reported values or states differ. Check scope, time and revision before drawing a conclusion. '+reason;
   const inside=displayed.flatMap((hit,i)=>hit.competingPassages?[i+1]:[]);
   if(!competing.length&&differentAccounts(displayed))reason='The cited passages give distinct accounts. Compare the original revisions before choosing an answer.';
   if(inside.length)reason='Passages '+inside.join(', ')+' contain competing or qualified observations. Review the original revision before choosing a value.';
   if(incompleteSnapshot)reason='Project snapshot coverage is incomplete. Review the available passages or narrow the search. '+reason;
-  const answer=groundedAnswer(question,lookup,anchors,displayed,truncated||incompleteSnapshot||qualified||absence||needLive||!!competing.length||!!inside.length,policy.facet,focus,readClaim);
-  if(answer.kind==='passage')reason='Passage '+answer.citations[0]+' records the requested detail in the cited revision.';
+  const unsettled=knowledge?.hits.some(hit=>!hit.canQuote);
+  if(hasKnowledge){
+    const note=knowledge?.hits.some(hit=>hit.state==='conflict')?
+      'Private library statements conflict. Review the source revisions and clarify the disagreement.':
+      mixed?'Private library and project evidence matched. Review their scopes separately.':
+      'Check the private library citations. Only reviewed, unambiguous statements can be quoted as answers.';
+    reason=note+' '+reason;
+  }
+  const answer=groundedAnswer(question,lookup,anchors,displayed,
+    truncated||incompleteSnapshot||qualified||absence||needLive||!!competing.length||!!inside.length||mixed||!!unsettled,
+    policy.facet,focus,knowledge?.reader??readClaim);
+  if(answer.kind==='passage')reason='Passage '+answer.citations[0]+(hasKnowledge?
+    ' quotes a reviewed statement from the private library.':' records the requested detail in the cited revision.');
+  const snapshots=displayed.filter(hit=>hit.tier==='context'&&hit.sourceRef);
+  if(snapshots.some((hit,i)=>snapshots.slice(i+1).some(other=>other.excerpt===hit.excerpt&&
+    (other.sourceRef!==hit.sourceRef||other.projectId!==hit.projectId))))
+    reason+=' Identical excerpts from different mapped sources may be copies. They do not establish independent confirmation.';
   const namedSubject=filter&&!anchors.length&&answer.kind==='passage'&&readClaim&&
     /^[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+){0,6}$/u.test(readClaim.subject)?readClaim.subject:undefined;
-  const privateCoverage={matches:displayed.length,truncated:truncated||incompleteSnapshot,
-    conflict:!!competing.length||!!inside.length||differentAccounts(displayed)};
   const turn={question,filter,mode,words,lookup,anchors,focus,...policy,restriction,namedSubject,basis:selected,
-    scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis,localProof,privateCoverage,consultedSnapshots:checked.length>1};
-  if(!restriction&&!privateCoverage.truncated&&displayed.length){
+    scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis,localProof,privateCoverage,consultedSnapshots:!!scan,...view?.pin};
+  if(!restriction&&!privateCoverage.truncated&&!truncated&&!hasKnowledge&&displayed.length){
     if(saved.length!==selected.length)stale();
     proofs.set(turn,{pin:reviewPin(turn),content:scan?.content??digest([]),matches:scan?.matches??[],saved});
   }
   reader.checkExpiry();
+  if(view?.pin.knowledgeValidUntil&&Date.now()>=view.pin.knowledgeValidUntil)stale();
   return {turn,result:{status,reason,answer,checked,truncated,...(incompleteSnapshot&&{incompleteSnapshot}),terms:lookup,results:displayed,
-    canWiden:checked.length===1,externalReads:0}};
+    canWiden:!scan,externalReads:0,...view?.pin}};
 }

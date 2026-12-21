@@ -1,6 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {digest,type Data} from '../contracts.ts';
-import {assessSignals,type SignalKind} from '../incident-signals.ts';
+import {assessSignals,signalSelection,signalSelectionNotice,type SignalKind} from '../incident-signals.ts';
 import {incidentInstant,millisecondsToNs} from '../incident-time.ts';
 import {criteria,maximum,type Criterion} from './planner.ts';
 
@@ -23,17 +23,36 @@ const queries:Record<Kind,string>={
 };
 const recentMs=15*60000;
 
-// The first goal was created as part of delivery, before the first receipt.
-// Find that link for older heads too. A manually created goal in the same
-// session does not inherit the enrollment or its automatic read window.
-export function originalProviderFile(db:DatabaseSync,p:string,ctx:Data,goalId:string){
+// The first incident receipt and its device event commit together. A
+// history-only intake records incident.observed and creates no goal, even
+// if the original trigger is delivered later. Match the initial event by
+// task and receipt time, breaking ties with the durable insertion sequence.
+function firstGoal(db:DatabaseSync,p:string,ctx:Data){
   const args=[p,ctx.workItemId,ctx.taskId,ctx.sessionId];
-  return db.prepare(`SELECT o.file_id FROM incoming_receipts r
-    JOIN provider_incident_observations o USING(project_id,event_key)
-    WHERE r.project_id=? AND r.work_item_id=? AND r.task_id=? AND r.session_id=? AND
-    (SELECT goal_id FROM adaptive_goal_heads WHERE project_id=? AND work_item_id=? AND task_id=?
-      AND session_id=? AND principal_id=? ORDER BY rowid LIMIT 1)=?
-    ORDER BY o.rowid LIMIT 1`).get(...args,...args,ctx.principalId,goalId)?.file_id;
+  const goal=db.prepare(`SELECT goal_id,json_type(body,'$.brief') AS basis FROM adaptive_goal_heads
+    WHERE project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=? ORDER BY rowid LIMIT 1`)
+    .get(...args,ctx.principalId);
+  if(!goal)return;
+  const receipt=db.prepare(`SELECT r.created,o.file_id
+    FROM incoming_receipts r LEFT JOIN provider_incident_observations o USING(project_id,event_key)
+    WHERE r.project_id=? AND r.work_item_id=? AND r.task_id=? AND r.session_id=?
+    ORDER BY r.rowid LIMIT 1`).get(...args);
+  if(!receipt)return;
+  const origin=receipt.file_id?db.prepare(`SELECT kind FROM device_events WHERE project_id=? AND subject=?
+    AND created=? AND kind IN ('incident.diagnosed','incident.observed') ORDER BY seq LIMIT 1`)
+    .get(p,ctx.taskId,receipt.created)?.kind:undefined;
+  return {goal_id:goal.goal_id,basis:goal.basis,file_id:receipt.file_id,origin};
+}
+
+export function originalIntakeGoal(db:DatabaseSync,p:string,ctx:Data){
+  const first=firstGoal(db,p,ctx);
+  if(first&&(!first.file_id||first.origin==='incident.diagnosed'))return first;
+}
+
+export function originalProviderFile(db:DatabaseSync,p:string,ctx:Data,goalId:string){
+  const first=firstGoal(db,p,ctx);
+  // An unknown origin cannot relax the original report restriction.
+  if(first?.goal_id===goalId&&first.origin!=='incident.observed')return first.file_id??undefined;
 }
 
 // Only the normalized provider projections have a durable occurrence and
@@ -53,19 +72,32 @@ export function intakePlan(db:DatabaseSync,p:string,ctx:Data,now:number):IntakeP
     LEFT JOIN source_drafts d ON d.project_id=f.project_id AND d.file_id=f.file_id
       AND d.work_item_id=r.work_item_id AND d.task_id=r.task_id AND d.session_id=r.session_id
     WHERE r.project_id=? AND r.work_item_id=? AND r.task_id=? AND r.session_id=? AND f.principal_id=?
-    ORDER BY o.rowid DESC LIMIT 129`).all(...scope) as Receipt[];
+    ORDER BY r.rowid DESC LIMIT 129`).all(...scope) as Receipt[];
   const original=rows.at(-1);
   if(rows.length<2||rows.length>128||original?.kind!=='pager'||rows.some(r=>
     r.caseKey!==original.caseKey||r.revision!==1||!Number.isSafeInteger(r.receivedAt)||r.receivedAt<0||
     r.receivedAt>now||!Object.hasOwn(queries,r.kind)||r.kind!=='pager'&&r.transition!=='evidence.'+r.kind))return;
-  const valid=rows.map(row=>({...row,time:incidentInstant(row.reportedAt).ns}))
-    .filter(row=>row.time<=millisecondsToNs(row.receivedAt))
+  // A missing or inaccessible receipt must not reveal an older selector
+  // as the newest measurement through the remaining inner joins.
+  if(db.prepare(`SELECT count(*) AS n FROM incoming_receipts
+    WHERE project_id=? AND work_item_id=? AND task_id=? AND session_id=?`)
+    .get(p,ctx.workItemId,ctx.taskId,ctx.sessionId)?.n!==rows.length)return;
+  // Choose the population in durable receipt order. Sorting by provider
+  // clock first can resurrect a superseded selector after a late delivery.
+  // Apply it to historical and simultaneous heads as well as the assessment.
+  const signalsById=rows.filter(row=>row.kind!=='pager').map(row=>({id:row.fileId,reading:JSON.parse(row.body)}));
+  const matches=signalSelection(signalsById.map(row=>row.reading));
+  const eligible=new Set(signalsById.filter(row=>matches(row.reading)).map(row=>row.id));
+  const timed=rows.map(row=>({...row,time:incidentInstant(row.reportedAt).ns}))
+    .filter(row=>row.time<=millisecondsToNs(row.receivedAt));
+  const valid=timed.filter(row=>row.kind==='pager'||eligible.has(row.fileId))
     .sort((a,b)=>a.time>b.time?-1:a.time<b.time?1:0);
   const pages=valid.filter(row=>row.kind==='pager');
   const latest=pages[0];
   if(!latest)return;
   const gaps=['Confirm impact, cause and recovery independently.'];
-  if(valid.length!==rows.length)gaps.push('Future-dated reports were excluded. Verify the provider clock.');
+  if(timed.length!==rows.length)gaps.push('Future-dated reports were excluded. Verify the provider clock.');
+  if(eligible.size!==signalsById.length)gaps.push(signalSelectionNotice);
   // Retain each distinct state at the latest two instants, including both
   // sides of a disagreement. Receipt order cannot override provider time.
   const times=[...new Set(pages.map(page=>page.time))].slice(0,2);
@@ -93,7 +125,7 @@ export function intakePlan(db:DatabaseSync,p:string,ctx:Data,now:number):IntakeP
       // reading, and preserve simultaneous readings as a group.
       for(const row of signals)if(row.kind===kind&&row.time===head.time)selected.add(row.fileId);
     }
-  }else gaps.push('No telemetry was supplied.');
+  }else gaps.push(signalsById.length?'No comparable telemetry is available for this review.':'No telemetry was supplied.');
   if(selected.size>maximum.calls||!Array.from(selected).some(id=>id!==original.fileId))return;
   const chosen=valid.filter(row=>selected.has(row.fileId));
   // The goal reader sees session drafts. An annotation cannot stand in for

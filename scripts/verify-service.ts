@@ -12,8 +12,9 @@ const root=fileURLToPath(new URL('..',import.meta.url))
 const load=process.argv[2]==='--load'
 const investigation=process.argv[2]==='--investigation'
 const readiness=process.argv[2]==='--readiness'
-const isolated=investigation||readiness
-assert.equal(process.argv.length,load||isolated?3:2,'Usage: node scripts/verify-service.ts [--load|--investigation|--readiness]')
+const failover=process.argv[2]==='--failover'
+const isolated=investigation||readiness||failover
+assert.equal(process.argv.length,load||isolated?3:2,'Usage: node scripts/verify-service.ts [--load|--investigation|--readiness|--failover]')
 const secret=()=>randomBytes(32).toString('hex')
 const namespace='rig-verify-'+randomBytes(10).toString('hex')
 const groups=Array.from({length:4},()=>({id:randomUUID(),project:randomUUID()}))
@@ -39,6 +40,9 @@ assert.match(endpoint,/^unix:\/\/\//)
 // Reuse a previously built local rehearsal image with the same server source.
 // No build, image pull, migrations rehearsal or restore drill during a load run.
 let override:string|undefined
+if(failover)override=JSON.stringify({services:{control:{environment:{
+  RIG_SERVICE_REHEARSAL:namespace,RIG_WITNESSED_SERVICE:namespace
+}}}})
 if(load){
   const image=docker(['image','ls','--filter','label=com.docker.compose.service=control','--format','{{.Repository}}'])
     .split('\n').find(name=>/^rig-verify-[a-f0-9]{20}-control$/.test(name))
@@ -46,8 +50,48 @@ if(load){
   override=JSON.stringify({services:{control:{image,cpus:1,mem_limit:'512m'},db:{cpus:1.5,mem_limit:'512m'}}})
 }
 const compose=(...args:string[])=>docker(['compose','--env-file','/dev/null','-f','compose.yaml',
-  ...load?['-f','-']:[],'--project-name',namespace,...args],override)
+  ...override?['-f','-']:[],'--project-name',namespace,...args],override)
 const projects=groups.map(g=>g.project)
+function checkOperatorRestart(){
+  const orgId=organizations[0],position={version:1,action:'position',orgId}
+  const offline=(request:unknown)=>{
+    const args=['compose','--env-file','/dev/null','-f','compose.yaml','--project-name',namespace,
+      'run','--rm','-T','--no-deps','-e','RIG_SERVICE_REHEARSAL='+namespace,'-e','RIG_WITNESSED_SERVICE='+namespace,
+      'control','node','server/failover-operator.ts']
+    const output=docker(args,JSON.stringify(request))
+    assert.ok(!actors.some(({token})=>output.includes(token))&&!output.includes(env.HARNESS_DB_PASSWORD))
+    return JSON.parse(output)
+  }
+  const blocked=(request:unknown)=>assert.throws(()=>offline(request),e=>
+    e instanceof Error&&/Controlled handoff unavailable/.test(e.message))
+  blocked(position)
+  compose('stop','-t','30','control')
+  const slot=offline(position)
+  assert.equal(slot.source,'service')
+  const retained=slot.position
+  assert.equal(retained.orgId,orgId)
+  const roster=actors.filter(row=>row.identity.orgId===orgId)
+    .map(({identity})=>({...identity,credentialVersion:'2',visibilityVersion:'2',grants:[]}))
+  const request={operation:'install',action:'prepare',version:1,actors:roster,installationId:randomUUID(),
+    profile:{version:1,mode:'disposable',orgId,run:namespace,position:retained,target:'service',startedAt:Date.now(),
+      maxLossMs:300000,maxRecoveryMs:900000}}
+  const prepared=offline(request)
+  assert.match(prepared.requestDigest,/^[0-9a-f]{64}$/)
+  assert.equal(prepared.active,roster.length)
+  assert.equal(prepared.grants,0)
+  assert.deepEqual(offline(request),prepared)
+  assert.notEqual(prepared.signingBytes.operator,prepared.signingBytes.reviewer)
+  assert.equal(Buffer.from(prepared.signingBytes.reviewer,'base64').toString().includes(prepared.requestDigest),true)
+  blocked({...request,action:'execute',authorization:{operatorSignature:'untrusted',reviewerSignature:'untrusted'}})
+  assert.deepEqual(offline(position).position,retained)
+  compose('up','-d','--no-build','--pull','never','--wait','--wait-timeout','55','control')
+  blocked(position)
+  compose('stop','-t','30','control')
+  const restarted=offline(position).position
+  assert.ok(restarted.sequence>retained.sequence&&restarted.incarnation===retained.incarnation)
+  blocked(request)
+  console.log('Witnessed service excluded simultaneous handoff, preserved state on a refused install and rejected old positions after restart.')
+}
 function stats(times:number[]){
   const sorted=times.toSorted((a,b)=>a-b)
   const rank=(p:number)=>Number(sorted[Math.ceil(sorted.length*p)-1].toFixed(2))
@@ -69,7 +113,9 @@ try{
       const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
       const files=fs.readdirSync('server',{recursive:true}).filter(f=>
         !f.startsWith('node_modules/')&&/\.(ts|sql|json)$/.test(f)).sort()
-      console.log(hash(JSON.stringify(files.map(f=>[f,hash(fs.readFileSync('server/'+f))]))))
+      const shared=['src/onboarding/core.ts','src/source-checks.ts','src/retrieval/runtime-rank.ts']
+      const paths=files.map(f=>'server/'+f).concat(shared)
+      console.log(hash(JSON.stringify(paths.map(f=>[f,hash(fs.readFileSync(f))]))))
     `
     const hostHash=execFileSync(process.execPath,['-e',manifest],{cwd:root,env:{},encoding:'utf8'}).trim()
     const imageHash=compose('exec','-T','control','node','-e',manifest)
@@ -77,7 +123,11 @@ try{
   }else for(const name of ['migrations','recovery']){
     console.log(compose('exec','-T','-e','RIG_SERVICE_REHEARSAL='+namespace,'control','node','server/check-'+name+'.ts'))
   }
-  if(readiness)await checkReadiness(origin)
+  if(failover){
+    console.log(compose('exec','-T','control','node','server/check-failover.ts'))
+    checkOperatorRestart()
+  }
+  else if(readiness)await checkReadiness(origin)
   else if(investigation){
     console.log(compose('exec','-T','-e','RIG_SERVICE_REHEARSAL='+namespace,'control','node','server/check-investigation.ts'))
   }else await checkClients(origin,startupMs)

@@ -3,24 +3,72 @@ import AppKit
 // Only a literal command and a matching, display-only daemon response
 // can produce this in-memory handoff. It carries no sheet contents.
 struct CommandPanelRequest: Equatable {
-    let page:AdaptivePage
+    enum Page:String {
+        case research, delivery, goals, playbooks, context, skills, knowledge, discovery
+        case journey, teaching, siteJourney
+        case settings, settingsRoutes, settingsProviders, settingsConnectors, settingsRecords, settingsIntake,
+             settingsDiagnostics, settingsAssistant
+        var settingsSection: String? {
+            switch self {
+            case .settings: ""
+            case .settingsRoutes: "routes"
+            case .settingsProviders: "providers"
+            case .settingsConnectors: "connectors"
+            case .settingsRecords: "records"
+            case .settingsIntake: "intake"
+            case .settingsDiagnostics: "diagnostics"
+            case .settingsAssistant: "assistant"
+            default: nil
+            }
+        }
+        var adaptive:AdaptivePage? { AdaptivePage.allCases.first { $0.panelID == rawValue } }
+        func available(in capabilities:Set<String>) -> Bool {
+            if settingsSection != nil { return true }
+            switch self {
+            case .knowledge: return capabilities.contains("onboarding.v1")
+            case .discovery: return capabilities.contains("toolCatalog.v1")
+            case .journey: return capabilities.contains("adaptiveAssistant.v1")
+            case .teaching, .siteJourney: return capabilities.isSuperset(of:["macGuide.v1","macWebGuide.v1"])
+            default:
+                guard let adaptive else { return false }
+                return capabilities.contains("research.v1") && capabilities.contains(adaptive.capability)
+            }
+        }
+    }
+    let page:Page
     let selection:AdaptiveSelection
     let window:ObjectIdentifier
     private let basis:[String]
 
-    static func requestedPage(_ text:String) -> AdaptivePage? {
-        switch VoiceWorkspaceSession.replayCommand(text) {
-        case "open research panel": .research
-        case "open delivery review panel": .delivery
-        case "open goals panel": .goals
-        case "open playbooks panel": .playbooks
-        case "open project map panel": .context
-        case "open private skills panel": .skills
+    static func requestedPage(_ text:String) -> Page? {
+        let command = VoiceWorkspaceSession.replayCommand(text)
+        guard let prefix = command.range(of:#"^(?:open|go to|goto|take me to|switch to) (?:the )?"#,options:.regularExpression)
+        else { return nil }
+        return switch String(command[prefix.upperBound...]) {
+        case "research panel": .research
+        case "delivery review panel": .delivery
+        case "goals panel": .goals
+        case "playbooks panel": .playbooks
+        case "project map panel","project map","repository map","repository map panel","repo map","project knowledge": .context
+        case "private skills panel": .skills
+        case "knowledge panel","knowledge","knowledge library","onboarding","onboarding panel": .knowledge
+        case "tool discovery panel","tool discovery","tool catalog","tools","tools panel": .discovery
+        case "settings","settings panel","rig settings": .settings
+        case "model settings","model routing","model routes","voice settings","audio settings": .settingsRoutes
+        case "providers","provider settings": .settingsProviders
+        case "mcp settings","mcp sources","m c p settings","m c p sources","connector settings": .settingsConnectors
+        case "research source settings","private research sources","research sources": .settingsRecords
+        case "intake settings","task and page intake": .settingsIntake
+        case "settings diagnostics","diagnostics": .settingsDiagnostics
+        case "settings assistant": .settingsAssistant
+        case "engineering journey","engineering journey panel": .journey
+        case "browser teaching","local teaching","teach from local pages": .teaching
+        case "browser journey","site journey","test site journey": .siteJourney
         default: nil
         }
     }
 
-    static func validatedPage(_ reply:Record, text:String) -> AdaptivePage? {
+    static func validatedPage(_ reply:Record, text:String) -> Page? {
         let display = reply.obj("display"), action = reply.obj("action")
         guard Set(reply.keys) == ["summary","display","action"],
               !reply.str("summary").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
@@ -30,32 +78,25 @@ struct CommandPanelRequest: Equatable {
               action.str("phase") == "display_requested",
               let retry = action["automaticRetry"] as? NSNumber, CFGetTypeID(retry) == CFBooleanGetTypeID(), !retry.boolValue,
               let page = requestedPage(text) else { return nil }
-        if action["verifyInClient"] != nil {
+        if action["verifyInClient"] != nil || page.settingsSection != nil || page == .journey || page == .teaching || page == .siteJourney {
             guard let verify = action["verifyInClient"] as? NSNumber, CFGetTypeID(verify) == CFBooleanGetTypeID(),
                   verify.boolValue else { return nil }
         }
-        let expected:String = switch page {
-        case .research: "research"
-        case .delivery: "delivery"
-        case .goals: "goals"
-        case .playbooks: "playbooks"
-        case .context: "context"
-        case .skills: "skills"
-        }
-        return display.str("page") == expected ? page : nil
+        return display.str("page") == page.rawValue ? page : nil
     }
 
-    @MainActor init?(_ page:AdaptivePage, model m:RigState, workspace:Bool) {
+    @MainActor init?(_ page:Page, model m:RigState, workspace:Bool) {
         guard NSApp.isActive, let host = NSApp.keyWindow, host.isVisible, !host.isMiniaturized,
               host.attachedSheet == nil, host.sheetParent == nil, m.guide.foreground, !m.busy,
               !m.context.isEmpty, !m.profileID.isEmpty, m.body.isEmpty, m.webGuide.attachmentID == nil,
               m.pendingTitle.isEmpty, m.question.isEmpty, !m.pendingDiscussion, !m.dirtyNote, !m.dirtyFlow,
               !m.sourceFiles.hasPendingChanges, !m.sourceFiles.checking,
-              m.capabilities.contains("research.v1"), m.capabilities.contains(page.capability),
+              page.available(in:m.capabilities),
               let selection = AdaptiveSelection(projects:m.projects,filter:m.activeProject,
                                                 taskProject:workspace && m.selected ? m.source : nil),
               selection.work == (workspace && m.selected),
-              page == .research || (page == .context ? !selection.project.isEmpty : selection.work)
+              page == .research || page == .knowledge || page == .discovery || page.settingsSection != nil ||
+                (page == .context ? !selection.project.isEmpty : selection.work)
         else { return nil }
         let project = m.projects.first { $0.str("id") == selection.project }
         self.page = page
@@ -117,7 +158,7 @@ extension RigState {
         // the previous challenge while preserving any unsaved proposal. Never
         // request a panel if the editor cannot attest to the document on screen.
         if panelIntent != nil, !body.isEmpty, initialScreen?.surface != "document" || initialScreen?.document == nil {
-            return await stop("Close the document before opening an investigation panel.")
+            return await stop("Close the document before opening a panel.")
         }
         guard observe == nil || initialScreen != nil else {
             return await stop("Wait for the local view to finish loading, close any dialog or protected view, and bring this Rig window forward.")
@@ -232,7 +273,7 @@ extension RigState {
         // Native switches consult the daemon on each turn.
         let hasDraft = try takeDraftFlag(&response)
         if response.obj("display").str("kind") == "adaptive" {
-            guard let initialScreen, let destination = CommandPanelRequest.validatedPage(response,text:text)
+            guard !hasDraft, let initialScreen, let destination = CommandPanelRequest.validatedPage(response,text:text)
             else { throw BridgeError.failed }
             guard let request = panelRequest, destination == request.page,
                   request.selection.project == project, request.selection.work == taskVisible,

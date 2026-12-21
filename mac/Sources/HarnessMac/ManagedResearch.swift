@@ -6,8 +6,8 @@ enum ManagedResearchScope:String, Decodable, CaseIterable, Sendable {
     var label:String {
         switch self {
         case .personal: "Private work"
-        case .team: "Team publications"
-        case .organization: "Approved project-wide patterns"
+        case .team: "Team and project publications"
+        case .organization: "Organization publications and patterns"
         case .connected: "Fictional services"
         }
     }
@@ -96,8 +96,9 @@ struct ManagedResearchReply:Decodable {
     }
     struct Excerpt:Decodable {
         let title,projectName,tier,excerpt:String
+        let audience:TeamKnowledgeAudience?
         let revision:Revision
-        let sourceId,capability,boardRevision:String?
+        let sourceId,knowledgeId,capability,boardRevision:String?
         let competingPassages,correction:Bool?
         let line:Int?
     }
@@ -112,10 +113,23 @@ struct ManagedResearchReply:Decodable {
     let coverage:[Coverage]?
     let synthetic,compareScopes:Bool?
 
+    func publication(_ row:Excerpt) -> TeamPublicationReference? {
+        guard scope == .team || scope == .organization, let id=row.knowledgeId, teamUUID(id),
+              let source=row.sourceId, teamUUID(source),
+              results.filter({ $0.knowledgeId == id }).count == 1 else { return nil }
+        return TeamPublicationReference(id:id,source:source,revision:row.revision.label,audience:row.audience,
+                                        ids:results.compactMap(\.knowledgeId),
+                                        teams:results.compactMap { $0.audience?.teamId },line:row.line,boardRevision:row.boardRevision)
+    }
+
     static func read(_ data:Data, scope:Scope, replacing previous:String? = nil) throws -> Self {
         let result = try JSONDecoder().decode(TeamReply<Self>.self,from:data).result
         guard teamUUID(result.turnId), result.turnId != previous, result.results.count <= 16,
-              !result.reason.isEmpty, !result.checked.isEmpty else { throw BridgeError.failed }
+              !result.reason.isEmpty, !result.checked.isEmpty,
+              result.results.allSatisfy({ row in
+                  guard let audience = row.audience else { return true }
+                  return audience.valid && audience.level == scope.rawValue
+              }) else { throw BridgeError.failed }
         if scope == .personal {
             guard result.scope == nil, result.coverage == nil, result.synthetic == nil,
                   result.results.allSatisfy({ ["private","context"].contains($0.tier) }) else { throw BridgeError.failed }
@@ -247,9 +261,14 @@ struct ManagedResearchPanel: View {
             VStack(alignment:.leading,spacing:6) {
                 Text(verbatim:"\(index+1) · "+row.title).font(.headline)
                 Text(verbatim:row.excerpt).fixedSize(horizontal:false,vertical:true)
-                let source:[String?] = [row.projectName,row.tier,row.sourceId,row.capability,"Revision "+row.revision.label,
-                                        row.line.map { "Line \($0)" },row.boardRevision.map { "Board "+$0 }]
-                Text(verbatim:source.compactMap { $0 }.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                if let publication=result.publication(row) {
+                    Text(verbatim:row.projectName).font(.caption).foregroundStyle(.secondary)
+                    TeamPublicationNote(reference:publication)
+                } else {
+                    let source:[String?] = [row.projectName,row.audience?.title ?? row.tier,row.sourceId,row.capability,"Revision "+row.revision.label,
+                                            row.line.map { "Line \($0)" },row.boardRevision.map { "Board "+$0 }]
+                    Text(verbatim:source.compactMap { $0 }.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                }
                 if row.competingPassages == true { Text("Competing or qualified observations").foregroundStyle(.orange) }
                 if row.correction == true { Text("Published correction").font(.caption.bold()) }
             }

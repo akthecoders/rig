@@ -1,4 +1,8 @@
 import {request} from 'node:http';
+import {randomUUID} from 'node:crypto';
+import {pairProviderRelay,providerRelayHeaders,providerRelayState} from './direct/relay.ts';
+import {confirmsIssuer,incidentBridge,issuerCondition} from './provider-relay/issuer.ts';
+import {assignmentCondition,assignmentEventId,assignmentPin,matchesAssignment,type AssignmentPin} from './provider-relay/assignment.ts';
 import {decode, decodeObservation, digest, fail, id, isRecord, only, textField, type Data} from './contracts.ts';
 import {enrolledProviderObservations, matchesEventType, providerFeedFormat, type ProviderFormat} from './provider-intake.ts';
 import {remainingLease,type IncidentLease,type IncidentLeaseStore} from './incident-lease.ts';
@@ -18,9 +22,9 @@ const count=(value:unknown,min:number,max:number):value is number=>
 export const enrolledEventOrigin='local-enrolled:v1';
 export type InboundEnrollment=SignalScope & {source:string;type?:string;types?:string[];instance?:string;purpose:'goal'|'incident'|'feature'};
 type ProviderIdentity={format:ProviderFormat;bridge:string;occurrence:string;reportedAt:string;signal?:SignalLink};
-type FeedEntry={event:Data;provider?:ProviderIdentity};
-type FeedBatch={events:FeedEntry[];filtered:number};
-export type InboundAdmission=InboundEnrollment&{check:()=>void;charge?:()=>void;provider?:ProviderIdentity};
+type FeedEntry={event:Data;provider?:ProviderIdentity;assignment?:AssignmentPin};
+type FeedBatch={events:FeedEntry[];filtered:number;cursor?:string};
+export type InboundAdmission=InboundEnrollment&{check:()=>void;charge?:()=>void;provider?:ProviderIdentity;assignment?:AssignmentPin;historyOnly?:true};
 
 export function matchesEnrollment(event:Data,scope:InboundEnrollment){
   return event.specversion==='1.0'&&event.source===scope.source&&matchesEventType(event.type,scope);
@@ -62,7 +66,7 @@ export function validateInbound(value:unknown):Data {
 function enrollment(input:unknown){
   if(input===undefined)return;
   if(!isRecord(input))fail(400,'Invalid event subscription.');
-  only(input,'source type types instance purpose events seconds evidence');
+  only(input,'source type types instance purpose events seconds evidence maxIncidents');
   const {source,type,types,instance,evidence,purpose='goal',events=64,seconds=lifetimeMs/1000}=input;
   if(typeof source!=='string'||!sourcePattern.test(source)||(type!==undefined&&(typeof type!=='string'||!typePattern.test(type)))||
     (purpose!=='goal'&&purpose!=='incident'&&purpose!=='feature')||!count(events,1,maxSeen)||!count(seconds,5,lifetimeMs/1000))
@@ -72,7 +76,7 @@ function enrollment(input:unknown){
 }
 
 function settings(config:Data) {
-  only(config,'url token interval subscription format resume');
+  only(config,'url token interval subscription format resume pairId');
   const matched=typeof config.url==='string'?/^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/rig\/v1\/events$/.exec(config.url):null;
   const port=Number(matched?.[1]);
   if(!matched||port>65535)fail(400,'Use the approved event path on HTTP IPv4 loopback with an explicit port.');
@@ -85,10 +89,51 @@ function settings(config:Data) {
   const format=providerFeedFormat(config.format,subscription?.scope);
   if(config.resume!==undefined&&(config.resume!==true||!format||!subscription?.scope.instance||token!==undefined))
     fail(400,'Restart recovery requires a labeled provider feed without a bridge token.');
-  return {port,token:token as string|undefined,interval,subscription,format};
+  const pairId=config.pairId===undefined?undefined:id(config.pairId);
+  const maxIncidents=config.subscription?.maxIncidents;
+  if(maxIncidents!==undefined&&(!pairId||token!==undefined||config.resume!==undefined||
+    format!=='pagerduty-v3'||!subscription?.scope.instance||!subscription.scope.types||
+    subscription.events>64||!count(maxIncidents,1,8)))fail(400,'Review a bounded service with its operator pairing.');
+  return {port,token:token as string|undefined,interval,subscription,format,pairId,maxIncidents:maxIncidents as number|undefined};
 
 }
 
+// A paired relay is an ephemeral operator capability. A port or a pasted
+// credential alone cannot select its user, project, event or restart policy.
+type PairedFeed={projectId:string;expiresAt:number;config:Data;stop:()=>void;occurrences:Set<string>;assignment?:AssignmentPin};
+const relays=new Map<number,PairedFeed>();
+export function enrollRelay(input:Data,authorized:()=>boolean){
+  only(input,'port bearer expiresAt projectId format subscription issuerScope assignmentScope');
+  const {port,bearer,expiresAt,projectId,subscription,format,issuerScope}=input;
+  if(subscription!==undefined||projectId!==undefined)id(projectId);
+  if(subscription===undefined&&format!==undefined)throw Error('Invalid provider subscription.');
+  if(issuerScope!==undefined&&(format!=='pagerduty-v3'||!isRecord(subscription)))throw Error('Invalid provider subscription.');
+  const assignment=input.assignmentScope===undefined?undefined:assignmentPin(input.assignmentScope);
+  if(assignment){
+    if(format!==undefined||!isRecord(subscription)||typeof subscription.source!=='string'||
+      !/^urn:rig:assignment:[a-z][a-z0-9-]{0,31}$/.test(subscription.source)||
+      subscription.type!=='task.assigned'||subscription.purpose!=='feature')throw Error('Invalid provider subscription.');
+    only(subscription,'source type purpose events seconds');
+  }
+  const issuer=issuerScope===undefined?undefined:{stamp:issuerScope,source:subscription.source,instance:subscription.instance};
+  const stop=pairProviderRelay({port,bearer,expiresAt,projectId,issuer},authorized);
+  try{
+    if(subscription===undefined)return stop;
+    if(!isRecord(subscription))throw Error();
+    const config={url:'http://127.0.0.1:'+port+path,interval:5,pairId:randomUUID(),
+      ...(format!==undefined?{format}:{}),subscription:{events:64,seconds:Math.min(900,Math.floor((expiresAt-Date.now())/1000)),...structuredClone(subscription)}};
+    const options=settings(config);
+    if(!options.subscription||issuer&&!options.subscription.scope.types||!authorized())throw Error();
+    relays.set(port,{projectId,expiresAt,config,stop,occurrences:new Set(),assignment});
+    return stop;
+  }catch{stop();throw Error('Invalid provider subscription.')}
+}
+export function pairedFeeds(access:(projectId:string)=>boolean){
+  return [...relays].flatMap(([port,entry])=>providerRelayState(port)==='paired'&&access(entry.projectId)?
+    [{projectId:entry.projectId,expiresAt:entry.expiresAt,config:structuredClone(entry.config),
+      ...(entry.assignment&&{assignmentScope:{...entry.assignment}})}]:[]);
+}
+class FeedEnded extends Error {}
 class FeedRateLimit extends Error {
   retryAfterMs:number;
   constructor(retryAfter:string|string[]|undefined){
@@ -100,16 +145,54 @@ class FeedRateLimit extends Error {
   }
 }
 
-async function readFeed(port:number,token:string|undefined,abort:AbortSignal,format?:ProviderFormat,scope?:InboundEnrollment):Promise<FeedBatch> {
-  const signal=AbortSignal.any([abort,AbortSignal.timeout(4000)]);
-  const bytes=await new Promise<Buffer>((resolve,reject)=>{
+async function readFeed(projectId:string,port:number,token:string|undefined,abort:AbortSignal,format?:ProviderFormat,scope?:InboundEnrollment,after?:string,maxIncidents?:number):Promise<FeedBatch> {
+  const access=providerRelayHeaders(port,projectId);
+  const pair=access?relays.get(port):undefined,assignment=pair?.assignment;
+  const signal=AbortSignal.any([abort,AbortSignal.timeout(4000),...(access?[access.signal]:[])]);
+  let cursor:string|undefined,confirmedIssuer:string|undefined;
+  const bytes=await new Promise<Buffer|undefined>((resolve,reject)=>{
     const headers:Record<string,string>={Accept:'application/json'};
-    if(token)headers.Authorization='Bearer '+token;
-    const outgoing=request({host:'127.0.0.1',port,path,method:'GET',agent:false,signal,headers},res=>{
+    if(access)headers.Authorization=access.authorization;
+    else if(token)headers.Authorization='Bearer '+token;
+    if(access&&after)headers['Rig-Feed-After']=after;
+    if(access&&maxIncidents!==undefined)headers['Rig-Feed-Max-Incidents']=String(maxIncidents);
+    if(access?.issuer)headers['Rig-If-Issuer']=issuerCondition(access.issuer);
+    if(assignment)headers['Rig-If-Assignment']=assignmentCondition(assignment,scope!.source);
+    const outgoing=request({host:'127.0.0.1',port,path,method:'GET',agent:false,signal,headers,maxHeaderSize:8192},res=>{
       const length=Number(res.headers['content-length']??0);
       const type=res.headers['content-type'];
       const encoding=res.headers['content-encoding'];
       const refused=()=>reject(Error('Invalid feed response.'));
+      function end(message:string){
+        reject(new FeedEnded(message));
+        pair?.stop();
+        res.destroy();
+      }
+      if(res.statusCode===200||res.statusCode===204){
+        const declared=res.headersDistinct['rig-issuer-scope'];
+        if(!confirmsIssuer(declared,access?.issuer))return end('The provider identity could not be confirmed.');
+        const stamp=res.headersDistinct['rig-assignment-scope'],revision=res.headersDistinct['rig-assignment-revision'];
+        if(assignment?stamp?.length!==1||stamp[0]!==assignment.stamp||revision?.length!==1||revision[0]!==assignmentEventId(assignment):
+          stamp!==undefined||revision!==undefined)return end('The assignment identity could not be confirmed.');
+        confirmedIssuer=declared?.[0];
+      }
+      if(access){
+        if(res.statusCode===410)return end('The provider withdrew or reassigned this work. Intake stopped.');
+        if(res.statusCode===409)return end('Conflicting provider records. Review the assignment before reconnecting.');
+        if(res.statusCode===401||res.statusCode===403)return end('The provider pairing is no longer authorized.');
+        const h=res.headersDistinct;
+        if(h.location||h.trailer||h['content-range']||h['transfer-encoding']||h['set-cookie']||
+           Object.values(h).some(v=>v?.length!==1))return end('The provider response could not be confirmed.');
+        if(res.statusCode===204&&!length&&!h['rig-feed-cursor']){
+          res.on('end',()=>res.complete&&!res.rawTrailers.length?resolve(undefined):refused());
+          res.on('error',refused);res.on('aborted',refused);res.resume();return;
+        }
+        if(res.statusCode===200){
+          cursor=h['rig-feed-cursor']?.[0];
+          if(!cursor||!/^[a-f0-9]{64}$/.test(cursor)||after===cursor||!length)
+            return end('The provider cursor could not be confirmed.');
+        }
+      }
       if(res.statusCode===429){
         reject(new FeedRateLimit(res.headers['retry-after']));
         res.destroy();
@@ -131,36 +214,60 @@ async function readFeed(port:number,token:string|undefined,abort:AbortSignal,for
         }else chunks.push(chunk);
       });
       res.on('end',()=>{
-        if(!res.complete){refused();return}
+        if(!res.complete||res.rawTrailers.length||length&&length!==total){refused();return}
         resolve(Buffer.concat(chunks,total));
       });
       res.on('error',refused);
       res.on('aborted',refused);
     });
+    outgoing.maxHeadersCount=0;
+    outgoing.on('information',()=>{outgoing.destroy();reject(Error())});
+    outgoing.on('upgrade',(_,socket)=>{socket.destroy();reject(Error())});
     outgoing.on('error',reject);
-    outgoing.end();
+    outgoing.once('socket',socket=>{
+      const transmit=()=>{
+        try{
+          signal.throwIfAborted();
+          if(outgoing.destroyed||socket.remoteAddress!=='127.0.0.1'||socket.remotePort!==port||
+            providerRelayHeaders(port,projectId)?.authorization!==access?.authorization)throw Error();
+          outgoing.end();
+        }catch{outgoing.destroy();reject(Error('The feed connection changed.'))}
+      };
+      if(socket.connecting)socket.once('connect',transmit);else transmit();
+    });
   });
+  signal.throwIfAborted();
+  if(providerRelayHeaders(port,projectId)?.authorization!==access?.authorization)throw Error('The feed connection changed.');
+  if(!bytes)return {events:[],filtered:0};
   const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
   if(format){
     if(!scope)fail(400,'A provider feed requires a reviewed subscription.');
-    const bridge=digest(['loopback-incident-bridge.v1','127.0.0.1',port,path,...(scope.instance?[scope.instance]:[])]);
+    const bridge=incidentBridge(port,scope.instance,confirmedIssuer);
     const {input,exact}=decodeObservation(raw);
-    const {observations,filtered}=enrolledProviderObservations(format,input,scope,exact);
+    const {observations,filtered}=enrolledProviderObservations(format,input,scope,exact,!!pair);
     return {events:observations.map(({event,occurrence,reportedAt,signal})=>({
       event:validateInbound(event),provider:{format,bridge,occurrence,reportedAt,...(signal?{signal}:{})}
-    })),filtered};
+    })),filtered,cursor};
+  }
+  if(assignment){
+    try{
+      const event=validateInbound(decode(raw));
+      if(scope&&matchesAssignment(event,scope.source,assignment))return {events:[{event,assignment}],filtered:0,cursor};
+    }catch{/* A paired assignment cannot fall through to generic event ingestion. */}
+    pair?.stop();
+    throw new FeedEnded('The assignment did not match its reviewed revisions.');
   }
   const body=decode(raw);
-  if(body.specversion==='1.0')return {events:[{event:validateInbound(body)}],filtered:0};
+  if(body.specversion==='1.0')return {events:[{event:validateInbound(body)}],filtered:0,cursor};
   only(body,'version events');
   if(body.version!==1||!Array.isArray(body.events)||body.events.length>10)fail(400,'Invalid feed response.');
-  return {events:body.events.map((entry:unknown)=>({event:validateInbound(entry)})),filtered:0};
+  return {events:body.events.map((entry:unknown)=>({event:validateInbound(entry)})),filtered:0,cursor};
 }
 
 type Poll = ReturnType<typeof settings> & {
   projectId:string; contextId:string; abort:AbortController; deadline:number;startedAt:number;expiresAt:number;
   lease?:IncidentLease;recovered:boolean;seen:Map<string,string>; failures:number; timer?:ReturnType<typeof setTimeout>; expiry?:ReturnType<typeof setTimeout>;
-  admitted:number;filtered:number;duplicates:number;
+  admitted:number;filtered:number;duplicates:number;cursor?:string;
 };
 
 export function incidentFeed(
@@ -208,7 +315,8 @@ export function incidentFeed(
     }
   }
   function permitted(run:Poll) {
-    if(active!==run||remaining(run)<=0)return false;
+    if(active!==run||remaining(run)<=0||providerRelayState(run.port)!==(run.pairId?'paired':'unpaired'))return false;
+    if(run.pairId&&relays.get(run.port)?.config.pairId!==run.pairId)return false;
     try{if(run.lease)store!.check(run.lease);return authorized(run.projectId,run.contextId)}catch{return false}
   }
   function schedule(run:Poll,ms:number) {
@@ -221,9 +329,10 @@ export function incidentFeed(
     if(run.lease)store!.schedule(run.lease,run.failures+1,Math.min(300000,run.interval*1000*2**(run.failures+1)));
     let batch:FeedBatch;
     try {
-      batch=await readFeed(run.port,run.token,run.abort.signal,run.format,run.subscription?.scope);
+      batch=await readFeed(run.projectId,run.port,run.token,run.abort.signal,run.format,run.subscription?.scope,run.cursor,run.maxIncidents);
     }catch(error){
       if(active!==run)return;
+      if(error instanceof FeedEnded){end(run,error.message);return}
       if(!permitted(run)){end(run,'Event feed access ended.');return}
       run.failures++;
       const rateLimit=error instanceof FeedRateLimit?error:undefined;
@@ -240,9 +349,32 @@ export function incidentFeed(
       return;
     }
     if(!permitted(run)){end(run,'Event feed access ended.');return}
+    const firstTriggers=new Set<string>();
+    const orderedPages=run.maxIncidents!==undefined||!!(run.pairId&&providerRelayHeaders(run.port,run.projectId)?.issuer);
+    const pair=orderedPages?relays.get(run.port):undefined;
+    if(orderedPages){
+      // Count distinct occurrences for the whole pairing, even when the
+      // operator stops and restarts polling within this session.
+      if(!pair||pair.projectId!==run.projectId||pair.config.pairId!==run.pairId){
+        end(run,'Event feed access ended.');return;
+      }
+      // Check the complete batch against the cap before committing any
+      // entry. A failed first admission must not consume its trigger.
+      const reserved=new Set(pair.occurrences);
+      for(const {provider,event} of batch.events){
+        if(provider&&reserved.has(provider.occurrence))continue;
+        if(!provider||provider.signal||reserved.size>=(run.maxIncidents??1)){
+          pair.stop();end(run,'The provider exceeded the reviewed incident scope.');return;
+        }
+        // The relay can deliver the latest phase before earlier receipts.
+        // Only a trigger seen first for this occurrence gets a read window.
+        if(event.type==='incident.triggered')firstTriggers.add(event.id);
+        reserved.add(provider.occurrence);
+      }
+    }
     const fresh=new Map<string,FeedEntry&{mark:string}>();
     run.filtered+=batch.filtered;
-    for(const {event,provider} of batch.events){
+    for(const {event,provider,assignment} of batch.events){
       if(run.subscription&&!matchesEnrollment(event,run.subscription.scope)){
         run.filtered++;
         continue;
@@ -253,15 +385,16 @@ export function incidentFeed(
       const previous=fresh.get(key)?.mark??run.seen.get(key);
       if(previous&&previous!==mark){end(run,'The feed reused an identifier for a different event.');return}
       if(previous)run.duplicates++;
-      else fresh.set(key,{mark,event,provider});
+      else fresh.set(key,{mark,event,provider,assignment});
     }
     if(run.seen.size+fresh.size>maxSeen){end(run,'The event feed reached the session limit.');return}
-    for(const [eventId,{mark,event,provider}] of fresh){
+    for(const [eventId,{mark,event,provider,assignment}] of fresh){
       if(!permitted(run)){end(run,'Event feed access ended.');return}
       run.seen.set(eventId,mark);
       try {
         const subscription=run.subscription;
-        const admission=subscription?{...subscription.scope,provider,
+        const admission=subscription?{...subscription.scope,provider,...(assignment&&{assignment}),
+          ...(orderedPages&&(provider?.signal||!firstTriggers.has(event.id))?{historyOnly:true as const}:{}),
           ...(run.lease?{charge:()=>store!.admit(run.lease!)}:{}),check(){
           if(!permitted(run))fail(403,'The event subscription has ended.');
         }}:undefined;
@@ -269,6 +402,9 @@ export function incidentFeed(
           processed++;
           run.admitted++;
         }else run.duplicates++;
+        // Both a committed receipt and a durable duplicate establish the
+        // occurrence. An unconfirmed commit stops polling below.
+        if(pair&&provider&&!provider.signal)pair.occurrences.add(provider.occurrence);
         if(subscription&&run.admitted>=subscription.events){
           end(run,'The event subscription reached its admission limit.');
           return;
@@ -282,13 +418,18 @@ export function incidentFeed(
         return;
       }
     }
+    // Acknowledge only a fully recorded batch. On an interrupted read
+    // the relay keeps its last delivery, and admission is idempotent.
+    if(batch.cursor)run.cursor=batch.cursor;
     run.failures=0;
     lastError=undefined;
     if(run.lease)store!.schedule(run.lease,0,run.interval*1000);
     schedule(run,run.interval*1000);
   }
   function activate(projectId:string,contextId:string,options:ReturnType<typeof settings>,lease?:IncidentLease,recovered=false){
-    const duration=lease?remainingLease(lease):(options.subscription?.seconds??lifetimeMs/1000)*1000;
+    const pair=relays.get(options.port);
+    const duration=lease?remainingLease(lease):Math.min((options.subscription?.seconds??lifetimeMs/1000)*1000,
+      pair?pair.expiresAt-Date.now():lifetimeMs);
     if(duration<=0)fail(403,'The monitoring lease expired.');
     const now=Date.now();
     const run:Poll={...options,projectId,contextId,lease,recovered,abort:new AbortController(),deadline:performance.now()+duration,
@@ -308,6 +449,9 @@ export function incidentFeed(
     id(projectId);
     id(contextId);
     const options=settings(config);
+    const state=providerRelayState(options.port),pair=relays.get(options.port);
+    if((options.pairId||state!=='unpaired')&&(!pair||state!=='paired'||projectId!==pair.projectId||
+      digest(config)!==digest(pair.config)))fail(403,'Review the exact paired provider feed.');
     if(!authorized(projectId,contextId))fail(403,'Event feed access is unavailable.');
     let lease:IncidentLease|undefined;
     if(config.resume===true){
@@ -325,7 +469,7 @@ export function incidentFeed(
     if(!lease)return;
     try{
       const options=settings(lease.config);
-      if(lease.config.resume!==true||!options.subscription||options.subscription.events!==lease.eventLimit||
+      if(options.pairId||providerRelayState(options.port)!=='unpaired'||lease.config.resume!==true||!options.subscription||options.subscription.events!==lease.eventLimit||
         options.subscription.seconds*1000!==lease.expires-lease.started)fail(403,'The monitoring lease changed.');
       const contextId=id(context(lease.projectId,remainingLease(lease)));
       if(!authorized(lease.projectId,contextId))fail(403,'Event feed access is unavailable.');

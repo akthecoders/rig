@@ -25,7 +25,7 @@ export function incidentInventoryDigest(projectId:string,updates:readonly Incide
 
 type Point={row:Row;report:Observation;disputes:string[]};
 function series({kind,reading:r}:Observation){
-  return JSON.stringify([kind,r.metric??r.pattern??r.deployment,r.windowSeconds]);
+  return JSON.stringify([kind,r.metric??r.pattern??r.deployment,r.windowSeconds,r.selector]);
 }
 function label({kind,reading:r}:Observation){
   if(kind==='pager')return 'Provider state';
@@ -50,6 +50,7 @@ function difference({row,report,disputes}:Point,seen:boolean,latest?:Point,prior
     summary:(row.freshness==='historical'?'Historical · ':'')+name+' · '+summary,
     fileIds:[...new Set([...row.fileIds,...disputes,...(other?.row.fileIds??[]),...(other?.disputes??[])])]
   });
+  if(report.outsideSelection)return note('excluded','Report at '+reportedAt+' was outside the most recently received monitoring selection. Comparison withheld.');
   if(row.state==='excluded')return note('excluded','Report at '+reportedAt+' was ahead of receipt or the local clock. Excluded.');
   if(disputes.length)return note('conflict','The supplied baseline for the report at '+reportedAt+' conflicts with another report. Comparison withheld.');
   if(row.conflict)return note('conflict','Reports disagree at '+reportedAt+'. Values withheld.'+
@@ -98,7 +99,7 @@ function checks(view:Projection,changes:Change[],unread:Set<string>){
   const conflict=changes.find(c=>c.change==='conflict');
   if(conflict)result.push({summary:'Compare the conflicting originals and confirm the timestamp and reported state with the source.',
     fileIds:conflict.fileIds});
-  const excluded=changes.find(c=>c.change==='excluded');
+  const excluded=changes.find(c=>c.change==='excluded'&&c.freshness==='future');
   if(excluded)result.push({summary:'Check provider and receipt clocks before interpreting any excluded report.',fileIds:excluded.fileIds});
   const late=changes.find(c=>c.change==='late');
   if(late)result.push({summary:'Compare report and receipt times. Confirm the latest state before acting on a late arrival.',

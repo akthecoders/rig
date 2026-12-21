@@ -22,6 +22,10 @@ dialog.teamBoard {width:min(1020px,95vw);max-height:90dvh;padding:0;overflow:aut
 .boardRows {display:grid;gap:8px}
 .boardRows article {padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--pale)}
 .boardRows p,.boardRows small {color:var(--muted);margin-top:4px}
+.boardReference {margin-top:4px;font-size:12px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.boardReference summary {color:var(--ac);cursor:pointer}
+.boardReference[open] summary {margin-bottom:3px}
+.boardReference summary:focus-visible {outline:2px solid currentColor;outline-offset:2px;border-radius:3px}
 .boardRows .actions {margin-top:9px}
 .boardRows .actions:empty {display:none}
 .boardText {white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto}

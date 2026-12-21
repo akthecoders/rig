@@ -19,7 +19,7 @@ const mixed=process.argv[2]==='--connected-panel';
 const bridge=process.argv[2]==='--delivery-bridge';
 const delivery=bridge||process.argv[2]==='--delivery-panel';
 const speech=mixed||process.argv[2]==='--speech-panel';
-assert([undefined,'--panel-layout','--combined','--panel','--assistant','--loopback','--teaching','--speech-panel','--connected-panel','--delivery-panel','--delivery-bridge','--active-screen','--snapshots','--imported'].includes(process.argv[2]));
+assert([undefined,'--panel-layout','--combined','--panel','--settings','--assistant','--loopback','--teaching','--speech-panel','--connected-panel','--delivery-panel','--delivery-bridge','--active-screen','--snapshots','--imported'].includes(process.argv[2]));
 const assistant=combined||snapshots||speech||['--assistant','--active-screen'].includes(process.argv[2]);
 const root=fileURLToPath(new URL('../',import.meta.url));
 const scratch=mkdtempSync('/private/tmp/rig-guide-'),home=join(scratch,'profile');

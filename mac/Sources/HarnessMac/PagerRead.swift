@@ -361,7 +361,7 @@ struct PagerRead:View {
             } else if let window = state.window, window.current {
                 destination(window)
                 if let review = state.review {
-                    Text("This GET sends the incident ID to the local relay, which may log it. No credentials, saved reports or automatic retry. The observation stays in this view, outside chat and saved evidence.")
+                    Text("This GET sends the incident ID to the local relay, which may log it. A paired relay receives its session authorization. No saved reports or automatic retry. The observation stays in this view, outside chat and saved evidence.")
                     Toggle("I control this approved local test relay and authorize one GET.",isOn:$edit.confirmed)
                         .accessibilityIdentifier("rig.incident.pager.confirm")
                     Button("Read incident status once") { start(review) }

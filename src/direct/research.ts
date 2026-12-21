@@ -4,17 +4,19 @@ import {incidentInstant} from '../incident-time.ts';
 import type {ResearchTurn} from '../research.ts';
 import {canReadResearchResources,researchResourcePassages} from '../research-resources.ts';
 import {directEndpoint,directReviewFields,directTarget,readDirect,recordIdentity,type DirectTarget} from './index.ts';
+import {relayBinding,relayExpiry} from './relay.ts';
 
 import {directDrift,directSources,rankDirectSources,reviewedRecordReference,type DirectRevision} from './catalog.ts';
 
 type Access={
   settings:()=>{revision:string;connectors:unknown[];directSources?:unknown[]}|undefined;
+  preferences?:(context:string)=>ReadonlyMap<string,number>;
   resolve:(key:string,type:string,ctx:string)=>Data;
   issue:(type:string,ctx:string,value:Data,ttl:number)=>string;
   drop:(key:string)=>void;
   verify:(turn:ResearchTurn,ctx:string,project?:string)=>void;
 };
-type Review={target:DirectTarget;pin:string;token:string;started:number;deadline:number};
+type Review={target:DirectTarget;binding:string|undefined;pin:string;token:string;started:number;expiresAt:number;deadline:number};
 type SeenRevision=DirectRevision&{conflict?:{at:bigint;version?:number}};
 const lifetime=60_000;
 const driftNotes={
@@ -45,26 +47,32 @@ function quarantine(previous:SeenRevision,current:DirectRevision){
 
 // Direct reads have their own short, one-use scope. No authority is derived
 // from discovery, a model route, a goal or another connector's review.
-export function directResearch({settings,resolve,issue,drop,verify}:Access){
+export function directResearch({settings,preferences,resolve,issue,drop,verify}:Access){
   // Only store fingerprints for the same search. Never retain the response,
   // excerpts or the search text in a cross-turn record history.
-  const catalogs=new WeakMap<ResearchTurn,{basis:string;seen:Map<string,SeenRevision>}>();
-  function configured(){
+  const catalogs=new WeakMap<ResearchTurn,{basis:string;seen:Map<string,SeenRevision>;ports:Map<number,string|undefined>}>();
+  function configured(turn:ResearchTurn){
     const policy=settings();
-    const sources=directSources(policy?.directSources??[],policy?.connectors);
-    return {sources,basis:digest(['research.direct.sources.v1',policy?.revision??null,sources])};
+    const allowed=directSources(policy?.directSources??[],policy?.connectors).flatMap(source=>{
+      try{return [{source,binding:relayBinding(source.port,turn.filter)}]}
+      catch{return []}
+    });
+    return {sources:allowed.map(row=>row.source),basis:digest(['research.direct.sources.v2',policy?.revision??null,allowed])};
   }
-  function suggestions(turn:ResearchTurn){
-    const {sources,basis}=configured();
+  function suggestions(turn:ResearchTurn,context?:string){
+    const {sources,basis}=configured(turn);
     const existing=catalogs.get(turn);
     if(existing&&existing.basis!==basis)stale();
-    if(!existing)catalogs.set(turn,{basis,seen:new Map()});
-    return rankDirectSources(sources,turn.question);
+    if(!existing)catalogs.set(turn,{basis,seen:new Map(),ports:new Map()});
+    return rankDirectSources(sources,turn.question,context&&sources.length?preferences?.(context):undefined);
   }
   function current(turn:ResearchTurn){
     const state=catalogs.get(turn);
     if(!state)return [];
-    const {basis,sources}=configured();
+    // A manually typed port need not have a Settings alias. Revalidate
+    // those observations too, including formerly anonymous routes.
+    for(const [port,binding] of state.ports)if(relayBinding(port,turn.filter)!==binding)stale();
+    const {basis,sources}=configured(turn);
     if(state.basis!==basis)stale();
     return sources;
   }
@@ -88,33 +96,37 @@ export function directResearch({settings,resolve,issue,drop,verify}:Access){
     const turn=resolve(turnId,'research',contextId) as ResearchTurn;
     const state=catalogs.get(turn);
     if(turn.filter!==p||!available(turn)||!state)missing();
-    const check=()=>{
+    const check=(review?:Review)=>{
       signal?.throwIfAborted();
       resolve(contextId,'context','');
       if(resolve(turnId,'research',contextId)!==turn)stale();
-      const sources=current(turn);
       verify(turn,contextId,p);
-      return sources;
+      if(review&&relayBinding(review.target.port,p)!==review.binding)stale();
+      return current(turn);
     };
-    check();
     if(!read){
-      const target=directTarget(input.target),endpoint=directEndpoint(target);
       end(turnId,turn);
+      check();
+      const target=directTarget(input.target),endpoint=directEndpoint(target);
+      const binding=relayBinding(target.port,p);
       if(state.seen.size>=24&&!state.seen.has(digest(recordIdentity(target))))
         fail(409,'Begin another search to review more records.');
-      const started=Date.now(),deadline=performance.now()+lifetime;
+      const started=Date.now(),expiresAt=Math.min(started+lifetime,relayExpiry(target.port,p));
+      if(expiresAt<=started)stale();
+      const deadline=performance.now()+(expiresAt-started);
       const fields=directReviewFields(target);
-      const pin=digest(['direct.review.v2',turnId,p??null,target,endpoint,state.basis,fields]);
-      const token=issue('direct-record',contextId,{pin},lifetime);
-      offered.set(turn,{target,pin,token,started,deadline});
-      return {version:1,turnId,target:{...target},endpoint,fields,expiresAt:started+lifetime,directToken:token};
+      const pin=digest(['direct.review.v3',turnId,p??null,target,endpoint,state.basis,fields,binding]);
+      const token=issue('direct-record',contextId,{pin},expiresAt-started);
+      offered.set(turn,{target,binding,pin,token,started,expiresAt,deadline});
+      return {version:1,turnId,target:{...target},endpoint,fields,expiresAt,directToken:token};
     }
     const token=id(input.directToken),review=offered.get(turn);
     if(!review||review.token!==token||resolve(token,'direct-record',contextId).pin!==review.pin)stale();
     // Consume before any network attempt, including an abort or timeout.
     offered.delete(turn);drop(token);
-    const {target,started,deadline}=review;
-    const endpoint=directEndpoint(target),expiresAt=started+lifetime;
+    const {target,binding,started,expiresAt,deadline}=review;
+    check(review);
+    const endpoint=directEndpoint(target);
     const withinLease=()=>performance.now()<deadline&&Date.now()>=started&&Date.now()<expiresAt;
     if(!withinLease())stale();
     const stop=new AbortController(),flight={turn,stop};
@@ -122,25 +134,26 @@ export function directResearch({settings,resolve,issue,drop,verify}:Access){
       ...(signal?[signal]:[])]);
     active.set(turnId,flight);
     try{
-      const {text,recordId,updatedAt,stamp,recordState,projectPin,pageVersion}=await readDirect(target,abort);
+      const {text,recordId,updatedAt,stamp,recordState,projectPin,pageVersion}=await readDirect(target,abort,p);
       abort.throwIfAborted();
-      const sources=check();
+      const sources=check(review);
       const key=digest(recordIdentity(target)),revision={recordId,updatedAt,stamp,projectPin,pageVersion};
       const previous=state.seen.get(key);
       const drift=compareRevision(previous,revision);
       const blocked=drift==='older'||drift==='conflict'||drift==='replaced';
       const result=blocked?{status:'limited',limited:true,passages:[]}:
         researchResourcePassages(turn,text,reviewedRecordReference(sources,turn.question,target));
-      if(active.get(turnId)!==flight||!withinLease())stale();
+      if(active.get(turnId)!==flight||relayBinding(target.port,p)!==binding||!withinLease())stale();
+      state.ports.set(target.port,binding);
       if(!blocked)state.seen.set(key,revision);
       else if(previous&&drift==='conflict')quarantine(previous,revision);
       return {version:1,turnId,target,endpoint,expiresAt,observedAt:Date.now(),recordId,updatedAt,stamp,
         ...(!blocked&&recordState!==undefined&&{recordState}),...(!blocked&&pageVersion!==undefined&&{pageVersion}),
         drift,changeNote:driftNotes[drift],...result};
     }catch(error){
-      if(error instanceof ConnectorRateLimit){
+      if(error instanceof ConnectorRateLimit||binding!==undefined){
         abort.throwIfAborted();
-        check();
+        check(review);
         if(active.get(turnId)!==flight||!withinLease())stale();
       }
       throw error;

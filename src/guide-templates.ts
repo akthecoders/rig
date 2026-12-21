@@ -28,7 +28,7 @@ const services=new Set(['routing','media','identity']);
 const levels=new Set(['error','warning','info']);
 const outcomes=new Set(['logs.matches.v1','logs.empty.v1','logs.matches.v2','logs.empty.v2']);
 const importedRoles=new Set(['heading','section','link','button']);
-type TemplateKind='fixture'|'imported'|'importedTable';
+type TemplateKind='fixture'|'imported'|'importedTable'|'localJourney';
 const invalid=()=>fail(400,'Invalid navigation template.');
 const supportedName=(value:unknown)=>{
   const name=textField(value,80);
@@ -82,13 +82,28 @@ function tableSteps(value:unknown){
   if(b&&(a.pageId===b.pageId||a.keyHeaderDigest!==b.keyHeaderDigest||a.valueHeaderDigest!==b.valueHeaderDigest))return invalid();
   return steps;
 }
+// Only fingerprints of the displayed path, link and outcome are retained.
+// This record does not authorize a request or remember a browsing session.
+function journeySteps(value:unknown){
+  if(!Array.isArray(value)||value.length<1||value.length>4)return invalid();
+  let previous:string|undefined;
+  return value.map((step:unknown)=>{
+    if(!isRecord(step))return invalid();
+    only(step,'fromDigest linkDigest toDigest outcomeDigest');
+    const {fromDigest,linkDigest,toDigest,outcomeDigest}=step;
+    if(![fromDigest,linkDigest,toDigest,outcomeDigest].every(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v))||
+      previous!==undefined&&fromDigest!==previous)return invalid();
+    previous=toDigest;
+    return {fromDigest,linkDigest,toDigest,outcomeDigest};
+  });
+}
 function version(row:Data,kind:TemplateKind){
   const stored=JSON.parse(String(row.steps));
   if(kind!=='fixture'){
     if(!isRecord(stored)||stored.kind!==kind||stored.version!==1)return invalid();
     only(stored,'version kind steps');
     return {revision:String(row.revision),name:supportedName(row.name),
-      steps:kind==='imported'?importedSteps(stored.steps):tableSteps(stored.steps)};
+      steps:kind==='localJourney'?journeySteps(stored.steps):kind==='imported'?importedSteps(stored.steps):tableSteps(stored.steps)};
   }
   return {revision:String(row.revision),name:supportedName(row.name),
     steps:validatedSteps(stored)};
@@ -120,8 +135,9 @@ function projectTemplate(db:DatabaseSync,row:Data,kind:TemplateKind){
 export function guideTemplate(db:DatabaseSync,op:string,ctx:Data,a:Data):Data {
   const scope=[id(ctx.projectId),id(ctx.workItemId),id(ctx.taskId),id(ctx.sessionId),id(ctx.principalId)];
   const kind=a.kind===undefined?'fixture':a.kind;
-  if(kind!=='fixture'&&kind!=='imported'&&kind!=='importedTable')return invalid();
+  if(kind!=='fixture'&&kind!=='imported'&&kind!=='importedTable'&&kind!=='localJourney')return invalid();
   const selectedKind=filter+(kind==='fixture'?" AND json_type(steps)='array'":
+    kind==='localJourney'?" AND json_type(steps)='object' AND json_extract(steps,'$.kind')='localJourney'":
     kind==='imported'?" AND json_type(steps)='object' AND json_extract(steps,'$.kind')='imported'":
       " AND json_type(steps)='object' AND json_extract(steps,'$.kind')='importedTable'");
   if(op==='guide.template.list'){
@@ -140,7 +156,7 @@ export function guideTemplate(db:DatabaseSync,op:string,ctx:Data,a:Data):Data {
     return {templateId,removed:true};
   }
   const name=supportedName(a.name);
-  const checked=kind==='importedTable'?tableSteps(a.steps):kind==='imported'?importedSteps(a.steps):validatedSteps(a.steps);
+  const checked=kind==='localJourney'?journeySteps(a.steps):kind==='importedTable'?tableSteps(a.steps):kind==='imported'?importedSteps(a.steps):validatedSteps(a.steps);
   const steps=JSON.stringify(kind!=='fixture'?{version:1,kind,steps:checked}:checked);
   if(a.templateId===undefined){
     if(a.expectedRevision!==undefined)return invalid();

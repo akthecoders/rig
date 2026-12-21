@@ -142,16 +142,27 @@ function alertObservations(webhook:Data,scope?:Scope){
 
 // Nonmatching rows need only unambiguous routing metadata. Their private
 // descriptions, timestamps and incident bodies are irrelevant to this lease.
-export function enrolledProviderObservations(format:ProviderFormat,webhook:Data,scope:Scope,exact?:ObservationPrecision){
+export function enrolledProviderObservations(format:ProviderFormat,webhook:Data,scope:Scope,exact?:ObservationPrecision,paired=false){
   providerFeedFormat(format,scope);
   let evidence:unknown[]=[];
+  let selector:string|undefined;
   if(scope.instance!==undefined){
     exact?.(webhook,['version']);
-    const enriched=webhook.version===2;
-    only(webhook,enriched?'version instance webhook evidence':'version instance webhook');
+    const selected=webhook.version===3,enriched=selected||webhook.version===2;
+    only(webhook,selected?'version instance webhook evidence selector':enriched?'version instance webhook evidence':'version instance webhook');
+    // Only an operator-paired relay supplies a selector. Do not downgrade
+    // that feed to anonymous measurements or let a generic export opt in.
+    if(selected){
+      if(!paired||format!=='pagerduty-v3'||typeof webhook.selector!=='string'||!/^[a-f0-9]{64}$/.test(webhook.selector)||
+        !Array.isArray(webhook.evidence)||webhook.evidence.length!==1||!scope.evidence)invalidWebhook();
+      selector=webhook.selector;
+    }else if(enriched&&paired&&format==='pagerduty-v3')invalidWebhook();
     if(!enriched&&webhook.version!==1||typeof webhook.instance!=='string'||!instancePattern.test(webhook.instance)||!isRecord(webhook.webhook))
       fail(400,'A labeled feed requires a versioned instance and webhook from the loopback bridge.');
-    if(webhook.instance!==scope.instance)return {observations:[],filtered:1};
+    if(webhook.instance!==scope.instance){
+      if(selector)invalidWebhook();
+      return {observations:[],filtered:1};
+    }
     if(enriched){
       if(!Array.isArray(webhook.evidence)||webhook.evidence.length>8)invalidWebhook();
       if(scope.evidence)evidence=webhook.evidence;
@@ -160,6 +171,7 @@ export function enrolledProviderObservations(format:ProviderFormat,webhook:Data,
   }
   if(format==='alertmanager-v4')exact?.(webhook,['truncatedAlerts']);
   const batch=format==='alertmanager-v4'?alertObservations(webhook,scope):enrolledPager(webhook,scope);
+  if(selector&&batch.observations.length!==1)invalidWebhook();
   if(!batch.observations.length||!evidence.length)return batch;
   const pages=[...batch.observations];
   for(const row of evidence){
@@ -175,11 +187,12 @@ export function enrolledProviderObservations(format:ProviderFormat,webhook:Data,
       exact?.(row,fields);
       if(isRecord(row.baseline))exact?.(row.baseline,fields);
     }else if(row.kind==='logs')exact?.(row,['count','windowSeconds']);
-    const signal=projectSignal(row,incidentInstant,scope.instance!,occurrence);
+    const signal=projectSignal(row,incidentInstant,scope.instance!,occurrence,selector);
     const event={...page.event,id:digest(['native-evidence.v1',occurrence,signal.id]),data:{...page.event.data,
       inputs:[{kind:signal.kind,text:signal.text}]}};
     batch.observations.push({event,occurrence,reportedAt:signal.at,signal:{kind:signal.kind,parentId:page.event.id}});
   }
+  if(selector&&batch.observations.length!==2)invalidWebhook();
   return batch;
 }
 

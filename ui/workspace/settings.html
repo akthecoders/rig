@@ -6,6 +6,8 @@
   <meta name="color-scheme" content="dark">
   <title>Rig · Settings</title>
   <link rel="stylesheet" href="./settings.css">
+  <link rel="stylesheet" href="./onboarding.css">
+  <link rel="stylesheet" href="./discovery.css">
   <script type="module" src="./settings.js"></script>
 </head>
 <body>
@@ -71,7 +73,8 @@
           <section class="panel" id="connectors" aria-labelledby="sources-title">
             <header class="panel-head">
               <div><h2 id="sources-title">MCP sources</h2><p>Add up to eight Rig fixtures or loopback endpoints for capability discovery. Each source ID must be unique across MCP and Private Research.</p></div>
-              <button type="button" class="button secondary" id="add-connector">Add source</button>
+              <div class="actions"><button type="button" class="button secondary" id="tool-catalog">Review tools</button>
+              <button type="button" class="button secondary" id="add-connector">Add source</button></div>
             </header>
             <div id="connector-fields"></div>
             <div class="result-row">
@@ -91,7 +94,8 @@
           </section>
         </form>
         <section class="panel" id="intake">
-          <header class="panel-head"><div><h2>Task and page intake</h2><p>Import synthetic events from a loopback test bridge into a private project. Use Review local feed to start intake separately from saving settings. Live accounts are unavailable here.</p></div></header>
+          <header class="panel-head"><div><h2>Task and page intake</h2><p>Review an operator-paired provider or a local test bridge. New events create private work in the project you select. Intake starts only after review.</p></div></header>
+          <div id="intake-pairs" class="panel-body" hidden></div>
           <form id="intake-form" class="panel-body" hidden>
             <label>Private project<select name="project" required></select></label>
             <label>Local event bridge<input name="url" type="url" required placeholder="http://127.0.0.1:8123/rig/v1/events" autocomplete="off"></label>

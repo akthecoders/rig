@@ -4,6 +4,8 @@ import {mkdirSync,lstatSync,realpathSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {FixtureLedger} from './ledger.ts';
+import {witnessedService} from './failover.ts';
+import {journalPath,serviceIdentity,serviceSession} from './failover-session.ts';
 import {Denied,fixtureIdentity,object,validLabel,type Identity} from './team-access.ts';
 import {postgresStore,TeamConnectionUnavailable} from './team-state.ts';
 import {fixtureReadiness,initializeFixtureOrganizations} from './readiness.ts';
@@ -52,11 +54,20 @@ for(const [token,owner] of entries){
   }
 }
 process.umask(0o077);
+const witnessed=process.env.RIG_WITNESSED_SERVICE===undefined?undefined:serviceSession('service');
+if(witnessed&&!enrolled.length)throw Error('Invalid controlled witness profile.');
 const folder=process.env.HARNESS_FIXTURE_STATE||mkdtempSync(join(realpathSync(tmpdir()),'rig-team-'));
 mkdirSync(folder,{recursive:true,mode:0o700});
 if(realpathSync(folder)!==folder||lstatSync(folder).uid!==process.getuid?.())throw new Error('Unsafe fixture state folder.');
 const ledger=new FixtureLedger(join(folder,'independent.sqlite'),Date.now,{requireExisting:true});
+const retained=witnessed&&serviceIdentity(journalPath);
+function stillServing(){
+  if(!witnessed)return;
+  witnessed.current();
+  if(serviceIdentity(journalPath)!==retained)throw Error('Lost service journal.');
+}
 const pool=new pg.Pool({host:must('PGHOST'),database:must('PGDATABASE'),user:must('PGUSER'),password:must('PGPASSWORD'),
+  ...(witnessed?{port:5432}:{}),
   max:8,statement_timeout:5000,connectionTimeoutMillis:5000});
 // pg removes failed idle clients. Keep the listener up to report readiness
 // during an outage, without logging connection details or retrying writes.
@@ -75,9 +86,12 @@ await migratePostgres(pool);
 const orgs=enrolled.map(e=>e.actor.orgId);
 // A disabled account can fence an existing enrollment. It cannot create
 // a new organization or authenticate to the service.
-await initializeFixtureOrganizations(pool,ledger,orgs);
-const teams=teamFixture({store:postgresStore(pool,{requireExisting:true}),ledger,actors,investigationEvidence});
-const ready=fixtureReadiness(pool,orgs,teams.inspectAuthority);
+if(!witnessed||pool.options.database==='harness')
+  await initializeFixtureOrganizations(pool,ledger,orgs);
+const store=witnessed?(await witnessedService({run:witnessed.run,root:folder,pool,ledger,actors,current:stillServing})).store:
+  postgresStore(pool,{requireExisting:true});
+const teams=teamFixture({store,ledger,actors,investigationEvidence});
+const ready=fixtureReadiness(pool,orgs,(org,state)=>{stillServing();teams.inspectAuthority(org,state)});
 let sweeping:Promise<void>|undefined;
 const timer=setInterval(()=>{
   if(sweeping)return;
@@ -214,6 +228,9 @@ server.listen(8080,process.env.PGHOST==='db'?'0.0.0.0':'127.0.0.1');
 process.once('SIGTERM',()=>{
   clearInterval(timer);
   server.close(()=>{
-    void Promise.resolve(sweeping).then(()=>teams.closeInvestigations()).finally(()=>{ledger.close();void pool.end()});
+    void Promise.resolve(sweeping).then(()=>teams.closeInvestigations()).finally(async()=>{
+      ledger.close();
+      try{await pool.end()}finally{witnessed?.close()}
+    });
   });
 });

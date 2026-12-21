@@ -3,8 +3,14 @@
 type Mapping = {operations:string[]; boundary:string; effect:string; reconciliation:string};
 const bindings=new Map<string,Mapping>();
 const local={
+  workerReview:['private offline operator','inspect a build or prepare and verify signed evidence without enrolling trust','compare subject, control reports, epoch and signatures before reusing evidence'],
+  job:['exclusive private operator and a matching delivery reference','read or coordinate a job under its separate installation and per-step grants','reopen the same attempt and reconcile the durable receipts before continuing'],
+  tree:['exclusive disposable Linux boundary and current checkout stamp','inspect or transition one signed checkout journal','preserve the journal and compare the observed tree before any signed recovery'],
+  publish:['scoped provider and per-request permission','compare or conditionally submit one reviewed change','read the original operation key and never repeat an uncertain submission'],
+  failover:['stopped controlled service and independent durable witness','inspect or conditionally transition a fenced service incarnation','retain both copies and compare their exact position before resuming writes'],
   view:['current client window','change the displayed selection or panel','inspect the current selection or return to its parent'],
   patchCopy:['current private review and explicit export','offer the exact Git patch as a local copy','check the copy against the displayed SHA-256 before using it'],
+  journeyRead:['reviewed private loopback or exact operator-pinned origin','perform only the displayed bounded GET sequence without browser credentials','stop on a changed page and review a new route'],
   pageRead:['reviewed loopback URL and one-use local page consent','request one HTML document without cookies or redirects','discard the projection and confirm a fresh read after any change'],
   form:['current client window','edit or review pending input','cancel the form or inspect the unsent values'],
   workCode:['foreground voice session and explicitly selected Code destinations','allow a separate review for each source proposal or correction','end the session or change the route to clear consent'],
@@ -46,6 +52,8 @@ group('Rig for Mac',String.raw`
 rig.teamConnection.open rig.teamConnection.close = @view
 rig.teamConnection.compare rig.teamConnection.limit = @form
 rig.teamConnection.observe = sync.status @managed
+rig.team.onboardingBlocked rig.team.onboardingFormat rig.team.onboardingWithheld = @view
+rig.team.focusBrief = team.list @managed
 rig.team.research.start = @view
 rig.team.research.question rig.team.research.dataset = @form
 rig.team.research.ask = research.open research.ask research.stage @managed
@@ -68,6 +76,40 @@ rig.goal.intakeOpen = goal.open goal.list file.list goal.get
 rig.goal.resourcePreview = goal.resourcePreview
 rig.goal.resourceSave = goal.resourceSave goal.get goal.list file.list
 rig.goal.resourceForget = goal.resourceForget goal.get goal.list file.list
+rig.knowledge.open = @view
+rig.knowledge.list rig.knowledge.answer = onboarding.list
+rig.knowledge.file rig.team.knowledgeAudience = @form
+rig.knowledge.preview = onboarding.preview
+rig.knowledge.get rig.knowledge.citation = onboarding.get
+rig.knowledge.save = onboarding.save
+rig.knowledge.withdraw = onboarding.withdraw
+rig.knowledge.brief = onboarding.brief
+rig.knowledge.adviceReview rig.knowledge.orderReview = onboarding.adviceReview
+rig.knowledge.advice = onboarding.advice @provider
+rig.knowledge.compareQuestion rig.knowledge.compareSection = @form
+rig.knowledge.compareReview = onboarding.compareReview
+rig.knowledge.compareSend = onboarding.compare @provider
+rig.knowledge.compareResult rig.knowledge.compareCancel rig.knowledge.compareOpen = @view
+rig.knowledge.playbook = onboarding.playbook
+rig.discovery.open = @view
+rig.discovery.decision rig.discovery.location = @form
+rig.discovery.list rig.discovery.rank = discovery.list
+rig.discovery.scan = discovery.list discovery.scan
+rig.discovery.inspect = discovery.inspect
+rig.discovery.save = discovery.save
+rig.discovery.forget = discovery.forget discovery.list
+rig.discovery.lessUseful rig.discovery.useful = discovery.feedback discovery.list
+rig.journey.open = work.get project.get guide.template.list
+rig.journey.end rig.journey.presentation rig.journey.outline rig.journey.eligible = @view
+rig.journey.revision rig.journey.promote rig.journey.input rig.journey.url rig.journey.procedure rig.journey.reviewStart rig.journey.consent rig.journey.filter rig.journey.repeat rig.journey.replacement rig.journey.name rig.journey.remove rig.journey.route rig.journey.link rig.journey.outline.review = @form
+rig.journey.policy = work.get project.get guide.template.list guide.journeyPolicy
+rig.journey.read = work.get project.get guide.template.list guide.journeyPolicy guide.journeyRead @journeyRead
+rig.journey.heading rig.journey.outline.heading rig.journey.finish rig.journey.restore rig.journey.reteach rig.journey.fixedRoute = work.get project.get guide.template.list guide.journeyPolicy
+rig.journey.confirmPromotion rig.journey.save = work.get project.get guide.template.list guide.template.save guide.journeyPolicy
+rig.journey.confirmRemove = work.get project.get guide.template.list guide.template.remove guide.journeyPolicy
+rig.forge.review = context.forgeReview
+rig.forge.read = context.forgeRead
+rig.forge.apply = context.forgeApply context.list
 rig.context.revisionPreview = context.revisionPreview
 rig.context.revisionApply = context.revisionApply context.revisionStatus context.list graph.neighbors file.list
 rig.context.revisionStatus = context.revisionStatus
@@ -93,8 +135,8 @@ rig.delivery.applyRanges = delivery.changeOpen
 rig.delivery.reviewTypeRepair = delivery.changeOpen
 rig.delivery.reviewRepair = delivery.repairPreview
 rig.delivery.sendRepair = @provider delivery.repairSuggest
-rig.delivery.checkReview = delivery.review delivery.list file.list delivery.get
-rig.delivery.patchRehearsal = @view
+rig.delivery.recordReview rig.delivery.checkReview = delivery.review delivery.list file.list delivery.get
+rig.delivery.patchRehearsal rig.delivery.operatorReference = @view
 rig.delivery.runner = delivery.runnerPacket
 rig.delivery.runnerHandoff = @form
 rig.task.addRelated = project.get task.create inbox.list session.open work.get flow.list document.list
@@ -127,7 +169,7 @@ rig.delivery.designRead = delivery.designRead
 rig.delivery.sendChange = @provider delivery.changeSuggest
 rig.voiceWork.panels rig.commands.panels = @view
 rig.commands.clear rig.commands.close = assistant.endDrive
-rig.commands.submit = assistant.command assistant.commandConfirm assistant.endDrive project.get project.list work.get inbox.list session.open session.resume flow.list document.list assistant.chart file.list file.open file.diff document.get document.getDraft thread.list thread.get suggestion.get
+rig.commands.submit = assistant.command discovery.list onboarding.brief assistant.commandConfirm assistant.endDrive project.get project.list work.get inbox.list session.open session.resume flow.list document.list assistant.chart file.list file.open file.diff document.get document.getDraft thread.list thread.get suggestion.get
 rig.commands.input = @form
 rig.workspace.privateCommands rig.commands.review rig.commands.summary rig.commands.detail rig.voiceWork.localCommands = @view
 rig.voiceWork.connectedConsent = @workChat
@@ -142,7 +184,7 @@ rig.panelPreview.open rig.panelPreview.refresh = @view playbook.get delivery.get
 rig.panelPreview.close rig.panelPreview.row = @view
 rig.assistant.progressDetails rig.panelVoice.orientation rig.research.highlight rig.research.clearHighlight = @view
 rig.panelVoice.stop = @playback
-rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm assistant.endDrive project.get project.list work.get inbox.list session.open session.resume flow.list document.list assistant.chart file.list file.open file.diff document.get document.getDraft thread.list thread.get suggestion.get
+rig.voiceWork.start = @playback @provider assistant.drive discovery.list onboarding.brief assistant.voiceConfirm assistant.endDrive project.get project.list work.get inbox.list session.open session.resume flow.list document.list assistant.chart file.list file.open file.diff document.get document.getDraft thread.list thread.get suggestion.get
 rig.voiceWork.end = @playback assistant.endDrive
 rig.voiceWork.openProposal = @playback assistant.endDrive project.get delivery.changeOpen delivery.changePreview
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize
@@ -200,6 +242,11 @@ relay-read = incident.pagerRead incident.metricRead incident.logRead delivery.pu
 relay-clear = @view
 `);
 group('Web',`
+onboard = @view
+discover-tools = @view discovery.list
+forge-review = context.forgeReview
+forge-read = context.forgeRead
+forge-apply = context.forgeApply context.list
 adaptive-context = context.list
 adaptive-research = @view
 adaptive-delivery = delivery.list
@@ -219,7 +266,7 @@ select = task.create session.open session.resume
 attach-task jump-task open preview-open preview-attach session-new session-select = session.open session.resume work.get
 private-end = assistant.endDrive
 close cancel = @view assistant.endDrive
-private-run = assistant.command assistant.commandConfirm assistant.endDrive project.get project.list inbox.list preference.list work.get work.list session.open session.resume file.open document.list document.get document.getDraft thread.list thread.get suggestion.get context.list goal.list delivery.list skill.list playbook.list @provider
+private-run = assistant.command discovery.list onboarding.brief assistant.commandConfirm assistant.endDrive project.get project.list inbox.list preference.list work.get work.list session.open session.resume file.open document.list document.get document.getDraft thread.list thread.get suggestion.get context.list goal.list delivery.list skill.list playbook.list @provider
 settings providers = @view @provider
 sync-status = sync.status @managed
 project = project.add
@@ -251,7 +298,7 @@ metrics = @view
 preferences = preference.list @view
 knowledge = knowledge.search knowledge.local
 open-hit = work.get session.open session.resume document.get document.getDraft thread.list thread.get
-mcp = work.get project.get @provider @device
+mcp = work.get project.get discovery.task @provider @device
 plan-reads = assistant.plan
 rfc = assistant.preview document.create
 prepare = assistant.preview flow.saveDraft
@@ -380,7 +427,7 @@ delivery-list = delivery.list
 delivery-open delivery-refresh = delivery.get
 delivery-edit-cancel delivery-manifest-close delivery-review-close delivery-review-open delivery-manifest-open = @form
 delivery-edit delivery-new = @form file.list
-delivery-review delivery-checked-save = delivery.review
+delivery-review delivery-checked-save = delivery.review delivery.get
 delivery-checked-open delivery-checked-close = @view
 delivery-patch-forward delivery-patch-reverse = delivery.patch
 delivery-patch-download = @patchCopy delivery.patch delivery.recoveryPatch
@@ -414,10 +461,49 @@ prep-runner-save = delivery.runnerSave delivery.get
 prep-correlate = delivery.correlate
 pane = @view context.list goal.list goal.get skill.list delivery.list playbook.list
 `);
+group('onboarding.js',`
+add edit choose more new = @form
+close later done skip playbook cancel replace withdraw = @view
+library reload back = onboarding.list onboarding.brief @view
+tools = discovery.list
+citation inspect open = onboarding.get
+answer = onboarding.list @form
+brief find next = onboarding.brief
+preview = onboarding.preview
+save = onboarding.save onboarding.playbook
+confirm = onboarding.withdraw
+chat prioritize = onboarding.adviceReview
+send = onboarding.advice @provider
+compare = onboarding.compareReview
+measure = onboarding.compare @provider
+`);
+group('discovery.js',`
+choose locations previous next close settings knowledge back summary prepare = @view
+keep ignore clear = @form
+saved = discovery.list
+scan = discovery.list discovery.scan
+inspect = discovery.inspect
+save = discovery.save discovery.list
+feedback less = discovery.feedback discovery.list
+forget cancel-decision discard-choices = @view
+confirm-forget = discovery.forget discovery.list
+`);
 group('settings.js',`
 answer route speak connect disable disconnect navigate = @provider @form
 `);
+group('settings.intake.js',`
+intake-pair = project.list feed.status @device
+`);
+group('provider-relay.ts',`
+preview = @device
+relay-start relay-loopback = @device @provider
+`);
+group('mcp-gateway.ts',`
+pins = @device
+gateway-demo gateway-pair = @device @provider
+`);
 group('settings.html',`
+tool-catalog = project.list discovery.list
 configuration save discover refresh refresh-observations = @provider
 add-provider timeout add-connector add-direct diagnostic-role diagnostic-text diagnostic-context diagnostic-file assist-text dismiss-suggestion apply-suggestion = @form
 intake-form = project.list feed.start feed.status @device
@@ -457,6 +543,7 @@ group('board.js',`
 assign handoff withdraw propose promote pattern pattern-promote pattern-withdraw catalog catalog-withdraw = @form
 commit = team.assign team.handoff team.propose team.promote team.withdraw team.pattern
 team-board reload = team.list research.stage @managed
+brief-task = team.list @managed
 research-start = @form
 widen check = research.stage @managed
 research-next research-end = research.stage research.open research.ask research.stop @managed
@@ -512,12 +599,13 @@ group('Studio',`
 /stop = assistant.endDrive
 /brief = assistant.brief
 /ask = assistant.route
-/do = assistant.command assistant.commandConfirm assistant.endDrive project.get project.list inbox.list session.open session.resume work.get context.list goal.list skill.list delivery.list playbook.list
+/do = assistant.command discovery.list onboarding.brief assistant.commandConfirm assistant.endDrive project.get project.list inbox.list session.open session.resume work.get context.list goal.list skill.list delivery.list playbook.list
 /capabilities = assistant.capabilities
 /lab = lab.seed
 /fence = request.fenceLocal
 /pending /unresolved = request.status
-/settings /team /model /models /assist /mcp = @provider @device
+/settings /team /model /models /assist = @provider @device
+/mcp = work.get project.get discovery.task @provider @device
 /sync-status = sync.status @managed
 /catalog = catalog.discover
 /find = knowledge.search
@@ -567,7 +655,11 @@ group('Studio',`
 /goals = goal.list
 /playbooks = work.get playbook.list
 /playbook = work.get playbook.list playbook.get playbook.preview playbook.save playbook.remove playbook.start playbook.decide playbook.stop
-/context-map = context.revisionPreview context.revisionApply context.revisionStatus context.revisionStop context.list context.preview context.apply context.scanPreview context.scanApply context.import context.trackStop context.remove
+/onboard = onboarding.list onboarding.get onboarding.brief onboarding.preview onboarding.save onboarding.playbook onboarding.adviceReview onboarding.advice @provider
+/library = onboarding.list onboarding.get onboarding.preview onboarding.withdraw onboarding.compareReview onboarding.compare @provider
+/tools = discovery.list discovery.scan discovery.inspect discovery.save discovery.forget discovery.feedback
+/git /repos = @value
+/context-map = context.forgeReview context.forgeRead context.forgeApply context.revisionPreview context.revisionApply context.revisionStatus context.revisionStop context.list context.preview context.apply context.scanPreview context.scanApply context.import context.trackStop context.remove
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
@@ -606,6 +698,32 @@ lab compare isolation = @device
 studio = @view
 settings voice = @provider
 `);
+group('worker-review.ts',`
+identify manifest prepare verify = @workerReview
+`);
+group('build-checkout-operator.ts',`
+build = @workerReview
+`);
+group('delivery-operator.ts',`
+close = @job
+string = @value
+`);
+group('session.ts',`
+approve cancel identify open prepare provision reconcile run status = @job
+`);
+group('effects.ts',`
+checkout.create checkout.history checkout.position checkout.permit checkout.recover checkout.review apply cleanup finish inspect journal reverse = @tree
+publication.compare publication.history publication.review = @publish
+`);
+group('failover.ts',`
+install = @failover
+`);
+group('failover-authority.ts',`
+install = @failover
+`);
+group('failover-operator.ts',`
+execute inspect install interruption pending position prepare = @failover
+`);
 group('Managed',`
 cancel claim heartbeat submit = @worker
 runs/submit runs/claim runs/status runs/recover runs/cancel runs/list runs/resume runs/heartbeat runs/fail runs/chunk runs/publish = @worker
@@ -617,7 +735,8 @@ project.archived project.registered sync/browse sync/fenceRegistration sync/life
 catalog organization personal team fact oncall procedure runbook task duration_ms error_count queue_depth = @value
 `);
 group('Provider',`
-ask assist code configure discover media probe rewrite settings speak status transcribe warm /api/mcp /api/media /api/provider-status /api/speak /api/transcribe /api/warm = @provider
+ask assist code configure discover media probe rewrite settings speak status transcribe warm /api/media /api/provider-status /api/speak /api/transcribe /api/warm = @provider
+/api/mcp = work.get project.get discovery.task @provider @device
 /api/intake = project.list feed.status feed.start feed.stop @device
 /api/settings /api/configure /api/probe /api/discover /api/assist /api/code /api/ask /api/rewrite = @provider
 /api/status /api/stop /report preview rank rate refresh observe cancel = @device
@@ -637,6 +756,16 @@ export function clientBinding(client:string,path:string,name:string){
 // share the enclosing component's scope. Each reviewed source file must be
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
+  ['worker-review.ts build-checkout-operator.ts','Prepare or inspect an inert installation','private operator and pinned source inputs','compare all reviewed artifact identities and signatures'],
+  ['delivery-operator.ts session.ts storage.ts','Coordinate a private verification session','exclusive local account and exact reviewed delivery','check the original attempt, journal and witness before continuing'],
+  ['effects.ts','Request an exact checkout or publication transition','matching operator selection, approval and current witness','compare the same journal or operation key after an interruption'],
+  ['failover-operator.ts failover-session.ts failover-authority.ts','Inspect a stopped controlled service or authorize one transition','fenced database and independent witness','reconcile the signed position with the retained service state'],
+  ['KnowledgeLibrary.swift onboarding.js','Review a manual, correction, cited brief or private playbook','private library, current revisions and separate one-time Chat review','reload the library and review the current source before a new decision'],
+  ['ToolDiscovery.swift discovery.js','Review locations, connector metadata, saved entries and usefulness','local account, selected locations and explicitly reviewed connector identity','refresh the catalog and inspect changed permissions before saving'],
+  ['ForgeMapReview.swift','Compare reviewed Git references and save local service observations','project generation, checkout identity and current operator-paired service bindings','reload the map after a change or an uncertain update'],
+  ['GuideJourneyBrowser.swift GuideJourneyView.swift GuideJourneyPage.swift GuideJourneyPolicy.swift GuideJourneySession.swift','Review a static site route or a private procedure','current task, bounded URL selection, one-use review and optional pinned grant','end the session on access loss and review changed steps before explicitly saving'],
+  ['mcp-gateway.ts provider-relay.ts private-pipe.ts','Review and pair a local private input pipe','one issuer, bounded destinations, approved reads and a short-lived session','discard a changed review and obtain fresh authorization'],
+  ['failover.ts','Reconcile an authorized team service recovery','separately witnessed service state, fencing and current revocations','compare both members to the witness before authorizing a new writer'],
   ['IncidentTrends.swift IncidentReview.swift','Inspect or refresh reported metric windows','current local intake and project revision','refresh the existing intake or reopen the selected item'],
   ['DirectResearch.swift','Review a ticket, pull request or Confluence page','private question and one approved loopback GET for the exact displayed record','clear the excerpt and review a new request'],
   ['ResearchResources.swift','Review configured connectors or read one selected resource','current private search and explicit one-use catalog and read permissions','discard the excerpt and review the current endpoints again'],

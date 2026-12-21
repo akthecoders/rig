@@ -521,8 +521,11 @@ async function main(){
     }
   }catch(error){
     // Avoid printing child output, file paths, payloads, request IDs or terminal input.
-    const where=error instanceof Error?error.stack?.match(/walkthrough\.ts:(\d+):\d+/)?.[1]:undefined;
-    console.error(signal.aborted?'Walkthrough stopped.':'Walkthrough verification stopped.'+(where?' Check line '+where+'.':''));
+    const stack=error instanceof Error?error.stack:undefined;
+    const where=stack?.match(/walkthrough\.ts:(\d+):\d+/)?.[1];
+    const steps=[...stack?.matchAll(/walkthrough-terminal\.ts:(\d+):\d+/g)??[]].map(match=>match[1]);
+    console.error(signal.aborted?'Walkthrough stopped.':'Walkthrough verification stopped.'+(where?' Check line '+where+'.':'')+
+      (steps.length?' Terminal lines '+steps.join(', ')+'.':''));
     process.exitCode ||= 1;
   }finally{
     for(const child of children.reverse()){

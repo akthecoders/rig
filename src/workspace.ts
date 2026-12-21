@@ -1,6 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {decode,digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
+import {assignmentSchema} from './incoming-assignment.ts';
+import {librarySchema} from './onboarding/library.ts';
+import {toolsSchema} from './onboarding/catalog.ts';
 import {playbookSchema} from './playbooks.ts';
 import {receiptResolutionSchema} from './receipt-resolution.ts';
 import {contextSchema,intakeSeenSchema,taskContext,markReviewed,snapshotContext,type ObservedHead} from './task-context.ts';
@@ -97,7 +100,10 @@ runnerHistorySchema,
 patternReviewSchema,
 intakeSeenSchema,
 receiptResolutionSchema,
-playbookSchema
+playbookSchema,
+librarySchema,
+toolsSchema,
+assignmentSchema
 ];
 export const workspaceSchemaVersion=migrations.length;
 export function transaction<T>(db:DatabaseSync,fn:()=>T):T{

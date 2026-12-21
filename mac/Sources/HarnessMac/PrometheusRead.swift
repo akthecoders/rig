@@ -648,7 +648,7 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
                     .font(.caption.monospaced()).fixedSize(horizontal:false,vertical:true)
                 Text(verbatim:"Clears at " + metricUTC(window.expiresAt)).font(.caption).foregroundStyle(.secondary)
                 if let review = state.review {
-                    Text("The loopback relay receives the selector and time and may log them. Rig sends no saved reports or credentials. The response stays in this view, outside saved evidence and chat.")
+                    Text("The loopback relay receives the selector and time and may log them. A paired relay receives its session authorization. Rig sends no saved reports. The response stays in this view, outside saved evidence and chat.")
                     let consent = Toggle("I control this approved local test relay and authorize one GET.",isOn:$edit.confirmed)
                     let submit = Button(Target.logs ? "Read this count once" : "Read this series once") { start(review) }
                         .buttonStyle(.borderedProminent).disabled(!state.confirmed)

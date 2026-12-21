@@ -27,9 +27,9 @@ export async function exerciseTerminal(home:string,env:NodeJS.ProcessEnv,rig:str
       if(protectedText.test(output)||/\b1387\b/.test(output))throw new ProtectedTerminalContent('Protected terminal content.');
       return output.trimEnd();
     };
-    async function waitFor(marker:string){
+    async function waitFor(marker:string,includeHistory=false){
       for(let i=0;i<100;i++){
-        const text=capture(false);
+        const text=capture(includeHistory);
         if(text.includes(marker)&&(rich?!text.includes('Working…'):text.endsWith('›')))return;
         await delay(35);
       }
@@ -38,7 +38,9 @@ export async function exerciseTerminal(home:string,env:NodeJS.ProcessEnv,rig:str
     async function send(text:string,marker:string){
       tmux('send-keys','-t',session,'-l',text);
       tmux('send-keys','-t',session,'Enter');
-      await waitFor(marker);
+      // Plain help can exceed the 22-line viewport. Still require the final
+      // prompt and scan all retained lines for protected content.
+      await waitFor(marker,!rich&&text==='/help');
     }
     try{
       tmux('new-session','-d','-x','110','-y',rich?'44':'22','-s',session,'-c',home,

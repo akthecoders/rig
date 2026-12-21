@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {knowledgeParser} from '../src/onboarding/core.ts';
 import {intakeProjection,linkIntakeAssignment,type IntakeState} from './team-intake.ts';
 import {digest,fields,requireThat,role,validId,validLabel,type Data,type Grant,type Identity} from './team-access.ts';
 import {bump,type Project,type State} from './team-state.ts';
@@ -6,7 +7,8 @@ import {applyPattern,patternProjection,sweepPatterns,type PatternState} from './
 
 type Assignment={taskId:string;title:string;kind:'task'|'oncall';teamId?:string;ownerId?:string;updatedAt:number};
 type KnowledgeKind='fact'|'runbook'|'procedure';
-type Knowledge={knowledgeId:string;taskId:string;kind:KnowledgeKind;title?:string;text?:string;
+type Audience={version:1;level:'team'|'organization';teamId?:string;purpose:'practice'|'policy'};
+type Knowledge={audience?:Audience;knowledgeId:string;taskId:string;kind:KnowledgeKind;title?:string;text?:string;
   sourceId:string;sourceRevision:string;status:'proposed'|'published'|'superseded'|'withdrawn';
   authorId:string;reviewerId?:string;replaces?:string};
 type Audit={action:string;actorId:string;at:number;taskId?:string;knowledgeId?:string;sourceId?:string;
@@ -15,6 +17,7 @@ export type Board={revision:string;tasks:Record<string,Assignment>;knowledge:Rec
   withdrawn:Record<string,boolean>;patterns?:PatternState;intake?:IntakeState};
 
 const empty=():Board=>({revision:'0',tasks:{},knowledge:{},audit:[],withdrawn:{}});
+const {audienceIndex}=knowledgeParser(digest,()=>{throw new Error('ONBOARDING_FORMAT')});
 const version=(value:unknown):value is string=>typeof value==='string'&&/^[1-9]\d{0,18}$/.test(value)&&BigInt(value)<=9223372036854775807n;
 const active=(a:Identity,org:string,now:number)=>a.orgId===org&&a.active===true&&a.expiresAt>now;
 const view=(a:Identity,p:Project)=>p.admin===a.principalId||role(a,p.projectId,'view');
@@ -22,6 +25,22 @@ const admin=(a:Identity,p:Project)=>p.admin===a.principalId||role(a,p.projectId,
 const hasTeam=(actor:Identity,p:Project,teamId:string)=>actor.teams?.some(team=>
   team.id===teamId&&team.active===true&&team.roles?.[p.projectId]?.includes('view'));
 const ids=(values:string[])=>[...new Set(values)].sort();
+
+function permits(a:Identity,p:Project,audience?:Audience){
+  if(audience===undefined)return true;
+  if(audience?.version!==1||!['practice','policy'].includes(audience.purpose))return false;
+  return audience.level==='team'?validId(audience.teamId)&&!!hasTeam(a,p,audience.teamId):
+    audience.level==='organization'&&audience.teamId===undefined;
+}
+function checkAudience(value:unknown,a:Identity,p:Project):Audience|undefined{
+  if(value===undefined)return;
+  requireThat(!!value&&typeof value==='object'&&!Array.isArray(value));
+  const audience=value as Audience;
+  fields(audience,['version','level','purpose','teamId']);
+  requireThat(permits(a,p,audience),'ACCESS_DENIED',403);
+  return audience;
+}
+const sameAudience=(a?:Audience,b?:Audience)=>digest(a??null)===digest(b??null);
 
 function grants(a:Identity,p:Project,now:number){
   const latest=new Map<string,{grant:Grant;conflict:boolean}>();
@@ -56,7 +75,7 @@ function proposalAccess(board:Board,record:Knowledge,access:Map<string,Grant>){
   if(!source||source.revision!==record.sourceRevision||board.withdrawn[record.sourceId])return;
   if(record.replaces===undefined)return source.expiresAt;
   const prior=board.knowledge[record.replaces];
-  if(!prior||prior.status!=='published'||prior.taskId!==record.taskId||prior.kind!==record.kind||
+  if(!prior||prior.status!=='published'||!sameAudience(prior.audience,record.audience)||prior.taskId!==record.taskId||prior.kind!==record.kind||
      board.withdrawn[prior.sourceId])return;
   const previous=access.get(prior.sourceId);
   if(previous?.revision===prior.sourceRevision)return Math.min(source.expiresAt,previous.expiresAt);
@@ -69,9 +88,9 @@ function scope(s:State,a:Identity,projectId:string,now:number,actors:Identity[])
   const roster=actors.filter(actor=>!actor.serviceKind&&active(actor,s.orgId,now)&&view(actor,project));
   const sourceGrants=grants(a,project,now);
   const allowed=(sourceId:string,sourceRevision:string)=>sourceGrants.get(sourceId)?.revision===sourceRevision;
-  const allows=(record:Knowledge)=>allowed(record.sourceId,record.sourceRevision)&&!board.withdrawn[record.sourceId];
+  const allows=(record:Knowledge)=>permits(a,project,record.audience)&&allowed(record.sourceId,record.sourceRevision)&&!board.withdrawn[record.sourceId];
   const currentAuthor=(record:Knowledge)=>roster.some(actor=>actor.principalId===record.authorId&&
-    role(actor,projectId,'prepare')&&proposalAccess(board,record,grants(actor,project,now))!==undefined);
+    role(actor,projectId,'prepare')&&permits(actor,project,record.audience)&&proposalAccess(board,record,grants(actor,project,now))!==undefined);
   return {project,board,roster,sourceGrants,allows,allowed,currentAuthor};
 }
 
@@ -90,7 +109,7 @@ export function workBoard(s:State,a:Identity,projectId:string,now:number,actors:
     return intakeRef?{...task,intakeRef}:task;
   });
   const knowledge=Object.values(board.knowledge).filter(record=>record.status==='published'&&allows(record)||
-    record.status==='proposed'&&proposalAccess(board,record,sourceGrants)!==undefined&&
+    record.status==='proposed'&&permits(a,project,record.audience)&&proposalAccess(board,record,sourceGrants)!==undefined&&
       (record.authorId===a.principalId||canReview&&currentAuthor(record))).map(record=>{
       const {replaces,...visible}=record;
       const prior=replaces?board.knowledge[replaces]:undefined;
@@ -98,6 +117,7 @@ export function workBoard(s:State,a:Identity,projectId:string,now:number,actors:
     });
   const visibleKnowledge=new Set(knowledge.map(row=>row.knowledgeId));
   const audit=board.audit.filter(event=>{
+    if(event.knowledgeId&&!permits(a,project,board.knowledge[event.knowledgeId]?.audience))return false;
     if(!event.sourceId)return true;
     if(event.action==='withdraw')return sourceGrants.has(event.sourceId);
     if(!event.sourceRevision||!allowed(event.sourceId,event.sourceRevision))return false;
@@ -110,6 +130,7 @@ export function workBoard(s:State,a:Identity,projectId:string,now:number,actors:
     tasks.length||knowledge.length||audit.length?digest([tasks,knowledge,audit]):'0';
   const observedRevision=intakeAdmission.length?digest([revision,briefs,investigations,intakeAdmission]):revision;
   return {shareLabel:project.shareLabel,revision:observedRevision,tasks,knowledge,audit,memberIds,teamIds,roles,sources,...patterns,
+    ...(canPrepare&&sources.length?{knowledgeAudiences:{version:1,teams:ids((a.teams??[]).filter(t=>validId(t.id)&&hasTeam(a,project,t.id)).map(t=>t.id))}}:{}),
     ...(briefs.length?{intakeBriefs:briefs}:{}),...(investigations.length?{intakeInvestigations:investigations}:{})};
 }
 
@@ -214,33 +235,40 @@ export function workOperation(s:State,a:Identity,projectId:string,op:string,inpu
     board.tasks[taskId]={taskId,title,kind,...selection,updatedAt:now};
     audit={...event,action:kind==='oncall'?'rotate':'handoff',taskId,...selection};status=kind==='oncall'?'rotated':'handed-off';
   }else if(op==='work/propose'){
-    fields(input,['expectedRevision','taskId','kind','title','text','sourceId','sourceRevision','replaces']);
+    fields(input,['expectedRevision','taskId','kind','title','text','sourceId','sourceRevision','replaces','audience']);
     requireThat(role(a,projectId,'prepare'),'ACCESS_DENIED',403);
     const {kind,title,text,taskId,sourceId,sourceRevision,replaces}=input;
+    const audience=checkAudience(input.audience,a,project);
     requireThat(validId(taskId)&&board.tasks[taskId],'NOT_AVAILABLE',404);
     requireThat((kind==='fact'||kind==='runbook'||kind==='procedure')&&validLabel(title)&&validText(text));
     requireThat(validId(sourceId)&&version(sourceRevision)&&allowed(sourceId,sourceRevision)&&!board.withdrawn[sourceId],'ACCESS_DENIED',403);
     if(replaces!==undefined){
       requireThat(validId(replaces),'NOT_AVAILABLE',404);
       const previous=board.knowledge[replaces];
-      requireThat(previous?.status==='published'&&previous.taskId===taskId&&previous.kind===kind&&
+      requireThat(previous?.status==='published'&&previous.taskId===taskId&&previous.kind===kind&&sameAudience(previous.audience,audience)&&
         allows(previous),'NOT_AVAILABLE',404);
     }
     requireThat(Object.keys(board.knowledge).length<160,'TOO_LARGE',413);
     const knowledgeId=randomUUID();
-    board.knowledge[knowledgeId]={knowledgeId,title,text,kind,taskId,sourceId,sourceRevision,status:'proposed',authorId:a.principalId,
+    if(audience)requireThat(audienceIndex(title,text,knowledgeId),'ONBOARDING_FORMAT');
+    board.knowledge[knowledgeId]={knowledgeId,title,text,kind,taskId,sourceId,sourceRevision,status:'proposed',authorId:a.principalId,...(audience&&{audience}),
       ...(typeof replaces==='string'?{replaces}:{})};
     audit={...event,action:'propose',knowledgeId,taskId,sourceId,sourceRevision};status='proposed';
   }else if(op==='work/promote'){
     // A negotiated client sends this on both list and promotion. A legacy
     // replica rejects the extra field instead of accepting a weaker review.
-    fields(input,['expectedRevision','knowledgeId','publicationReview']);
+    fields(input,['expectedRevision','knowledgeId','publicationReview','audienceReview']);
     requireThat(input.publicationReview===undefined||input.publicationReview===1);
     requireThat(role(a,projectId,'review'),'ACCESS_DENIED',403);
     requireThat(validId(input.knowledgeId),'NOT_AVAILABLE',404);
     const record=board.knowledge[input.knowledgeId];
     requireThat(record?.status==='proposed'&&proposalAccess(board,record,sourceGrants)!==undefined&&currentAuthor(record),'NOT_AVAILABLE',404);
+    requireThat(sameAudience(record.audience,checkAudience(input.audienceReview,a,project))&&
+      (!record.audience||input.publicationReview===1),'ACCESS_DENIED',403);
     requireThat(a.principalId!==record.authorId,'ACCESS_DENIED',403);
+    // Legacy proposals can predate the onboarding checks. Reject before
+    // retiring the currently published version or any sibling correction.
+    if(record.audience)requireThat(audienceIndex(record.title,record.text,record.knowledgeId),'ONBOARDING_FORMAT');
     if(record.replaces){
       const previous=board.knowledge[record.replaces];
       requireThat(previous?.status==='published'&&allows(previous),'REVISION_CONFLICT',409);

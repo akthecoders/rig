@@ -34,9 +34,11 @@ const env={HOME:home,HARNESS_HOME:join(home,'rig'),TMPDIR:home,LANG:'C',npm_conf
   PATH:dirname(process.execPath)+':'+process.env.PATH};
 let launcher,closed,browser,projectId,contextId,origin,key;
 
-async function launch(){
-  launcher=spawn('./install',['--local','--no-voice','--no-open'],{
-    cwd:new URL('../',import.meta.url),env,stdio:['ignore','pipe','pipe'],timeout:90000});
+let onboardingFixture;
+async function launch(pairing){
+  launcher=spawn('./install',['--local','--no-voice','--no-open',...(pairing?[pairing.profileId?'--connections-stdin':'--gateway-stdin']:[])],{
+    cwd:new URL('../',import.meta.url),env,stdio:[pairing?'pipe':'ignore','pipe','pipe'],timeout:90000});
+  if(pairing){launcher.stdin.on('error',()=>{});launcher.stdin.end(JSON.stringify(pairing))}
   closed=once(launcher,'exit');
   launcher.stderr.resume();
   await new Promise((resolve,reject)=>{
@@ -650,14 +652,14 @@ async function routingExercise(){
   assert.deepEqual(errors,[]);
   console.log('Settings · Temporary ID collision, unrelated assignments, primary and fallback model identity, narrow layout and saved readback passed. No provider enabled.');
 }
-async function openBrowser(){
+async function openBrowser(scope=origin){
   const {chromium}=createRequire(process.env.RIG_PLAYWRIGHT?realpathSync(process.env.RIG_PLAYWRIGHT):import.meta.url)('playwright');
   browser=await chromium.launch({headless:true,channel:'chrome',env,
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   const context=await browser.newContext({serviceWorkers:'block',permissions:[]});
   await context.route('**/*',route=>{
     const url=new URL(route.request().url());
-    const allowed=url.origin===origin||['index.html','list.js','summary.js','app.js'].some(name=>url.href===new URL(name,fixture).href);
+    const allowed=url.origin===scope||['index.html','list.js','summary.js','app.js'].some(name=>url.href===new URL(name,fixture).href);
     return allowed?route.continue():route.abort();
   });
   const page=await context.newPage(),errors=[];
@@ -1243,6 +1245,14 @@ async function linkExercise(){
   assert.equal(await page.locator('[data-patch-panel]').count(),0);
   await act('delivery-review-open');
   await act('delivery-review');
+  const operator=page.locator('[data-operator-reference]');
+  await operator.locator('summary').click();
+  assert.match(await operator.innerText(),/2 source files/);
+  const handoff=JSON.parse(await operator.locator('textarea').inputValue());
+  assert.equal(handoff.scope.taskId,scope.taskId);
+  assert.equal(handoff.scope.sessionId,scope.sessionId);
+  assert.equal(handoff.review.expectedTaskRevision,'1');
+  await operator.locator('summary').click();
   await act('delivery-patch-forward');
   const panel=page.locator('[data-patch-panel]');
   await panel.getByText(/SHA-256/).waitFor();
@@ -1575,14 +1585,81 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--observations','--commands','--recovery','--signals','--learning','--records','--sources','--routing','--review','--paths','--audio-review','--focus'].includes(a));
+  const modes=args.filter(a=>['--task-catalog','--settings-window','--connections','--onboarding','--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--observations','--commands','--recovery','--signals','--learning','--records','--sources','--routing','--review','--paths','--audio-review','--focus'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --paths, --audio-review, --focus, --learning, --links, --types, --handoff, --guidance, --observations, --commands, --recovery, --signals, --continuity or --model [--feedback].');
+    'Choose one mode: --task-catalog, --settings-window, --connections, --onboarding, --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --paths, --audio-review, --focus, --learning, --links, --types, --handoff, --guidance, --observations, --commands, --recovery, --signals, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
-  await launch();
+  if(['--task-catalog','--onboarding'].includes(modes[0]))onboardingFixture=await (await import('./verify-onboarding.mjs')).fixtureGateway();
+  await launch(onboardingFixture?.pairing);
   if(proposal)await reviewProposal(proposal);
+  else if(modes[0]==='--task-catalog'){
+    const {scope}=await assignment(),{source,bearer}=onboardingFixture.pairing;
+    const {config,revision}=await settingsApi('settings');
+    config.connectors=[source];
+    await settingsApi('configure',{config,revision,tokens:{},active:[]});
+    const {page,errors}=await openBrowser();
+    await page.clock.install();
+    await page.goto(origin+'/#key='+key);
+    await page.locator('[data-act=workspace]').first().waitFor();
+    await page.goto(origin+'/#workspace/'+[projectId,scope.workItemId,scope.taskId,scope.sessionId].join('/')+'?tab=plan');
+    await page.locator('[data-act=adaptive-playbooks]').first().waitFor();
+    await page.locator('[data-act=settings]').first().click();
+    await page.locator('#sheet [data-act=mcp]').click();
+    const list=page.locator('#sourceList');
+    await list.locator('strong').first().waitFor();
+    assert.match(await list.innerText(),/Retention policy/);
+    assert.match(await list.innerText(),/List ownership/);
+    await page.locator('#sourcesForm [name=query]').fill('retention');
+    await page.locator('#sourcesForm button[type=submit]').click();
+    await page.waitForFunction(()=>document.querySelector('#sourceList strong')?.textContent==='Retention policy');
+    await list.locator('[data-help=true]').first().click();
+    await list.locator('[data-help=true][aria-pressed=true]').waitFor();
+    assert.match(await page.locator('#sourceCount').innerText(),/^1 source · .*Pairing expires/);
+    assert.ok(!(await page.content()).includes(bearer));
+    // Only advance this disposable page. The Studio client keeps its own clock.
+    await page.clock.fastForward(190000);
+    await page.locator('#sourceCount').filter({hasText:'Pairing expired'}).waitFor();
+    assert.equal(await list.innerText(),'');
+    assert.equal(await page.locator('#sourcesForm').isVisible(),false);
+    assert.deepEqual(errors,[]);
+    const file=join(home,'manifest.json');
+    writeFileSync(file,JSON.stringify({version:1,sources:[source]}),{mode:0o600});
+    const terminal=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+    let text='';
+    terminal.stdout.on('data',chunk=>text+=chunk);terminal.stderr.on('data',chunk=>text+=chunk);
+    terminal.stdin.end(['/work','/work 1','/mcp configured','/mcp rank retention','/mcp discover '+file,
+      '/mcp clear','/quit',''].join('\n'));
+    assert.equal((await once(terminal,'close'))[0],0);
+    assert.equal(text.includes(bearer),false);
+    assert.equal((text.match(/Retention policy/g)??[]).length,3);
+    assert.equal((text.match(/Pairing expires/g)??[]).length,3);
+    assert.doesNotMatch(text,/Archive each month|The lists group owns/);
+    console.log('Paired task catalog · Installed Web list, rank and vote, Studio configured and explicit manifest. Only capability metadata returned.');
+  }
+  else if(modes[0]==='--settings-window'){
+    const {verifySettingsWindow}=await import('./verify-settings-window.mjs');
+    await verifySettingsWindow({env,openBrowser});
+  }
+  else if(modes[0]==='--connections'){
+    const {verifyConnections}=await import('./verify-connections.mjs');
+    await verifyConnections({home,call,openBrowser,settingsApi,
+      async project(root){
+        const account=await call('project.list');contextId=account.contextId;
+        ({id:projectId}=await call('project.add',{name:'Daylist',root}));
+        return {profileId:account.profileId,projectId};
+      },
+      async reconnect(pairing){
+        launcher.kill('SIGTERM');await closed;
+        await launch(pairing);({contextId}=await call('project.list'));
+        return {origin,key};
+      }});
+  }
+  else if(modes[0]==='--onboarding'){
+    const {verifyOnboarding}=await import('./verify-onboarding.mjs');
+    await verifyOnboarding({assignment,call,project:()=>projectId,origin,key,openBrowser,settingsApi,source:onboardingFixture.pairing.source});
+  }
   else if(modes[0]==='--paths'){
     const {verifyPaths}=await import('./verify-snapshot-paths.mjs');
     await verifyPaths({assignment,call,project:()=>projectId,origin,key,openBrowser,env});
@@ -1649,7 +1726,7 @@ try{
   console.error(String(error.stack??error).replaceAll(key??'#key=','#redacted'));
   process.exitCode=1;
 }finally{
-  try{await browser?.close();}
+  try{await browser?.close();await onboardingFixture?.close()}
   finally{
     if(launcher?.exitCode===null)launcher.kill('SIGTERM');
     if(closed)await closed;

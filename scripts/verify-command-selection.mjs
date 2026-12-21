@@ -13,9 +13,11 @@ export async function verifyCommands({assignment,call,project,origin,key,openBro
   const {page,errors}=await openBrowser();
   const endpoint=origin+'/api/workspace';
   let confirms=0,submits=0,mismatch=false,interrupt='',interrupted=false,opened=0;
+  const discovery=[];
   await page.route(endpoint,async route=>{
     const {op,input}=route.request().postDataJSON();
     if(op==='session.open')opened++;
+    if(op.startsWith('discovery.'))discovery.push([op,input.query]);
     if(op==='work.get'&&interrupt&&input.taskId===interrupt&&!interrupted){
       interrupted=true;
       await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
@@ -33,6 +35,37 @@ export async function verifyCommands({assignment,call,project,origin,key,openBro
   });
   await page.goto(origin+'/#key='+key);
   await page.locator('[data-act=workspace]').first().waitFor();
+  // Opening from a command starts with no checked locations. Ranking
+  // uses only saved entries, including when opened from the chooser.
+  await page.keyboard.press('Control+Shift+L');
+  await page.locator('#private-command').fill('open tool discovery panel');
+  await page.locator('[data-act=private-run]').click();
+  const catalog=page.locator('dialog.discoveryDialog[open]');
+  await catalog.locator('[data-discovery-location=rig]').waitFor();
+  assert.equal(await catalog.locator('[data-discovery-location]:checked').count(),0);
+  assert.deepEqual(discovery,[]);
+  await catalog.locator('[data-discovery-act=saved]').first().click();
+  await catalog.locator('input[name=query]').fill('Review runbook');
+  await catalog.getByRole('button',{name:'Rank locally'}).click();
+  await catalog.locator('input[name=query]').waitFor();
+  assert.deepEqual(discovery,[['discovery.list',''],['discovery.list','Review runbook']]);
+  await catalog.locator('[data-discovery-act=close]').click();
+  // Home has no selected work. The command proposes the destination
+  // only. A fresh user gesture is required to open the settings window.
+  const originalWindows=page.context().pages().length;
+  await page.keyboard.press('Control+Shift+L');
+  await page.locator('#private-command').fill('open MCP settings');
+  await page.locator('[data-act=private-run]').click();
+  const openSettings=page.locator('#sheet [data-open-settings]');
+  await openSettings.waitFor();
+  assert.equal(page.context().pages().length,originalWindows);
+  const windowOpened=page.waitForEvent('popup');
+  await openSettings.click();
+  const settings=await windowOpened;
+  await settings.waitForFunction(()=>document.querySelectorAll('#route-fields .route').length===8&&document.querySelector('#route-embed')&&
+    document.activeElement?.closest('section')?.id==='connectors');
+  assert.equal(new URL(settings.url()).hash,'#connectors');
+  await settings.close();await page.bringToFront();
   await page.goto(origin+'/#workspace/'+[project(),scope.workItemId,scope.taskId,scope.sessionId].join('/')+'?tab=plan');
   await page.locator('[data-act=adaptive-playbooks]').first().waitFor();
   await page.clock.install();

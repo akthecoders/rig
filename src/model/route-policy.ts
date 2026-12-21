@@ -2,7 +2,7 @@ import {fail,only,textField,type Data} from '../contracts.ts';
 import type {Assignment,Provider} from './routes.ts';
 import type {Observation} from './route-history.ts';
 
-export const roleNames=['chat','code','control','transcribe','speak','image','video'] as const;
+export const roleNames=['chat','code','control','transcribe','speak','image','video','embed'] as const;
 export type Role=typeof roleNames[number];
 type Transport='on-device'|'loopback'|'https'|'disabled';
 type State='ready'|'inactive'|'unavailable'|'disabled';
@@ -14,7 +14,8 @@ const payload:Record<Role,string>={
   transcribe:'Recorded audio',
   speak:'Text selected for playback',
   image:'Selected image and prompt',
-  video:'Selected video and prompt'
+  video:'Selected video and prompt',
+  embed:'A comparison question and explicitly reviewed passages from one source'
 };
 
 export function effectiveRole(config:PolicyConfig,role:Role):Role{
@@ -27,7 +28,7 @@ function transport(provider:Provider):Transport{
 }
 
 export function localRoleAvailable(role:Role,builtin:boolean,audioOnly=false){
-  if(role==='image'||role==='video')return false;
+  if(role==='image'||role==='video'||role==='embed')return false;
   return builtin||audioOnly&&(role==='transcribe'||role==='speak');
 }
 

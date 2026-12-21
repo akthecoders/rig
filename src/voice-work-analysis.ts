@@ -3,6 +3,7 @@ import {readMetrics} from './delivery/evidence.ts';
 import {trendRows,trendDetail} from './incident-trends.ts';
 import {researchCriteria} from './goals/planner.ts';
 import {sensitive} from './local-search.ts';
+import {privateEvidenceRequest,privateEvidenceHint} from './assistant-context.ts';
 import {Fault} from './registry.ts';
 import {deliveryBlock,deliveryFacts,deliveryInquiry,deliveryReadiness,privateDeliveryQuestion} from './voice-delivery.ts';
 import type {VoiceWork,VoiceResult} from './voice-work.ts';
@@ -95,9 +96,11 @@ async function createGoal(w:VoiceWork,part:string,crossCheck=false):Promise<Voic
     });
 }
 
-async function journeyStatus(w:VoiceWork):Promise<VoiceResult>{
+async function journeyStatus(w:VoiceWork,explicit=false):Promise<VoiceResult>{
+  if(!w.focus.taskId)return needsTask;
   const journey=await w.call('journey.get');
   if(journey.revision==='0'){
+    if(explicit)return {summary:'This task session has no engineering journey. Say “open engineering journey” to choose the starting evidence.'};
     const checkpoint=(await w.call('work.get')).checkpoint;
     const objective=display(checkpoint?.objective);
     const next=display(checkpoint?.nextStep);
@@ -108,9 +111,12 @@ async function journeyStatus(w:VoiceWork):Promise<VoiceResult>{
       detail:blocker?'Blocker. '+blocker:undefined
     };
   }
-  const current=rows(journey.stages).find(stage=>stage.stage===journey.currentStage);
+  const stages=rows(journey.stages),current=stages.find(stage=>stage.stage===journey.currentStage);
+  if(!current&&(journey.currentStage!==null||!stages.length||stages.some(stage=>stage.status!=='accepted')))
+    return {summary:'I could not verify the current stage. Open the engineering journey to refresh it.'};
   return {
-    summary:current?'The '+words(journey.kind)+' plan is at '+words(current.stage)+'. This stage is '+words(current.status)+'.':
+    summary:current?'The '+words(journey.kind)+' plan is at '+words(current.stage)+'. This stage is '+words(current.status)+'.'+
+      (explicit&&current.nextAction?' '+display(current.nextAction):''):
       'All stages in the saved '+words(journey.kind)+' plan are accepted.',
     detail:current?lines([display(current.nextAction),...rows(current.blockers).map(blocker=>display(blocker))]):undefined
   };
@@ -243,54 +249,126 @@ function evidenceLine(hit:Data,number:number,includeExcerpt=true){
   const revision=typeof hit.revision==='string'&&/^\d{1,10}$/u.test(hit.revision)?' revision '+hit.revision:'';
   const line=Number.isSafeInteger(hit.line)&&hit.line>0?' line '+hit.line:'';
   const excerpt=includeExcerpt?display(hit.excerpt,210):'';
-  return 'Passage '+number+'. '+name+(project?' from '+project:'')+revision+line+'.'+(excerpt?' '+excerpt:'');
+  const library=hit.tier==='knowledge'?[display(hit.heading,100),display(hit.scope),display(hit.group,80),
+    display(hit.purpose),display(hit.state)||'unverified'].filter(Boolean).join(' · '):'';
+  return 'Passage '+number+'. '+name+(project?' from '+project:'')+revision+line+'.'+
+    (library?' '+library+'.':'')+(excerpt?' '+excerpt:'');
 }
 
-async function research(w:VoiceWork,action:string,part?:string):Promise<VoiceResult>{
+// Retain citation labels for only the most recent local result. An ordinal
+// can never select a fresh result list or authorize reading a connector.
+async function citation(w:VoiceWork,number?:number):Promise<VoiceResult>{
+  const active=w.state.analysisResearch;
+  const labels=rows(active?.labels);
+  const selected=number!==undefined?labels.find(row=>row.number===number):labels.find(row=>row.cited);
+  if(active?.projectId!==w.projectId||!active.turnId||!selected)
+    return {summary:'Ask a new research question, then choose a displayed passage number for its source.'};
+  delete w.state.analysisResearch;
+  const check=await w.project('research.check',{turnId:active.turnId});
+  if(check.current!==true||active.validUntil&&Date.now()>=active.validUntil)
+    return {summary:'The source changed or expired. Search again.'};
+  active.cited=selected.cited;
+  w.state.analysisResearch=active;
+  return {summary:(selected.cited?'Cited source. ':'Search match only. ')+selected.label,
+    detail:'Source details only. Open Research and search again to inspect the passages.'};
+}
+
+async function research(w:VoiceWork,action:'open'|'ask'|'widen'|'stop',part?:string,library=false):Promise<VoiceResult>{
   const active=w.state.analysisResearch;
   const turnId=active?.projectId===w.projectId?active.turnId:undefined;
+  // Retire the old subject even if the replacement is invalid or interrupted.
+  delete w.state.analysisResearch;
   if(action!=='open'&&!turnId)return {summary:'Begin a local search by saying “research” followed by your question.'};
   if(action==='stop'){
     await w.project('research.stop',{turnId});
-    delete w.state.analysisResearch;
     return {summary:'Stopped this private research thread.'};
   }
   const question=part===undefined?'':utterance(w,part);
   if(action!=='widen'&&(!question||question.length>300||sensitive(question)))
     return {summary:'State a short research question without credentials, URLs, or private paths.'};
-  const result=action==='open'?await w.project('research.open',{question,mode:'auto'}):
+  const libraryOnly=action==='open'?library:action==='ask'&&active.libraryOnly===true;
+  const result=action==='open'?await w.project('research.open',{question,mode:libraryOnly?'private':'auto'}):
     action==='ask'?await w.project('research.ask',{turnId,question}):await w.project('research.widen',{turnId});
-  w.state.analysisResearch={projectId:w.projectId,turnId:result.turnId};
+  const validUntil=result.knowledgeValidUntil;
+  if(validUntil&&Date.now()>=validUntil)return {summary:'The source expired. Search again.'};
+  const thread:Data={projectId:w.projectId,turnId:result.turnId,libraryOnly,validUntil};
+  w.state.analysisResearch=thread;
   const entries=rows(result.results);
+  const visible=entries.map((_,index)=>index+1).filter(n=>!libraryOnly||entries[n-1].tier==='knowledge');
+  function details(intro:string[],order:number[],cited=new Set<number>()){
+    const content=intro.filter(Boolean),labels:Data[]=[];
+    for(const number of order.slice(0,4)){
+      const row=entries[number-1],label=evidenceLine(row,number,false);
+      if([...content,label].join('\n').length>1600)break;
+      labels.push({number,cited:cited.has(number),label});
+      content.push(evidenceLine(row,number,!cited.has(number)));
+    }
+    thread.labels=labels;
+    return lines(content);
+  }
   const {answer}=result;
   const citations=answer?.citations;
   const excerpt=answer?.text;
   const coverage=result.truncated?'The search reached its coverage limit.':'';
   if(answer?.kind==='passage'&&!result.truncated&&Array.isArray(citations)&&citations.length&&citations.length<=entries.length&&
-    citations.every(number=>Number.isSafeInteger(number)&&number>=1&&number<=entries.length)&&
+    citations.every(number=>Number.isSafeInteger(number)&&visible.includes(number))&&
     typeof excerpt==='string'&&excerpt.length<=320&&excerpt.isWellFormed()&&display(excerpt,320)){
     const [number]=citations;
     const first=entries[number-1];
     const cited=new Set<number>(citations);
     if(cited.size===citations.length&&citations.every(index=>{
       const source=entries[index-1]?.excerpt;
-      return typeof source==='string'&&source.trim()===excerpt;
+      return typeof source==='string'&&source.trim()===excerpt&&
+        (entries[index-1].tier!=='knowledge'||entries[index-1].state==='reviewed'&&entries[index-1].canQuote===true);
     })){
-      w.state.analysisResearch.cited=true;
-      const ordered=new Set([...cited,...entries.map((_,index)=>index+1)]);
+      thread.cited=true;
+      const ordered=new Set([...cited,...visible]);
       return {
-        summary:'Passage '+number+' from '+label(first,'title','a saved source')+'. '+excerpt,
-        detail:lines(['Cited evidence '+[...cited].join(', '),excerpt,
-          ...[...ordered].slice(0,4).map(index=>evidenceLine(entries[index-1],index,!cited.has(index)))])
+        summary:(first.tier==='knowledge'?evidenceLine(first,number,false):'Passage '+number+' from '+label(first,'title','a saved source')+'.')+' '+excerpt,
+        detail:details(['Cited evidence '+[...cited].join(', '),excerpt],[...ordered],cited)
       };
     }
+  }
+  if(libraryOnly){
+    const conflict=visible.some(n=>entries[n-1].state==='conflict');
+    const summary=conflict?'Library statements conflict. Check the sources before relying on them.':
+      visible.length?'I found library passages but cannot confirm an answer. Review their status and citations.':
+      'No library passage was available in the bounded results.';
+    return {summary,detail:details(['Showing only library matches from private saved work and library search.',coverage],visible)};
   }
   const reason=answer?.kind==='abstain'?display(result.reason,600):'';
   const summary=entries.length?'I cannot confirm an answer from the saved passages.':'I found no matching saved evidence.';
   return {
     summary:reason?summary+' '+reason:summary,
-    detail:lines([reason,coverage,...entries.slice(0,4).map((hit,index)=>evidenceLine(hit,index+1))])
+    detail:details([reason,coverage],visible)
   };
+}
+
+export async function voiceResearch(w:VoiceWork):Promise<VoiceResult|undefined>{
+  const cmd=w.command;
+  const ask=/^(?:research follow[- ]up|follow[- ]up research) (.+)$/u.exec(cmd);
+  if(ask)return research(w,'ask',ask[1]);
+  if(/^(?:widen|expand) (?:the )?research(?: scope)?$/u.test(cmd))return research(w,'widen');
+  if(/^(?:stop|end) (?:the )?research$/u.test(cmd))return research(w,'stop');
+  const open=/^(?:research|look up in (?:my |the )?saved work) (.+)$/u.exec(cmd);
+  if(open)return research(w,'open',open[1]);
+  const request=privateEvidenceRequest(cmd);
+  if(request?.kind==='library'&&request.query)return research(w,'open',request.query,true);
+  if(request?.kind==='source')return citation(w,request.number);
+  const follow=cmd.replace(/^(who|what|where)'s /,'$1 is ');
+  if(/^(?:who (?:owns|maintains|is on[ -]call for|handles escalations for|can approve) (?:it|this service|that service)|what (?:is|was) its (?:p\d{1,2} )?(?:latency|timeout|duration|size|retry limit)|where is it (?:enabled|available|disabled)|what does (?:it|this service|that service) depend on)$/u.test(follow)){
+    const active=w.state.analysisResearch;
+    if(!w.projectId||active?.projectId!==w.projectId||!active.cited)
+      return {summary:'Name the service in a new research question. I need a current cited answer in the same project.'};
+    return research(w,'ask',follow);
+  }
+  // An unrelated command must not silently carry the subject or numbering
+  // into its answer. Keep only the turn for an explicit follow-up or stop.
+  if(w.state.analysisResearch){
+    delete w.state.analysisResearch.cited;
+    delete w.state.analysisResearch.labels;
+  }
+  if(request)return {summary:privateEvidenceHint(request.kind)};
 }
 
 const intakeOnly={summary:'Open the original intake session for this assignment. No other task or session was used.'};
@@ -706,7 +784,7 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
     const metric=latency||name==='latency'?'latency':name?.startsWith('queue')?'queue':name?.startsWith('error')?'errors':undefined;
     const {selected,options,more}=trendRows(source.providerHistory?.assessment?.telemetry,metric,trends?.[1]);
     if(!selected.length)return {summary:options?'No match among the reported series. Available readings include '+options:
-      'No supplied metric readings in the current incident intake session.'};
+      'No comparable metrics in the current incident selection.'};
     if(selected.length>1)return {summary:'There are '+selected.length+' matching metric series. Choose the metric and window length. '+options};
     const series=selected[0];
     return {summary:series.label+' over '+series.windowSeconds+' seconds. '+series.summary+more,
@@ -757,6 +835,7 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(compare)return createGoal(w,compare[1],true);
   const create=/^(?:plan (?:how to|to)|(?:make|draft|prepare|create) (?:a )?plan (?:to|for)|(?:create|set|add) (?:a )?goal to) (.+)$/u.exec(cmd);
   if(create)return createGoal(w,create[1]);
+  if(/^(?:show|read|describe)(?: me)? (?:my |the |this )?engineering journey(?: status)?$/u.test(cmd))return journeyStatus(w,true);
   if(/^(?:show (?:me )?(?:my |the )?plan|what(?:'s| is) (?:my |the )plan)$/u.test(cmd))return goal(w,'plan');
   if(/^(?:(?:show|find|list) (?:me )?(?:the |my )?(?:goal options|options for (?:this|the) goal|suggested skills)|what (?:tools|skills) can help with (?:this|the) goal)$/u.test(cmd))return goal(w,'options');
   if(/^(?:show|list) (?:my |the )?goals$/u.test(cmd))return goal(w,'list');
@@ -770,20 +849,6 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(/^save (?:the )?(?:goal|investigation) report$/u.test(cmd))return goal(w,'saveReport');
   const changeGoal=/^(run|pause|resume|stop) (?:the )?goal(?: investigation| reads)?$/u.exec(cmd);
   if(changeGoal)return goal(w,changeGoal[1]);
-  const ask=/^(?:research follow[- ]up|follow[- ]up research) (.+)$/u.exec(cmd);
-  if(ask)return research(w,'ask',ask[1]);
-  // Continue only an explicit research thread in the same project. Never
-  // route this local evidence question to the model or to an action parser.
-  const follow=cmd.replace(/^(who|what|where)'s /,'$1 is ');
-  if(w.projectId&&w.state.analysisResearch?.projectId===w.projectId&&
-    /^(?:who (?:owns|maintains|is on[ -]call for|handles escalations for|can approve) (?:it|this service|that service)|what (?:is|was) its (?:p\d{1,2} )?(?:latency|timeout|duration|size|retry limit)|where is it (?:enabled|available|disabled))$/u.test(follow)){
-    if(!w.state.analysisResearch.cited)return {summary:'Name the service in a new research question. The last search did not identify a supported answer.'};
-    return research(w,'ask',follow);
-  }
-  if(/^(?:widen|expand) (?:the )?research(?: scope)?$/u.test(cmd))return research(w,'widen');
-  if(/^(?:stop|end) (?:the )?research$/u.test(cmd))return research(w,'stop');
-  const open=/^(?:research|look up in (?:my |the )?saved work) (.+)$/u.exec(cmd);
-  if(open)return research(w,'open',open[1]);
   if(/^(?:show|review) (?:(?:the |my |this )?incident investigation|investigation status)$/u.test(cmd))
     return investigation(w,'status',cmd.includes('incident')?'incident':undefined);
   if(/^(?:investigate (?:this|the) incident|prepare (?:an? |the )?incident investigation)$/u.test(cmd))

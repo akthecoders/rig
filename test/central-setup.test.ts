@@ -256,8 +256,33 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
         assert.ok(!data.includes(token)&&!data.includes(canary));
       }
     }
+    const terminal=async(args:string[],parent?:string)=>{
+      const client=spawn('./rig',args,{cwd:repo,env:parent?{...env,HARNESS_HOME:parent}:env,timeout:9000});
+      let text='';
+      client.stdin.end();
+      client.stdout.on('data',chunk=>text+=chunk);client.stderr.on('data',chunk=>text+=chunk);
+      const [status]=await once(client,'close');
+      assert.ok(!text.includes(token)&&!text.includes(canary));
+      return {status,text};
+    };
+    let selector='';
     try{
       const {base,key}=await ready;
+      for(let i=0;i<100&&!selector;i++){
+        selector=out.match(/\.\/rig --central-profile ([a-f0-9]{16}-[a-f0-9]{32}) studio/)?.[1]??'';
+        if(!selector)await new Promise(r=>setTimeout(r,20));
+      }
+      assert.ok(selector);
+      const cli=['--central-profile',selector];
+      const status=await terminal([...cli,'sync-status']);
+      assert.equal(status.status,0);
+      assert.ok(status.text.length>0);
+      assert.equal((await terminal([...cli,'list'])).status,0);
+      const wrong=selector.slice(0,-1)+(selector.endsWith('0')?'1':'0');
+      for(const command of [['--central-profile',wrong,'list'],['list',...cli],[...cli,'daemon']]){
+        assert.ok((await terminal(command)).status);
+      }
+      assert.ok((await terminal([...cli,'list'],home)).status);
       async function browser(path:string,body:Data):Promise<Data>{
         const response=await fetch(base+'/api/'+path,{method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),
           headers:{origin:base,'content-type':'application/json','x-rig-session':key},body:JSON.stringify(body)});
@@ -444,6 +469,29 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
       const done=await browser('workspace',stage(matched.turnId,'stop'));
       assert.ok(done.stopped);await hidden(stage(matched.turnId,'check'));
       assert.equal(disclosedQuestion,false);
+      // Build a real, separately reviewed organization manual. Only
+      // the task ID goes to our local transient endpoint. The service
+      // receives the usual filtered board read without a private query.
+      reader.grants![0].active=true;
+      reader.roles={[projectId]:['view','review']};
+      const audience={version:1,level:'organization',purpose:'policy'};
+      const policy=await command('propose',{expectedRevision:(await command('list',{})).revision,kind:'fact',
+        taskId:assigned.taskId,sourceId,sourceRevision:'1',audience,title:'Release approvals',text:'# Schedule\nOwner: Distribution'});
+      const outstanding=await browser('workspace',read);
+      assert.equal(outstanding.onboarding,undefined);
+      await service.execute(reader,'projects/'+projectId+'/work/promote',{version:2,requestId:randomUUID(),...versions(state,reader),
+        input:{expectedRevision:outstanding.revision,knowledgeId:policy.knowledgeId,publicationReview:1,audienceReview:audience}});
+      const focused={...read,input:{...read.input,briefTaskId:assigned.taskId}};
+      const brief=(await browser('workspace',focused)).onboarding;
+      assert.equal(brief.briefTaskId,assigned.taskId);
+      assert.match(brief.points[0].text,/Distribution/);
+      assert.equal(brief.points[0].citations[0].line,2);
+      await hidden({...read,input:{...read.input,briefTaskId:randomUUID()}});
+      await hidden({...read,input:{...read.input,briefTaskId:assigned.taskId,query:'privateorchid'}});
+      reader.grants![0].active=false;
+      await hidden(focused);
+      assert.equal((await browser('workspace',read)).onboarding,undefined);
+      assert.equal(disclosedQuestion,false);
       reader.roles=originalRoles;
       if(process.env.RIG_BOARD_UI==='1'){
         await sub.test('shared board clears on focus loss, then on loss of server authority',async()=>{
@@ -453,7 +501,7 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
           const instance=await chromium.launch({headless:true,channel:'chrome',
             args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
           const page=await instance.newPage({serviceWorkers:'block'});
-          const item=page.getByText('Investigate release timing',{exact:true}).first();
+          const item=page.locator('.boardRows article').getByText('Investigate release timing',{exact:true}).first();
           // Use the real audio element and a silent, local WAV. Observe whether Rig
           // cancels playback before entering the managed view, without mic access.
           const pcm=Buffer.alloc(44+16000*2*20);
@@ -546,6 +594,24 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
               taskId:assigned.taskId,sourceId,sourceRevision:'1',replaces:update.knowledgeId,
               title:'Review worksheet totals',text:'Validate both current totals.'});
             await open();
+            const focus=page.locator('dialog [data-brief-task]');
+            await focus.selectOption(String(assigned.taskId));
+            await page.locator('[data-board-act=brief-task]').click();
+            const selected=page.locator('[data-brief-title]').filter({hasText:'Investigate release timing'});
+            await selected.waitFor();
+            assert.match(await selected.locator('..').innerText(),/Distribution/);
+            const ref=selected.locator('..').locator('details.boardReference').first();
+            assert.ok(typeof policy.knowledgeId==='string');
+            assert.ok((await ref.locator('summary').innerText()).includes('Publication '+policy.knowledgeId.slice(0,8)));
+            assert.match(await ref.locator('summary').innerText(),/Organization · policy · Revision 1 · Line 2/);
+            await ref.locator('summary').click();
+            assert.ok((await ref.innerText()).includes(policy.knowledgeId));
+            assert.ok((await ref.innerText()).includes(sourceId));
+            assert.equal(await focus.inputValue(),assigned.taskId);
+            await focus.selectOption('');
+            await page.locator('[data-board-act=brief-task]').click();
+            await page.locator('[data-brief-title]').waitFor();
+            assert.equal(await focus.inputValue(),'');
             await page.locator('[data-board-act=promote]').click();
             const reviewText=await page.locator('dialog[open]').last().innerText();
             assert.match(reviewText,/supersedes the published item and closes any other pending corrections/);
@@ -749,6 +815,8 @@ sys.exit(proc.wait())`;
       assert.ok(!out.includes(token)&&!err.includes(token),'Installer disclosed a device token.');
       assert.equal(code,0,'Central setup failed to stop cleanly.');
     }
+    const stopped=await terminal(['--central-profile',selector,'list']);
+    assert.equal(stopped.status,1);assert.match(stopped.text,/Central workspace unavailable/);
     checkFiles();
   });
   await connected(dir,tls.path,origin,randomUUID(),async contextId=>{

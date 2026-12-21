@@ -1,8 +1,8 @@
 import {esc} from './views.js';
 import {rolloutSummary,runtimeSummary} from './evidence-summary.js';
-import {mountObservation} from './observations.js';
+import {mountObservation,relayScopeMessage} from './observations.js';
 import {ic} from './art.js';
-import {knowledgeView,knowledgeAction,directFields,directRemaining,DirectFormError} from './adaptive-knowledge.js';
+import {knowledgeView,knowledgeAction,directFields,directRemaining,forgeRemaining,DirectFormError} from './adaptive-knowledge.js';
 import {workView,workAction,gitView,deliveryPaths} from './adaptive-work.js';
 import {playbookView,playbookAction,bindPlaybooks} from './playbooks.js';
 
@@ -479,7 +479,10 @@ export class AdaptiveWorkspace {
   #directExpiry;
   #directController;
   #directTurn;
+  #forgeExpiry;
+  #forgeController;
   #gitExpiry;
+  #referenceExpiry;
   #gitTrigger;
   #goalExpiry;
   #skillExpiry;
@@ -507,11 +510,13 @@ export class AdaptiveWorkspace {
     document.addEventListener('visibilitychange',()=>{
       if(!document.hidden&&this.#pane==='skills')this.#checkSkillExpiry();
       if(document.hidden&&this.#pane==='research'){this.#clearResource();this.#clearDirect(true)}
-      if(document.hidden&&this.#pane==='delivery')this.#clearGit();
+      if(document.hidden&&this.#pane==='delivery'){this.#clearGit();this.#clearReference()}
+      if(document.hidden&&this.#pane==='context')this.#clearForge();
     },{signal});
     window.addEventListener('blur',()=>{
       if(this.#pane==='research'){this.#clearResource();this.#clearDirect(true)}
-      if(this.#pane==='delivery')this.#clearGit();
+      if(this.#pane==='delivery'){this.#clearGit();this.#clearReference()}
+      if(this.#pane==='context')this.#clearForge();
     },{signal});
     dialog.addEventListener('cancel',event=>{event.preventDefault();this.close()});
     dialog.addEventListener('click',event=>{
@@ -614,6 +619,8 @@ export class AdaptiveWorkspace {
 
   close(restore=true){
     if(!this.#dialog)return;
+    this.#clearForge();
+    this.#clearReference();
     this.#clearGit();
     this.#clearResource();
     this.#clearDirect();
@@ -633,6 +640,8 @@ export class AdaptiveWorkspace {
 
   #switch(pane){
     if(!this.#binding?.panes.includes(pane)||this.#busy&&!this.#directController)return;
+    this.#clearForge();
+    this.#clearReference();
     this.#clearGit();
     this.#clearResource();
     this.#clearDirect();
@@ -661,8 +670,31 @@ export class AdaptiveWorkspace {
     const body=dialog.querySelector('.ad-body');
     const previous=body.querySelector('[data-ad-form="research-direct-review"]');
     if(state.researchDirect&&directRemaining(state.researchDirect)<=0)this.#clearDirect(true);
-    body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:pane==='playbooks'?playbookView:workView)(pane,state,tool)+
+    if(pane==='context'&&state.forgeReview){
+      const review=state.forgeReview,remaining=forgeRemaining(review);
+      clearTimeout(this.#forgeExpiry);
+      if(remaining<=0||document.hidden||!document.hasFocus()||!binding.current())this.#clearForge();
+      else this.#forgeExpiry=setTimeout(()=>{
+        if(this.#state!==state||state.forgeReview!==review)return;
+        this.#clearForge();
+        this.#message='Repository review expired. Compare tracked commits again to continue.';
+        this.#banner();
+      },remaining);
+    }
+    const presentation=pane==='delivery'&&binding.current()&&!document.hidden&&document.hasFocus()?
+      {...tool,operatorScope:binding.operatorScope}:tool;
+    body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:pane==='playbooks'?playbookView:workView)(pane,state,presentation)+
       (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
+    clearTimeout(this.#referenceExpiry);
+    const reference=body.querySelector('[data-operator-reference]');
+    if(reference){
+      const expires=state.delivery.reviewedChecks?.expiresAt;
+      if(expires)this.#referenceExpiry=setTimeout(()=>this.#clearReference(),Math.max(0,expires-Date.now()));
+      reference.ontoggle=()=>{
+        if(reference.isConnected&&(!binding.current()||document.hidden||!document.hasFocus()||expires&&expires<=Date.now()))
+          this.#clearReference();
+      };
+    }
     if(pane==='delivery')deliveryPaths(state,body.querySelector('[data-ad-form="delivery-save"]'));
     const slot=body.querySelector('[data-pull-window]'),proof=state.delivery?.proof,output=state.prepCorrelation;
     if(slot&&binding.canReadPull&&state.delivery?.status==='reviewed'&&proof?.current&&output?.schemaVersion===3){
@@ -710,7 +742,9 @@ export class AdaptiveWorkspace {
         this.#removeGoalOptions();
       },Math.max(0,options.expiresAt-Date.now()));
     }
-    if(researchDraft?.showDirect&&body.querySelector('[data-research-direct]')){
+    if(pane==='context'&&state.forgeReview){
+      body.querySelector('[data-forge-review]')?.focus();
+    }else if(researchDraft?.showDirect&&body.querySelector('[data-research-direct]')){
       body.querySelector('[data-research-direct]').focus();
     }else if(researchDraft?.showResource&&body.querySelector('[data-research-resources]')){
       body.querySelector('[data-research-resources]').focus();
@@ -795,6 +829,26 @@ export class AdaptiveWorkspace {
     clearTimeout(this.#researchExpiry);
     clearTimeout(this.#researchRenewal);
     this.#researchLease=undefined;
+  }
+
+  #clearReference(){
+    clearTimeout(this.#referenceExpiry);
+    if(this.#state?.delivery)delete this.#state.delivery.operatorReference;
+    this.#dialog?.querySelector('[data-operator-reference]')?.remove();
+  }
+
+  #clearForge(){
+    clearTimeout(this.#forgeExpiry);
+    this.#forgeController?.abort();
+    this.#forgeController=undefined;
+    if(this.#state){
+      delete this.#state.forgeReview;
+      delete this.#state.forgeObservation;
+    }
+    const panel=this.#dialog?.querySelector('[data-forge-review]');
+    if(panel?.contains(document.activeElement)&&document.hasFocus())
+      this.#dialog.querySelector('[data-ad-action="forge-review"]')?.focus({preventScroll:true});
+    panel?.remove();
   }
 
   #clearGit(){
@@ -897,7 +951,9 @@ export class AdaptiveWorkspace {
 
   #leaseResearch(turnId,start,wall){
     this.#cancelResearchLease();
-    const lease={turnId,until:start+privateLeaseMs,wallUntil:wall+privateLeaseMs};
+    const expiry=this.#state.research?.knowledgeValidUntil??0;
+    const lifetime=!Number.isSafeInteger(expiry)||expiry<0?0:expiry?Math.min(privateLeaseMs,expiry-wall):privateLeaseMs;
+    const lease={turnId,until:start+lifetime,wallUntil:wall+lifetime};
     const remaining=this.#researchRemaining(lease);
     if(remaining<=0){
       this.#purgeResearch('Private evidence expired. Search again.');
@@ -907,6 +963,8 @@ export class AdaptiveWorkspace {
     this.#researchExpiry=setTimeout(()=>{
       if(this.#researchLease===lease)this.#purgeResearch('Private evidence expired. Search again.');
     },remaining);
+    // A fresh read cannot extend a source's own validity window.
+    if(expiry&&expiry<=wall+privateLeaseMs)return;
     this.#researchRenewal=setTimeout(()=>void this.#checkResearch(lease),Math.max(1,Math.floor(remaining*.6)));
   }
 
@@ -934,6 +992,8 @@ export class AdaptiveWorkspace {
     if(this.#busy||!this.#dialog)return;
     if(!this.#binding.current()){this.close();return}
     const sequence=this.#sequence,binding=this.#binding,pane=this.#pane;
+    if(pane==='delivery'&&['delivery-refresh','delivery-save','prep-reversal-review','prep-reversal-apply','prep-runner-save',
+       'delivery-checked-save','delivery-review','delivery-repair-save','change-save','tap-save'].includes(action))this.#clearReference();
     const git=pane==='delivery'&&action.startsWith('delivery-git-');
     if(git&&['delivery-git-open','delivery-git-readback'].includes(action))
       this.#gitTrigger=this.#dialog.querySelector('[data-ad-action="'+action+'"]');
@@ -941,6 +1001,20 @@ export class AdaptiveWorkspace {
       clearTimeout(this.#gitExpiry);
       this.#dialog.querySelector('[data-git-checkout]')?.replaceChildren();
     }else if(pane==='delivery')this.#clearGit();
+    const forgeController=pane==='context'&&['forge-review','forge-read'].includes(action)?new AbortController():undefined;
+    if(pane==='context'){
+      // Consume the visible review immediately. The reducer takes its
+      // one-use handle synchronously, before any call can suspend.
+      clearTimeout(this.#forgeExpiry);
+      this.#dialog.querySelector('[data-forge-review]')?.remove();
+      if(forgeController){
+        this.#forgeController=forgeController;
+        const remaining=action==='forge-read'?forgeRemaining(this.#state.forgeReview):60_000;
+        this.#forgeExpiry=setTimeout(()=>{
+          if(this.#forgeController===forgeController)this.#clearForge();
+        },Math.max(0,remaining));
+      }
+    }
     const browsing=pane==='research'&&['research-sources','research-discover','research-resource-read'].includes(action);
     const direct=pane==='research'&&['research-direct-review','research-direct-read'].includes(action);
     const directController=direct?new AbortController():undefined;
@@ -997,6 +1071,8 @@ export class AdaptiveWorkspace {
     }
     const requireCurrent=()=>{
       if(sequence!==this.#sequence||!binding.current())throw Error('The workspace changed. Reopen the current view.');
+      if(forgeController&&(forgeController.signal.aborted||this.#forgeController!==forgeController||
+        document.hidden||!document.hasFocus()))throw Error('Review the repository selection again.');
       // Renewal can replace the lease while Chat is responding. A lost turn
       // or a gap in its lease must invalidate both the preview and the reply.
       if(browsingController?.signal.aborted)throw Error('Source request cancelled. Review the sources before trying again.');
@@ -1014,11 +1090,13 @@ export class AdaptiveWorkspace {
     };
     const call=async(op,input={})=>{
       requireCurrent();
+      if(op==='context.forgeApply'&&(document.hidden||!document.hasFocus()))
+        throw Error('Review the repository selection again.');
       const controller=op==='research.select'||op==='research.answer'||op==='goal.options'||op==='goal.resourcePreview'||op==='context.revisionPreview'||op==='delivery.changeSuggest'||op==='delivery.repairSuggest'?new AbortController():undefined;
       if(controller)this.#selectionController=controller;
       try{
         const scope=pane==='research'&&!action.startsWith('research-compare')?this.#state.researchScope:undefined;
-        const result=await binding.call(op,input,directController?.signal??browsingController?.signal??controller?.signal,scope);
+        const result=await binding.call(op,input,forgeController?.signal??directController?.signal??browsingController?.signal??controller?.signal,scope);
         requireCurrent();
         return result;
       }finally{
@@ -1047,7 +1125,7 @@ export class AdaptiveWorkspace {
         const pending=direct?{research:turn,shortlist:state.shortlist,researchDirect:state.researchDirect}:state;
         if(direct)delete state.researchDirect;
         await (pane==='context'||pane==='research'?knowledgeAction:pane==='playbooks'?playbookAction:workAction)(pane,pending,action,id,data,call,tool,binding);
-        if(browsing)requireCurrent();
+        if(browsing||forgeController)requireCurrent();
         if(direct){
           try{
             if((await call('research.check',{turnId:turn.turnId})).current!==true)throw Error();
@@ -1066,12 +1144,24 @@ export class AdaptiveWorkspace {
         }
         if(pane==='delivery'&&(state.delivery!==previous||action==='delivery-runner-assess'||action==='delivery-manifest'&&state.prepMode==='runner'))clearPreparation(state);
       }
-      if(privateSearch&&state.research?.turnId&&(state.research.results?.length||state.research.canBrowseResources||state.research.canReadDirect===true||state.teamSearch))
+      if(privateSearch&&state.research?.turnId&&(state.research.results?.length||state.research.canBrowseResources||state.research.canReadDirect===true||state.research.knowledgeSnapshot||state.teamSearch))
         this.#leaseResearch(state.research.turnId,start,wall);
       repaint=true;
     }catch(error){
       if(sequence!==this.#sequence)return;
       if(error.accessLost){this.close(false);binding.accessLost(error);return}
+      if(forgeController){
+        const cancelled=forgeController.signal.aborted;
+        this.#clearForge();
+        this.#message=cancelled?'Repository review cancelled or expired. Compare tracked commits again to continue.':
+          error.message||'Could not verify the repository selection. Review it again.';
+        return;
+      }
+      if(pane==='context'&&action==='forge-apply'){
+        this.#message='The update could not be confirmed. Refresh the project map before reviewing another change.';
+        return;
+      }
+      if(pane==='delivery')this.#clearReference();
       if(catalogRead&&filter&&filter.value!==query)return;
       if(pane==='delivery'&&['prep-runner-save','delivery-compare-confirm','delivery-patch-download','delivery-finish-partial','delivery-reverse-partial','change-send','change-save','tap-save','delivery-repair-send','delivery-repair-save','delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action))repaint=true;
       if(pane==='delivery'&&action.startsWith('prep-runner')){
@@ -1101,7 +1191,7 @@ export class AdaptiveWorkspace {
           input?.focus();
           return;
         }
-        this.#message=error.connectorPause||(action==='research-direct-review'?'Could not review the target. Check the port, provider, project and record number.':
+        this.#message=error.connectorPause||relayScopeMessage(error)||(action==='research-direct-review'?'Could not review the target. Check the port, provider, project and record number.':
           'Could not verify this record. The relay may have received the GET. Review again to retry.');
         return;
       }
@@ -1121,6 +1211,10 @@ export class AdaptiveWorkspace {
         else field.disabled=false;
       }
       if(sequence===this.#sequence&&this.#dialog){
+        if(forgeController&&this.#forgeController===forgeController){
+          clearTimeout(this.#forgeExpiry);
+          this.#forgeController=undefined;
+        }
         if(direct){
           clearTimeout(this.#directExpiry);
           this.#directController=undefined;

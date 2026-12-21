@@ -346,7 +346,7 @@ final class RigState {
                 sourceFiles.presentation.invalidateSuggestions(self,refreshPreferences:refreshPreferences)
             }
         }
-        let cancellable = ["goal.options","goal.resourcePreview","context.revisionPreview","research.select","research.answer","research.resources","research.resourceRead",
+        let cancellable = ["guide.journeyRead","context.forgeRead","discovery.inspect","onboarding.compare","onboarding.advice","goal.options","goal.resourcePreview","context.revisionPreview","research.select","research.answer","research.resources","research.resourceRead",
                            "research.directReview","research.directRead","incident.metricReview","incident.metricRead","incident.updates",
                            "incident.pagerReview","incident.pagerRead","incident.logReview","incident.logRead","delivery.pullReview","delivery.pullRead","delivery.actionsReview","delivery.actionsRead","delivery.branchReview","delivery.branchRead",
                            "assistant.drive","assistant.command","assistant.focus","assistant.panelGuide","delivery.changeSuggest","delivery.repairSuggest"]

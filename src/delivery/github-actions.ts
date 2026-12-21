@@ -3,6 +3,7 @@ import {isGitObjectId} from './git-index.ts';
 import type {readBranchPolicy} from './correlation.ts';
 
 type Target = ReturnType<typeof readBranchPolicy>['target'];
+type RunTarget = Pick<Target,'provider'|'accountId'|'repoId'|'repository'|'pullRequestId'|'base'|'head'|'baseCommit'|'headCommit'>;
 const maxJobs = 96;
 
 function positive(value: unknown, max = Number.MAX_SAFE_INTEGER): number {
@@ -20,7 +21,7 @@ function timestamp(value: unknown): number {
   return time;
 }
 
-function checkRepository(repo: unknown, target: Target, api: string, full: boolean) {
+function checkRepository(repo: unknown, target: RunTarget, api: string, full: boolean) {
   if (!isRecord(repo) || String(positive(repo.id)) !== target.repoId ||
       ((full || repo.full_name !== undefined) && repo.full_name !== target.repository) ||
       ((full || repo.owner !== undefined) && (!isRecord(repo.owner) || String(positive(repo.owner.id)) !== target.accountId ||
@@ -30,7 +31,7 @@ function checkRepository(repo: unknown, target: Target, api: string, full: boole
     fail(400, 'The GitHub repository or owner differs from the review target.');
 }
 
-function checkPullRequest(run: Data, target: Target, api: string) {
+function checkPullRequest(run: Data, target: RunTarget, api: string) {
   if (target.provider !== 'github' || !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(target.repository) ||
       run.event !== 'pull_request' || !Array.isArray(run.pull_requests) || run.pull_requests.length !== 1)
     fail(400, 'Choose a GitHub Actions run for one same-repository pull request.');
@@ -99,6 +100,12 @@ function outcome(row: Data) {
 }
 
 export function readGitHubRun(run: unknown, target: Target, observedAt: number) {
+  return readGitHubRunFields(run,target,observedAt);
+}
+
+// Native readback supplies repository and commit identities only. Snapshot
+// imports above continue to require the complete reviewed policy target.
+export function readGitHubRunFields(run: unknown, target: RunTarget, observedAt: number) {
   if (!isRecord(run)) fail(400, 'Supply the GitHub Actions workflow run.');
   const api = 'https://api.github.com/repos/'+target.repository;
   checkPullRequest(run, target, api);

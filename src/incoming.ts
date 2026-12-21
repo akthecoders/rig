@@ -12,6 +12,7 @@ import {Fault} from './registry.ts';
 import {enrolledEventOrigin,matchesEnrollment,validateInbound,type InboundAdmission} from './incident-feed.ts';
 import {assessSignals} from './incident-signals.ts';
 import {incidentInstant,millisecondsToNs} from './incident-time.ts';
+import {prepareAssignment} from './incoming-assignment.ts';
 
 const observedSources=`FROM provider_incident_observations o JOIN incoming_receipts r USING(project_id,event_key)
   JOIN incoming_inputs i ON i.project_id=o.project_id AND i.file_id=o.file_id
@@ -79,11 +80,11 @@ export function providerHistory(db:DatabaseSync,p:string,ctx:Data){
   // A task can retain at most 128 visible snapshots. Assess all retained
   // reports so older receipts with newer provider times remain represented.
   const reports=db.prepare(`SELECT o.file_id AS fileId,o.transition,o.reported_at AS reportedAt,r.created AS receivedAt
-    ${observedSources} AND r.session_id=? AND f.kind='pager' ORDER BY o.rowid DESC`).all(p,ctx.workItemId,ctx.taskId,ctx.principalId,ctx.sessionId) as Report[];
+    ${observedSources} AND r.session_id=? AND f.kind='pager' ORDER BY r.rowid DESC`).all(p,ctx.workItemId,ctx.taskId,ctx.principalId,ctx.sessionId) as Report[];
   if(!reports.length)return;
   const signals=db.prepare(`SELECT o.file_id AS fileId,o.transition,o.reported_at AS reportedAt,r.created AS receivedAt,f.content AS body
     ${observedSources} AND r.session_id=? AND f.kind IN ('metrics','logs','release') AND o.transition=('evidence.'||f.kind)
-    ORDER BY o.rowid DESC`).all(p,ctx.workItemId,ctx.taskId,ctx.principalId,ctx.sessionId) as (Report&{body:string})[];
+    ORDER BY r.rowid DESC`).all(p,ctx.workItemId,ctx.taskId,ctx.principalId,ctx.sessionId) as (Report&{body:string})[];
   const now=Date.now(),assessment=assessReports(reports,now),telemetry=assessSignals(signals,now,assessment.latestReportedAt);
   return {total:reports.length,observations:reports.slice(0,12),assessment:telemetry?{...assessment,telemetry,
     summary:assessment.summary+' '+telemetry.summary,
@@ -148,7 +149,6 @@ function privateIntakeKey(db:DatabaseSync,p:string,actor:string,legacy:string,ha
 
 function initialAnalysis(db:DatabaseSync,p:string,e:Data,kind:string,primary:string|undefined,records:Data[],ctx:Data,
   enrollment?:InboundAdmission){
-  const {sessionId}=ctx;
   // An enrolled event grants one bounded window on its own supplied inputs.
   // An event type is descriptive, never an operation or permission.
   const runtime=goals(db,p,ctx,()=>[]);
@@ -172,12 +172,21 @@ function initialAnalysis(db:DatabaseSync,p:string,e:Data,kind:string,primary:str
     enrollment?.check();
     if(preview.previewId)runtime.handle('goal.start',{goalId:created.goalId,expectedRevision:preview.revision,previewId:preview.previewId});
   }
+}
+
+// A retained non-trigger or an earlier event is evidence only. Even a
+// first receipt needs a pinned card for the timeline, without opening a
+// research goal or granting a read window for the historical transition.
+function intakeCard(db:DatabaseSync,e:Data,kind:string,primary:string|undefined,records:Data[],ctx:Data,history?:string){
+  const ticket=primary?records.find(row=>row.kind===primary):undefined;
   if(ticket){
+    const {sessionId}=ctx;
     const investigationId=randomUUID(),fileIds=records.map(row=>row.fileId);
     const sources=records.map(row=>ctx.resolveSource(snapshotEvidenceId(row,sessionId)));
     const card={schemaVersion:1,cardId:investigationId,purpose:kind,sources,
       ...proposal(kind,{title:e.title,reference:e.reference,objective:e.title},records),
       reviewed:records.map(({fileId,revision,baseDigest,draftRevision})=>({fileId,revision,baseDigest,draftRevision}))};
+    if(history)card.summary='The first retained report described '+history+'. No automatic research started. Review the timeline for the latest state.';
     recordIncomingAnalysis(db,ctx,{ticketFileId:ticket.fileId,fileIds,investigationId,card});
   }
 }
@@ -196,8 +205,15 @@ export function deliver(db:DatabaseSync,p:string,actor:string,event:Data,origin:
   // never in caller-controlled CloudEvent data. Bind across reviewed event
   // types only within the same device, project generation and loopback bridge.
   const provider=enrollment?.provider;
-  let caseKey:string|undefined, key:string, hash:string;
-  if(provider){
+  let caseKey:string|undefined,key:string,hash:string|undefined;
+  let assignment:ReturnType<typeof prepareAssignment>;
+  if(enrollment?.assignment){
+    if(provider||enrollment.historyOnly||enrollment.purpose!=='feature'||enrollment.type!=='task.assigned')
+      fail(403,'Assignment scope is unavailable.');
+    assignment=prepareAssignment(db,p,actor,envelope,enrollment.source,enrollment.assignment);
+    if(!assignment)return false;
+    key=assignment.key;
+  }else if(provider){
     const identity=db.prepare(`SELECT s.profile_id,s.device_id,s.generation AS profile_generation,r.generation AS checkout_generation
       FROM store_identity s JOIN root_identity r ON r.project_id=? WHERE s.principal_id=?`).get(p,actor);
     if(!identity||enrollment?.purpose!=='incident')fail(403,'Provider incident scope is unavailable.');
@@ -226,9 +242,9 @@ export function deliver(db:DatabaseSync,p:string,actor:string,event:Data,origin:
     e.type==='incident.triggered'?'incident':'feature';
   const primary=kind==='incident'?'pager':kind==='feature'?'ticket':undefined;
   if(primary&&!provider?.signal&&!e.inputs.some((input:Data)=>input.kind===primary))fail(400,'The event is missing its enrolled primary input.');
-  const existing=caseKey?db.prepare(`SELECT r.work_item_id AS workItemId,r.task_id AS taskId,r.session_id AS sessionId
+  const existing=assignment?.existing??(caseKey?db.prepare(`SELECT r.work_item_id AS workItemId,r.task_id AS taskId,r.session_id AS sessionId
     FROM provider_incident_observations o JOIN incoming_receipts r USING(project_id,event_key)
-    WHERE o.project_id=? AND o.case_key=? LIMIT 1`).get(p,caseKey):undefined;
+    WHERE o.project_id=? AND o.case_key=? LIMIT 1`).get(p,caseKey):undefined);
   const {workItemId,taskId,sessionId}=existing??openIncoming(db,p,actor,e,kind);
   const ctx=context({workItemId,taskId,sessionId}),files=sourceWorkspace(db,p,{...ctx,inbound:true});
   const records:Data[]=e.inputs.map((input:Data,i:number)=>{
@@ -237,16 +253,23 @@ export function deliver(db:DatabaseSync,p:string,actor:string,event:Data,origin:
     db.prepare('INSERT INTO incoming_inputs VALUES(?,?,?,?)').run(p,row.fileId,workItemId,taskId);
     return row;
   });
-  if(!existing)initialAnalysis(db,p,e,kind,primary,records,ctx,enrollment);
+  if(!existing){
+    if(!enrollment?.historyOnly)initialAnalysis(db,p,e,kind,primary,records,ctx,enrollment);
+    intakeCard(db,e,kind,primary,records,ctx,enrollment?.historyOnly?envelope.type:undefined);
+  }
   enrollment?.check();
   const now=Date.now();
+  if(assignment)hash=assignment.hash({workItemId,taskId,sessionId},records);
+  if(!hash)stale();
   db.prepare('INSERT INTO incoming_receipts VALUES(?,?,?,?,?,?,?)').run(p,key,hash,workItemId,taskId,sessionId,now);
+  assignment?.record(records);
   if(provider&&caseKey){
     db.prepare('INSERT INTO provider_incident_observations(project_id,event_key,case_key,file_id,transition,reported_at) VALUES(?,?,?,?,?,?)')
       .run(p,key,caseKey,records[0].fileId,provider.signal?'evidence.'+provider.signal.kind:envelope.type,provider.reportedAt);
   }
   enrollment?.charge?.();
-  const eventKind=existing?'incident.observed':kind==='local'?'goal.received':kind==='incident'?'incident.diagnosed':'task.received';
+  const eventKind=kind==='local'?'goal.received':kind!=='incident'?'task.received':
+    existing||enrollment?.historyOnly?'incident.observed':'incident.diagnosed';
   db.prepare('INSERT INTO device_events(project_id,kind,subject,revision,created) VALUES(?,?,?,?,?)')
     .run(p,eventKind,taskId,ctx.taskRevision,now);
   return true;

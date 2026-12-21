@@ -12,23 +12,29 @@ struct GuidePageAddress: Equatable, Sendable {
         let remainder = text.dropFirst(prefix.count)
         guard let slash = remainder.firstIndex(of:"/"), let port = Int(remainder[..<slash]),
               (1024...65535).contains(port), remainder[..<slash] == String(port) else { return nil }
-        var path = remainder[slash...].dropFirst()
+        guard Self.simplePath(String(remainder[slash...])),
+              let parsed = URL(string:text,encodingInvalidCharacters:false),
+              parsed.absoluteString == text, parsed.scheme == "http", parsed.host == "127.0.0.1",
+              parsed.port == port, parsed.user == nil, parsed.password == nil,
+              parsed.query == nil, parsed.fragment == nil else { return nil }
+        url = parsed
+    }
+
+    static func simplePath(_ input:String) -> Bool {
+        guard input.hasPrefix("/") else { return false }
+        var path = input.dropFirst()
         if !path.isEmpty {
-            guard path.first != "/", !path.contains("//") else { return nil }
+            guard path.first != "/", !path.contains("//") else { return false }
             if path.last == "/" { path.removeLast() }
             for segment in path.split(separator:"/",omittingEmptySubsequences:false) {
                 guard (1...80).contains(segment.count), segment.first != ".", segment.last != ".",
                       !segment.contains(".."), segment.utf8.allSatisfy({
                           (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ||
                               $0 == 45 || $0 == 46 || $0 == 95
-                      }) else { return nil }
+                      }) else { return false }
             }
         }
-        guard let parsed = URL(string:text,encodingInvalidCharacters:false),
-              parsed.absoluteString == text, parsed.scheme == "http", parsed.host == "127.0.0.1",
-              parsed.port == port, parsed.user == nil, parsed.password == nil,
-              parsed.query == nil, parsed.fragment == nil else { return nil }
-        url = parsed
+        return true
     }
 
     var request: URLRequest {
@@ -72,7 +78,7 @@ struct GuidePageReadBuffer {
     private var data = Data()
     private var rejected = false
 
-    init?(_ response: URLResponse, for address: GuidePageAddress) {
+    init?(_ response: URLResponse, for address: GuidePageAddress, journey:Bool = false) {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.url?.absoluteString == address.url.absoluteString,
               let type = http.value(forHTTPHeaderField:"Content-Type"),
@@ -82,6 +88,9 @@ struct GuidePageReadBuffer {
               ["Location","Refresh","Content-Range","Content-Disposition"].allSatisfy({
                   http.value(forHTTPHeaderField:$0) == nil
               }) else { return nil }
+        if journey && ["Set-Cookie","Set-Cookie2","WWW-Authenticate","Proxy-Authenticate",
+                       "Authentication-Info","Proxy-Authentication-Info","Content-Location","Upgrade"]
+            .contains(where:{ http.value(forHTTPHeaderField:$0) != nil }) { return nil }
         if let length = http.value(forHTTPHeaderField:"Content-Length") {
             guard http.value(forHTTPHeaderField:"Transfer-Encoding") == nil, let count = Int(length),
                   length.utf8.allSatisfy({ (48...57).contains($0) }), (1...WebGuideImportedPage.byteLimit).contains(count)
@@ -117,13 +126,15 @@ struct GuidePageReadBuffer {
 final class GuidePageRead: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     typealias Completion = @MainActor @Sendable (Data?) -> Void
     private let address: GuidePageAddress
+    private let journey: Bool
     private let lock = NSLock()
     private var session: URLSession?
     private var buffer: GuidePageReadBuffer?
     private var completion: Completion?
 
-    @MainActor init(_ address: GuidePageAddress, completion: @escaping Completion) {
+    @MainActor init(_ address: GuidePageAddress, journey:Bool = false, completion: @escaping Completion) {
         self.address = address
+        self.journey = journey
         self.completion = completion
         super.init()
         let session = URLSession(configuration:GuidePageAddress.configuration,delegate:self,delegateQueue:nil)
@@ -161,7 +172,7 @@ final class GuidePageRead: NSObject, URLSessionDataDelegate, @unchecked Sendable
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         let allow = lock.withLock {
             guard session === self.session, buffer == nil,
-                  let accepted = GuidePageReadBuffer(response,for:address) else { return false }
+                  let accepted = GuidePageReadBuffer(response,for:address,journey:journey) else { return false }
             buffer = accepted
             return true
         }

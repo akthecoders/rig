@@ -72,15 +72,15 @@ export function directReviewFields(target:DirectTarget) {
   return fields;
 }
 
-const read=(target:DirectTarget,signal:AbortSignal)=>relayBytes(target.port,path(target),signal);
+const read=(target:DirectTarget,signal:AbortSignal,scope?:string)=>relayBytes(target.port,path(target),signal,scope);
 
-export async function readDirect(input: DirectTarget, abort?: AbortSignal) {
+export async function readDirect(input: DirectTarget, abort?: AbortSignal, scope?:string) {
   const target = directTarget(input);
   const timeout = AbortSignal.timeout(4000);
   const signal = abort ? AbortSignal.any([abort, timeout]) : timeout;
   try {
     signal.throwIfAborted();
-    const bytes = await read(target, signal);
+    const bytes = await read(target, signal, scope);
     signal.throwIfAborted();
     const raw = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
     const record = projectRecord(target, decodeIntegerRecord(raw));
@@ -102,14 +102,14 @@ export async function readDirect(input: DirectTarget, abort?: AbortSignal) {
 
 // A relay envelope containing the two branch reads and protection metadata
 // is deliberately distinct from the narrative returned by readDirect.
-export async function readPullObservation(input:DirectTarget,basis:PullBasis,abort:AbortSignal){
+export async function readPullObservation(input:DirectTarget,basis:PullBasis,abort:AbortSignal,scope?:string){
   const target=directTarget(input);
   if(target.provider!=='github_pull'||target.project!==basis.target.repository||
     String(target.number)!==basis.target.pullRequestId)invalid();
   const signal=AbortSignal.any([abort,AbortSignal.timeout(4000)]);
   try{
     signal.throwIfAborted();
-    const bytes=await read(target,signal);
+    const bytes=await relayBytes(target.port,path(target),signal,scope,'pull');
     signal.throwIfAborted();
     const raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
     return comparePullObservation(basis,decodeIntegerRecord(raw));

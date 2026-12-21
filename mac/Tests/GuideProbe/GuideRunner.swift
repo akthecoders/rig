@@ -84,6 +84,7 @@ enum DriverError: Error { case notReady }
             do {
                 if ["--assistant","--speech-panel","--active-screen"].contains(CommandLine.arguments.dropFirst().first ?? "") { try await runAssistant() }
                 else if CommandLine.arguments.dropFirst().first == "--teaching" { try await runTeaching() }
+                else if CommandLine.arguments.dropFirst().first == "--settings" { try await runSettings() }
                 else if CommandLine.arguments.dropFirst().first == "--loopback" { try await runLoopback() }
                 else { try await runPanel() }
                 print("Passed native guide"); exit(0)
@@ -791,19 +792,25 @@ enum DriverError: Error { case notReady }
         try require(opened==1 && guide.grant==nil)
         session.detach()
         try require(session.verifiedURL==nil && !session.isVisible(.overview))
+        try await runSettings(other)
+    }
+    // This probe only checks the nonpersistent WebKit document. The standalone
+    // path never opens a window, requests foreground authority or drives input.
+    func runSettings(_ host:NSWindow? = nil) async throws {
         let settings = NativeSettingsSession()
         defer { settings.close() }
-        await settings.start { _ in }
+        await settings.start(initialSection:"connectors") { _ in }
         let settingsPage = try require(settings.web)
-        other.contentView = settingsPage
+        host?.contentView = settingsPage
+        if host == nil { settingsPage.frame = NSRect(x:0,y:0,width:950,height:740) }
         var initialized = false
         for _ in 0..<100 {
             if settings.unavailable { break }
-            let ready = try? await settingsPage.evaluateJavaScript("document.querySelector('#settings-content')?.hidden === false && document.querySelectorAll('#route-fields .route').length === 7")
+            let ready = try? await settingsPage.evaluateJavaScript("document.querySelector('#settings-content')?.hidden === false && document.querySelectorAll('#route-fields .route').length === 8 && document.querySelector('#route-embed') && document.activeElement.closest('section')?.id === 'connectors'")
             if ready as? Bool == true { initialized = true; break }
             try await Task.sleep(for:.milliseconds(60))
         }
-        try require(initialized && !settings.unavailable, "Settings should render seven roles in the native sheet")
+        try require(initialized && !settings.unavailable, "Settings should render all eight roles, including the optional embedding comparison, in the native sheet")
         try require(!settingsPage.configuration.websiteDataStore.isPersistent)
     }
 }

@@ -528,7 +528,7 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       default:return fail(400,'Unknown project context operation.');
     }
   }
-  function evidence(metadataOnly=false):Data[]{
+  function evidence(metadataOnly=false,researchCoverage=false):Data[]{
     const current=bindings();
     const admitted=current.filter(binding=>binding.expiresAt===null||binding.expiresAt>Date.now());
     const sources=new Map(admitted.map(b=>[b.id,b]));
@@ -537,12 +537,25 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       length(CAST(b.content AS BLOB)) AS bytes FROM adaptive_map_files f JOIN adaptive_map_blobs b
       ON b.project_id=f.project_id AND b.principal=f.principal AND b.source_id=f.source_id AND b.id=f.blob_id
       WHERE f.project_id=? AND f.principal=? ORDER BY f.source_id,f.path`).all(Number(metadataOnly),...scoped);
-    return files.flatMap(file=>{
+    const rows:Data[]=files.flatMap(file=>{
       const source=sources.get(String(file.source_id));
       if(!source||source.mode!=='snapshot')return [];
       return [{id:String(file.evidence_id),name:String(file.path),sourceId:source.id,kind:'file',text:String(file.snippet),
+        ...(metadataOnly&&researchCoverage&&{sourceVersion:source.version,expiresAt:source.expiresAt}),
         revision:hash(source.revision,file.id),bytes:Number(file.bytes),partial:source.gaps.length!==0}];
     });
+    // A snapshot with gaps can have zero readable files. Research needs
+    // that coverage signal even though there is no passage to retrieve.
+    if(metadataOnly&&researchCoverage){
+      const present=new Set(rows.map(row=>row.sourceId));
+      for(const source of admitted){
+        if(source.mode!=='snapshot'||!source.gaps.length||present.has(source.id))continue;
+        rows.push({id:source.id,name:'',sourceId:source.id,kind:'coverage',text:'',bytes:0,
+          sourceVersion:source.version,expiresAt:source.expiresAt,
+          revision:hash(source.revision,source.version,source.gaps),partial:true,coverageOnly:true});
+      }
+    }
+    return rows;
   }
   function read(evidenceId:string):Data|null{
     const file=db.prepare(`SELECT f.source_id,f.path,b.id,b.content,s.binding

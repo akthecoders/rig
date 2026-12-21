@@ -4235,3 +4235,68 @@ test('review blocks reversed stages and contradictory repair evidence without im
   await assert.rejects(repair(failed,late),{code:'REPAIR_BASIS'});
   await assert.rejects(repair(failed,await report('baseline',at,'passed')),{code:'REPAIR_BASIS'});
 });
+
+test('research withholds model review and claims on a consulted map gap including an empty snapshot',async t=>{
+  const {call,bind}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),research:{
+    route:()=>({revision:'1',model:'observer',destination:'http://127.0.0.1:9999/message'}),
+    select:async()=>assert.fail(),answer:async()=>assert.fail()
+  }});
+  const source=await bind('Ownership');
+  await call('context.refresh',{...source,revision:'one',files:[{path:'owner.md',text:'Compass is owned by Azure.'}]});
+  const other=await bind('Operations');
+  const ask=()=>call('research.open',{question:'Who owns Compass?',mode:'context'});
+  let current=await call('context.refresh',{...other,revision:'two',gaps:['Missing repository'],files:[]});
+  const update=(next:Data)=>call('context.refresh',{sourceId:other.sourceId,version:current.source.version,
+    generation:current.generation,...next});
+  for(const gap of ['empty','unmatched']){
+    const denied=await ask();
+    assert.equal(denied.incompleteSnapshot,true,gap);
+    assert.equal(denied.status,'partial');
+    assert.equal(denied.answer.kind,'abstain');
+    assert.match(denied.reason,/coverage is incomplete/);
+    assert.equal(denied.canReview,undefined);
+    assert.equal(denied.canAnswer,undefined);
+    assert.equal(denied.results.length,1);
+    assert.doesNotMatch(JSON.stringify(denied),/Missing repository/);
+    await assert.rejects(call('research.review',{turnId:denied.turnId,purpose:'answer'}));
+    if(gap==='empty')current=await update({revision:'three',gaps:['Missing repository'],files:[{path:'map.md',text:'Aster'}]});
+  }
+  current=await update({revision:'three',gaps:[]});
+  const reviewed=await ask();
+  assert.equal(reviewed.incompleteSnapshot,undefined);
+  assert.equal(reviewed.canAnswer,true);
+  const before=await call('research.review',{turnId:reviewed.turnId,purpose:'answer'});
+  current=await update({revision:'three',expiresAt:Date.now()+60000});
+  await assert.rejects(call('research.answer',{turnId:reviewed.turnId,previewId:before.previewId,
+    previewDigest:before.previewDigest}),{status:409});
+});
+
+test('research proof rechecks unmatched content and source authority after selection without another ranking',async t=>{
+  let mode='bytes';
+  const text='Compass is owned by Azure.',other='Granite other note.......';
+  const {call,bind,db}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),research:{
+    route:()=>({revision:'1',model:'observer',destination:'https://observer.invalid/chat'}),
+    select:async()=>assert.fail(),
+    async answer(_dest,_input,_signal,recheck){
+      recheck();
+      if(mode==='bytes'){
+        const row=db().prepare('UPDATE adaptive_map_blobs SET content=? WHERE content=?').run('Compass is owned by Rose.',other);
+        assert.equal(row.changes,1);
+      }else{
+        const items=await call('context.list');
+        await call('context.refresh',{sourceId:source.sourceId,version:items.sources[0].version,
+          generation:items.generation,revision:'one',expiresAt:Date.now()+60000});
+      }
+      return {raw:JSON.stringify({version:1,text,citations:[{id:'p1',quote:text}]}),model:'observer',usedFallback:false};
+    }
+  }});
+  const source=await bind('Ownership');
+  await call('context.refresh',{...source,revision:'one',files:[{path:'owner.md',text},{path:'extra.md',text:other}]});
+  for(mode of ['bytes','grant']){
+    const {turnId}=await call('research.open',{question:'Who owns Compass?'});
+    const {previewId,previewDigest}=await call('research.review',{turnId,purpose:'answer'});
+    await assert.rejects(call('research.answer',{turnId,previewId,previewDigest}),{status:409});
+    if(mode==='bytes')assert.equal(db().prepare('UPDATE adaptive_map_blobs SET content=? WHERE content=?')
+      .run(other,'Compass is owned by Rose.').changes,1);
+  }
+});

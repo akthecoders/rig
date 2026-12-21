@@ -18,7 +18,7 @@ export type ResearchAdvisor={
 // review, including the fallback destination if one is active.
 export function shortlist(result:Data,question:string,route?:ResearchRoute,answer=false){
   const hits:Data[]=result.results;
-  if(!route||!answer&&result.answer?.kind!=='abstain'||result.truncated||!hits.length||hits.length>16||
+  if(!route||!answer&&result.answer?.kind!=='abstain'||result.truncated||result.incompleteSnapshot||!hits.length||hits.length>16||
     new Set(hits.map(h=>h.projectId)).size!==1||sensitiveModelInput(question))return;
   if(hits.some(h=>!['private','context'].includes(h.tier)||h.tier==='context'&&h.coverage!=='complete'||
       h.compare||h.competingPassages||typeof h.excerpt!=='string'||h.excerpt.includes('…')||

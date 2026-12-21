@@ -24,7 +24,7 @@ import {observationReviews} from './direct/observations.ts';
 import {directResearch} from './direct/research.ts';
 import {parseSelection} from './retrieval/selection.ts';
 import {shortlist,parseResearchAnswer} from './retrieval/shortlist.ts';
-import {research,verifyResearchBasis,followPrivateResearch,type ResearchTurn} from './research.ts';
+import {research,verifyResearchBasis,verifyReviewedResearch,followPrivateResearch,type ResearchTurn} from './research.ts';
 import {stagedResearch,isStagedResearch,type StagedResearchTurn} from './context/research-stages.ts';
 import {createRevisionMonitor} from './context/revision-monitor.ts';
 import {createRepoTracking} from './context/tracking.ts';
@@ -314,7 +314,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   }
   function mapped(projectId:string,contextId:string){
     const context=projectContext(db,projectId,actor,contextId);
-    return context.evidence(true).map(row=>({...row,complete:!row.partial,read:()=>{
+    return context.evidence(true,true).map(row=>({...row,complete:!row.partial,read:()=>{
       const hit=context.read(row.id);
       if(!hit||hit.revision!==row.revision)stale();
       return hit.text as string;
@@ -341,7 +341,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       old.abort.abort();
     }
   }
-  // Reconstruct from the same authorized search before and after inference.
+  // Reconstruct the reviewed passages at preview and confirmation. Verify the
+  // same heads, bounded content and route at each inference boundary.
   // The preview handle contains only a digest, never the excerpts or provider reply.
   async function reviewEvidence(op:string,p:string|undefined,a:Data,signal?:AbortSignal){
     const advisor=workModels?.research;
@@ -369,7 +370,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const eligible=()=>eligibleResearchProjects(p);
       const snapshot=(key:string)=>mapped(key,contextId);
       // Reprojection verifies the saved heads and every previously
-      // consulted map as part of the same read. Repeat it at each send boundary.
+      // consulted map as part of the same read.
       const result=research(db,actor,'research.recheck',{mode:turn.mode},p,eligible,snapshot,turn,()=>turnId);
       const review=shortlist(result,turn.question,advisor.route(),answering);
       if(!review||review.basis!==expectedBasis)stale();
@@ -390,12 +391,17 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     delete turn.pendingReview;
     if(ticket.previewDigest!==a.previewDigest||ticket.answering!==answering)stale();
     const review=current();
+    const routePin=digest(review.route);
     const flight={previewId:a.previewId,abort:new AbortController(),turn};
     activeResearch.set(turnId,flight);
     const outbound=signal?AbortSignal.any([signal,flight.abort.signal]):flight.abort.signal;
     const recheck=()=>{
       if(activeResearch.get(turnId)!==flight||turn.reviewGeneration!==a.previewId)stale();
-      current();
+      outbound.throwIfAborted();
+      resolve(contextId,'context','');
+      if(resolve(turnId,'research',contextId)!==turn||turn.filter!==p||
+         digest(advisor.route()??null)!==routePin||(answering?turn.answerBasis:turn.reviewBasis)!==expectedBasis)stale();
+      verifyReviewedResearch(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId));
     };
     try{
       let rejected=false;

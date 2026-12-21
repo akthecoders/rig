@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='d567380647661e8b399bb7402fbf6caf18805f85';
+export const revision='f0cbd9083e123d3e990e87eb6ab6bf3737128fea';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -93,7 +93,7 @@ export const register=[
     'Obtain independent review and scoped authority, then implement and qualify a supervisor for actual project commands.',
     'src/isolation.ts src/isolation/ src/gate.ts'),
   row('F22',delivery,'Autonomous code and test loop','missing',
-    'Rig drafts changes, checks selected source types and reviews supplied test results.',
+    'Rig drafts changes and checks supplied receipts for phase order and independent observers before linking a repair.',
     'Run the project tests and independent checks under F21, diagnose a failure and retest a repair inside the worker.',
     'src/delivery/index.ts src/delivery/change.ts src/delivery/typecheck.ts src/delivery/check-evidence.ts src/isolation/'),
   row('F23',delivery,'Approved checkout writes','missing',
@@ -117,13 +117,13 @@ export const register=[
     'Actual website actions and remote origins still require separate authority and engineering. A reviewed local read cannot submit a form.',
     'mac/Sources/HarnessMac/GuidePageRead.swift mac/Sources/HarnessMac/GuidePageReadReview.swift mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/LocalGuideSite.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift'),
   row('F28',ops,'Live engineering integrations','partial',
-    'Accept scoped event feeds, revision observations, metric exports, MCP resources and exact direct issue and pull request records on loopback.',
+    'Read a reviewed Prometheus window from a local relay and flag ambiguous or missing samples. Accept scoped event feeds, revision observations, MCP resources and direct issue and pull request records.',
     'Connect named ticket, Git, paging, log and metrics sources and verify each provider independently.',
-    'src/direct/ src/incident-feed.ts src/provider-intake.ts src/incident-envelope.ts src/context/revision-bridge.ts src/lab/manifest.ts src/service-inputs.ts'),
-  row('F29',delivery,'Publish a PR and observe CI','missing',
-    'Private proposal and external receipt comparison logic exists.',
-    'Implement controlled submission and destination readback with explicit repository authority and recovery for an uncertain result.',
-    'src/delivery/forge.ts src/delivery/correlation.ts src/delivery/index.ts'),
+    'src/direct/ src/studio-observations.ts ui/workspace/observations.js mac/Sources/HarnessMac/PrometheusRead.swift src/incident-feed.ts src/provider-intake.ts src/incident-envelope.ts src/context/revision-bridge.ts src/lab/manifest.ts src/service-inputs.ts'),
+  row('F29',delivery,'Publish a PR and observe CI','partial',
+    'Review one exact pull request read through a local relay. Cross-check the private proof, current branch tips, protection and selected CI. Refuse changed or ambiguous evidence.',
+    'Submission, independent provider receipts and recovery after an uncertain write still need explicit repository authority. A readback cannot prove submission.',
+    'src/delivery/forge.ts src/delivery/correlation.ts src/delivery/index.ts src/delivery/pull-observation.ts src/direct/observations.ts src/studio-observations.ts ui/workspace/observations.js mac/Sources/HarnessMac/PullReadback.swift'),
   row('F30',ops,'Service recovery and rollout','partial',
     'Recover a controlled service with a separate authority journal. A stale directory, lost organization row or revoked grant blocks access even after a restart.',
     'Complete independent service failover and staging observation paths, then exercise agreed recovery limits.',

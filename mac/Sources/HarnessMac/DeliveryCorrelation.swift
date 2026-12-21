@@ -3,12 +3,20 @@ import SwiftUI
 // Only the bounded projection returned by delivery.correlate is displayed.
 // The CI snapshot itself stays in Files.
 struct GitHubActionsSnapshot {
+    struct Attempt:Identifiable {
+        let id, jobs, bases:Int
+        let result:String
+        let updated:Date
+    }
+    let history:[Attempt]
+    let build:Record
     let runID, workflowID, status:String
     let conclusion:String?
     let attempt, pages, jobs, testedBases:Int
 
     init?(_ row:Record) {
-        guard row.str("source") == "github_actions", row.int("schemaVersion") == 1,
+        let version = row.int("schemaVersion")
+        guard row.str("source") == "github_actions", [1,2].contains(version),
               row.str("origin") == "supplied_snapshot", !row.str("status").isEmpty,
               [row.str("runId"),row.str("workflowId")].allSatisfy({ id in
                   guard let n = Int(id) else { return false }
@@ -17,6 +25,40 @@ struct GitHubActionsSnapshot {
               let bases = row["suppliedTestedBases"] as? Int, (0...count).contains(bases),
               (1...count).contains(row.int("pages")), (1...32).contains(row.int("attempt")),
               row["conclusion"] is NSNull || !row.str("conclusion").isEmpty else { return nil }
+        var entries = [Attempt]()
+        let supplied = row.obj("build")
+        if version == 1 {
+            guard row["history"] == nil, row["build"] == nil else { return nil }
+        } else {
+            guard let attempts = row["history"] as? [Record], (1...32).contains(attempts.count) else { return nil }
+            var last = 0, pageTotal = 0
+            for (i,step) in attempts.enumerated() {
+                let end = step.int("updatedAt"), start = step.int("startedAt")
+                let jobs = step.int("totalCount"), pages = step.int("pages")
+                guard step.int("attempt") == i+1, start > 0, start >= last, end >= start, end > last,
+                      (1...96).contains(jobs), (1...jobs).contains(pages),
+                      let tested = step["suppliedTestedBases"] as? Int, (0...jobs).contains(tested),
+                      !step.str("status").isEmpty, step["conclusion"] is NSNull || !step.str("conclusion").isEmpty
+                else { return nil }
+                entries.append(Attempt(id:i+1,jobs:jobs,bases:tested,result:step["conclusion"] as? String ?? step.str("status"),
+                                       updated:Date(timeIntervalSince1970:Double(end)/1000)))
+                pageTotal += pages
+                last = end
+            }
+            guard pageTotal == row.int("pages"), entries.reduce(0,{ $0+$1.jobs }) == count,
+                  entries.reduce(0,{ $0+$1.bases }) == bases else { return nil }
+            if row["build"] != nil {
+                guard supplied.str("origin") == "supplied_snapshot", !supplied.str("id").isEmpty,
+                      ["unknown","reported_match"].contains(supplied.str("status")),
+                      !supplied.str("jobId").isEmpty, (1...32).contains(supplied.int("attempt")),
+                      supplied.str("status") != "reported_match" ||
+                        (row.int("attempt") == entries.count && supplied.int("attempt") == entries.count &&
+                         supplied.int("completedAt") > 0 && supplied.int("completedAt") <= supplied.int("observedAt"))
+                else { return nil }
+            }
+        }
+        history = entries
+        build = supplied
         runID = row.str("runId")
         workflowID = row.str("workflowId")
         status = row.str("status")
@@ -265,6 +307,8 @@ struct DeliveryCorrelationView: View {
                 Text("In Files, choose Import snapshot and set Kind to CI. Paste one JSON record for a single pull request within the same repository. Select the saved file as the CI inventory above.")
                 Text("Use schemaVersion 1, source “github_actions”, the same target as the v3 branch policy, observedAt in epoch milliseconds, the exported run object, perPage and jobPages. Include every page in order, each with page and response. Limit the export to 96 jobs and 96,000 bytes.")
                 Text("Include testedBases with jobId and baseCommit for each required job. Branch associations alone cannot show which base a job tested. A single rerun export leaves prior attempts unverified.")
+                Text("For history, use schemaVersion 2 with source, target, observedAt, a separate currentRun and every attempt in attempts. Include run, perPage, jobPages and testedBases for each, starting at attempt 1.")
+                Text("For deployment evidence, add build with id, repository, repoId, workflowId, runId, attempt, jobId, commit, artifact and observedAt. Supply the latest successful job and its exact SHA-256 artifact digest.")
                 Text("Remove secrets before import. Rig compares the supplied records locally. It does not sign in, query GitHub or publish a result.")
             }.font(.callout).textSelection(.enabled).padding(.top,4)
         }
@@ -375,6 +419,18 @@ private struct CorrelationDetails: View {
                 (run.conclusion?.replacingOccurrences(of:"_",with:" ") ?? "no conclusion"))
             Text("Job pages · \(run.pages)    Jobs · \(run.jobs)    Supplied tested bases · \(run.testedBases)")
                 .monospacedDigit()
+            ForEach(run.history) { row in
+                VStack(alignment:.leading,spacing:2) {
+                    Text(verbatim:"Attempt \(row.id) · "+row.result+" · \(row.jobs) jobs · \(row.bases) reported bases")
+                    Text(row.updated.formatted()).foregroundStyle(.secondary).font(.caption)
+                }
+            }
+            if !run.build.isEmpty {
+                let build = run.build
+                detail("Build",build.str("id"))
+                Text(verbatim:"Attempt \(build.int("attempt")) · Job "+build.str("jobId")+" · "+build.str("status").replacingOccurrences(of:"_",with:" "))
+                if !build.str("reason").isEmpty { Text(verbatim:build.str("reason")) }
+            }
             Text("The reported run and the required checks can differ. Rig has not verified execution or the tested bases with GitHub.")
                 .foregroundStyle(.secondary)
         }.font(.callout).frame(maxWidth:.infinity,alignment:.leading)
@@ -383,6 +439,10 @@ private struct CorrelationDetails: View {
     }
     @ViewBuilder private var deployment:some View {
         heading("Release",release)
+        if !release.str("signalStatus").isEmpty {
+            detail("Release signals",release.str("signalStatus").replacingOccurrences(of:"_",with:" "))
+            detail("CI",release.str("ciStatus").replacingOccurrences(of:"_",with:" "))
+        }
         let lineage = release.obj("lineage"), context = release.obj("correlation")
         if !context.isEmpty {
             Text(verbatim:context.str("service")+" · "+context.str("environment")).fontWeight(.medium)

@@ -28,6 +28,17 @@ export async function verifyDirectRecords({env,origin,key,openBrowser}){
   const deadline=ms=>AbortSignal.timeout(ms);
   try{
     const {page,errors}=await openBrowser();
+    await page.goto(origin+'/settings.html#key='+key);
+    await page.locator('#add-direct').click();
+    for(const [key,value] of Object.entries({id:'tickets',port:String(port),project:'grove/daylist'}))
+      await page.locator('[data-direct="0"][data-field="'+key+'"]').fill(value);
+    await page.locator('#save').click();
+    assert.match(await page.locator('#consent-summary').innerText(),/tickets.*grove\/daylist/);
+    const saved=page.waitForResponse(r=>r.url()===origin+'/api/configure');
+    await page.locator('#consent button[value=save]').click();
+    assert.equal((await saved).status(),200);
+    await page.locator('[data-close-state=clean]').waitFor();
+    assert.equal(hits.length,0);
     await page.goto(origin+'/#key='+key);
     await page.locator('[data-act=workspace]').first().waitFor();
     await page.locator('[data-act=adaptive-research]').first().click();
@@ -37,10 +48,18 @@ export async function verifyDirectRecords({env,origin,key,openBrowser}){
     await ask.locator('[type=submit]').click();
     const form=page.locator('[data-ad-form=research-direct-review]');
     const preview=page.locator('[data-research-direct]');
-    const check=async()=>{
-      await form.locator('[name=provider]').selectOption('github_issue');
-      for(const [field,value] of Object.entries({port:String(port),project:'grove/daylist',number:'7'}))
-        await form.locator('[name='+field+']').fill(value);
+    const check=async(savedSource=false)=>{
+      if(savedSource){
+        await form.locator('[name=recordSource]').selectOption('tickets');
+        assert.equal(await form.locator('[name=port]').inputValue(),String(port));
+        assert.equal(await form.locator('[name=project]').inputValue(),'grove/daylist');
+        assert.equal(await form.locator('[name=number]').inputValue(),'');
+        await form.locator('[name=number]').fill('7');
+      }else{
+        await form.locator('[name=provider]').selectOption('github_issue');
+        for(const [field,value] of Object.entries({port:String(port),project:'grove/daylist',number:'7'}))
+          await form.locator('[name='+field+']').fill(value);
+      }
       const pending=page.waitForResponse(r=>r.url()===origin+'/api/workspace'&&r.request().postDataJSON().op==='research.directReview');
       await form.locator('[type=submit]').click();
       const review=await pending;
@@ -53,7 +72,7 @@ export async function verifyDirectRecords({env,origin,key,openBrowser}){
     await check();
     await form.locator('[name=number]').fill('8');
     await preview.waitFor({state:'detached'});
-    await check();
+    await check(true);
     assert.deepEqual(hits,[]);
     await action('read').click();
     const excerpt=preview.locator('pre').filter({hasText:body});
@@ -75,7 +94,7 @@ export async function verifyDirectRecords({env,origin,key,openBrowser}){
     assert.equal(hits.length,2);
     assert.deepEqual(errors,[]);
     const child=spawn('./rig',['studio'],{env,timeout:16000,cwd:new URL('../',import.meta.url)});
-    const request='/research direct github_issue '+port+' grove/daylist 7';
+    const request='/research direct use tickets 7';
     let text='';
     child.stdout.on('data',part=>text+=part);child.stderr.resume();
     child.stdin.end(['/research Who owns Redwood?',request,'/research dismiss','/research direct confirm',request,
@@ -86,6 +105,6 @@ export async function verifyDirectRecords({env,origin,key,openBrowser}){
     assert.ok(text.includes(body));
     assert.match(text,/Confirmation must be the next command/);
     assert.doesNotMatch(text,/Not requested|No answer/);
-    console.log('Browser and Studio · exact direct read, changed target and duplicate denied, stalled request cancelled, no query or credentials sent.');
+    console.log('Browser and Studio · saved sources, manual selection, exact direct read, changed target and duplicate denied, stalled request cancelled, no query or credentials sent.');
   }finally{bridge.closeAllConnections();bridge.close()}
 }

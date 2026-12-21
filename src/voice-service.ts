@@ -339,7 +339,7 @@ export function voiceService(enabled:boolean,audioOnly=false){
     research,
     goalCatalog(){
       const {revision,config}=routes.settings();
-      return {revision,connectors:config.connectors};
+      return {revision,connectors:config.connectors,directSources:config.directSources};
     },
     settings:routes.workSettings,
     manualCode:{

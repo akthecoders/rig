@@ -43,7 +43,7 @@ export type WorkModels={
   };
   localCode?:(revision:string,approval?:string)=>LocalCode|undefined;
   connectedCode?:(revision:string,codeApproval:string,approval?:string)=>ConnectedCode|undefined;
-  goalCatalog?:()=>{revision:string;connectors:unknown[]};
+  goalCatalog?:()=>{revision:string;connectors:unknown[];directSources?:unknown[]};
   research?:import('./retrieval/shortlist.ts').ResearchAdvisor;
   settings?:{status:()=>Data;preview:(a:Data)=>Data;apply:(a:Data)=>Data};
   deterministic?:boolean;

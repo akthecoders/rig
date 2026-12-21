@@ -58,7 +58,7 @@ rig.checkpoint.evidenceSuggestion = @view preference.list work.get
 rig.checkpoint.nextStepSuggestion = @view preference.list work.get
 rig.checkpoint.dismissNextStep = preference.dismiss preference.list work.get
 rig.preferences.nextStepLearning = @form preference.configure
-rig.research.directTarget = @form
+rig.research.directTarget rig.research.fillDirect = @form
 rig.research.reviewDirect = research.directReview research.check
 rig.research.readDirect = research.directRead research.check
 rig.research.clearDirect = @view
@@ -119,7 +119,9 @@ rig.fixture.replay.service.\(replacement.rawValue) = @form
 rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.incident.investigation rig.delivery.githubActions rig.imported.page = @view
 rig.incident.refresh = work.get project.get
 rig.imported.localPage rig.imported.cancelRead = @view
-rig.imported.localAddress rig.imported.reviewRead = @form
+rig.imported.localAddress rig.imported.reviewRead rig.imported.choosePages rig.imported.reviewPages = @form
+rig.imported.usePages rig.imported.highlightMapped rig.imported.verifyMapped = work.get project.get guide.template.list
+rig.imported.stopMapped = @view
 rig.imported.readOnce = @pageRead
 rig.imported.recheck = guide.template.list
 rig.imported.voice = @view
@@ -338,7 +340,7 @@ answer route speak connect disable disconnect navigate = @provider @form
 `);
 group('settings.html',`
 configuration save discover refresh refresh-observations = @provider
-add-provider timeout add-connector diagnostic-role diagnostic-text diagnostic-context diagnostic-file assist-text dismiss-suggestion apply-suggestion = @form
+add-provider timeout add-connector add-direct diagnostic-role diagnostic-text diagnostic-context diagnostic-file assist-text dismiss-suggestion apply-suggestion = @form
 intake-form = project.list feed.start feed.status @device
 intake-refresh = feed.status @device
 intake-stop = feed.stop feed.status @device
@@ -539,7 +541,7 @@ const componentPolicies=[
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
   ['ImportedPageVoice.swift','Orient or highlight a matching step on a saved page','one local recording, current document ticket and reviewed steps','stop recording or replay and inspect the highlighted control'],
   ['GuidePageRead.swift GuidePageReadReview.swift','Review one loopback page and display its offline projection','active private session, exact displayed URL and single-use consent','revoke the read or check the projection before continuing'],
-  ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected file or reviewed loopback page in the current private task','reopen the page and verify the saved procedure revision'],
+  ['ImportedLessonReplay.swift WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift WebGuideImportedReview.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected file or reviewed loopback page in the current private task','reopen the page and verify the saved procedure revision'],
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
   ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],
   ['LabDiscoveryPanel.swift sources.js','Rank permitted sources or inspect authorized reads','current catalog and source grant','refresh the scoped inventory and run status'],

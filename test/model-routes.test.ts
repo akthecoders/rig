@@ -434,3 +434,42 @@ test('a contradictory header stops a stalled body without fallback, and valid bo
   assert.equal(calls.length,3);
   assert.ok(calls.every(call=>call.startsWith('/writer')));
 });
+
+test('direct record aliases persist locally, clear explicitly and rank only unambiguous references',async t=>{
+  const {directSources,rankDirectSources,directSourceTarget}=await import('../src/direct/catalog.ts');
+  const dir=mkdtempSync('/tmp/rig-records-');
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const api=modelRoutes(false,dir);
+  t.after(()=>api.close());
+  const settings=api.settings(),config=settings.config;
+  const issue={id:'tickets',provider:'github_issue',port:4722,project:'grove/daylist'};
+  const pr={...issue,id:'reviews',provider:'github_pull'};
+  const jira={id:'ops',port:4722,provider:'jira_issue',project:'OPS',tenant:'blue'};
+  const other={...jira,id:'help',port:4723,tenant:'gold'};
+  const raw=[issue,pr,jira,other,{id:'lab',provider:'gitlab_issue',port:4722,project:'7'}];
+  const list=directSources(raw);
+  for(const extra of [{...issue,id:'copy',project:'Grove/Daylist'},{...jira,id:'repeat',tenant:'green'},
+    {...issue,id:'invalid',port:443},{...issue,id:'credentials',port:4727,token:'not-accepted'},
+    {...pr,id:'pinned',port:4726,number:1}]){
+    assert.throws(()=>api.configure({revision:settings.revision,config:{...config,directSources:[...raw,extra]},active:[]}));
+  }
+  assert.throws(()=>directSources(raw,[{id:'tickets'}]));
+  const next=api.configure({revision:settings.revision,config:{...config,directSources:list},active:[]});
+  const legacy=api.configure({revision:next.revision,config:{...config,timeout:31},active:[]});
+  assert.deepEqual(legacy.config.directSources,list);
+  const loaded=modelRoutes(false,dir);
+  assert.deepEqual(loaded.settings().config.directSources,list);
+  loaded.close();
+  assert.deepEqual(api.configure({revision:legacy.revision,config:{...config,directSources:[]},active:[]}).config.directSources,[]);
+  assert.deepEqual(directSourceTarget(list[0],7),{provider:issue.provider,port:4722,project:'grove/daylist',number:7});
+  for(const q of ['OPS-42','tenant blue-ish OPS-42','grove/daylist#7','reviews#7 and tickets#7','tickets#0',
+    'tickets#07','tickets#7 plus #8','Jira tickets#7','GitHub reviews#9007199254740992']){
+    assert.ok(rankDirectSources(list,q).every(row=>row.number===undefined),q);
+  }
+  for(const [q,id] of [['reviews#42','reviews'],['7#42','lab'],['tenant blue OPS-42','ops'],['gold:OPS-42','help']]){
+    const ranked=rankDirectSources(list,q);
+    assert.equal(ranked[0].id,id);
+    assert.equal(ranked[0].number,42,q);
+    assert.ok(ranked.slice(1).every(row=>row.number===undefined));
+  }
+});

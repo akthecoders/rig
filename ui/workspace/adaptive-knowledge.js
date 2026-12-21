@@ -448,6 +448,9 @@ function directView(s,{btn,field,select,submit,esc}){
   return `<form class="ad-card ad-fields" data-ad-form="research-direct-review" autocomplete="off">
     <h4>Read one issue or pull request</h4>
     <p>Use an approved local relay. Review the exact GET before reading the title and body. Your question stays on this device. Never enter credentials.</p>
+    ${s.research.directSources?.length?select('recordSource','Saved sources, ranked for this question',
+      [['','Enter manually'],...s.research.directSources.map(row=>[row.id,row.id+' · '+directKinds.find(([key])=>key===row.provider)[1]+
+        ' · '+row.project+(row.number?' #'+row.number:'')+' · '+row.reason])]):''}
     ${select('provider','Record type',directKinds,target?.provider)}
     ${field('port','Relay port on 127.0.0.1',target?.port??'',number+' maxlength="5" placeholder="1024–65535"')}
     <div data-direct-tenant hidden>${field('tenant','Jira tenant before .atlassian.net',target?.tenant??'','disabled maxlength="63" placeholder="example" autocomplete="off" spellcheck="false" autocapitalize="none"')}</div>
@@ -461,6 +464,7 @@ function directView(s,{btn,field,select,submit,esc}){
       <code class="ad-wrap">GET ${esc(review.endpoint)}</code>
       ${passages?`<small>Record ID ${esc(review.recordId)} · Reported update ${esc(review.updatedAt)} · Read ${esc(new Date(review.observedAt).toISOString())}</small>
         <p class="ad-wrap">Stamp · <code>${esc(review.stamp)}</code></p>
+        <p>${esc(review.changeNote)}</p>
         <p>${review.status==='matched'?'Matching excerpts from the title and body.':review.status==='limited'?
           'No excerpts could be shown within the reading limits.':'No matching passage in the title or body.'}
           ${review.limited?'Coverage is limited. Some text may be missing.':''}</p>
@@ -522,7 +526,9 @@ async function directAction(s,action,form,call){
     s.researchDirect={...common,directToken:result.directToken};
     return;
   }
-  const {observedAt,recordId,updatedAt,stamp,status,limited,passages}=result;
+  const {observedAt,recordId,updatedAt,stamp,status,limited,passages,drift,changeNote}=result;
+  if(!['first','unchanged','updated','older','conflict','replaced'].includes(drift)||
+    !token(changeNote)||changeNote.length>160||['older','conflict','replaced'].includes(drift)&&status!=='limited')stale();
   if(result.expiresAt!==review.expiresAt||result.directToken!==undefined||
     !Number.isSafeInteger(observedAt)||observedAt<started||observedAt>Date.now()||observedAt>result.expiresAt||
     typeof recordId!=='string'||!/^[1-9]\d{0,15}$/.test(recordId)||!Number.isSafeInteger(Number(recordId))||
@@ -533,7 +539,7 @@ async function directAction(s,action,form,call){
     !Array.isArray(passages)||passages.length>5||(status==='matched')!==!!passages.length||
     passages.some(p=>!Number.isSafeInteger(p?.line)||p.line<1||!Number.isSafeInteger(p.endLine)||p.endLine<p.line||
       p.endLine>512||p.endLine-p.line>=10||!token(p.text)||p.text.length>320||p.text.split(/\r\n|\r|\n/).length!==1+p.endLine-p.line))stale();
-  s.researchDirect={...common,observedAt,recordId,updatedAt,stamp,status,limited,passages};
+  s.researchDirect={...common,observedAt,recordId,updatedAt,stamp,status,limited,passages,changeNote};
 }
 
 function researchView(s,t){

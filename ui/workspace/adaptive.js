@@ -75,7 +75,9 @@ function evidenceForm(s){
     <details><summary>Using a GitHub Actions export</summary>
       <p>Save one CI file as JSON. Use <code>schemaVersion</code> 1, <code>source</code> <code>github_actions</code>, the policy’s exact <code>target</code>, <code>observedAt</code> in milliseconds, the workflow <code>run</code> and <code>perPage</code>.</p>
       <p>Include every job page for that attempt in <code>jobPages</code> as <code>{page, response}</code>. Each job must report its attempt. Record independent base observations in <code>testedBases</code> as <code>{jobId, baseCommit}</code>.</p>
-      <p>Use a same-repository pull request with a version 3 policy. Reruns and missing test bases cannot establish a pass. Only saved evidence is compared.</p>
+      <p>Use the same repository for both branches and a version 3 policy. Missing bases and a single rerun export cannot establish a pass.</p>
+      <p>For a full history, use version 2 with <code>target</code>, <code>source</code>, <code>observedAt</code>, a separate <code>currentRun</code> and <code>attempts</code> starting at 1. Each attempt includes its run, page size, job pages and tested bases.</p>
+      <p>To compare a release, add a <code>build</code> with <code>id, repository, repoId, workflowId, runId, attempt, jobId, commit, artifact, observedAt</code>. Identify the latest successful job and the artifact’s SHA-256 digest.</p>
     </details>
     <details><summary>Independent branch ref evidence</summary>
       <p>Set <code>schemaVersion</code> to 3 in the branch policy snapshot and include <code>branchTips.base</code> and <code>branchTips.head</code>. Collect the ref observations after the policy and CI inventory.</p>
@@ -96,6 +98,10 @@ function evidenceForm(s){
       <div class="ad-row"><strong>${name}</strong><span class="ad-status">${esc(phrase(row.status))}</span></div>
       ${row.githubActions?`<p>GitHub Actions export · workflow ${esc(row.githubActions.workflowId)} · run ${esc(row.githubActions.runId)} · attempt ${esc(row.githubActions.attempt)}</p>
         <small>${esc(row.githubActions.totalCount)} jobs · ${esc(row.githubActions.suppliedTestedBases)} supplied test bases · No live readback</small>`:''}
+      ${row.githubActions?.history?tool.lineList(row.githubActions.history.map(r=>'Attempt '+r.attempt+' · '+phrase(r.conclusion??r.status)+' · '+r.totalCount+' jobs · '+r.suppliedTestedBases+' reported bases · '+new Date(r.updatedAt).toLocaleString())):''}
+      ${row.githubActions?.build?`<p>Build ${esc(row.githubActions.build.id)} · attempt ${esc(row.githubActions.build.attempt)} · job ${esc(row.githubActions.build.jobId)} · ${esc(phrase(row.githubActions.build.status))}</p>
+        ${row.githubActions.build.reason?`<p>${esc(row.githubActions.build.reason)}</p>`:''}`:''}
+      ${row.signalStatus?`<p>Release signals · ${esc(phrase(row.signalStatus))} · CI · ${esc(phrase(row.ciStatus))}</p>`:''}
       ${name==='CI'?branchReadbackView(output):''}
       ${row.reason?`<p>${esc(row.reason)}</p>`:''}
       ${row.checks?.length?tool.lineList(row.checks.map(check=>check.name+' · '+phrase(check.status)+' · '+check.attempts.length+' attempts')):''}
@@ -441,6 +447,14 @@ export class AdaptiveWorkspace {
       const form=event.target.closest('form'),action=form?.dataset.adForm;
       if(action==='research-direct-review'){
         this.#clearDirect();
+        const picker=form.elements.recordSource;
+        if(picker&&event.target===picker){
+          const choice=this.#state.research.directSources?.find(row=>row.id===picker.value);
+          // Clearing or switching the alias never carries over a previous
+          // record number or tenant. No review is issued by a selection.
+          form.elements.provider.value=choice?.provider??'github_issue';
+          for(const key of ['port','project','number','tenant'])form.elements[key].value=choice?.[key]??'';
+        }else if(picker&&event.target.name!=='number')picker.value='';
         directFields(form);
         this.#message=undefined;this.#banner();
       }else if(action==='research-ask'||action==='research-compare')this.#clearDirect(true);
@@ -721,6 +735,7 @@ export class AdaptiveWorkspace {
     if(panel?.contains(document.activeElement)&&document.hasFocus())form.elements.provider.focus({preventScroll:true});
     panel?.remove();
     if(reset){
+      if(form.elements.recordSource)form.elements.recordSource.value='';
       for(const option of form.elements.provider.options)option.defaultSelected=false;
       form.elements.provider.selectedIndex=0;
       for(const key of ['port','project','number','tenant'])form.elements[key].defaultValue=form.elements[key].value='';

@@ -9,6 +9,9 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
     private(set) var ready = false
     private(set) var unavailable = false
     private(set) var observation: WebGuideImportedObservation?
+    // A one-time page mapping must not survive a manual target selection,
+    // rejected navigation or an unavailable canvas, even during a recheck.
+    private(set) var unreviewedEvent = UUID()
 
     private static let scheme = "rig-imported-page"
     private static let rules = #"""
@@ -102,11 +105,11 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
         }
     }
 
-    func show(_ page: WebGuideImportedPage) {
-        if desired?.presentation != page.presentation || desired?.id != page.id { invalidateHighlight() }
+    func show(_ page: WebGuideImportedPage, resetHighlight:Bool = false) {
+        if resetHighlight || desired?.presentation != page.presentation || desired?.id != page.id { invalidateHighlight() }
         desired = page
         guard let view = web as? FixtureOnlyWebView else { return }
-        if operation?.page.presentation == page.presentation, operation?.page.id == page.id { return }
+        if !resetHighlight, operation?.page.presentation == page.presentation, operation?.page.id == page.id { return }
         ready = false
         unavailable = false
         timeout?.cancel()
@@ -126,6 +129,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     func detach() {
+        unreviewedEvent = UUID()
         invalidateHighlight()
         installID = UUID()
         desired = nil
@@ -143,6 +147,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
 
     private func fail(_ view: WKWebView) {
         guard web === view else { return }
+        unreviewedEvent = UUID()
         invalidateHighlight()
         operation = nil
         timeout?.cancel()
@@ -240,6 +245,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard web === view, let operation, action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload,
               action.request.httpMethod == "GET", action.request.httpBody == nil, action.request.httpBodyStream == nil else {
+            if web === view { unreviewedEvent = UUID() }
             decisionHandler(.cancel)
             return
         }
@@ -247,6 +253,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
             operation.accepted = true
             decisionHandler(.allow)
         } else {
+            unreviewedEvent = UUID()
             decisionHandler(.cancel)
             invalidateHighlight()
             if ready, action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
@@ -260,6 +267,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
     func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         guard web === view, let operation, response.response.url == operation.page.address else {
+            if web === view { unreviewedEvent = UUID() }
             decisionHandler(.cancel)
             return
         }

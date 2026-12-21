@@ -1,9 +1,12 @@
-import {digest,id,missing,stale,type Data} from '../contracts.ts';
+import {digest,fail,id,missing,stale,type Data} from '../contracts.ts';
 import type {ResearchTurn} from '../research.ts';
 import {canReadResearchResources,researchResourcePassages} from '../research-resources.ts';
 import {directEndpoint,directTarget,readDirect,type DirectTarget} from './index.ts';
 
+import {directDrift,directSources,rankDirectSources} from './catalog.ts';
+
 type Access={
+  settings:()=>{revision:string;connectors:unknown[];directSources?:unknown[]}|undefined;
   resolve:(key:string,type:string,ctx:string)=>Data;
   issue:(type:string,ctx:string,value:Data,ttl:number)=>string;
   drop:(key:string)=>void;
@@ -11,10 +14,36 @@ type Access={
 };
 type Review={target:DirectTarget;pin:string;token:string;started:number;deadline:number};
 const lifetime=60_000;
+const driftNotes={
+  first:'First observation of this record in this search.',
+  unchanged:'This version matches the previous observation in this search.',
+  updated:'The relay reports a newer version than the last observation in this search.',
+  older:'Excerpts withheld. The relay reports an older version than a previous read.',
+  conflict:'Excerpts withheld. The same revision has conflicting content.',
+  replaced:'Excerpts withheld. This record number now refers to a different record.'
+};
 
 // Direct reads have their own short, one-use scope. No authority is derived
 // from discovery, a model route, a goal or another connector's review.
-export function directResearch({resolve,issue,drop,verify}:Access){
+export function directResearch({settings,resolve,issue,drop,verify}:Access){
+  type Revision={recordId:string;updatedAt:string;stamp:string};
+  // Only store fingerprints for the same search. Never retain the response,
+  // excerpts or the search text in a cross-turn record history.
+  const catalogs=new WeakMap<ResearchTurn,{basis:string;seen:Map<string,Revision>}>();
+  function configured(){
+    const policy=settings();
+    const sources=directSources(policy?.directSources??[],policy?.connectors);
+    return {sources,basis:digest(['research.direct.sources.v1',policy?.revision??null,sources])};
+  }
+  function suggestions(turn:ResearchTurn){
+    const {sources,basis}=configured();
+    catalogs.set(turn,{basis,seen:new Map()});
+    return rankDirectSources(sources,turn.question);
+  }
+  function current(turn:ResearchTurn){
+    const state=catalogs.get(turn);
+    if(state&&state.basis!==configured().basis)stale();
+  }
   const offered=new WeakMap<ResearchTurn,Review>();
   const active=new Map<string,{turn:ResearchTurn;stop:AbortController}>();
   const available=(turn:ResearchTurn)=>Array.isArray(turn.basis)&&canReadResearchResources(turn);
@@ -33,19 +62,23 @@ export function directResearch({resolve,issue,drop,verify}:Access){
   async function request(read:boolean,p:string|undefined,input:Data,signal?:AbortSignal){
     const {contextId,turnId}=input;
     const turn=resolve(turnId,'research',contextId) as ResearchTurn;
-    if(turn.filter!==p||!available(turn))missing();
+    const state=catalogs.get(turn);
+    if(turn.filter!==p||!available(turn)||!state)missing();
     const check=()=>{
       signal?.throwIfAborted();
       resolve(contextId,'context','');
       if(resolve(turnId,'research',contextId)!==turn)stale();
+      current(turn);
       verify(turn,contextId,p);
     };
     check();
     if(!read){
       const target=directTarget(input.target),endpoint=directEndpoint(target);
       end(turnId,turn);
+      if(state.seen.size>=24&&!state.seen.has(digest(target)))
+        fail(409,'Begin another search to review more records.');
       const started=Date.now(),deadline=performance.now()+lifetime;
-      const pin=digest(['direct.review.v1',turnId,p??null,target,endpoint]);
+      const pin=digest(['direct.review.v1',turnId,p??null,target,endpoint,state.basis]);
       const token=issue('direct-record',contextId,{pin},lifetime);
       offered.set(turn,{target,pin,token,started,deadline});
       return {version:1,turnId,target,endpoint,expiresAt:started+lifetime,directToken:token};
@@ -56,8 +89,8 @@ export function directResearch({resolve,issue,drop,verify}:Access){
     offered.delete(turn);drop(token);
     const {target,started,deadline}=review;
     const endpoint=directEndpoint(target),expiresAt=started+lifetime;
-    const current=()=>performance.now()<deadline&&Date.now()>=started&&Date.now()<expiresAt;
-    if(!current())stale();
+    const withinLease=()=>performance.now()<deadline&&Date.now()>=started&&Date.now()<expiresAt;
+    if(!withinLease())stale();
     const stop=new AbortController(),flight={turn,stop};
     const abort=AbortSignal.any([stop.signal,AbortSignal.timeout(Math.max(1,Math.ceil(deadline-performance.now()))),
       ...(signal?[signal]:[])]);
@@ -66,12 +99,16 @@ export function directResearch({resolve,issue,drop,verify}:Access){
       const {text,recordId,updatedAt,stamp}=await readDirect(target,abort);
       abort.throwIfAborted();
       check();
-      const result=researchResourcePassages(turn,text);
-      if(active.get(turnId)!==flight||!current())stale();
-      return {version:1,turnId,target,endpoint,expiresAt,observedAt:Date.now(),recordId,updatedAt,stamp,...result};
+      const key=digest(target),revision={recordId,updatedAt,stamp};
+      const drift=directDrift(state.seen.get(key),revision);
+      const blocked=drift==='older'||drift==='conflict'||drift==='replaced';
+      const result=blocked?{status:'limited',limited:true,passages:[]}:researchResourcePassages(turn,text);
+      if(active.get(turnId)!==flight||!withinLease())stale();
+      if(!blocked)state.seen.set(key,revision);
+      return {version:1,turnId,target,endpoint,expiresAt,observedAt:Date.now(),...revision,drift,changeNote:driftNotes[drift],...result};
     }finally{
       if(active.get(turnId)===flight)active.delete(turnId);
     }
   }
-  return {available,request,end,interrupt};
+  return {available,suggestions,current,request,end,interrupt};
 }

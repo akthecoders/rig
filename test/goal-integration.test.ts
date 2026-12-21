@@ -3699,8 +3699,21 @@ test('direct record research consumes one permission, pins the target and reads 
   t.after(()=>{relay.closeAllConnections();relay.close()});
   const address=relay.address();assert.ok(address&&typeof address==='object');
   const {port}=address;
-  const {call,db}=await pilot(t);
+  let revision='sources-1';
+  const sources=[{id:'tickets',port,project:'orbit/queue',provider:'github_issue'},
+    {id:'pulls',port,project:'orbit/queue',provider:'github_pull'}];
+  const {call,db}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),
+    goalCatalog:()=>({revision,connectors:[],directSources:sources})});
   const open=()=>call('research.open',{question:'Who owns Redwood?'},true);
+  const ranked=await call('research.open',{question:'Who owns Redwood in tickets#7?'},true);
+  assert.equal(ranked.directSources[0].id,'tickets');
+  assert.equal(ranked.directSources[0].number,7);
+  assert.equal(ranked.directSources[1].number,undefined);
+  const oldPreview=await call('research.directReview',{turnId:ranked.turnId,
+    target:{provider:'github_issue',port,project:'orbit/queue',number:7}},true);
+  revision='sources-2';
+  await assert.rejects(call('research.directRead',{turnId:ranked.turnId,directToken:oldPreview.directToken},true),{status:409});
+  await assert.rejects(call('research.check',{turnId:ranked.turnId},true),{status:409});
   const turn=await open(),turnId=turn.turnId;
   assert.equal(turn.canReadDirect,true);
   const target={provider:'github_issue',port,project:'orbit/queue',number:7};
@@ -3726,6 +3739,19 @@ test('direct record research consumes one permission, pins the target and reads 
   record={...github,updated_at:'2026-01-03T12:00:00Z'};
   const later=await read((await preview()).directToken);
   assert.notEqual(later.stamp,first.stamp);
+  assert.equal(first.drift,'first');
+  assert.equal(later.drift,'updated');
+  const latest=record;
+  for(const [revisionData,drift] of [[github,'older'],[{...latest,body:'Redwood is owned by Orchid.'},'conflict'],
+    [{...latest,id:454},'replaced']] as const){
+    record=revisionData;
+    const withheld=await read((await preview()).directToken);
+    assert.equal(withheld.drift,drift);
+    assert.equal(withheld.status,'limited');
+    assert.deepEqual(withheld.passages,[]);
+  }
+  record=latest;
+  assert.equal((await read((await preview()).directToken)).drift,'unchanged');
   for(const [selected,source,expected] of [
     [{provider:'github_pull'},pull,'/repos/orbit/queue/pulls/7'],
     [{provider:'gitlab_issue',project:'40'},gitlab,'/api/v4/projects/40/issues/7'],
@@ -3764,4 +3790,73 @@ test('direct record research consumes one permission, pins the target and reads 
   await pending;
   await aborted;
   assert.equal(db().prepare('SELECT count(*) AS n FROM source_entries').get()?.n,0);
+});
+
+test('Actions history preserves earlier failures and binds deployment lineage to the exact job producing the artifact',async t=>{
+  const {call,file,key,repository,base,head,d}=await candidate(t);
+  const observedAt=Date.now(),when=(seconds:number)=>new Date(observedAt-1000*seconds).toISOString();
+  const target={provider:'github',accountId:'7',repoId:'11',pullRequestId:'15',repository,base,head,
+    baseDigest:d.bundle.baseDigest,headDigest:d.bundle.headDigest,
+    baseCommit:'a'.repeat(40),headCommit:'b'.repeat(40),protectionRevision:'3'};
+  const ref={source:'branch_ref',provider:'github',accountId:'7',repoId:'11',repository,observedAt};
+  const branchTips={base:{...ref,ref:base,commit:target.baseCommit},head:{...ref,ref:head,commit:target.headCommit}};
+  const branchPolicyFileId=await file('policy.json',JSON.stringify({schemaVersion:3,target,requiredChecks:['quorum'],observedAt,branchTips}),'decision');
+  const repo={id:11,full_name:repository,owner:{id:7}},url='https://api.github.com/repos/'+repository+'/actions/runs/21';
+  const pr={number:15,base:{ref:base,sha:target.baseCommit,repo:{id:11}},head:{ref:head,sha:target.headCommit,repo:{id:11}}};
+  function attempt(n:number,conclusion:string,id:number){
+    const run={id:21,url,workflow_id:9,event:'pull_request',run_attempt:n,status:'completed',conclusion,
+      head_branch:head,head_sha:target.headCommit,created_at:when(240),run_started_at:when(n===1?230:110),
+      updated_at:when(n===1?150:45),repository:repo,head_repository:repo,pull_requests:[pr]};
+    const job={id,name:'quorum',run_id:21,run_attempt:n,run_url:url,head_sha:target.headCommit,status:'completed',
+      conclusion,started_at:when(n===1?200:100),completed_at:when(n===1?155:50)};
+    return {run,perPage:30,jobPages:[{page:1,response:{total_count:1,jobs:[job]}}],
+      testedBases:[{jobId:id,baseCommit:target.baseCommit}]};
+  }
+  const first=attempt(1,'failure',101),second=attempt(2,'success',201);
+  const artifact='sha256:'+digest('reviewed binary');
+  const build={id:'pkg-2',repository,repoId:'11',workflowId:9,runId:21,attempt:2,jobId:201,commit:target.headCommit,artifact,observedAt};
+  const record={schemaVersion:2,source:'github_actions',target,observedAt,currentRun:second.run,attempts:[first,second],build};
+  const service={service:'queue',environment:'preview'},window={start:observedAt-30000,end:observedAt-10000};
+  const control={artifact:'v1',deployment:'c'},baseline={artifact:'v1',deployment:'b',start:observedAt-50000,end:observedAt-30000};
+  const deployed={artifact,deployment:'a'};
+  const releaseFileId=await file('release.json',JSON.stringify({schemaVersion:1,repository,head,headDigest:d.bundle.headDigest,
+    ...service,...window,...deployed,control,baseline,commit:target.headCommit,build:build.id,
+    objectives:[{name:'duration',direction:'atMost',limit:90,maxRegression:10}]}),'release');
+  const metricFileIds:string[]=[];
+  for(const [cohort,reading] of Object.entries({candidate:deployed,baseline,control}))
+    metricFileIds.push(await file(cohort+'.json',JSON.stringify({schemaVersion:1,...service,...window,...reading,cohort,
+      measurements:[{name:'duration',value:72,samples:500}]}),'metrics'));
+  let counter=0;
+  async function compare(extra:Data={}){
+    const pipelineFileId=await file('runs'+(++counter)+'.json',JSON.stringify({...record,...extra}),'ci');
+    return call('delivery.correlate',{...key,branchPolicyFileId,pipelineFileId,releaseFileId,metricFileIds});
+  }
+  const result=await compare();
+  assert.equal(result.ci.status,'needs_review');
+  assert.deepEqual(result.ci.githubActions.history.map((r:Data)=>r.conclusion),['failure','success']);
+  assert.equal(result.ci.checks[0].attempts.length,2);
+  assert.equal(result.release.status,'needs_review');
+  assert.equal(result.release.signalStatus,'reported_healthy');
+  assert.equal(result.release.lineage.jobId,'201');
+  assert.equal(result.ci.githubActions.build.status,'reported_match');
+  assert.equal(result.forge.submissionAllowed,false);
+  assert.deepEqual(result.effects,[]);
+  const good=await compare({attempts:[attempt(1,'success',101),second]});
+  assert.equal(good.ci.status,'reported_pass');
+  assert.equal(good.release.status,'reported_healthy');
+  for(const missing of [undefined,{...build,runId:22},{...build,jobId:101,attempt:1},{...build,observedAt:observedAt-60000}]){
+    const {release}=await compare({build:missing});
+    assert.equal(release.status,'unknown');
+    assert.equal(release.lineage,undefined);
+  }
+  assert.equal((await compare({build:{...build,artifact:'sha256:'+digest('different')}})).release.status,'unrelated');
+  for(const change of [{attempts:[first]},{attempts:[first,{...second,testedBases:[]}]},
+    {currentRun:{...second.run,run_attempt:3}}]){
+    const next=await compare(change);
+    assert.equal(next.ci.status,'incomplete');
+    assert.equal(next.release.status,'unknown');
+  }
+  for(const attempts of [[second],[second,first],[first,attempt(2,'success',101)],
+    [first,{...second,run:{...second.run,run_started_at:when(170)}}]])
+    await assert.rejects(compare({attempts}),{status:400});
 });

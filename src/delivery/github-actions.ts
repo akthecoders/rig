@@ -98,13 +98,8 @@ function outcome(row: Data) {
   return {status, conclusion};
 }
 
-// The envelope is strict. Read only relevant fields from the REST objects,
-// never forwarding arbitrary vendor metadata, URLs, steps or commit messages.
-export function readGitHubActions(row: Data, target: Target) {
-  only(row, 'schemaVersion source target observedAt run perPage jobPages testedBases');
-  const {run} = row;
-  if (row.schemaVersion !== 1 || row.source !== 'github_actions' || !isRecord(run))
-    fail(400, 'Choose a version 1 GitHub Actions export.');
+export function readGitHubRun(run: unknown, target: Target, observedAt: number) {
+  if (!isRecord(run)) fail(400, 'Supply the GitHub Actions workflow run.');
   const api = 'https://api.github.com/repos/'+target.repository;
   checkPullRequest(run, target, api);
   const runId = String(positive(run.id)), workflowId = String(positive(run.workflow_id));
@@ -113,21 +108,28 @@ export function readGitHubActions(row: Data, target: Target) {
       (run.jobs_url !== undefined && run.jobs_url !== url+'/jobs' &&
       run.jobs_url !== url+'/attempts/'+attempt+'/jobs'))
     fail(400, 'The GitHub Actions run URL must identify this repository and run.');
-  const observedAt = positive(row.observedAt), created = timestamp(run.created_at);
+  const created = timestamp(run.created_at);
   const start = timestamp(run.run_started_at), updated = timestamp(run.updated_at);
   if (created > start || start > updated || updated > observedAt)
     fail(400, 'GitHub Actions run timestamps are inconsistent with the snapshot.');
-  const {status, conclusion} = outcome(run);
+  return {api, url, runId, workflowId, attempt, created, start, updated, ...outcome(run)};
+}
+
+// Read only relevant fields from the REST objects, never forwarding
+// arbitrary vendor metadata, URLs, steps or commit messages.
+export function readGitHubAttempt(row: Data, target: Target, observedAt: number, checkRuns = new Set<string>(), previousEnd = 0) {
+  const run = readGitHubRun(row.run, target, observedAt);
+  const {api, url, runId, workflowId, attempt, created, start, updated, status, conclusion} = run;
   const {jobs, pages} = jobsFromPages(row.jobPages, positive(row.perPage, 100));
   const ids = new Set(jobs.map(job => positive(job.id)));
   if (ids.size !== jobs.length) fail(400, 'The GitHub Actions export repeats a job ID.');
   const bases = suppliedBases(row.testedBases, ids);
-  const names = new Set<string>(), checkRuns = new Set<string>();
+  const names = new Set<string>();
   const inventory: {jobId:string; name:string; attempt:number}[] = [];
   const attempts: {jobId:string; name:string; attempt:number; runId:string; headCommit:string;
     baseCommit?:string; result:string; receipt:string; observedAt:number}[] = [];
   for (const job of jobs) {
-    if (job.run_id !== run.id || job.run_attempt !== attempt || job.run_url !== url ||
+    if (job.run_id !== Number(runId) || job.run_attempt !== attempt || job.run_url !== url ||
         job.head_sha !== target.headCommit || (job.head_branch !== undefined && job.head_branch !== target.head) ||
         (job.url !== undefined && job.url !== api+'/actions/jobs/'+job.id))
       fail(400, 'Each GitHub Actions job must identify this run, attempt and head commit.');
@@ -147,7 +149,7 @@ export function readGitHubActions(row: Data, target: Target) {
     const queued = job.created_at === undefined ? created : timestamp(job.created_at);
     const started = job.started_at === null ? null : timestamp(job.started_at);
     const ended = job.completed_at === null ? null : timestamp(job.completed_at);
-    if (queued < created || queued > updated ||
+    if (queued < created || queued > updated || (job.created_at !== undefined && queued < previousEnd) ||
         (started !== null && (started < Math.max(queued, start) || started > updated)) ||
         (ended !== null && (ended < (started ?? Math.max(queued, start)) || ended > updated || state.status !== 'completed')))
       fail(400, 'GitHub Actions job timestamps are inconsistent with the run.');
@@ -158,11 +160,21 @@ export function readGitHubActions(row: Data, target: Target) {
       result: state.conclusion === 'success' ? 'passed' : 'failed', receipt: jobId, observedAt: ended});
   }
   const failed = attempts.some(job => job.result === 'failed');
-  const problem = attempt !== 1 ? 'One GitHub Actions attempt cannot establish rerun history.' :
-    attempts.length !== jobs.length ? 'Skipped, unfinished or inconclusive GitHub Actions jobs leave coverage incomplete.' :
+  const problem = attempts.length !== jobs.length ? 'Skipped, unfinished or inconclusive GitHub Actions jobs leave coverage incomplete.' :
     conclusion !== 'success' && conclusion !== 'failure' || (conclusion === 'failure') !== failed ?
       'The GitHub Actions run and jobs lack a consistent final result.' : undefined;
-  const githubActions = {source:'github_actions', schemaVersion:1, origin:'supplied_snapshot', runId, workflowId,
+  const githubActions = {source:'github_actions', schemaVersion:1 as const, origin:'supplied_snapshot', runId, workflowId,
     attempt, status, conclusion, pages, totalCount:jobs.length, suppliedTestedBases:bases.size};
+  return {run, inventory, attempts, githubActions, problem};
+}
+
+export function readGitHubActions(row: Data, target: Target) {
+  only(row, 'schemaVersion source target observedAt run perPage jobPages testedBases');
+  if (row.schemaVersion !== 1 || row.source !== 'github_actions')
+    fail(400, 'Choose a version 1 GitHub Actions export or version 2 history.');
+  const observedAt = positive(row.observedAt);
+  const parsed = readGitHubAttempt(row, target, observedAt);
+  const {inventory, attempts, githubActions} = parsed;
+  const problem = githubActions.attempt !== 1 ? 'One GitHub Actions attempt cannot establish rerun history.' : parsed.problem;
   return {target, observedAt, complete:!problem, inventory, attempts, build:undefined, githubActions, problem};
 }

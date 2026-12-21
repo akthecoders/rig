@@ -86,6 +86,34 @@ struct DirectResearchTarget: Equatable {
     }
 }
 
+// A suggested source is a form shortcut. A number is offered only for
+// unambiguous references and must still be shown for explicit review.
+struct DirectResearchSuggestion:Identifiable {
+    let id, reason:String
+    let provider:DirectResearchTarget.Provider
+    let port, project, number, tenant:String
+
+    init?(_ item:Record) {
+        id = item.str("id")
+        reason = item.str("reason")
+        port = String(item.int("port"))
+        project = item.str("project")
+        tenant = item.str("tenant")
+        number = item["number"] == nil ? "" : String(item.int("number"))
+        guard id.range(of:#"^[a-z][a-z0-9-]{0,31}\z"#,options:.regularExpression) != nil,
+              !reason.isEmpty, reason.utf8.count <= 160,
+              number.isEmpty || (item.str("match") == "reference" && item["number"] as? Int != nil &&
+                  (item["number"] as? NSNumber).map({ CFGetTypeID($0) != CFBooleanGetTypeID() }) == true),
+              let checked = DirectResearchTarget(provider:item.str("provider"),port:port,project:project,
+                  number:number.isEmpty ? "1" : number,tenant:tenant)
+        else { return nil }
+        provider = checked.provider
+    }
+    var label:String {
+        id+" · "+provider.label+" · "+project+(number.isEmpty ? "" : " #"+number)
+    }
+}
+
 struct DirectResearchReview {
     let target:DirectResearchTarget
     let turn, token:String
@@ -109,7 +137,7 @@ struct DirectResearchReview {
 
 struct DirectResearchExcerpt {
     let target:DirectResearchTarget
-    let recordID, updatedAt, stamp, status:String
+    let recordID, updatedAt, stamp, status, changeNote:String
     let observed, expiry:Date
     let limited:Bool
     let passages:[ResearchResourceExcerpt.Passage]
@@ -133,6 +161,13 @@ struct DirectResearchExcerpt {
         stamp = reply.str("stamp")
         status = reply.str("status")
         recordID = reply.str("recordId")
+        changeNote = reply.str("changeNote")
+        let drift = reply.str("drift")
+        guard (reply["drift"] == nil && reply["changeNote"] == nil) ||
+                (["first","unchanged","updated","older","conflict","replaced"].contains(drift) &&
+                 !changeNote.isEmpty && changeNote.utf8.count <= 160 &&
+                 (!["older","conflict","replaced"].contains(drift) || status == "limited"))
+        else { throw BridgeError.failed }
         updatedAt = reply.str("updatedAt")
         guard reply.int("version") == 1, review.turn == reply.str("turnId"), target.matches(reply),
               reply["directToken"] == nil, expiry == review.expiry, expiry > now,
@@ -154,6 +189,7 @@ struct DirectResearchExcerpt {
 struct DirectResearch: View {
     let c:AdaptiveClient
     let turn:String
+    let sources:[Record]
     let current:() -> Bool
 
     private struct Form {
@@ -292,6 +328,21 @@ struct DirectResearch: View {
 
     private var editor:some View {
         VStack(alignment:.leading,spacing:8) {
+            let choices = sources.prefix(8).compactMap(DirectResearchSuggestion.init)
+            if !choices.isEmpty {
+                Text("Saved sources for this question").font(.subheadline.bold())
+                ForEach(choices) { item in
+                    Button {
+                        form = Form(provider:item.provider,port:item.port,project:item.project,number:item.number,tenant:item.tenant)
+                        message = item.number.isEmpty ? "Enter the record number to review." : "Verify the suggested number before review."
+                    } label: {
+                        VStack(alignment:.leading) {
+                            Text(verbatim:item.label)
+                            Text(verbatim:item.reason).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.accessibilityIdentifier("rig.research.fillDirect")
+                }
+            }
             Picker("Record type",selection:Binding(get:{ form.provider },set:{ provider in
                 if provider != form.provider { form = Form(provider:provider) }
             })) {
@@ -340,6 +391,7 @@ struct DirectResearch: View {
         Text(verbatim:"Record ID "+result.recordID+" · Reported update "+result.updatedAt).textSelection(.enabled)
         Text("Observed \(result.observed.formatted(date:.abbreviated,time:.standard))").font(.caption)
         Text(verbatim:"Stamp · "+result.stamp).font(.caption.monospaced()).textSelection(.enabled)
+        if !result.changeNote.isEmpty { Text(verbatim:result.changeNote).font(.callout) }
         if result.limited {
             Text("Coverage was limited. Some text could not be checked or displayed.").foregroundStyle(.orange)
         }

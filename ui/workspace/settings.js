@@ -2,6 +2,7 @@ import {bindIntake} from './settings.intake.js';
 
 const $=selector=>document.querySelector(selector);
 const els={
+  direct:$('#direct-fields'), addDirect:$('#add-direct'),
   config:$('#configuration'), content:$('#settings-content'), startup:$('#startup'), routes:$('#route-fields'),
   providers:$('#provider-fields'), connectors:$('#connector-fields'), timeout:$('#timeout'), save:$('#save'), refresh:$('#refresh'),
   savebar:$('#savebar'), saveState:$('#save-state'), consent:$('#consent'), consentSummary:$('#consent-summary'),
@@ -39,6 +40,7 @@ const modelModes={'model-free':'No model routes enabled','local-only':'On-device
 const routeStates={ready:'Enabled',inactive:'Provider disabled for this session',unavailable:'Runtime unavailable',disabled:'Disabled'};
 const idPattern=/^[a-z][a-z0-9-]{0,31}$/;
 const maxProviders=8,maxConnectors=8;
+const recordProviders={github_issue:'GitHub issues',github_pull:'GitHub pull requests',gitlab_issue:'GitLab issues',jira_issue:'Jira Cloud issues'};
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const options=(values,selected)=>Object.entries(values).map(([value,label])=>
   `<option value="${escape(value)}"${selected===value?' selected':''}>${escape(label)}</option>`).join('');
@@ -122,6 +124,7 @@ function editorState(settings){
     fallbacks:Object.fromEntries(Object.keys(roles).map(role=>[role,draftRoute(config.fallbacks?.[role],providers)])),
     controlFallback:config.controlFallback===true,
     connectors:config.connectors.map(c=>({...c})),
+    directSources:(config.directSources??[]).map(c=>({...c,port:String(c.port)})),
     timeout:String(config.timeout)
   };
 }
@@ -422,6 +425,28 @@ function renderProviders(){
   });
 }
 
+function renderRecords(){
+  els.addDirect.disabled=draft.directSources.length>=maxConnectors;
+  els.direct.innerHTML=draft.directSources.length?draft.directSources.map((source,i)=>{
+    const data=field=>`data-direct="${i}" data-field="${field}"`;
+    const jira=source.provider==='jira_issue',gitlab=source.provider==='gitlab_issue';
+    return `<div class="row">
+      <div class="row-head"><h3>${escape(source.id||'New record source')}</h3>
+        <button type="button" class="button ghost danger" data-remove-direct="${i}" aria-label="Remove record source ${escape(source.id)}">Remove</button>
+      </div>
+      <div class="grid">
+        <label>Alias<input ${data('id')} maxlength="32" value="${escape(source.id)}" placeholder="tickets" spellcheck="false" required></label>
+        <label>Record type<select ${data('provider')}>${options(recordProviders,source.provider)}</select></label>
+        <label>Relay port on 127.0.0.1<input ${data('port')} maxlength="5" inputmode="numeric" value="${escape(source.port)}" placeholder="1024–65535" required></label>
+        <label>${jira?'Project key':gitlab?'Numeric project ID':'Repository'}<input ${data('project')} value="${escape(source.project)}"
+          maxlength="140" placeholder="${jira?'OPS':gitlab?'40':'owner/repository'}" autocapitalize="none" spellcheck="false" required></label>
+        ${jira?`<label>Tenant before .atlassian.net<input ${data('tenant')} value="${escape(source.tenant)}" maxlength="63"
+          placeholder="example" autocapitalize="none" spellcheck="false" required></label>`:''}
+      </div>
+    </div>`;
+  }).join(''):'<p class="empty">No record sources saved. You can still review a single record in Research.</p>';
+}
+
 function renderConnectors(){
   els.addConnector.disabled=draft.connectors.length>=maxConnectors;
   els.connectors.innerHTML=draft.connectors.length?draft.connectors.map((c,i)=>{
@@ -502,6 +527,7 @@ function render(){
   renderRoutes();
   renderProviders();
   renderConnectors();
+  renderRecords();
   renderDiagnostics();
   els.timeout.value=draft.timeout;
   setSaveState();
@@ -603,6 +629,15 @@ els.config.addEventListener('input',event=>{
       input.value='';
     }
     if(field==='label')renderRoutes();
+  }else if(target.dataset.direct!==undefined){
+    const index=Number(target.dataset.direct),source=draft.directSources[index],field=target.dataset.field;
+    if(field==='provider'){
+      if(source.provider===target.value)return;
+      const github=source.provider.startsWith('github_')&&target.value.startsWith('github_');
+      draft.directSources[index]={id:source.id,port:source.port,provider:target.value,project:github?source.project:'',...(target.value==='jira_issue'&&{tenant:''})};
+      renderRecords();
+      els.direct.querySelector(`[data-direct="${index}"][data-field="provider"]`)?.focus();
+    }else source[field]=target.value;
   }else if(target.dataset.connector!==undefined){
     const index=Number(target.dataset.connector),c=draft.connectors[index],field=target.dataset.field;
     if(field==='fixture'){
@@ -631,10 +666,28 @@ els.addProvider.onclick=()=>{
   setSaveState();
 };
 
+els.addDirect.onclick=()=>{
+  if(draft.directSources.length>=maxConnectors)return;
+  const i=draft.directSources.length;
+  draft.directSources.push({id:nextId('records',[...draft.connectors,...draft.directSources]),provider:'github_issue',port:'',project:''});
+  renderRecords();
+  els.direct.querySelector(`[data-direct="${i}"][data-field="id"]`)?.focus();
+  setSaveState();
+};
+
+els.direct.onclick=event=>{
+  const button=event.target.closest('[data-remove-direct]');
+  if(!button)return;
+  draft.directSources.splice(Number(button.dataset.removeDirect),1);
+  renderRecords();
+  els.addDirect.focus();
+  setSaveState();
+};
+
 els.addConnector.onclick=()=>{
   if(draft.connectors.length>=maxConnectors)return;
   const i=draft.connectors.length;
-  draft.connectors.push({id:nextId('source',draft.connectors),protocol:'current',fixture:'relay'});
+  draft.connectors.push({id:nextId('source',[...draft.connectors,...draft.directSources]),protocol:'current',fixture:'relay'});
   renderConnectors();
   els.connectors.querySelector(`[data-connector="${i}"][data-field="id"]`)?.focus();
   setSaveState();
@@ -750,7 +803,15 @@ function configuration(){
   if(new Set(connectors.map(c=>c.id)).size!==connectors.length)throw Error('MCP source IDs must be unique.');
   const timeout=Number(draft.timeout);
   if(!Number.isInteger(timeout)||timeout<5||timeout>55)throw Error('Choose an integer request timeout from 5 to 55 seconds.');
+  const directSources=draft.directSources.map(source=>{
+    const id=checkedId(source.id,'record source'),port=Number(source.port);
+    if(!/^[1-9]\d{3,4}$/.test(source.port)||port<1024||port>65535)throw Error('Enter a local port between 1024 and 65535 for '+id+'.');
+    return {...source,id,port};
+  });
+  const sources=[...connectors,...directSources];
+  if(new Set(sources.map(c=>c.id)).size!==sources.length)throw Error('Give each MCP source and record source a different alias.');
   const config={providers,routes,connectors,timeout,controlFallback:draft.controlFallback};
+  if(directSources.length||saved.config.directSources)config.directSources=directSources;
   if(saved.config.fallbacks||Object.keys(fallbacks).length)config.fallbacks=fallbacks;
   return {revision:saved.revision,config,active,tokens};
 }
@@ -763,6 +824,13 @@ function consentText(next){
     'Enabled providers can receive the following input when you use their assigned capabilities. Connections and tokens expire when this Rig session ends.':
     'Save the changed settings with all additional providers disabled for this session.';
   els.consentSummary.append(paragraph);
+  if(JSON.stringify(next.config.directSources??[])!==JSON.stringify(saved.config.directSources??[])){
+    const row=document.createElement('p');
+    row.textContent=next.config.directSources?.length?'Save these local lookups for Private Research. Each read still requires review. '+
+      next.config.directSources.map(s=>s.id+' · '+recordProviders[s.provider]+' · '+[s.tenant,s.project].filter(Boolean).join('/')+' · 127.0.0.1:'+s.port).join(' / '):
+      'Remove all saved record sources.';
+    els.consentSummary.append(row);
+  }
   if(Object.values(fallbacks??{}).some(Boolean)){
     const policy=document.createElement('p');
     policy.textContent=fallbackPolicy;
@@ -1032,7 +1100,7 @@ els.apply.onclick=()=>{
       clearFallback(action.role);
       if(action.role==='control')draft.controlFallback=false;
     }else if(action.action==='connect'){
-      if(!idPattern.test(action.id)||draft.connectors.some(c=>c.id===action.id)||draft.connectors.length>=maxConnectors)
+      if(!idPattern.test(action.id)||[...draft.connectors,...draft.directSources].some(c=>c.id===action.id)||draft.connectors.length>=maxConnectors)
         throw Error('The suggested source ID is unavailable or the source limit was reached.');
       draft.connectors.push({id:action.id,protocol:action.protocol,fixture:action.fixture});
     }else if(action.action==='disconnect'){

@@ -1,6 +1,7 @@
 import {decode, decodeIntegerRecord, digest, fail, isRecord, only, textField, type Data} from '../contracts.ts';
 import {assessRelease, readMetrics, readRelease} from './evidence.ts';
 import {readGitHubActions} from './github-actions.ts';
+import {githubBuildLink, readGitHubHistory} from './github-history.ts';
 import {isGitObjectId} from './git-index.ts';
 import {digestText, type PatchTarget} from './patch.ts';
 
@@ -89,7 +90,8 @@ export function readPipeline(text: string) {
   if (row.source === 'github_actions') {
     // Require literal integer IDs without changing accepted legacy snapshots.
     if (Buffer.byteLength(text) > 96_000) fail(413, 'Choose a smaller GitHub Actions export.');
-    return readGitHubActions(decodeIntegerRecord(text), target(row.target));
+    const parsed = decodeIntegerRecord(text), current = target(parsed.target);
+    return parsed.schemaVersion === 2 ? readGitHubHistory(parsed, current) : readGitHubActions(parsed, current);
   }
   only(row, 'schemaVersion target complete observedAt inventory attempts build');
   if (row.schemaVersion !== 2) fail(400, 'Choose a version 2 correlation snapshot.');
@@ -121,6 +123,10 @@ type Pipeline = ReturnType<typeof readPipeline>;
 type Release = ReturnType<typeof readRelease>;
 type Metrics = ReturnType<typeof readMetrics>;
 
+function hasGitHubHistory(pipeline: Pipeline): pipeline is ReturnType<typeof readGitHubHistory> {
+  return 'githubActions' in pipeline && pipeline.githubActions?.schemaVersion === 2;
+}
+
 function correlateBranchTips(policy: BranchPolicy, pipeline: Pipeline, now: number) {
   if (!policy.branchTips) return;
   const {base, head} = policy.branchTips, current = policy.target;
@@ -145,8 +151,12 @@ function correlateBranchTips(policy: BranchPolicy, pipeline: Pipeline, now: numb
 function jobHistory(pipeline: Pipeline, name: string) {
   const attempts = pipeline.attempts.filter(row => row.name === name).sort((a,b) => a.attempt-b.attempt);
   const jobId = attempts[0]?.jobId;
-  const ambiguous = pipeline.inventory.some(row => row.jobId === jobId && row.name !== name) ||
-    attempts.some((row, index) => row.jobId !== jobId || row.attempt !== index+1 ||
+  // Only the complete GitHub import binds a stable, unique name to each
+  // attempt while requiring a different execution ID on every rerun.
+  const history = hasGitHubHistory(pipeline);
+  const ambiguous = history && attempts.length !== pipeline.githubActions.attempt ||
+    pipeline.inventory.some(row => row.jobId === jobId && row.name !== name) ||
+    attempts.some((row, index) => !history && row.jobId !== jobId || row.attempt !== index+1 ||
       index>0 && row.observedAt<attempts[index-1].observedAt);
   return {attempts, ambiguous};
 }
@@ -185,11 +195,14 @@ function correlateCI(exact: PatchTarget, policy: BranchPolicy, pipeline: Pipelin
       policy.observedAt === undefined || policy.observedAt > now || policy.observedAt < now - day) {
     return {...common, status: 'incomplete', reason: 'Current complete branch policy and job inventory coverage is unavailable.'};
   }
-  // A green head-only result can predate a base branch move. Also bind
-  // any attempt that could supply release lineage, even if not required.
+  const history = hasGitHubHistory(pipeline);
+  if (history && pipeline.attempts.some(row => row.attempt === pipeline.githubActions.attempt && row.observedAt < now - day))
+    return {...common, status: 'incomplete', reason: 'The latest GitHub Actions job observations are stale.'};
+  // A green head-only result can predate a base branch move. GitHub history
+  // checks independent producer links separately, including optional jobs.
   if (pipeline.attempts.some(row => row.baseCommit !== undefined
     ? row.baseCommit !== current.baseCommit
-    : branchTips && (policy.requiredChecks.includes(row.name) || row.receipt === pipeline.build?.receipt))) {
+    : branchTips && (policy.requiredChecks.includes(row.name) || !history && row.receipt === pipeline.build?.receipt))) {
     return {...common, status: 'incomplete', reason: 'The tested base commit is unconfirmed or differs from the current base.'};
   }
   const key = (row: {jobId:string; attempt:number}) => row.jobId+'#'+row.attempt;
@@ -216,28 +229,54 @@ function correlateCI(exact: PatchTarget, policy: BranchPolicy, pipeline: Pipelin
   const status = !coverageComplete ? 'incomplete' : checks.some(row => row.status === 'reported_failed') ? 'reported_fail' :
     checks.some(row => row.status === 'reported_rerun') ? 'needs_review' :
     checks.some(row => row.status !== 'reported_passed') ? 'incomplete' : 'reported_pass';
-  if (githubActions && status === 'reported_pass' && githubActions.conclusion !== 'success')
+  if (githubActions && (status === 'reported_pass' || status === 'needs_review') && githubActions.conclusion !== 'success')
     return {...common, status: 'incomplete', checks, observedAt: pipeline.observedAt,
       reason: 'A GitHub Actions job outside the required checks failed.'};
+  if (history && (status === 'reported_pass' || status === 'needs_review') &&
+      pipeline.githubActions.history.some(run => run.conclusion === 'failure'))
+    return {...common, status: 'needs_review', coverageComplete, checks, observedAt: pipeline.observedAt,
+      reason: 'A later GitHub Actions attempt succeeded. Review the earlier failure before relying on this run.'};
   return {...common, status, coverageComplete, checks, observedAt: pipeline.observedAt};
 }
 
 export function correlateDelivery(exact: PatchTarget, policy: BranchPolicy, pipeline: Pipeline, release: Release|undefined,
   metrics: Metrics[], now: number): Data {
   const ci = correlateCI(exact, policy, pipeline, now);
+  const history = hasGitHubHistory(pipeline) ? pipeline : undefined;
+  const link = history && githubBuildLink(history, ci.status, now);
+  if (link && ci.githubActions) ci.githubActions = {...ci.githubActions, build:link};
   let result: Data = {origin, status: 'missing', reason: 'Attach the release and independent cohort evidence for this exact build.'};
   if (release) {
     const {build, target} = pipeline;
     if (release.repository !== exact.repository || release.head !== exact.head || release.headDigest !== exact.headDigest ||
-        release.commit !== target.headCommit || build && (release.build !== build.id || release.candidate.artifact !== build.artifact)) {
+        release.commit !== target.headCommit) {
       result = {origin, status: 'unrelated', reason: 'The release does not identify this repository, commit and build artifact.'};
-    } else if (!build || !ci.coverageComplete || !confirmsBuild(policy, pipeline, now)) {
+    } else if (history && link?.status !== 'reported_match') {
+      result = {origin, status:'unknown', reason:link?.reason ?? 'Attach independent build evidence for a successful job on the latest attempt.'};
+    } else if (build && (release.build !== build.id || release.candidate.artifact !== build.artifact)) {
+      result = {origin, status: 'unrelated', reason: 'The release does not identify this repository, commit and build artifact.'};
+    } else if (link?.status === 'reported_match' && release.candidate.start < link.completedAt) {
+      result = {origin, status:'unknown', reason:'The supplied deployment window starts before the successful build job finished.'};
+    } else if (!build || !ci.coverageComplete || !history && !confirmsBuild(policy, pipeline, now)) {
       result = {origin, status: 'unknown', reason: 'Supply complete CI and build history with a current passing receipt for the latest build attempt.'};
     } else {
       const minimumSamples = 3;
       const eligible = metrics.map(cohort => ({...cohort, measurements:cohort.measurements.filter(row => row.samples >= minimumSamples)}));
-      result = {...assessRelease(exact, release, eligible, now), minimumSamples,
-        lineage: {commit: target.headCommit, build: build.id, artifact: build.artifact, deployment: release.candidate.deployment}};
+      const assessment = assessRelease(exact, release, eligible, now);
+      result = {...assessment, minimumSamples,
+        lineage: {commit: target.headCommit, build: build.id, artifact: build.artifact, deployment: release.candidate.deployment,
+          ...(history && link && {workflowId:history.githubActions.workflowId, runId:history.githubActions.runId,
+            attempt:link.attempt, jobId:link.jobId})}};
+      if (history) {
+        result.ciStatus = ci.status;
+        result.signalStatus = assessment.status;
+        if (assessment.status === 'unknown' && !result.reason)
+          result.reason = 'Independent release measurements are missing or have too few samples.';
+        if (ci.status === 'needs_review') {
+          if (assessment.status === 'reported_healthy') result.status = 'needs_review';
+          result.reason = [result.reason, ci.reason].filter(Boolean).join(' ');
+        }
+      }
     }
   }
   return {schemaVersion: policy.branchTips ? 3 : 2, verification: 'supplied_snapshots_only', bundleDigest: exact.bundleDigest,

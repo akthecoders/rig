@@ -417,7 +417,7 @@ struct AdaptiveResearchView: View {
                 if canBrowse(turn,direct:true) {
                     Divider()
                     let selectedMode = mode
-                    DirectResearch(c:c,turn:turn,current:{ mode == selectedMode && canBrowse(turn,direct:true) })
+                    DirectResearch(c:c,turn:turn,sources:result.rows("directSources"),current:{ mode == selectedMode && canBrowse(turn,direct:true) })
                         .id([turn,selectedMode,"direct"])
                 }
                 if canAnswer || canSelect, !hits.isEmpty, evidenceExpiry != nil { reviewControls }

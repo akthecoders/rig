@@ -327,7 +327,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     verify:(turn:ResearchTurn,contextId:string,p?:string)=>verifyResearchBasis(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId))
   };
   const researchSources=privateConnectors({...researchAccess,settings:()=>!team?workModels?.goalCatalog?.():undefined});
-  const direct=directResearch(researchAccess);
+  const direct=directResearch({...researchAccess,settings:()=>!team?workModels?.goalCatalog?.():undefined});
   const activeResearch=new Map<string,{previewId:string;abort:AbortController;turn:ResearchTurn}>();
   function stopResearch(turnId:string){
     const old=activeResearch.get(turnId);
@@ -588,6 +588,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(op==='research.check'){
         if(!previous||previous.filter!==p)missing();
         researchSources.current(previous as ResearchTurn);
+        direct.current(previous as ResearchTurn);
         verifyResearchBasis(db,actor,previous as ResearchTurn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId));
         return {current:true};
       }
@@ -599,8 +600,14 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         direct.end(a.turnId,previous as ResearchTurn);
         handles.delete(a.turnId);
       }
-      if(result.turnId&&!team&&direct.available(resolve(result.turnId,'research',contextId) as ResearchTurn))
-        result.canReadDirect=true;
+      if(result.turnId&&!team){
+        const turn=resolve(result.turnId,'research',contextId) as ResearchTurn;
+        if(direct.available(turn)){
+          result.canReadDirect=true;
+          const list=direct.suggestions(turn);
+          if(list.length)result.directSources=list;
+        }
+      }
       if(result.turnId&&!team&&workModels?.goalCatalog&&researchSources.available(resolve(result.turnId,'research',contextId) as ResearchTurn))
         result.canBrowseResources=true;
       if(result.turnId&&!team&&workModels?.research){

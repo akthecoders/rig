@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {stateDir} from '../config.ts';
 import {decode,digest,fail,isRecord,only,stale,textField,type Data} from '../contracts.ts';
 import {connectorManifest,createDiscovery} from '../lab/manifest.ts';
+import {directSources,type DirectSource} from '../direct/catalog.ts';
 import {contact,ProviderIdentityError,ProviderUnavailable,type ResponseObserver,type TransportTiming} from './transport.ts';
 import {alternateRoutes,effectiveRole,localRoleAvailable,readRouteChange,roleNames,routeSummary,summarizeRoutes,type Role} from './route-policy.ts';
 import {pinLabel} from './identity.ts';
@@ -57,13 +58,14 @@ const assignment=z.strictObject({provider:z.union([identifier,z.literal('builtin
 const schema=z.strictObject({
   providers:z.array(provider).max(8),timeout:z.number().int().min(5).max(55),
   routes:z.record(z.enum(roleNames),assignment.nullable()),connectors:z.array(z.unknown()).max(8),
+  directSources:z.array(z.unknown()).max(8).optional(),
   controlFallback:z.boolean().optional(),fallbacks:z.partialRecord(z.enum(roleNames),assignment.nullable()).optional()
 });
 export type Provider=z.infer<typeof provider>;
 export type Assignment=z.infer<typeof assignment>;
-type Config=z.infer<typeof schema>;
-function validate(input:unknown){
-  const next=schema.parse(input);
+type Config=Omit<z.infer<typeof schema>,'directSources'>&{directSources?:DirectSource[]};
+function validate(input:unknown):Config{
+  const {directSources:catalog,...next}=schema.parse(input);
   for(const p of next.providers){
     if(p.kind!=='gateway')p.url=p.url.replace(/\/+$/,'');
     if(p.kind==='compatible'&&!new URL(p.url).pathname.endsWith('/v1'))throw Error();
@@ -89,7 +91,7 @@ function validate(input:unknown){
         ['speak','transcribe'].includes(role)&&kind==='ollama'||r.voice&&role!=='speak')throw Error();
     }
   }
-  return next;
+  return catalog===undefined?next:{...next,directSources:directSources(catalog,next.connectors)};
 }
 function defaults(builtin:boolean,natural:boolean,audioOnly:boolean):Config{
   const local=builtin?{provider:'builtin',model:'Qwen'}:null;
@@ -193,8 +195,12 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
   function check(q:Data){if(q.revision!==revision)throw Error('Refresh settings.')}
   function configure(q:Data,receipt?:{proof:string;role:Role}){
     only(q,'revision config tokens active');check(q);
-    const hasStoredControl=isRecord(q.config)&&q.config.controlFallback===undefined&&config.controlFallback!==undefined;
-    const next=validate(hasStoredControl?{...q.config,controlFallback:config.controlFallback}:q.config);
+    // Older clients rebuild the known settings fields. Omission keeps the
+    // source catalog unchanged. An explicit empty list removes all entries.
+    const next=validate(isRecord(q.config)?{...q.config,
+      ...(q.config.controlFallback===undefined&&config.controlFallback!==undefined&&{controlFallback:config.controlFallback}),
+      ...(q.config.directSources===undefined&&config.directSources!==undefined&&{directSources:config.directSources})
+    }:q.config);
     // Preserve unavailable saved assignments on an unrelated settings edit.
     // They cannot run or be newly selected under a reduced local runtime.
     for(const role of roleNames){

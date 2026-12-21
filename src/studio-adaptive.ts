@@ -1,5 +1,6 @@
 import {adaptiveFields} from './adaptive-operations.ts';
 import {pinLabel} from './model/identity.ts';
+import {directSourceTarget,type DirectSuggestion} from './direct/catalog.ts';
 import {directEndpoint,directTarget,type DirectTarget} from './direct/index.ts';
 import {decode,decodeIntegerRecord,digest,isRecord,only,type Data} from './contracts.ts';
 
@@ -51,7 +52,7 @@ export function adaptiveCapability(name:string){return capabilities[name.split('
 type Call=(operation:string,input?:Data,researchProject?:string,signal?:AbortSignal)=>Promise<Data>;
 type Say=(...args:unknown[])=>void;
 type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
-type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[];canBrowseResources?:boolean;canReadDirect?:boolean};
+type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[];canBrowseResources?:boolean;canReadDirect?:boolean;directSources?:DirectSuggestion[]};
 type ResearchDirect={turn:ResearchTurn;project?:string;target:DirectTarget;token:string;expiresAt:number};
 type ResearchCatalog={turn:ResearchTurn;project?:string;filter?:string;expiresAt:number;sources:Data[];
   connectorToken?:string;resources?:Data[]};
@@ -722,7 +723,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       throw Error('Review the direct read again. Confirmation must be the next command.');
     let target:DirectTarget;
     if(confirm)target=prior!.target;
-    else{
+    else if(rest.startsWith('use ')){
+      const [,alias,number,...extra]=rest.trim().split(/\s+/);
+      const source=turn.directSources?.find(item=>item.id===alias);
+      if(extra.length||!source||!number&&!source.number||number!==undefined&&!/^[1-9]\d{0,15}$/.test(number))
+        throw Error('Choose one displayed source and an exact number with /research direct use ALIAS NUMBER.');
+      target=directSourceTarget(source,number?Number(number):source.number!);
+    }else{
       const args=rest.trim().split(/\s+/);
       const [provider,port,project,number,tenant]=args;
       if(args.length!==(provider==='jira_issue'?5:4)||!/^\d{4,5}$/.test(port)||!(/^[1-9]\d{0,15}$/.test(number)))
@@ -750,7 +757,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('/research direct confirm ·',validUntil(expiresAt),'· Any other command cancels.');
       return;
     }
-    if(directToken!==undefined||typeof updatedAt!=='string'||!Number.isFinite(Date.parse(updatedAt))||
+    if(!['first','unchanged','updated','older','conflict','replaced'].includes(result.drift)||
+      typeof result.changeNote!=='string'||!result.changeNote||result.changeNote.length>160||
+      ['older','conflict','replaced'].includes(result.drift)&&status!=='limited'||
+      directToken!==undefined||typeof updatedAt!=='string'||!Number.isFinite(Date.parse(updatedAt))||
       typeof recordId!=='string'||!/^[1-9]\d{0,15}$/.test(recordId)||typeof stamp!=='string'||!/^[0-9a-f]{64}$/.test(stamp)||
       !Number.isSafeInteger(observedAt)||observedAt<expiresAt-60_000||observedAt>=expiresAt||
       !Array.isArray(passages)||passages.length>5||typeof limited!=='boolean'||
@@ -760,6 +770,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       throw Error('The relay returned an unexpected result. Review the record again.');
     say('Supplied by a local relay ·',endpoint,'· record',recordId,'· reported update',visible(updatedAt));
     say('Retrieved',new Date(observedAt).toISOString(),'· stamp',stamp);
+    say(visible(result.changeNote));
     say('Unverified excerpts · Rig does not save them or send them to Chat.');
     if(status==='no_match')say('No matching passage in this record.');
     if(limited)say('Limited coverage. Some text was withheld.');
@@ -799,7 +810,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     const epoch=reviewEpoch;
     const result=await call(operation,input,scope);
     if(epoch!==reviewEpoch||scope&&project()!==scope)throw Error('The research context changed. Start a new search.');
-    researchTurn={id:result.turnId,projectId:scope,canBrowseResources:result.canBrowseResources===true,canReadDirect:result.canReadDirect===true};
+    researchTurn={id:result.turnId,projectId:scope,canBrowseResources:result.canBrowseResources===true,canReadDirect:result.canReadDirect===true,
+      directSources:result.canReadDirect===true?result.directSources:undefined};
     // Verify the question and each numbered excerpt without caching either.
     if(!continuing&&result.canReview===true&&result.results?.length&&'question' in input)
       researchTurn.reviewBasis=result.results.map((hit:Data)=>digest([input.question,hit.excerpt]));
@@ -812,6 +824,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Answer with Chat · /research answer previews the question, passages and destination before sending.');
     }
     showResearch(result);
+    if(researchTurn.directSources?.length){
+      say('Saved sources · ranked locally for this question. Select one to review with /research direct use ALIAS NUMBER.');
+      for(const row of researchTurn.directSources){
+        say(visible(row.id),'·',visible(row.provider),visible(row.project),...(row.tenant?[visible(row.tenant)]:[]),
+          '·',visible(row.reason),...(row.number?['Try /research direct use',visible(row.id),row.number]:[]));
+      }
+    }
     if(researchTurn.canReadDirect)say('Optional · /research direct PROVIDER PORT PROJECT NUMBER [TENANT] reviews one ticket or pull request through a local relay.');
     if(researchTurn.canBrowseResources)say('Optional · /research sources [FILTER] reviews configured endpoints before listing names.');
     if(researchTurn.reviewBasis)say('Optional · /research review previews a request for the local Chat model to suggest relevant passages.');
@@ -1302,6 +1321,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('For independent ref comparison, save a version 3 branch policy snapshot.');
       say('GitHub Actions input · Save a CI file with schemaVersion 1, source github_actions, target, observedAt in ms, run, perPage and jobPages [{page,response}].');
       say('Use the same-repository PR workflow run and all job pages for one attempt. Supply testedBases [{jobId,baseCommit}] separately. Missing proof or a rerun cannot establish a pass.');
+      say('For history use schemaVersion 2, source github_actions, target, observedAt, currentRun and attempts [{run,perPage,jobPages,testedBases}] starting at 1.');
+      say('Link a release with build {id,repository,repoId,workflowId,runId,attempt,jobId,commit,artifact,observedAt} for the latest successful job and exact sha256: artifact digest.');
       say('Collect branchTips.base and branchTips.head after the policy and CI inventory.');
       say('Each tip has source "branch_ref", provider, accountId, repoId, repository,');
       say('ref, commit, and observedAt in epoch milliseconds. Record the tested');
@@ -1446,6 +1467,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       const github=result.ci.githubActions;
       if(github)say('GitHub Actions export · workflow',github.workflowId,'· run',github.runId,'· attempt',github.attempt,
         '·',github.totalCount,'jobs ·',github.suppliedTestedBases,'reported test bases. No live readback.');
+      for(const step of github?.history??[])say('Attempt',step.attempt,'·',step.conclusion??step.status,'·',step.totalCount,
+        'jobs ·',step.suppliedTestedBases,'reported test bases ·',new Date(step.updatedAt).toISOString());
+      if(github?.build){
+        const build=github.build;
+        say('Build',visible(build.id),'· attempt',build.attempt,'· job',build.jobId,'·',build.status);
+        if(build.reason)say(build.reason);
+      }
+      if(result.release.signalStatus)say('Release signals',result.release.signalStatus,'· CI',result.release.ciStatus);
       const tips=result.ci.branchTips;
       if(tips){
         say('Supplied branch ref observations ·',tips.status.replaceAll('_',' '));

@@ -65,3 +65,40 @@ struct ImportedRecoveryTests {
         #expect(!observation.matches(WebGuideImportedObservation(page:first,target:target),on:first))
     }
 }
+
+extension ImportedRecoveryTests {
+    @Test func differentCopiesNeedExactTargetsAndAStableOneToOneMapping() throws {
+        let body = "<button id='orders'>Orders</button><button id='stock'>Stock</button>"
+        let a = try page(body), b = try page(body).named("warehouse")
+        let copy = try page("<button id='stock'>Stock</button><button id='orders'>Orders</button>").named("updates")
+        let duplicate = try page("<button id='orders'>Orders</button><button id='orders'>Orders</button>").named("duplicate")
+        let missing = try page("<button id='orders'>Orders</button>").named("partial")
+        let steps = [WebGuideImportedAnchor(pageID:a.id,target:a.targets[0]),
+                     WebGuideImportedAnchor(pageID:b.id,target:b.targets[0]),
+                     WebGuideImportedAnchor(pageID:a.id,target:a.targets[1])]
+        let pages = [copy,b,duplicate,missing]
+        let choices = ImportedLessonPlan.choices(steps:steps,pages:pages)
+        #expect(choices.first?.eligible == ["updates","warehouse"])
+        #expect(choices.first?.missing == ["partial"])
+        #expect(choices.first?.ambiguous == ["duplicate"])
+        #expect(ImportedLessonPlan.canAssign(choices))
+        #expect(!ImportedLessonPlan.canAssign(ImportedLessonPlan.choices(steps:steps,pages:[copy])))
+        for bad in [["orders":"updates"],["orders":"updates","warehouse":"updates"],
+                    ["orders":"partial","warehouse":"updates"],["orders":"duplicate","warehouse":"updates"]] {
+            #expect(ImportedLessonPlan(steps:steps,pageMap:bad,pages:pages) == nil)
+        }
+        let origins = ["updates":try #require(GuidePageAddress("http://127.0.0.1:4782/"))]
+        let plan = try #require(ImportedLessonPlan(steps:steps,pageMap:["orders":"updates","warehouse":"warehouse"],
+                                                  pages:pages,origins:origins))
+        #expect(plan.matches(steps:steps,pages:pages,origins:origins))
+        #expect(!plan.matches(steps:steps,pages:pages))
+        #expect(!plan.matches(steps:steps,pages:[a]+pages,origins:origins))
+        let recreated = try page("<button id='stock'>Stock</button><button id='orders'>Orders</button>").named("updates")
+        #expect(!plan.matches(steps:steps,pages:[recreated,b,duplicate,missing],origins:origins))
+        let observed = WebGuideImportedObservation(page:copy,target:copy.targets[1])
+        #expect(plan.steps[0].matches(observed,on:copy))
+        #expect(!plan.steps[0].matches(observed,on:recreated))
+        #expect(!plan.steps[2].matches(observed,on:copy))
+        #expect(!plan.steps[0].matches(nil,on:copy))
+    }
+}

@@ -107,3 +107,37 @@ extension ProviderEvidenceTests {
         #expect(DirectResearchTarget(provider:"gitlab_issue",port:"4578",project:"20",number:"7#") == nil)
     }
 }
+
+extension ProviderEvidenceTests {
+    @Test func rankedSourceIsOnlyAnEditableFormShortcut() throws {
+        let item:Record = ["id":"tickets","reason":"Exact reference","match":"reference","number":7,
+                           "port":4000,"provider":"jira_issue","project":"OPS","tenant":"blue"]
+        let shortcut = try #require(DirectResearchSuggestion(item))
+        #expect(shortcut.number == "7")
+        #expect(shortcut.tenant == "blue")
+        #expect(DirectResearchSuggestion(item.plus(["tenant":"other/path"])) == nil)
+        #expect(DirectResearchSuggestion(item.plus(["number":true])) == nil)
+        #expect(DirectResearchSuggestion(item.plus(["match":"provider"])) == nil)
+        var manual = item
+        manual.removeValue(forKey:"number")
+        #expect(DirectResearchSuggestion(manual)?.number.isEmpty == true)
+    }
+
+    @Test func historyPinsTheBuildLinkToTheLatestCompleteAttempt() throws {
+        let first:Record = ["attempt":1,"status":"completed","conclusion":"failure","pages":1,"totalCount":1,
+                            "suppliedTestedBases":1,"startedAt":10,"updatedAt":20]
+        let last = first.plus(["attempt":2,"conclusion":"success","startedAt":30,"updatedAt":40])
+        let build:Record = ["origin":"supplied_snapshot","id":"pkg2","jobId":"22","attempt":2,
+                            "status":"reported_match","observedAt":50,"completedAt":39]
+        let row:Record = ["schemaVersion":2,"source":"github_actions","origin":"supplied_snapshot","status":"completed",
+                          "conclusion":"success","attempt":2,"runId":"101","workflowId":"9","totalCount":2,
+                          "suppliedTestedBases":2,"pages":2,"history":[first,last],"build":build]
+        let run = try #require(GitHubActionsSnapshot(row))
+        #expect(run.history.first?.result == "failure")
+        #expect(run.history.last?.result == "success")
+        #expect(GitHubActionsSnapshot(row.plus(["history":[last]])) == nil)
+        #expect(GitHubActionsSnapshot(row.plus(["totalCount":1])) == nil)
+        #expect(GitHubActionsSnapshot(row.plus(["build":build.plus(["attempt":1])])) == nil)
+        #expect(GitHubActionsSnapshot(row.plus(["schemaVersion":1])) == nil)
+    }
+}

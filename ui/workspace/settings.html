@@ -23,6 +23,7 @@
         <a href="#routes" aria-current="location">Model routing</a>
         <a href="#providers">Providers</a>
         <a href="#connectors">MCP sources</a>
+        <a href="#records">Issue and PR sources</a>
         <a href="#intake">Task and page intake</a>
         <a href="#diagnostics">Diagnostics</a>
         <a href="#assistant">Settings assistant</a>
@@ -78,6 +79,15 @@
               <span class="subtle">Uses saved sources</span>
             </div>
             <div id="discovered" class="discovery" role="status" hidden></div>
+          </section>
+          <section class="panel" id="records" aria-labelledby="records-title">
+            <header class="panel-head">
+              <div><h2 id="records-title">Issue and PR sources</h2>
+                <p>Save a shortcut to a local test relay. Private Research ranks these suggestions on your device. You review each record before Rig contacts a relay.</p></div>
+              <button type="button" class="button secondary" id="add-direct">Add record source</button>
+            </header>
+            <div id="direct-fields"></div>
+            <p class="subtle">Use an alias followed by a number, such as tickets#7, in your question. Only use relays you control. Never enter tokens or URLs here.</p>
           </section>
         </form>
         <section class="panel" id="intake">

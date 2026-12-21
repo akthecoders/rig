@@ -51,5 +51,5 @@ export function draftRequirements(db:DatabaseSync,p:string,ctx:Data){
     }
     return requirement;
   }
-  return {matches,attach,forFiles};
+  return {matches,attach,read,forFiles};
 }

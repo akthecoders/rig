@@ -57,6 +57,33 @@ export function projectSignal(row:Data,instant:Instant,instance:string,occurrenc
   return {id,kind,at:at.text,text:JSON.stringify(value)};
 }
 
+// Compare claims about the same provider interval before display limits or
+// freshness filters hide earlier evidence. Referenced windows may be much older
+// than the newest reading. Never let a future-dated receipt arbitrate a match.
+export function baselineDisputes(reports:{fileId:string;reading:Data}[]){
+  type Claim={fileId:string;value:number;samples:number;reference:boolean};
+  const windows=new Map<string,Claim[]>();
+  for(const {fileId,reading} of reports){
+    if(reading.kind!=='metrics')continue;
+    for(const row of [reading,reading.baseline]){
+      if(!row)continue;
+      const key=JSON.stringify([reading.metric,row.windowSeconds,incidentInstant(row.at).text]);
+      const claims=windows.get(key)??[];
+      claims.push({fileId,value:row.value,samples:row.samples,reference:row!==reading});
+      windows.set(key,claims);
+    }
+  }
+  const links=new Map<string,string[]>();
+  for(const claims of windows.values())for(const claim of claims){
+    // A bad reference invalidates the comparison that used it. Preserve the
+    // original observation and its own independently supplied context.
+    if(!claim.reference)continue;
+    const disputed=claims.filter(c=>c.value!==claim.value||c.samples!==claim.samples);
+    if(disputed.length)links.set(claim.fileId,disputed.map(c=>c.fileId).sort());
+  }
+  return links;
+}
+
 type SignalReceipt={fileId:string;transition:string;reportedAt:string;receivedAt:number;body:string};
 function describe(s:Data){
   if(s.kind==='metrics'){
@@ -78,6 +105,7 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
     const time=incidentInstant(s.at).ns,future=time>millisecondsToNs(row.receivedAt)||time>clock;
     return {s,group:JSON.stringify(group),fileId:row.fileId,time,future,fresh:!future&&clock-time<=millisecondsToNs(15*60000)};
   }).sort((a,b)=>a.time<b.time?1:a.time>b.time?-1:0);
+  const links=baselineDisputes(entries.filter(e=>!e.future).map(e=>({fileId:e.fileId,reading:e.s})));
   const latest=new Map<string,typeof entries>();
   for(const entry of entries){
     if(!entry.fresh)continue;
@@ -86,7 +114,8 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
     else if(entry.time===group[0].time)group.push(entry);
   }
   const conflict=[...latest.values()].filter(group=>new Set(group.map(e=>JSON.stringify(e.s))).size>1);
-  const ambiguous=new Set(conflict.map(group=>group[0].group));
+  const disputed=[...latest.values()].flat().filter(e=>links.has(e.fileId));
+  const ambiguous=new Set([...conflict.map(group=>group[0].group),...disputed.map(e=>e.group)]);
   const reliable=[...latest.values()].filter(group=>!ambiguous.has(group[0].group)).map(group=>group[0]);
   // A longer, later sample can straddle the transition. Prefer the newest
   // full window after it, considering only each series' unambiguous head.
@@ -114,6 +143,7 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
   }
   const gaps:string[]=[];
   if(conflict.length)gaps.push('Same-time reports disagree for the same evidence series. Reconcile their cited snapshots.');
+  if(disputed.length)gaps.push('A supplied baseline disagrees with another report for that same window. Confirm the value and sample count.');
   if(entries.some(e=>e.future))gaps.push('A report was dated after receipt or after the local clock. Verify its timestamp.');
   if(!latest.size)gaps.push('No supplied evidence falls within the last 15 minutes.');
   if(!metric)gaps.push('A current unambiguous metric reading is needed to assess service impact.');
@@ -123,21 +153,24 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
       'No recent unambiguous metric reading covers time after the latest provider transition.');
     if(!metric.s.baseline)gaps.push('A comparable earlier baseline is missing for the current metric.');
   }
-  const handoff=conflict.length?'Reconcile the conflicting evidence before interpreting the trend.':
+  const handoff=ambiguous.size?'Reconcile the conflicting evidence before interpreting the trend.':
     !metric?'Request a current service metric and a comparable baseline.':
     needsLaterMetric?'Request a metric window after the latest provider transition and compare it with the earlier reading.':
     !metric.s.baseline?'Compare the measured window with an earlier baseline of the same duration.':
     metric.s.value>metric.s.baseline.value?'Check whether the reported increase also appears in a second service measure and affects users.':
     'Check current user symptoms and corroborate the measured window before declaring recovery.';
   const timeline=entries.slice(0,12).map(e=>({fileId:e.fileId,kind:e.s.kind,at:e.s.at,
-    freshness:e.future?'future':e.fresh?'recent':'historical',summary:describe(e.s)}));
+    freshness:e.future?'future':e.fresh?'recent':'historical',
+    summary:links.has(e.fileId)?'The supplied baseline is disputed. Comparison withheld.':
+      ambiguous.has(e.group)&&latest.get(e.group)?.[0].time===e.time?'Same-time reports disagree. Values withheld.':describe(e.s)}));
   const conflictFiles=conflict.flatMap(group=>{
     const first=group[0],different=group.find(e=>JSON.stringify(e.s)!==JSON.stringify(first.s));
     return [first.fileId,different?.fileId];
   });
-  const ids=new Set([metric?.fileId,logs?.fileId,release?.fileId,...conflictFiles,entries[0].fileId]
+  const pairs=disputed.flatMap(e=>[e.fileId,links.get(e.fileId)![0]]);
+  const ids=new Set([...pairs,...conflictFiles,metric?.fileId,logs?.fileId,release?.fileId,entries[0].fileId]
     .filter((id):id is string=>!!id));
-  return {version:1,status:conflict.length?'conflict':!latest.size?'historical':'reported',summary:notes.join(' ')||
+  return {version:1,status:ambiguous.size?'conflict':!latest.size?'historical':'reported',summary:notes.join(' ')||
     'Review the supplied evidence timestamps and cited snapshots.',gaps,handoff,timeline,evidenceFileIds:[...ids].slice(0,16),
-    ...incidentTrends(entries,measures,metric?.group)};
+    ...incidentTrends(entries,measures,links,metric?.group)};
 }

@@ -3,7 +3,7 @@ import type {DatabaseSync} from 'node:sqlite';
 import {digest, fail, id, missing, stale, type Data} from '../contracts.ts';
 import {Fault} from '../registry.ts';
 import {sourceWorkspace, unified} from '../source-files.ts';
-import {verifyPatch, type PatchTarget} from './patch.ts';
+import {snapshotName, verifyPatch, type PatchTarget} from './patch.ts';
 import {reversalLifetime as reviewLifetime,reversalOrder,reversalReceipt} from './continuity.ts';
 
 export const reversalSchema = `
@@ -44,7 +44,8 @@ export function discoverReversal(
       const current = workspace.open(file.fileId), saved = files[index];
       return saved.fileId === file.fileId && saved.resultDigest === file.beforeDigest &&
         saved.draftRevision === current.draftRevision && current.revision === file.revision &&
-        !current.hasDraft && !current.conflict && current.name === file.name && digest(current.base) === file.beforeDigest;
+        !current.hasDraft && !current.conflict && current.name === snapshotName(file, exact.snapshotRoot) &&
+        digest(current.base) === file.beforeDigest;
     });
   return {...status, draftsCurrent};
 }
@@ -73,9 +74,12 @@ export function snapshotReversal(
     const downstream = reversalOrder(db, scope, exact);
     const selected = exact.files.map(file => {
       const current = workspace.open(file.fileId);
-      return {fileId: file.fileId, path: file.name, baseRevision: current.revision, draftRevision: current.draftRevision,
+      const path = snapshotName(file, exact.snapshotRoot);
+      if (current.name !== path) stale();
+      return {fileId: file.fileId, path, ...(exact.snapshotRoot !== undefined && {repositoryPath: file.name}),
+        baseRevision: current.revision, draftRevision: current.draftRevision,
         baseDigest: current.baseDigest, fromDigest: file.afterDigest, toDigest: file.beforeDigest,
-        diff: unified(file.name, file.after, file.before)};
+        diff: unified(path, file.after, file.before)};
     });
     const previewDigest = digest(['delivery.snapshot-reversal.v1', scope, deliveryId, revision, exact.taskRevision,
       exact.bundleDigest, selected, ...(downstream ? [downstream] : [])]);
@@ -134,7 +138,7 @@ export function snapshotReversal(
       expectedRevision: file.draftRevision, expectedTaskRevision: ctx.taskRevision});
     const after = workspace.open(file.fileId);
     const nextRevision=String(BigInt(file.draftRevision)+1n);
-    if (after.hasDraft || after.changed || after.conflict || after.draftRevision !== nextRevision ||
+    if (after.name !== file.path || after.hasDraft || after.changed || after.conflict || after.draftRevision !== nextRevision ||
         after.revision !== file.baseRevision || after.baseDigest !== file.baseDigest ||
         after.text!==after.base || digest(after.text) !== file.toDigest) stale();
     return {fileId: file.fileId, draftRevision: after.draftRevision, resultDigest: file.toDigest};

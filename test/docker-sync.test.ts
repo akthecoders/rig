@@ -20,11 +20,14 @@ test('disposable Compose: replay, scoped feeds, two devices and archive', {skip:
    visibilityVersion:'1',expiresAt:Date.now()+3600000,active:true});
  const admin={...actor(),canCreateProject:true,roles:{[teamProject]:['view','prepare']}};
  const reader={...actor(),roles:{[teamProject]:['view']}};
+ const inactive=secret(),expired=secret(),dormant=secret();
  const stack='harness-test-'+randomBytes(5).toString('hex');
  const base=mkdtempSync('/tmp/harness-sync-');
  const children=new Set<ReturnType<typeof spawn>>();
  const env={...process.env,HARNESS_PORT:'0',HARNESS_DB_PASSWORD:secret(),
-   HARNESS_FIXTURE_IDENTITIES:JSON.stringify({[A]:'owner-a',[B]:'owner-a',[C]:'owner-c',[D]:admin,[E]:reader})};
+   HARNESS_FIXTURE_IDENTITIES:JSON.stringify({[A]:'owner-a',[B]:'owner-a',[C]:'owner-c',[D]:admin,[E]:reader,
+     [inactive]:{...actor(),active:false},[expired]:{...actor(),expiresAt:Date.now()-1000},
+     [dormant]:{...actor(),active:false,orgId:randomUUID()}})};
  function docker(args:string[]){
    const r=spawnSync('docker',['compose','--project-name',stack,...args],{cwd:projectDir,env,encoding:'utf8',timeout:220000});
    assert.equal(r.status,0,[r.error?.message,r.stdout,r.stderr].filter(Boolean).join('\n'));return r.stdout;
@@ -38,6 +41,12 @@ test('disposable Compose: replay, scoped feeds, two devices and archive', {skip:
      headers:{Authorization:'Bearer '+token,...(events?{'Content-Type':'application/json'}:{})},
      body:events?JSON.stringify({events}):undefined,signal:AbortSignal.timeout(7000)});
    assert.equal((await server('/v1/sync/pull','wrong')).status,401);
+   for(const token of [inactive,expired,dormant]){
+     const response=await fetch(origin+'/v2/sync/open',{method:'POST',signal:AbortSignal.timeout(7000),
+       headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+       body:JSON.stringify({version:2,requestId:randomUUID(),input:{}})});
+     assert.equal(response.status,401);
+   }
    const team=teamClient({origin,token:D}),teammate=teamClient({origin,token:E});
    assert.deepEqual(await team.refresh(),[]);
    const registration={eventId:randomUUID(),projectId:teamProject,eventVersion:1,type:'project.registered',

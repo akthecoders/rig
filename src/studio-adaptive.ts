@@ -42,6 +42,7 @@ export const adaptiveHelp=[
   'Repair       /delivery repair-model RECEIPT_ID   /delivery repair-send confirm   /delivery save-repair confirm',
   'Design       /delivery designs   /delivery design N   /delivery change-open help',
   'Draft set    /delivery change-open help   /delivery change-preview JSON   /delivery change-save confirm',
+  'Bundle       /proposal-files   /adaptive delivery.prepare help   Optional snapshotRoot previews repository paths',
   'Test receipt  /delivery tap-preview help   /delivery tap-preview JSON   /delivery tap-save confirm   /delivery cancel-preview',
   'Preparation  /delivery runner POLICY_JSON   /delivery runner-reconcile JSON   /delivery runner-save confirm',
   'Check result /delivery runner-resume FILE_ID   /delivery runner-handoff JSON',
@@ -107,7 +108,8 @@ function word(text:string){
   return space<0?[text,''] as const:[text.slice(0,space),text.slice(space).trimStart()] as const;
 }
 
-export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say,taskRevision?:()=>Promise<string>,modelCall?:ModelCall){
+export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say,taskRevision?:()=>Promise<string>,modelCall?:ModelCall,
+  deliveryScope?:()=>string|undefined){
   const playbooks=studioPlaybooks(call,say,project,taskRevision);
   let brief:Data|undefined;
   let goals:Data[]=[],goal:Data|undefined,report:Data|undefined;
@@ -132,6 +134,42 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       pending.turn.projectId).catch(()=>{});
   }
   let deliveries:Data[]=[],delivery:Data|undefined,manifest:Data|undefined;
+  let draftSelection:{taskRevision:string;pins:Map<string,string>;names:Map<string,string>;scope?:string}|undefined;
+  let mappedReview:{scope:string;request:string;deadline:number;expiresAt:number;timer:ReturnType<typeof setTimeout>}|undefined;
+  function cancelMapping(){
+    clearTimeout(mappedReview?.timer);
+    mappedReview=undefined;
+  }
+  function showMapping(bundle:Data|undefined){
+    if(!bundle?.snapshotRoot)return;
+    say('Private snapshot → repository path');
+    for(const file of bundle.files)say(visible(bundle.snapshotRoot+'/'+file.name),'→',visible(file.name));
+    say('Portable patches use repository paths. Checkout comparisons are unavailable for mapped bundles.');
+  }
+  function rememberDrafts(listing?:Data){
+    cancelMapping();
+    draftSelection=undefined;
+    if(!listing||!has('delivery.v1')||!project())return;
+    const offer=listing.deliveryDraftPins;
+    if(!offer)return say('Update the local daemon to prepare a delivery from exact draft revisions.');
+    const eligible=listing.files.filter((f:Data)=>f.hasDraft&&f.changed&&!f.conflict&&['source','test','contract','ci'].includes(f.kind));
+    const invalid='Draft selection unavailable. Reopen the task and run /proposal-files again.';
+    if(offer.version!==1||typeof offer.taskRevision!=='string'||!offer.taskRevision||
+       !Array.isArray(offer.files)||offer.files.length!==eligible.length)return say(invalid);
+    const pins=new Map<string,string>();
+    for(const row of offer.files){
+      if(!isRecord(row)||typeof row.fileId!=='string'||!row.fileId||pins.has(row.fileId)||
+         typeof row.pin!=='string'||!/^[a-f0-9]{64}$/.test(row.pin))return say(invalid);
+      pins.set(row.fileId,row.pin);
+    }
+    const names=new Map<string,string>();
+    for(const file of eligible){
+      if(!pins.has(file.fileId)||names.has(file.fileId)||typeof file.name!=='string'||!file.name)return say(invalid);
+      names.set(file.fileId,file.name);
+    }
+    draftSelection={taskRevision:offer.taskRevision,pins,names,scope:deliveryScope?.()};
+    if(pins.size)say('Choose changed source, test, contract or CI drafts by file ID. Use /adaptive delivery.prepare help.');
+  }
   let failureBasis:Data|undefined,repair:Data|undefined;
   let designHeads:Data[]=[],selectedDesign:Data|undefined;
   let changeSet:ChangeSelection|undefined,changeReview:Data|undefined,tapReview:Data|undefined;
@@ -158,6 +196,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     checkReview=portable=failureBasis=repair=manifest=runner=pendingRunner=reversal=reversalReview=undefined;
     changeSet=changeReview=tapReview=undefined;
     reversalPending=false;
+  }
+  function clearDeliverySelection(){
+    delivery=undefined;
+    deliveries=[];
+    clearDeliveryPreparation();
   }
 
   function showIntake(plan:Data){
@@ -1074,9 +1117,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     if(body!=='confirm'||!changeReview)throw Error('Review the exact draft set with /delivery change-preview, then use /delivery change-save confirm.');
     const input=changeReview;
-    clearDeliveryPreparation();
-    delivery=undefined;
-    deliveries=[];
+    clearDeliverySelection();
     const saved=await call('delivery.changeSave',input);
     say(saved.recovered?'Recovered the saved private draft set.':'Saved private draft set.');
     for(const file of saved.files??[])say(file.fileId,'· draft revision',file.revision);
@@ -1137,6 +1178,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       !Array.isArray(edit.checks?.issues)||typeof fields.text!=='string')
       throw Error('The repair differs from the assessed failure. Review the reports again.');
     say('Private repair ·',edit.name,'·',edit.checkId,'· line',edit.line);
+    if(edit.snapshotName)say('Private snapshot → repository path',visible(edit.snapshotName),'→',visible(edit.name));
     for(const line of edit.diff.split('\n'))say(line);
     say(edit.checks.summary);
     for(const issue of edit.checks.issues)say(issue);
@@ -1172,6 +1214,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(!reviewed){
       if(typeof sendKey!=='string'||!sendKey)throw Error('Review the selected failure again.');
       say('Failed candidate',visible(failure.name),'·',failure.checkId,'· line',failure.line,'· receipt',visible(input.receiptId));
+      if(failure.snapshotName)say('Private snapshot → repository path',visible(failure.snapshotName),'→',visible(failure.name));
       say('Coding model',visible(destination));
       say('Instruction',visible(request.text));
       say('Context',visible(request.context));
@@ -1301,9 +1344,10 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
 
   async function deliveryCommand(cmd:string,arg:string,git?:GitReview){
     if(cmd==='/deliveries'){
-      delivery=undefined;
-      clearDeliveryPreparation();
+      clearDeliverySelection();
+      const listing=deliveries;
       const available=await call('delivery.list');
+      if(listing!==deliveries)throw Error('The selection changed. Run /deliveries again.');
       deliveries=available.items;
       if(available.predecessors?.length){
         say('Reviewed predecessors in this work item · private draft order only');
@@ -1318,7 +1362,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(/^\d+$/.test(arg)){
       clearDeliveryPreparation();
       delivery=undefined;
-      delivery=await call('delivery.get',{deliveryId:itemAt(deliveries,arg,'a delivery number').deliveryId});
+      if(!deliveries.length)throw Error('Use /deliveries and /delivery N first.');
+      const listing=deliveries,deliveryId=itemAt(listing,arg,'a delivery number').deliveryId;
+      if(typeof deliveryId!=='string'||!deliveryId)throw Error('The selection changed. Run /deliveries again.');
+      const selected=await call('delivery.get',{deliveryId});
+      if(listing!==deliveries||selected.deliveryId!==deliveryId)
+        throw Error('The selection changed. Run /deliveries again.');
+      delivery=selected;
       const {bundle}=delivery;
       say('Delivery',delivery.deliveryId,'· revision',delivery.revision,'·',delivery.status);
       if(!bundle)return;
@@ -1333,6 +1383,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(bundle.requirement)say('Requirement',bundle.requirement.fileId,'· revision',bundle.requirement.source.revision);
       if(bundle.after)say('Follows',visible(bundle.after.repository),'· private review order',...bundle.after.order);
       for(const file of bundle.files??[])say(file.kind,file.name);
+      showMapping(bundle);
       for(const finding of delivery.critique?.assessment??[])say('•',finding);
       if(delivery.repair)say('Repair of',delivery.repair.previousDeliveryId,'· retest',delivery.repair.checkId,'with /delivery assess. Retain the original report IDs',...delivery.repair.evidenceFileIds);
       if(delivery.reviewedChecks){
@@ -1343,8 +1394,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
           if(t)say('Supplied',t.format,'·',t.total,'total ·',t.passed,'passed ·',t.failed,'failed ·',t.skipped,'skipped');
         }
       }
-      if(delivery.proof?.current)say('Use /delivery patch or /delivery patch reverse to inspect a private Git patch. /delivery compare previews a one-time folder read.');
-      if(delivery.proof?.current)say('Use /delivery git to check the base or /delivery readback to compare with the reviewed proposal.');
+      if(delivery.proof?.current){
+        say('Use /delivery patch or /delivery patch reverse to inspect a private Git patch.');
+        if(!bundle.snapshotRoot){
+          say('/delivery compare previews a one-time folder read.');
+          say('Use /delivery git to check the base or /delivery readback to compare with the reviewed proposal.');
+        }
+      }
       say('Use /delivery manifest help, /delivery runner help, /delivery correlate help or /delivery preview-reversal.');
       return;
     }
@@ -1389,6 +1445,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if(!delivery)throw Error('Use /deliveries and /delivery N first.');
+    if(delivery.bundle?.snapshotRoot&&(['git','git-recheck','readback','readback-recheck','compare'].includes(action)||
+       action==='patch'&&(['remaining','undo-partial'].includes(body)||body==='bytes confirm'&&portable?.recovery)))
+      throw Error('Checkout comparisons are unavailable for mapped bundles. Use /delivery patch for a portable preview.');
     if(['git','git-recheck','readback','readback-recheck'].includes(action))return gitCheckout(delivery,arg,git);
     const base={deliveryId:delivery.deliveryId,expectedRevision:delivery.revision};
     if(action==='compare'){
@@ -1429,12 +1488,19 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         if(bytes)comparisonId=undefined;
         result=await call('delivery.recoveryPatch',{...fields,comparisonId:id,...(bytes&&{confirmId:previous!.confirmId})});
       }else result=await call('delivery.patch',fields);
+      const bundle=delivery.bundle;
+      if(bundle?.snapshotRoot&&(result.checkoutComparisonAllowed!==false||result.recovery||
+        result.deliveryId!==delivery.deliveryId||result.revision!==delivery.revision||result.proofId!==delivery.proof.proofId||
+        result.bundleDigest!==bundle.bundleDigest||result.direction!==fields.direction||!Array.isArray(result.files)||
+        result.files.length!==bundle.files.length||result.files.some((file,i)=>file?.name!==bundle.files[i].name)))
+        throw Error('Could not confirm the mapped patch. Reopen the delivery.');
       if(bytes){
         if(result.previewDigest!==previous!.previewDigest||result.text!==previous!.text)throw Error('Review this patch again.');
         say('Base64',Buffer.from(result.text,'utf8').toString('base64'));
         return;
       }
       say(result.filename,'·',result.byteLength,'bytes · SHA-256',result.sha256);
+      showMapping(delivery.bundle);
       const rehearsal=patchRehearsalSummary(result);
       if(rehearsal)say(rehearsal);
       for(const line of result.text.split('\n'))say(visible(line));
@@ -1634,6 +1700,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       for(const gap of report.gaps)say(visible(gap));
       if(report.evidenceBlock||report.assessmentDigest!==current.assessmentDigest)
         throw Error('Runner evidence changed. Inspect the attempt history again.');
+      showMapping(delivery.bundle);
       for(const file of delivery.bundle.files)say(visible(file.diff));
       if(next.review){
         if(!report.checkReview||delivery.reviewDigest!==next.review.reviewDigest)throw Error('The delivery changed. Reopen it before reviewing.');
@@ -1662,6 +1729,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       }
       if(report.checkReview&&delivery.reviewDigest){
         checkReview=report.checkReview;
+        showMapping(delivery.bundle);
         for(const file of delivery.bundle.files)say(visible(file.diff));
         say('Use /delivery review-checks confirm to record this private review with these supplied checks, or /delivery cancel-preview.');
       }
@@ -1691,9 +1759,19 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='preview-reversal'&&!body){
       reversal=reversalReview=undefined;
       reversalPending=false;
-      reversal=await call('delivery.reversalPreview',base);
+      const preview=await call('delivery.reversalPreview',base),{bundle}=delivery;
+      if(bundle?.snapshotRoot&&(preview.deliveryId!==base.deliveryId||preview.revision!==base.expectedRevision||
+         preview.bundleDigest!==bundle.bundleDigest||!Array.isArray(preview.files)||preview.files.length!==bundle.files.length||
+         preview.files.some((row,i)=>row?.fileId!==bundle.files[i].fileId||row.repositoryPath!==bundle.files[i].name||
+           row.path!==bundle.snapshotRoot+'/'+row.repositoryPath)))throw Error('Could not verify the mapped paths. Reopen the delivery.');
+      reversal=preview;
       say('Private snapshot reversal');
-      for(const file of reversal.files){say(file.path);for(const line of file.diff.split('\n'))say(line);}
+      if(delivery.bundle?.snapshotRoot)say('Private snapshot → repository path. The diff uses the private snapshot name.');
+      for(const file of reversal.files){
+        if(file.repositoryPath)say(visible(file.path),'→',visible(file.repositoryPath));
+        else say(file.path);
+        for(const line of file.diff.split('\n'))say(line);
+      }
       say('Use /delivery review-reversal confirm to record review of these exact draft removals.');
       return;
     }
@@ -1746,6 +1824,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(!manifest)throw Error('Review a verification manifest with /delivery manifest POLICY_JSON first.');
     if(action==='reversal'&&!body){
       say('Reversal preview ·',manifest.reversal.requiredHeadDigest,'→',manifest.reversal.resultBaseDigest);
+      showMapping(delivery.bundle);
       for(const file of manifest.reversal.files){
         say(file.path);
         for(const line of file.diff.split('\n'))say(line);
@@ -1764,8 +1843,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     throw Error('Use /delivery N, /delivery manifest POLICY_JSON, /delivery reversal or /delivery simulate RECEIPTS_JSON.');
   }
-  async function advanced(arg:string){
+  async function advanced(arg:string,review?:typeof mappedReview){
     const [operation,body]=word(arg);
+    // A new preparation leaves the previously selected bundle, even when
+    // parsing fails, a mapping is cancelled or a write reply is lost.
+    if(operation==='delivery.prepare')clearDeliverySelection();
     if(!operation){
       for(const name of Object.keys(adaptiveFields))if(!/^(playbook\.|goal\.resource|context\.revision)/.test(name)&&!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
         !shortlistOperations.has(name)&&!resourceOperations.has(name)&&!gitOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
@@ -1791,16 +1873,53 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(operation==='delivery.repairSave')throw Error('Use /delivery repair followed by /delivery save-repair confirm.');
     if(operation==='delivery.reversalReview'||operation==='delivery.reversalApply')
       throw Error('Use /delivery preview-reversal and the explicit local review or apply confirmation.');
-    const permitted=adaptiveFields[operation].split(' ').filter(field=>field&&!['workItemId','taskId','sessionId','routeRevision','sendKey'].includes(field));
+    const permitted=adaptiveFields[operation].split(' ').filter(field=>field&&!['workItemId','taskId','sessionId','routeRevision','sendKey','draftPins'].includes(field));
     if(body==='help'){
       say(operation,permitted.join(' '));
+      if(operation==='delivery.prepare'){
+        say('Run /proposal-files first. Choose one to ten changed drafts using fileIds. Rig checks their displayed revisions when preparing the bundle.');
+        say('Keep full names by default. To remove a shared directory from patch paths, set snapshotRoot to its exact name without a leading or trailing slash. Review the mapping before confirming.');
+      }
       return;
     }
-    const input=body?decode(body):{};
-    if(Object.keys(input).some(key=>!permitted.includes(key)))throw Error('Unexpected field. Use /adaptive '+operation+' help.');
+    const confirming=operation==='delivery.prepare'&&body==='confirm';
+    if(confirming&&(!review||review.scope!==deliveryScope?.()||performance.now()>=review.deadline||Date.now()>=review.expiresAt))
+      throw Error('Run /proposal-files and review a fresh path mapping before confirming.');
+    const input:Data=confirming?decode(review!.request):body?decode(body):{};
+    if(!confirming&&Object.keys(input).some(key=>!permitted.includes(key)))throw Error('Unexpected field. Use /adaptive '+operation+' help.');
+    if(operation==='delivery.prepare'&&!confirming){
+      const selection=draftSelection,ids=input.fileIds;
+      if(!selection||selection.scope!==deliveryScope?.()||input.expectedTaskRevision!==undefined&&input.expectedTaskRevision!==selection.taskRevision)
+        throw Error('Run /proposal-files for the current task before preparing a delivery.');
+      if(!Array.isArray(ids)||!ids.length||ids.length>10||new Set(ids).size!==ids.length||
+         ids.some(id=>typeof id!=='string'||!selection.pins.has(id)))
+        throw Error('Select one to ten different changed implementation drafts from /proposal-files.');
+      input.expectedTaskRevision=selection.taskRevision;
+      input.draftPins=ids.map(fileId=>({fileId,pin:selection.pins.get(fileId)}));
+      if(input.snapshotRoot!==undefined){
+        const {snapshotRoot,repository,base,head}=input;
+        if(!selection.scope||typeof snapshotRoot!=='string'||!snapshotRoot||![repository,base,head].every(label=>typeof label==='string'&&label.length>0&&label.length<=120))
+          throw Error('Choose a repository label, base, head and shared snapshot directory in the current task.');
+        const prefix=snapshotRoot+'/';
+        const names=ids.map(id=>selection.names.get(id)!);
+        if(names.some(name=>!name.startsWith(prefix)||name.length===prefix.length))
+          throw Error('Choose an exact directory shared by all selected drafts. Match case and omit the trailing slash.');
+        const request=JSON.stringify(input);
+        if(Buffer.byteLength(request)>256000)throw Error('Shorten the delivery notes before reviewing the mapping.');
+        say('Review repository paths for',visible(repository),'·',visible(base),'→',visible(head));
+        showMapping({snapshotRoot,files:names.map(name=>({name:name.slice(prefix.length)}))});
+        say('Use /adaptive delivery.prepare confirm as your next command within one minute to prepare this private bundle.');
+        mappedReview={scope:selection.scope,request,deadline:performance.now()+60000,expiresAt:Date.now()+60000,
+          timer:setTimeout(cancelMapping,60000).unref()};
+        draftSelection=undefined;
+        return;
+      }
+      draftSelection=undefined;
+    }
     if(operation.startsWith('delivery.'))changeSet=changeReview=tapReview=undefined;
     if(['research.open','research.ask','research.widen','research.compare','research.stop'].includes(operation))researchTurn=undefined;
     const result=await call(operation,input);
+    if(operation.startsWith('delivery.'))showMapping(result.bundle);
     if(operation==='skill.list'){
       if(!result.items.length)say('No private skills in this project.');
       for(const row of result.items){
@@ -1821,13 +1940,17 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(operation==='skill.get'&&result.candidate?.lesson?.expiresAt!==undefined)
       say('Candidate ·',validUntil(result.candidate.lesson.expiresAt));
     for(const line of JSON.stringify(result,null,2).split('\n'))say(line);
+    if(operation==='delivery.prepare')say('Use /deliveries and /delivery N to select the bundle for review.');
   }
   return {
+    rememberDrafts,cancelMapping,
     // Studio calls this hook for every command outside the adaptive workspace.
-    cancelModel,cancelResearchReview(){playbooks.cancel();pendingRunner=undefined;cancelReviews()},
+    cancelModel,cancelResearchReview(){cancelMapping();playbooks.cancel();pendingRunner=undefined;cancelReviews()},
     researchAction:()=>researchReview?(researchReview.answering?'answer-confirm':'confirm'):
       researchTurn?.answerBasis?'answer':researchTurn?.reviewBasis?'review':undefined,
     async command(cmd:string,arg:string){
+      const mapping=cmd==='/adaptive'&&arg==='delivery.prepare confirm'?mappedReview:undefined;
+      cancelMapping();
       if(cmd!=='/delivery'||!['runner-save confirm','runner-save conflict confirm'].includes(arg))pendingRunner=undefined;
       const reviewed=cmd==='/research'&&(arg==='select confirm'||arg==='answer confirm')?researchReview:undefined;
       const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
@@ -1836,7 +1959,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(cmd!=='/delivery'||!(arg==='change-send confirm'&&modelReview||arg==='repair-send confirm'&&repairReview))cancelModel();
       const books=cmd==='/playbook'||cmd==='/playbooks';
       if(!books)playbooks.cancel();
-      if(cmd==='/adaptive')return advanced(arg);
+      if(cmd==='/adaptive')return advanced(arg,mapping);
       if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');
       if(books)return playbooks.command(cmd,arg);
       if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg,connectors,resource,intake);
@@ -1847,6 +1970,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return researchCommand(arg,reviewed,catalog,direct);
     },
     reset(full=false){
+      cancelMapping();
+      draftSelection=undefined;
       playbooks.reset();
       cancelReviews();
       goals=sources=nodes=deliveries=[];
@@ -1858,6 +1983,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(full||researchTurn?.projectId)researchTurn=undefined;
     },
     async clear(){
+      cancelMapping();
+      draftSelection=undefined;
       playbooks.reset();
       cancelReviews();
       cancelModel();

@@ -171,6 +171,7 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
   const {policy}=current.manifest;
   const trials=previous?[previous,current]:[current];
   if(previous&&(previous.sequence>=current.sequence||previous.exact.repository!==current.exact.repository||
+    previous.exact.snapshotRoot!==current.exact.snapshotRoot||
     previous.exact.base!==current.exact.base||previous.exact.head!==current.exact.head||
     previous.exact.taskRevision!==current.exact.taskRevision||baselineIdentity(previous)!==baselineIdentity(current)||
     previous.exact.headDigest===current.exact.headDigest))

@@ -57,7 +57,12 @@ export function newRegistry(dbPath:string,binding?:string) {
     return head&&pins.get(id+'/read_git_revision')?.valid()&&get(id).available?head:undefined;
   }
   function release(id:string){observed.delete(id);for(const [key,pin] of pins)if(key.startsWith(id+'/')){pin.close();pins.delete(key)}}
-  db.exec(`PRAGMA journal_mode=WAL;PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA busy_timeout=250;
+  // SQLite connection settings precede the transaction. An interrupted
+  // first launch must leave either an empty store or the whole base layout.
+  try{
+    db.exec('PRAGMA journal_mode=WAL;PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA busy_timeout=250');
+    tx(()=>{
+      db.exec(`
     CREATE TABLE IF NOT EXISTS git_identity(project_id TEXT PRIMARY KEY,identity TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS root_identity(project_id TEXT PRIMARY KEY,identity TEXT NOT NULL,generation INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS explicit_shares(project_id TEXT PRIMARY KEY,label TEXT NOT NULL);
@@ -100,28 +105,23 @@ export function newRegistry(dbPath:string,binding?:string) {
        decision TEXT NOT NULL CHECK(decision IN ('approved','rejected')),
        note TEXT NOT NULL DEFAULT '',decided_at TEXT NOT NULL
     );`);
-  tx(()=>{
-    for(const [name,version] of Object.entries(CONTRACTS))db.prepare('INSERT OR IGNORE INTO contracts VALUES(?,?)').run(name,version);
-  });
-  for(const {name,version} of db.prepare('SELECT name,version FROM contracts').all() as {name:string;version:number}[])
-    if(!Object.hasOwn(CONTRACTS,name)||version>(CONTRACTS as Record<string,number>)[name]){
-      db.close();throw new Error('This registry uses newer stored contracts. Upgrade Rig instead of opening it with an older build.');
-    }
+      for(const [name,version] of Object.entries(CONTRACTS))db.prepare('INSERT OR IGNORE INTO contracts VALUES(?,?)').run(name,version);
+      if(binding&&!db.prepare("SELECT value FROM sync_meta WHERE key='binding'").get()?.value)
+        db.prepare("INSERT INTO sync_meta VALUES('binding',?)").run(binding);
+      checkRegistryCompatibility(db,{binding});
+    });
+  }catch(error){db.close();throw error}
   function tx<T>(work:()=>T):T {
     db.exec('SAVEPOINT registry_write');
     try{const value=work();db.exec('RELEASE registry_write');return value;}
     catch(e){db.exec('ROLLBACK TO registry_write; RELEASE registry_write');throw e;}
   }
-  const saved=db.prepare("SELECT value FROM sync_meta WHERE key='binding'").get()?.value;
   function stage(id:string,kind:FixtureEvent['kind'],name:string){
     if(!binding)return;
     const eventId=randomUUID();
     db.prepare('INSERT INTO sync_outbox(id,project_id,kind,name) VALUES(?,?,?,?)').run(eventId,id,kind,name);
     db.prepare('INSERT INTO authorized_events VALUES(?)').run(eventId);
   }
-  if(binding&&!saved)tx(()=>{
-    db.prepare("INSERT INTO sync_meta VALUES('binding',?)").run(binding);
-  });
   function bindRoot(id:string,path:string){
     release(id);
     db.prepare('DELETE FROM git_identity WHERE project_id=?').run(id);

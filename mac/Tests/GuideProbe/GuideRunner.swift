@@ -42,6 +42,13 @@ import AVFoundation
 }
 struct ProbeMarker: NSViewRepresentable {
     @MainActor static weak var screen:VoiceScreenRegistry?
+    @MainActor static weak var commands:PrivateCommandSession?
+    @MainActor private static var firstReview=true
+    @MainActor static func countdown(_ duration:Int) -> Int {
+        guard firstReview else { return duration }
+        firstReview=false
+        return min(duration,950)
+    }
     let name: String
     final class Marker: NSView {
         var label = ""
@@ -367,6 +374,51 @@ enum DriverError: Error { case notReady }
             try await waitFor("editor selection") { read()?.file?.cursor == NSRange(location:4,length:5) }
             let source=try require(read())
             try require(source.matchesSelectionRead(["summary":"limit","detail":"limit"],snapshot:files.file))
+            let commands=try require(ProbeMarker.commands)
+            commands.present()
+            @MainActor func readyToType(_ review:Bool) async throws {
+                var last:VoiceScreenObservation?, stable=0
+                try await waitFor("stable private command input") {
+                    guard panel === NSApp.keyWindow, model.guide.foreground, !model.busy, !files.checking,
+                          commands.presented, commands.sameLocation, !commands.processing,
+                          controls("Private input") != nil, (controls("Private review") != nil) == review,
+                          let seen=read(), seen.surface == "task" else { stable=0; return false }
+                    stable = last == seen ? stable+1 : 0
+                    last=seen
+                    return stable >= 3
+                }
+            }
+            let stream=commands.stream
+            var turn=0
+            @MainActor func runCommand(_ text:String) async throws {
+                turn += 1
+                try await readyToType(!commands.review.isEmpty)
+                commands.input=text
+                commands.submit(workspace:{ true },navigate:{ _ in })
+                try require(commands.processing,"Command did not start in the active window.")
+                try await waitFor("private command reply") { !commands.processing }
+                try require(commands.presented && commands.stream == stream,"Private command interrupted at turn "+String(turn))
+            }
+            try await runCommand("Replace file named route slash review dot ts saying let limit = 5")
+            try require(commands.detail.contains("+let limit = 5"),"A command creates a staged private draft.")
+            try await runCommand("Save file draft")
+            let expired=commands.review
+            try require(expired.hasPrefix("Confirm "))
+            try await readyToType(true)
+            commands.input=expired
+            try await waitFor("expired private draft challenge") { commands.review.isEmpty }
+            try require(commands.stream == stream && commands.detail.isEmpty && commands.input.isEmpty && commands.choices.isEmpty)
+            try await runCommand(expired)
+            try require(commands.review.isEmpty)
+            try await runCommand("Save file draft")
+            try require(commands.review.hasPrefix("Confirm ") && commands.detail.contains("limit"))
+            try await runCommand("Discard proposed file draft")
+            try require(commands.summary.contains("Cleared the unsaved proposal."))
+            commands.close()
+            let file=try require(source.file)
+            let saved=try await model.rpc("file.open",["fileId":file.item.id],scoped:true)
+            try require(saved.str("text") == "let limit = 4","The stale challenge cannot commit its proposal.")
+            print("An expired command discarded its choices, kept the proposal for fresh review and refused a replay.")
             try await files.showDiff(model)
             try await waitFor("native diff") { read()?.controls.contains("sourceDiff") == true }
             let diff=try require(read())

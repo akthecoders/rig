@@ -3,6 +3,7 @@ import {pinCheckout} from '../checkout.ts';
 import {digest,fail,stale,type Data} from '../contracts.ts';
 import type {FolderScope} from '../folder-grant.ts';
 import {withCheckoutSelection} from './checkout-selection.ts';
+import {requireCheckoutMapping} from './patch.ts';
 import type {delivery} from './index.ts';
 
 type Tickets={
@@ -19,9 +20,12 @@ export function reviewCheckout(op:string,a:Data,ctx:Data,scope:FolderScope,proje
   const readback=a.selection==='readback';
   if((!readback&&a.selection!=='reviewed')||a.files!==undefined||a.grantId!==undefined)stale();
   const verify=op==='delivery.checkoutVerify';
-  const {previewDigest}=current.handle('delivery.patch',{...a,direction:'forward',previewDigest:undefined});
+  const patch=current.handle('delivery.patch',{...a,direction:'forward',previewDigest:undefined});
+  requireCheckoutMapping(patch);
+  const {previewDigest}=patch;
   const view=current.handle('delivery.get',a);
   if(!view.proof?.current||view.proof.proofId!==a.proofId||view.status!=='reviewed')stale();
+  requireCheckoutMapping(view.bundle);
   const required=view.bundle.files.map(({fileId,name}:Data)=>({fileId,name}));
   const paths=required.map((row:Data)=>row.name);
   const pin=digest([readback?'reviewed-checkout-readback.v1':'reviewed-checkout-selection.v1',

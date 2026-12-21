@@ -23,6 +23,30 @@ struct WebGuideImportedTeaching: View {
         let history: [WebGuideProcedureRevision]
         var id: String { templateId }
         var summary: String { name+" · Revision "+revision+" · "+String(id.prefix(8)) }
+
+        private var lineage: [WebGuideProcedureRevision] {
+            [WebGuideProcedureRevision(revision:revision,name:name,steps:steps)] + history
+        }
+
+        func descends(from prior:SavedProcedure) -> Bool {
+            id == prior.id && history.suffix(prior.history.count + 1).elementsEqual(prior.lineage)
+        }
+
+        func replacingSteps(_ revised: [WebGuideImportedAnchor]) -> Self? {
+            guard let number = Int(revision), (1..<20).contains(number),
+                  (1...8).contains(revised.count), revised != steps else { return nil }
+            return Self(templateId:id,revision:String(number + 1),name:name,steps:revised,history:lineage)
+        }
+    }
+    private struct RevisionConflict {
+        let message: String
+        let candidate: SavedProcedure?
+    }
+    private struct Reteach: Equatable {
+        let id = UUID()
+        let procedure: SavedProcedure
+        let copies: ImportedLessonPlan.Copies
+        let tab, project: String
     }
     private struct Remap: Equatable {
         let position: Int
@@ -82,6 +106,9 @@ struct WebGuideImportedTeaching: View {
     @State private var checking = false
     @State private var removing = false
     @State private var demonstration: [WebGuideImportedAnchor] = []
+    @State private var reteaching: Reteach?
+    @State private var revisionReceipt: SavedProcedure?
+    @State private var revisionConflict: RevisionConflict?
     @State private var recording = false
     @State private var reviewing = false
     @State private var replayPosition: Int?
@@ -94,6 +121,7 @@ struct WebGuideImportedTeaching: View {
     @State private var spoken: SpokenReview?
 
     private var authorized: Bool { WebGuideImportScope(model: model) == scope }
+    private var revisionLocked: Bool { unconfirmedSave || revisionReceipt != nil || revisionConflict != nil }
     private var foreground: Bool { authorized && phase == .active && model.guide.foreground && !model.busy }
     private var available: Bool { foreground && selection == nil && !checking && spoken == nil && readConsent == nil && mapped == nil && tableRun == nil }
     private var mayImport: Bool {
@@ -201,6 +229,13 @@ struct WebGuideImportedTeaching: View {
         stopReading()
         if let spoken { closeVoice(spoken) }
         if replayPosition != nil { interruptReplay("The active view changed. Review the procedure again.") }
+        if reteaching != nil {
+            operation = UUID()
+            checking = false
+            discardDemonstration()
+            selectedTemplate = ""
+            status = "The view changed. Reload procedures to check the latest revision."
+        }
     }
 
     private func readReview(_ consent:GuidePageReadConsent) -> some View {
@@ -364,13 +399,18 @@ struct WebGuideImportedTeaching: View {
         if let mapped {
             mappedReplay(mapped)
         } else if recording {
+            if let reteaching {
+                Text(verbatim:"Re-teaching " + reteaching.procedure.summary + " · Record the entire new sequence.")
+            }
             HStack {
                 Label("Recording \(demonstration.count) of 8 highlights", systemImage: "record.circle")
-                Button("Review demonstration") { recording = false; reviewing = true }
+                Button("Review demonstration") { recording = false; reviewing = true; status = "" }
                     .disabled(!available || demonstration.isEmpty)
                 Button("Undo last highlight") { undoHighlight() }.disabled(!available || demonstration.isEmpty)
                 Button("Discard", action: discardDemonstration).disabled(!available)
             }
+        } else if reviewing, let reteaching {
+            revisionReview(reteaching,steps:demonstration)
         } else if reviewing {
             Text("Review the highlight sequence").font(.headline)
             ScrollView {
@@ -455,10 +495,17 @@ struct WebGuideImportedTeaching: View {
                     Button("Review replay · \(saved.steps.count) steps") {
                         Task { await refreshTemplates(replaying:saved) }
                     }.disabled(!available)
+                    Button("Re-teach…") { startRecording(replacing:saved) }
+                        .disabled(!mayImport || saved.revision == "20" || !pages.contains { !$0.targets.isEmpty })
+                        .accessibilityIdentifier("rig.imported.reteach")
                     Button("Remove…") { removing = true }.disabled(!available)
                 } else if selectedTemplate.isEmpty, !localLesson.isEmpty {
                     Button("Review replay · \(localLesson.count) steps") { beginReplay(nil) }.disabled(!available)
                 }
+            }
+            if saved?.revision == "20" {
+                Text("This procedure has reached 20 revisions. Record a separate demonstration to save another sequence.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             HStack {
                 if !templates.isEmpty {
@@ -488,6 +535,70 @@ struct WebGuideImportedTeaching: View {
                     .id(selectedTemplate + "/" + (saved?.revision ?? "local"))
             }
         }
+    }
+
+    private func stepDescription(_ step: WebGuideImportedAnchor) -> String {
+        let label: String
+        if let target = step.resolve(in:pages) { label = target.label }
+        else if case let .exact(previous) = step.match(in:priorTargets[step.pageID] ?? []) {
+            label = previous.label + " (earlier copy)"
+        } else { label = "Label unavailable" }
+        return "\(step.pageID) · \(step.role.rawValue) · \(label) · \(step.fingerprint.prefix(12))"
+    }
+
+    @ViewBuilder private func revisionReview(_ review:Reteach, steps:[WebGuideImportedAnchor]) -> some View {
+        let original = review.procedure
+        let proposed = original.replacingSteps(steps)
+        Text(verbatim:"Review changes to " + original.summary).font(.headline)
+        ScrollView {
+            VStack(alignment:.leading,spacing:6) {
+                ForEach(0..<max(original.steps.count,steps.count),id:\.self) { index in
+                    let before = original.steps.indices.contains(index) ? original.steps[index] : nil
+                    let after = steps.indices.contains(index) ? steps[index] : nil
+                    if let before, before == after {
+                        Text(verbatim:"\(index+1). Unchanged · " + stepDescription(before)).foregroundStyle(.secondary)
+                    } else {
+                        VStack(alignment:.leading,spacing:2) {
+                            if let before { Text(verbatim:"\(index+1). Before · " + stepDescription(before)) }
+                            if let after { Text(verbatim:"\(index+1). After · " + stepDescription(after)).fontWeight(.medium) }
+                            else { Text("\(index+1). Removed") }
+                        }
+                    }
+                }
+            }.font(.callout).frame(maxWidth:.infinity,alignment:.leading)
+        }.frame(minHeight:80,maxHeight:170).id(review.id)
+        if let revisionConflict {
+            Text(verbatim:revisionConflict.message).font(.callout).foregroundStyle(.orange)
+        } else if let revisionReceipt {
+            Text("Revision \(revisionReceipt.revision) was saved. Check which revision is current before continuing.").font(.callout)
+        } else if unconfirmedSave && !checking {
+            Text("Save unconfirmed. Check the saved revision before deciding what to do.").font(.callout)
+        } else if let proposed {
+            Text("Replace all \(original.steps.count) steps with \(steps.count) highlights in revision \(proposed.revision). The earlier revision stays in private history. Only page IDs, roles and fingerprints identify the steps.")
+                .font(.callout)
+        } else {
+            Text("The sequence is unchanged. Edit the highlights or discard this recording.").font(.callout)
+        }
+        HStack {
+            if revisionLocked {
+                Button("Check saved revision") { Task { await revise(review,steps:steps,checkOnly:true) } }
+                    .accessibilityIdentifier("rig.imported.reteach.check")
+                if let candidate = revisionConflict?.candidate {
+                    Button("Review against revision \(candidate.revision)") {
+                        Task { await reviewCurrent(candidate,review:review,steps:steps) }
+                    }.accessibilityIdentifier("rig.imported.reteach.reviewCurrent")
+                }
+            } else {
+                Button("Save reviewed revision") { Task { await revise(review,steps:steps,checkOnly:false) } }
+                    .disabled(proposed == nil || page.map { canvas.isShowing($0) } != true)
+                    .buttonStyle(.borderedProminent).accessibilityIdentifier("rig.imported.reteach.save")
+                Button("Undo last highlight") { undoHighlight() }
+                if steps.count < 8 {
+                    Button("Continue recording") { reviewing = false; recording = true }
+                }
+            }
+            Button(revisionLocked ? "Discard local recording" : "Discard",action:discardDemonstration)
+        }.disabled(!available)
     }
 
     private func chooseMapping(_ procedure:SavedProcedure) {
@@ -739,8 +850,14 @@ struct WebGuideImportedTeaching: View {
             "Imported \(imported.count) local pages for review."
     }
 
-    private func startRecording() {
-        guard available else { return }
+    private func startRecording(replacing procedure:SavedProcedure? = nil) {
+        guard mayImport, replayPosition == nil, pages.contains(where:{ !$0.targets.isEmpty }) else { return }
+        if let procedure {
+            guard procedure == saved, procedure.revision != "20",
+                  let copies = ImportedLessonPlan.Copies(pages,origins:origins) else { return }
+            reteaching = Reteach(procedure:procedure,copies:copies,tab:model.taskTab,project:model.activeProject)
+        }
+        operation = UUID()
         demonstration = []
         procedureName = ""
         recording = true
@@ -813,20 +930,27 @@ struct WebGuideImportedTeaching: View {
         }
         guard recording, demonstration.count < 8 else { return }
         demonstration.append(anchor)
-        if demonstration.count == 8 { recording = false; reviewing = true }
+        if demonstration.count == 8 { recording = false; reviewing = true; status = "" }
     }
 
     private func discardDemonstration() {
+        if let reteaching, revisionLocked {
+            selectedTemplate = ""
+            templates.removeAll { $0.id == reteaching.procedure.id }
+            status = "Local recording discarded. Reload procedures to inspect the latest saved revision."
+        } else { status = "Demonstration discarded." }
+        reteaching = nil
+        revisionConflict = nil
+        revisionReceipt = nil
         unconfirmedSave = false
         matchingSaves = []
         recording = false
         reviewing = false
         demonstration = []
-        status = "Demonstration discarded."
     }
 
     private func undoHighlight() {
-        guard available, recording || reviewing, !demonstration.isEmpty else { return }
+        guard available, !revisionLocked, recording || reviewing, !demonstration.isEmpty else { return }
         demonstration.removeLast()
         reviewing = false
         recording = true
@@ -834,7 +958,7 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func keepDemonstration() {
-        guard available, reviewing, !demonstration.isEmpty, demonstration.allSatisfy({ $0.resolve(in: pages) != nil }) else { return }
+        guard available, reteaching == nil, reviewing, !demonstration.isEmpty, demonstration.allSatisfy({ $0.resolve(in: pages) != nil }) else { return }
         localLesson = demonstration
         selectedTemplate = ""
         discardDemonstration()
@@ -935,6 +1059,136 @@ struct WebGuideImportedTeaching: View {
             "Review the next target before highlighting it."
     }
 
+    // A step correction and a full re-teach must prove the same lineage.
+    // There is no create path if the expected revision is no longer current.
+    private func saveRevision(_ procedure:SavedProcedure, steps:[WebGuideImportedAnchor]) async throws -> SavedProcedure {
+        guard let expected = procedure.replacingSteps(steps) else { throw BridgeError.failed }
+        let data = try JSONEncoder().encode(steps)
+        let result = try await model.rpc("guide.template.save", ["kind": "imported", "templateId": procedure.id,
+            "name": procedure.name, "expectedRevision": procedure.revision, "expectedTaskRevision": scope.task.revision,
+            "steps": try JSONSerialization.jsonObject(with: data)], scoped: true)
+        let updated = try JSONDecoder().decode(SavedProcedure.self, from: JSONSerialization.data(withJSONObject: result))
+        guard updated == expected else { throw BridgeError.failed }
+        return updated
+    }
+
+    private func currentRecording(_ review:Reteach, steps:[WebGuideImportedAnchor], ticket:UUID) -> Bool {
+        !Task.isCancelled && foreground && operation == ticket && reviewing && reteaching == review &&
+            saved == review.procedure && demonstration == steps && review.tab == model.taskTab &&
+            review.project == model.activeProject && review.copies == ImportedLessonPlan.Copies(pages,origins:origins) &&
+            steps.allSatisfy { $0.resolve(in:pages) != nil }
+    }
+
+    // A response can arrive after another window saved a newer revision.
+    // Keep the original comparison and the recording until the exact result
+    // is current or the user explicitly chooses a new review basis.
+    private func inspectRevisions(_ latest:[SavedProcedure], original:SavedProcedure, expected:SavedProcedure) {
+        status = ""
+        if latest.contains(expected) {
+            let confirmed = revisionReceipt == expected
+            unconfirmedSave = false
+            revisionReceipt = nil
+            revisionConflict = nil
+            discardDemonstration()
+            templates = latest
+            status = confirmed ? "Saved revision \(expected.revision). Review the new sequence before replaying." :
+                "The current saved revision matches the reviewed sequence and its history."
+            return
+        }
+        if latest.contains(original), revisionReceipt == nil, revisionConflict == nil {
+            unconfirmedSave = false
+            status = "The original revision is still current. Review the changes before deciding whether to save again."
+            return
+        }
+        guard let found = latest.first(where:{ $0.id == original.id }) else {
+            revisionConflict = RevisionConflict(message:"The saved procedure is unavailable. Your recording stays in this view and cannot recreate it.",candidate:nil)
+            return
+        }
+        guard found.descends(from:revisionReceipt ?? original) else {
+            revisionConflict = RevisionConflict(message:"The saved history no longer matches. Your recording stays in this view. Saving is blocked.",candidate:nil)
+            return
+        }
+        let history = found.descends(from:expected) ?
+            "The recording matches revision \(expected.revision) in the saved history. " : "The saved procedure changed. "
+        let canReview = found.replacingSteps(expected.steps) != nil
+        let message = found.steps == expected.steps ? "Revision \(found.revision) already has these steps." :
+            canReview ? "Review your recording against revision \(found.revision) before saving." :
+            "The procedure has reached 20 revisions."
+        revisionConflict = RevisionConflict(message:history + message,candidate:canReview ? found : nil)
+    }
+
+    // A separate read-only choice. If the version changed again, present
+    // that conflict instead of switching to an unreviewed revision.
+    private func reviewCurrent(_ candidate:SavedProcedure, review:Reteach, steps:[WebGuideImportedAnchor]) async {
+        guard available, revisionConflict?.candidate == candidate,
+              let expected = review.procedure.replacingSteps(steps), let page else { return }
+        let ticket = operation, event = canvas.unreviewedEvent
+        @MainActor func current() -> Bool {
+            currentRecording(review,steps:steps,ticket:ticket) && revisionConflict?.candidate == candidate
+        }
+        checking = true
+        defer { if operation == ticket { checking = false } }
+        do {
+            try await verifyImportedScope { current() }
+            let latest = try await readTemplates()
+            guard current() else { return }
+            guard latest.contains(candidate) else {
+                inspectRevisions(latest,original:review.procedure,expected:expected)
+                return
+            }
+            guard self.page?.presentation == page.presentation, canvas.isShowing(page),
+                  canvas.unreviewedEvent == event else {
+                status = "The display changed. Check the recording again."
+                return
+            }
+            templates = latest
+            reteaching = Reteach(procedure:candidate,copies:review.copies,tab:review.tab,project:review.project)
+            revisionConflict = nil
+            revisionReceipt = nil
+            unconfirmedSave = false
+            status = "Review each change against revision \(candidate.revision). This check saved nothing."
+        } catch {
+            if current() { status = "Could not verify the latest revision. Your recording stays in this view." }
+        }
+    }
+
+    private func revise(_ review:Reteach, steps:[WebGuideImportedAnchor], checkOnly:Bool) async {
+        let original = review.procedure
+        guard available, revisionLocked == checkOnly, let expected = original.replacingSteps(steps), let page else { return }
+        let ticket = operation, event = canvas.unreviewedEvent
+        @MainActor func current() -> Bool { currentRecording(review,steps:steps,ticket:ticket) }
+        checking = true
+        defer { if operation == ticket { checking = false } }
+        do {
+            try await verifyImportedScope { current() }
+            let latest = try await readTemplates()
+            guard current() else { return }
+            if checkOnly || !latest.contains(original) {
+                inspectRevisions(latest,original:original,expected:expected)
+                return
+            }
+            guard self.page?.presentation == page.presentation, canvas.isShowing(page),
+                  canvas.unreviewedEvent == event else {
+                status = "The display changed. Review the sequence again before saving."
+                return
+            }
+            unconfirmedSave = true
+            let updated = try await saveRevision(original,steps:steps)
+            guard current() else { return }
+            revisionReceipt = updated
+            unconfirmedSave = false
+            try await verifyImportedScope { current() }
+            let refreshed = try await readTemplates()
+            guard current() else { return }
+            inspectRevisions(refreshed,original:original,expected:updated)
+        } catch {
+            if current() {
+                status = revisionLocked ? "Could not verify the latest saved revision. Check again before continuing." :
+                    "Could not verify the task and procedure. No revision was sent."
+            }
+        }
+    }
+
     private func saveRemap(_ review: Remap) async {
         guard available, remap == review, let page, let observed = review.replacement,
               observed.matches(canvas.observation,on:page), saved == review.procedure,
@@ -957,16 +1211,9 @@ struct WebGuideImportedTeaching: View {
         }
         if let procedure = review.procedure {
             do {
-                let data = try JSONEncoder().encode(revised)
-                let result = try await model.rpc("guide.template.save", ["kind": "imported", "templateId": procedure.id,
-                    "name": procedure.name, "expectedRevision": procedure.revision, "expectedTaskRevision": scope.task.revision,
-                    "steps": try JSONSerialization.jsonObject(with: data)], scoped: true)
-                let updated = try JSONDecoder().decode(SavedProcedure.self, from: JSONSerialization.data(withJSONObject: result))
-                let prior = WebGuideProcedureRevision(revision:procedure.revision,name:procedure.name,steps:procedure.steps)
-                guard foreground, operation == ticket, remap == review, updated.id == procedure.id, updated.steps == revised,
-                      updated.name == procedure.name, updated.history == [prior] + procedure.history,
-                      let number = Int(procedure.revision), (1..<20).contains(number), updated.revision == String(number + 1),
-                      let index = templates.firstIndex(where: { $0 == procedure }) else { throw BridgeError.failed }
+                let updated = try await saveRevision(procedure,steps:revised)
+                guard foreground, operation == ticket, remap == review,
+                      let index = templates.firstIndex(of:procedure) else { throw BridgeError.failed }
                 templates[index] = updated
                 replayOrigin = updated
             } catch {
@@ -1039,7 +1286,7 @@ struct WebGuideImportedTeaching: View {
     // A lost create receipt cannot be retried as an update. A matching
     // procedure is evidence of saved steps, not proof of which call wrote it.
     private func checkUnconfirmedSave() async {
-        guard available, reviewing, unconfirmedSave else { return }
+        guard available, reteaching == nil, reviewing, unconfirmedSave else { return }
         let ticket = operation
         let steps = demonstration
         let name = procedureName.trimmingCharacters(in:.whitespacesAndNewlines).precomposedStringWithCanonicalMapping
@@ -1066,7 +1313,7 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func saveDemonstration() async {
-        guard available, reviewing, !unconfirmedSave, !demonstration.isEmpty, demonstration.allSatisfy({ $0.resolve(in: pages) != nil }) else { return }
+        guard available, reteaching == nil, reviewing, !unconfirmedSave, !demonstration.isEmpty, demonstration.allSatisfy({ $0.resolve(in: pages) != nil }) else { return }
         let ticket = operation
         let steps = demonstration
         let name = procedureName.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
@@ -1151,6 +1398,9 @@ struct WebGuideImportedTeaching: View {
         unconfirmedSave = false
         matchingSaves = []
         removing = false
+        reteaching = nil
+        revisionConflict = nil
+        revisionReceipt = nil
         demonstration = []
         recording = false
         reviewing = false

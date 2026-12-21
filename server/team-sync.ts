@@ -1,9 +1,17 @@
 import {binding,Denied,digest,fields,object,requireThat,role,validId,validLabel,type Data,type Identity} from './team-access.ts';
-import {bump,cursor,stamped,type State,type Project} from './team-state.ts';
+import {bump,cursor,stamped,versions,type State,type Project} from './team-state.ts';
 import {cancelProject} from './team-runs.ts';
 
 export function visible(p:Project|undefined,a:Identity):p is Project{
   return !!p&&p.state!=='deleted'&&(p.admin===a.principalId||role(a,p.projectId,'view'));
+}
+// The projection is a set of exact public project revisions. No label,
+// credential, grant, team membership data or hidden project enters the pin.
+export function offlineProjection(s:State,a:Identity){
+  const {incarnation,policyVersion,visibilityVersion}=versions(s,a);
+  const rows=Object.values(s.projects).filter(p=>p.offline===true&&p.state==='active'&&visible(p,a))
+    .map(p=>[p.projectId,p.revision]).sort(([x],[y])=>x<y?-1:x===y?0:1);
+  return digest(['team-offline-view.v1',a.orgId,a.principalId,a.deviceId,incarnation,policyVersion,visibilityVersion,rows]);
 }
 const publicProject=(p:Project)=>({projectId:p.projectId,revision:p.revision,state:p.state,shareLabel:p.shareLabel});
 const day=86_400_000;

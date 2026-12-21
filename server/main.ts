@@ -4,7 +4,7 @@ import {mkdirSync,lstatSync,realpathSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {FixtureLedger} from './ledger.ts';
-import {authorized,Denied,validLabel,type Identity} from './team-access.ts';
+import {Denied,fixtureIdentity,object,validLabel,type Identity} from './team-access.ts';
 import {postgresStore,TeamConnectionUnavailable} from './team-state.ts';
 import {fixtureReadiness,initializeFixtureOrganizations} from './readiness.ts';
 import {sweepFixture,teamFixture} from './teams.ts';
@@ -14,7 +14,16 @@ import pg from 'pg';
 import {fixtureTask,TaskFault,sweepJobs} from './tasks.ts';
 
 const must=(k:string)=>{const value=process.env[k];if(!value)throw new Error(k+' is required');return value;};
-const entries=Object.entries(JSON.parse(must('HARNESS_FIXTURE_IDENTITIES')) as Record<string,string|Identity>);
+function identityEntries(){
+  const raw=must('HARNESS_FIXTURE_IDENTITIES');
+  try{
+    // Reject duplicate keys before an active entry can mask a withdrawal.
+    const data:unknown=parseEnvelope(Buffer.from(raw));
+    if(object(data))return Object.entries(data);
+  }catch{/* Never include credential text in a configuration error. */}
+  throw Error('Invalid fixture identity config.');
+}
+const entries=identityEntries();
 const evidenceSpec=process.env.HARNESS_FIXTURE_INVESTIGATION_EVIDENCE;
 let investigationEvidence:InvestigationFixture|undefined;
 if(evidenceSpec!==undefined){
@@ -27,16 +36,19 @@ if(evidenceSpec!==undefined){
 const hash=(x:string)=>createHash('sha256').update(x).digest();
 const identities:{hash:Buffer;owner:string;device:string}[]=[];
 const enrolled:{hash:Buffer;actor:Identity}[]=[];
+const actors:Identity[]=[];
+const startupTime=Date.now();
 if(!entries.length)throw new Error('Missing fixture identities');
 for(const [token,owner] of entries){
-  if(token.length<24)throw new Error('Invalid fixture identity config.');
+  if(token.length<24||!token.isWellFormed())throw new Error('Invalid fixture identity config.');
   if(typeof owner==='string'){
     if(!/^[a-z0-9-]{1,64}$/.test(owner))throw new Error('Invalid fixture owner.');
     identities.push({hash:hash(token),owner,device:hash(token).toString('hex')});
   }else{
-    authorized(owner,Date.now());
-    if(enrolled.some(e=>e.actor.orgId===owner.orgId&&e.actor.deviceId===owner.deviceId))throw new Error('Duplicate device enrollment.');
-    enrolled.push({hash:hash(token),actor:owner});
+    const actor=fixtureIdentity(owner,startupTime);
+    if(actors.some(a=>a.orgId===actor.orgId&&a.deviceId===actor.deviceId))throw new Error('Duplicate device enrollment.');
+    actors.push(actor);
+    if(actor.active)enrolled.push({hash:hash(token),actor});
   }
 }
 process.umask(0o077);
@@ -60,8 +72,9 @@ function connectionLost(){
 pool.on('connect',client=>client.on('error',connectionLost));
 pool.on('error',connectionLost);
 await migratePostgres(pool);
-const actors=enrolled.map(x=>x.actor);
-const orgs=actors.map(a=>a.orgId);
+const orgs=enrolled.map(e=>e.actor.orgId);
+// A disabled account can fence an existing enrollment. It cannot create
+// a new organization or authenticate to the service.
 await initializeFixtureOrganizations(pool,ledger,orgs);
 const teams=teamFixture({store:postgresStore(pool,{requireExisting:true}),ledger,actors,investigationEvidence});
 const ready=fixtureReadiness(pool,orgs,teams.inspectAuthority);
@@ -154,7 +167,7 @@ const server=createServer(async(req,res)=>{
       try{body=parseEnvelope(Buffer.concat(chunks));}
       catch{throw new Fail(400,'INVALID_JSON');}
       try{
-        const result=await teams.execute(enrollment.actor,path.pathname.slice(4),body);
+        const result=await teams.execute(enrollment.actor,path.pathname.slice(4),body,req.headers['x-rig-offline-view']==='1');
         return reply(200,{version:2,requestId:body.requestId,ok:true,result});
       }catch(err){
         if(path.pathname==='/v2/sync/open'&&err instanceof TeamConnectionUnavailable&&id(body?.requestId))

@@ -17,6 +17,7 @@ export type PatchFile = {
 export type PatchTarget = {
   format: 'private-text-patch.v1';
   repository: string;
+  snapshotRoot?: string;
   base: string;
   head: string;
   baseDigest: string;
@@ -32,6 +33,7 @@ export function verifyPatch(exact: PatchTarget, scope: string[]) {
       exact.files.some(file => digest(file.before) !== file.beforeDigest || digest(file.after) !== file.afterDigest) ||
       digest(exact.files.map(file => [file.name, file.beforeDigest])) !== exact.baseDigest ||
       digest(exact.files.map(file => [file.name, file.afterDigest])) !== exact.headDigest) stale();
+  verifySnapshotMapping(exact);
 }
 
 export function checkoutPaths(files: readonly Pick<PatchFile, 'name'>[]) {
@@ -51,6 +53,45 @@ export function checkoutPaths(files: readonly Pick<PatchFile, 'name'>[]) {
       if (canonical.has(parts.slice(0, n).join('/'))) fail(400, 'Choose non-overlapping checkout paths.', 'CHECKOUT_PATH');
     }
   }
+}
+
+// A private snapshot prefix is never a filesystem target. The only mapping
+// is the exact removal of whole directory components picked at preparation.
+export function snapshotRoot(value: unknown): string | undefined {
+  if (value === undefined) return;
+  const name = sourceName(value);
+  checkoutPaths([{name}]);
+  return name;
+}
+
+export function repositoryPath(snapshotName: string, root?: string): string {
+  if (root === undefined) return snapshotName;
+  const prefix = snapshotRoot(root) + '/';
+  if (!snapshotName.startsWith(prefix) || snapshotName.length === prefix.length)
+    fail(400, 'Choose snapshots under the same exact private directory.', 'SNAPSHOT_ROOT');
+  const name = snapshotName.slice(prefix.length);
+  checkoutPaths([{name}]);
+  checkoutPaths([{name: snapshotName}]);
+  return name;
+}
+
+export function snapshotName(file: Pick<PatchFile, 'name'>, root?: string): string {
+  return root === undefined ? file.name : root + '/' + file.name;
+}
+
+export function verifySnapshotMapping(exact: {snapshotRoot?: string; files: readonly Pick<PatchFile, 'name'>[]}) {
+  const root = snapshotRoot(exact.snapshotRoot);
+  if (root === undefined) return;
+  // Check both namespaces for normalized aliases and file/directory collisions.
+  checkoutPaths(exact.files);
+  checkoutPaths(exact.files.map(file => ({name: snapshotName(file, root)})));
+}
+
+// The one checkout registered on a project is not a binding to the
+// repository named by a mapped bundle, even if the file bytes match.
+export function requireCheckoutMapping(target: {snapshotRoot?: string; checkoutComparisonAllowed?: boolean}) {
+  if (target.snapshotRoot !== undefined || target.checkoutComparisonAllowed === false)
+    fail(409, 'This bundle maps private snapshots to repository paths. Export the patch for separate review. The project checkout is not linked to this mapping.', 'SNAPSHOT_MAPPING');
 }
 
 export const digestText = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);

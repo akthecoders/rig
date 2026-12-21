@@ -4,7 +4,7 @@ import {serviceIntake,sweepIntake} from './team-intake.ts';
 import {createIntakeInvestigator,type InvestigationFixture} from './team-investigation.ts';
 import {authorized,binding,Denied,digest,fields,object,requireThat,role,validId,type Data,type Identity} from './team-access.ts';
 import {stamped,versions,type State,type Store} from './team-state.ts';
-import {resolutionSnapshot,syncOperation} from './team-sync.ts';
+import {offlineProjection,resolutionSnapshot,syncOperation} from './team-sync.ts';
 import {recheckDispatch,runOperation,sweep,type Mapping,type RunContext} from './team-runs.ts';
 import {sweepWorkPatterns,workBoard,workLease,workOperation} from './team-work.ts';
 import type {FixtureLedger,Intent} from './ledger.ts';
@@ -91,7 +91,7 @@ export function teamFixture(config:Config){
     for(const item of uncertain)if(!ledger.lookup(item))ledger.fence(item);
     kickInvestigation(org);
   }
-  async function execute(actor:Identity,path:string,request:unknown):Promise<Data>{
+  async function execute(actor:Identity,path:string,request:unknown,offlineView=false):Promise<Data>{
     const identity=binding(actor),credential=actor.credentialVersion;
     // A revoked caller may be the first request to observe an issuer
     // withdrawal. Record it before the ordinary credential check denies it.
@@ -137,7 +137,8 @@ export function teamFixture(config:Config){
         try{
           if(path==='sync/open'){
             fields(input,[]);
-            result={orgId:org,principalId:a.principalId,deviceId:a.deviceId,serverTime:new Date(now).toISOString()};
+            result={orgId:org,principalId:a.principalId,deviceId:a.deviceId,serverTime:new Date(now).toISOString(),
+              ...(offlineView===true&&!current.serviceKind&&{offlineView:offlineProjection(s,current),publicationReview:1})};
           }else if(projectId){
             const prior=write&&s.receipts[receiptKey];
             if(prior){
@@ -208,6 +209,8 @@ export function teamFixture(config:Config){
     const checkDelivery=(state:State,now:number)=>{
       const current=auth(now);
       requireThat(digest(stamped(state,current))===out.stamp,'RESYNC_REQUIRED',409);
+      if(path==='sync/open'&&out.response.offlineView!==undefined)
+        requireThat(offlineProjection(state,current)===out.response.offlineView,'RESYNC_REQUIRED',409);
       if(path==='sync/browse'){
         const live=syncOperation(state,current,path,input,now);
         requireThat(live.revision===out.response.revision,'RESYNC_REQUIRED',409);

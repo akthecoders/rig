@@ -104,6 +104,61 @@ test('Explicit loopback MCP endpoint paginates live names, scopes feedback and w
   assert.equal(calls,0)
 })
 
+test('loopback catalogs refuse partial, malformed and duplicate wire fields before SDK selection',async t=>{
+  const {save,file}=local(t)
+  const serve=mcpService({names:()=>['get_size'],schema:readSchema,read:()=>{throw Error()}})
+  let mode='ok',reads=0
+  const server=createServer(async(req,res)=>{
+    const parts:Buffer[]=[]
+    for await(const part of req)parts.push(part)
+    const body=Buffer.concat(parts)
+    const {method,id}=JSON.parse(body.toString())
+    if(method==='tools/call'||method==='resources/read')reads++
+    if(method==='notifications/initialized'){res.writeHead(202).end();return}
+    if(method!=='tools/list'){
+      const normal=await serve(new Request(url,{method:'POST',headers:req.headers as Record<string,string>,body}))
+      res.writeHead(normal.status,Object.fromEntries(normal.headers)).end(Buffer.from(await normal.arrayBuffer()))
+      return
+    }
+    const raw=JSON.stringify({jsonrpc:'2.0',id,result:{resultType:'complete',ttlMs:0,cacheScope:'private',tools:[{name:'get_size',
+      inputSchema:{type:'object',properties:{size:{type:'number',minimum:0.5}}}}]}})
+    const duplicate=raw.replace('"inputSchema":','"input\\u0053chema":{"type":"null"},"inputSchema":')
+    if(mode.startsWith('stream')){
+      const data=raw.replace(',"result":',',\r\ndata: "result":')
+      const next=mode==='stream-duplicate'?'data: '+duplicate+'\r\n\r\n':''
+      res.writeHead(200,{'Content-Type':'text/event-stream'}).end(': hello\r\n\r\nevent: message\r\ndata: '+data+'\r\n\r\n'+next)
+      return
+    }
+    res.setHeader('Content-Type','application/json')
+    if(mode==='range')res.setHeader('Content-Range','bytes 0-9/20')
+    if(mode==='part')res.statusCode=206
+    if(mode==='trailer'){
+      res.setHeader('Trailer','Content-Range')
+      res.write(raw);res.addTrailers({'Content-Range':'bytes 0-9/20'});res.end();return
+    }
+    if(mode==='utf8'){
+      const bytes=Buffer.from(raw);bytes[bytes.indexOf('size')]=0xff;res.end(bytes);return
+    }
+    res.end(mode==='duplicate'?duplicate:raw)
+  })
+  server.listen(0,'127.0.0.1');await once(server,'listening')
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string')
+  const url='http://127.0.0.1:'+addr.port+'/mcp'
+  save({id:'catalog',url,protocol:'current'})
+  const discovery=createDiscovery()
+  for(const malformed of ['part','range','trailer','utf8','duplicate','stream-duplicate']){
+    mode=malformed==='stream-duplicate'?'stream':'ok'
+    assert.equal((await discovery.discover(file)).entries[0].name,'get_size')
+    mode=malformed
+    await assert.rejects(discovery.refresh(),/incomplete/,mode)
+    await assert.rejects(discovery.rank('size'),/manifest/)
+  }
+  mode='ok'
+  assert.equal((await discovery.discover(file)).entries[0].name,'get_size')
+  assert.equal(reads,0)
+})
+
 test('Studio entry point enumerates current and legacy MCP fixtures, ranks and clears the active session',{timeout:30000},async t=>{
   const {dir,file,save}=local(t)
   save({id:'delivery',fixture:'relay',protocol:'current'},{id:'issue',fixture:'work',protocol:'legacy'})
@@ -179,6 +234,72 @@ test('Legacy MCP metadata only · prompts, resources, templates and skills stay 
   await assert.rejects(discovery.discover(file),/incomplete/)
   assert.equal(methods.length,8)
 })
+
+test('MCP changes invalidate earlier pages and credential-shaped metadata never enters ranked choices',async t=>{
+  let fault='',hidden='A';
+  const methods:string[]=[];
+  const server=createServer(async(req,res)=>{
+    const parts:Buffer[]=[];
+    for await(const chunk of req)parts.push(chunk);
+    const {method,id,params}=JSON.parse(Buffer.concat(parts).toString());
+    methods.push(method);
+    if(method==='notifications/initialized'){res.writeHead(202).end();return}
+    const second=params?.cursor==='more';
+    const tools=['list_tokens','read_api_keys','lookup_customer_details_with_conflict_resolution',
+      ...(hidden?['GhP_' + hidden.repeat(30)]:[])].map(name=>({name,inputSchema:{type:'object'}}));
+    const resources=[{name:'Daily volume',uri:'local://internal/report',mimeType:'text/plain'},
+      {name:'Bearer '+'Z'.repeat(22),uri:'local://internal/one'},
+      {name:'Restricted inventory',uri:'local://internal/glpat-'+'Q'.repeat(23)},
+      {name:'Open custom://internal/hidden',uri:'local://internal/two'}];
+    const results:Record<string,unknown>={
+      initialize:{protocolVersion:'2025-11-25',serverInfo:{name:'lab',version:'1'},
+        capabilities:{tools:{},resources:{},prompts:{}}},
+      'tools/list':{tools},'resources/list':second?{resources:resources.slice(1)}:{resources:resources.slice(0,1),nextCursor:'more'},
+      'resources/templates/list':{resourceTemplates:[]},'prompts/list':{prompts:[]}
+    };
+    const response={jsonrpc:'2.0',id,result:results[method]};
+    if(method==='resources/list'&&second&&fault){
+      const notice={jsonrpc:'2.0',method:'notifications/'+fault};
+      if(fault==='resources/updated'){
+        res.writeHead(200,{'content-type':'text/event-stream'}).end('data: '+JSON.stringify(response)+'\n\ndata: '+
+          JSON.stringify(notice).replace(',"method":',',\ndata: "method":')+'\n\n');
+        return;
+      }
+      res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify([notice,response]));
+      return;
+    }
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(response));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const address=server.address();assert.ok(address&&typeof address==='object');
+  const sources=[{id:'usage',url:'http://127.0.0.1:'+address.port+'/mcp',protocol:'legacy'}];
+  const d=createDiscovery();
+  const first=await d.configured(sources);
+  assert.equal(first.withheld,4);
+  assert.deepEqual(first.entries.map(row=>row.name).sort(),['Daily volume','list_tokens','lookup_customer_details_with_conflict_resolution','read_api_keys']);
+  assert.doesNotMatch(JSON.stringify(await d.rank('daily')),/GhP_|Bearer|ZZZZ|QQQQ|Restricted inventory|internal/);
+  const voted=await d.refresh();
+  hidden='B';
+  assert.equal((await d.refresh()).version,voted.version);
+  hidden='';
+  const changed=await d.refresh();
+  assert.notEqual(changed.version,voted.version);
+  assert.equal(changed.withheld,3);
+  for(const type of ['tools/list_changed','resources/list_changed','prompts/list_changed','resources/updated']){
+    fault='';
+    const good=await d.configured(sources);
+    fault=type;
+    methods.length=0;
+    await assert.rejects(d.refresh(),/incomplete/,type);
+    assert.deepEqual(methods.slice(-2),['resources/list','resources/list']);
+    assert.equal(methods.filter(m=>m==='resources/list').length,2);
+    const sent=methods.length;
+    await assert.rejects(d.rate(good.version,1,true),/manifest/);
+    await assert.rejects(d.refresh(),/manifest/);
+    assert.equal(methods.length,sent);
+  }
+});
 
 test('skills require terminal pagination, unique resources and cursors even after a usable earlier page',async t=>{
   let mode='ok',hits=0;

@@ -1,4 +1,4 @@
-import {closeSync,openSync,lstatSync,existsSync,linkSync,unlinkSync,fsyncSync,readdirSync,realpathSync} from 'node:fs';
+import {closeSync,openSync,fstatSync,lstatSync,existsSync,linkSync,unlinkSync,fsyncSync,readdirSync,realpathSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync,backup} from 'node:sqlite';
@@ -184,12 +184,77 @@ function receiptPrefix(db:DatabaseSync,prior:Record<string,unknown>|undefined,ex
   }};
 }
 
+// link() publishes a complete SQLite image without overwriting a witness.
+// A crash between link and unlink leaves exactly two names in this private
+// directory. Only that specific empty, registry-bound pair may be finished.
+// Ordinary inspection must not change either name.
+function sealFile(db:DatabaseSync,path:string,finish=false){
+  const file=lstatSync(path,{bigint:true,throwIfNoEntry:false});
+  if(!file||file.nlink!==2n)return checkFile(path);
+  const dir=dirname(path),home=lstatSync(dir);
+  if(!home.isDirectory()||home.uid!==process.getuid?.()||(home.mode&0o077)||
+     !file.isFile()||file.uid!==BigInt(home.uid)||(file.mode&0o7777n)!==0o600n)throw incomplete();
+  const same=(name:string)=>{
+    const info=lstatSync(name,{bigint:true,throwIfNoEntry:false});
+    return info?.isFile()&&info.dev===file.dev&&info.ino===file.ino&&info.nlink===2n&&
+      info.uid===file.uid&&info.mode===file.mode;
+  };
+  const alias=readdirSync(dir).find(name=>
+    /^continuity\.sqlite\.bootstrap-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(name)&&
+    same(join(dir,name)));
+  if(!alias)throw incomplete();
+  const tmp=join(dir,alias);
+  if(sidecars.some(s=>checkFile(path+s)||checkFile(tmp+s)))throw incomplete();
+  const journal=new DatabaseSync(path,{readOnly:true});
+  try{
+    const prior=readSeal(journal);
+    if(prior.high!==0||db.prepare('SELECT 1 FROM local_receipts LIMIT 1').get()||receiptPrefix(db,prior,true).advance().high!==0||
+       journal.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok')throw incomplete();
+  }finally{journal.close()}
+  if(!same(path)||!same(tmp))throw incomplete();
+  if(finish){
+    unlinkSync(tmp);
+    syncPath(dir);
+    if(!checkFile(path))throw incomplete();
+  }
+  return true;
+}
+
+function createSeal(db:DatabaseSync,path:string){
+  const history=receiptPrefix(db,undefined,false);
+  const {high,stamp}=history.advance();
+  if(db.isTransaction||high!==0||db.prepare('SELECT 1 FROM local_receipts LIMIT 1').get())throw incomplete();
+  const tmp=path+'.bootstrap-'+randomUUID();
+  const fd=openSync(tmp,'wx',0o600);
+  function staged(){
+    const file=lstatSync(tmp,{bigint:true}),original=fstatSync(fd,{bigint:true});
+    if(!checkFile(tmp)||file.dev!==original.dev||file.ino!==original.ino||
+       (file.mode&0o7777n)!==0o600n||sidecars.some(s=>checkFile(tmp+s)||checkFile(path+s)))
+      throw incomplete();
+  }
+  try{
+    staged();
+    const copy=new DatabaseSync(tmp);
+    try{
+      copy.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE; '+sealSchema);
+      copy.prepare('INSERT INTO seal VALUES(1,?,?,?)').run(history.binding,high,stamp);
+      copy.exec('COMMIT');
+      const prior=readSeal(copy);
+      if(prior.binding!==history.binding||prior.high!==high||prior.stamp!==stamp)throw incomplete();
+    }finally{copy.close()}
+    fsyncSync(fd);
+    staged();
+    linkSync(tmp,path);
+    syncPath(dirname(path));
+  }finally{closeSync(fd)}
+}
+
 // Validate the independent receipt witness before any startup write. In
 // particular, a legacy backup copied over an acknowledged v2 registry must
 // not be imported and issued a new identity before reconciliation.
 function inspectReceiptWitness(db:DatabaseSync,dir:string,version:number|undefined){
   const path=join(dir,'continuity.sqlite');
-  const exists=checkFile(path),companions=sidecars.map(s=>checkFile(path+s));
+  const exists=sealFile(db,path),companions=sidecars.map(s=>checkFile(path+s));
   if(!exists&&companions.includes(true)||exists&&!version)throw incomplete();
   if(!version)return;
   const journal=exists?new DatabaseSync(path,{readOnly:true}):undefined;
@@ -204,18 +269,20 @@ function inspectReceiptWitness(db:DatabaseSync,dir:string,version:number|undefin
 // For an incomplete profile prefer refusing startup to resurrecting old text.
 export function continuity(db:DatabaseSync,dir:string){
   const path=join(dir,'continuity.sqlite');
-  const exists=checkFile(path);
+  const home=lstatSync(dir);
+  if(!home.isDirectory()||home.uid!==process.getuid?.()||(home.mode&0o077)||db.isTransaction)throw incomplete();
+  const exists=sealFile(db,path);
   const companions=sidecars.map(s=>checkFile(path+s));
   if(!exists&&companions.includes(true))throw incomplete();
-  if(!exists)closeSync(openSync(path,'wx',0o600));
+  if(!exists)createSeal(db,path);
+  if(!sealFile(db,path,true))throw incomplete();
   const journal=new DatabaseSync(path);
   let closed=false;
   function close(){if(!closed){journal.close();closed=true}}
   try{
     journal.exec('PRAGMA synchronous=FULL');
-    if(!exists)journal.exec(sealSchema);
-    const prior=exists?readSeal(journal):undefined;
-    const history=receiptPrefix(db,prior,exists);
+    const prior=readSeal(journal);
+    const history=receiptPrefix(db,prior,true);
     const seal=journal.prepare('UPDATE seal SET high=?,stamp=? WHERE id=1 AND binding=? AND high=? AND stamp=?');
     let saved=prior;
     function advance(){
@@ -223,10 +290,8 @@ export function continuity(db:DatabaseSync,dir:string){
       try{
         if(db.isTransaction||digest(storeIdentity(db))!==history.binding)throw incomplete();
         const {high,stamp}=history.advance();
-        if(saved?.high===high)return;
-        if(saved){
-          if(seal.run(high,stamp,history.binding,saved.high,saved.stamp).changes!==1)throw incomplete();
-        }else journal.prepare('INSERT INTO seal VALUES(1,?,?,?)').run(history.binding,high,stamp);
+        if(saved.high===high)return;
+        if(seal.run(high,stamp,history.binding,saved.high,saved.stamp).changes!==1)throw incomplete();
         saved={high,stamp};
       }catch(error){close();throw error}
     }

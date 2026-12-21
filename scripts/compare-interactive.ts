@@ -1,6 +1,6 @@
 // Sequential, synthetic-only diagnostics for an explicitly selected loopback gateway.
 // Run with --plan first. No workspace configuration, login, fallback or tool channel.
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {lstatSync,mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
@@ -31,6 +31,19 @@ const configuration=z.strictObject({
 const reviewed='f65e62bf2de23057581eec18164403b09654b5cae5a93098a68e161f42d8cbc9';
 const folder='fixtures/evaluation/codex/';
 const check=(ok:unknown)=>{if(!ok)throw Error('Invalid interactive evaluation input or observation.')};
+// Keep the file identity used for this run's plan digest. Stop on
+// replacement during the run even if a copy looks identical.
+function guardFile(path:string|URL,profile=false){
+  const original=lstatSync(path,{bigint:true});
+  check(original.isFile());
+  if(profile)check(original.nlink===1n&&original.uid===BigInt(process.getuid?.()??-1)&&!(original.mode&0o077n));
+  return ()=>{
+    const now=lstatSync(path,{bigint:true});
+    check(now.isFile()&&now.dev===original.dev&&now.ino===original.ino&&now.size===original.size&&
+      now.mtimeNs===original.mtimeNs&&now.ctimeNs===original.ctimeNs&&now.mode===original.mode&&
+      now.uid===original.uid&&now.nlink===original.nlink);
+  };
+}
 function regressionPanel(){
   const manifest=read(folder+'manifest.json');
   check(hash(manifest)===reviewed);
@@ -68,11 +81,16 @@ function prepare(input:unknown,pin?:PanelPin,completedReview?:string){
     config.baseline.deploymentRevision!==config.candidate.deploymentRevision);
   const panel=pin?loadPanel(pin,completedReview):regressionPanel();
   const items=prompts(panel);
+  const guards:(()=>void)[]=[];
   const sources=Object.fromEntries(['scripts/compare-interactive.ts','src/model/routes.ts','src/model/transport.ts',
     'scripts/interactive-panel.ts','scripts/reconcile-interactive.ts','src/model/route-policy.ts','src/model/route-history.ts','src/retrieval/selection.ts',
     'src/retrieval/runtime-rank.ts','src/contracts.ts','src/config.ts','src/research.ts',
     'src/lab/manifest.ts','src/registry.ts','src/checkout.ts','package-lock.json']
-    .map(file=>[file,hash(read(file))]));
+    .map(file=>{
+      if(pin)guards.push(guardFile(new URL('../'+file,import.meta.url)));
+      return [file,hash(read(file))];
+    }));
+  for(const verify of guards)verify();
   const plan={version:pin?3:1,regressionOnly:!pin,autoPromotion:false,config,manifest:pin?.manifest??reviewed,sources,
     ...('archiveDigest' in panel?{policy:comparisonPolicy,archiveDigest:panel.archiveDigest,node:process.version,
       directoryDigest:panel.directoryDigest,
@@ -83,7 +101,15 @@ function prepare(input:unknown,pin?:PanelPin,completedReview?:string){
     settingsTrial:'single_disposable_profile_cold_readback',latencyScope:'request_through_answer_validation',
     phases:['baseline','candidate','restored'] as const,requests:items.length*3,
     maximumDeclaredCostMicroUsd:items.length*3*config.maxCostPerRequestMicroUsd};
-  return {plan:{...plan,review:digest(plan)},items,panel};
+  const selection=pin&&digest([pin.directory,pin.manifest,config]);
+  function assertCurrent(review:string){
+    if(!pin)return;
+    if(!('assertCurrent' in panel))throw Error('Missing interactive panel guard.');
+    check(digest([pin.directory,pin.manifest,configuration.parse(input)])===selection);
+    for(const verify of guards)verify();
+    panel.assertCurrent(review);
+  }
+  return {plan:{...plan,review:digest(plan)},items,panel,assertCurrent};
 }
 export function interactivePlan(input:unknown,pin?:PanelPin){
   return prepare(input,pin).plan;
@@ -224,8 +250,16 @@ export async function interactiveComparison(input:unknown,review:string,pin?:Pan
       readbacks.push(digest(cold.config));
       const saved=router.configure({revision:cold.revision,active:['trial'],config:cold.config});
       check(digest(saved.config)===readbacks.at(-1)&&!saved.authenticated.length);
+      // Configuration deliberately rotates the disposable file between
+      // phases. During a phase neither the profile nor the panel may move.
+      const profileCurrent=pin?guardFile(join(dir,'model-settings.v1.json'),true):undefined;
+      const guard=()=>{
+        profileCurrent?.();
+        prepared.assertCurrent(review);
+      };
       const rows:Observation[]=[];
       for(const item of items){
+        guard();
         ++attempts;
         const start=performance.now();
         const {output,receipt}=await router.runVerified(item.role,item.input,{
@@ -252,6 +286,9 @@ export async function interactiveComparison(input:unknown,review:string,pin?:Pan
           resultLedger.push({requestId:receipt.requestId,outputDigest:digest(output.text)});
         }
       }
+      // Also fence the last reply before replacing the reviewed profile
+      // or scoring the completed run. Guard time is outside the samples.
+      guard();
       results.push(rows);
     }
     check(readbacks.length===3&&readbacks[0]!==readbacks[1]&&readbacks[0]===readbacks[2]);

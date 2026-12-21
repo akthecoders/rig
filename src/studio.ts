@@ -23,7 +23,7 @@ type DocumentPresentation='editor'|'draft'|'document'|'thread'|'comparison';
 const help=[
   'Control      /settings   /models   /model TEXT   /assist REQUEST   /go TARGET   /team   /sync-status [LIMIT_MS]   /close-panel',
   'Journey      /journey   /journey start FILE_ID   /journey submit STAGE JSON   /mcp configured',
-  'Private      /do REQUEST   /do help   /capabilities [GROUP]   /clear to end',
+  'Private      /do REQUEST   /do help   /capabilities [GROUP]   /stop to end private commands and discard unsaved proposals',
   'Assistant    /voice for browser setup   /ask TEXT for private navigation   /model TEXT for Chat   /clear to cancel',
   'Local MCP    /mcp discover /absolute/sources.json   /mcp refresh   /mcp watch   /mcp unwatch   /mcp rank TEXT   /mcp rate N yes|no   /mcp clear',
   'Navigation   /home   /project N   /brief   /review   /attention   /unseen   /focus [on|off]   /task   /quit',
@@ -66,7 +66,7 @@ export async function studio(){
   let discovery:ReturnType<typeof import('./lab/manifest.ts').createTaskDiscovery>|undefined,discoveryVersion='';
   let profile=await invoke('project.list'),choices:Data[]=[],turn:string|undefined;
   let projectId:string|undefined=profile.home?.projectId,focused=false,screenTitle=projectId?'Project workspace':'Your work';
-  let sessionChoices:{task:Data;sessions:Data[]}|undefined;
+  let sessionChoices:{task:Data;sessions:Data[];selectProject:boolean}|undefined;
   let rewriteConsent:{binding:string;until:number}|undefined;
   let aiDraft:{text:string;revision:string;threadRevision:string}|undefined;
   let task:Data|undefined,sessionId:string|undefined,checkpoint:Data={},draft:Data|undefined,policy:Data|undefined;
@@ -76,7 +76,7 @@ export async function studio(){
   let proposalCard:Data|undefined,preparedPlan=false;
   let files:ReturnType<typeof studioFiles>|undefined,journey:ReturnType<typeof studioJourney>|undefined;
   let panel:Awaited<ReturnType<typeof import('../scripts/web.ts').startWeb>>|undefined,panelTimer:ReturnType<typeof setTimeout>|undefined;
-  const closePanel=async()=>{clearTimeout(panelTimer);const old=panel;panel=undefined;await old?.close()};
+  const closePanel=async()=>{adaptive.cancelMapping();clearTimeout(panelTimer);const old=panel;panel=undefined;await old?.close()};
   const modelSession=new AbortController();
   modelSession.signal.addEventListener('abort',()=>discovery?.clear(),{once:true});
   const modelCall=async(action:string,body:Data={},revision?:string)=>JSON.parse((await localVoice(action,Buffer.from(JSON.stringify(body)),revision,modelSession.signal)).toString());
@@ -120,7 +120,9 @@ export async function studio(){
     const project=adaptiveProject();
     if(!project)throw Error('Open a project with /projects and /project N first.');
     return ask(operation,input,project);
-  },adaptiveProject,adaptiveEnabled,say,async()=>String((await scoped('work.get')).taskRevision),modelCall);
+  },adaptiveProject,adaptiveEnabled,say,async()=>String((await scoped('work.get')).taskRevision),modelCall,
+    ()=>task&&sessionId&&privateProjectFor(task.projectId)?JSON.stringify([profile.contextId,task.projectId,task.workItemId,
+      task.taskId,sessionId,commandPanel,doc?.documentId]):undefined);
   const paper=(operation:string,input:Data={})=>{
     if(!doc)throw Error('Open a document with /docs and /doc N.');
     return scoped(operation,{documentId:doc.documentId,...input});
@@ -227,6 +229,7 @@ export async function studio(){
     return first;
   }
   function reset(){
+    void endCommands()?.catch(()=>{});
     lastChart=undefined;
     documentPresentation=undefined;
     commandPanel='checkpoint';
@@ -364,7 +367,7 @@ export async function studio(){
         say('Provider reports ·',history.total,'total · latest receipts first · provider time may be out of order');
         for(const row of history.observations)say(row.transition,'·',row.reportedAt);
       }
-      say(match?'/journey to review evidence':'Resume the original intake session with /resume '+(checkpoint.sessions.findIndex((s:Data)=>s.sessionId===checkpoint.incoming.sessionId)+1));
+      say(match?'/journey to review evidence':'Use /drafts and then /resume N to open the original intake session.');
     }
     if(policy)say(policy.kind==='incident'?'Unsent update':'Retry policy',policy.payload.text??
       (rich?policy.payload.mode+' · '+policy.payload.delay+'s initial delay':JSON.stringify(policy.payload)));
@@ -399,14 +402,15 @@ export async function studio(){
       if(previous)await showThread(previous);
     }
   }
-  function listSessions(t:Data,work:Data,flows:Data[]=[]){
+  function listSessions(t:Data,work:Data,flows:Data[]=[],selectProject=false){
     const sessions=work.sessions as Data[];
-    sessionChoices={task:t,sessions};
+    sessionChoices={task:t,sessions,selectProject};
     heading('Sessions · '+projectLabel(t.projectId,t.projectName)+' / '+workLabel(t));
     sessions.forEach((s,i)=>{
       const drafts=work.drafts.filter((entry:Data)=>entry.sessionId===s.sessionId);
       const proposals=flows.filter(entry=>entry.sessionId===s.sessionId);
-      say(i+1,new Date(s.opened).toISOString(),s.sessionId.slice(0,8),s.sessionId===sessionId?'· current':'',s.hasDraft?'· saved draft':'',
+      say(i+1,new Date(s.opened).toISOString(),s.sessionId.slice(0,8),s.sessionId===sessionId?'· current':'',
+        s.sessionId===work.incoming?.sessionId?'· original intake':'',s.hasDraft?'· saved draft':'',
         drafts.length>1?'· '+drafts.length+' checkpoint drafts':drafts[0]?.body.nextStep,
         ...proposals.map(entry=>entry.stale?'Stale proposal':entry.payload.text??JSON.stringify(entry.payload)));
     });
@@ -484,17 +488,22 @@ export async function studio(){
     print('Duplicate prevention unverified. No repository changes.','muted');
     print('❯ /check   '+s.summary,'accent');
   }
-  let commandStream=randomUUID(),playbookSelection=false;
+  let commandStream:string|undefined,unsavedProposal=false,dismissChoices=false;
   let commandReview:{id:string;until:number}|undefined;
-  // Returning to the same view after an intervening terminal command must
-  // not revive a displayed challenge or its numbered playbook choices.
+  // An intervening terminal command invalidates the prior screen's choices.
+  // Clear them before the next /do, even after returning to the same view.
+  // Ending the stream here would discard an unsaved draft on /focus or Esc.
   function abandonSelection(){
-    if(!commandReview&&!playbookSelection)return;
-    const stream=commandStream;
-    commandStream=randomUUID();
     commandReview=undefined;
-    playbookSelection=false;
-    void ask('assistant.endDrive',{stream}).catch(()=>{});
+    dismissChoices=!!commandStream;
+  }
+  function endCommands(cleared=false){
+    const stream=commandStream;
+    commandStream=commandReview=undefined;
+    unsavedProposal=dismissChoices=false;
+    // Cleanup must still be possible after cancelling foreground work on quit.
+    if(stream&&!cleared)return invoke('assistant.endDrive',{contextId:profile.contextId,stream},undefined,
+      modelSession.signal.aborted?AbortSignal.timeout(1000):undefined);
   }
   let commandPanel='checkpoint',lastChart:Data|undefined;
   function terminalPanels(){
@@ -515,6 +524,7 @@ export async function studio(){
   async function privateCommand(text:string){
     if(!text)throw Error('Use /do help for available private commands.');
     const p=task?.projectId??projectId;
+    commandStream??=randomUUID();
     const view:Data={stream:commandStream,panel:doc?'documents':commandPanel,workspace:!!p};
     if(task&&sessionId)view.focus={...scopeFor(task),sessionId};
     if(view.panel==='files'&&view.focus)view.screen=files?.observation();
@@ -536,9 +546,14 @@ export async function studio(){
           ...(view.panel==='signals'&&lastChart?['incidentChart']:[])])],
         ...(view.panel==='signals'&&lastChart?{chart:lastChart}:{})};
     }
+    if(dismissChoices){
+      const cleared=await ask('assistant.command',{...view,text:'dismiss private command choices'},p);
+      unsavedProposal=cleared.unsavedProposal===true;
+      dismissChoices=false;
+    }
     const prior=commandReview,started=performance.now();
-    if(/\bplay\s*books?\b/iu.test(text.normalize('NFKC')))playbookSelection=true;
     let answer=await ask('assistant.command',{...view,text},p);
+    unsavedProposal=answer.unsavedProposal===true;
     if(answer.permit){
       const {version,proposalId,phase,automaticRetry,remainingMs}=answer.action??{};
       if(!prior||version!==1||prior.id!==proposalId||phase!=='permitted'||automaticRetry!==false||
@@ -549,7 +564,7 @@ export async function studio(){
       }
       commandReview=undefined;
       answer=await ask('assistant.commandConfirm',{...view,permit:answer.permit},p);
-      if(answer.action?.operation?.startsWith('playbook.'))playbookSelection=false;
+      if(!answer.recovered)unsavedProposal=answer.unsavedProposal===true;
     }
     commandReview=undefined;
     if(answer.review){
@@ -583,8 +598,7 @@ export async function studio(){
           throw Error('Project changed. Refresh before opening the panel.');
       }
       if(view.focus)await scoped('work.get');
-      await ask('assistant.endDrive',{stream:commandStream});
-      playbookSelection=false;
+      await endCommands();
       if(page==='research'){
         if(!adaptiveEnabled('research.v1'))throw Error('Private Research is unavailable.');
         say('Private Research · /research QUESTION searches private projects. Use /research project QUESTION for the selected project.');
@@ -598,6 +612,7 @@ export async function studio(){
       return command('/adaptive skill.list');
     }
     if(answer.selectProject){
+      await endCommands();
       profile=await invoke('project.list');
       const index=profile.projects.findIndex((r:Data)=>r.id===answer.selectProject);
       if(index<0)throw Error('Project no longer available.');
@@ -622,9 +637,10 @@ export async function studio(){
         projectId=found.projectId;
         return;
       }
-      if(work.sessions.length>1&&!visits.has(key(found)))return listSessions(found,work);
+      if(work.sessions.length>1&&!visits.has(key(found)))return listSessions(found,work,[],true);
+      await open(found,visits.get(key(found))??work.sessions[0]?.sessionId,true);
       projectId=found.projectId;
-      return open(found,visits.get(key(found))??work.sessions[0]?.sessionId,true);
+      return;
     }
     if(typeof answer.focusMode==='boolean')return command(answer.focusMode?'/focus on':'/focus off');
     if(answer.home)return command('/home');
@@ -662,6 +678,20 @@ export async function studio(){
     if(!isFileCommand(cmd)||!cmd.startsWith('/file-model'))files?.cancelModel();
     if(!isAdaptiveCommand(cmd))adaptive.cancelResearchReview();
     if(cmd!=='/draft-ai')rewriteConsent=undefined;
+    if(cmd==='/stop'&&!arg){
+      await endCommands();
+      say('Private commands ended. Unsaved command proposals were discarded. Saved work is unchanged.');
+      return;
+    }
+    // These commands change the private drive's scope or replace its context.
+    // In particular /save advances the checkpoint head. Lists and same-task
+    // navigation stay available while a file or document proposal is open.
+    if(unsavedProposal&&(['/home','/review','/attention','/unseen','/project','/projects','/related','/new','/open','/resume','/save'].includes(cmd)||
+      cmd==='/work'&&arg||/^\d+$/.test(cmd))){
+      sessionChoices=undefined;
+      say('Finish your unsaved private proposal first. Use /do where did we leave off, then /do save document draft or /do save file draft for review. Use /stop to discard unsaved command proposals.');
+      return;
+    }
     if(cmd==='/help'||cmd==='?'){
       if(adaptiveProject()&&['playbooks.v1','adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
         adaptiveHelp.forEach(s=>say(s));
@@ -777,7 +807,8 @@ export async function studio(){
       discovery?.clear();discoveryVersion='';
       choices=[];turn=preview=plan=job=inspection=undefined;
       aiDraft=sessionChoices=proposalCard=undefined;preparedPlan=false;
-      await ask('assistant.clear');say('Assistant cleared. Saved work is unchanged.');return;
+      await ask('assistant.clear');endCommands(true);
+      say('Assistant cleared. Saved work is unchanged.');return;
     }
     if(['/home','/review','/attention','/unseen'].includes(cmd)){
       reset();task=undefined;sessionId=undefined;
@@ -850,6 +881,7 @@ export async function studio(){
       say(project.enabled?'Fictional services enabled for Relay.':'Relay lab access is disabled.');list(result.items);return;
     }
     if(cmd==='/projects'){
+      await endCommands();
       profile=await invoke('project.list');reset();task=undefined;sessionId=turn=undefined;choices=[];
       adaptive.reset(true);
       projectId=undefined;focused=false;screenTitle='Projects';
@@ -891,9 +923,16 @@ export async function studio(){
     }
     if(cmd==='/open'||/^\d+$/.test(cmd))return open(await choose(choices[cmd==='/open'?n:Number(cmd)-1]));
     if(cmd==='/resume'){
-      const t=sessionChoices?.task??task,s=(sessionChoices?.sessions??checkpoint.sessions)?.[n];
-      if(!t||!s||!/^\d+$/.test(arg))throw Error('Choose a session from /drafts or /work N.');
-      return open(t,s.sessionId,true);
+      const choice=sessionChoices;
+      sessionChoices=undefined;
+      if(!choice||!choice.sessions[n]||!/^\d+$/.test(arg))throw Error('Choose a session from /drafts or /work N.');
+      const current=await ask('work.get',scopeFor(choice.task),choice.task.projectId);
+      if(current.sessions.length!==choice.sessions.length||
+         choice.sessions.some((s,index)=>s.sessionId!==current.sessions[index]?.sessionId))
+        throw Error('Sessions changed. List them again with /drafts or /work N.');
+      await open(choice.task,choice.sessions[n].sessionId,true);
+      if(choice.selectProject)projectId=choice.task.projectId;
+      return;
     }
     if(cmd==='/ask'||!cmd.startsWith('/')){
       if(cmd==='/ask'&&!arg){say('Type a question after /ask or use /voice for browser setup.');return}
@@ -946,10 +985,13 @@ export async function studio(){
     if(['/prepare','/proposal-files','/proposal','/save-proposal'].includes(cmd)&&!proposalCapability())
       throw Error('This Rig profile does not provide engineering proposals.');
     if(cmd==='/proposal-files'){
-      const {files}=await scoped('file.list');
+      adaptive.rememberDrafts();
+      const listing=await scoped('file.list'),{files}=listing;
       heading('Snapshot IDs for this proposal');
-      for(const file of files)say(file.fileId,file.kind,file.name,'· snapshot v'+file.revision);
+      for(const file of files)say(file.fileId,file.kind,file.name,'· snapshot v'+file.revision+
+        (file.hasDraft?' · draft v'+file.draftRevision+(file.conflict?' · conflict':file.changed?' · changed':' · unchanged'):''));
       if(!files.length)say('Use /file-import to add a snapshot.');
+      adaptive.rememberDrafts(listing);
       return;
     }
     if(cmd==='/prepare'){
@@ -1041,9 +1083,10 @@ export async function studio(){
             return;
           }
           const delta=result.drift;
-          if(delta&&(delta.added||delta.changed||delta.removed)){
+          if(discoveryVersion&&discoveryVersion!==result.version&&delta){
             discoveryVersion='';
-            say('Catalog changed ·',delta.added,'added ·',delta.changed,'changed ·',delta.removed,'removed. Use /mcp refresh to review.');
+            say('Catalog changed ·',delta.added,'added ·',delta.changed,'changed ·',delta.removed,'removed ·',result.withheld??0,
+              'withheld. Use /mcp refresh to review.');
           }
         });
         say('Checking approved source metadata every 30 seconds for this task. Use /mcp unwatch to stop.');return;
@@ -1055,6 +1098,7 @@ export async function studio(){
       if(!result)throw Error('Use /mcp help for local discovery commands.');
       discoveryVersion=result.version;
       heading('Local MCP  ·  '+result.sources+' source(s)  ·  '+result.entries.length+' capabilities');
+      if(result.withheld)say(result.withheld,'withheld because a name or selector may contain a private value.');
       if(result.drift&&(result.drift.added||result.drift.changed||result.drift.removed)){
         say(result.drift.added,'added ·',result.drift.changed,'changed ·',result.drift.removed,'removed');
       }
@@ -1437,6 +1481,7 @@ export async function studio(){
     const all=(pairs:[string,string][])=>pairs.forEach(([cmd,label])=>add(cmd,label));
     const body=[...lines];
     add('/do','Review private commands without a model','help');
+    if(commandStream)add('/stop','End private commands and discard unsaved command proposals');
     add('/capabilities','Show operations and recovery');
     let shortcuts='/work  Tasks   /projects  Projects   /brief  Briefing';
     if(task){
@@ -1584,14 +1629,19 @@ export async function studio(){
     };
   }
   async function run(line:string){
+    if(line!=='/adaptive delivery.prepare confirm')adaptive.cancelMapping();
     if(!/^\/observe(?:\s|$)/.test(line))observations.reset();
+    if(!/^\/resume\s+\d+$/.test(line))sessionChoices=undefined;
+    const closingReview=!!commandReview&&!/^\/do\s+\S/.test(line);
     if(!/^\/do\s+\S/.test(line))abandonSelection();
     if(!line)return;
     if(line!=='/delivery change-send confirm'&&line!=='/delivery repair-send confirm')adaptive.cancelModel();
-    if(adaptive.researchAction()==='confirm'||adaptive.researchAction()==='answer-confirm'||!/^\/focus(?:\s|$)/.test(line))lines.length=0;
-    if(!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();
+    if(closingReview||adaptive.researchAction()==='confirm'||adaptive.researchAction()==='answer-confirm'||!/^\/focus(?:\s|$)/.test(line))lines.length=0;
+    if(closingReview&&/^\/focus(?:\s|$)/.test(line))say('Private review closed. Request a fresh review before confirming.');
+    if(closingReview||!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();
     try{await command(line)}
     catch(e){
+      sessionChoices=undefined;
       if(/^\/do(?:\s|$)/.test(line))abandonSelection();
       hideScreenOutput();
       if(rich)lines.length=0;
@@ -1607,8 +1657,14 @@ export async function studio(){
       }else say('!',pause??(e instanceof Error?e.message:'Command failed.'));
     }
   }
+  async function closeStudio(){
+    modelSession.abort();files?.cancelModel();
+    await endCommands()?.catch(()=>{});
+    await closePanel();
+  }
   await home();
-  if(rich)try{return await terminal(view,run,()=>{observations.reset();abandonSelection()})}finally{modelSession.abort();files?.cancelModel();await closePanel()}
+  if(rich)try{return await terminal(view,run,()=>{adaptive.cancelMapping();observations.reset();sessionChoices=undefined;abandonSelection()})}
+  finally{await closeStudio()}
   const rl=createInterface({input:process.stdin,output:process.stdout,terminal:!!process.stdin.isTTY,historySize:0,crlfDelay:Infinity});
   rl.once('SIGINT',()=>{modelSession.abort();files?.cancelModel();rl.close()});
   try{
@@ -1620,5 +1676,5 @@ export async function studio(){
       await run(line);
       prompt();
     }
-  }finally{modelSession.abort();files?.cancelModel();await closePanel();rl.close();process.stdin.pause()}
+  }finally{await closeStudio();rl.close();process.stdin.pause()}
 }

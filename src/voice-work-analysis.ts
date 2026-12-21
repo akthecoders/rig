@@ -497,6 +497,9 @@ async function deliveryReview(w:VoiceWork,index:string|undefined,record:boolean)
     'Private review only. No execution, checkout change or submission.',
     bundle.repository+' from '+bundle.base+' to '+bundle.head+', revision '+draft.revision+'.',
     sequence,requirement,
+    ...(bundle.snapshotRoot===undefined?[]:[
+      'Private snapshots only. No checkout is linked to this mapping.',
+      ...files.map(f=>bundle.snapshotRoot+'/'+f.name+' maps to repository path '+f.name+'.')]),
     'Plan. '+plan.summary,...plan.risks.map((s:string)=>'Risk. '+s),...plan.checks.map((s:string)=>'Proposed check. '+s),
     ...critique.findings,...critique.openQuestions,...findings,
     'Proposed pull request. '+pr.title+'. '+pr.body,'Rollback. '+pr.rollback,

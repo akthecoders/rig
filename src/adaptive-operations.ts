@@ -42,7 +42,7 @@ export const adaptiveFields:Record<string,string>={
   'delivery.changePreview':change+' basis edits proposal repairKey',
   'delivery.changeSave':change+' basis edits previewDigest',
   'delivery.tapPreview':tap,'delivery.tapSave':tap+' previewDigest',
-  'delivery.prepare':edit+'fileIds repository base head plan critique pr',
+  'delivery.prepare':edit+'fileIds draftPins snapshotRoot repository base head plan critique pr',
   'delivery.update':edit+'deliveryId expectedRevision plan critique pr ciFileId policyFileId releaseFileId metricFileIds',
   'delivery.manifest':edit+'deliveryId expectedRevision policy',
   'delivery.assessChecks':edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId',

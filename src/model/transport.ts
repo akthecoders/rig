@@ -25,10 +25,28 @@ const answer=(text:unknown,role:Role|'probe')=>{
   return {text:v};
 };
 
+// Inspect the bounded JSON tree from decodeProvider, including sidecar
+// wrappers a provider may append to an otherwise usable completion. Never
+// decode strings here: a control suggestion or example can itself be JSON.
+const hasCalls=(value:unknown)=>value!=null&&(!Array.isArray(value)||value.length>0);
+function rejectProviderActions(value:unknown):void{
+  if(Array.isArray(value)){
+    for(const child of value)rejectProviderActions(child);
+  }else if(isRecord(value)){
+    if(value.function_call!=null||value.tool_call!=null||hasCalls(value.tool_calls)||
+      value.action!=null||hasCalls(value.actions)||value.required_action!=null||
+      value.refusal&&hasCalls(value.refusal)||value.status==='requires_action'||value.role==='tool'||
+      ['tool_call','tool_use','function_call','refusal'].includes(value.type))
+      throw Error('Unexpected provider action or refusal.');
+    for(const child of Object.values(value))rejectProviderActions(child);
+  }
+}
+
 // All requests are non-streaming. A prefix is not a usable answer, even for
 // a read-only question. The gateway and audio APIs have no chat envelope.
 export function requireCompletion(result:Data,format:'compatible'|'ollama'|'plain'){
   if(!isRecord(result)||result.error)throw Error('Invalid provider reply.');
+  rejectProviderActions(result);
   let choice:Data|undefined,message:Data|undefined;
   if(format==='compatible'){
     if(!Array.isArray(result.choices)||result.choices.length!==1||!isRecord(result.choices[0])||
@@ -43,8 +61,18 @@ export function requireCompletion(result:Data,format:'compatible'|'ollama'|'plai
   }
   for(const item of [result,choice,message]){
     if(!item)continue;
-    if(item.function_call!=null||item.refusal||item.tool_calls!=null&&
-      (!Array.isArray(item.tool_calls)||item.tool_calls.length))throw Error('Unexpected provider action or refusal.');
+    // An empty refusal token list in logprobs is telemetry. A refusal field
+    // on the reply itself still has to pass the original envelope check.
+    if(item.refusal)throw Error('Unexpected provider action or refusal.');
+    // Each format has one answer slot. Extra choices, parallel messages or
+    // deltas would otherwise be ignored when accepting the primary text.
+    if(item.choices!=null&&(item!==result||format!=='compatible')||
+      item.message!=null&&item!==(format==='ollama'?result:choice)||
+      item.content!=null&&(item!==message||typeof item.content!=='string')||
+      item.text!=null&&(item!==result||format!=='plain'||typeof item.text!=='string')||
+      item.data!=null&&(item!==result||format!=='plain'||item.text!=null||typeof item.data!=='string')||
+      item.delta!=null||item.messages!=null||item.output!=null||item.output_text!=null||item.response!=null)
+      throw Error('Unexpected provider reply envelope.');
     if(item.truncated!=null&&item.truncated!==false||item.done!=null&&item.done!==true||
       item.status!=null&&!['complete','completed','success','ok','done','succeeded'].includes(item.status)||
       item.done_reason!=null&&item.done_reason!=='stop'||item.finish_reason!=null&&item.finish_reason!=='stop')
@@ -185,6 +213,10 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
   try{
     // Reject a definitive mismatch before buffering a potentially stalled
     // response. A JSON reply can still identify its model in the body.
+    // A partial response may still contain syntactically valid JSON or WAV.
+    // It proves neither completion nor unavailability of the reviewed route.
+    if(res.headers.has('content-range')||res.ok&&res.status!==200)
+      throw Error('Incomplete provider response.');
     if(availability)observe?.availability?.(res.headers);
     else if(res.ok)observe?.checkHeaders?.(res.headers,!binaryAudio);
   }catch(error){

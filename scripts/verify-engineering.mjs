@@ -346,6 +346,13 @@ try{
   }
   phase='open prepared evidence';
   await page.click('[data-act=inbound-review]');
+  // Intake with an attached goal opens the adaptive evidence first.
+  const evidence=page.locator('[data-ad-action=close]');
+  await evidence.or(page.locator('#rig-journey [data-action=accept]')).first().waitFor();
+  if(await evidence.isVisible()){
+    await evidence.click();
+    await page.click('[data-act=journey]');
+  }
   phase='review incoming requirements';
   await page.click('#rig-journey [data-action=accept]');
   await page.waitForSelector('#rig-journey [data-stage=diagnosis][aria-current=step]');
@@ -415,6 +422,32 @@ try{
   await doCommand('open file limits.ts');
   await editor.waitFor();
   const act=name=>page.locator('[data-file-act="'+name+'"]:visible').first();
+  phase='refresh Code after Settings without remounting the editor';
+  await act('model-start').waitFor();
+  const sameEditor=await editor.elementHandle();
+  await editor.evaluate(el=>{el.focus();el.setSelectionRange(4,9)});
+  await page.click('[data-act=settings]');
+  const opened=page.waitForEvent('popup');
+  await page.click('[data-act=providers]');
+  const popup=await opened;
+  popup.setDefaultTimeout(6000);
+  popup.on('pageerror',()=>errors++);
+  const codeRole=popup.locator('select[data-role="code"][data-field="provider"]');
+  await popup.waitForFunction(()=>document.querySelector('select[data-role="code"]')?.value);
+  assert.equal(await codeRole.inputValue(),id);
+  for(const provider of ['',id]){
+    await codeRole.selectOption(provider);
+    if(provider)await popup.fill('input[data-role="code"][data-field="model"]','fixture');
+    await popup.click('#save');
+    const applied=page.waitForResponse(origin+'/api/provider-status');
+    await popup.click('#consent [value="save"]');
+    assert.equal((await (await applied).json()).code,!!provider);
+    await act('model-start').waitFor({state:provider?'visible':'detached'});
+    assert.deepEqual(await sameEditor.evaluate(el=>[el.isConnected,el.value,el.selectionStart,el.selectionEnd]),[true,'new limit',4,9]);
+    assert.equal(calls.length,10);
+  }
+  await popup.close();
+  await page.bringToFront();
   phase='cancel during the final model route check';
   await act('model-start').click();
   await page.locator('[data-model-instruction]').fill('Do not send during cancellation');

@@ -30,10 +30,48 @@ export type Identity={serviceKind?:'fixture-intake';orgId:string;principalId:str
   policyVersion:string;active:boolean;expiresAt:number;canCreateProject?:boolean;roles?:Record<string,Role[]>;
   teams?:{id:string;active:boolean;roles:Record<string,Role[]>}[];grants?:Grant[]};
 export const binding=(a:Identity)=>[a.orgId,a.principalId,a.deviceId].join('/');
+const version=(s:unknown)=>typeof s==='string'&&/^[1-9]\d{0,18}$/.test(s)&&BigInt(s)<=9223372036854775807n;
 export function authorized(a:Identity,now:number){
   requireThat(validId(a.orgId)&&validId(a.principalId)&&validId(a.deviceId)&&a.active===true&&Number.isSafeInteger(a.expiresAt)&&a.expiresAt>now&&
-    [a.credentialVersion,a.policyVersion,a.visibilityVersion].every(s=>typeof s==='string'&&/^[1-9]\d{0,18}$/.test(s)&&
-      BigInt(s)<=9223372036854775807n),'UNAUTHENTICATED',401);
+    [a.credentialVersion,a.policyVersion,a.visibilityVersion].every(version),'UNAUTHENTICATED',401);
+}
+
+// Trusted startup configuration only. Keep explicit withdrawals in the
+// recovery roster, including all fields contributing to the member pin.
+// Never infer a withdrawal from an absent or malformed account.
+export function fixtureIdentity(value:unknown,now:number):Identity{
+  fields(value,['orgId','principalId','deviceId','active','expiresAt','credentialVersion','visibilityVersion',
+    'policyVersion','roles','teams','serviceKind','canCreateProject','grants']);
+  const timestamp=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
+  const roles=(v:unknown)=>object(v)&&Object.entries(v).every(([project,list])=>validId(project)&&
+    Array.isArray(list)&&list.every(role=>['view','admin','prepare','review','dispatch','resolve'].includes(role)));
+  requireThat(timestamp(now)&&now>0&&validId(value.orgId)&&validId(value.principalId)&&validId(value.deviceId)&&
+    typeof value.active==='boolean'&&timestamp(value.expiresAt)&&
+    [value.credentialVersion,value.policyVersion,value.visibilityVersion].every(version)&&
+    (value.serviceKind===undefined||value.serviceKind==='fixture-intake')&&
+    (value.canCreateProject===undefined||typeof value.canCreateProject==='boolean')&&
+    (value.roles===undefined||roles(value.roles)));
+  if(value.teams!==undefined){
+    requireThat(Array.isArray(value.teams));
+    for(const team of value.teams){
+      fields(team,['id','active','roles']);
+      requireThat(validId(team.id)&&typeof team.active==='boolean'&&roles(team.roles));
+    }
+  }
+  if(value.grants!==undefined){
+    requireThat(Array.isArray(value.grants));
+    for(const g of value.grants){
+      fields(g,['id','revision','projectId','source','resource','operation','purpose','destination','expiresAt','active','upstream']);
+      requireThat(validId(g.id)&&version(g.revision)&&validId(g.projectId)&&timestamp(g.expiresAt)&&
+        typeof g.active==='boolean'&&typeof g.upstream==='boolean'&&
+        [g.source,g.resource,g.operation,g.purpose,g.destination].every(s=>typeof s==='string'&&s.length>0&&s.isWellFormed()));
+    }
+  }
+  // A device already expired when this process starts stays disabled even
+  // if the service or database clock subsequently moves backwards.
+  const actor=structuredClone(value) as Identity;
+  if(actor.expiresAt<=now)actor.active=false;
+  return actor;
 }
 export function role(a:Identity,projectId:string,r:Role){
   const granted=(roles:Role[]|undefined)=>Array.isArray(roles)&&roles.includes(r);

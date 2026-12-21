@@ -509,6 +509,19 @@ export class FileWorkspace {
       !this.dirty&&!!this.#file.text.trim()&&this.#file.text.length<=modelFileLimit;
   }
 
+  // Settings can change while the file, import form or conflict editor is
+  // still open. Only replace the route-bound controls, never the editor.
+  setCodeEnabled(enabled){
+    const mount=this.#mount;
+    if(!mount||!this.#current(mount))return;
+    mount.codeEnabled=enabled;
+    const {root}=mount,button=root.querySelector('[data-file-act="model-start"]');
+    const focused=button===document.activeElement||root.querySelector('[data-file-model]')?.contains(document.activeElement);
+    if(this.#modelDraft)this.cancelModel();
+    else this.#renderModel(mount);
+    if(focused&&document.hasFocus())root.querySelector('[data-file-editor]')?.focus({preventScroll:true});
+  }
+
   cancelModel(){
     const mount=this.#mount,request=this.#modelDraft;
     if(!mount||!request)return;
@@ -876,7 +889,13 @@ export class FileWorkspace {
     const {root}=mount,panel=root.querySelector('[data-file-model]'),request=this.#modelDraft;
     if(!panel)return;
     panel.hidden=!request;
-    const action=root.querySelector('[data-file-act="model-start"]');
+    let action=root.querySelector('[data-file-act="model-start"]');
+    if(!this.#supportsDraft(mount))action?.remove();
+    else if(!action){
+      const discard=root.querySelector('[data-file-act="discard"]');
+      discard?.insertAdjacentHTML('afterend',command('model-start','Draft with model'));
+      action=discard?.nextElementSibling;
+    }
     if(action)action.hidden=!!request||!this.#canDraft(mount);
     if(!request){panel.replaceChildren();return;}
     const destination=request.provider?`<p class="fileModelDestination">${esc(request.provider.codeDestination)}</p>`:'';
@@ -949,7 +968,7 @@ export class FileWorkspace {
         ${compare?'Review both bases and edit the draft below.':command('compare','Review conflict')}</div>`:'';
       const toolbar=`<div class="fileBar"><span class="filePath">${esc(file.name)}</span><small data-file-version>Base r${esc(file.revision)}${file.hasDraft?' · Draft r'+esc(file.draftRevision):''}</small>
         <div class="fileActions">${this.#mode==='diff'?command('edit','Editor'):command('diff','Changes')}${command('replace','Replace base')}
-        ${command('discard','Discard edits')}${this.#supportsDraft(mount)?command('model-start','Draft with model'):''}</div></div>`;
+        ${command('discard','Discard edits')}</div></div>`;
       editor=toolbar+conflict+(this.#mode==='diff'?checkView(this.#checks)+patchView(this.#patch):`
         <section class="fileModel" data-file-model hidden></section>
         ${compare?`<div class="fileBases"><section><h3>Original base</h3><pre>${esc(this.#comparison?.before??file.originalBase)}</pre></section>

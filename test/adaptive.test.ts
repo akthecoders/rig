@@ -241,6 +241,82 @@ test('guide navigation is limited to known visible task routes and deeply scoped
     await assert.rejects(call('guide.authorize',{...args,...override}));
 });
 
+test('linked implementation reviews expire on changed feedback and cannot count telemetry as a passing test',async t=>{
+  const {call,one,restart}=await setup(t);
+  const attach=async(kind:string,name:string,text:string)=>(await call('file.import',{...one,kind,name,text})).fileId;
+  const fileId=await attach('source','src/archive.ts','export const maxFiles=2;');
+  const ticketFileId=await attach('ticket','upload.txt','Support up to seven files.');
+  const other=await attach('ticket','queue.txt','Support ten concurrent writes.');
+  const card=await runPlan(call,one,'design',{fileIds:[ticketFileId,fileId]});
+  let view=await call('journey.start',{...one,ticketFileId,kind:'feature',expectedRevision:'0',expectedTaskRevision:'1'});
+  const stage=(name:string)=>view.stages.find((s:Data)=>s.stage===name);
+  const act=async(operation:string,fields:Data)=>{
+    view=await call('journey.'+operation,{...one,expectedRevision:view.revision,...fields});
+  };
+  const submit=(stage:string,fields:Data={})=>act('submit',{stage,text:'Review the upload boundary.',...fields});
+  const accept=(name:string,token=stage(name).reviewToken)=>act('review',{stage:name,decision:'accept',reviewToken:token,note:'Reviewed this revision.'});
+  await accept('ticket');await submit('questions');await accept('questions');
+  await submit('evidence',{investigationId:card.cardId,fileIds:[ticketFileId,fileId]});
+  await accept('evidence');await submit('design');await accept('design');
+  const title='Batch size',text='Raise the maximum to seven.';
+  const {documentId}=await call('document.create',{...one,title,expectedRevision:'0'});
+  const doc={...one,documentId};
+  const draft=await call('document.saveDraft',{...doc,title,baseRevision:'1',expectedRevision:'0',blocks:[{type:'paragraph',text}]});
+  const {revision}=await call('document.save',{...doc,expectedRevision:'1',draftId:draft.draftId,draftRevision:draft.revision});
+  const {blocks}=await call('document.get',doc);
+  const {threadId}=await call('thread.create',{...doc,expectedRevision:revision,expectedThreadRevision:'0',
+    anchor:{blockId:blocks[0].id,from:0,to:text.length,quote:text},message:'Check empty input.'});
+  const design={version:1,documentId,revision,blockIds:[blocks[0].id],threads:[{threadId,revision:'1'}]};
+  const revise=async(message:string)=>{
+    const reply=await call('thread.reply',{...doc,threadId,expectedThreadRevision:design.threads[0].revision,expectedRevision:revision,message});
+    design.threads[0].revision=reply.threadRevision;
+  };
+  async function change(requirementFileId:string){
+    const input={...one,expectedTaskRevision:'1',fileIds:[fileId],requirementFileId,design};
+    const {basis}=await call('delivery.changeOpen',input);
+    const updated={...input,basis,edits:[{fileId,text:'export const maxFiles=7;'}]};
+    const {previewDigest}=await call('delivery.changePreview',updated);
+    await call('delivery.changeSave',{...updated,previewDigest});
+  }
+  const submitFiles=()=>submit('implementation',{fileIds:[fileId]});
+  await change(other);
+  await assert.rejects(submitFiles(),{status:409});
+  await change(ticketFileId);await submitFiles();
+  const original=stage('implementation').reviewToken;
+  assert.ok(original);
+  await revise('Also cover the old maximum.');
+  await assert.rejects(accept('implementation',original),{status:409});
+  await assert.rejects(submitFiles(),{status:409});
+  await change(ticketFileId);await submitFiles();await accept('implementation');
+  const approval=stage('implementation').approvalDigest;
+  assert.ok(approval);
+  const metric=await attach('metrics','queue.json','Queue below alert threshold.');
+  const log=await attach('logs','metric.json',JSON.stringify({version:1,kind:'logs',at:'2026-12-21T12:01:00Z',
+    pattern:'error',count:0,windowSeconds:60}));
+  const testFile=await attach('test','src/upload.test.ts','assert.equal(maxFiles,7);');
+  const blank=await attach('ci','empty.txt','  \n');
+  for(const fileIds of [[metric],[log],[testFile],[blank],[testFile,metric]]){
+    await submit('testing',{fileIds,verdict:'passed'});
+    assert.equal(stage('testing').testingEvidence.status,'incomplete');
+    await assert.rejects(accept('testing'),{status:409});
+  }
+  const results=await attach('ci','results.txt','The engineer ran the empty, seven and eight file tests. All three passed.');
+  await submit('testing',{fileIds:[results,metric],verdict:'passed'});
+  assert.equal(stage('testing').testingEvidence.status,'manual');
+  await accept('testing');
+  await restart();
+  view=await call('journey.get',one);
+  assert.equal(stage('implementation').approvalDigest,approval);
+  await revise('Explain whether partial uploads count.');
+  view=await call('journey.get',one);
+  assert.equal(view.currentStage,'implementation');
+  assert.equal(stage('implementation').status,'stale');
+  assert.equal(stage('implementation').reviewToken,undefined);
+  assert.equal(stage('implementation').approvalDigest,undefined);
+  assert.equal(stage('testing').approvalDigest,undefined);
+  await assert.rejects(submit('testing',{fileIds:[results],verdict:'passed'}),{status:409});
+});
+
 test('scoped feed prepares a PRD and a diagnosis before opening, fences reviews and deduplicates after restart',async t=>{
   const {call,send,one,account,store,restart}=await setup(t);
   let events=sampleEvents,reads=0;

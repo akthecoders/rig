@@ -30,6 +30,31 @@ struct ImportedRecoveryTests {
         #expect(match.rows.filter { $0.state == .ambiguous }.count == 2)
     }
 
+    @Test func importRequiresConsistentVisibleAndAccessibleLabels() throws {
+        let original = try page("<button id='run'>Checks passed</button>")
+        let expected = WebGuideImportedAnchor(pageID:original.id,target:try #require(original.targets.first))
+        for tag in ["button","a","h2"] {
+            let changed=try page("<h1>Review</h1><\(tag) id='run' aria-label='Checks passed'>Checks failed</\(tag)>")
+            #expect(expected.resolve(in:[changed]) == nil)
+            #expect(!changed.targets.map(\.label).contains("Checks passed"))
+            #expect(String(decoding:changed.document,as:UTF8.self).contains("Checks failed"))
+        }
+        let masked=try page("""
+        <h1>Review</h1>
+        <section aria-label='Checks passed'><h2>Checks failed</h2></section>
+        <button aria-label='Open'>Open<span aria-hidden='true'> and submit</span></button>
+        <button aria-label='Saved'>Saved\(String(repeating:"x",count:400))</button>
+        <button aria-label='Details'>  Details  </button>
+        <button aria-label='Refresh'><svg aria-hidden='true' viewBox='0 0 12 12'><path d='M5 2'></path></svg></button>
+        """)
+        let labels=masked.targets.map(\.label)
+        #expect(!labels.contains("Checks passed"))
+        #expect(!labels.contains("Open") && !labels.contains("Saved"))
+        #expect(labels.contains("Details") && labels.contains("Refresh"))
+        let compact = try WebGuideImportedPage.parse(Data("<!doctype html>\n<html><body><button aria-label='Next'></button></body></html>".utf8))
+        #expect(compact.targets.map(\.label) == ["Next"])
+    }
+
     @Test func aTaughtTargetCannotMatchATruncatedPrefix() throws {
         let old = try page("<button id='save'>Save</button>")
         let anchor = WebGuideImportedAnchor(pageID:old.id,target:try #require(old.targets.first))

@@ -3,13 +3,98 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {backup,DatabaseSync} from 'node:sqlite';
-import {chmodSync,mkdtempSync,rmSync} from 'node:fs';
+import {chmodSync,existsSync,linkSync,lstatSync,mkdtempSync,rmSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {newRegistry} from '../src/registry.ts';
 import {continuity,inspectStore} from '../src/storage.ts';
 import {newWorkspace} from '../src/rpc.ts';
 import {decode,type Data} from '../src/contracts.ts';
 import {upgrade,workspaceSchemaVersion} from '../src/workspace.ts';
+
+test('fresh startup tolerates interruption during registry creation and witness publication',async t=>{
+  for(const boundary of ['tables','seal','publish','published']){
+    const dir=mkdtempSync('/tmp/rig-first-'),file=join(dir,'registry.sqlite'),path=join(dir,'continuity.sqlite');
+    t.after(()=>rmSync(dir,{force:true,recursive:true}));
+    const stopped=spawnSync(process.execPath,['--input-type=module','-e',`
+      import fs from 'node:fs';
+      import {syncBuiltinESMExports} from 'node:module';
+      import {DatabaseSync} from 'node:sqlite';
+      import {newRegistry} from './src/registry.ts';
+      import {continuity} from './src/storage.ts';
+      import {upgrade} from './src/workspace.ts';
+      const [,dir,boundary]=process.argv;
+      process.umask(0o077);
+      const halt=()=>process.exit(71);
+      const run=DatabaseSync.prototype.exec;
+      DatabaseSync.prototype.exec=function(sql){
+        const split=sql.indexOf('CREATE TABLE IF NOT EXISTS sync_meta');
+        if(boundary==='tables'&&split>=0){run.call(this,sql.slice(0,split));halt()}
+        run.call(this,sql);
+        if(boundary==='seal'&&sql.includes('CREATE TABLE seal('))halt();
+      };
+      const publish=fs.linkSync;
+      fs.linkSync=(from,to)=>{
+        if(to===dir+'/continuity.sqlite'&&boundary==='publish')halt();
+        publish(from,to);
+        if(to===dir+'/continuity.sqlite'&&boundary==='published')halt();
+      };
+      syncBuiltinESMExports();
+      const db=newRegistry(dir+'/registry.sqlite','fixture').db;
+      upgrade(db);
+      continuity(db,dir);
+    `,dir,boundary],{encoding:'utf8',timeout:10000});
+    assert.equal(stopped.status,71,boundary+' '+stopped.stderr);
+    assert.equal(existsSync(path),boundary==='published');
+    await inspectStore(file,{binding:'fixture'});
+    if(boundary==='published')assert.equal(lstatSync(path).nlink,2,'preflight is read-only');
+    const reopened=newRegistry(file,'fixture');
+    try{
+      upgrade(reopened.db);
+      continuity(reopened.db,dir).close();
+      assert.equal(reopened.db.prepare("SELECT value FROM sync_meta WHERE key='binding'").get()?.value,'fixture');
+      assert.equal(lstatSync(path).nlink,1);
+      assert.equal(lstatSync(path).mode&0o777,0o600);
+    }finally{reopened.close()}
+    await inspectStore(file,{binding:'fixture'});
+  }
+});
+
+test('bootstrap refuses unrelated aliases, altered seals and an existing receipt without unlinking evidence',async t=>{
+  const dir=mkdtempSync('/tmp/rig-seal-'),file=join(dir,'registry.sqlite'),path=join(dir,'continuity.sqlite');
+  t.after(()=>rmSync(dir,{force:true,recursive:true}));
+  const store=newRegistry(file);
+  try{
+    upgrade(store.db);
+    continuity(store.db,dir).close();
+    for(const suffix of ['','-wal','-shm'])if(existsSync(file+suffix))chmodSync(file+suffix,0o600);
+    const alias=path+'.bootstrap-'+randomUUID(),other=join(dir,'other');
+    const denied=async (link:string)=>{
+      await assert.rejects(inspectStore(file,{}));
+      assert.throws(()=>continuity(store.db,dir));
+      assert.ok(existsSync(link));
+      assert.equal(lstatSync(link).ino,lstatSync(path).ino);
+    };
+    linkSync(path,other);await denied(other);
+    linkSync(path,alias);await denied(alias);
+    unlinkSync(other);
+    writeFileSync(alias+'-journal','',{mode:0o600});
+    await denied(alias);unlinkSync(alias+'-journal');
+    const journal=new DatabaseSync(path);
+    try{
+      const {stamp,binding}=journal.prepare('SELECT * FROM seal').get()!;
+      for(const field of ['stamp','binding']){
+        journal.exec("UPDATE seal SET "+field+"='changed'");
+        await denied(alias);
+        journal.prepare('UPDATE seal SET stamp=?,binding=?').run(stamp,binding);
+      }
+    }finally{journal.close()}
+    store.db.prepare('INSERT INTO local_receipts VALUES(?,?,?,?,?,?,?)').run(randomUUID(),randomUUID(),null,'fixture','fixture','{}',1);
+    await denied(alias);
+    unlinkSync(alias);unlinkSync(path);
+    assert.throws(()=>continuity(store.db,dir));
+    assert.equal(existsSync(path),false);
+  }finally{store.close()}
+});
 
 test('legacy text and archived flags survive each migration interruption, queued private labels stay quarantined',async t=>{
   const dir=mkdtempSync('/tmp/rig-import-');

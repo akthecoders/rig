@@ -1,4 +1,4 @@
-import {changeView,changeAction,tapView,tapAction,testReportFormats} from './adaptive-change.js';
+import {changeView,changeAction,deliveryChoices,tapView,tapAction,testReportFormats} from './adaptive-change.js';
 import {updateBytes} from './files.js';
 import {priorityView,priorityAction} from './adaptive-priority.js';
 import {readbackMatches,readbackTitle,comparisonLine,patchRehearsalSummary} from './checkout-readback.js';
@@ -378,6 +378,52 @@ function deliveryLinks(record,{esc}){
   </article>`;
 }
 
+function snapshotRoots(names){
+  if(!names.length||names.length>10)return [];
+  const parts=names[0].split('/').slice(0,-1);
+  return parts.map((_,i)=>parts.slice(0,i+1).join('/')).filter(root=>names.every(name=>name.startsWith(root+'/')));
+}
+
+// Only names already shown in the draft picker can supply the prefix. A
+// different selection may make a previous mapping impossible. Require an
+// explicit replacement in that case, even when only full paths remain.
+export function deliveryPaths(s,form){
+  const picker=form?.elements.snapshotRoot;
+  if(!picker)return;
+  const ids=Array.from(form.querySelectorAll('[name=fileIds]:enabled:checked'),input=>input.value);
+  const names=ids.map(id=>s.files.find(f=>f.fileId===id)?.name);
+  const roots=names.every(Boolean)?snapshotRoots(names):[];
+  const value=picker.value,invalid=value!==''&&!roots.includes(value);
+  if(invalid||picker.options.length!==roots.length+1||roots.some((root,i)=>picker.options[i+1].value!==root)){
+    picker.replaceChildren(new Option('Keep full snapshot names',''),
+      ...roots.map(root=>new Option('Remove '+root+'/',root)));
+    if(invalid)picker.add(new Option('Choose paths again','/'),0);
+    picker.value=invalid?'/':value;
+  }
+  picker.setCustomValidity(invalid?'Choose a path mapping for the current drafts.':'');
+  const paths=form.querySelector('[data-delivery-paths]');
+  paths.textContent=invalid?'The selected files no longer share this directory. Choose paths again.':
+    ids.length>10?'Choose up to ten drafts.':!ids.length?'Choose drafts to see the patch paths.':
+    (value?'Mapped bundles support portable patch export. Checkout comparisons are unavailable.':'Patch paths match the snapshot names.');
+  s.displayedPaths=undefined;
+  if(invalid||!ids.length||ids.length>10||!names.every(Boolean))return;
+  const list=document.createElement('ul');
+  for(const name of names){
+    const item=document.createElement('li');
+    item.textContent=value?name+' → '+name.slice(value.length+1):name;
+    list.append(item);
+  }
+  paths.append(list);
+  s.displayedPaths={ids,root:value};
+}
+
+function pathMapping(bundle,t){
+  if(!bundle?.snapshotRoot)return '';
+  return `<div class="ad-wrap" data-delivery-mapping><strong>Private snapshot → repository path</strong>
+    ${t.lineList(bundle.files.map(file=>bundle.snapshotRoot+'/'+file.name+' → '+file.name))}
+    <small>Portable patches use repository paths. Checkout comparisons are unavailable for mapped bundles.</small></div>`;
+}
+
 function deliveryForm(s,t){
   const {btn,field,area,select,submit,esc}=t;
   const current=s.delivery;
@@ -397,7 +443,7 @@ function deliveryForm(s,t){
       ${area('rollback','Rollback proposal',current?.pr.rollback??'',required)}</div>`;
   return `<form class="ad-section ad-fields" data-ad-form="delivery-save">
     <h3>${current?'Edit delivery review':'Prepare delivery review'}</h3>
-    ${current?`${deliveryLinks(current,t)}<div class="ad-card ad-fields"><h4>Attach supplied evidence</h4>
+    ${current?`${deliveryLinks(current,t)}${pathMapping(current.bundle,t)}<div class="ad-card ad-fields"><h4>Attach supplied evidence</h4>
       ${select('policyFileId','Branch policy snapshot',options(files,'decision'),current.ci.policy?.fileId??'')}
       ${select('ciFileId','CI snapshot',options(files,'ci'),current.ci.source?.fileId??'')}
       ${select('releaseFileId','Release record',options(files,'release'),current.release.source?.fileId??'')}
@@ -408,9 +454,13 @@ function deliveryForm(s,t){
     </div>`:`<div class="ad-card ad-fields"><h4>Change scope</h4>
       ${field('repository','Repository label','','required maxlength="120" placeholder="owner/repository"')}
       <div class="ad-form-grid">${field('base','Base ref','','required maxlength="120"')}${field('head','Proposed head ref','','required maxlength="120"')}</div>
+      ${s.selectionWarning?`<p class="ad-caution" data-delivery-selection-warning>${esc(s.selectionWarning)}</p>`:''}
       ${patches.length?`<div class="ad-checklist" aria-label="Changed private drafts">${patches.map(file=>
-        `<label><input type="checkbox" name="fileIds" value="${esc(file.fileId)}" ${s.selectedChanges?.includes(file.fileId)?'checked':''}><span>${esc(file.name)}</span></label>`).join('')}</div>`:
-        '<p>Save changed drafts in Files to prepare a bundle.</p>'}</div>
+        `<label><input type="checkbox" name="fileIds" value="${esc(file.fileId)}" ${s.draftPins?'':'disabled'} ${s.selectedChanges?.includes(file.fileId)?'checked':''}>
+          <span>${esc(file.name)}<small>Snapshot ${esc(file.revision)} · Draft ${esc(file.draftRevision)}</small></span></label>`).join('')}</div>`:
+        '<p>Save changed drafts in Files to prepare a bundle.</p>'}
+      ${patches.length&&s.draftPins?`${select('snapshotRoot','Repository paths',[['','Keep full snapshot names']])}
+        <div class="ad-wrap" aria-live="polite" data-delivery-paths></div>`:''}</div>
       <div class="ad-card ad-fields"><h4>Private review links</h4>
         ${select('requirementFileId','Requirement snapshot (optional)',[['','Use draft requirement if linked'],
           ...deliveryRequirements(s).map(file=>[file.fileId,file.name+' · '+file.kind+' · Revision '+file.revision])],'')}
@@ -419,13 +469,14 @@ function deliveryForm(s,t){
         <small>You can link both a saved ticket or decision without a draft and an earlier review from another repository in this work item.
           Creating the bundle fixes these links. Review order does not apply changes.</small>
       </div>`}
-    ${editable}<div class="ad-actions">${current||patches.length?submit(current?'Save review edits':'Create patch bundle'):''}${btn('delivery-edit-cancel','Cancel')}</div>
+    ${editable}<div class="ad-actions">${current||patches.length&&s.draftPins?submit(current?'Save review edits':'Create patch bundle'):''}${btn('delivery-edit-cancel','Cancel')}</div>
   </form>`;
 }
 
 function repairView(s,t){
   const {esc,btn,submit}=t,{failure,preview,route,text,uncertain}=s.repair;
   const intro=`<h3>Repair · ${esc(failure.name)}</h3>
+    ${pathMapping(s.delivery?.bundle,t)}
     <p>${esc(failure.stage)} · ${esc(failure.checkId)} · line ${failure.line}</p>
     <pre tabindex="0">${esc(failure.diagnostic)}</pre>`;
   const cancel=btn('delivery-repair-close','Back to evidence');
@@ -514,6 +565,7 @@ function deliveryDetail(s,t){
       <p>${esc(bundle.repository)} · ${esc(bundle.base)} ← ${esc(bundle.head)}</p>
       <small>${bundle.files.length} changed ${bundle.files.length===1?'file':'files'} · Revision ${esc(record.revision)}</small>
       ${saved}
+      ${pathMapping(bundle,t)}
       ${record.evidenceBlock?`<p>${record.evidenceBlock==='conflict'?'Saved runner records conflict.':record.evidenceBlock==='runtime'?
         'Saved runtime or cleanup evidence is unresolved. Inspect the original receipts before continuing. Do not retry the attempt.':
         'The saved runner history is unavailable.'} The affected review is stale.</p>`:''}
@@ -526,18 +578,19 @@ function deliveryDetail(s,t){
     ${proof?.current&&record.status==='reviewed'?`<article class="ad-card" data-patch-panel>
       <h3>Git patch</h3>
       <p>Review the private code and paths before saving a copy. A patch includes surrounding lines. Rig leaves your checkout untouched.</p>
-      <div class="ad-actions">${btn('delivery-patch-forward','Preview patch')}${btn('delivery-patch-reverse','Preview reverse patch')}${btn('delivery-compare-files','Compare project files')}${btn('delivery-git-open','Compare with Git')}${btn('delivery-git-readback','Compare with proposal')}</div>
-      <div data-git-checkout>${gitView(s,t)}</div>
-      ${s.match?.consentId?`<h4>Read these files once?</h4><p class="ad-wrap">${esc(s.match.root)}</p>${lineList(s.match.paths)}
+      <div class="ad-actions">${btn('delivery-patch-forward','Preview patch')}${btn('delivery-patch-reverse','Preview reverse patch')}${bundle.snapshotRoot?'':btn('delivery-compare-files','Compare project files')+btn('delivery-git-open','Compare with Git')+btn('delivery-git-readback','Compare with proposal')}</div>
+      ${bundle.snapshotRoot?'':`<div data-git-checkout>${gitView(s,t)}</div>`}
+      ${!bundle.snapshotRoot&&s.match?.consentId?`<h4>Read these files once?</h4><p class="ad-wrap">${esc(s.match.root)}</p>${lineList(s.match.paths)}
         <p>Rig compares the contents on this device. Permission expires in one minute.</p>
         <div class="ad-actions">${btn('delivery-compare-confirm','Read and compare')}${btn('delivery-compare-close','Cancel')}</div>`:''}
-      ${s.match?.files?`<h4>File contents at ${esc(new Date(s.match.comparedAt).toLocaleTimeString())}</h4>
+      ${!bundle.snapshotRoot&&s.match?.files?`<h4>File contents at ${esc(new Date(s.match.comparedAt).toLocaleTimeString())}</h4>
         <p>${esc(s.match.message)}</p>
         ${lineList(s.match.files.map(f=>f.name+' · '+f.state))}
         ${s.match.comparisonId?`<div class="ad-actions">${btn('delivery-finish-partial','Preview remaining changes')}${btn('delivery-reverse-partial','Preview partial reversal')}</div>`:''}
         <p>Different means other edits are present. Git history, file modes and unselected files were outside this check.</p>
         ${btn('delivery-compare-close','Dismiss comparison')}`:''}
       ${s.portable?`<h4>${s.portable.direction==='reverse'?'Reverse change':'Proposed change'} · ${esc(s.portable.repository)}</h4>
+        ${pathMapping(bundle,t)}
         <p>${s.portable.files.length} ${s.portable.files.length===1?'file':'files'} · ${s.portable.byteLength} bytes</p>
         <small class="ad-wrap">SHA-256 · ${esc(s.portable.sha256)}</small>
         ${rehearsal?`<p data-patch-rehearsal>${esc(rehearsal)}</p>`:''}
@@ -586,7 +639,7 @@ function deliveryDetail(s,t){
       <details class="ad-card"><summary>Snapshot identifiers</summary><dl class="ad-digests">
         <dt>Bundle</dt><dd>${esc(bundle.bundleDigest)}</dd><dt>Base</dt><dd>${esc(bundle.baseDigest)}</dd>
         <dt>Head</dt><dd>${esc(bundle.headDigest)}</dd></dl></details>
-      ${bundle.files.map(file=>`<details class="ad-card"><summary>${esc(file.name)}</summary>
+      ${bundle.files.map(file=>`<details class="ad-card"><summary>${esc(bundle.snapshotRoot?bundle.snapshotRoot+'/'+file.name+' → '+file.name:file.name)}</summary>
         <pre class="ad-patch" tabindex="0" aria-label="Unified diff">${file.diff.split('\n').map(line=>{
           const type=line.startsWith('+')?'added':line.startsWith('-')?'removed':line.startsWith('@@')?'hunk':'plain';
           return `<span class="${type}">${esc(line)}</span>`;
@@ -1061,11 +1114,15 @@ async function gitAction(s,action,call,target,binding){
 async function deliveryAction(s,action,id,form,call,t,binding){
   const expectedTaskRevision=binding.taskRevision;
   const target=()=>({deliveryId:s.delivery.deliveryId,expectedRevision:s.delivery.revision,expectedTaskRevision});
+  if(s.delivery?.bundle?.snapshotRoot&&(action.startsWith('delivery-git-')||
+     ['delivery-compare-files','delivery-compare-confirm','delivery-finish-partial','delivery-reverse-partial'].includes(action)||
+     action==='delivery-patch-download'&&s.portable?.recovery))
+    throw Error('Checkout comparisons are unavailable for mapped bundles.');
   if(action.startsWith('delivery-git-'))return gitAction(s,action,call,target,binding);
   if(action.startsWith('change-'))return changeAction(s,action,form,call,binding);
   if(action.startsWith('tap-'))return tapAction(s,action,form,call,target);
-  const clearRehearsal=()=>{s.checkedPin=s.match=s.portable=s.selectedChanges=s.change=s.tap=s.repair=undefined;s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
-    s.checkIds=s.previousCheckDelivery=s.manifestDraft=undefined;};
+  const clearRehearsal=()=>{s.checkedPin=s.match=s.portable=s.selectedChanges=s.draftPins=s.selectionWarning=s.change=s.tap=s.repair=undefined;s.deliveryRehearsal=false;s.manifest=s.simulation=s.checkReport=s.checkFiles=s.checkDeliveries=undefined;
+    s.displayedPaths=s.checkIds=s.previousCheckDelivery=s.manifestDraft=undefined;};
   const open=async deliveryId=>{s.delivery=await call('delivery.get',{deliveryId});s.deliveryReview=s.deliveryEdit=false;clearRehearsal();};
   switch(action){
     case 'load':case 'delivery-list':{
@@ -1108,6 +1165,11 @@ async function deliveryAction(s,action,id,form,call,t,binding){
         result=await call('delivery.recoveryPatch',{...fields,comparisonId,confirmId:preview.confirmId});
       }else result=await call('delivery.patch',fields);
       if(!binding.current()||s.delivery!==record||document.hidden||!document.hasFocus())throw Error('Reopen the delivery and review the patch.');
+      if(record.bundle.snapshotRoot&&(result.checkoutComparisonAllowed!==false||result.recovery||
+        result.deliveryId!==record.deliveryId||result.revision!==record.revision||result.proofId!==record.proof.proofId||
+        result.bundleDigest!==record.bundle.bundleDigest||result.direction!==direction||!Array.isArray(result.files)||
+        result.files.length!==record.bundle.files.length||result.files.some((file,i)=>file?.name!==record.bundle.files[i].name)))
+        throw Error('Could not confirm the mapped patch. Reopen the delivery.');
       if(!saving){s.portable=result;return}
       if(result.previewDigest!==preview.previewDigest||result.text!==preview.text||result.filename!==preview.filename)
         throw Error('Patch changed. Review the new version.');
@@ -1118,8 +1180,8 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       return;
     }
     case 'delivery-new':case 'delivery-edit':
-      s.files=(await call('file.list')).files;s.deliveryEdit=true;return;
-    case 'delivery-edit-cancel':s.selectedChanges=undefined;s.deliveryEdit=false;return;
+      deliveryChoices(s,await call('file.list'),expectedTaskRevision);s.deliveryEdit=true;return;
+    case 'delivery-edit-cancel':s.displayedPaths=s.selectedChanges=s.draftPins=s.selectionWarning=undefined;s.deliveryEdit=false;return;
     case 'delivery-save':{
       const value=Object.fromEntries(form);
       const details={plan:{summary:value.summary,risks:t.lines(value.risks),checks:t.lines(value.checks)},
@@ -1142,8 +1204,16 @@ async function deliveryAction(s,action,id,form,call,t,binding){
           details.plan.afterDeliveryId=previous.deliveryId;
           details.plan.afterProofId=previous.proofId;
         }
-        s.delivery=await call('delivery.prepare',{expectedTaskRevision,...details,fileIds:form.getAll('fileIds'),
-          repository:value.repository,base:value.base,head:value.head});
+        const fileIds=form.getAll('fileIds');
+        if(!fileIds.length||fileIds.length>10||new Set(fileIds).size!==fileIds.length||
+          fileIds.some(id=>!s.draftPins?.has(id)))throw Error('Choose one to ten current changed drafts.');
+        const {snapshotRoot}=value;
+        if(form.getAll('snapshotRoot').length!==1||!s.displayedPaths||snapshotRoot!==s.displayedPaths.root||
+           JSON.stringify(fileIds)!==JSON.stringify(s.displayedPaths.ids))
+          throw Error('Choose the current drafts and review their patch paths again.');
+        const draftPins=fileIds.map(fileId=>({fileId,pin:s.draftPins.get(fileId)}));
+        s.delivery=await call('delivery.prepare',{expectedTaskRevision,...details,fileIds,draftPins,
+          ...(snapshotRoot&&{snapshotRoot}),repository:value.repository,base:value.base,head:value.head});
       }
       s.deliveryReview=s.deliveryEdit=false;clearRehearsal();return;
     }

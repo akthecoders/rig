@@ -272,6 +272,60 @@ test('opt-in voice mode switches private work and binds each decision to one cur
   assert.deepEqual(calls,[]);
 });
 
+test('voice draft choices stay with their target until explicit save or discard and survive a denied switch',async t=>{
+  const {calls,rpc,say,view,confirm,create,challenge}=await fixture(t);
+  await create('Create feature named Retry policy.');
+  await confirm(await say('Set next step to inspect the queue'));
+  const document=async(title:string,text:string)=>{
+    const {documentId}=await rpc('document.create',{...view.focus,title,expectedRevision:'0'});
+    await rpc('document.saveDraft',{...view.focus,documentId,title,expectedRevision:'0',baseRevision:'1',
+      blocks:[{type:'paragraph',text}]});
+    return documentId;
+  };
+  const first=await document('Review','Original draft');
+  const other=await document('Draft','Another subject');
+  assert.match((await say('Read document draft')).summary,/Open the intended document/);
+  assert.equal((await say('Open document Review')).display.documentId,first);
+  for(const read of ['Read document draft','Show the document draft']){
+    const result=await say(read);
+    assert.equal(result.display.documentId,first);
+    assert.match(result.detail,/Original draft/);
+    assert.doesNotMatch(result.detail,/Another subject/);
+  }
+  await say('Append paragraph saying Keep the playbook current.');
+  const old=await challenge(await say('Save document draft'));
+  const interrupt=async(text:string)=>{
+    const reply=await say(text);
+    assert.match(reply.summary,/unsaved.*save document draft/i,text);
+    for(const key of ['permit','review','selectProject','selectTask','home','display'])assert.equal(reply[key],undefined,text);
+  };
+  await interrupt('Create an incident named Page late');
+  assert.equal((await say(old)).permit,undefined);
+  await say('List assignments');
+  await say('List projects');
+  for(const text of ['Open project Cedar','Create project named Fir','Open goals panel','Save checkpoint'])await interrupt(text);
+  assert.equal((await say('Read document named Draft')).display.documentId,other);
+  assert.match((await say('Append paragraph saying Do not replace it')).summary,/before editing another/);
+  assert.match((await say('Resume my document draft')).detail,/Keep the playbook current/);
+  await say('Open document Review');
+  await say('Append paragraph saying And keep the source.');
+  await confirm(await say('Save document draft'));
+  assert.match((await say('Read document draft')).detail,/Keep the playbook current[\s\S]*keep the source/);
+  await say('Append paragraph saying Temporary detail');
+  assert.match((await say('Discard proposed document draft')).summary,/Discarded.*unchanged/);
+  assert.doesNotMatch((await say('Read document draft')).detail,/Temporary detail/);
+  assert.equal((await say('Save document draft')).review,undefined);
+  for(const name of ['a.ts','b.ts'])await rpc('file.import',{...view.focus,name,kind:'source',text:'export const count=0;'});
+  await say('List files');
+  await say('Replace file one saying export const count=3;');
+  assert.match((await say('Replace file two saying export const count=9;')).summary,/before editing another file/);
+  assert.match((await say('Create project named Fir')).summary,/unsaved.*save file draft/i);
+  assert.match((await say('Resume my file draft')).detail,/count=3/);
+  await say('Discard proposed file draft');
+  assert.ok((await say('Create project named Fir')).review);
+  assert.deepEqual(calls,[]);
+});
+
 test('private voice drafts produce inspected diffs, editable documents and scoped comments',async t=>{
   const {calls,rpc,say,view,confirm,create}=await fixture(t);
   await create('Create feature named Retry policy.');
@@ -805,6 +859,7 @@ test('multi-language proposals describe absent compiler coverage and never auto-
     const answer=await say(await challenge(request));
     assert.match(answer.summary+' '+answer.detail,/proposal only|manually in Files/i,suffix);
     assert.equal((await say('Save coordinated draft')).review,undefined);
+    await say('Discard coordinated draft');
     assert.ok((await rpc('file.list',view.focus)).files.every((r:Data)=>!r.hasDraft));
   }
 });
@@ -831,6 +886,36 @@ test('private command pages pin visible items and exact names can address files 
   await stage('a.ts');
   assert.match((await say('Next files')).summary,/list changed/);
   assert.match((await say('Check files one and two')).summary,/List the current/);
+  assert.deepEqual(calls,[]);
+});
+
+test('literal numbers cannot capture a filtered, missing or stale list selection',async t=>{
+  const {create,say,confirm,view,rpc,calls}=await fixture(t);
+  await create('Create a task named Review.');
+  const project=await confirm(await say('Create project named One.'));
+  assert.ok(project.selectProject);
+  assert.equal((await say('Open project one')).selectProject,undefined);
+  assert.equal((await say('Open project named One')).selectProject,project.selectProject);
+  const add=(name:string)=>rpc('file.import',{...view.focus,name,kind:'source',text:'export const n=1;'});
+  const one=await add('One'),report=await add('report.ts');
+  assert.match((await say('Open file one')).summary,/List the current/);
+  await say('List files matching report');
+  assert.equal((await say('Open file one')).display.fileId,report.fileId);
+  assert.equal((await say('Open file named One')).display.fileId,one.fileId);
+  await say('List files matching report');
+  await add('report-header.ts');
+  assert.match((await say('Open file one')).summary,/list changed/);
+  assert.equal((await say('Open file called One')).display.fileId,one.fileId);
+  const doc=(title:string)=>rpc('document.create',{...view.focus,title,expectedRevision:'0'});
+  const number=await doc('One'),specific=await doc('Report');
+  assert.match((await say('Read document one')).summary,/List the current/);
+  await say('List documents matching report');
+  assert.equal((await say('Read document one')).display.documentId,specific.documentId);
+  assert.equal((await say('Read document titled One')).display.documentId,number.documentId);
+  await say('List documents matching report');
+  await doc('New report');
+  assert.match((await say('Open document one')).summary,/list changed/);
+  assert.equal((await say('Open document named One')).display.documentId,number.documentId);
   assert.deepEqual(calls,[]);
 });
 

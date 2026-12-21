@@ -68,6 +68,9 @@ export async function coordinatedDraft(w:VoiceWork,action:'propose'|'inspect'|'r
     delete w.state.coordinated;
     return {summary:'Discarded the proposed coordinated change. Saved drafts are unchanged.'};
   }
+  if(selection&&prior&&(selection.fileIds.length!==prior.selection.fileIds.length||
+      selection.fileIds.some(id=>!prior.selection.fileIds.includes(id))))
+    return {summary:'A coordinated proposal covers other files. Say resume my coordinated draft to review it or discard coordinated draft before choosing different files.'};
   const repair=action==='repair';
   const grant=repair?prior?.repair:undefined;
   if(repair&&!grant)return {summary:prior?.language!=='TypeScript'?'Automatic correction is limited to eligible TypeScript errors. '+coverage(prior!.language):

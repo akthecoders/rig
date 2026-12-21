@@ -14,12 +14,13 @@ import {fileURLToPath} from 'node:url';
 assert.equal(process.platform,'darwin','Requires macOS. Window probes also require a logged-in desktop.');
 const layout=process.argv[2]==='--panel-layout';
 const combined=process.argv[2]==='--combined';
+const snapshots=process.argv[2]==='--snapshots',teachCopy=snapshots||process.argv[2]==='--imported';
 const mixed=process.argv[2]==='--connected-panel';
 const bridge=process.argv[2]==='--delivery-bridge';
 const delivery=bridge||process.argv[2]==='--delivery-panel';
 const speech=mixed||process.argv[2]==='--speech-panel';
-assert([undefined,'--panel-layout','--combined','--panel','--assistant','--loopback','--teaching','--speech-panel','--connected-panel','--delivery-panel','--delivery-bridge','--active-screen'].includes(process.argv[2]));
-const assistant=combined||speech||['--assistant','--active-screen'].includes(process.argv[2]);
+assert([undefined,'--panel-layout','--combined','--panel','--assistant','--loopback','--teaching','--speech-panel','--connected-panel','--delivery-panel','--delivery-bridge','--active-screen','--snapshots','--imported'].includes(process.argv[2]));
+const assistant=combined||snapshots||speech||['--assistant','--active-screen'].includes(process.argv[2]);
 const root=fileURLToPath(new URL('../',import.meta.url));
 const scratch=mkdtempSync('/private/tmp/rig-guide-'),home=join(scratch,'profile');
 const stage=join(scratch,'app'),sources=join(stage,'Sources/HarnessMac');
@@ -41,6 +42,21 @@ try{
       code=code.replace(match,replacement);
     }
     writeFileSync(path,code);
+  }
+  if(teachCopy){
+    // Exercise the SwiftUI actions and the real WebKit highlight verifier.
+    // The only substitutes are fixed inert input bytes and one dropped reply.
+    instrument('GuideRunner',[[`else if CommandLine.arguments.dropFirst().first == "--teaching"`,
+      `else if CommandLine.arguments.dropFirst().first == "--imported" { try await runImported() }
+                else if CommandLine.arguments.dropFirst().first == "--teaching"`]]);
+    const marker='.task { await refreshTemplates() }';
+    const lost='guard updated == expected else { throw BridgeError.failed }';
+    instrument('WebGuideImportedTeaching',[
+      [marker,marker+'.task { await probeIfRequested() }'],
+      [lost,lost+'\n        if RevisionProbe.interrupt { RevisionProbe.interrupt = false; throw BridgeError.failed }']
+    ]);
+    const path=join(sources,'WebGuideImportedTeaching.swift');
+    writeFileSync(path,readFileSync(path,'utf8')+'\n'+readFileSync(join(root,'mac/Tests/GuideProbe/ImportedProbe.swift'),'utf8'));
   }
   if(layout){
     cpSync(join(root,'mac/Tests/GuideProbe/PanelLayoutProbe.swift'),join(sources,'PanelLayoutProbe.swift'));
@@ -116,7 +132,19 @@ try{
     }
     const bind='voiceWork.screen.bind($0)';
     assert.equal(code.split(bind).length,2);
-    code=code.replace(bind,bind+'; if $0 != nil { ProbeMarker.screen = voiceWork.screen }');
+    code=code.replace(bind,bind+'; if $0 != nil { ProbeMarker.screen = voiceWork.screen; ProbeMarker.commands = commands }');
+    // Shorten only the local countdown, in the disposable build. The daemon
+    // still considers the challenge live, so replay checks the retirement RPC.
+    const commandsFile=join(sources,'PrivateCommands.swift');
+    let commands=readFileSync(commandsFile,'utf8');
+    for(const role of ['input','review']){
+      const marker='.accessibilityIdentifier("rig.commands.'+role+'")';
+      assert.equal(commands.split(marker).length,2);
+      commands=commands.replace(marker,marker+'.background(ProbeMarker(name:"Private '+role+'").allowsHitTesting(false))');
+    }
+    const clock='ContinuousClock.now.advanced(by:.milliseconds(duration))';
+    assert.equal(commands.split(clock).length,2);
+    writeFileSync(commandsFile,commands.replace(clock,'ContinuousClock.now.advanced(by:.milliseconds(ProbeMarker.countdown(duration)))'));
     const focusMarker='ProbeMarker(name:"Task Focus")';
     assert.equal(code.split(focusMarker).length,2);
     writeFileSync(shell,code.replace(focusMarker,'ProbeMarker(name:focus ? "Show panels" : "Task Focus")'));
@@ -169,7 +197,7 @@ try{
   }
   const built=spawnSync('swift',['build','--package-path',stage],{stdio:'inherit',timeout:240000});
   assert.equal(built.status,0,'Failed to compile the isolated AppKit probe.');
-  for(const mode of combined?['--assistant','--loopback','--panel','--teaching','--active-screen']:speech?['--speech-panel']:[process.argv[2]??'--panel']){
+  for(const mode of snapshots?['--active-screen','--imported']:combined?['--assistant','--loopback','--panel','--teaching','--active-screen']:speech?['--speech-panel']:[process.argv[2]??'--panel']){
   const profile=join(home,mode);
   mkdirSync(profile,{mode:0o700});
   const env={HOME:profile,HARNESS_HOME:profile,TMPDIR:profile,HARNESS_CLI:join(root,'src/cli.ts'),

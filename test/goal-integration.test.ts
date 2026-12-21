@@ -890,15 +890,16 @@ test('model prioritization sends reviewed labels only, and rejects invented targ
   await act('preview');assert.equal(proposals,1);
 });
 
-async function candidate(t:TestContext,base='main'){
+async function candidate(t:TestContext,base='main',snapshotRoot?:string){
   const setup=await pilot(t);
   const {file,call,scope,edit}=setup;
-  const name='replica.ts',before='let replicas=1;',after='let replicas=3;';
+  const name=(snapshotRoot?snapshotRoot+'/':'')+'replica.ts',before='let replicas=1;',after='let replicas=3;';
   const fileId=await file(name,before);
   const {baseDigest}=await call('file.open',{...scope,fileId});
   await call('file.saveDraft',{...edit,fileId,baseDigest,expectedRevision:'0',text:after});
   const repository='mirage/writer',head='resilience/replicas';
-  const d=await call('delivery.prepare',{...edit,repository,base,head,fileIds:[fileId],
+  const mapped=snapshotRoot?{snapshotRoot,draftPins:(await call('file.list',scope)).deliveryDraftPins.files}:{};
+  const d=await call('delivery.prepare',{...edit,repository,base,head,fileIds:[fileId],...mapped,
     plan:{summary:'Tolerate losing one replica',risks:['More storage'],checks:['quorum']},critique:{findings:[],openQuestions:[]},
     pr:{title:'Increase replicas',body:'Replicate across zones.',rollback:'Restore one replica.'}});
   return {...setup,d,key:{...edit,deliveryId:d.deliveryId,expectedRevision:d.revision},name,before,after,fileId,repository,base,head};
@@ -2960,7 +2961,7 @@ test('one reviewed MCP resource stays with its goal, never becomes executable, p
   const uri='catalog://local/stock',name='Stock demand',mimeType='text/plain';
   const methods:string[]=[],requests:string[]=[];
   let version='1',revision='one',duplicate=false,swap=false,large=false,ambiguous=false;
-  let text='Stock demand reached 47 units on private batch apricot.';
+  let text='Stock demand reached 47 units on private batch apricot.',invalidate='';
   const server=createServer(async(req,res)=>{
     const parts:Buffer[]=[];
     for await(const chunk of req)parts.push(chunk);
@@ -2982,6 +2983,12 @@ test('one reviewed MCP resource stays with its goal, never becomes executable, p
     };
     assert.ok(Object.hasOwn(result,method),method);
     if(method==='resources/read')assert.equal(params.uri,uri);
+    if(method===invalidate){
+      const notice={jsonrpc:'2.0',method:'notifications/resources/updated',params:{uri}};
+      res.writeHead(200,{'content-type':'text/event-stream'}).end('data: '+
+        JSON.stringify({jsonrpc:'2.0',id,result:result[method]})+'\n\ndata: '+JSON.stringify(notice)+'\n\n');
+      return;
+    }
     res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({jsonrpc:'2.0',id,result:result[method]}));
   });
   server.listen(0,'127.0.0.1');
@@ -3063,6 +3070,15 @@ test('one reviewed MCP resource stays with its goal, never becomes executable, p
   assert.equal((await call('goal.get',ref)).resources,undefined);
   await assert.rejects(call('goal.resourcePreview',selected));
   assert.equal(count(),1);
+  for(const boundary of ['resources/templates/list','resources/read']){
+    const original=await review(),prior=count();
+    invalidate=boundary;
+    await assert.rejects(call('goal.resourcePreview',original));
+    invalidate='';
+    await assert.rejects(call('goal.resourcePreview',original));
+    assert.equal(count(),prior+(boundary==='resources/read'?1:0));
+    assert.equal((await call('goal.get',ref)).resources,undefined);
+  }
   const save=(row:Data)=>({...edit,...base(),previewId:row.previewId,previewDigest:row.previewDigest});
   await assert.rejects(call('goal.resourceSave',{...save(preview),previewDigest:'f'.repeat(64)}));
   await assert.rejects(call('goal.resourceSave',save(preview)));
@@ -3783,7 +3799,7 @@ test('a copied demonstration checks the session and revision and shares repeated
 });
 
 test('a review with two non-baseline failures states its repair minimum and requires new reports for a larger budget',async t=>{
-  const {call,fileId,key}=await candidate(t);
+  const {call,fileId,key,scope}=await candidate(t,'main','private/cluster');
   const compile=async(maxSteps:number)=>{
     const policy={toolchain:'jvm',checks:['unit'],withheld:['negative-case'],maxSteps,maxSeconds:60,maxOutputBytes:16384};
     const evidenceFileIds:string[]=[];
@@ -3806,8 +3822,100 @@ test('a review with two non-baseline failures states its repair minimum and requ
   await assert.rejects(call('delivery.repairPreview',few),{code:'REPAIR_BUDGET'});
   await assert.rejects(call('delivery.assessChecks',{...key,policy:{...few.policy,maxSteps:4},evidenceFileIds:few.evidenceFileIds}),{status:409});
   const enough=await compile(4);
-  assert.ok((await call('delivery.repairPreview',enough)).previewDigest);
+  const preview=await call('delivery.repairPreview',enough);
+  assert.equal(preview.name,'replica.ts');
+  assert.equal(preview.snapshotName,'private/cluster/replica.ts');
+  assert.ok(preview.previewDigest);
   await assert.rejects(call('delivery.repairPreview',few),{code:'REPAIR_BUDGET'});
+  const successor=await call('delivery.repairSave',{...enough,previewDigest:preview.previewDigest});
+  const repaired=await call('delivery.get',{...scope,deliveryId:successor.deliveryId});
+  assert.equal(repaired.status,'draft');
+  assert.equal(repaired.bundle.snapshotRoot,'private/cluster');
+  assert.equal(repaired.bundle.files[0].name,'replica.ts');
+  assert.equal(repaired.bundle.files[0].after,'let replicas=4;');
+  assert.ok(!repaired.proof);
+});
+
+test('a repository namespace preserves same-name files, checks pinned drafts and reverses only the reviewed source',async t=>{
+  const {call,scope,edit,file,restart}=await pilot(t);
+  const {workItemId}=scope;
+  const {taskId}=await call('task.create',{workItemId,expectedRevision:'2',target:'checkout',objective:'Coordinate the second component'});
+  const session=async(taskId:string)=>({workItemId,taskId,sessionId:(await call('session.open',{taskId,workItemId})).sessionId});
+  const later={...await session(taskId),expectedTaskRevision:'1'};
+  const add=async(root:string,target:Data,text='export const count=2;')=>{
+    const fileId=await file(root+'/src/index.ts','export const count=1;');
+    const {baseDigest}=await call('file.open',{...scope,fileId});
+    const args={...target,fileId,baseDigest};
+    await call('file.saveDraft',{...args,expectedRevision:'0',text});
+    return {fileId,args};
+  };
+  const a=await add('copies/library',edit);
+  const b=await add('copies/service',later,'export const count=3;');
+  const pins=async(target:Data,ids:string[])=>{
+    const {workItemId,taskId,sessionId}=target;
+    const {deliveryDraftPins}=await call('file.list',{workItemId,taskId,sessionId});
+    assert.equal(deliveryDraftPins.version,1);
+    return deliveryDraftPins.files.filter((row:Data)=>ids.includes(row.fileId));
+  };
+  const make=async(target:Data,root:string,ids:string[],after?:Data)=>({
+    ...target,repository:'warehouse/'+root,base:'main',head:'counts',fileIds:ids,snapshotRoot:'copies/'+root,
+    draftPins:await pins(target,ids),plan:{summary:'Adjust counters',risks:[],checks:['unit'],...after},
+    critique:{findings:[],openQuestions:[]},pr:{title:'Count',body:'Update unit count.',rollback:'Restore unit count.'}
+  });
+  const input=await make(edit,'library',[a.fileId]);
+  for(const change of [{draftPins:undefined},{draftPins:[]},{draftPins:[...input.draftPins,...input.draftPins]},
+    {snapshotRoot:''},{snapshotRoot:'copies/Library'},{snapshotRoot:'copies/lib'},{snapshotRoot:'copies/library/'},
+    {snapshotRoot:'copies/library/../library'},{snapshotRoot:'copies/service'},{snapshotRoot:'/copies/library'}])
+    await assert.rejects(call('delivery.prepare',{...input,...change}),{status:400});
+  const sibling={...await session(scope.taskId),expectedTaskRevision:'1'};
+  await call('file.saveDraft',{...a.args,...sibling,expectedRevision:'0',text:'export const count=9;'});
+  await assert.rejects(call('delivery.prepare',{...input,...sibling}),{code:'STALE_REVISION'});
+  const c=await add('copies/other',edit);
+  const together=await make(edit,'library',[a.fileId,c.fileId]);
+  await assert.rejects(call('delivery.prepare',together),{code:'SNAPSHOT_ROOT'});
+  await assert.rejects(call('delivery.prepare',{...together,draftPins:[input.draftPins[0],input.draftPins[0]]}),{status:400});
+  await call('file.saveDraft',{...a.args,expectedRevision:'1',text:'export const count=5;'});
+  await assert.rejects(call('delivery.prepare',input),{code:'STALE_REVISION'});
+  assert.equal((await call('delivery.list',scope)).items.length,0);
+  const ready=await make(edit,'library',[a.fileId]);
+  await call('file.saveDraft',{...c.args,expectedRevision:'1',text:'export const count=6;'});
+  async function prepare(target:Data,request:Data){
+    const row=await call('delivery.prepare',request);
+    assert.equal(row.status,'draft');
+    assert.equal(row.bundle.snapshotRoot,request.snapshotRoot);
+    assert.equal(row.bundle.files[0].name,'src/index.ts');
+    assert.doesNotMatch(row.bundle.files[0].diff,/copies\//);
+    const key={...target,deliveryId:row.deliveryId,expectedRevision:row.revision};
+    const policy={toolchain:'node',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:30,maxOutputBytes:16384};
+    const manifest=await call('delivery.manifest',{...key,policy});
+    assert.equal(manifest.reversal.files[0].path,'src/index.ts');
+    assert.ok(!JSON.stringify(manifest).includes('copies/'));
+    const result=await call('delivery.review',{...key,reviewDigest:row.reviewDigest});
+    return {...key,expectedRevision:result.revision,proofId:result.proof.proofId};
+  }
+  const first=await prepare(edit,ready);
+  const second=await prepare(later,await make(later,'service',[b.fileId],{
+    afterDeliveryId:first.deliveryId,afterProofId:first.proofId}));
+  await restart();
+  for(const ref of [first,second]){
+    const patch=await call('delivery.patch',{...ref,direction:'forward'});
+    assert.equal(patch.checkoutComparisonAllowed,false);
+    assert.ok(patch.text.includes('diff --git a/src/index.ts b/src/index.ts'));
+    assert.ok(!JSON.stringify(patch).includes('copies/'));
+    assert.ok(patch.text.includes(ref===first?'count=5;':'count=3;'));
+    for(const [op,args] of [['compareFiles',{}],['checkoutPreview',{selection:'reviewed'}]] as const)
+      await assert.rejects(call('delivery.'+op,{...ref,...args}),{code:'SNAPSHOT_MAPPING'});
+  }
+  const {proofId:unused,...key}=second;
+  const reversal=await call('delivery.reversalPreview',key);
+  assert.equal(reversal.files[0].path,'copies/service/src/index.ts');
+  assert.equal(reversal.files[0].repositoryPath,'src/index.ts');
+  const accepted=await call('delivery.reversalReview',{...key,previewDigest:reversal.previewDigest});
+  await call('delivery.reversalApply',{...key,reviewId:accepted.reviewId});
+  await restart();
+  assert.equal((await call('file.open',{...scope,fileId:a.fileId})).text,'export const count=5;');
+  assert.equal((await call('file.open',{workItemId,taskId,sessionId:later.sessionId,fileId:b.fileId})).hasDraft,false);
+  assert.equal((await call('delivery.patch',{...first,direction:'reverse'})).checkoutComparisonAllowed,false);
 });
 
 test('three linked repositories retain the last valid predecessor and require intact reversal evidence after restart',async t=>{

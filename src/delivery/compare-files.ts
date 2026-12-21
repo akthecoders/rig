@@ -4,10 +4,12 @@ import {digest,fail,stale} from '../contracts.ts';
 import {Fault} from '../registry.ts';
 import type {portablePatch} from './portable.ts';
 import {rehearsedSubset} from './patch-rehearsal.ts';
+import {requireCheckoutMapping} from './patch.ts';
 
 // The one-shot grant opens only the reviewed files and their ancestors.
 // Directory listings and unrelated entries are outside this comparison.
 export function compareFiles(scope:FolderScope,patch:ReturnType<typeof portablePatch>){
+  requireCheckoutMapping(patch);
   const grants=createFolderGrants();
   const start=performance.now();
   try {
@@ -64,6 +66,7 @@ export function compareFiles(scope:FolderScope,patch:ReturnType<typeof portableP
 // The daemon freshly verified the portable artifact and, for reverse
 // patches, checked dependency order. Restrict it to whole files.
 export function recoveryPatch(patch:ReturnType<typeof portablePatch>,report:ReturnType<typeof compareFiles>['report'],observation:string){
+  requireCheckoutMapping(patch);
   if(report.status!=='partial'||patch.bundleDigest!==report.bundleDigest||patch.revision!==report.revision||
       patch.deliveryId!==report.deliveryId||patch.files.length!==report.files.length)stale();
   const indices:number[]=[];

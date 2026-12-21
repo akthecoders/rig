@@ -130,7 +130,7 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
     payload:{offline:true,shareLabel:i?'Private backlog':'Dispatch'}}));
   await service.execute(owner,'sync/push',{version:2,requestId:randomUUID(),...versions(state,owner),input:{events}});
 
-  let disclosedQuestion=false;
+  let disclosedQuestion=false,legacy=false,promotions=0,stripAfter=0;
   let identity=reader,redirect=false,redirected=0,requests=0,changeAfterOpen=false;
   let afterBoardRead:(()=>Promise<void>)|undefined,afterDirectoryRead:(()=>void|Promise<void>)|undefined,assignRequests=0;
   const serve:RequestListener=async(req,res)=>{
@@ -144,7 +144,12 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
     if(JSON.stringify(q).toLowerCase().includes('privateorchid'))disclosedQuestion=true;
     try{
       if(req.url?.endsWith('/work/assign'))assignRequests++;
-      const result=await service.execute(enrollment.verify(identity),req.url!.slice(4),q);
+      if(req.url?.endsWith('/work/promote')){
+        promotions++;
+        assert.equal(q.input.publicationReview,1);
+      }
+      const result=await service.execute(enrollment.verify(identity),req.url!.slice(4),q,!legacy&&req.headers['x-rig-offline-view']==='1');
+      if(req.url?.endsWith('/work/list')&&stripAfter>0&&!--stripAfter)delete result.publicationReview;
       if(req.url==='/v2/sync/browse'&&afterDirectoryRead){
         const change=afterDirectoryRead;
         afterDirectoryRead=undefined;
@@ -156,7 +161,7 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
         await change();
       }
       if(changeAfterOpen&&req.url==='/v2/sync/open'){identity=stranger;changeAfterOpen=false;}
-      res.end(JSON.stringify({version:2,requestId:q.requestId,ok:true,result}));
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({version:2,requestId:q.requestId,ok:true,result}));
     }catch{res.writeHead(401).end()}
   };
   async function listen(server:Server){
@@ -317,6 +322,10 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
       const read={op:'team.list',projectId,input:{contextId:account.contextId}};
       const visible=await browser('workspace',read);
       assert.equal(visible.knowledge[0].text,canary);
+      const publishFrom=(review:Data)=>({op:'team.promote',projectId,input:{
+        contextId:account.contextId,knowledgeId:visible.knowledge[0].knowledgeId,expectedRevision:review.revision,
+        expectedView:[review.incarnation,review.policyVersion,review.visibilityVersion].join(':')
+      }});
       const seedSearch=async(question='privateorchid worksheet')=>browser('workspace',
         {op:'research.open',input:{contextId:account.contextId,question}});
       const stage=(turnId:string,action:string,fields:Data={})=>({op:'research.stage',projectId,
@@ -326,6 +335,21 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
           body:JSON.stringify(body)});
         assert.ok(!response.ok);assert.ok(!(await response.text()).includes(canary));
       };
+      for(const index of [1,2]){
+        stripAfter=index;
+        await hidden(read);
+        assert.equal(stripAfter,0);
+      }
+      const approvedView=await browser('workspace',read);
+      legacy=true;
+      await hidden(publishFrom(approvedView));
+      const older=await browser('workspace',read);
+      assert.equal(older.publicationReviewUnavailable,true);
+      assert.deepEqual(older.knowledge,[]);
+      assert.ok(!JSON.stringify(older).includes(visible.knowledge[0].knowledgeId));
+      legacy=false;
+      await hidden(publishFrom(older));
+      assert.equal(promotions,0);
       const first=(await seedSearch()).turnId;
       await hidden(stage(first,'widen',{scope:'organization'}));
       await hidden(stage(first,'widen',{scope:'team',contextId:randomUUID()}));
@@ -516,6 +540,26 @@ test('trusted central TLS enrollment and local fixture preserve project visibili
             await open();
             await page.evaluate('window.dispatchEvent(new Event("blur"))');
             assert.equal(await item.count(),0);
+            reader.grants![0].active=true;
+            reader.roles={[projectId]:['view','review']};
+            const revision=await command('propose',{expectedRevision:(await command('list',{})).revision,kind:'fact',
+              taskId:assigned.taskId,sourceId,sourceRevision:'1',replaces:update.knowledgeId,
+              title:'Review worksheet totals',text:'Validate both current totals.'});
+            await open();
+            await page.locator('[data-board-act=promote]').click();
+            const reviewText=await page.locator('dialog[open]').last().innerText();
+            assert.match(reviewText,/supersedes the published item and closes any other pending corrections/);
+            assert.match(reviewText,/Updated worksheet/);
+            assert.ok(reviewText.includes(sourceId+' · Revision 1'));
+            assert.match(reviewText,/Review worksheet totals/);
+            assert.equal(promotions,0);
+            await page.locator('[data-board-act=commit]').click();
+            await page.getByText(/Change recorded/).waitFor();
+            assert.equal(promotions,1);
+            const persisted=await command('list',{});
+            assert.ok(Array.isArray(persisted.knowledge)&&persisted.knowledge.some((row:Data)=>row.knowledgeId===revision.knowledgeId&&row.status==='published'));
+            await page.evaluate('window.dispatchEvent(new Event("blur"))');
+            reader.grants![0].active=false;
             reader.roles={[projectId]:['view','admin']};
             reader.teams=[{id:randomUUID(),active:true,roles:{[projectId]:['view']}}];
             reader.visibilityVersion='2';

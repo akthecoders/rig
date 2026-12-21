@@ -3,7 +3,7 @@ import {millisecondsToNs} from './incident-time.ts';
 import type {SignalKind} from './incident-signals.ts';
 
 export type Observation={
-  fileId:string;receivedAt:number;reportedAt:string;time:bigint;kind:'pager'|SignalKind;reading:Data;
+  fileId:string;receivedAt:number;reportedAt:string;time:bigint;kind:'pager'|SignalKind;reading:Data;disputes?:string[];
 };
 type Note={summary:string;fileIds:string[]};
 type Row=Note&{
@@ -21,7 +21,7 @@ const labels:Record<string,string>={error_rate_bps:'Error rate (basis points)',l
 const start=(p:Point)=>p.time-BigInt(p.reading.windowSeconds)*1_000_000_000n;
 const recentMs=15*60*1000;
 const newer=(a:Point,b:Point)=>a.time>b.time?-1:a.time<b.time?1:0;
-const note=(summary:string,...points:Point[]):Note=>({summary,fileIds:[...new Set(points.flatMap(p=>p.row.fileIds))]});
+const note=(summary:string,...points:Point[]):Note=>({summary,fileIds:[...new Set(points.flatMap(p=>[...p.row.fileIds,...(p.disputes??[])]))]});
 
 function seriesLabel({kind,reading:r}:Observation){
   if(kind==='pager')return 'Provider state';
@@ -29,7 +29,8 @@ function seriesLabel({kind,reading:r}:Observation){
   const name=kind==='metrics'?labels[r.metric]:r.pattern+' log count';
   return name+' · '+r.windowSeconds+' s';
 }
-function describe({row,label,kind,reading:r}:Point){
+function describe({row,label,kind,reading:r,disputes}:Point){
+  if(disputes)return label+' · The supplied baseline conflicts with another report. Comparison withheld.';
   if(row.conflict)return label+' · Same-time reports disagree. Values withheld.';
   if(row.state==='excluded')return label+' · Time ahead of receipt or local clock. Excluded.';
   if(kind==='pager')return 'Provider reported '+r.transition+'.';
@@ -62,12 +63,13 @@ function timelineOf(reports:Observation[],now:number){
     const fingerprint=digest(r),prior=byInstant.get(key);
     if(prior){
       prior.row.fileIds.push(fileId);
-      prior.row.conflict||=prior.fingerprint!==fingerprint;
+      if(report.disputes)prior.disputes=[...new Set([...(prior.disputes??[]),...report.disputes])];
+      prior.row.conflict||=prior.fingerprint!==fingerprint||!!prior.disputes;
       prior.row.late||=late;
       prior.row.receivedAt=receivedAt;
       continue;
     }
-    const row:Row={kind,reportedAt,receivedAt,late,conflict:false,freshness,
+    const row:Row={kind,reportedAt,receivedAt,late,conflict:!!report.disputes,freshness,
       state:excluded?'excluded':'latest',fileIds:[fileId],summary:''};
     byInstant.set(key,{...report,series,label:seriesLabel(report),fingerprint,row});
   }
@@ -88,6 +90,7 @@ function timelineOf(reports:Observation[],now:number){
 
 function compare(head:Point,prior?:Point):Note{
   const {label,kind,reading:r,reportedAt:at}=head;
+  if(head.disputes)return note(head.row.summary,head);
   if(head.row.conflict)return note(label+' · Conflicting reports at '+at+' prevent a comparison.',head);
   if(!prior)return note('First retained observation at '+at+'. '+head.row.summary,head);
   if(prior.row.conflict)return note(head.row.summary+' The previous report time is disputed. No change inferred.',head,prior);

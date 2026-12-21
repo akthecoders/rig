@@ -9,6 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {incidentEnvelope,incidentEnvelopeLimit} from '../src/incident-envelope.ts';
+import {assessSignals} from '../src/incident-signals.ts';
 import {newRegistry} from '../src/registry.ts';
 import {newWorkspace} from '../src/rpc.ts';
 import type {Data} from '../src/contracts.ts';
@@ -21,6 +22,38 @@ const parse=(edit:(bundle:Data)=>void)=>{
 };
 const cli=(input:string)=>spawnSync(fileURLToPath(new URL('../rig',import.meta.url)),['incident-envelope'],{
   input,encoding:'utf8',timeout:10000,env:{PATH:process.env.PATH}
+});
+
+test('a supplied incident baseline cannot override a retained window or another baseline at the same instant',()=>{
+  const now=Date.parse('2026-12-21T00:10:00Z');
+  const at='2026-12-21T00:08:00.000000001Z',end='2026-12-21T00:09:00.000000001Z';
+  const claim={at,value:20,samples:30,windowSeconds:60};
+  const sample={kind:'metrics',metric:'queue_depth',at:end,windowSeconds:60,value:80,samples:30,baseline:claim};
+  const report=(fileId:string,data:Data,receivedAt=now)=>({fileId,transition:'evidence.metrics',reportedAt:data.at,receivedAt,body:JSON.stringify(data)});
+  const primary=report('new',sample);
+  const assess=(other:Data,receivedAt=now)=>assessSignals([primary,report('old',other,receivedAt)],now)!;
+  const retained={...claim,metric:sample.metric,kind:'metrics'};
+  const unchallenged=assess(retained);
+  assert.equal(unchallenged.status,'reported');
+  assert.match(unchallenged.summary,/difference was \+60/);
+  for(const dispute of [{...retained,value:100},{...retained,samples:31}]){
+    const result=assess(dispute);
+    assert.equal(result.status,'conflict');
+    assert.match(result.gaps.join(' '),/baseline disagrees/);
+    assert.doesNotMatch(result.summary+result.handoff+result.timeline[0].summary+result.trends[0].summary,/increase|difference was/i);
+    assert.deepEqual(new Set(result.evidenceFileIds),new Set(['old','new']));
+    const chart=result.trends[0].points.at(-1)!;
+    assert.equal(chart.freshness,'conflict');
+    assert.deepEqual(chart.fileIds,['new','old']);
+    assert.notEqual(chart.readingId,unchallenged.trends[0].points.at(-1)!.readingId);
+    assert.equal(chart.baseline,undefined);assert.equal(chart.value,undefined);
+  }
+  const alternate={...sample,at:'2026-12-21T00:09:30Z',baseline:{...claim,value:100}};
+  assert.equal(assess(alternate).status,'conflict');
+  assert.equal(assess({...retained,value:100,windowSeconds:30}).status,'reported');
+  assert.equal(assess({...retained,value:100,metric:'latency_p95_ms'}).status,'reported');
+  assert.equal(assess({...retained,value:100,at:'2026-12-21T00:08:00.000000002Z'}).status,'reported');
+  assert.equal(assess({...retained,value:100},now-180_000).status,'reported');
 });
 
 test('monitoring import selects one observation, strips private fields and fails closed on bad metadata',()=>{
@@ -491,6 +524,23 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.ok(current.assessment.evidenceFileIds.includes(future.observations[0].fileId));
   assert.equal((await deliver(skew,false,'north',metric('newer',1))).enrollment.duplicates,2);
   assert.equal((await readNorth()).total,2);
+
+  // A late original can contradict the embedded baseline in an already
+  // reviewed head. Keep both citations, never advance on the old chart ID.
+  const reviewedNorth=await call('work.get',{workItemId:north.workItemId,taskId:north.taskId,sessionId:northSession});
+  await call('work.review',{workItemId:north.workItemId,taskId:north.taskId,sessionId:northSession,reviewToken:reviewedNorth.reviewToken});
+  const {baseline,...originalWindow}=metric('retained',5,90);
+  assert.equal((await deliver(reopen,false,'north',originalWindow)).processed,1);
+  const changedNorth=(await call('work.get',{workItemId:north.workItemId,taskId:north.taskId})).incoming;
+  assert.equal(changedNorth.investigation.status,'conflict');
+  assert.equal(changedNorth.providerHistory.assessment.telemetry.status,'conflict');
+  const clash=changedNorth.investigation.changes.find((row:Data)=>/baseline conflicts/.test(row.summary));
+  assert.equal(clash.fileIds.length,2);
+  assert.equal(new Set(changedNorth.investigation.timeline.flatMap((row:Data)=>row.fileIds)).size,changedNorth.investigation.total);
+  const lateNotice=(await pending()).updates.find((row:Data)=>row.taskId===north.taskId);
+  assert.equal(lateNotice.status,'conflict');
+  const alert=lateNotice.changes.find((row:Data)=>row.change==='conflict');
+  assert.deepEqual(new Set(alert.fileIds),new Set(clash.fileIds));
 
   // An unread overflow must remain discoverable. Explicitly reviewing the top
   // session brings the prior ninth candidate back, never a different project.

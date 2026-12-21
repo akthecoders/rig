@@ -89,13 +89,43 @@ function named(rows:Data[],name:string,field:string,leaf=false){
   return matches[0];
 }
 
+const matching=(rows:Data[],field:string,filter:string)=>filter?rows.filter(row=>key(row[field]).includes(filter)):rows;
+
+// A list number is a reference to the ordered, filtered page the user saw.
+// A literal name (including "one") must never substitute for a lost number.
+function artifactTarget(s:State,rows:Data[],requested:string,kind:'files'|'documents'){
+  const files=kind==='files',field=files?'name':'title',id=files?'fileId':'documentId';
+  const literal=/^(?:named|called|titled)\s+(.+)$/i.exec(requested)?.[1];
+  const name=files?fileName(literal??requested):clean(literal??requested);
+  if(literal!==undefined){
+    const found=named(rows,name,field,files);
+    if(!found)fail(400,files?'No matching file name. List files to check its name.':
+      'No matching document title. List documents to check its name.');
+    return found;
+  }
+  const index=chooseIndex(name);
+  if(index===undefined){
+    if(/^(?:(?:number|the) )?\d+$/i.test(name))fail(400,'Use a listed number or say “named” before a numeric name.');
+    return named(rows,name,field,files);
+  }
+  const pageKey=files?'filePage':'documentPage',page=s[pageKey];
+  const row=indexed(rows,name,s[kind],id);
+  const selected=page&&matching(rows,field,page.filter);
+  if(!page||!selected||digest(selected)!==page.basis||selected[page.start+index]!==row){
+    delete s[pageKey];
+    delete s[kind];
+    fail(400,'The list changed. List '+kind+' again before using its numbers.');
+  }
+  return row;
+}
+
 function listPage(w:VoiceWork,s:State,rows:Data[],files:boolean,move?:string,match=''):VoiceResult{
   const id=files?'fileId':'documentId',field=files?'name':'title',tab=files?'files':'documents';
   const pageKey=files?'filePage':'documentPage';
   const prior=s[pageKey];
   if(move&&!prior)return {summary:'List '+tab+' first to choose a page.'};
   const filter=move?prior!.filter:key(files?fileName(match):match);
-  const selected=filter?rows.filter(row=>key(row[field]).includes(filter)):rows;
+  const selected=matching(rows,field,filter);
   const basis=digest(selected);
   if(move&&prior?.basis!==basis){
     delete s[pageKey];
@@ -119,23 +149,36 @@ function listPage(w:VoiceWork,s:State,rows:Data[],files:boolean,move?:string,mat
 }
 
 async function file(w:VoiceWork,s:State,requested?:string){
-  const list=await files(w),name=requested&&fileName(requested);
-  const chosen=name?(named(list,name,'name',true)??indexed(list,name,s.files,'fileId')):list.find(row=>row.fileId===s.fileId);
+  const list=await files(w);
+  const chosen=requested?artifactTarget(s,list,requested,'files'):list.find(row=>row.fileId===s.fileId);
   if(!chosen)fail(404,'Choose an available private snapshot by name or list number.');
   const current=await w.call('file.open',{fileId:chosen.fileId});
+  if(['fileId','name','revision','draftRevision','baseDigest'].some(k=>current[k]!==chosen[k]))stale();
   s.fileId=chosen.fileId;
   return current;
 }
 
 async function document(w:VoiceWork,s:State,requested?:string){
   const list=await docs(w);
-  const chosen=requested?(named(list,requested,'title')??indexed(list,requested,s.documents,'documentId')):
-    list.find(row=>row.documentId===s.documentId);
+  const chosen=requested?artifactTarget(s,list,requested,'documents'):list.find(row=>row.documentId===s.documentId);
   if(!chosen)fail(404,'Choose an available private document by title or list number.');
   const current=await w.call('document.get',{documentId:chosen.documentId});
+  if(['documentId','title','revision'].some(k=>current[k]!==chosen[k]))stale();
   if(s.documentId!==chosen.documentId)s.threadId=s.threads=undefined;
   s.documentId=chosen.documentId;
   return current;
+}
+
+function fileProposalConflict(w:VoiceWork,s:State,fileId:string):VoiceResult|undefined{
+  if(s.fileDraft&&s.fileDraft.file.fileId!==fileId)
+    return {summary:'Save the file draft or discard the proposed file draft before editing another file.'};
+  if(w.state.coordinated?.selection.fileIds.includes(fileId))
+    return {summary:'Save or discard the coordinated draft before editing one of its files separately.'};
+}
+
+function documentProposalConflict(s:State,documentId:string):VoiceResult|undefined{
+  if(s.documentDraft&&s.documentDraft.document.documentId!==documentId)
+    return {summary:'Save the document draft or discard the proposed document draft before editing another document.'};
 }
 
 async function discussion(w:VoiceWork,s:State,doc:Data,requested?:string){
@@ -301,8 +344,11 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const reviewFile=/^(?:read|show|review) (?:the )?(?:proposed|pending) (?:file|code) (?:draft|change)$/.test(command);
   const matchDocs=/^(?:show|list)(?: me)? (?:my |the |private )?(?:documents|docs)(?: (?:matching|containing|named) (.+))?$/u.exec(command);
   const listDocs=!!matchDocs||!!moveList&&!listFiles;
-  const openDoc=/^(read|open|show)(?: me)? (?:the )?(document|doc)(?: (.+))?$/.exec(command);
-  const readDraft=/^(?:read|show|review) (?:the |my )?(?:saved )?document draft$/.test(command);
+  // The draft belongs to the selected document. A document titled Draft
+  // remains reachable by name without using it as an implicit fallback.
+  const readDraft=/^(?:read|show|review)(?: me)? (?:the |my )?(?:saved )?document draft$/.test(command);
+  const openDoc=!readDraft&&/^(?:read|open|show)(?: me)? (?:the )?(?:document|doc)(?: (.+))?$/.exec(command);
+  const discardProposedDoc=/^(?:discard|clear|cancel) (?:the |my )?(?:proposed|unsaved) (?:document|doc) draft$/.test(command);
   const createDoc=/^(?:create|make|new|add) (?:a )?(?:new )?(?:private )?(?:document|doc)(?: (?:named|called|titled))?\s+(.+)$/i.exec(spoken);
   const appendDoc=/^(?:append|add|write)(?: a)? (?:new )?(paragraph|heading)(?:\s*:\s*|\s+(?:(?:saying|with text|with the text)\s+)?)(.+)$/i.exec(spoken);
   const appendNamedDoc=/^(?:append to|add text to) (?:the )?(?:document|doc)\s+(.+)$/i.exec(spoken);
@@ -322,10 +368,15 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   const reviewDecision=/^review (accepting|rejecting) (?:this |the )?(?:wording )?suggestion$/.exec(command);
   const decision=/^(?:accept|approve|reject|apply) (?:the )?(?:wording |document )?(?:suggestion|proposal)$/.test(command);
   if(![multiple,groupCheck,pairStart,pairReview,pairRepair,pairSave,pairDiscard,fromBrief,critique,listFiles,readFile,diff,checkFile,checkProposal,repairProposal,createFile,editFile,saveFileDraft,discardProposedFile,undoFile,reviewFile,listDocs,openDoc,readDraft,
-    createDoc,appendDoc,appendNamedDoc,replaceParagraph,saveDoc,undoDoc,saveDraft,reviewDoc,listThreads,openThread,readSuggestion,comment,commentParagraph,reply,
+    createDoc,appendDoc,appendNamedDoc,replaceParagraph,saveDoc,discardProposedDoc,undoDoc,saveDraft,reviewDoc,listThreads,openThread,readSuggestion,comment,commentParagraph,reply,
     suggestion,decision,reviewDecision,finalize].some(Boolean))return;
   if(!w.focus.taskId||!w.focus.sessionId)return {summary:'Open a task session before working with its private files and documents.'};
   const s=child(w);
+  if(discardProposedDoc){
+    if(!s.documentDraft)return {summary:'There is no proposed document draft to discard.'};
+    delete s.documentDraft;
+    return {summary:'Discarded the proposed document draft. Saved drafts are unchanged.'};
+  }
   if(w.screen&&!w.screen.file)s.fileId=undefined;
   if(w.screen&&!w.screen.document)s.documentId=s.threadId=s.threads=undefined;
   if(w.screen?.file||w.screen?.document){
@@ -341,8 +392,7 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
     if(!requestedFiles||requestedFiles.length<2||requestedFiles.length>6)
       return {summary:'List files first. Choose two to six by number, such as check files one and two.'};
     const rows=await files(w);
-    const resolveFile=(list:Data[],n:string)=>chooseIndex(n)===undefined?
-      named(list,fileName(n),'name',true):indexed(list,n,s.files,'fileId');
+    const resolveFile=(list:Data[],n:string)=>artifactTarget(s,list,n,'files');
     const selected=requestedFiles.map(n=>resolveFile(rows,n)).filter((f):f is Data=>!!f);
     const fileIds=selected.map(f=>f.fileId);
     if(selected.length!==requestedFiles.length||new Set(fileIds).size!==selected.length)
@@ -524,6 +574,8 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
       if(before)return {summary:'Save or discard the proposed file draft first.'};
       return coordinatedDraft(w,'propose',{fileIds:[current.fileId],instruction:content(supplied.text,400),expectedTaskRevision:revision});
     }
+    const conflict=fileProposalConflict(w,s,current.fileId);
+    if(conflict)return conflict;
     if(before)compareFile(current,before.file);
     const base=before?.text??current.text;
     const text=writing?(operation==='replace'?supplied.text:base+(base&&!/[\r\n]$/.test(base)?'\n':'')+supplied.text):
@@ -540,6 +592,8 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(undoFile){
     const undo=s.undo;
     if(!undo)return {summary:'There is no recent voice draft change to undo.'};
+    const conflict=fileProposalConflict(w,s,undo.fileId);
+    if(conflict)return conflict;
     const current=await w.call('file.open',{fileId:undo.fileId});
     if(current.draftRevision!==undo.revision)stale();
     return stageFile(w,s,current,undo.before,await taskRevision(w));
@@ -562,6 +616,8 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(undoDoc){
     const undo=s.documentUndo;
     if(!undo)return {summary:'There is no recent voice document draft change to undo.'};
+    const conflict=documentProposalConflict(s,undo.documentId);
+    if(conflict)return conflict;
     const current=await w.call('document.get',{documentId:undo.documentId}),draft=await editableDocument(w,current);
     if(!draft||draft.draftId!==undo.draftId||draft.revision!==undo.revision)stale();
     const content=(blocks:Data[])=>editableText(blocks).map(block=>block.text).join('\n\n');
@@ -581,7 +637,8 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
 
   const namedAppend=appendNamedDoc?split(appendNamedDoc[1],nameAndText):undefined;
   if(appendNamedDoc&&!namedAppend)return {summary:'Name the document and say “saying” before the paragraph.'};
-  const requested=openDoc?.[3]??namedAppend?.target;
+  if(readDraft&&!s.documentId)return {summary:'Open the intended document first, then say read document draft.'};
+  const requested=openDoc?openDoc[1]:namedAppend?.target;
   const d=await document(w,s,requested);
   if(openDoc||readDraft){
     const draft=readDraft?await editableDocument(w,d):undefined;
@@ -591,8 +648,10 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
       detail:shown(text,cap),tab:'documents',display:{kind:'document',documentId:d.documentId,revision:d.revision,...(draft?{draftId:draft.draftId,draftRevision:draft.revision}:{})}};
   }
   if(appendDoc||replaceParagraph||namedAppend){
+    const conflict=documentProposalConflict(s,d.documentId);
+    if(conflict)return conflict;
     const draft=await editableDocument(w,d);
-    const prior=s.documentDraft?.document.documentId===d.documentId?s.documentDraft:undefined;
+    const prior=s.documentDraft;
     if(prior&&(documentBasis(d)!==documentBasis(prior.document)||draftBasis(draft)!==draftBasis(prior.draft)))stale();
     const blocks:Data[]=prior?.blocks??draft?.blocks??d.blocks;
     let next:Data[],change:string;

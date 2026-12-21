@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {closeSync,constants,fstatSync,lstatSync,openSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
-import type {teamClient} from './client.ts';
+import {matchesOfflineView,type teamClient} from './client.ts';
 import {teamOrigin} from './endpoint.ts';
 import {checkJournalSchema,journalSchema,type RegistrationWitness} from './registration-witness.ts';
 
@@ -34,6 +34,9 @@ const hash=(...values:string[])=>createHash('sha256').update(JSON.stringify(valu
 type Scope=Pick<Session,'incarnation'|'policyVersion'|'visibilityVersion'>;
 const sameScope=(a:Scope,b:Scope)=>a.incarnation===b.incarnation&&a.policyVersion===b.policyVersion&&a.visibilityVersion===b.visibilityVersion;
 const scope=(a:Session)=>[a.incarnation,a.policyVersion,a.visibilityVersion].join(':');
+// Do not let a legacy open downgrade a snapshot verified by a newer
+// service. Ordinary command and managed board scopes remain unchanged.
+const projectionScope=(a:Session)=>scope(a)+(a.offlineView===undefined?'':':offline-v1');
 function resolutionProof(value:unknown):ResolutionProof{
   must(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===3);
   const {outcome,evidenceId,revision}=value as Record<string,unknown>;
@@ -134,7 +137,9 @@ export function openTeamDevice(settings:Settings){
     signal?.throwIfAborted();
     must(!closed,'DEVICE_CLOSED');
     must(current(),'CONTINUITY');
-    must([a.orgId,a.principalId,a.deviceId,a.incarnation].every(uuid)&&counter(a.visibilityVersion)&&counter(a.policyVersion),'INVALID_BINDING');
+    must([a.orgId,a.principalId,a.deviceId,a.incarnation].every(uuid)&&counter(a.visibilityVersion)&&counter(a.policyVersion)&&
+      (a.publicationReview===undefined||a.publicationReview===1)&&
+      (a.offlineView===undefined||typeof a.offlineView==='string'&&/^[a-f0-9]{64}$/.test(a.offlineView)),'INVALID_BINDING');
     const destination=hash(origin,a.orgId,a.principalId,a.deviceId);
     db.prepare('UPDATE device SET destinationRef=? WHERE id=1 AND destinationRef IS NULL').run(destination);
     wrongProfile=meta().destinationRef!==destination;
@@ -278,13 +283,25 @@ export function openTeamDevice(settings:Settings){
           if(!page.hasMore)break;
         }
       }
-      const current=await open();
-      must(sameScope(current,session),'RESYNC_REQUIRED');
+      const renewed=await open();
+      must(projectionScope(renewed)===projectionScope(session)&&cursor,'RESYNC_REQUIRED');
+      if(renewed.offlineView===undefined){
+        // Legacy open does not attest the visible set. The last pull cursor
+        // binds the entire snapshot to the issuer's full actor stamp. Audit
+        // that stamp after open and require an unchanged event boundary.
+        const proof=await client.call('sync/pull',{cursor});
+        must(!closed&&current(),'CONTINUITY');
+        must(sameScope(renewed,proof as Session)&&proof.hasMore===false&&
+          Array.isArray(proof.events)&&proof.events.length===0&&typeof proof.cursor==='string'&&
+          proof.cursor.length>0&&proof.cursor.length<=256&&!seen.has(proof.cursor),'RESYNC_REQUIRED');
+        cursor=proof.cursor;
+      }
       tx(()=>{
         const original=meta();
         must(original.generation===stamp.generation&&original.cursor===stamp.cursor,'CONCURRENT_REFRESH');
         must(cursor);
-        db.prepare('UPDATE device SET generation=?,cursor=?,scope=? WHERE id=1').run(generation,cursor,scope(current));
+        db.prepare('UPDATE device SET generation=?,cursor=?,scope=? WHERE id=1').run(generation,cursor,projectionScope(renewed));
+        if(renewed.offlineView!==undefined)must(matchesOfflineView(renewed,historical()),'RESYNC_REQUIRED');
         db.prepare('DELETE FROM projection WHERE generation<>?').run(generation);
       });
       return historical();
@@ -295,7 +312,7 @@ export function openTeamDevice(settings:Settings){
   }
   async function refreshAll(){
     const session=await open();
-    const delta=meta().scope===scope(session)&&!!meta().cursor;
+    const delta=meta().scope===projectionScope(session)&&!!meta().cursor;
     try{return await stage(session,!delta);}
     catch(error){
       if(!delta||!(error instanceof Error)||error.message!=='RESYNC_REQUIRED')throw error;
@@ -303,28 +320,38 @@ export function openTeamDevice(settings:Settings){
     }
   }
   const refresh=()=>refreshing??=serial(refreshAll).finally(()=>{refreshing=undefined;});
+  // Check only project references, never send a stored label or use this
+  // lookup as permission to populate, extend or replay the projection.
+  async function lifecyclePage(session:Session,page:string[],signal?:AbortSignal){
+    must(page.length<=40&&page.every(uuid));
+    signal?.throwIfAborted();
+    const result=await client.call('sync/lifecycle',{projectIds:page});
+    signal?.throwIfAborted();
+    must(!closed&&current(),'CONTINUITY');
+    must(sameScope(session,result as Session)&&Array.isArray(result.projects)&&result.projects.length===page.length);
+    const rows=result.projects;
+    return page.map((projectId,index):{projectId:string;state:string;revision?:string}=>{
+      const row=rows[index];
+      must(row?.projectId===projectId&&Object.keys(row).every(k=>['projectId','state','revision'].includes(k)));
+      if(row.state==='NOT_AVAILABLE')return {projectId,state:row.state};
+      must(['active','archived'].includes(row.state)&&counter(row.revision));
+      return {projectId,state:row.state,revision:row.revision};
+    });
+  }
+  async function readLifecycle(session:Session,ids:string[],signal?:AbortSignal){
+    must(ids.every(uuid));
+    const statuses:{projectId:string;state:string;revision?:string}[]=[];
+    for(let i=0;i<ids.length;i+=40)statuses.push(...await lifecyclePage(session,ids.slice(i,i+40),signal));
+    const after=await open(signal);
+    must(sameScope(after,session)&&after.offlineView===session.offlineView,'RESYNC_REQUIRED');
+    return statuses;
+  }
   function lifecycle(links:string[]=[],single=false){
     return serial(async()=>{
       const session=await open();
-      must(links.every(uuid));
       const local=single?[]:db.prepare("SELECT projectId FROM journal WHERE phase='installed' ORDER BY projectId").all().map(row=>String(row.projectId));
       const ids=[...new Set([...local,...links])];
-      const statuses:{projectId:string;state:string;revision?:string}[]=[];
-      for(let i=0;i<ids.length;i+=40){
-        const page=ids.slice(i,i+40),result=await client.call('sync/lifecycle',{projectIds:page});
-        must(sameScope(session,result as Session)&&Array.isArray(result.projects)&&result.projects.length===page.length);
-        const rows=result.projects;
-        page.forEach((projectId,index)=>{
-          const row=rows[index];
-          must(row?.projectId===projectId);
-          if(row.state==='NOT_AVAILABLE')statuses.push({projectId,state:row.state});
-          else{
-            must(['active','archived'].includes(row.state)&&counter(row.revision));
-            statuses.push({projectId,state:row.state,revision:row.revision});
-          }
-        });
-      }
-      must(sameScope(await open(),session),'RESYNC_REQUIRED');
+      const statuses=await readLifecycle(session,ids);
       // A lifecycle lookup cannot be used to populate a projection. On loss
       // of visibility remove historical labels and require a fresh snapshot.
       if(statuses.some(r=>r.state!=='active'))tx(()=>{
@@ -395,15 +422,41 @@ export function openTeamDevice(settings:Settings){
       finally{snapshotId='';}
     });
   }
-  const status=(signal?:AbortSignal)=>serial(async()=>{
+  // An explicit connection report observes exactly one open. It must not
+  // read the journal, query project visibility or load retained labels.
+  const connection=(signal?:AbortSignal)=>serial(async()=>{
     // A dismissed check may still have been waiting behind another team
     // request. Do not start an open or disturb valid history in that case.
     signal?.throwIfAborted();
-    // An operator can restart this profile with a different token. Establish
-    // the actor and device before handing even historical fields to a client.
     const session=await open(signal);
     signal?.throwIfAborted();
-    return {pending:pending(),historical:meta().scope===scope(session)?historical():[],
+    return {recovery:client.recovery?.(session)};
+  });
+  const status=(signal?:AbortSignal)=>serial(async()=>{
+    signal?.throwIfAborted();
+    const session=await open(signal);
+    signal?.throwIfAborted();
+    // The same device can rejoin with changed project membership and
+    // unchanged issuer counters. Revalidate each exact historical revision
+    // before returning any labels. Leave the durable snapshot untouched.
+    const saved=meta().scope;
+    const retained=saved===projectionScope(session)||saved===scope(session)?historical():[];
+    must(retained.every(row=>uuid(row.projectId)&&counter(row.revision)&&label(row.shareLabel)));
+    let visible:typeof retained=[];
+    if(session.offlineView!==undefined){
+      if(matchesOfflineView(session,retained))visible=retained;
+    }else if(retained.length&&retained.length<=40){
+      // A legacy open can miss a membership change. Only reveal rows
+      // confirmed on both sides of that open, each in one atomic page.
+      const live=await readLifecycle(session,retained.map(row=>row.projectId),signal);
+      visible=retained.filter((row,index)=>live[index].state==='active'&&live[index].revision===row.revision);
+      if(visible.length){
+        const verified=await lifecyclePage(session,visible.map(row=>row.projectId),signal);
+        visible=visible.filter((row,index)=>verified[index].state==='active'&&verified[index].revision===row.revision);
+      }
+      signal?.throwIfAborted();
+    }
+    return {pending:pending(),historical:visible,
       ...(client.recovery&&{recovery:client.recovery(session)})};
   });
   // An explicit shared command is never queued, replayed or projected locally.
@@ -451,7 +504,7 @@ export function openTeamDevice(settings:Settings){
   }
   // Keep only authority coordinates. Queue time and the identity check count
   // against the original lease. A later refresh cannot renew an enqueued write.
-  const boardViews=new Map<string,{revision:string;view:string;until:number}>();
+  const boardViews=new Map<string,{revision:string;view:string;until:number;publicationReview:boolean}>();
   function board(projectId:string,action:string,input:Record<string,unknown>,requestId:string,contextId:string,publishReview=true,checkRead?:()=>void){
     must(publishReview||action==='list');
     const key=JSON.stringify([contextId,projectId]);
@@ -460,6 +513,7 @@ export function openTeamDevice(settings:Settings){
     const {expectedView,...command}=input;
     return serial(async()=>{
       must(uuid(projectId)&&uuid(requestId)&&['list','assign','handoff','propose','promote','withdraw','pattern'].includes(action));
+      must(!Object.hasOwn(command,'publicationReview'));
       if(action!=='list'){
         must(review&&review===boardViews.get(key)&&review.view===expectedView&&
           review.revision===command.expectedRevision&&performance.now()<review.until,'RESYNC_REQUIRED');
@@ -470,38 +524,55 @@ export function openTeamDevice(settings:Settings){
       const active=()=>!closed&&(!settings.activeContext||settings.activeContext(contextId));
       must(active(),'INVALID_CONTEXT');
       if(action!=='list')must(review&&expectedView===scope(before)&&start<review.until,'RESYNC_REQUIRED');
+      // A capability acquired after review cannot upgrade the old view.
+      // Pin the protocol on each request too, in case replicas differ.
+      const publicationReview=before.publicationReview===1;
+      if(action==='promote')must(review?.publicationReview&&publicationReview,'RESYNC_REQUIRED');
+      if(publicationReview&&(action==='promote'||action==='list'))command.publicationReview=1;
       checkRead?.();
       const path='projects/'+projectId+'/work/'+action;
       const value=await client.call(path,command,requestId);
       checkRead?.();
       const after=await open();
       must(active()&&sameScope(before,after)&&sameScope(after,value as Session),'RESYNC_REQUIRED');
-      const {incarnation,policyVersion,visibilityVersion,validForMs,...body}=value;
+      const {incarnation,policyVersion,visibilityVersion,validForMs,publicationReview:advertised,...body}=value;
       if(action!=='list')return body;
+      must(advertised===before.publicationReview&&advertised===after.publicationReview,'RESYNC_REQUIRED');
       must(typeof body.revision==='string'&&['tasks','knowledge','audit','memberIds','teamIds','sources','roles'].every(k=>Array.isArray(body[k])));
       must(typeof validForMs==='number'&&Number.isSafeInteger(validForMs)&&validForMs>0&&validForMs<=12000);
       const recheckedAt=performance.now(),expires=start+Math.min(validForMs,5000);
       must(recheckedAt<expires,'RESYNC_REQUIRED');
       // Actor versions alone do not cover a board correction or source withdrawal.
       checkRead?.();
-      const latest=await client.call(path,{});
+      const latest=await client.call(path,publicationReview?{publicationReview:1}:{});
       checkRead?.();
       must(active()&&sameScope(after,latest as Session),'RESYNC_REQUIRED');
       const {incarnation:checkedIncarnation,policyVersion:checkedPolicyVersion,visibilityVersion:checkedVisibilityVersion,
-        validForMs:checkedLifetime,...checked}=latest;
+        validForMs:checkedLifetime,publicationReview:verified,...checked}=latest;
       must(typeof checkedLifetime==='number'&&Number.isSafeInteger(checkedLifetime)&&checkedLifetime>0&&checkedLifetime<=12000&&
-        isDeepStrictEqual(body,checked),'RESYNC_REQUIRED');
+        verified===advertised&&isDeepStrictEqual(body,checked),'RESYNC_REQUIRED');
+      if(!publicationReview){
+        // An older service can make a correction look like a new proposal
+        // by omitting its hidden predecessor. Only keep the viewer's own
+        // proposals and authorized publications. Never infer the missing ID.
+        must(Array.isArray(checked.knowledge)&&Array.isArray(checked.audit)&&Array.isArray(checked.roles));
+        const visible=checked.knowledge.filter(row=>row.status==='published'||row.authorId===after.principalId);
+        const identifiers=new Set(visible.map(row=>row.knowledgeId));
+        checked.knowledge=visible;
+        checked.audit=checked.audit.filter(row=>row.action!=='propose'||identifiers.has(row.knowledgeId)||row.actorId===after.principalId);
+        if(checked.roles.includes('review'))checked.publicationReviewUnavailable=true;
+      }
       const until=Math.min(submitted+5000,expires,recheckedAt+Math.min(checkedLifetime,5000));
       const remaining=Math.floor(until-performance.now());
       must(remaining>0,'RESYNC_REQUIRED');
       for(const [k,v] of boardViews)if(v.until<=performance.now())boardViews.delete(k);
       if(publishReview){
         if(boardViews.size>=64)boardViews.delete(boardViews.keys().next().value!);
-        boardViews.set(key,{view:scope(after),revision:body.revision,until});
+        boardViews.set(key,{view:scope(after),revision:body.revision,until,publicationReview});
       }
       return {...checked,principalId:after.principalId,validForMs:remaining,incarnation,policyVersion,visibilityVersion};
     });
   }
-  return {board,directory,preview,confirm,recover,pending,isBound,refresh,historical,lifecycle,journalId,verifyRegistrations,installed,status,resolutions,resolutionDetail,resolveCase,
+  return {board,directory,preview,confirm,recover,pending,isBound,refresh,historical,lifecycle,journalId,verifyRegistrations,installed,status,connection,resolutions,resolutionDetail,resolveCase,
     close(){if(!closed){closed=true;previews.clear();boardViews.clear();client.clear?.();db.close();}}};
 }

@@ -1,6 +1,52 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+// These are logical names from the private file list. Never resolve them
+// against a folder or use them to infer a checkout for another repository.
+enum DeliverySnapshotPaths {
+    static func roots(_ names:[String]) -> [String] {
+        guard let first = names.first, names.count <= 10,
+              names.allSatisfy({ !$0.hasPrefix("/") && !$0.hasSuffix("/") && !$0.contains("//") }) else { return [] }
+        var result = [String]()
+        for index in first.indices where first[index] == "/" {
+            let root = String(first[..<index])
+            guard !root.isEmpty, names.allSatisfy({ repositoryPath($0,root:root) != nil }) else { break }
+            result.append(root)
+        }
+        return result
+    }
+
+    static func repositoryPath(_ snapshot:String,root:String) -> String? {
+        if root.isEmpty { return snapshot }
+        let prefix = root + "/"
+        guard snapshot.utf8.starts(with:prefix.utf8), snapshot.utf8.count > prefix.utf8.count else { return nil }
+        return String(snapshot.dropFirst(prefix.count))
+    }
+
+    static func snapshot(_ path:String,root:String) -> String {
+        root.isEmpty ? path : root + "/" + path
+    }
+
+    static func label(_ path:String,root:String) -> String {
+        root.isEmpty ? path : snapshot(path,root:root) + " → " + path
+    }
+}
+
+private struct DeliveryPathList: View {
+    let root:String
+    let paths:[String]
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text("Private snapshot → Repository path").font(.subheadline.bold())
+            ForEach(paths.indices,id:\.self) { index in
+                Text(verbatim:DeliverySnapshotPaths.label(paths[index],root:root))
+                    .font(.callout.monospaced()).textSelection(.enabled)
+            }
+        }
+    }
+}
+
 private struct ReviewPatchDocument: FileDocument {
     static var readableContentTypes: [UTType] { [UTType(filenameExtension: "patch") ?? .plainText] }
     let data: Data
@@ -37,6 +83,8 @@ private struct ReviewedPatchView: View {
     @State private var filename = ""
     @State private var notice = ""
 
+    private var bundle:Record { draft.obj("bundle") }
+    private var mapped:Bool { bundle["snapshotRoot"] != nil }
     private var target: Record {
         ["deliveryId":draft.str("deliveryId"), "proofId":draft.obj("proof").str("proofId"),
          "expectedTaskRevision":c.revision, "expectedRevision":draft.str("revision")]
@@ -48,7 +96,7 @@ private struct ReviewedPatchView: View {
         if save { fields["previewDigest"] = shown.str("previewDigest") }
         let recover = partial || (save && shown["recovery"] as? Bool == true)
         if recover {
-            guard !comparison.str("comparisonId").isEmpty else { return }
+            guard !mapped, !comparison.str("comparisonId").isEmpty else { return }
             fields["comparisonId"] = comparison.str("comparisonId")
             if save { fields["confirmId"] = shown.str("confirmId") }
         }
@@ -62,6 +110,17 @@ private struct ReviewedPatchView: View {
             } else {
                 result = try await c.call("delivery.patch", fields, task:true)
             }
+            if mapped {
+                let expected = bundle.rows("files"), paths = result.rows("files")
+                guard result["checkoutComparisonAllowed"] as? Bool == false, result["snapshotRoot"] == nil,
+                      result["recovery"] == nil, result.str("direction") == direction,
+                      result.str("deliveryId") == draft.str("deliveryId"), result.str("revision") == draft.str("revision"),
+                      result.str("proofId") == draft.obj("proof").str("proofId"),
+                      result.str("bundleDigest") == bundle.str("bundleDigest"),
+                      !expected.isEmpty, paths.count == expected.count,
+                      zip(expected,paths).allSatisfy({ file,row in file.str("name").utf8.elementsEqual(row.str("name").utf8) })
+                else { throw BridgeError.failed }
+            }
             if !save { preview = result; return }
             guard !shown.isEmpty, !result.str("text").isEmpty,
                   result.str("text").utf8.elementsEqual(shown.str("text").utf8),
@@ -74,6 +133,7 @@ private struct ReviewedPatchView: View {
     }
 
     private func compare(confirm: Bool = false) {
+        guard !mapped else { return }
         var fields = target
         if confirm {
             guard !comparison.str("consentId").isEmpty else { return }
@@ -90,12 +150,19 @@ private struct ReviewedPatchView: View {
         Panel {
             Text("Git patch").font(.headline)
             Text("Review the code, paths and surrounding lines before saving a private copy. Rig leaves your checkout untouched.")
+            if mapped {
+                Text("Both patch directions use repository paths. The private prefix stays out of patch paths. Checkout comparison is unavailable.")
+                    .font(.callout)
+                DeliveryPathList(root:bundle.str("snapshotRoot"),paths:bundle.rows("files").map { $0.str("name") })
+            }
             HStack {
                 Button("Preview patch") { patch("forward") }.accessibilityIdentifier("rig.delivery.patchForward")
                 Button("Preview reverse patch") { patch("reverse") }.accessibilityIdentifier("rig.delivery.patchReverse")
-                Button("Compare project files") { compare() }.accessibilityIdentifier("rig.delivery.compareFiles")
+                if !mapped {
+                    Button("Compare project files") { compare() }.accessibilityIdentifier("rig.delivery.compareFiles")
+                }
             }
-            if !comparison.str("consentId").isEmpty {
+            if !mapped, !comparison.str("consentId").isEmpty {
                 Text("Read these files once? Permission expires in one minute.")
                 Text(verbatim:comparison.str("root")).textSelection(.enabled)
                 ForEach(comparison["paths"] as? [String] ?? [],id:\.self) { Text(verbatim:$0) }
@@ -103,7 +170,7 @@ private struct ReviewedPatchView: View {
                     Button("Read and compare") { compare(confirm:true) }.accessibilityIdentifier("rig.delivery.compareConfirm")
                     Button("Cancel") { comparison = [:] }
                 }
-            } else if !comparison.isEmpty {
+            } else if !mapped, !comparison.isEmpty {
                 Text("Selected contents only. Git history and file modes were outside this check.").font(.caption)
                 AdaptiveRows(rows:comparison.rows("files")) { file in
                     Text(verbatim:file.str("name")+" · "+file.str("state"))
@@ -167,7 +234,11 @@ struct AdaptiveDeliveryView: View {
     @State private var requirement: Pin?
     @State private var predecessor: Pin?
     @State private var refreshID = UUID()
-    @State private var selected = Set<String>()
+    @State private var selected = [String:String]()
+    @State private var snapshotRoot = ""
+    @State private var draftPins = [String:String]()
+    @State private var draftTaskRevision = ""
+    @State private var selectionNotice = ""
     @State private var draft:Record = [:]
     @State private var repo = ""
     @State private var base = ""
@@ -196,7 +267,43 @@ struct AdaptiveDeliveryView: View {
     }
     private var refreshRequired:Bool { needsDeliveryCheck || checksExpired }
 
-    private var changes:[Record] { files.filter { ["source","contract","ci","test"].contains($0.str("kind")) && $0["changed"] as? Bool == true && $0["conflict"] as? Bool != true } }
+    private var changes:[Record] { files.filter { ["source","contract","ci","test"].contains($0.str("kind")) &&
+        $0["hasDraft"] as? Bool == true && $0["changed"] as? Bool == true && $0["conflict"] as? Bool == false } }
+    private var selectedNames:[String] {
+        changes.filter { selected[$0.str("fileId")] != nil }.map { $0.str("name") }
+    }
+    private var canPrepare:Bool {
+        draftTaskRevision == c.revision && (1...10).contains(selected.count) &&
+        selected.allSatisfy { draftPins[$0.key] == $0.value } &&
+        (snapshotRoot.isEmpty || DeliverySnapshotPaths.roots(selectedNames).contains(snapshotRoot))
+    }
+    private func refreshDrafts(_ snapshots:Record) {
+        defer { if selected.isEmpty { snapshotRoot = "" } }
+        files = snapshots.rows("files")
+        let offer = snapshots.obj("deliveryDraftPins")
+        draftPins = [:]
+        draftTaskRevision = ""
+        selectionNotice = offer.isEmpty ? "Update the local daemon to prepare a bundle from exact draft revisions." :
+            "The task or draft list could not be verified. Reopen the task and refresh the selection."
+        guard let version = offer["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
+              !c.revision.isEmpty, offer.str("taskRevision") == c.revision,
+              let rows = offer["files"] as? [Record], rows.count == changes.count else { selected = [:]; return }
+        var pins = [String:String]()
+        for row in rows {
+            let id = row.str("fileId"), pin = row.str("pin")
+            guard !id.isEmpty, pins[id] == nil, pin.range(of:#"^[a-f0-9]{64}\z"#, options:.regularExpression) != nil
+            else { selected = [:]; return }
+            pins[id] = pin
+        }
+        guard Set(changes.map { $0.str("fileId") }) == Set(pins.keys) else { selected = [:]; return }
+        draftPins = pins
+        draftTaskRevision = c.revision
+        selectionNotice = ""
+        if selected.contains(where: { pins[$0.key] != $0.value }) {
+            selected = [:]
+            selectionNotice = "A selected draft changed or is unavailable. Check the current files and choose all drafts again."
+        }
+    }
     private func lines(_ s:String) -> [String] { s.components(separatedBy:.newlines).map { $0.trimmingCharacters(in:.whitespaces) }.filter { !$0.isEmpty } }
     private func load() async throws {
         refreshID = UUID()
@@ -206,7 +313,7 @@ struct AdaptiveDeliveryView: View {
         predecessors = deliveries.rows("predecessors").filter {
             !$0.str("deliveryId").isEmpty && !$0.str("proofId").isEmpty
         }
-        files = snapshots.rows("files")
+        refreshDrafts(snapshots)
     }
     private func bindAssessment(_ r:Record) {
         panelReviewExpiry = nil
@@ -233,7 +340,7 @@ struct AdaptiveDeliveryView: View {
         repo = r.obj("bundle").str("repository"); base = r.obj("bundle").str("base"); head = r.obj("bundle").str("head")
         policy = r.obj("ci").obj("policy").str("fileId"); ci = r.obj("ci").obj("source").str("fileId")
         release = r.obj("release").obj("source").str("fileId"); metrics = Set(r.obj("release").rows("metrics").map { $0.str("fileId") })
-        selected = []; editing = r.isEmpty; review = false
+        selected = [:]; snapshotRoot = ""; editing = r.isEmpty; review = false
         requirement = nil; predecessor = nil
     }
 
@@ -382,6 +489,53 @@ struct AdaptiveDeliveryView: View {
         }
         if draft.isEmpty || editing { editor } else { detail }
     }
+    @ViewBuilder private var draftPicker:some View {
+        if !selectionNotice.isEmpty { Text(verbatim:selectionNotice).foregroundStyle(.orange) }
+        if !draftTaskRevision.isEmpty && draftTaskRevision != c.revision {
+            Text("The task changed. Refresh the draft list before preparing a bundle.").foregroundStyle(.orange)
+        }
+        if changes.isEmpty { Text("Save a changed source, test, contract or CI draft in Files to prepare a delivery.").foregroundStyle(.secondary) }
+        AdaptiveRows(rows:changes) { f in
+            let id = f.str("fileId"), pin = draftPins[id]
+            Toggle(isOn:Binding(get:{ pin != nil && selected[id] == pin },set:{ on in
+                guard let pin, draftPins[id] == pin, draftTaskRevision == c.revision else { return }
+                selected[id] = on ? pin : nil
+                selectionNotice = snapshotRoot.isEmpty ? "" : "The selection changed. Choose the snapshot directory again to shorten the paths."
+                snapshotRoot = ""
+            })) {
+                Text(verbatim:f.str("name")+" · Snapshot "+f.str("revision")+" · Draft "+f.str("draftRevision"))
+            }.disabled(pin == nil || draftTaskRevision != c.revision || (selected.count >= 10 && selected[id] == nil))
+        }
+        if !selected.isEmpty { pathPicker }
+    }
+    @ViewBuilder private var pathPicker:some View {
+        let names = selectedNames, roots = DeliverySnapshotPaths.roots(names), selection = selected
+        if !roots.isEmpty {
+            Picker("Private snapshot directory",selection:Binding(get:{ snapshotRoot },set:{ root in
+                guard selection == selected, draftTaskRevision == c.revision,
+                      root.isEmpty || roots.contains(root) else { return }
+                snapshotRoot = root
+                selectionNotice = ""
+            })) {
+                Text("Keep full paths").tag("")
+                ForEach(roots,id:\.self) { root in Text(verbatim:"Remove " + root + "/").tag(root) }
+            }.disabled(draftTaskRevision != c.revision)
+                .accessibilityIdentifier("rig.delivery.snapshotRoot")
+        } else if names.count > 1, names.contains(where:{ $0.contains("/") }) {
+            Text("These drafts share no directory. The patch will use their full paths.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        if !snapshotRoot.isEmpty {
+            let paths = names.compactMap { DeliverySnapshotPaths.repositoryPath($0,root:snapshotRoot) }
+            if paths.count == selected.count {
+                DeliveryPathList(root:snapshotRoot,paths:paths)
+                Text("This mapping stays with the delivery and its repairs. Review privately or export a portable patch. Checkout comparison is unavailable.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text("The directory no longer matches every selected file. Reselect the drafts.").foregroundStyle(.orange)
+            }
+        }
+    }
     private var editor:some View {
         Panel {
             Text(draft.isEmpty ? "Prepare a private delivery" : "Edit delivery notes").font(.headline)
@@ -392,12 +546,10 @@ struct AdaptiveDeliveryView: View {
             if draft.isEmpty {
                 TextField("Repository label (owner/repository)",text:$repo)
                 HStack { TextField("Base ref",text:$base); TextField("Head ref",text:$head) }
-                if changes.isEmpty { Text("Save a changed source, test, contract or CI draft in Files to prepare a delivery.").foregroundStyle(.secondary) }
-                AdaptiveRows(rows:changes) { f in
-                    let id = f.str("fileId")
-                    Toggle(f.str("name"),isOn:Binding(get:{ selected.contains(id) },set:{ if $0 { selected.insert(id) } else { selected.remove(id) } }))
-                }
+                draftPicker
                 linkPickers
+            } else if let root = draft.obj("bundle")["snapshotRoot"] as? String {
+                DeliveryPathList(root:root,paths:draft.obj("bundle").rows("files").map { $0.str("name") })
             }
             TextField("Plan summary",text:$summary,axis:.vertical)
             TextField("Proposed checks, one per line",text:$checks,axis:.vertical)
@@ -412,11 +564,17 @@ struct AdaptiveDeliveryView: View {
                     var fields:Record = ["plan":deliveryPlan,
                                          "critique":["findings":lines(findings),"openQuestions":lines(questions)],
                                          "pr":["title":title,"body":bodyText,"rollback":rollback]]
-                    if draft.isEmpty { fields = fields.plus(["repository":repo,"base":base,"head":head,"fileIds":selected.sorted()]) }
+                    if draft.isEmpty {
+                        guard canPrepare else { return }
+                        let pins = selected.sorted { $0.key < $1.key }.map { ["fileId":$0.key,"pin":$0.value] }
+                        fields = fields.plus(["repository":repo,"base":base,"head":head,
+                                              "fileIds":selected.keys.sorted(),"draftPins":pins])
+                        if !snapshotRoot.isEmpty { fields["snapshotRoot"] = snapshotRoot }
+                    }
                     save(draft.isEmpty ? "prepare" : "update",fields)
                 }.disabled([title,bodyText,rollback,summary].contains { $0.isEmpty } ||
                     !draft.isEmpty && (refreshRequired || draft["canReviseEvidence"] as? Bool != true) ||
-                    draft.isEmpty && (selected.isEmpty || repo.isEmpty || base.isEmpty || head.isEmpty || missingRequirement || missingPredecessor))
+                    draft.isEmpty && (!canPrepare || repo.isEmpty || base.isEmpty || head.isEmpty || missingRequirement || missingPredecessor))
                 .buttonStyle(.borderedProminent)
                 if !draft.isEmpty { Button("Cancel") { resetFields(draft) } }
             }
@@ -491,12 +649,19 @@ struct AdaptiveDeliveryView: View {
                 }
                 Text(verbatim:[repo,base,head].filter { !$0.isEmpty }.joined(separator:" · "))
                 if draft.str("status") != "unavailable" {
+                    if let root = draft.obj("bundle")["snapshotRoot"] as? String {
+                        Text(verbatim:"Private snapshot → Repository path · Remove " + root + "/")
+                            .font(.subheadline.bold())
+                        Text("Private review and portable patches only. This mapping does not identify a checkout.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     savedLinks
                     Text(verbatim:summary); Text(verbatim:bodyText).textSelection(.enabled)
                     LabeledContent("Rollback",value:rollback)
                     ForEach(rows.indices,id:\.self) { index in
                         let f = rows[index]
-                        PanelDisclosure(page:.delivery,title:"Change \(index+1) of \(fact.count) · " + f.str("name"),
+                        let label = DeliverySnapshotPaths.label(f.str("name"),root:draft.obj("bundle").str("snapshotRoot"))
+                        PanelDisclosure(page:.delivery,title:"Change \(index+1) of \(fact.count) · " + label,
                                         fact:fact,entity:refreshID,position:index+1,expiry:expiry) {
                             Text(verbatim:f.str("diff")).font(.body.monospaced()).textSelection(.enabled)
                         }.id(refreshID.uuidString + "-" + String(index))
@@ -536,7 +701,7 @@ struct AdaptiveDeliveryView: View {
             }
             if fact.state == .reviewed {
                 ReviewedPatchView(c:c,draft:draft).id(draft.obj("proof").str("proofId"))
-                if let checkout = SelectedCheckoutView(c:c,draft:draft) {
+                if draft.obj("bundle")["snapshotRoot"] == nil, let checkout = SelectedCheckoutView(c:c,draft:draft) {
                     checkout.id(checkout.identity + [refreshID.uuidString])
                 }
             }
@@ -668,7 +833,8 @@ private struct AdaptiveVerificationView: View {
                     Text("Step limit   \(manifest.obj("policy").int("maxSteps"))").font(.callout)
                     Text(verbatim:manifest.str("manifestDigest")).textSelection(.enabled).font(.caption.monospaced())
                     AdaptiveRows(rows:manifest.obj("reversal").rows("files")) { file in
-                        DisclosureGroup("Reversal · "+file.str("path")) { Text(verbatim:file.str("diff")).textSelection(.enabled) }
+                        let label = DeliverySnapshotPaths.label(file.str("path"),root:draft.obj("bundle").str("snapshotRoot"))
+                        DisclosureGroup("Reversal · "+label) { Text(verbatim:file.str("diff")).textSelection(.enabled) }
                     }
                     ForEach(simulationChecks) { check in
                         Picker(check.stage.capitalized+" · "+check.checkID,
@@ -704,7 +870,8 @@ private struct AdaptiveVerificationView: View {
                 }
                 SuppliedAttemptView(c:c, target:target, policy:manifest.obj("policy"), evidence:evidence.sorted(),
                                     manualComparison:!previousDelivery.isEmpty && draft.obj("repair").isEmpty,
-                                    reviewDigest:draft.str("reviewDigest"), runnerSave:$runnerSave,didRepair:didRepair) {
+                                    reviewDigest:draft.str("reviewDigest"),bundle:draft.obj("bundle"),
+                                    runnerSave:$runnerSave,didRepair:didRepair) {
                     // Saving a conflicting sibling can invalidate a previously
                     // passing report selection without changing its file IDs.
                     assessment = [:]
@@ -792,13 +959,14 @@ private struct AdaptiveVerificationView: View {
                             Text(verbatim: [row.str("trial"), row.str("stage"), row.str("checkId"), row.str("outcome")].joined(separator: " · "))
                             let diagnostic = row.obj("diagnostic")
                             if !diagnostic.isEmpty {
-                                Text(verbatim: "\(diagnostic.str("name")) line \(diagnostic.int("line")) · \(diagnostic.str("message"))")
+                                let label = DeliverySnapshotPaths.label(diagnostic.str("name"),root:draft.obj("bundle").str("snapshotRoot"))
+                                Text(verbatim: "\(label) line \(diagnostic.int("line")) · \(diagnostic.str("message"))")
                                     .font(.callout).foregroundStyle(.secondary)
                                 if allowed, steps <= limit, previousDelivery.isEmpty, draft.obj("repair").isEmpty, row.str("outcome") == "failed",
                                    ["candidate","withheld"].contains(row.str("stage")) {
                                     AdaptiveRepairView(c:c, fields:target.plus(["policy":manifest.obj("policy"),
                                         "evidenceFileIds":evidence.sorted(), "receiptId":row.str("receiptId"),
-                                        "assessmentDigest":assessment.str("assessmentDigest")]),didRepair:didRepair)
+                                        "assessmentDigest":assessment.str("assessmentDigest")]),bundle:draft.obj("bundle"),didRepair:didRepair)
                                         .id(assessment.str("assessmentDigest")+row.str("receiptId"))
                                 }
                             }
@@ -1061,6 +1229,7 @@ private struct AdaptiveTapImportView: View {
 private struct AdaptiveRepairView: View {
     let c: AdaptiveClient
     let fields: Record
+    let bundle: Record
     let didRepair: @MainActor (String) async throws -> Void
     private struct CodeReview {
         let route: AdaptiveCoordinatedChangeView.CodeRoute
@@ -1079,8 +1248,17 @@ private struct AdaptiveRepairView: View {
             text.utf8.elementsEqual(failure.str("original").utf8)
     }
 
+    private func matchesPath(_ result:Record) -> Bool {
+        guard bundle["snapshotRoot"] != nil else { return result["snapshotName"] == nil }
+        let root = bundle.str("snapshotRoot")
+        guard !root.isEmpty, result.str("previousBundleDigest") == bundle.str("bundleDigest"),
+              let file = bundle.rows("files").first(where:{ $0.str("fileId") == result.str("fileId") }),
+              !file.str("name").isEmpty, result.str("name").utf8.elementsEqual(file.str("name").utf8) else { return false }
+        return result.str("snapshotName").utf8.elementsEqual(DeliverySnapshotPaths.snapshot(file.str("name"),root:root).utf8)
+    }
+
     private func matchesFailure(_ result: Record) -> Bool {
-        result.int("version") == 1 &&
+        matchesPath(result) && result.int("version") == 1 &&
             result.str("previousDeliveryId") == fields.str("deliveryId") &&
             result.str("previousRevision") == fields.str("expectedRevision") &&
             result.str("assessmentDigest") == fields.str("assessmentDigest") &&
@@ -1160,12 +1338,13 @@ private struct AdaptiveRepairView: View {
                       detail.str("previousRevision") == fields.str("expectedRevision"),
                       detail.str("assessmentDigest") == fields.str("assessmentDigest"),
                       detail.str("receiptId") == fields.str("receiptId"),
-                      !detail.str("fileId").isEmpty, detail.int("line") > 0 else { throw BridgeError.failed }
+                      !detail.str("fileId").isEmpty, detail.int("line") > 0, matchesPath(detail) else { throw BridgeError.failed }
                 text = detail.str("original")
                 failure = detail
             } }
         } else {
-            Text(verbatim:"\(failure.str("stage")) · \(failure.str("checkId")) · \(failure.str("name")) line \(failure.int("line"))")
+            let path = DeliverySnapshotPaths.label(failure.str("name"),root:bundle.str("snapshotRoot"))
+            Text(verbatim:"\(failure.str("stage")) · \(failure.str("checkId")) · \(path) line \(failure.int("line"))")
             Text(verbatim:failure.str("diagnostic")).font(.callout).textSelection(.enabled)
             if let review {
                 reviewView(review)
@@ -1240,6 +1419,7 @@ private struct RunnerRecommendationView: View {
     let c: AdaptiveClient
     let target, result: Record
     let reviewDigest: String
+    let bundle: Record
     let didRepair: @MainActor (String) async throws -> Void
     @State private var observations: [Record] = []
     @State private var submitted = false
@@ -1304,7 +1484,7 @@ private struct RunnerRecommendationView: View {
             AdaptiveRows(rows:next.rows("repairs")) { item in
                 if matches(item,selection:item), !item.str("receiptId").isEmpty, !item.str("assessmentDigest").isEmpty {
                     Text(verbatim:"Failed receipt · " + item.str("receiptId")).textSelection(.enabled)
-                    AdaptiveRepairView(c:c, fields:item, didRepair:didRepair)
+                    AdaptiveRepairView(c:c, fields:item,bundle:bundle,didRepair:didRepair)
                         .id(item.str("assessmentDigest") + item.str("receiptId"))
                 }
             }
@@ -1341,6 +1521,7 @@ private struct SuppliedAttemptView: View {
     let evidence: [String]
     let manualComparison: Bool
     let reviewDigest: String
+    let bundle: Record
     @Binding var runnerSave:RunnerSaveState
     let didRepair: @MainActor (String) async throws -> Void
     let historyChanged: @MainActor () -> Void
@@ -1525,7 +1706,7 @@ private struct SuppliedAttemptView: View {
         }
         if permitted, result.str("resultStatus") == "matched" {
             RunnerRecommendationView(c:c, target:target, result:result, reviewDigest:reviewDigest,
-                                     didRepair:didRepair).id(reviewed.id)
+                                     bundle:bundle,didRepair:didRepair).id(reviewed.id)
         }
         if status == "unavailable" {
             Text("Saving is blocked until the saved history can be checked.").foregroundStyle(.orange)

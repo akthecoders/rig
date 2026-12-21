@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {authorizeSource, bytesDigest, type Data, type Identity} from '../server/team-access.ts';
+import {authorizeSource, bytesDigest, fixtureIdentity, type Data, type Identity} from '../server/team-access.ts';
 import {FixtureLedger} from '../server/ledger.ts';
 import {fresh, versions, type State, type Store} from '../server/team-state.ts';
 import {teamFixture} from '../server/teams.ts';
@@ -10,6 +10,22 @@ import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {recoverColdRehearsal, serviceRehearsal} from '../server/team-recovery.ts';
+
+test('startup retains disabled and expired devices without accepting invalid withdrawal records',()=>{
+  const now=Date.UTC(2026,11,20),project=randomUUID();
+  const actor={orgId:randomUUID(),principalId:randomUUID(),deviceId:randomUUID(),
+    credentialVersion:'1',visibilityVersion:'1',policyVersion:'1',
+    active:true,expiresAt:now+1000,roles:{[project]:['view']}};
+  assert.deepEqual(fixtureIdentity(actor,now),actor);
+  const disabled={...actor,active:false};
+  assert.deepEqual(fixtureIdentity(disabled,now),disabled);
+  assert.deepEqual(fixtureIdentity(actor,actor.expiresAt),disabled);
+  assert.equal(actor.active,true);
+  for(const bad of [{active:'false'},{active:null},{expiresAt:-1},{roles:{[project]:['publish']}},
+    {grants:[{}]},{teams:[{id:randomUUID(),active:false,roles:{[project]:['owner']}}]}]){
+    assert.throws(()=>fixtureIdentity({...disabled,...bad},now));
+  }
+});
 
 test('five-minute service restore fences the old writer and reconciles a lost reply and an interrupted send', async t => {
   let now = Date.UTC(2026, 11, 20), interrupt = false;
@@ -189,6 +205,11 @@ test('five-minute service restore fences the old writer and reconciles a lost re
   await freshCall('sync/open');
   await assert.rejects(boot(priorGrant).expire(org),/RECOVERY_REQUIRED/);
   const prior=structuredClone(actors);
+  await assert.rejects(boot(actors.filter(a=>a.deviceId!==reader.deviceId)).expire(org),/RECOVERY_REQUIRED/);
+  const roster=actors.map(a=>fixtureIdentity(a===reader?{...a,active:false}:a,now));
+  const reboot=boot(roster);
+  await reboot.execute(owner,'sync/open',request(s,owner,{}));
+  await assert.rejects(reboot.execute(roster[1],'sync/open',request(s,reader,{})),/UNAUTHENTICATED/);
   reader.active=false;
   await assert.rejects(freshCall('sync/open',{},reader),/UNAUTHENTICATED/);
   await freshCall('sync/open');

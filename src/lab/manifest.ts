@@ -7,7 +7,7 @@ import {request} from 'node:http'
 import {isAbsolute} from 'node:path'
 import {SkillsClient} from '@modelcontextprotocol/client/ext/skills'
 import {z} from 'zod'
-import {decode,isRecord,type Data} from '../contracts.ts'
+import {decode,decodeProvider,isRecord,type Data} from '../contracts.ts'
 import {assertConnectorReady,ConnectorRateLimit,pauseConnector} from '../connector-pacing.ts'
 import {sensitiveModelInput} from '../source-checks.ts'
 import {sensitive} from '../local-search.ts'
@@ -93,7 +93,10 @@ function loopback(endpoint:string):Wire{
           res.destroy()
           return
         }
-        if(!res.statusCode||res.statusCode<200||res.statusCode>=300){res.destroy();reject(Error());return}
+        // A complete HTTP frame can still be only part of a catalog. Check
+        // before narrowing the headers passed through to the SDK.
+        if(!res.statusCode||![200,202,204].includes(res.statusCode)||res.headersDistinct['content-range']||
+           (res.headersDistinct['content-type']?.length??0)>1){res.destroy();reject(Error());return}
         let length=0
         const chunks:Buffer[]=[]
         res.on('error',reject)
@@ -103,7 +106,7 @@ function loopback(endpoint:string):Wire{
           else chunks.push(chunk)
         })
         res.on('end',()=>{
-          if(!res.complete){reject(Error('Discovery response was interrupted.'));return}
+          if(!res.complete||res.trailersDistinct['content-range']){reject(Error('Discovery response was interrupted.'));return}
           const metadata=new Headers()
           try{
             for(const key of ['content-type','mcp-protocol-version','mcp-session-id']){
@@ -123,8 +126,61 @@ function loopback(endpoint:string):Wire{
 }
 
 type Budget={deadline:number,remaining:number,bytes:number,signal:AbortSignal;check:(signal?:AbortSignal)=>Promise<void>;
-  limited?:ConnectorRateLimit}
+  limited?:ConnectorRateLimit;invalidated?:boolean}
 type ReviewedRead={stamp:string;uri?:string;consumed?:boolean;text?:string}
+
+// The SDK can invalidate its own cache, but pages already collected by
+// Rig belong to the earlier catalog. Reject the entire response, even if
+// the change comes after the requested result in the same HTTP body.
+function checkMessage(message:Data){
+  const method=message.method
+  if(method==='notifications/resources/updated'||
+    typeof method==='string'&&method.startsWith('notifications/')&&method.endsWith('/list_changed'))return fail()
+}
+
+// Validate the bounded wire bytes before the SDK's JSON parser can collapse
+// duplicate keys or replace invalid UTF-8. Leave protocol decoding, dispatch
+// and the original bytes to the SDK. Never parse a resource's inner text here.
+function checkReply(response:Response,body:ArrayBuffer,notification:boolean){
+  if(response.headers.has('content-range'))return fail()
+  if(notification&&!body.byteLength&&[200,202,204].includes(response.status))return
+  if(response.status!==200||!body.byteLength)return fail()
+  const type=response.headers.get('content-type')?.split(';',1)[0].trim().toLowerCase()
+  try{
+    const text=new TextDecoder('utf8',{fatal:true}).decode(body)
+    if(type==='application/json'){
+      // Streamable HTTP also accepts an array of JSON-RPC messages.
+      if(/^\s*\[/.test(text)){
+        const {batch}=decodeProvider('{"batch":'+text+'}')
+        for(const item of batch){
+          if(!isRecord(item))return fail()
+          checkMessage(item)
+        }
+      }else checkMessage(decodeProvider(text))
+      return
+    }
+    // TextDecoder already removed any UTF-8 BOM. The SDK also removes a
+    // Latin-1 rendition of it, which could expose a different first field.
+    if(type!=='text/event-stream'||text.startsWith('\u00ef\u00bb\u00bf'))return fail()
+    // Match the SDK's message events, including multiline data and empty
+    // priming events. Comments, ids, retries and other event types are inert.
+    const lines=text.split(/\r\n|[\r\n]/)
+    const tail=lines.pop()!
+    const data:string[]=[]
+    let event=''
+    for(const line of lines){
+      if(line===''){
+        const message=data.join('\n')
+        if(message&&(!event||event==='message'))checkMessage(decodeProvider(message))
+        event=''
+        data.length=0
+      }else if(line==='data'||line.startsWith('data:'))data.push(line.slice(5).replace(/^ /,''))
+      else if(line==='event'||line.startsWith('event:'))event=line.slice(6).replace(/^ /,'')
+    }
+    if(data.length||tail==='data'||tail.startsWith('data:'))return fail()
+  }catch{return fail()}
+}
+
 function acceptCursor(cursors:Set<string>,cursor:unknown):cursor is string{
   if(typeof cursor!=='string'||cursors.has(cursor)||cursors.size>=31||cursor.length>1024)return false
   cursors.add(cursor)
@@ -171,6 +227,7 @@ function skillPages(){
 }
 function restricted(wire:Wire,budget:Budget,pages:ReturnType<typeof skillPages>,read?:ReviewedRead):Wire{
   return {...wire,async localFetch(target,init){
+    if(budget.invalidated)return fail()
     if(budget.limited)throw budget.limited
     const input=new Request(target,init)
     if(input.url!==wire.url.href)return fail()
@@ -190,18 +247,38 @@ function restricted(wire:Wire,budget:Budget,pages:ReturnType<typeof skillPages>,
     signal.throwIfAborted()
     // Remember the transport outcome before the SDK can replace it with a
     // protocol error or negotiate again, even for a zero-second pause.
+    if(budget.invalidated)return fail()
     if(budget.limited)throw budget.limited
     const response=await wire.localFetch(input,{signal}).catch(error=>{
       if(error instanceof ConnectorRateLimit)budget.limited=error
       throw error
     })
-    const bytes=Number((await response.clone().arrayBuffer()).byteLength)
-    if(!response.ok||bytes>limit||(budget.bytes+=bytes)>2*1024*1024)return fail()
+    const reply=await response.clone().arrayBuffer()
+    try{
+      if(budget.invalidated||!response.ok||reply.byteLength>limit||(budget.bytes+=reply.byteLength)>2*1024*1024)return fail()
+      checkReply(response,reply,message.method==='notifications/initialized')
+    }catch{
+      // A malformed frame could also conceal a change. No negotiation or
+      // later page in this session can rehabilitate the previous results.
+      budget.invalidated=true
+      return fail()
+    }
     return response
   }}
 }
 
 type Item={source:string,protocol:string,kind:string,name:string,identity:string,stamp:string,fixture:boolean,mimeType?:string}
+// Catalog names can be much longer than ordinary search prose, and tools
+// that manage tokens are valid. Withhold recognizable values before any
+// punctuation replacement, ranking, voting or resource selection.
+function withholdMetadata(value:string,selector=false){
+  const text=value.normalize('NFKC').replace(/\p{Cf}/gu,'')
+  return (selector?/^[^:]+:\/\/[^/]*@/.test(text):text.includes('://'))||sensitiveModelInput(text)||
+    /(?:^|[^a-z0-9])(?:(?:akia|asia)[a-z0-9]{16}(?![a-z0-9])|(?:gh[pousr]_|github_pat_)\w{30,}|(?:glpat-|xox[baprs]-|sk-)[\w-]{16,})/i.test(text)||
+    /(?:^|[^a-z0-9])(?:eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|(?:bearer|basic)\s+[a-z0-9._~+\/=-]{12,})/i.test(text)||
+    /(?:^|[^a-z0-9])(?:token|access[_ -]?token|api[_ -]?key|password|secret)\s*[:=]\s*[^\s&]{8,}/i.test(text)
+}
+
 // A URI is used only as an opaque selector on the same local MCP connection.
 // No filesystem, credential, template, external link or parameter expansion.
 function readable(row:Data){
@@ -236,7 +313,7 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
           const meta=kind==='skill'?row.frontmatter:row
           const name=meta?.name
           const identity=kind==='resource'||kind==='skill'?row.uri:kind==='template'?row.uriTemplate:name
-          if(typeof identity!=='string'||!identity||items.length>=256||typeof name!=='string'||!name.trim()||name.length>160)return fail()
+          if(typeof identity!=='string'||!identity||seen.size>=256||typeof name!=='string'||!name.trim()||name.length>160)return fail()
           const id=digest([kind,identity])
           if(seen.has(id))return fail()
           seen.add(id)
@@ -244,6 +321,9 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
             const label=discoveryLabel(name)
             resourceNames.set(label,(resourceNames.get(label)??0)+1)
           }
+          // A source can also copy a URI into its display name, or embed a
+          // credential in the opaque selector that a read would echo back.
+          if(withholdMetadata(name)||identity!==name&&withholdMetadata(identity,true))continue
           // Only bounded names are displayed. URIs, schemas, descriptions and
           // instructions are neither ranked nor returned to a user or model.
           const stamp=metadataStamp([authority,kind,row])
@@ -273,7 +353,7 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
         await pages('resources/templates/list','resourceTemplates','template')
       }
       if(caps.prompts)await pages('prompts/list','prompts','prompt')
-      if(skills.supported)collect('skill',await skillWalk.list(client,skills,256-items.length))
+      if(skills.supported)collect('skill',await skillWalk.list(client,skills,256-seen.size))
       for(const item of items)if(item.mimeType&&resourceNames.get(discoveryLabel(item.name))!==1)delete item.mimeType
       if(read){
         await budget.check()
@@ -291,8 +371,9 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
         if(selected.mimeType==='application/json')decode(value.text)
         read.text=value.text
       }
+      if(budget.invalidated)return fail()
       if(budget.limited)throw budget.limited
-      return items
+      return {items,withheld:seen.size-items.length}
     }finally{await client.close()}
   }catch(error){
     if(budget.limited){
@@ -320,7 +401,7 @@ export async function readGoalResource(source:Endpoint,stamp:string,check:()=>vo
 
 type Match='exact'|'related'|'other'
 export type DiscoveryResult={
-  version:string,sources:number,drift:{added:number,removed:number,changed:number}|null,
+  version:string,sources:number,withheld?:number,drift:{added:number,removed:number,changed:number}|null,
   entries:{index:number,source:string,protocol:string,kind:string,name:string,match:Match,reasons:string[],helpful:boolean|null,
     usefulness:{useful:number,lessUseful:number}}[]
 }
@@ -424,11 +505,12 @@ export async function discoverGoalNames(sources:unknown[],checkAccess:(signal:Ab
   const observed:Item[]=[]
   const reader=discoverySession(checkAccess,observed)
   try{
-    await reader.configured(sources,signal)
+    const {withheld}=await reader.configured(sources,signal)
     signal?.throwIfAborted()
     observed.sort((a,b)=>a.identity<b.identity?-1:a.identity>b.identity?1:0)
+    const visible=observed.map(({identity,stamp})=>[identity,stamp])
     return {
-      stamp:digest(observed.map(({identity,stamp})=>[identity,stamp])),
+      stamp:digest(withheld?{visible,withheld}:visible),...(withheld&&{withheld}),
       entries:observed.map(({source,kind,name,protocol,stamp,identity,mimeType})=>({
         source,kind,name,protocol,stamp,...(mimeType&&{identity,mimeType})}))
     }
@@ -439,7 +521,7 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
   let approved:ReturnType<typeof readManifest>|undefined
   let query:ReturnType<typeof prepareQuery>|undefined
   let version='',shown:string[]=[],epoch=0,busy=false,salt=randomUUID()
-  let previous:Map<string,string>|undefined
+  let previous:Map<string,string>|undefined,previousWithheld=0
   const votes=new Map<string,Observation>()
   let watchTimer:ReturnType<typeof setTimeout>|undefined,watchEpoch=0
   let watchCancel:AbortController|undefined,lastFailure=-1
@@ -449,7 +531,7 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
   function clear(){
     controller?.abort()
     unwatch()
-    approved=undefined;query=undefined;version='';shown=[];previous=undefined;votes.clear();salt=randomUUID();epoch++;lastFailure=-1
+    approved=undefined;query=undefined;version='';shown=[];previous=undefined;previousWithheld=0;votes.clear();salt=randomUUID();epoch++;lastFailure=-1
   }
   async function run(phrase?:string,rating?:Rating,file?:string,expected?:string,cancel?:AbortSignal,background=false):Promise<DiscoveryResult>{
     if(!background&&observation)await observation.catch(()=>{})
@@ -484,6 +566,7 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
       request.throwIfAborted()
       if(scope!==epoch||manifest.file&&manifest.stamp!==readManifest(manifest.file).stamp)throw Error()
     }
+    const budget:Budget={deadline,remaining:128,bytes:0,signal,check:current}
     try{
       await current()
       // Validate the entire approved set before contacting even the first
@@ -492,11 +575,13 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
         assertConnectorReady('mcp',Number(new URL(source.url).port))
       // Never serve a cached capability. Atomic failure prevents ranking a
       // partial list, applying a stale vote, or silently dropping a provider.
-      const budget:Budget={deadline,remaining:128,bytes:0,signal,check:current}
       const items:Item[]=[]
+      let withheld=0
       for(const source of manifest.sources){
-        items.push(...await enumerate(source,budget))
-        if(items.length>512||budget.deadline<performance.now())return fail()
+        const result=await enumerate(source,budget)
+        items.push(...result.items)
+        withheld+=result.withheld
+        if(items.length+withheld>512||budget.deadline<performance.now())return fail()
         await current()
       }
       const live=new Set(items.map(i=>i.stamp))
@@ -524,14 +609,15 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
       }
       previous=next
       shown=ranked.map(i=>i.stamp)
-      if(!version||phrase!==undefined||rating||drift?.added||drift?.removed||drift?.changed)version=randomUUID()
+      if(!version||phrase!==undefined||rating||drift?.added||drift?.removed||drift?.changed||withheld!==previousWithheld)version=randomUUID()
+      previousWithheld=withheld
       goalItems?.push(...items)
-      return {version,sources:manifest.sources.length,drift,entries:ranked.map(({source,protocol,kind,name,match,helpful,usefulness,reasons},i)=>({
+      return {version,sources:manifest.sources.length,...(withheld&&{withheld}),drift,entries:ranked.map(({source,protocol,kind,name,match,helpful,usefulness,reasons},i)=>({
         index:i+1,source,protocol,kind,name,match,reasons,helpful,usefulness
       }))}
     }catch(error){
       const limited=error instanceof ConnectorRateLimit&&scope===epoch&&!signal.aborted
-      if(scope===epoch&&(accessLost||!background||!cancel?.aborted)){clear();lastFailure=scope}
+      if(scope===epoch&&(budget.invalidated||accessLost||!background||!cancel?.aborted)){clear();lastFailure=scope}
       if(accessLost)throw accessLost
       if(limited)throw error
       return fail()

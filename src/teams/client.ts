@@ -1,16 +1,23 @@
 import {randomUUID} from 'node:crypto';
-import {decodeIntegerRecord} from '../contracts.ts';
+import {decodeIntegerRecord,digest} from '../contracts.ts';
 import {serviceRecovery,serviceUnavailable} from '../service-recovery.ts';
 import {teamProfile,teamSettings,type TeamSettings} from './endpoint.ts';
 type Data=Record<string,unknown>;
-type Binding={orgId:string;deviceId:string;principalId:string;incarnation:string;policyVersion:string;visibilityVersion:string};
+type Binding={orgId:string;deviceId:string;principalId:string;incarnation:string;policyVersion:string;visibilityVersion:string;offlineView?:string;publicationReview?:1};
 type Project={projectId:string;shareLabel:string;revision:string;state:'active'};
 const uuid=(id:unknown):id is string=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
+// Match the service's exact authorized offline set. The marker grants no
+// access on its own and never goes into a command or a user-facing result.
+export function matchesOfflineView(session:Binding,rows:Pick<Project,'projectId'|'revision'>[]){
+  const {orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion}=session;
+  const keys=rows.map(row=>[row.projectId,row.revision]).sort(([x],[y])=>x<y?-1:x===y?0:1);
+  return session.offlineView===digest(['team-offline-view.v1',orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion,keys]);
+}
 function diagnosticBinding(result:Data){
   // Legacy opens omit serverTime. When supplied it must be the canonical
   // timestamp from sync/open. It never participates in interval arithmetic.
   if(!Object.keys(result).every(key=>['orgId','principalId','deviceId','incarnation',
-    'policyVersion','visibilityVersion','serverTime'].includes(key)))return false;
+    'policyVersion','visibilityVersion','serverTime','offlineView','publicationReview'].includes(key)))return false;
   if(!Object.hasOwn(result,'serverTime'))return true;
   const value=result.serverTime;
   return typeof value==='string'&&value.length===24&&Number.isFinite(Date.parse(value))&&
@@ -42,6 +49,13 @@ export function teamClient(settings:TeamSettings){
       throw new Error('INVALID_OPERATION');
     const binding=current,started=generation;
     if(!binding&&path!=='sync/open')throw new Error('OPEN_REQUIRED');
+    if(path.endsWith('/work/promote')){
+      if(binding?.publicationReview!==1||input.publicationReview!==undefined&&input.publicationReview!==1)
+        throw Error('RESYNC_REQUIRED');
+      // Keep the version attached even if a different replica accepts the
+      // write. A server without exact predecessor checks rejects this field.
+      input={...input,publicationReview:1};
+    }
     const tuple=binding&&path!=='sync/open'?{incarnation:binding.incarnation,policyVersion:binding.policyVersion,
       visibilityVersion:binding.visibilityVersion}:{};
     const body=JSON.stringify({version:2,requestId,input,...tuple});
@@ -51,7 +65,8 @@ export function teamClient(settings:TeamSettings){
     const url=origin+'/v2/'+path;
     const timeout=AbortSignal.timeout(5000);
     const r=await fetch(url,{method:'POST',body,redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout,
-      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token}});
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,
+        ...(path==='sync/open'&&{'X-Rig-Offline-View':'1'})}});
     if(r.status===401){
       if(started===generation&&binding===current)clear(Error('UNAUTHENTICATED'));
       await r.body?.cancel();
@@ -83,7 +98,8 @@ export function teamClient(settings:TeamSettings){
       const raw=new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(chunks));
       // A repeated request ID, version or failure flag is ambiguous even
       // when JSON.parse would leave a plausible last value.
-      msg=path==='sync/open'?decodeIntegerRecord(raw):JSON.parse(raw);
+      msg=path==='sync/open'||path==='sync/lifecycle'||path==='sync/pull'||path.endsWith('/work/list')?
+        decodeIntegerRecord(raw):JSON.parse(raw);
     }
     catch{throw Error('OUTCOME_UNKNOWN')}
     if(started!==generation||binding!==current)throw new Error('RESYNC_REQUIRED');
@@ -91,7 +107,7 @@ export function teamClient(settings:TeamSettings){
     if(msg?.requestId!==requestId||msg.version!==2)throw new Error('OUTCOME_UNKNOWN');
     // Both success and interruption evidence need the same response
     // identity and content checks. Other requests cannot supply samples.
-    const canonicalOpen=path==='sync/open'&&r.url===url&&!r.redirected&&
+    const canonicalReply=(path==='sync/open'||path==='sync/lifecycle')&&r.url===url&&!r.redirected&&!r.headers.has('content-range')&&
       /^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-?8|"utf-?8"))?$/i.test(r.headers.get('content-type')?.trim()??'')&&
       !r.headers.has('www-authenticate')&&!r.headers.has('proxy-authenticate')&&Object.keys(msg).length===4;
     if(!r.ok||msg.ok!==true||!msg.result){
@@ -99,7 +115,7 @@ export function teamClient(settings:TeamSettings){
       // Only this authenticated, request-bound envelope identifies an
       // explicit service failure. Never promote a proxy page or transport
       // exception to one, or use this diagnostic to retry an operation.
-      if(canonicalOpen&&[502,503,504].includes(r.status)&&
+      if(path==='sync/open'&&canonicalReply&&[502,503,504].includes(r.status)&&
         msg.ok===false&&code==='SERVICE_UNAVAILABLE'&&
         msg.error.retryable===false&&Object.keys(msg.error).length===2)throw serviceUnavailable();
       const error=Error(typeof code==='string'&&/^[A-Z_]{3,45}$/.test(code)&&!code.includes(token)?code:'OUTCOME_UNKNOWN');
@@ -108,6 +124,7 @@ export function teamClient(settings:TeamSettings){
       throw error;
     }
     const result=msg.result;
+    if(path==='sync/lifecycle'&&(r.status!==200||!canonicalReply))throw Error('OUTCOME_UNKNOWN');
     if(!uuid(result.incarnation)||![result.policyVersion,result.visibilityVersion].every(x=>typeof x==='string'&&/^\d+$/.test(x))){
       observer.clear(Error('INVALID_BINDING'));
       throw new Error('INVALID_BINDING');
@@ -118,8 +135,12 @@ export function teamClient(settings:TeamSettings){
       if(![result.orgId,result.deviceId,result.principalId].every(uuid))throw new Error('INVALID_BINDING');
       // Do not count a noncanonical success or a contradictory envelope as
       // recovery evidence, even if the ordinary session fields are usable.
-      if(r.status!==200||!canonicalOpen||Object.hasOwn(msg,'error')||!diagnosticBinding(result))
-        observer.clear(Error('INVALID_BINDING'));
+      const complete=r.status===200&&canonicalReply&&!Object.hasOwn(msg,'error')&&diagnosticBinding(result);
+      if(Object.hasOwn(result,'offlineView')&&(!complete||typeof result.offlineView!=='string'||!/^[a-f0-9]{64}$/.test(result.offlineView)))
+        throw Error('INVALID_BINDING');
+      if(Object.hasOwn(result,'publicationReview')&&(!complete||result.publicationReview!==1))
+        throw Error('INVALID_BINDING');
+      if(!complete)observer.clear(Error('INVALID_BINDING'));
       // Check even the first open before publishing a binding or initializing the journal.
       const id=teamProfile(origin,result);
       if(profile!==undefined&&profile!==id){clear();throw new Error('PROFILE_MISMATCH');}
@@ -142,8 +163,11 @@ export function teamClient(settings:TeamSettings){
     const r=await observer.observe(()=>request('sync/open',{},undefined,signal) as Promise<Binding>,signal);
     signal?.throwIfAborted();
     if(started!==generation||binding!==current)throw Error('RESYNC_REQUIRED');
-    const {orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion}=r;
-    current={orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion};
+    const {orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion,offlineView,publicationReview}=r;
+    current={orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion,...(offlineView!==undefined&&{offlineView}),
+      ...(publicationReview!==undefined&&{publicationReview})};
+    if(binding&&(binding.incarnation!==incarnation||binding.policyVersion!==policyVersion||
+       binding.visibilityVersion!==visibilityVersion||binding.offlineView!==offlineView))active.clear();
     return {...current};
   }
   async function reload(){
@@ -175,7 +199,8 @@ export function teamClient(settings:TeamSettings){
       }
     }
     if(!current||current.incarnation!==session.incarnation||current.policyVersion!==session.policyVersion||
-      current.visibilityVersion!==session.visibilityVersion)throw new Error('RESYNC_REQUIRED');
+      current.visibilityVersion!==session.visibilityVersion||current.offlineView!==session.offlineView||
+      session.offlineView!==undefined&&!matchesOfflineView(session,[...next.values()]))throw new Error('RESYNC_REQUIRED');
     active=next;
     return [...active.values()].map(p=>({...p}));
   }

@@ -2,7 +2,7 @@ import {digest, fail, id, isRecord, only, stale, type Data} from '../contracts.t
 import {unified} from '../source-files.ts';
 import type {GitCleanliness} from './git-selection.ts';
 import {isGitObjectId} from './git-index.ts';
-import {checkoutPaths, digestText, verifyPatch, type PatchTarget} from './patch.ts';
+import {checkoutPaths, digestText, requireCheckoutMapping, verifyPatch, type PatchTarget} from './patch.ts';
 import {selectedReadback} from './checkout-readback.ts';
 
 type Selection = {fileId: string; previewId: string; version: string};
@@ -26,6 +26,7 @@ export function checkoutPreview(
   observe: CheckoutObserver | undefined,
 ): Data {
   verifyPatch(exact, scope);
+  requireCheckoutMapping(exact);
   checkoutPaths(exact.files);
   const readback = a.selection === 'readback';
   if (readback && (a.readGit !== true || a.expectedRevision !== revision || !a.proofId)) stale();

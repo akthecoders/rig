@@ -17,6 +17,7 @@ struct AdaptiveReversalView: View {
         ["deliveryId":draft.str("deliveryId"),"expectedRevision":draft.str("revision"),"expectedTaskRevision":c.revision]
     }
     private var bundle: Record { draft.obj("bundle") }
+    private var snapshotRoot: String { bundle.str("snapshotRoot") }
     private var known: Record { status.isEmpty ? draft.obj("reversal") : status }
     private var available: Bool {
         let files = c.model.sourceFiles
@@ -30,12 +31,17 @@ struct AdaptiveReversalView: View {
     }
     private func validFiles(_ rows: [Record]) -> Bool {
         let files = bundle.rows("files")
-        guard !files.isEmpty, files.count == rows.count else { return false }
+        guard !files.isEmpty, files.count == rows.count,
+              bundle["snapshotRoot"] == nil || !snapshotRoot.isEmpty else { return false }
         return zip(rows,files).allSatisfy { row,file in
-            row.str("fileId") == file.str("fileId") && row.str("path").utf8.elementsEqual(file.str("name").utf8) &&
-            row.str("baseRevision") == file.str("revision") && row.str("draftRevision") == file.str("draftRevision") &&
-            row.str("fromDigest") == file.str("afterDigest") && row.str("toDigest") == file.str("beforeDigest") &&
-            !row.str("diff").isEmpty
+            let name = file.str("name")
+            let repositoryMatches = snapshotRoot.isEmpty ? row["repositoryPath"] == nil :
+                row.str("repositoryPath").utf8.elementsEqual(name.utf8)
+            return !name.isEmpty && repositoryMatches && row.str("fileId") == file.str("fileId") &&
+                row.str("path").utf8.elementsEqual(DeliverySnapshotPaths.snapshot(name,root:snapshotRoot).utf8) &&
+                row.str("baseRevision") == file.str("revision") && row.str("draftRevision") == file.str("draftRevision") &&
+                row.str("fromDigest") == file.str("afterDigest") && row.str("toDigest") == file.str("beforeDigest") &&
+                !row.str("diff").isEmpty
         }
     }
     private func reset() {
@@ -128,7 +134,8 @@ struct AdaptiveReversalView: View {
             DisclosureGroup("Inspect reversal receipt") {
                 AdaptiveRows(rows:receipt.rows("files")) { row in
                     let name = bundle.rows("files").first { $0.str("fileId") == row.str("fileId") }?.str("name")
-                    Text(verbatim:(name ?? row.str("fileId")) + " · Draft revision " + row.str("draftRevision"))
+                    let path = name.map { DeliverySnapshotPaths.label($0,root:snapshotRoot) } ?? row.str("fileId")
+                    Text(verbatim:path + " · Draft revision " + row.str("draftRevision"))
                     Text(verbatim:row.str("resultDigest")).font(.caption.monospaced()).textSelection(.enabled)
                 }
                 downstream(receipt.obj("downstream"))
@@ -157,7 +164,8 @@ struct AdaptiveReversalView: View {
         } else {
             downstream(preview.obj("downstream"))
             AdaptiveRows(rows:preview.rows("files")) { row in
-                Text(verbatim:row.str("path") + " · Draft revision " + row.str("draftRevision")).bold()
+                let label = snapshotRoot.isEmpty ? row.str("path") : DeliverySnapshotPaths.label(row.str("repositoryPath"),root:snapshotRoot)
+                Text(verbatim:label + " · Draft revision " + row.str("draftRevision")).bold()
                 Text(verbatim:row.str("diff")).font(.body.monospaced()).textSelection(.enabled)
             }
             Text(verbatim:"Preview · " + preview.str("previewDigest")).font(.caption.monospaced()).textSelection(.enabled)
@@ -183,6 +191,10 @@ struct AdaptiveReversalView: View {
         Panel {
             Text("Private draft reversal").font(.headline)
             Text("Reversal removes saved drafts for this bundle. It leaves your checkout and Git history untouched.")
+            if !snapshotRoot.isEmpty {
+                Text("Private snapshot → Repository path. Only the draft on the left is removed.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if uncertain {
                 Text("Write unconfirmed. Refresh this delivery or check the review status before continuing.").foregroundStyle(.orange)
             }

@@ -3,6 +3,7 @@ import {localReceiptStore} from './receipt-resolution.ts';
 import {providerBasis} from './provider-review.ts';
 import {capabilities,classify} from './action-registry.ts';
 import {compareFiles,recoveryPatch} from './delivery/compare-files.ts';
+import {requireCheckoutMapping} from './delivery/patch.ts';
 import {checkoutBasis} from './delivery/basis.ts';
 import {reviewCheckout} from './delivery/checkout-review.ts';
 import {replacement} from './model/replacement.ts';
@@ -129,7 +130,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         if(a.report===undefined&&a.limitMs===undefined)return await device.status();
         if(a.report!=='recovery'||a.limitMs!==undefined&&(!Number.isSafeInteger(a.limitMs)||a.limitMs<1||a.limitMs>300_000))
           fail(400,'Choose a comparison interval from 1 to 300000 ms.');
-        const {recovery}=await device.status(requestSignal);
+        const {recovery}=await device.connection(requestSignal);
         if(!recovery)missing();
         return recoveryReport(recovery,a.limitMs);
       }
@@ -709,14 +710,16 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(op.startsWith('skill.'))return skills(db,p,ctx).handle(op,a);
     if(op==='delivery.compareFiles'||op==='delivery.recoveryPatch'){
       if(!canUseFiles(p)||ctx.target!=='checkout')missing();
+      const current=delivery(db,p,ctx);
+      current.requireCheckout(a.deliveryId);
       const root=db.prepare('SELECT identity,generation FROM root_identity WHERE project_id=?').get(p);
       const local=registry.get(p);
       if(!root||!local.available||local.root.startsWith('detached:'))missing();
       const scope={projectId:p,contextId,workItemId:a.workItemId,taskId:a.taskId,sessionId:ctx.sessionId,
         principalId:actor,root:local.root,rootIdentity:String(root.identity),checkoutGeneration:String(root.generation)};
-      const current=delivery(db,p,ctx);
       const patchFor=(direction:unknown)=>current.handle('delivery.patch',{...a,direction,previewDigest:undefined}) as Parameters<typeof compareFiles>[1];
       const patch=patchFor('forward');
+      requireCheckoutMapping(patch);
       const pin=digest([scope,patch.previewDigest]);
       if(op==='delivery.recoveryPatch'){
         const compared=resolve(a.comparisonId,'patch-comparison',contextId);
@@ -748,6 +751,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(op==='delivery.checkoutPreview'||op==='delivery.checkoutVerify'){
       if(!canUseFiles(p)||ctx.target!=='checkout')missing();
+      const current=delivery(db,p,ctx);
+      current.requireCheckout(a.deliveryId);
       const root=db.prepare('SELECT identity,generation FROM root_identity WHERE project_id=?').get(p);
       const git=db.prepare('SELECT identity FROM git_identity WHERE project_id=?').get(p);
       if(a.selection!==undefined){
@@ -758,7 +763,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         // Supersede the preceding checkout prompt in this client, including
         // an unused verification after a change of project, task or proof.
         const owner=resolve(contextId,'context','');
-        return reviewCheckout(op,a,ctx,scope,local.revision,String(git.identity),delivery(db,p,ctx),{
+        return reviewCheckout(op,a,ctx,scope,local.revision,String(git.identity),current,{
           issue(type,context,fields,ttl){
             handles.delete(owner.checkoutReview);
             return owner.checkoutReview=issue(type,context,fields,ttl);

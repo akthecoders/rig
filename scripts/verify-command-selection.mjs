@@ -12,9 +12,14 @@ export async function verifyCommands({assignment,call,project,origin,key,openBro
   await call('playbook.save',{...edit,definition});
   const {page,errors}=await openBrowser();
   const endpoint=origin+'/api/workspace';
-  let confirms=0,submits=0,mismatch=false;
+  let confirms=0,submits=0,mismatch=false,interrupt='',interrupted=false,opened=0;
   await page.route(endpoint,async route=>{
-    const {op}=route.request().postDataJSON();
+    const {op,input}=route.request().postDataJSON();
+    if(op==='session.open')opened++;
+    if(op==='work.get'&&interrupt&&input.taskId===interrupt&&!interrupted){
+      interrupted=true;
+      await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    }
     if(op==='assistant.commandConfirm')confirms++;
     if(op==='assistant.command'){
       submits++;
@@ -77,6 +82,49 @@ export async function verifyCommands({assignment,call,project,origin,key,openBro
   await page.locator('[data-act=private-end]').click();
   await field.waitFor({state:'hidden'});
 
+  const notes=await call('document.create',{...scope,title:'Command notes',expectedRevision:'0'});
+  const doc={...scope,documentId:notes.documentId},quote='Review once a month.';
+  const revisionDraft=await call('document.saveDraft',{...doc,title:'Command notes',baseRevision:'1',expectedRevision:'0',
+    blocks:[{type:'paragraph',text:quote}]});
+  const {revision}=await call('document.save',{...doc,expectedRevision:'1',draftId:revisionDraft.draftId,draftRevision:revisionDraft.revision});
+  const {blocks}=await call('document.get',doc);
+  const {threadId}=await call('thread.create',{...doc,expectedRevision:revision,expectedThreadRevision:'0',
+    anchor:{blockId:blocks[0].id,from:0,to:quote.length,quote},message:'Should we review this more often?'});
+  const {suggestionId}=await call('suggestion.prepare',{...doc,threadId,expectedRevision:revision,
+    expectedThreadRevision:'1',replacement:'Review weekly.'});
+  const present=async line=>{
+    await page.locator('#view:not([inert])').waitFor();
+    await page.keyboard.press('Control+Shift+L');
+    await field.fill(line);
+    const pending=page.waitForResponse(r=>r.url()===endpoint&&r.request().postDataJSON().op==='assistant.command');
+    await next.click();
+    const result=await (await pending).json();
+    await page.locator('#view:not([inert])').waitFor();
+    return result;
+  };
+  assert.equal((await present('Open document named Command notes')).display.documentId,notes.documentId);
+  const draft=await command('Append paragraph saying Keep the playbook current');
+  assert.equal(draft.unsavedProposal,true);
+  await sheet.locator('[data-command-proposal]').waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await field.isVisible());
+  const currentRoute=new URL(page.url()).hash;
+  await page.evaluate(()=>location.hash='#assistant');
+  await page.waitForFunction(hash=>location.hash===hash,currentRoute);
+  assert.equal((await command('Open project Daylist')).unsavedProposal,true);
+  await command('list threads');
+  const suggestion=await command('read suggestion for thread one');
+  assert.equal(suggestion.display.suggestionId,suggestionId);
+  await sheet.locator('[data-command-proposal]').waitFor();
+  assert.match(await sheet.innerText(),/Review once a month[\s\S]*Review weekly/);
+  assert.equal(await sheet.locator('[data-act=private-compare]').count(),0);
+  assert.equal((await call('thread.get',{...doc,threadId})).pendingSuggestionId,suggestionId);
+  assert.match((await command('Resume my document draft')).detail,/Keep the playbook current/);
+  assert.equal((await command('Discard proposed document draft')).unsavedProposal,undefined);
+  await page.locator('[data-act=private-end]').click();
+  await field.waitFor({state:'hidden'});
+  assert.equal((await call('document.get',{...scope,documentId:notes.documentId})).drafts.length,0);
+
   // Exercise the real line-oriented client. An intervening command must
   // terminate a prior numbered selection and a pending review, even on return.
   const terminal=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
@@ -109,5 +157,40 @@ export async function verifyCommands({assignment,call,project,origin,key,openBro
   assert.equal((await call('playbook.list',scope)).run?.definition.name,definition.name);
   assert.equal(confirms,0);
   assert.deepEqual(errors,[]);
+  // A reference to a playbook in dictated text is not a selection.
+  // Leaving the command review retires the challenge, not its staged draft.
+  const proof=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+  let receipt='';
+  proof.stderr.resume();
+  proof.stdout.on('data',chunk=>receipt+=chunk);
+  const closed=once(proof,'close');
+  proof.stdin.end(['/work','/work 1','/do open document named Command notes',
+    '/do append paragraph saying Keep the playbook current','/focus on','/do read proposed document draft',
+    '/do save document draft','/focus off','/home','/do resume my document draft',
+    '/do discard proposed document draft','/stop','/quit',''].join('\n'));
+  assert.equal((await closed)[0],0);
+  assert.match(receipt,/Finish your unsaved private proposal first/);
+  assert.match(receipt,/Discarded the proposed document draft/);
+  assert.ok((receipt.match(/Keep the playbook current/g)??[]).length>=3);
+  const unvisited=await call('work.create',{kind:'feature',title:'Show archived lists',reference:'LIST-77'});
+  const target=await call('task.create',{workItemId:unvisited.workItemId,expectedRevision:'1',target:'checkout',objective:'List archived tasks'});
+  const taskRef={workItemId:unvisited.workItemId,taskId:target.taskId};
+  assert.equal((await call('work.get',taskRef)).sessions.length,0);
+  // Blur after directory refresh but before the last work.get may not
+  // create a session or navigate to a different project's fallback.
+  interrupt=target.taskId;
+  const priorHash=new URL(page.url()).hash;
+  const arrived=page.waitForResponse(r=>r.url()===endpoint&&r.request().postDataJSON().op==='work.get'&&
+    r.request().postDataJSON().input.taskId===interrupt);
+  await page.keyboard.press('Control+Shift+L');
+  await field.fill('Open LIST-77');await next.click();
+  await arrived;
+  await page.locator('#view:not([inert])').waitFor();
+  assert.ok(interrupted);
+  assert.equal(new URL(page.url()).hash,priorHash);
+  assert.equal(opened,0);
+  assert.equal((await call('work.get',taskRef)).sessions.length,0);
+  assert.deepEqual(errors,[]);
+  console.log('Web and Studio kept unsaved document proposals through a denied switch. Blur blocked new session creation.');
   console.log('Private commands · blank entry preserved review, expiry, changed permit and blur blocked. Studio focus round trip invalidated both selections. One fresh confirmation.');
 }

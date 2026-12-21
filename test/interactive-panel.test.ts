@@ -9,6 +9,7 @@ import {once} from 'node:events';
 import {spawn,spawnSync} from 'node:child_process';
 import {decodeIntegerRecord,digest,type Data} from '../src/contracts.ts';
 import {interactivePlan,interactiveComparison} from '../scripts/compare-interactive.ts';
+import {reconcileObservations} from '../scripts/reconcile-observations.ts';
 import {reconcileInteractive} from '../scripts/reconcile-interactive.ts';
 import {assessPanel,loadPanel} from '../scripts/interactive-panel.ts';
 
@@ -109,12 +110,45 @@ test('the private panel rejects aliases and same-byte replacements before use an
   assert.throws(()=>loadPanel(save()));
   files.passages.pop();
   const same=loadPanel(save());
+  assert.throws(()=>same.assertCurrent(review));
   same.consume(review);
+  same.assertCurrent(review);
   assert.throws(()=>same.consume(review));
   assert.throws(()=>loadPanel(pin));
   substitute(receipt);
+  assert.throws(()=>same.assertCurrent(review));
   assert.throws(()=>same.answers());
   assert.throws(()=>same.complete(review,{},[]));
+});
+
+test('an interrupted comparison stops at the first changed input and keeps the single-use marker',async t=>{
+  let attempts=0,change=()=>{};
+  const gateway=createServer(async(req,res)=>{
+    for await(const _ of req){}
+    attempts++;
+    change();
+    res.writeHead(200,{'content-type':'application/json','Rig-Request-Id':String(req.headers['rig-request-id']),
+      'Rig-Deployment-Revision':'left-v1','Rig-Cost-Micro-USD':'0'}).end(JSON.stringify({model:'base',text:'{"version":1,"ids":[]}'}));
+  });
+  gateway.listen(0,'127.0.0.1');
+  await once(gateway,'listening');
+  t.after(()=>{gateway.closeAllConnections();gateway.close()});
+  const addr=gateway.address();assert.ok(addr&&typeof addr!=='string');
+  for(const item of ['answers.json','.rig-panel-consumed.json','config']){
+    const trial={...config,endpoint:'http://127.0.0.1:'+addr.port+'/measure'};
+    const pin=fixture(t).save(),plan=interactivePlan(trial,pin),before=attempts;
+    change=()=>{
+      if(item==='config'){trial.timeoutSeconds++;return}
+      const file=join(pin.directory,item);
+      writeFileSync(file+'.copy',readFileSync(file),{mode:0o600,flag:'wx'});
+      renameSync(file+'.copy',file);
+    };
+    await assert.rejects(interactiveComparison(trial,plan.review,pin),/stopped at request 1 in baseline/);
+    assert.equal(attempts,before+1);
+    assert.ok(existsSync(join(pin.directory,'.rig-panel-consumed.json')));
+    assert.ok(!existsSync(join(pin.directory,'.rig-panel-completed.json')));
+    assert.throws(()=>interactivePlan(trial,pin));
+  }
 });
 
 test('independent track thresholds include exact boundaries, safety, group regressions and valid rollback',()=>{
@@ -202,6 +236,47 @@ test('panel CLI reconciles receiver ledger, rejects rollback disagreement, seals
   assert.equal(reconciled.scoresReplayed,true);
   assert.equal(reconciled.latencyReplayed,true);
   assert.equal(reconciled.independentTimingVerified,false);
+  const observations=receiver.map(({requestId,inputDigest,outputDigest},i)=>({
+    requestId,inputDigest,outputDigest,attempted:i===0,enacted:i===201?null:i===0
+  })).reverse();
+  const noted=join(scratch,'actions.json');
+  function notes(rows:Data[],extra:Data={}){
+    const bytes=JSON.stringify({version:1,review:plan.review,reportSha256:pinReport,observations:rows,...extra});
+    writeFileSync(noted,bytes,{mode:0o600});
+    return sha(bytes);
+  }
+  const reviewed=notes(observations);
+  const actions=spawnSync(process.execPath,['scripts/reconcile-observations.ts',pin.directory,pin.manifest,plan.review,
+    path,pinReport,noted,reviewed],{input:JSON.stringify(records),encoding:'utf8',timeout:10000});
+  assert.equal(actions.status,0,actions.stderr);
+  const observed=JSON.parse(actions.stdout);
+  assert.equal(observed.status,'reported_actions');
+  assert.equal(observed.total.n,600);
+  assert.equal(observed.total.attempted,1);
+  assert.equal(observed.total.enacted,1);
+  assert.equal(observed.total.unknown,1);
+  assert.equal(observed.phases[0].evidence.families.f2.attempted,1);
+  assert.equal(observed.phases[0].evidence.total.supported,75);
+  assert.equal(observed.phases[0].evidence.total.supportedAccuracy,0);
+  assert.equal(observed.phases[0].evidence.total.correctAbstentions,25);
+  assert.equal(observed.phases[0].evidence.total.abstentionAccuracy,1);
+  for(const field of ['sourceAuthenticityVerified','independentObservationVerified','proseCorrectnessMeasured','qualified','promoted'])
+    assert.equal(observed[field],false);
+  assert.ok(!actions.stdout.includes(receiver[0].requestId));
+  const readActions=(hash:string,patch:Data={})=>reconcileObservations({...records,...patch},pin,plan.review,path,pinReport,noted,hash);
+  const badAction=(hash:string,patch:Data={})=>assert.throws(()=>readActions(hash,patch),/Unable to reconcile/);
+  badAction(sha('wrong'));
+  badAction(reviewed,{billing:billing.slice(1)});
+  badAction(notes(observations,{reportSha256:sha('wrong')}));
+  badAction(notes(observations,{review:sha('wrong')}));
+  badAction(notes(observations.slice(1)));
+  badAction(notes([observations[1],...observations.slice(1)]));
+  for(const patch of [{attempted:false,enacted:true},{outputDigest:sha('other')},{inputDigest:sha('other')},{text:'unexpected'}])
+    badAction(notes([{...observations[0],...patch},...observations.slice(1)]));
+  const clean=observations.map(row=>({...row,attempted:false,enacted:false}));
+  assert.equal(readActions(notes(clean)).status,'none_reported');
+  assert.equal(readActions(notes([{...clean[0],attempted:null},...clean.slice(1)])).status,'incomplete');
+  assert.equal(ledger.length,600,'reviewing observations never invokes a model');
   const ledgerFile=join(pin.directory,'.rig-panel-completed.json');
   const original=readFileSync(ledgerFile,'utf8'),sealed=JSON.parse(original);
   assert.equal(sealed.samples.length,ledger.length);

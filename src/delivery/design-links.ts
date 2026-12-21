@@ -66,14 +66,17 @@ export function draftDesigns(db:DatabaseSync,p:string,ctx:Data){
     }
     return {current,unavailable:false,findings:current?findings:[]};
   }
-  function forFiles(files:Data[]){
+  function links(files:Data[]):DesignLink[]{
     const rows=db.prepare(`SELECT DISTINCT pin,selection FROM draft_designs
       WHERE project_id=? AND work_item_id=? AND task_id=? AND session_id=?
       AND file_id IN (SELECT value FROM json_each(?)) ORDER BY pin`).all(...scope,JSON.stringify(files.map(f=>f.fileId)));
-    if(!rows.length)return {};
-    const designs=rows.map(row=>({pin:String(row.pin),selection:JSON.parse(String(row.selection))}));
+    return rows.map(row=>({pin:String(row.pin),selection:JSON.parse(String(row.selection))}));
+  }
+  function forFiles(files:Data[]){
+    const designs=links(files);
+    if(!designs.length)return {};
     if(!status(files,designs).current)fail(409,'A linked design or discussion changed. Select current passages and preview the affected drafts again.','STALE_REVISION');
     return {designs};
   }
-  return {matches,attach,status,forFiles};
+  return {matches,attach,status,links,forFiles};
 }

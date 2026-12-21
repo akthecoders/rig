@@ -106,9 +106,6 @@ extension RigState {
         let originalProject = activeProject, originalTask = session, panel = taskTab, initialContext = context
         let panelIntent = CommandPanelRequest.requestedPage(text)
         let panelRequest = panelIntent.flatMap { CommandPanelRequest($0,model:self,workspace:workspace) }
-        if panelIntent != nil, !body.isEmpty {
-            return await stop("Close the document before opening an investigation panel.")
-        }
         if observe != nil, !body.isEmpty, !textMode {
             guard active() else { throw CancellationError() }
             guard await editor.flushed() else {
@@ -116,6 +113,12 @@ extension RigState {
             }
         }
         let initialScreen = observe?()
+        // A visible document is a normal panel denial. Let the daemon retire
+        // the previous challenge while preserving any unsaved proposal. Never
+        // request a panel if the editor cannot attest to the document on screen.
+        if panelIntent != nil, !body.isEmpty, initialScreen?.surface != "document" || initialScreen?.document == nil {
+            return await stop("Close the document before opening an investigation panel.")
+        }
         guard observe == nil || initialScreen != nil else {
             return await stop("Wait for the local view to finish loading, close any dialog or protected view, and bring this Rig window forward.")
         }
@@ -197,15 +200,37 @@ extension RigState {
         if let initialScreen { fields["screen"] = initialScreen.fields }
         let filter:String? = project.isEmpty ? nil : project
         var response:Record
+        func takeDraftFlag(_ reply:inout Record) throws -> Bool {
+            guard let flag = reply.removeValue(forKey:"unsavedProposal") else { return false }
+            guard let value = flag as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID(), value.boolValue
+            else { throw BridgeError.failed }
+            return true
+        }
         if let typed, let initialScreen {
-            try typed.checkReview(initialScreen)
-            response = try await rpc("assistant.command", fields.plus(["text":text]), project:filter)
+            func command(_ request:String) async throws -> Record {
+                try await rpc("assistant.command", fields.plus(["text":request]), project:filter)
+            }
+            if try typed.checkReview(initialScreen, workspace:workspace) {
+                // After idle expiry, drop the old challenge and all ordinals
+                // before interpreting any new input in this exact view.
+                var cleared = try await command("dismiss private command choices")
+                try check()
+                guard typed.sameLocation, capabilities.contains("assistantCommands.v1"), !workVoice.conversing,
+                      cleared["detail"] == nil,
+                      try takeDraftFlag(&cleared),
+                      VoiceWorkspaceSession.listSummary(cleared,matching:"Private command choices closed.") != nil
+                else { return await stop("The previous draft could not be verified. Start a new request.") }
+            }
+            response = try await command(text)
             guard response["workChatAnswer"] == nil, response["workCodeAnswer"] == nil else { throw BridgeError.failed }
         } else {
             guard typed == nil else { throw BridgeError.failed }
             response = try await rpc("assistant.drive", fields.plus(["text":text]), project:filter)
         }
         try check()
+        // Presentation metadata is never a navigation or approval token.
+        // Native switches consult the daemon on each turn.
+        let hasDraft = try takeDraftFlag(&response)
         if response.obj("display").str("kind") == "adaptive" {
             guard let initialScreen, let destination = CommandPanelRequest.validatedPage(response,text:text)
             else { throw BridgeError.failed }
@@ -399,6 +424,7 @@ extension RigState {
             closeDocument()
         }
         try check(false)
+        if typed != nil, hasDraft, !response.str("review").isEmpty { response["unsavedProposal"] = true }
         return response
     }
 

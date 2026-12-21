@@ -48,6 +48,20 @@ function grants(a:Identity,p:Project,now:number){
   return current;
 }
 
+// A correction changes two records. The same person on the same device
+// must be able to see both exact citations. A newer grant for the same
+// source does not authorize superseding its now-hidden earlier revision.
+function proposalAccess(board:Board,record:Knowledge,access:Map<string,Grant>){
+  const source=access.get(record.sourceId);
+  if(!source||source.revision!==record.sourceRevision||board.withdrawn[record.sourceId])return;
+  if(record.replaces===undefined)return source.expiresAt;
+  const prior=board.knowledge[record.replaces];
+  if(!prior||prior.status!=='published'||prior.taskId!==record.taskId||prior.kind!==record.kind||
+     board.withdrawn[prior.sourceId])return;
+  const previous=access.get(prior.sourceId);
+  if(previous?.revision===prior.sourceRevision)return Math.min(source.expiresAt,previous.expiresAt);
+}
+
 function scope(s:State,a:Identity,projectId:string,now:number,actors:Identity[]){
   const project=s.projects[projectId];
   requireThat(project?.state==='active'&&active(a,s.orgId,now)&&view(a,project),'NOT_AVAILABLE',404);
@@ -57,7 +71,7 @@ function scope(s:State,a:Identity,projectId:string,now:number,actors:Identity[])
   const allowed=(sourceId:string,sourceRevision:string)=>sourceGrants.get(sourceId)?.revision===sourceRevision;
   const allows=(record:Knowledge)=>allowed(record.sourceId,record.sourceRevision)&&!board.withdrawn[record.sourceId];
   const currentAuthor=(record:Knowledge)=>roster.some(actor=>actor.principalId===record.authorId&&
-    role(actor,projectId,'prepare')&&grants(actor,project,now).get(record.sourceId)?.revision===record.sourceRevision);
+    role(actor,projectId,'prepare')&&proposalAccess(board,record,grants(actor,project,now))!==undefined);
   return {project,board,roster,sourceGrants,allows,allowed,currentAuthor};
 }
 
@@ -75,16 +89,20 @@ export function workBoard(s:State,a:Identity,projectId:string,now:number,actors:
     const intakeRef=assignmentRefs.get(task.taskId);
     return intakeRef?{...task,intakeRef}:task;
   });
-  const knowledge=Object.values(board.knowledge).filter(record=>allows(record)&&(record.status==='published'||
-    record.status==='proposed'&&(record.authorId===a.principalId||canReview&&currentAuthor(record)))).map(record=>{
+  const knowledge=Object.values(board.knowledge).filter(record=>record.status==='published'&&allows(record)||
+    record.status==='proposed'&&proposalAccess(board,record,sourceGrants)!==undefined&&
+      (record.authorId===a.principalId||canReview&&currentAuthor(record))).map(record=>{
       const {replaces,...visible}=record;
       const prior=replaces?board.knowledge[replaces]:undefined;
-      return prior&&allowed(prior.sourceId,prior.sourceRevision)?{...visible,replaces}:visible;
+      return prior&&allows(prior)?{...visible,replaces}:visible;
     });
+  const visibleKnowledge=new Set(knowledge.map(row=>row.knowledgeId));
   const audit=board.audit.filter(event=>{
     if(!event.sourceId)return true;
     if(event.action==='withdraw')return sourceGrants.has(event.sourceId);
     if(!event.sourceRevision||!allowed(event.sourceId,event.sourceRevision))return false;
+    if(event.action==='propose'&&event.knowledgeId&&board.knowledge[event.knowledgeId]?.status==='proposed')
+      return visibleKnowledge.has(event.knowledgeId);
     return event.action!=='propose'||event.actorId===a.principalId||canReview;
   });
   const {view:patterns,admission}=patternProjection(board.patterns,s.orgId,project,a,actors,now);
@@ -96,17 +114,17 @@ export function workBoard(s:State,a:Identity,projectId:string,now:number,actors:
 }
 
 export function workLease(s:State,a:Identity,projectId:string,now:number,actors:Identity[]){
-  const {project,board,roster,sourceGrants,allows}=scope(s,a,projectId,now,actors);
+  const {project,board,roster,sourceGrants}=scope(s,a,projectId,now,actors);
   const patternExpiry=patternProjection(board.patterns,s.orgId,project,a,actors,now).expiresAt;
   const expiries=[a.expiresAt,patternExpiry,intakeProjection(s,project,a,actors,now).expiresAt,...[...sourceGrants.values()].map(grant=>grant.expiresAt)];
   if(admin(a,project))expiries.push(...roster.map(actor=>actor.expiresAt));
   if(role(a,projectId,'review')){
     for(const record of Object.values(board.knowledge)){
-      if(record.status!=='proposed'||!allows(record)||record.authorId===a.principalId)continue;
+      if(record.status!=='proposed'||record.authorId===a.principalId||proposalAccess(board,record,sourceGrants)===undefined)continue;
       for(const author of roster){
         if(author.principalId!==record.authorId||!role(author,projectId,'prepare'))continue;
-        const grant=grants(author,project,now).get(record.sourceId);
-        if(grant?.revision===record.sourceRevision)expiries.push(author.expiresAt,grant.expiresAt);
+        const expiry=proposalAccess(board,record,grants(author,project,now));
+        if(expiry!==undefined)expiries.push(author.expiresAt,expiry);
       }
     }
   }
@@ -150,9 +168,14 @@ function validText(value:unknown):value is string{
 
 export function workOperation(s:State,a:Identity,projectId:string,op:string,input:Data,now:number,actors:Identity[]):Data{
   const snapshot=workBoard(s,a,projectId,now,actors);
-  if(op==='work/list'){fields(input,[]);return snapshot}
+  if(op==='work/list'){
+    fields(input,['publicationReview']);
+    if(input.publicationReview===undefined)return snapshot;
+    requireThat(input.publicationReview===1);
+    return {...snapshot,publicationReview:1};
+  }
   requireThat(input.expectedRevision===snapshot.revision,'REVISION_CONFLICT',409);
-  const {project,board,roster,allows,allowed,currentAuthor}=scope(s,a,projectId,now,actors);
+  const {project,board,roster,sourceGrants,allows,allowed,currentAuthor}=scope(s,a,projectId,now,actors);
   if(op==='work/pattern'){
     const result=applyPattern(board.patterns,s.orgId,project,a,actors,now,input);
     if(result.changed){
@@ -201,7 +224,7 @@ export function workOperation(s:State,a:Identity,projectId:string,op:string,inpu
       requireThat(validId(replaces),'NOT_AVAILABLE',404);
       const previous=board.knowledge[replaces];
       requireThat(previous?.status==='published'&&previous.taskId===taskId&&previous.kind===kind&&
-        (previous.sourceId===sourceId||allows(previous)),'NOT_AVAILABLE',404);
+        allows(previous),'NOT_AVAILABLE',404);
     }
     requireThat(Object.keys(board.knowledge).length<160,'TOO_LARGE',413);
     const knowledgeId=randomUUID();
@@ -209,15 +232,18 @@ export function workOperation(s:State,a:Identity,projectId:string,op:string,inpu
       ...(typeof replaces==='string'?{replaces}:{})};
     audit={...event,action:'propose',knowledgeId,taskId,sourceId,sourceRevision};status='proposed';
   }else if(op==='work/promote'){
-    fields(input,['expectedRevision','knowledgeId']);
+    // A negotiated client sends this on both list and promotion. A legacy
+    // replica rejects the extra field instead of accepting a weaker review.
+    fields(input,['expectedRevision','knowledgeId','publicationReview']);
+    requireThat(input.publicationReview===undefined||input.publicationReview===1);
     requireThat(role(a,projectId,'review'),'ACCESS_DENIED',403);
     requireThat(validId(input.knowledgeId),'NOT_AVAILABLE',404);
     const record=board.knowledge[input.knowledgeId];
-    requireThat(record?.status==='proposed'&&allows(record)&&currentAuthor(record),'NOT_AVAILABLE',404);
+    requireThat(record?.status==='proposed'&&proposalAccess(board,record,sourceGrants)!==undefined&&currentAuthor(record),'NOT_AVAILABLE',404);
     requireThat(a.principalId!==record.authorId,'ACCESS_DENIED',403);
     if(record.replaces){
       const previous=board.knowledge[record.replaces];
-      requireThat(previous?.status==='published'&&(previous.sourceId===record.sourceId||allows(previous)),'REVISION_CONFLICT',409);
+      requireThat(previous?.status==='published'&&allows(previous),'REVISION_CONFLICT',409);
       previous.status='superseded';
       delete previous.title;delete previous.text;
       for(const pending of Object.values(board.knowledge)){

@@ -23,6 +23,8 @@ final class PrivateCommandSession {
     private var proposal = ""
     private var reviewing: VoiceScreenObservation?
     private var deadline: ContinuousClock.Instant?
+    private var draftWorkspace: Bool?
+    private var retired: (screen:VoiceScreenObservation, workspace:Bool)?
     private var committing = false
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var expiry: Task<Void, Never>?
@@ -47,6 +49,29 @@ final class PrivateCommandSession {
         review = ""
         reviewing = nil
         deadline = nil
+        draftWorkspace = nil
+        retired = nil
+    }
+
+    // The daemon owns draft lifetime. Never extend it with an idle request.
+    // Only an expired, idle review over a draft may keep its stream, and the
+    // next turn must retire the daemon's challenge and numbered choices first.
+    private func expireReview(workspace:Bool) {
+        guard let deadline, ContinuousClock.now >= deadline, !committing else { return }
+        guard !processing, presented, !host.presented, !model.busy, !model.workVoice.conversing,
+              model.guide.foreground, profile == model.profileID, !model.context.isEmpty,
+              model.capabilities.contains("assistantCommands.v1"), sameLocation,
+              draftWorkspace == workspace, let screen = reviewing,
+              host.screen.capture(model,workspace:workspace) == screen else {
+            clear("Review expired. Request a new review.")
+            return
+        }
+        clearReview()
+        retired = (screen,workspace)
+        choices = []
+        input = ""
+        detail = ""
+        summary = "Review expired. Request a fresh review of the draft if it is still available."
     }
 
     func clear(_ message:String = "Commands cleared. Start a fresh request.") {
@@ -87,10 +112,16 @@ final class PrivateCommandSession {
         }
     }
 
-    func checkReview(_ screen:VoiceScreenObservation) throws {
+    func checkReview(_ screen:VoiceScreenObservation, workspace:Bool) throws -> Bool {
+        if let retired {
+            guard sameLocation, retired.screen == screen, retired.workspace == workspace, reviewing == nil,
+                  !committing, choices.isEmpty else { throw CancellationError() }
+            return true
+        }
         if let reviewing {
             guard reviewing == screen, let deadline, ContinuousClock.now < deadline else { throw CancellationError() }
         }
+        return false
     }
 
     // An exact, user-entered phrase and the same daemon proposal are both
@@ -112,22 +143,25 @@ final class PrivateCommandSession {
               response["permit"] == nil else { throw BridgeError.failed }
     }
 
-    private func showReview(_ response:Record, screen:VoiceScreenObservation) throws {
+    private func showReview(_ response:Record, screen:VoiceScreenObservation, hasDraft:Bool,
+                            workspace:@escaping () -> Bool) throws {
         let action = response.obj("action"), phrase = response.str("review")
         let duration = action.int("remainingMs")
         guard action.str("phase") == "proposed", UUID(uuidString:action.str("proposalId")) != nil,
+              let millis = action["remainingMs"] as? NSNumber, CFGetTypeID(millis) != CFBooleanGetTypeID(),
               duration > 0, duration <= 300000,
               phrase == "Next part" || phrase.range(of:#"^Confirm [a-z]+ [a-z]+$"#,options:.regularExpression) != nil
         else { throw BridgeError.failed }
         let until = ContinuousClock.now.advanced(by:.milliseconds(duration))
         deadline = until
         reviewing = screen
+        draftWorkspace = hasDraft ? workspace() : nil
         proposal = action.str("proposalId")
         review = phrase
         expiry = Task { [weak self] in
             do { try await ContinuousClock().sleep(until:until) } catch { return }
             guard let self, self.deadline == until, !self.committing else { return }
-            self.clear("Review expired. Request a new review.")
+            self.expireReview(workspace:workspace())
         }
     }
 
@@ -140,6 +174,10 @@ final class PrivateCommandSession {
                 !model.context.isEmpty && model.profileID == profile
         }
         guard current(), sameLocation else { close(); return }
+        if let deadline, ContinuousClock.now >= deadline {
+            expireReview(workspace:visible)
+            return
+        }
         let handoff = CommandPanelRequest.requestedPage(text).flatMap {
             CommandPanelRequest($0,model:model,workspace:visible)
         }
@@ -152,10 +190,11 @@ final class PrivateCommandSession {
                 if stream == id { processing = false; operation = nil }
             }
             do {
-                let result = try await model.voiceTurn(text, workspace:visible, revision:"", typed:self, observe:{
+                var result = try await model.voiceTurn(text, workspace:visible, revision:"", typed:self, observe:{
                     self.host.screen.capture(self.model, workspace:visible)
                 }, active:{ current() && workspace() == visible })
                 guard current() else { throw CancellationError() }
+                let hasDraft = result.removeValue(forKey:"unsavedProposal") as? Bool == true
                 if let request = result["verifiedPanel"] as? CommandPanelRequest {
                     guard mayLeave, sameLocation, workspace() == visible, request == handoff,
                           let origin, origin == host.screen.capture(model,workspace:visible),
@@ -191,7 +230,7 @@ final class PrivateCommandSession {
                 guard current(), sameLocation, workspace() == target else { throw CancellationError() }
                 if !result.str("review").isEmpty {
                     guard let screen = host.screen.capture(model, workspace:target) else { throw CancellationError() }
-                    try showReview(result, screen:screen)
+                    try showReview(result, screen:screen, hasDraft:hasDraft, workspace:workspace)
                 }
                 committing = false
                 summary = result.str("summary")

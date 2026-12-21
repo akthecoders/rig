@@ -23,7 +23,7 @@ export function incidentInventoryDigest(projectId:string,updates:readonly Incide
   return digest(['incident.updates.v1',projectId,updates,omitted,unavailable]);
 }
 
-type Point={row:Row;report:Observation};
+type Point={row:Row;report:Observation;disputes:string[]};
 function series({kind,reading:r}:Observation){
   return JSON.stringify([kind,r.metric??r.pattern??r.deployment,r.windowSeconds]);
 }
@@ -43,14 +43,15 @@ function value({kind,reading:r}:Observation){
 
 // Compare only the same series against a reviewed head. Another unreviewed
 // receipt, even one earlier on the provider clock, cannot stand in for it.
-function difference({row,report}:Point,seen:boolean,latest?:Point,prior?:Point):Change{
+function difference({row,report,disputes}:Point,seen:boolean,latest?:Point,prior?:Point):Change{
   const name=label(report),{kind,reportedAt,reading:r}=report;
   const note=(change:Change['change'],summary:string,other?:Point):Change=>({
     kind,change,reportedAt,freshness:row.freshness,
     summary:(row.freshness==='historical'?'Historical · ':'')+name+' · '+summary,
-    fileIds:[...new Set([...row.fileIds,...(other?.row.fileIds??[])])]
+    fileIds:[...new Set([...row.fileIds,...disputes,...(other?.row.fileIds??[]),...(other?.disputes??[])])]
   });
   if(row.state==='excluded')return note('excluded','Report at '+reportedAt+' was ahead of receipt or the local clock. Excluded.');
+  if(disputes.length)return note('conflict','The supplied baseline for the report at '+reportedAt+' conflicts with another report. Comparison withheld.');
   if(row.conflict)return note('conflict','Reports disagree at '+reportedAt+'. Values withheld.'+
     (row.state==='superseded'?' A later report exists.':''));
   if(seen)return note('corroborated','Another receipt repeats the reviewed report at '+reportedAt+'. Counted once.'+
@@ -78,13 +79,14 @@ function facts(view:Projection,reports:Observation[]|undefined,unread:Set<string
   const byFile=new Map(reports.map((r,i)=>[r.fileId,{report:r,index:i}]));
   const latest=new Map<string,Point>(),reviewed=new Map<string,Point>();
   const points=view.timeline.map(row=>{
-    const point={row,report:byFile.get(row.fileIds[0])!.report};
+    const disputes=[...new Set(row.fileIds.flatMap(file=>byFile.get(file)!.report.disputes??[]))];
+    const point={row,report:byFile.get(row.fileIds[0])!.report,disputes};
     const key=series(point.report),seen=row.fileIds.some(file=>!unread.has(file));
     // The verified timeline is newest provider time first. Never use a
     // future-dated report as the baseline, even after it has been reviewed.
     if(row.state==='latest')latest.set(key,point);
     if(row.state!=='excluded'&&seen&&!reviewed.has(key))reviewed.set(key,point);
-    const arrival=Math.max(...row.fileIds.map(file=>unread.has(file)?byFile.get(file)!.index:-1));
+    const arrival=Math.max(...[...row.fileIds,...disputes].map(file=>unread.has(file)?byFile.get(file)!.index:-1));
     return {key,point,seen,arrival};
   });
   return points.filter(item=>item.arrival>=0).sort((a,b)=>b.arrival-a.arrival)

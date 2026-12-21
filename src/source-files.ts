@@ -82,6 +82,13 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
       .all(...args,...ids).map(r=>({...r,hasDraft:!!r.hasDraft,conflict:!!r.conflict}));
   }
   const manifest=(files=list())=>digest([scope,generation,files]);
+  // Draft revisions are local to a session. Two sessions can share both
+  // file ID and revision counters while proposing different changes.
+  function deliveryDraftPin(file:Data){
+    if(!['source','test','contract','ci'].includes(file.kind)||!file.hasDraft||!file.changed||file.conflict)return;
+    return digest(['delivery.draft-selection.v1',scope,principalId,ctx.deviceId,ctx.generation,
+      String(generation),String(ctx.taskRevision),file.fileId,file.name,file.kind,file.revision,file.baseDigest,file.draftRevision]);
+  }
   // Reuse only the statement. Each open reads the metadata, snapshot and
   // scoped draft together, including after a write or asynchronous pause.
   let byId:ReturnType<DatabaseSync['prepare']>|undefined;
@@ -112,7 +119,12 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
   function handle(op:string,a:Data,display=false):Data{
     if(op==='file.list'){
       const files=list();
-      return {files,manifestDigest:manifest(files)};
+      // Keep existing file metadata and manifest identities unchanged.
+      const pins=files.flatMap(file=>{
+        const pin=deliveryDraftPin(file);
+        return pin?[{fileId:file.fileId,pin}]:[];
+      });
+      return {files,manifestDigest:manifest(files),deliveryDraftPins:{version:1,taskRevision:String(ctx.taskRevision),files:pins}};
     }
     if(op==='file.import'){
       if(!kinds.has(a.kind))fail(400,'Unknown source kind.');
@@ -173,5 +185,5 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
       .run(...scope,fileId,row.baseDigest,row.base,content(a.text),revision);
     return {fileId,revision:String(revision)};
   }
-  return {list,metadata,manifest,open,handle,saveRehearsal};
+  return {list,metadata,manifest,open,handle,saveRehearsal,deliveryDraftPin};
 }

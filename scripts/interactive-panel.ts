@@ -71,7 +71,7 @@ function privatePanel(directory:string){
   const filePath=(file:string)=>join(dir,file+'.json');
   function sameFile(stat:BigIntStats,before:BigIntStats){
     return stat.isFile()&&privateOwner(stat)&&stat.nlink===1n&&stat.dev===before.dev&&
-      stat.ino===before.ino&&stat.ctimeNs===before.ctimeNs&&stat.size===before.size;
+      stat.ino===before.ino&&stat.ctimeNs===before.ctimeNs&&stat.mtimeNs===before.mtimeNs&&stat.size===before.size;
   }
   function verify(){
     check(identify()===directoryDigest);
@@ -93,6 +93,12 @@ function privatePanel(directory:string){
     verify();
     for(const file of [receipt,finished])check(!lstatSync(filePath(file),{throwIfNoEntry:false}));
   }
+  function running(review:string){
+    // read() verifies the directory and every pinned input on both sides
+    // of this small receipt read. Never reload changed questions or keys.
+    read(receipt,receiptDigest(review));
+    check(!lstatSync(filePath(finished),{throwIfNoEntry:false}));
+  }
   function record(file:string,value:unknown){
     verify();
     const bytes=Buffer.from(JSON.stringify(value));
@@ -101,7 +107,7 @@ function privatePanel(directory:string){
     try{fsyncSync(fd)}finally{closeSync(fd)}
     read(file,hash(bytes));
   }
-  return {directoryDigest,read,unused,record};
+  return {directoryDigest,read,unused,running,record};
 }
 
 function readEntry(fd:number,expectedSize:number,file:string,pin:string|undefined){
@@ -136,7 +142,7 @@ function previousQuestions(){
 export type PanelPin={directory:string;manifest:string};
 
 export function loadPanel(pin:PanelPin,completedReview?:string){
-  const {directoryDigest,read,unused,record}=privatePanel(pin.directory);
+  const {directoryDigest,read,unused,running,record}=privatePanel(pin.directory);
   let consumed=completedReview;
   if(consumed!==undefined)read(receipt,receiptDigest(consumed));
   else unused();
@@ -189,12 +195,15 @@ export function loadPanel(pin:PanelPin,completedReview?:string){
     return {evidence,decisions};
   }
   answers();
-  return {questions,passages,requests,answers,archiveDigest,directoryDigest,
+  function assertCurrent(review:string){
+    check(completedReview===undefined&&consumed===review);
+    running(review);
+  }
+  return {questions,passages,requests,answers,archiveDigest,directoryDigest,assertCurrent,
     // Exclusive and persistent, including after interruptions. Limited to
     // this private directory. Copies and semantic reuse need outside review.
     complete(review:string,report:unknown,samples:PanelSample[]){
-      check(completedReview===undefined&&consumed===review);
-      read(receipt,receiptDigest(review));
+      assertCurrent(review);
       record(finished,completion.parse({version:2,review,reportDigest:digest(report),samples}));
     },
     consume(review:string){

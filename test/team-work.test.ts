@@ -53,8 +53,33 @@ test('Harbor teams retain assignments, require independent knowledge review and 
   const prior=await act(admin,'propose',candidate);
   await assert.rejects(act(admin,'promote',{knowledgeId:prior.knowledgeId}));
   await act(reviewer,'promote',{knowledgeId:prior.knowledgeId});
+  // A new grant to a later revision is not permission to supersede the
+  // earlier publication or to hide what is being replaced from review.
+  const priorWriter=writer.grants![0],priorReviewer=reviewer.grants![0];
+  writer.grants=[{...priorWriter,revision:'2'}];
+  await assert.rejects(act(writer,'propose',{...candidate,sourceRevision:'2',replaces:prior.knowledgeId}),/NOT_AVAILABLE/);
+  const sourceB=randomUUID();
+  const grantB={...priorWriter,id:randomUUID(),resource:sourceB};
+  writer.grants=[priorWriter,grantB];
+  reviewer.grants=[priorReviewer,{...grantB,id:randomUUID()}];
+  const alternate=await act(writer,'propose',{...candidate,sourceId:sourceB,replaces:prior.knowledgeId,text:'Another source'});
+  const proposed=async()=>((await list(reviewer)).knowledge as Data[]).find(row=>row.knowledgeId===alternate.knowledgeId);
+  assert.equal((await proposed())?.replaces,prior.knowledgeId);
+  for(const who of [writer,reviewer]){
+    const grants=who.grants!;
+    who.grants=grants.slice(1);
+    assert.equal(await proposed(),undefined);
+    assert.ok(!(await list(reviewer)).audit.some((row:Data)=>row.knowledgeId===alternate.knowledgeId));
+    await assert.rejects(act(reviewer,'promote',{knowledgeId:alternate.knowledgeId}),/NOT_AVAILABLE/);
+    who.grants=grants;
+  }
+  assert.equal((await proposed())?.replaces,prior.knowledgeId);
   const corrected=await act(writer,'propose',{...candidate,replaces:prior.knowledgeId,text:'Corrected finding 3 MiB'});
   await act(reviewer,'promote',{knowledgeId:corrected.knowledgeId});
+  assert.equal(await proposed(),undefined);
+  await assert.rejects(act(reviewer,'promote',{knowledgeId:alternate.knowledgeId}));
+  writer.grants=[priorWriter];
+  reviewer.grants=[priorReviewer];
   assert.doesNotMatch(JSON.stringify(s.boards),/Initial finding/);
   for(const kind of ['runbook','procedure']){
     const {knowledgeId}=await act(writer,'propose',{...candidate,kind,text:'Review the contract before any rollout'});

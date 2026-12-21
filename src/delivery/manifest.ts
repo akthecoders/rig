@@ -1,5 +1,6 @@
 import {digest,fail,isRecord,only,stale,textField,type Data} from '../contracts.ts';
 import {unified} from '../source-files.ts';
+import {verifySnapshotMapping} from './patch.ts';
 
 const toolchains={
   node:['typecheck','unit','contract'],
@@ -21,7 +22,7 @@ type Outcome=typeof outcomes[number];
 type Toolchain=keyof typeof toolchains;
 type ManifestTarget={
   format:'private-text-patch.v1';repository:string;base:string;head:string;baseDigest:string;headDigest:string;
-  taskRevision:string;bundleDigest:string;
+  taskRevision:string;bundleDigest:string;snapshotRoot?:string;
   files:{fileId:string;name:string;kind:string;revision:string;draftRevision:string;
     before:string;after:string;beforeDigest:string;afterDigest:string}[];
 };
@@ -78,6 +79,9 @@ export function deliveryManifest(a:Data,exact:ManifestTarget,scope:string[],deli
     exact.files.some(file=>digest(file.before)!==file.beforeDigest||digest(file.after)!==file.afterDigest)||
     digest(exact.files.map(file=>[file.name,file.beforeDigest]))!==exact.baseDigest||
     digest(exact.files.map(file=>[file.name,file.afterDigest]))!==exact.headDigest)stale();
+  // The bundle digest pins the private prefix. The inert plan and its
+  // reverse diff use the same repository paths as the portable patch.
+  verifySnapshotMapping(exact);
   const rules=policy(a.policy);
   const target={repository:exact.repository,base:exact.base,head:exact.head,baseDigest:exact.baseDigest,headDigest:exact.headDigest,
     taskRevision:exact.taskRevision};

@@ -29,7 +29,7 @@ type Analysis = {
 };
 type Step = {
   text:string; files:FileProof[]; links:Data[]; analysis?:Analysis; verdict?:Verdict;
-  testingPin?:string;
+  implementationPin?:string; testingPin?:string;
   diffs?:{fileId:string; name:string; diff:string}[];
   decision?:'accept'|'revise'; note?:string; approvalDigest?:string;
 };
@@ -70,11 +70,18 @@ const incomplete:TestingEvidence={status:'incomplete',
 const conflict:TestingEvidence={status:'conflict',
   reason:'A reported failure or conflicting observation prevents a pass. Review the results and attach the corrected comparison.'};
 
-function checkRecord(text:string) {
-  if(!text.trimStart().startsWith('{'))return false;
+function resultKind(text:string) {
+  if(!text.trimStart().startsWith('{'))return;
   // Keep damaged exports and duplicate keys out of the free-form notes path.
-  if(/"kind"\s*:\s*"delivery-checks"/u.test(text))return true;
-  try{return JSON.parse(text)?.kind==='delivery-checks'}catch{return false}
+  if(/"kind"\s*:\s*"delivery-checks"/u.test(text))return 'checks';
+  try{
+    const row=JSON.parse(text);
+    if(!isRecord(row))return;
+    if(row.kind==='delivery-checks')return 'checks';
+    // A projected log counter is telemetry even when copied or annotated.
+    if('at' in row&&'windowSeconds' in row&&
+      (row.kind==='logs'&&'pattern' in row&&'count' in row||row.kind==='metrics'&&'metric' in row&&'value' in row))return 'telemetry';
+  }catch{return}
 }
 
 function proof(file:Data):FileProof {
@@ -121,16 +128,31 @@ function backend(db:DatabaseSync,ctx:Data,approvalOnly=false) {
     return !!now&&file.revision===now.revision&&file.baseDigest===now.baseDigest&&
       (baseline&&file.baseOnly||!now.conflict&&file.draftRevision===now.draftRevision);
   }
+  // Evaluate once per synchronous read, including playbook and later-stage
+  // checks. The implementation's links and files are in the same order.
+  const implementations=new WeakMap<Step,{current:boolean;unavailable:boolean;pin?:string}>();
+  function implementation(step:Step,state:Journey){
+    const cached=implementations.get(step);
+    if(cached)return cached;
+    const changed=step.files.flatMap(({fileId},index)=>step.diffs?.some(diff=>diff.fileId===fileId)?
+      [{fileId,source:step.links[index]}]:[]);
+    if(!changed.length||changed.length!==step.diffs?.length||changed.some(row=>!isRecord(row.source)))
+      return {current:false,unavailable:true,pin:undefined};
+    const status=delivery(db,ctx.projectId,ctx).implementationLinks(changed,state.steps.ticket?.files[0]?.fileId);
+    implementations.set(step,status);
+    return status;
+  }
   function testEvidence(step:Step,state:Journey,selected?:Data[]):TestingEvidence {
     if(step.files.some(file=>!exact(file)))return incomplete;
     const reports:{fileId:string;deliveryId:string;revision:string;bundleDigest:string}[]=[];
-    let invalid=false,manual=false,candidate=false;
+    let invalid=false,manual=false,candidate=false,telemetry=false;
     for(const file of step.files){
       if(!['ci','logs','metrics'].includes(file.kind))continue;
       const current=selected?.find(row=>row.fileId===file.fileId)??workspace.open(file.fileId);
-      if(!/^Checks\/[0-9a-f]{32}\.json$/u.test(file.name)&&!checkRecord(current.base)&&
-        !(current.hasDraft&&checkRecord(current.text))){
-        manual=true;
+      const base=resultKind(current.base),draft=current.hasDraft?resultKind(current.text):undefined;
+      if(!/^Checks\/[0-9a-f]{32}\.json$/u.test(file.name)&&base!=='checks'&&draft!=='checks'){
+        if(file.kind==='metrics'||base==='telemetry'||draft==='telemetry')telemetry=true;
+        else if(current.text.trim())manual=true;
         continue;
       }
       if(file.kind!=='ci'||current.hasDraft){invalid=true;continue}
@@ -150,6 +172,8 @@ function backend(db:DatabaseSync,ctx:Data,approvalOnly=false) {
     }
     if(!invalid&&!reports.length&&manual)return {status:'manual',
       reason:'The engineer supplied these findings. Rig has no reviewed test comparison for this attachment.'};
+    if(!invalid&&!reports.length&&telemetry)return {status:'incomplete',
+      reason:'Service metrics and log counts do not establish a test outcome. Attach test findings in CI or logs, or a reviewed comparison for these drafts.'};
     if(invalid||!candidate)return incomplete;
     const first=reports[0];
     if(reports.some(r=>r.deliveryId!==first.deliveryId||r.revision!==first.revision||r.bundleDigest!==first.bundleDigest))
@@ -191,7 +215,16 @@ function backend(db:DatabaseSync,ctx:Data,approvalOnly=false) {
         snapshotEvidenceId(file,ctx.sessionId)===source.evidenceId);
       return !!file&&exact(file,true)&&sourceAllowed(source,false);
     })&&(!current||reviewed.every(file=>exact(file,baseline)));
-    if(!available||!current||phase!=='testing')return available;
+    if(!available)return false;
+    if(phase==='implementation'){
+      if(!state)return false;
+      const linked=implementation(step,state);
+      // A replacement selection cannot prove access to the original. An
+      // older linked review without a pin needs a fresh submission.
+      if(linked.unavailable||step.implementationPin&&linked.pin!==step.implementationPin)return false;
+      return !current||linked.current&&linked.pin===step.implementationPin;
+    }
+    if(!current||phase!=='testing')return true;
     if(!state)return false;
     const evidence=testing(step,state);
     return evidence.pin===step.testingPin&&(step.decision!=='accept'||evidence.status==='manual'||evidence.status==='reported');
@@ -216,7 +249,7 @@ function backend(db:DatabaseSync,ctx:Data,approvalOnly=false) {
     for(const stage of prefix){
       const step=state.steps[stage];
       if(!step||step.decision!=='accept'||!step.approvalDigest||
-        !valid(stage,step,false)||!valid(stage,step,true,state))break;
+        !valid(stage,step,false,state)||!valid(stage,step,true,state))break;
       if(requested.has(stage))result.set(stage,{proof:step.approvalDigest,kinds:new Set(step.files.map(file=>file.kind))});
     }
     return result;
@@ -261,7 +294,7 @@ function backend(db:DatabaseSync,ctx:Data,approvalOnly=false) {
     let preceding=true,disclosable=true,currentStage:Phase|null=null;
     const stages=order(state.kind).map(stage=>{
       const step=state.steps[stage];
-      const allowed=disclosable&&(!step||valid(stage,step,false));
+      const allowed=disclosable&&(!step||valid(stage,step,false,state));
       const current=allowed&&(!step||valid(stage,step,true,state));
       const canReview=preceding&&current&&step&&!step.decision;
       const status:Status=!allowed||!current?'stale':!preceding?'waiting':!step?'ready':
@@ -270,7 +303,9 @@ function backend(db:DatabaseSync,ctx:Data,approvalOnly=false) {
       preceding=preceding&&status==='accepted';
       disclosable=allowed;
       const questions=[...suggestions[stage],...(allowed&&stage==='evidence'?(step?.analysis?.gaps??[]).slice(0,5):[])];
-      const nextAction=status==='stale'?'Refresh the selected evidence and submit a new review.':labels[stage];
+      const nextAction=status==='stale'?(stage==='implementation'?
+        'Reopen the changed drafts, review any linked requirement, design and feedback, and resubmit the implementation.':
+        'Refresh the selected evidence and submit a new review.'):labels[stage];
       const base={stage,status,questions,nextAction,blockers:allowed&&step?blockers(stage,step,state):[]};
       if(!allowed||!step)return base;
       const {text,files,diffs,verdict,note,approvalDigest}=step;
@@ -279,7 +314,7 @@ function backend(db:DatabaseSync,ctx:Data,approvalOnly=false) {
         summary:step.analysis.summary,text:step.analysis.text,gaps:step.analysis.gaps,citations:step.analysis.citations,
       }:undefined;
       const evidence=stage==='testing'?testing(step,state):undefined;
-      return {...base,text,files,diffs,verdict,note,analysis,approvalDigest,
+      return {...base,text,files,diffs,verdict,note,analysis,...(status==='accepted'&&{approvalDigest}),
         ...(evidence&&{testingEvidence:{status:evidence.status,reason:evidence.reason}}),
         ...(canReview?{reviewToken:reviewToken(saved.revision,stage,step)}:{})};
     });
@@ -327,6 +362,9 @@ function backend(db:DatabaseSync,ctx:Data,approvalOnly=false) {
       if(!diffs.length)fail(400,'Save a changed private draft for the proposed implementation.');
       if(Buffer.byteLength(JSON.stringify(diffs))>50000)fail(413,'Review a smaller exact change.');
       step.diffs=diffs;
+      const linked=implementation(step,state);
+      if(!linked.current)fail(409,'Review the changed drafts against this ticket and refresh any linked requirement, design or discussion before submitting.','STALE_REVISION');
+      if(linked.pin)step.implementationPin=linked.pin;
     }
     if(stage==='testing'&&!chosen.length)fail(400,'Attach the snapshots used to record testing findings.');
     if(stage==='testing'){

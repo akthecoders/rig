@@ -4,7 +4,24 @@ import {once} from 'node:events';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
+import {requireCompletion} from '../src/model/transport.ts';
 import {modelRoutes} from '../src/model/routes.ts';
+
+test('model wrappers reject mixed action channels while preserving literal examples and ordinary telemetry',()=>{
+  const content='{"action":"open","tool_calls":[{"name":"example"}]}';
+  const normal={role:'assistant',content,refusal:null,tool_calls:[]};
+  assert.equal(requireCompletion({done:true,message:normal,total_duration:20},'ollama')?.content,content);
+  assert.equal(requireCompletion({usage:{prompt_tokens:12},choices:[{finish_reason:'stop',message:normal,
+    logprobs:{refusal:[]}}]},'compatible')?.content,content);
+  requireCompletion({text:content,usage:{cost:0.05}},'plain');
+  requireCompletion({data:'sample'},'plain');
+  for(const side of [{choices:[{message:{tool_calls:[{name:'send'}]}}]},{message:{refusal:'no'}},{data:'second'},
+    {role:'tool'},{metadata:[{action:{kind:'edit'}}]},{output_text:'other'},{details:{required_action:'respond'}}]){
+    assert.throws(()=>requireCompletion({text:'first',...side},'plain'));
+  }
+  assert.throws(()=>requireCompletion({choices:[{message:normal,finish_reason:'stop',delta:{function_call:{name:'send'}}}]},'compatible'));
+  assert.throws(()=>requireCompletion({done:true,message:normal,choices:[{message:normal}]},'ollama'));
+});
 
 test('Ollama and compatible APIs pin their assignments, discard credentials, refuse redirects and reject stale control',async t=>{
   const dir=mkdtempSync('/tmp/rig-providers-');
@@ -123,7 +140,7 @@ test('controlled route receipts bind an explicit local model to its same-respons
   const router=modelRoutes(false,dir);
   let deployment:string|undefined='build-42',alias:string|undefined='version-one',header:string|undefined;
   let requestId:string|string[]|undefined;
-  let echo='current',cost:string|undefined;
+  let echo='current',cost:string|undefined,partial='';
   let metadata:Record<string,unknown>={};
   const wav=Buffer.alloc(46);
   wav.write('RIFF');wav.writeUInt32LE(38,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);
@@ -134,10 +151,11 @@ test('controlled route receipts bind an explicit local model to its same-respons
     requestId=req.headers['rig-request-id'];
     if(echo&&requestId)res.setHeader('Rig-Request-Id',echo==='current'?requestId:echo);
     if(cost!==undefined)res.setHeader('Rig-Cost-Micro-USD',cost);
+    if(partial==='range')res.setHeader('Content-Range','bytes 0-25/100');
     if(deployment)res.setHeader('Rig-Deployment-Revision',deployment);
     if(header)res.setHeader('Rig-Model',header);
     if(req.url==='/v1/audio/speech')res.writeHead(200,{'content-type':'audio/wav'}).end(wav);
-    else res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({
+    else res.writeHead(partial==='206'?206:200,{'content-type':'application/json'}).end(JSON.stringify({
       model:alias,choices:[{finish_reason:'stop',message:{content:'private output'}}],...metadata}));
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -157,6 +175,8 @@ test('controlled route receipts bind an explicit local model to its same-respons
   assert.equal(receipt.schemaVersion,2);
   assert.equal(receipt.costMicroUsd,null);
   assert.ok(receipt.elapsedMs>=0);
+  for(partial of ['206','range'])await assert.rejects(run(),/Incomplete provider/);
+  partial='';
   echo='';await assert.rejects(run(),/request ID/);
   echo=receipt.requestId;await assert.rejects(run(),/request ID/);
   echo='current';cost='157';assert.equal((await run()).receipt.costMicroUsd,157);

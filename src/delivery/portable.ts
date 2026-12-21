@@ -37,6 +37,7 @@ export function portablePatch(exact:PatchTarget,scope:string[],deliveryId:string
   const pin=digest(['delivery.portable.v1',scope,deliveryId,revision,proofId,exact.bundleDigest,direction,hash,files]);
   if(previewDigest!==undefined&&previewDigest!==pin)stale();
   return {version:1,deliveryId,revision,proofId,bundleDigest:exact.bundleDigest,repository:exact.repository,
+    ...(exact.snapshotRoot!==undefined&&{checkoutComparisonAllowed:false as const}),
     direction,files,previewDigest:pin,sha256:hash,byteLength:Buffer.byteLength(text),text,rehearsal,
     filename:'rig-'+deliveryId.slice(0,8)+'-'+direction+'-'+hash.slice(0,12)+'.patch',
     applicationAllowed:false,executionAllowed:false,effects:[]};

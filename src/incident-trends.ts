@@ -18,10 +18,12 @@ function reading(s:Data){
   return {value,samples,baseline:{at:incidentInstant(baseline.at).text,value:baseline.value,
     samples:baseline.samples,windowSeconds:baseline.windowSeconds}};
 }
-function point(rows:Entry[]):Point{
+function point(rows:Entry[],links:Map<string,string[]>):Point{
   const first=rows[0],observation=reading(first.s);
   const common={at:incidentInstant(first.s.at).text,epochMs:Number(first.time/1_000_000n),
     fileIds:[...new Set(rows.map(r=>r.fileId))].sort()};
+  const conflicts=rows.flatMap(row=>links.get(row.fileId)??[]);
+  if(conflicts.length)return {...common,fileIds:[...new Set([...common.fileIds,...conflicts])].sort(),freshness:'conflict'};
   if(rows.length>1){
     const key=digest(observation);
     if(rows.some(row=>digest(reading(row.s))!==key))return {...common,freshness:'conflict'};
@@ -55,7 +57,7 @@ function summary(points:Point[],omitted:number){
 // Entries are the same authorized projections and receipt-clock decisions
 // used by the assessment, sorted newest first at nanosecond precision.
 // Integer epochMs is a display coordinate only. Never group by it.
-export function incidentTrends(entries:Entry[],measures:Record<string,string>,preferred?:string){
+export function incidentTrends(entries:Entry[],measures:Record<string,string>,links:Map<string,string[]>,preferred?:string){
   const series=new Map<string,Map<bigint,Entry[]>>();
   for(const entry of entries){
     if(entry.s.kind!=='metrics')continue;
@@ -81,7 +83,7 @@ export function incidentTrends(entries:Entry[],measures:Record<string,string>,pr
   const trends=ranked.slice(0,maxSeries).map(({ordered})=>{
     const {metric,windowSeconds}=ordered[0][0].s;
     const retained=ordered.slice(0,maxPoints).reverse();
-    const points=retained.map(point);
+    const points=retained.map(rows=>point(rows,links));
     const width=BigInt(windowSeconds)*1_000_000_000n;
     for(let i=1;i<retained.length;i++){
       const delta=retained[i][0].time-retained[i-1][0].time;

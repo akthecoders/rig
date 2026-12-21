@@ -98,6 +98,7 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
     let memberIds, teamIds: [String]
     let tasks: [Assignment]
     let knowledge: [Knowledge]
+    let publicationReviewUnavailable: Bool?
     let sources: [Source]
     let audit: [Audit]
     struct CatalogEntry: Decodable, Equatable, Identifiable {
@@ -221,6 +222,24 @@ private struct TeamBoardSnapshot: Decodable, Equatable {
             case .organization: return patternOrganizationReview == true
             }
         }
+    }
+
+    func publicationDetails(for entry: Knowledge) -> [(String, String)]? {
+        guard roles.contains(.review), entry.status == .proposed, entry.authorId != principalId else { return nil }
+        let task = tasks.first { $0.id == entry.taskId }
+        var details = [("Task", task?.title ?? entry.taskId)]
+        if let replaces = entry.replaces {
+            let matches = knowledge.filter { $0.id == replaces }
+            guard matches.count == 1, let prior = matches.first, prior.status == .published,
+                  prior.taskId == entry.taskId, prior.kind == entry.kind, teamUUID(entry.taskId),
+                  teamUUID(prior.sourceId), teamCounter(prior.sourceRevision),
+                  !prior.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            details.append(("Effect", "Publishing this correction supersedes the published item and closes any other pending corrections to it."))
+            details.append(("Published title", prior.title))
+            details.append(("Published source", "\(prior.sourceId) · Revision \(prior.sourceRevision)"))
+        }
+        return details + [("Title", entry.title), ("Type", entry.kind.rawValue),
+                          ("Text", entry.text), ("Source", "\(entry.sourceId) · Revision \(entry.sourceRevision)")]
     }
 
     var visibleSources: [Source] {
@@ -727,13 +746,10 @@ private final class TeamBoardOverlay: PrivateOverlay {
                 edit = TeamEdit(action: action, task: task.id, source: source.id)
             }
         case .promote(let id):
-            guard board.roles.contains(.review), let entry = board.knowledge.first(where: {
-                $0.id == id && $0.status == .proposed && $0.authorId != board.principalId
-            }) else { return }
-            let task = board.tasks.first { $0.id == entry.taskId }
+            guard let entry = board.knowledge.first(where: { $0.id == id }),
+                  let details = board.publicationDetails(for: entry) else { return }
             preview = TeamChange(action: action, fields: ["knowledgeId": id, "expectedRevision": board.revision],
-                                 details: [("Task", task?.title ?? entry.taskId), ("Title", entry.title), ("Type", entry.kind.rawValue),
-                                           ("Text", entry.text), ("Source", "\(entry.sourceId) · Revision \(entry.sourceRevision)")])
+                                 details: details)
         case .withdraw(let id):
             guard board.roles.contains(.admin), let source = board.visibleSources.first(where: { $0.id == id }) else { return }
             let affected = board.knowledge.filter { $0.sourceId == id }.map(\.title)
@@ -1128,6 +1144,10 @@ private struct TeamBoardContent: View {
             }
             GroupBox("Knowledge") {
                 VStack(alignment: .leading, spacing: 12) {
+                    if board.publicationReviewUnavailable == true {
+                        Text("Independent publication review needs an updated team service. Other members’ proposals are hidden.")
+                            .foregroundStyle(.secondary)
+                    }
                     if board.knowledge.isEmpty { Text("No visible knowledge entries.").foregroundStyle(.secondary) }
                     ForEach(board.knowledge) { entry in
                         VStack(alignment: .leading, spacing: 6) {
@@ -1138,7 +1158,12 @@ private struct TeamBoardContent: View {
                             Text(verbatim: "Source \(entry.sourceId) · Revision \(entry.sourceRevision)")
                                 .font(.caption).foregroundStyle(.secondary)
                             if board.roles.contains(.review), entry.status == .proposed, entry.authorId != board.principalId {
-                                Button("Review for publication") { overlay.start(.promote(entry.id), m) }
+                                if board.publicationDetails(for: entry) != nil {
+                                    Button("Review for publication") { overlay.start(.promote(entry.id), m) }
+                                } else {
+                                    Text("Publication unavailable. Reload to verify the current knowledge entries.")
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             if board.roles.contains(.prepare), entry.status == .published, !board.sources.isEmpty {
                                 Button("Propose a correction") { overlay.start(.propose(entry.id), m) }

@@ -42,7 +42,8 @@ export async function showCatalog({read,popup,current=()=>true}){
     version=data.version;
     const change=delta&&(delta.added||delta.changed||delta.removed)?
       ' · '+delta.added+' added, '+delta.changed+' changed, '+delta.removed+' removed':'';
-    status.textContent=data.sources+' sources · '+data.entries.length+' capabilities · Checked '+new Date().toLocaleTimeString()+change;
+    const hidden=data.withheld?' · '+data.withheld+' withheld for possible private values':'';
+    status.textContent=data.sources+' sources · '+data.entries.length+' capabilities'+hidden+' · Checked '+new Date().toLocaleTimeString()+change;
     if(prior===version&&list.childElementCount)return;
     list.innerHTML=data.entries.map(entry=>`<section class="thread">
       <strong>${esc(entry.name)}</strong><br><small>${esc(entry.source)} · ${esc(entry.protocol)} · ${esc(entry.kind)} · ${esc(entry.match)}</small>

@@ -14,7 +14,7 @@ import {analysis} from './voice-work-analysis.ts';
 import {assignmentLabel,ordinal,projectLabel,taskLabel,taskTitle,workLists} from './voice-work-lists.ts';
 
 export type VoiceResult={
-  summary:string;detail?:string;observedTrend?:true;workChatAnswer?:true;workCodeAnswer?:true;
+  summary:string;detail?:string;observedTrend?:true;workChatAnswer?:true;workCodeAnswer?:true;unsavedProposal?:true;
   codeProposal?:{version:1;source:'local'|'primary'|'fallback';basis:string;previewDigest:string;
     selection:{fileIds:string[];instruction:string;expectedTaskRevision:string};edits:{fileId:string;text:string}[]};
   focusMode?:boolean;display?:Data;settingsChanged?:boolean;tab?:string;refresh?:boolean;workspace?:boolean;home?:boolean;
@@ -96,9 +96,9 @@ const help=[
   'Assignments · List assignments, next assignments, previous assignments, open assignment one, review my assignment, show assignment plan, preview assignment reads, run assignment investigation or review incident follow-up. This uses the original intake session and separately reviewed local reads.',
   'Work · Create a feature called retry policy, add a related task named update the reader, list related tasks, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
   'Analysis · Plan how to verify retries, show my plan, show goal options, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show latency trend, show queue trend, show test evidence, review delivery, show delivery order, show requirement proof, show pending checks, what is next for this delivery, show delivery diff, record private review for delivery one.',
-  'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
+  'Files · List files, read file one, open file named One, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
   'Code · List files, next files, list files matching a name, check files one and two. In Work by voice, draft code for files one and two saying raise the retry limit. Review the coordinated diff before a separate private save. TypeScript requires clear types and syntax. Try show type errors or fix type errors. Classic JavaScript gets syntax checks only. Python, Go, Swift, Rust and Java proposals need manual review in Files. Each Code request requires review. Connected Code also needs session consent.',
-  'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
+  'Documents · List documents, read document one, read document named Recovery, read document draft, create document titled Recovery, append paragraph saying the worker retried, save document draft, discard proposed document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
   'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
   'Incidents · What changed in this incident? Read the next incident checks. Show the incident evidence timeline. Read the latency trend.',
   'Delivery · What are the risks for delivery one? What needs retesting for delivery one? Resume the delivery review. Rig reads supplied observations only.',
@@ -112,6 +112,23 @@ function cancelsReview(command:string){
     /^(?:(?:no|wait|stop|actually) )?(?:(?:dismiss|discard|cancel|stop|pause|close) (?:it|that|this|(?:(?:the|my|current|pending|this) )?(?:(?:code|model|save|delivery) )?(?:review|request|approval|send|save))|(?:don't|dont|do not) (?:send|save|confirm|approve|run|apply|submit|proceed)|hold off on (?:sending|saving|applying|confirming|that))\b/u.test(command);
 }
 
+function openDrafts(state:Data){
+  return [
+    ...(state.coordinated?['coordinated draft']:[]),
+    ...(state.artifacts?.fileDraft?['file draft']:[]),
+    ...(state.artifacts?.documentDraft?['document draft']:[])
+  ];
+}
+
+function beforeLeaving(state:Data):VoiceResult|undefined{
+  const drafts=openDrafts(state);
+  if(!drafts.length)return;
+  const choices=drafts.map(name=>'Say save '+name+' to review it, or discard '+
+    (name==='coordinated draft'?'':'proposed ')+name+'.');
+  return {summary:'Finish the unsaved '+(drafts.length===1?'proposal':'proposals')+
+    ' in this task first. '+choices.join(' ')+' Then ask again.'};
+}
+
 async function resumeReview(w:VoiceWork):Promise<VoiceResult|undefined>{
   const recap=/^(?:where did (?:we|i) leave off|what (?:was i|were we) reviewing|what (?:is|was) awaiting (?:my )?review)$/u.test(w.command);
   const resume=/^(?:resume|revisit|return to|continue reviewing) (?:the |my |this )?(coordinated draft|delivery review|file draft|document draft)$/u.exec(w.command);
@@ -121,9 +138,7 @@ async function resumeReview(w:VoiceWork):Promise<VoiceResult|undefined>{
     return;
   }
   const choices=[
-    ...(w.state.coordinated?['coordinated draft']:[]),
-    ...(w.state.artifacts?.fileDraft?['file draft']:[]),
-    ...(w.state.artifacts?.documentDraft?['document draft']:[]),
+    ...openDrafts(w.state),
     ...(w.state.analysisDeliveryId?['delivery review']:[])
   ];
   if(recap&&!choices.length&&w.command.startsWith('where did'))return;
@@ -173,6 +188,10 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
     // Re-resolve each selection against the current project and permissions.
     if(assignment?.[1]){
       const selected=lists.item('assignment',ordinal(assignment[1]));
+      if(selected?.intakeSessionId){
+        const warning=beforeLeaving(state);
+        if(warning)return warning;
+      }
       delete state.taskOrder;
       delete state.assignmentOrder;
       if(!selected?.intakeSessionId)return lists.unavailable('assignment');
@@ -188,17 +207,22 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
     if(action&&options.length===1)return {summary:'Selected '+projectLabel(options[0])+'.',selectProject:options[0].id,workspace:true};
     return lists.begin('project',action?options:undefined);
   }
+  // An explicit artifact destination belongs to the task even when a
+  // project or task has that full label, or the name ends in “project”.
+  if(/^open(?: me)? (?:the )?(?:file|document|doc)(?: |$)/.test(c))
+    return active?undefined:{summary:'Open a task session before working with its private files and documents.'};
   const named=c.match(/^(?:open|resume|switch to|go to|take me to|select|load|move to) (?:the )?project (.+)$/)?.[1]??
     c.match(/^(?:open|resume|switch to|go to|take me to|select|load) (?:the )?(.+) project$/)?.[1];
   const select=c.match(/^(?:open|resume|switch to|go to|take me to|select|load|move to) (.+)$/)?.[1];
   if(named){
-    const index=ordinal(named);
+    const literal=/^(?:named|called|titled) (.+)$/.exec(named)?.[1];
+    const index=literal===undefined?ordinal(named):-1;
     if(index>=0){
       const selected=lists.item('project',index);
       if(!selected)return lists.unavailable('project');
       return {summary:'Selected '+projectLabel(selected)+'.',selectProject:selected.id,workspace:true};
     }
-    const matches=projects.filter(t=>spokenName(t.name)===spokenName(named));
+    const matches=projects.filter(t=>spokenName(t.name)===spokenName(literal??named));
     if(matches.length===1)return {summary:'Selected '+projectLabel(matches[0])+'.',selectProject:matches[0].id,workspace:true};
     return lists.begin('project',matches.length?matches:undefined);
   }
@@ -206,7 +230,7 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
   if(makeProject){
     const name=makeProject[1]&&payload(w.text,makeProject[1]);
     if(!name||name.length>120||/[\x00-\x1f/\\]/.test(name))return {summary:'Give the new private project a short name. For example, create project named Cedar.'};
-    if(projects.some(t=>spokenName(t.name)===spokenName(name)))return {summary:'That project already exists. Say open project '+name+'.'};
+    if(projects.some(t=>spokenName(t.name)===spokenName(name)))return {summary:'That project already exists. Say open project named '+name+'.'};
     return w.review('Create private project '+name,'Creates an empty local workspace. No existing folder or repository will be used.',{name},async()=>{
       const fresh=await w.project('voice.newProject',{name});
       return {summary:'Created '+name+'. Say create task named, followed by a title.',selectProject:fresh.id,reloadProjects:true,workspace:true};
@@ -260,14 +284,13 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
   }
   // An explicit project command always wins. Bare navigation belongs
   // to the displayed workspace even if another project has the tab name.
-  const taskNumber=/^(?:the )?(?:task|work item|incident|feature) (.+)$/.exec(select??'')?.[1];
-  if(select&&(!taskNumber||ordinal(taskNumber)<0)){
+  const subject=spokenName((select??'').replace(/^(?:the )?(?:task|work item|incident|feature) /,''));
+  const index=ordinal(subject);
+  if(select&&index<0){
     const matches=projects.filter(t=>spokenName(t.name)===spokenName(select));
     if(matches.length===1)return {summary:'Selected '+projectLabel(matches[0])+'.',selectProject:matches[0].id,workspace:true};
   }
   if(select&&(!/^(file|document|thread|comment|goal|delivery|investigation|report|diff|research|monitoring|test|plan)\b/.test(select))){
-    const subject=spokenName(select.replace(/^(?:the )?(?:task|work item|incident|feature) /,''));
-    const index=ordinal(subject);
     const requestedKind=/^(?:the )?(incident|feature) /u.exec(select)?.[1];
     const selected=index>=0?lists.item('task',index):undefined;
     const matches=rows.filter(t=>(!requestedKind||t.kind===requestedKind)&&
@@ -307,6 +330,9 @@ async function notes(w:VoiceWork):Promise<VoiceResult|undefined>{
   const body=draft?.body??snap.checkpoint;
   if(save){
     if(!draft)return {summary:'There is no pending checkpoint draft in this session.'};
+    // Committing the checkpoint advances the revision in the voice scope.
+    const warning=beforeLeaving(w.state);
+    if(warning)return warning;
     const fields={draftId:draft.draftId,draftRevision:draft.revision,expectedRevision:snap.checkpointRevision};
     return w.review('Save private checkpoint','Review each field before saving.\n'+Object.entries(body).map(([k,v])=>k+' · '+v).join('\n'),fields,async()=>{
       const result=await w.call('work.save',fields);
@@ -402,6 +428,31 @@ export async function drive(env:Environment):Promise<VoiceResult>{
   const now=performance.now();
   let sessionWork=session.work;
   if(sessionWork?.running)fail(409,'Finish the active voice request first.');
+  // A typed client can leave the command view without leaving this session.
+  // Keep same-scope drafts, undo data and separately rechecked investigation
+  // work. No challenge, numbering or previous answer survives. Do not renew
+  // the deadline, or interfere with an unrelated stream.
+  if(models.deterministic&&input.permit===undefined&&input.text==='dismiss private command choices'){
+    check();
+    if(sessionWork?.scope===scope&&now<sessionWork.until){
+      const {artifacts,coordinated,analysisPlan,analysisInvestigation}=sessionWork.state;
+      const state:Data={coordinated,analysisInvestigation};
+      if(analysisPlan?.expires>now)state.analysisPlan=analysisPlan;
+      if(artifacts){
+        const {scope,fileDraft,documentDraft,undo,documentUndo}=artifacts;
+        state.artifacts={scope,fileDraft,documentDraft,undo,documentUndo};
+      }
+      sessionWork.state=state;
+      delete sessionWork.pending;
+      delete sessionWork.last;
+      return {summary:'Private command choices closed.',...(openDrafts(state).length>0&&{unsavedProposal:true as const})};
+    }
+    if(sessionWork?.stream===stream){
+      clearTimeout(sessionWork.timeout);
+      delete session.work;
+    }
+    return {summary:'No current private command choices.'};
+  }
   if(!sessionWork||sessionWork.scope!==scope||now>sessionWork.until){
     clearTimeout(sessionWork?.timeout);
     sessionWork=session.work={scope,stream,until:now+300000,state:{}};
@@ -437,7 +488,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
     if(owner&&owner.work?.stream===stream&&owner.work.until<=performance.now())delete owner.work;
   },300100).unref();
   let applying=false,hasWritten=false;
-  try{
+  async function respond():Promise<VoiceResult>{
     live();
     let text:string;
     const confirming=input.permit!==undefined;
@@ -492,8 +543,9 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       delete s.last;
       const project=projects.find(x=>x.id===p);
       if(prior)return {summary:'The previous review closed without approval. Ask again to change panels.'};
-      if(state.coordinated||state.artifacts?.fileDraft||state.artifacts?.documentDraft||
-          state.analysisPlan&&now<state.analysisPlan.expires)
+      const warning=beforeLeaving(state);
+      if(warning)return warning;
+      if(state.analysisPlan&&now<state.analysisPlan.expires)
         return {summary:'A private proposal is still open. Finish or discard it before changing panels.'};
       if(project?.lab||screen?.document||input.focus&&!input.workspace)
         return {summary:'Return to a regular private workspace or the Assistant first.'};
@@ -625,10 +677,16 @@ export async function drive(env:Environment):Promise<VoiceResult>{
         repeatable=false;
         return nextStepHint(work,task);
       }
-      const route=await routeCommand(work,models.settings);
+      // Creating work navigates immediately after confirmation, and a route
+      // change ends the stream. Block their reviews before any write. Plain
+      // switches can be checked after resolving the exact destination.
+      const warning=beforeLeaving(work.state);
+      const guarded=warning?{...work,review:async()=>warning}:work;
+      const route=await routeCommand(guarded,models.settings);
       if(route)return route;
       if(/\bassignments?\b/u.test(work.command))repeatable=false;
-      const navigation=await selectionCommand(work)??await navigate(work,env,task);
+      const navigation=await selectionCommand(work)??await navigate(guarded,env,task);
+      if(warning&&(navigation?.selectProject||navigation?.selectTask||navigation?.home))return warning;
       if(navigation)return navigation;
       if(task){
         const draft=await notes(work)??await artifacts(work);
@@ -709,6 +767,10 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       s.lastView=view;
     }else{delete s.last;delete s.lastView}
     return result;
+  }
+  try{
+    const result=await respond();
+    return session.work===s&&openDrafts(s.state).length?{...result,unsavedProposal:true}:result;
   }finally{
     delete s.questionAbort;
     s.running=false;

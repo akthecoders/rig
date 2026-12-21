@@ -1,7 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {decodeIntegerRecord,digest,id,only,stale,type Data} from './contracts.ts';
-import {incidentInstant} from './incident-time.ts';
-import {projectSignal} from './incident-signals.ts';
+import {incidentInstant,millisecondsToNs} from './incident-time.ts';
+import {baselineDisputes,projectSignal} from './incident-signals.ts';
 import {snapshotEvidenceId} from './snapshot-evidence.ts';
 import {investigateReports,type Observation,type Projection} from './investigation-timeline.ts';
 
@@ -139,6 +139,8 @@ export function inspectIncident(db:DatabaseSync,p:string,ctx:Data,asOf:number){
       if(!file)stale();
       return observation(r,file);
     });
+    const links=baselineDisputes(reports.filter(r=>r.time<=millisecondsToNs(Math.min(r.receivedAt,asOf))));
+    for(const report of reports)if(links.has(report.fileId))report.disputes=links.get(report.fileId);
     return result(investigateReports(reports,asOf),[receipts,identity],files.length,reports);
   }catch{
     return result({status:'unavailable',summary:'The original incident evidence could not be verified. Reopen the intake and check source access.',

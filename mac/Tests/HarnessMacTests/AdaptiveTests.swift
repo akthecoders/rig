@@ -62,6 +62,18 @@ func privateSourceRecovery() async throws {
     }
 }
 
+@Test func snapshotPathsRequireAnExactCommonDirectory() {
+    let names=["api service/Core/index.ts","api service/Core/test.ts"]
+    #expect(DeliverySnapshotPaths.roots(names) == ["api service","api service/Core"])
+    #expect(DeliverySnapshotPaths.roots(["API/file","api/other"]).isEmpty)
+    #expect(DeliverySnapshotPaths.roots(["api/file","api-old/other"]).isEmpty)
+    #expect(DeliverySnapshotPaths.repositoryPath("api-old/index.ts",root:"api") == nil)
+    #expect(DeliverySnapshotPaths.repositoryPath(names[0],root:"api service") == "Core/index.ts")
+    #expect(DeliverySnapshotPaths.snapshot("Core/index.ts",root:"api service") == names[0])
+    #expect(DeliverySnapshotPaths.label("Core/index.ts",root:"api service") == names[0]+" → Core/index.ts")
+    #expect(DeliverySnapshotPaths.label(names[0],root:"") == names[0])
+}
+
 @Test func guideRejectsUnregisteredActions() throws {
     #expect(GuideTarget.from("Show me the documents.") == .documents)
     #expect(GuideTarget.from("Open attached tab history") == .attachedHistory)

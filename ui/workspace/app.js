@@ -171,6 +171,7 @@ function rememberView(){
 }
 sheet.addEventListener('cancel',e=>{
   if(working){e.preventDefault();return}
+  if(commandProposal){e.preventDefault();keepProposal();return}
   if(sheet.querySelector('#private-command'))dismissCommands();
 });
 function modal(title,fields,submit,save){
@@ -337,9 +338,11 @@ async function directory(){
   const labs=new Set(account.projects.filter(p=>p.lab).map(p=>p.id));
   inbox=entries.map(t=>labs.has(t.projectId)?{...t,projectName:t.projectName+' (lab)'}:t);
 }
-async function load(id=project?.id){
+async function load(id=project?.id,commandCheck){
   await directory();
+  commandCheck?.();
   const selected=account.projects.find(p=>p.id===id)??account.projects.find(p=>!p.lab)??account.projects[0];
+  if(commandCheck&&selected?.id!==id)throw Error('The requested project is no longer available.');
   if(selected?.id!==project?.id||selected?.grantRevision!==project?.grantRevision)clearTask();
   project=selected;
   personal=undefined;
@@ -380,11 +383,12 @@ async function refresh(resumed){
   flow=latest;
 }
 const taskIds=t=>({taskId:t.taskId,workItemId:t.workItemId});
-async function openTask(t,chosenSession,after,intakeCheck){
+async function openTask(t,chosenSession,after,intakeCheck,commandCheck){
   if(!t?.taskId)throw Error('This task is no longer available.');
   const same=validIds(task,t);
   const ids=taskIds(t);
   const state=await rpc('work.get',ids,t.projectId);
+  commandCheck?.();
   let resumed;
   if(intakeCheck){
     // Keep the original command context until the exact intake, its
@@ -413,11 +417,15 @@ async function openTask(t,chosenSession,after,intakeCheck){
   if(!chosenSession&&!same&&state.sessions.length>1){
     chooseSession(t,state.sessions,after);return false;
   }
-  if(t.projectId!==project?.id)await load(t.projectId);
+  if(t.projectId!==project?.id)await load(t.projectId,commandCheck);
+  // Directory reads may rotate context. Validate the originating window and
+  // destination again immediately before a possible session creation.
+  commandCheck?.();
   const canonical=rows.find(row=>validIds(row,t));
   if(!canonical)throw Error('This task is no longer available.');
   const selectedSession=chosenSession||(same&&sessionId)||state.sessions[0]?.sessionId||
     (await rpc('session.open',ids,t.projectId)).sessionId;
+  commandCheck?.();
   const changed=!same||selectedSession!==sessionId;
   if(changed)clearTask();
   task=canonical;sessionId=selectedSession;
@@ -442,11 +450,12 @@ function chooseSession(t,sessions,after){
       new Date(session.opened).toLocaleString()+(session.hasDraft?' · Saved draft':''),i)).join('')}
     ${item('session-new','plus','Start a new session','Create an independent working session')}</div>`);
 }
-async function enter(t,intent='open',chosenSession,intakeCheck){
+async function enter(t,intent='open',chosenSession,intakeCheck,commandCheck){
   const pendingQuery=query,pendingDictation=dictation,reviewed=providerCheck;
   const target=account.projects.find(p=>p.id===t?.projectId);
   if(!target)throw Error('Refresh the project list and try again.');
-  if(!await openTask(t,chosenSession,id=>enter(t,intent,id),intakeCheck))return;
+  if(!await openTask(t,chosenSession,id=>enter(t,intent,id),intakeCheck,commandCheck))return;
+  commandCheck?.();
   if(scope&&scope!==project.id)scope=project.id;
   if(intent==='attach'){
     if(reviewed===providerCheck){
@@ -534,6 +543,11 @@ async function addTask(item){
 }
 const checkpointFields={objective:'Objective',nextStep:'Next step',blocker:'Blockers',unresolved:'Open questions',failedApproaches:'What you tried'};
 const checkpointBody=()=>checkpointDraft?.body??checkpoint.checkpoint;
+function modelButton(action,index=''){
+  if(action==='discuss')return mode.chat?btn('discuss','Discuss with AI'):'<template data-model-button="discuss"></template>';
+  if(action!=='rewrite'||!/^\d+$/.test(index))return '';
+  return mode.rewrite?btn('rewrite','Draft with AI','primary',index):`<template data-model-button="rewrite" data-i="${index}"></template>`;
+}
 function checkpointView(){
   const own=checkpoint.drafts.filter(d=>d.sessionId===sessionId);
   const multiple=own.length>1;
@@ -542,7 +556,7 @@ function checkpointView(){
       ${checkpointDraft.conflict?`<p class="facts">The checkpoint changed. Rebase before saving a checkpoint.</p>${btn('rebase-checkpoint','Review conflict')}`:''}`
     :checkpoint.drafts.length?'<p class="hint">Saved drafts are available in Sessions.</p>':'';
   return `<div class="stack editor"><div class="row"><span class="hint">Checkpoint ${checkpoint.checkpointRevision} · Private</span>
-   ${mode.voice?btn('discuss','Discuss with AI'):''}</div>${draftStatus}
+   ${modelButton('discuss')}</div>${draftStatus}
    ${multiple?btn('checkpoint-drafts','Choose checkpoint draft'):''}
    ${Object.entries(checkpointFields).map(([key,label])=>`<label>${label}<textarea name="${key}" maxlength="2000" ${multiple&&!checkpointDraft?'readonly':''}>${esc(checkpointBody()[key])}</textarea></label>`).join('')}
    <div class="actions">${btn('save','Save checkpoint','primary')}${btn('keep-checkpoint','Keep draft')}${btn('discard','Discard edits')}
@@ -649,7 +663,7 @@ function documentView(){
   const controls=bodyMode==='edit'?`<div class="editor stack">${draftNotice}
     <label>Add block<select id="blockKind">${['paragraph','heading','code','list','retry','timeline','flow'].map(k=>`<option ${k===blockKind?'selected':''}>${k}</option>`).join('')}</select></label>
     <small id="format"></small><textarea id="paragraph" rows="4" aria-label="New block" placeholder="Write here…" maxlength="8192"></textarea>
-    <div class="actions">${btn('save-doc','Save revision','primary')}${btn('keep-document','Keep draft')}${btn('discard','Discard edits')}${draftButtons}${mode.voice?btn('discuss','Discuss with AI'):''}</div></div>`:`<div class="actions">${draftButtons}</div>`;
+    <div class="actions">${btn('save-doc','Save revision','primary')}${btn('keep-document','Keep draft')}${btn('discard','Discard edits')}${draftButtons}${modelButton('discuss')}</div></div>`:`<div class="actions">${draftButtons}</div>`;
   const comments=threads.map((t,i)=>t.status===filter?`<article class="thread" tabindex="-1" data-discussion="${i}">
     <div class="row"><small>${esc(t.attachment)} · v${esc(t.threadRevision)}</small>
     ${t.status==='resolved'?btn('reopen','Reopen','',i):button('resolve',ic('tick',16),'ui',i,'Resolve')}</div>
@@ -736,20 +750,21 @@ function proposalButtons(t,i){
   if(t.status!=='open'||t.attachment!=='attached'||!t.anchor.quote)return '';
   if(t.pendingSuggestionId)return btn('inspect','Review suggestion','',i);
   if(paper?.sourcesCurrent===false)return '<small>Reopen the original session and check the document sources before suggesting changes.</small>';
-  return btn('propose','Suggest wording','',i)+(mode.rewrite?btn('rewrite','Draft with AI','primary',i):'');
+  return btn('propose','Suggest wording','',i)+modelButton('rewrite',i);
 }
 async function propose(t,generate){
   const {documentId,revision:expectedRevision}=paper;
   const {threadId,threadRevision:expectedThreadRevision,anchor}=t;
   let wording=anchor.quote,credit='';
   if(generate){
+    if(!mode.rewrite||!mode.revision)throw Error('Choose an active Chat model in Settings.');
     const review=t.messages.map(m=>m.message).join('\n');
     if(anchor.quote.length>3000||review.length>1000)throw Error('This discussion is too long for AI drafting. Suggest wording manually.');
     if(mode.chatDestination&&!confirm('Send this saved passage and discussion to '+mode.chatDestination+' for a wording draft?\n\n'+anchor.quote+'\n\n'+review))return;
     note('Drafting from the selected passage and discussion with the configured model…');
-    const routeRevision=mode.revision,request={passage:anchor.quote,review};
+    const routeRevision=mode.revision,reviewed=providerCheck,request={passage:anchor.quote,review};
     const selection={kind:'thread',documentId,threadId,expectedRevision,expectedThreadRevision};
-    const current=()=>paper?.documentId===documentId&&paper.revision===expectedRevision&&mode.revision===routeRevision&&foreground();
+    const current=()=>paper?.documentId===documentId&&paper.revision===expectedRevision&&reviewed===providerCheck&&mode.revision===routeRevision&&foreground();
     const sourceReview=await scoped('assistant.reviewSource',{route:'rewrite',routeRevision,selection,request});
     if(!current())return;
     const result=await api('rewrite',{...request,sourceReview},routeRevision);
@@ -933,11 +948,12 @@ function workspace(){
   if(tab==='files'&&filesAvailable)mountFiles();
   else files.hide();
 }
+const codingAvailable=()=>mode.code===true&&adaptiveProject(project);
 function mountFiles(){
   const ids={...taskIds(task),sessionId},projectId=project.id,contextId=account.contextId;
   const scope=JSON.stringify([account.profileId,projectId,ids.workItemId,ids.taskId,ids.sessionId,project.checkoutGeneration]);
   const current=()=>screen==='workspace'&&tab==='files'&&project?.id===projectId&&task?.taskId===ids.taskId&&sessionId===ids.sessionId;
-  files.mount($('#files'),{scope,current,providerCall:api,providerStatus:()=>api('provider-status'),codeEnabled:!!mode.code&&project?.authority==='local'&&project.available&&!project.detached&&!project.lab,folderAvailable:supportsPreferences(project)&&!project.detached&&account.capabilities?.includes('folder.v1'),fileId,fileLine,fileBasis,taskRevision:task.taskRevision,
+  files.mount($('#files'),{scope,current,providerCall:api,providerStatus:()=>api('provider-status'),codeEnabled:codingAvailable(),folderAvailable:supportsPreferences(project)&&!project.detached&&account.capabilities?.includes('folder.v1'),fileId,fileLine,fileBasis,taskRevision:task.taskRevision,
     selected:(id,keepCitation)=>{
       if(fileId!==id||!keepCitation)fileLine=fileBasis=undefined;
       fileId=id;history.replaceState(null,'',workspacePath());
@@ -1457,7 +1473,7 @@ function reviewDestination(route){
 }
 
 const comparisons=new WeakMap();
-let commandStream=crypto.randomUUID(),commandActive=false,commandReview;
+let commandStream=crypto.randomUUID(),commandActive=false,commandProposal=false,commandReview;
 const commandExpired='Private review expired or changed. Request a fresh review.';
 function clearCommandReview(){
   clearTimeout(commandReview?.timer);
@@ -1477,8 +1493,13 @@ function commandTicket(action,phase,started){
 function resetCommands(){
   clearCommandReview();
   const previous=commandStream,active=commandActive;
-  commandStream=crypto.randomUUID();commandActive=false;
+  commandStream=crypto.randomUUID();commandActive=false;commandProposal=false;
   if(active)return rpc('assistant.endDrive',{stream:previous});
+}
+function keepProposal(){
+  const summary='Save or discard the proposed draft before leaving. Type “what is awaiting review” to see the options.';
+  if(!sheet.open&&foreground())privatePrompt({summary});
+  else{note(summary);$('#private-command')?.focus()}
 }
 function dismissCommands(){
   if(!sheet.querySelector('#private-command'))return;
@@ -1545,13 +1566,14 @@ function privatePrompt(reply,comparison,started){
   const current=screen==='workspace'?task?.title||project?.name:displayProject()?.name;
   popup('Private commands',`<div class="stack">
     <small>${esc(current||'All private projects')} · On this device · No model required</small>
+    ${commandProposal?'<small data-command-proposal>Unsaved proposal · Save or discard it here. Ending this session or leaving the window clears it.</small>':''}
     ${comparison?beforeAfter(comparison)+'<small>Type “review accepting this suggestion” or “review rejecting this suggestion”. A separate confirmation is required.</small>':''}
     ${review?'<div class="stack" data-command-review>':''}
     ${reply?`<p role="status">${esc(reply.summary)}</p>${reply.detail?`<pre class="code">${esc(reply.detail)}</pre>`:''}`:
       '<p>Try “list projects”, “open research panel”, “which panels can I open” or “help”. You can review changes before saving them.</p>'}
     ${review?`<strong>${esc(reply.review)} · or type dismiss review</strong></div>`:''}
     <label>Command<input id="private-command" autocomplete="off" maxlength="1000" autofocus></label>
-    <div class="actions">${btn('private-run','Continue','primary')}${btn('private-end','End session')}</div>
+    <div class="actions">${btn('private-run','Continue','primary')}${btn('private-end',commandProposal?'End and discard':'End session')}</div>
   </div>`);
   const field=$('#private-command');
   if(review){
@@ -1592,9 +1614,22 @@ async function privateRun(){
        (target&&JSON.stringify(commandScreen(panel,comparison))!==JSON.stringify(binding.screen)))
       throw Error('Workspace changed. Start a new command.');
   };
+  const profile=account.profileId;
+  const checkDestination=id=>{
+    let prior=account.projects.find(row=>row.id===id);
+    return ()=>{
+      if(!foreground()||binding.stream!==commandStream||!commandActive||profile!==account.profileId||!input.isConnected)
+        throw Error('The window changed. Reopen commands and check the destination.');
+      const fresh=account.projects.find(row=>row.id===id);
+      if(!canSearch(fresh)||prior&&['authority','localRevision','grantRevision','checkoutGeneration','lab'].some(key=>prior[key]!==fresh[key]))
+        throw Error('Project access changed. Refresh the workspace.');
+      prior??=fresh;
+    };
+  };
   const prior=commandReview,started={tick:performance.now(),wall:Date.now()};
   let result=await rpc('assistant.command',{...binding,text},p);
   ensureCurrent();
+  if(!result.recovered)commandProposal=result.unsavedProposal===true;
   const current=prior&&commandReview===prior&&prior.field===input&&commandRemaining(prior)>0;
   clearCommandReview();
   if(result.permit){
@@ -1605,7 +1640,9 @@ async function privateRun(){
     // while we were waiting for confirmation or recovering a lost reply.
     if(result.settingsChanged||result.recovered)await settingsChanged();
     ensureCurrent();
+    if(!result.recovered)commandProposal=result.unsavedProposal===true;
   }
+  if(commandProposal&&(result.selectTask||result.selectProject||result.home||result.display?.kind==='adaptive'))return keepProposal();
   if(result.recovered)return privatePrompt({summary:'Previous action recorded. Refresh before continuing.'});
   if(result.display?.kind==='adaptive'){
     const page=result.display.page;
@@ -1635,22 +1672,35 @@ async function privateRun(){
     return adaptivePanel(page);
   }
   if(result.selectProject){
-    await directory();
-    const index=account.projects.findIndex(t=>t.id===result.selectProject);
-    if(index<0)throw Error('Project no longer available.');
-    return action('project-open',index);
+    const stillHere=checkDestination(result.selectProject);
+    await load(result.selectProject,stillHere);
+    const fresh=await rpc('project.get',{},result.selectProject);
+    stillHere();
+    if(project?.id!==result.selectProject||!canSearch(fresh)||
+       ['id','grantRevision','localRevision','checkoutGeneration'].some(key=>fresh[key]!==project[key]))
+      throw Error('The selected project changed. Refresh the workspace.');
+    scope=project.id;clearTask();
+    void resetCommands()?.catch(()=>{});
+    return workspace();
   }
   if(result.selectTask){
-    if(result.selectTask.sessionId!==undefined)
-      return enter(result.selectTask,'open',result.selectTask.sessionId,ensureCurrent);
+    if(result.selectTask.sessionId!==undefined){
+      await enter(result.selectTask,'open',result.selectTask.sessionId,ensureCurrent);
+      void resetCommands()?.catch(()=>{});
+      return;
+    }
+    const stillHere=checkDestination(result.selectTask.projectId);
     await directory();
+    stillHere();
     const row=inbox.find(t=>validIds(t,result.selectTask)&&t.projectId===result.selectTask.projectId);
     if(!row)throw Error('Task no longer available.');
-    return enter(row);
+    await enter(row,'open',undefined,undefined,stillHere);
+    void resetCommands()?.catch(()=>{});
+    return;
   }
   if(typeof result.focusMode==='boolean'&&target){
     if(result.focusMode!==focus)await action('focus');
-    return note(result.summary);
+    return commandProposal?privatePrompt(result,comparison,started):note(result.summary);
   }
   if(result.home)return navigate('assistant');
   if(result.refresh&&target)await refresh();
@@ -1688,9 +1738,14 @@ async function privateRun(){
       const article=document.querySelector('[data-discussion="'+threads.indexOf(selected)+'"]');
       if(!article)throw Error('Discussion is unavailable in this view.');
       article.focus();
-      if(display.suggestionId)return inspect(selected,display);
+      // Keep the existing proposal modal in charge of the pending edit.
+      // A read-only suggestion can still be shown in its comparison text.
+      if(display.suggestionId&&!commandProposal)return inspect(selected,display);
     }
-    if(result.workspace||display){note(result.summary);return}
+    if(result.workspace||display){
+      if(commandProposal)return privatePrompt(result,undefined,started);
+      note(result.summary);return;
+    }
   }else if(result.workspace)return navigate('workspace');
   return privatePrompt(result,comparison,started);
 }
@@ -2395,6 +2450,9 @@ document.addEventListener('pointerdown',e=>{
 });
 async function handle(b){
   if(!b||b.disabled||working)return;
+  if(commandProposal&&!['private-run','private-end','private-command'].includes(b.dataset.act))return keepProposal();
+  if(commandActive&&!['private-run','private-end','private-command','private-compare'].includes(b.dataset.act))
+    void resetCommands()?.catch(()=>{});
   if(b.dataset.act==='conversation'&&mode.speak&&mode.transcribe){
     if(conversation)return endConversation();
     if(!thinking&&!starting&&!recording&&!transcribing)return converse();
@@ -2433,12 +2491,16 @@ async function handle(b){
   if(sheet.open&&sheet.contains(b))sheet.close();
   const idx=b.dataset.i;
   const value=id==='comment-selected'?selected:/^-?\d+$/.test(idx)?Number(idx):idx;
+  const reviewed=providerCheck;
   b.disabled=true;
   try{
     if(keepFile)await files.persist();
     if(keepBefore){
       await keepEditor();
       restore=rememberView();
+    }
+    if((id==='discuss'||id==='rewrite')&&reviewed!==providerCheck){
+      note('Model settings changed. Review the current options and try again.');return;
     }
     await action(id,value);
   }
@@ -2503,9 +2565,13 @@ document.addEventListener('keydown',e=>{
     void handle(view.querySelector('[data-act='+target+']'));
   }
 });
-window.addEventListener('beforeunload',e=>{if(editing||files.dirty||files.formDirty||query.trim()){e.preventDefault();e.returnValue=true}});
+window.addEventListener('beforeunload',e=>{if(commandProposal||editing||files.dirty||files.formDirty||query.trim()){e.preventDefault();e.returnValue=true}});
 window.addEventListener('hashchange',e=>{
   const destination=new URL(e.newURL).hash;
+  if(commandProposal&&!working){
+    history.replaceState(null,'',e.oldURL);
+    keepProposal();return;
+  }
   board.close();adaptive.close(false);endConversation(false);
   if(working||(assistantActive()&&query.trim()&&destination.startsWith('#workspace')&&
       !confirm('Open the workspace and discard the unsent question?'))||!leaveSnapshotForm()){
@@ -2513,6 +2579,7 @@ window.addEventListener('hashchange',e=>{
     if(working)note('Wait for the current action to finish.');
     return;
   }
+  if(commandActive)void resetCommands()?.catch(()=>{});
   sheet.close();leaveJourney();pauseAudio();cancelQuestion();
   let restore=rememberView(),flushed=false;
   working=view.inert=true;
@@ -2543,10 +2610,23 @@ function clearProviderConsent(){
 async function updateProviders(){
   const check=++providerCheck;
   const routing=await api('provider-status');
-  if(check!==providerCheck)return;
+  if(check!==providerCheck)return false;
   if(mode.revision&&mode.revision!==routing.revision)clearProviderConsent();
   Object.assign(mode,{revision:undefined,chatDestination:undefined,workChat:undefined,workCode:undefined,transcribeLocal:false,speakLocal:false,talkLocal:false,chatLocal:false,talkDestinations:undefined},
     routing,{voice:routing.chat,mcp:!mode.central&&(mode.launchMcp||routing.connectors>0)});
+  return true;
+}
+function refreshModelControls(){
+  // Only slots rendered by current eligible discussions and task editors
+  // can acquire these actions. Rebuilding the workspace would discard edits.
+  if(screen==='workspace'){
+    files.setCodeEnabled(codingAvailable());
+    for(const slot of view.querySelectorAll('template[data-model-button],button[data-act="discuss"],button[data-act="rewrite"]')){
+      const {act,modelButton:pending,i}=slot.dataset;
+      slot.outerHTML=modelButton(act??pending,i);
+    }
+  }
+  if(assistantActive())assistant();
 }
 async function settingsChanged(){
   // Invalidate queued transcript sends and playback before waiting for the
@@ -2554,9 +2634,8 @@ async function settingsChanged(){
   clearProviderConsent();
   Object.assign(mode,{voice:false,revision:undefined,chat:false,speak:false,transcribe:false,code:false,rewrite:false,
     transcribeLocal:false,speakLocal:false,talkLocal:false,chatLocal:false,audioLocal:false,talkDestinations:undefined,chatDestination:undefined,workChat:undefined,workCode:undefined});
-  if(assistantActive())assistant();
-  await updateProviders();
-  if(assistantActive())assistant();
+  refreshModelControls();
+  if(await updateProviders())refreshModelControls();
 }
 function openSettings(){
   settingsScope=jobKey();

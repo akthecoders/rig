@@ -3,7 +3,7 @@ import {rolloutSummary,runtimeSummary} from './evidence-summary.js';
 import {mountObservation} from './observations.js';
 import {ic} from './art.js';
 import {knowledgeView,knowledgeAction,directFields,directRemaining,DirectFormError} from './adaptive-knowledge.js';
-import {workView,workAction,gitView} from './adaptive-work.js';
+import {workView,workAction,gitView,deliveryPaths} from './adaptive-work.js';
 import {playbookView,playbookAction,bindPlaybooks} from './playbooks.js';
 
 const navigation={
@@ -265,7 +265,8 @@ function preparationView(s){
       record.status!=='stale'&&s.prepMode==='evidence'?evidenceForm(s):
       s.prepMode==='reversal'&&preview?`<article class="ad-card ad-accent">
         <h3>Private draft reversal</h3><p>Discard the exact selected drafts and restore their imported snapshot contents.</p>
-        ${preview.files.map(file=>`<details open><summary>${esc(file.path)}</summary><pre tabindex="0">${esc(file.diff)}</pre></details>`).join('')}
+        ${record.bundle.snapshotRoot?'<p>Private snapshot → repository path. The diff uses the private snapshot name.</p>':''}
+        ${preview.files.map(file=>`<details open><summary>${esc(file.path)}${file.repositoryPath?' → '+esc(file.repositoryPath):''}</summary><pre tabindex="0">${esc(file.diff)}</pre></details>`).join('')}
         ${review?`<p>Review ${esc(review.reviewId)} · ${esc(phrase(review.status))}</p>`:''}
         ${review?.receipt?`<p>Checked ${esc(review.receipt.files.length)} restored draft result(s).</p>`:''}
         <div class="ad-actions">
@@ -395,7 +396,7 @@ async function preparationAction(s,action,id,form,call,binding){
     // across this request or replay a write after a response goes missing.
     clearPreparation(s);
     s.delivery={deliveryId,revision};
-    s.checkedPin=s.match=s.portable=s.selectedChanges=s.manifest=s.checkReport=s.simulation=s.checkFiles=
+    s.checkedPin=s.match=s.portable=s.selectedChanges=s.draftPins=s.selectionWarning=s.manifest=s.checkReport=s.simulation=s.checkFiles=
       s.checkDeliveries=s.checkIds=s.previousCheckDelivery=s.manifestDraft=s.repair=s.change=s.tap=undefined;
     s.deliveryReview=s.deliveryEdit=s.deliveryRehearsal=false;
     const saved=await call('delivery.runnerSave',{...input,checkpointDigest:reviewed.checkpointDigest,conflictDigest});
@@ -435,7 +436,12 @@ async function preparationAction(s,action,id,form,call,binding){
   }
   if(action==='prep-reversal-open'){
     if(s.prepApplying)throw Error('Check the receipt for the previous confirmation first.');
-    s.prepReversal=await call('delivery.reversalPreview',base);
+    const preview=await call('delivery.reversalPreview',base),{bundle}=record;
+    if(bundle.snapshotRoot&&(preview.deliveryId!==deliveryId||preview.revision!==revision||
+       preview.bundleDigest!==bundle.bundleDigest||!Array.isArray(preview.files)||preview.files.length!==bundle.files.length||
+       preview.files.some((row,i)=>row?.fileId!==bundle.files[i].fileId||row.repositoryPath!==bundle.files[i].name||
+         row.path!==bundle.snapshotRoot+'/'+row.repositoryPath)))throw Error('Could not verify the mapped paths. Refresh the delivery.');
+    s.prepReversal=preview;
     s.prepReview=undefined;s.prepMode='reversal';return;
   }
   if(action==='prep-reversal-review'&&s.prepReversal&&!s.prepReview){
@@ -585,6 +591,10 @@ export class AdaptiveWorkspace {
       }
     });
     dialog.addEventListener('change',event=>{
+      if(event.target.closest('[data-ad-form="delivery-save"]')&&['fileIds','snapshotRoot'].includes(event.target.name)){
+        deliveryPaths(this.#state,event.target.form);
+        return;
+      }
       if(event.target.closest('[data-ad-form="delivery-assess-checks"]')){
         delete this.#state.checkReport;
         delete this.#state.checkedPin;
@@ -653,6 +663,7 @@ export class AdaptiveWorkspace {
     if(state.researchDirect&&directRemaining(state.researchDirect)<=0)this.#clearDirect(true);
     body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:pane==='playbooks'?playbookView:workView)(pane,state,tool)+
       (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
+    if(pane==='delivery')deliveryPaths(state,body.querySelector('[data-ad-form="delivery-save"]'));
     const slot=body.querySelector('[data-pull-window]'),proof=state.delivery?.proof,output=state.prepCorrelation;
     if(slot&&binding.canReadPull&&state.delivery?.status==='reviewed'&&proof?.current&&output?.schemaVersion===3){
       const d=state.delivery,{branchPolicyFileId,pipelineFileId}=state.prepEvidenceInput;
@@ -965,7 +976,7 @@ export class AdaptiveWorkspace {
       this.#dialog.querySelector('[data-check-report]')?.remove();
     }
     const freeze=pane==='playbooks'||pane==='context'&&action==='revision-preview'||pane==='skills'&&['skill-use','skill-review'].includes(action)||pane==='delivery'&&['change-design-list','change-design-read','change-open','change-focus-open','change-unfocus','change-preview','change-model','tap-preview',
-      'delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model','prep-runner','prep-runner-resume','prep-runner-reconcile'].includes(action);
+      'delivery-save','delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model','prep-runner','prep-runner-resume','prep-runner-reconcile'].includes(action);
     const fields=filter&&!catalogRead?[filter]:action.startsWith('prep-runner')||action==='delivery-runner-assess'?
       [...this.#dialog.querySelectorAll('[data-ad-form^=prep-runner] textarea')]:freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
     for(const field of fields){

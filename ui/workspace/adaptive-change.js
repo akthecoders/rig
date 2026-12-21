@@ -164,6 +164,35 @@ function readFocus(opened,form){
 
 const savesDraft=file=>!!file.diff||file.designRefresh===true||file.requirementRefresh===true;
 
+// Pin only the eligible draft versions in this response. A refresh after a
+// coordinated save can already include a newer edit from another window.
+export function deliveryChoices(s,listing,taskRevision,saved){
+  const {files,deliveryDraftPins:offer}=listing;
+  s.files=files;
+  s.selectedChanges=s.selectionWarning=s.draftPins=undefined;
+  if(!offer){
+    s.selectionWarning='Update the local daemon to prepare a bundle from exact draft revisions.';
+    return;
+  }
+  const eligible=files.filter(f=>f.hasDraft&&f.changed&&!f.conflict&&['source','test','contract','ci'].includes(f.kind));
+  const pins=new Map();
+  const invalid=()=>{s.selectionWarning='The task or draft list could not be verified. Reopen the task to refresh the selection.';};
+  if(offer.version!==1||typeof taskRevision!=='string'||!taskRevision||offer.taskRevision!==taskRevision||
+     !Array.isArray(offer.files)||offer.files.length!==eligible.length)return invalid();
+  for(const row of offer.files){
+    const {fileId,pin}=row??{};
+    if(typeof fileId!=='string'||!fileId||pins.has(fileId)||typeof pin!=='string'||!/^[a-f0-9]{64}$/.test(pin))return invalid();
+    pins.set(fileId,pin);
+  }
+  if(eligible.some(f=>!pins.has(f.fileId)))return invalid();
+  s.draftPins=pins;
+  if(!saved)return;
+  if(saved.some(row=>!eligible.some(f=>f.fileId===row.fileId&&f.draftRevision===row.revision&&
+    s.change.opened.files.some(before=>before.fileId===f.fileId&&before.revision===f.revision&&before.baseDigest===f.baseDigest)))){
+    s.selectionWarning='The drafts available for delivery differ from your save. Check the current files and choose each draft again.';
+  }else s.selectedChanges=saved.map(row=>row.fileId);
+}
+
 export function changeView(s,t){
   const {esc,btn,select,area,submit,lineList}=t;
   const {opened,edits,route,preview,uncertain}=s.change;
@@ -331,8 +360,7 @@ export async function changeAction(s,action,form,call,binding){
       const expected=change.preview.files.filter(savesDraft);
       if(saved.status!=='saved'||expected.length!==saved.files.length||!expected.every(f=>saved.files.some(row=>row.fileId===f.fileId)))
         throw Error('The draft save could not be confirmed.');
-      s.files=(await call('file.list')).files;
-      s.selectedChanges=saved.files.map(row=>row.fileId);
+      deliveryChoices(s,await call('file.list'),binding.taskRevision,saved.files);
       s.change=s.delivery=undefined;s.deliveryEdit=true;return;
     }
   }

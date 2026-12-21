@@ -21,6 +21,23 @@ const option=(id,label=id)=>`<option value="${esc(id)}">${esc(label)}</option>`;
 const namedField=(name,text,body)=>`<label>${text}<select name="${name}">${body}</select></label>`;
 const field=(name,label,value='',max=160)=>`<label>${label}<input name="${name}" maxlength="${max}" value="${esc(value)}" required></label>`;
 const titleOf=record=>record.title||record.taskId||record.knowledgeId;
+function publicationDetails(board,entry){
+  if(!board.roles.includes('review')||entry.status!=='proposed'||entry.authorId===board.principalId||
+    board.knowledge.filter(row=>row.knowledgeId===entry.knowledgeId).length!==1)return;
+  const details=[];
+  if(Object.hasOwn(entry,'replaces')){
+    const matches=board.knowledge.filter(row=>row.knowledgeId===entry.replaces);
+    const prior=matches[0];
+    if(matches.length!==1||prior.status!=='published'||prior.taskId!==entry.taskId||prior.kind!==entry.kind||
+      !['fact','runbook','procedure'].includes(entry.kind)||typeof prior.title!=='string'||!prior.title.trim()||
+      ![entry.replaces,entry.taskId,prior.sourceId].every(value=>typeof value==='string'&&uuid.test(value))||
+      typeof prior.sourceRevision!=='string'||!/^[1-9]\d{0,18}$/.test(prior.sourceRevision)||
+      BigInt(prior.sourceRevision)>9223372036854775807n)return;
+    details.push(['Effect','Publishing this correction supersedes the published item and closes any other pending corrections to it.'],
+      ['Published title',prior.title],['Published source',prior.sourceId+' · Revision '+prior.sourceRevision]);
+  }
+  return [...details,['Title',entry.title],['Kind',entry.kind],['Text',entry.text],['Source',entry.sourceId+' · '+entry.sourceRevision]];
+}
 const patternRows=record=>[...(record.patterns??[]),...(record.catalogPatterns??[])];
 const namesFor=board=>({...patternNames,...Object.fromEntries((board.patternCatalog??[]).map(e=>[e.patternId,e.label]))});
 const patternTeams=record=>Array.isArray(record.patternTeams)?record.patternTeams:[];
@@ -70,7 +87,7 @@ export class TeamBoard {
   #pending;
   #study;
   #signature(record){return JSON.stringify([record.shareLabel,record.managedView?.incarnation,record.managedView?.policyVersion,record.managedView?.visibilityVersion,record.principalId,record.roles,record.memberIds,record.teamIds,record.sources,record.patterns,record.patternTeams,record.patternOrganizationReview,record.patternCatalog,record.catalogPatterns,record.procedureSteps,
-    record.intakeBriefs,record.intakeInvestigations,record.tasks?.map(task=>[task.taskId,task.intakeRef])])}
+    record.intakeBriefs,record.intakeInvestigations,record.tasks?.map(task=>[task.taskId,task.intakeRef]),record.knowledge])}
   #studySignature(view,generation=view.generation){return JSON.stringify([view.incarnation,view.policyVersion,view.visibilityVersion,generation])}
 
   get active(){return this.#dialog?.open===true}
@@ -221,10 +238,13 @@ export class TeamBoard {
           }).join('')||'<p>No assignments in this project.</p>'}
         </div></section>
         <section><h3>Knowledge</h3><div class="boardRows">
+          ${this.#record.publicationReviewUnavailable===true?'<p>Independent publication review needs an updated team service. Other members’ proposals are hidden.</p>':''}
           ${knowledge.map(entry=>`<article><strong>${esc(entry.title)}</strong>
             <p class="boardMeta">${esc(entry.kind)} · ${esc(entry.status)} · ${esc(entry.authorId)}</p>
             <p class="boardText">${esc(entry.text)}</p><small>${esc(entry.sourceId)} · Revision ${esc(entry.sourceRevision)}</small>
-            <div class="actions">${review&&entry.status==='proposed'&&entry.authorId!==principalId?button('promote','Review for publication',entry.knowledgeId):''}
+            <div class="actions">${review&&entry.status==='proposed'&&entry.authorId!==principalId
+              ?publicationDetails(this.#record,entry)?button('promote','Review for publication',entry.knowledgeId)
+                :'<small>Publication unavailable. Reload to verify the current knowledge entries.</small>':''}
               ${prepare&&entry.status==='published'?button('propose','Propose a correction',entry.knowledgeId):''}</div>
           </article>`).join('')||'<p>No visible knowledge entries.</p>'}
         </div></section>
@@ -509,10 +529,11 @@ export class TeamBoard {
         +namedField('sourceId','Source',board.sources.map(s=>option(s.sourceId,s.sourceId+' · '+s.sourceRevision)).join(''));
       if(knowledge)fields+=`<p class="hint">Correction to ${esc(knowledge.title)}.</p>`;
     }
-    if(id==='promote'&&knowledge?.status==='proposed'&&board.roles.includes('review')&&knowledge.authorId!==board.principalId){
-      return this.#confirm(id,{knowledgeId:knowledge.knowledgeId,expectedRevision:board.revision},[
-        ['Title',knowledge.title],['Kind',knowledge.kind],['Text',knowledge.text],['Source',knowledge.sourceId+' · '+knowledge.sourceRevision]
-      ],'Project members who can view published knowledge');
+    if(id==='promote'){
+      const details=knowledge&&publicationDetails(board,knowledge);
+      if(!details)return;
+      return this.#confirm(id,{knowledgeId:knowledge.knowledgeId,expectedRevision:board.revision},details,
+        'Project members who can view published knowledge');
     }
     if(id==='withdraw'&&source){
       const affected=board.knowledge.filter(k=>k.sourceId===source.sourceId).map(k=>k.title);

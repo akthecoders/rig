@@ -1575,14 +1575,18 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--observations','--commands','--recovery','--signals','--learning','--records','--sources','--routing','--review','--audio-review','--focus'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--observations','--commands','--recovery','--signals','--learning','--records','--sources','--routing','--review','--paths','--audio-review','--focus'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --audio-review, --focus, --learning, --links, --types, --handoff, --guidance, --observations, --commands, --recovery, --signals, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --paths, --audio-review, --focus, --learning, --links, --types, --handoff, --guidance, --observations, --commands, --recovery, --signals, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
+  else if(modes[0]==='--paths'){
+    const {verifyPaths}=await import('./verify-snapshot-paths.mjs');
+    await verifyPaths({assignment,call,project:()=>projectId,origin,key,openBrowser,env});
+  }
   else if(modes[0]==='--commands'){
     const {verifyCommands}=await import('./verify-command-selection.mjs');
     await verifyCommands({assignment,call,project:()=>projectId,origin,key,openBrowser,env});

@@ -123,15 +123,22 @@ struct WebGuideImportedPage: Identifiable {
         var markup = decoded.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
         if let doctype = markup.range(of: #"^<!doctype\s+html\s*>"#, options: [.regularExpression, .caseInsensitive]) {
             markup.removeSubrange(doctype)
+            markup = markup.trimmingCharacters(in:.whitespacesAndNewlines)
         }
         let folded = markup.lowercased()
         guard !folded.contains("<!doctype"), !folded.contains("<!entity"), !folded.contains("\0") else {
             throw ImportIssue.invalidMarkup
         }
 
-        // Foundation's HTML recovery handles normal HTML void tags and omitted
-        // closing tags. The transient tree never reaches the view or WebKit.
-        let document = try XMLDocument(xmlString: markup, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever])
+        // HTML recovery drops modern landmarks and entire icon-only buttons
+        // on some macOS versions. Preserve intact copies when we can parse
+        // them exactly. No original elements or attributes enter the WebView.
+        let document: XMLDocument
+        if let exact = intactDocument(markup) {
+            document = exact
+        } else {
+            document = try XMLDocument(xmlString: markup, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever])
+        }
         guard let html = document.rootElement(), let body = html.elements(forName: "body").first else { throw ImportIssue.invalidMarkup }
         let presentation = UUID()
         var projection = PageProjection(ticket: presentation.uuidString.lowercased())
@@ -144,6 +151,38 @@ struct WebGuideImportedPage: Identifiable {
             .trimmingCharacters(in: CharacterSet(charactersIn: "-0123456789"))
         return Self(id: key.isEmpty ? "page" : String(key.prefix(40)), title: title, targets: projection.targets,
                     tables:projection.tables, presentation: presentation, body: rendered)
+    }
+
+    private static func intactDocument(_ markup:String) -> XMLDocument? {
+        // Retain HTML recovery for fragments, unclosed elements, HTML entities
+        // and names requiring HTML case folding. Never honor a DTD, processing
+        // instruction or encoding declaration from an imported page.
+        guard markup.hasPrefix("<html"), !markup.contains("<!"), !markup.contains("<?"),
+              markup.contains("aria-label") || markup.contains("<section") || markup.contains("<nav") ||
+              markup.contains("<article") else { return nil }
+        let data=Data(markup.utf8)
+        let parser=XMLParser(data:data)
+        parser.shouldResolveExternalEntities=false
+        parser.externalEntityResolvingPolicy = .never
+        guard parser.parse(), parser.parserError == nil,
+              let result=try? XMLDocument(data:data,options:[.nodeLoadExternalEntitiesNever]),
+              let root=result.rootElement(), root.name == "html", root.elements(forName:"body").count == 1 else { return nil }
+        var count=0
+        func unambiguous(_ element:XMLElement,depth:Int) -> Bool {
+            count += 1
+            guard depth <= 48, count <= 4096, let name=element.name, name == name.lowercased(), !name.contains(":"),
+                  (element.attributes ?? []).allSatisfy({ attr in
+                      guard let key=attr.name else { return false }
+                      // Case-sensitive SVG geometry is inert in the projection.
+                      if name == "svg", ["viewBox","preserveAspectRatio"].contains(key) { return true }
+                      return key == key.lowercased() && !key.contains(":")
+                  }) else { return false }
+            for case let child as XMLElement in element.children ?? [] {
+                if !unambiguous(child,depth:depth+1) { return false }
+            }
+            return true
+        }
+        return unambiguous(root,depth:0) ? result : nil
     }
 
     enum ImportIssue: LocalizedError {
@@ -198,7 +237,10 @@ struct WebGuideImportedPage: Identifiable {
                 defer { tableDepth -= 1 }
                 return "<table>" + renderChildren(element,depth:depth) + "</table>"
             }
-            if let role = Target.Role(tag: tag), let label = Self.label(element, section: role == .section) {
+            let role = Target.Role(tag: tag)
+            // An unusable heading also ends the preceding heading's scope.
+            if role == .heading { heading = "" }
+            if let role, let label = Self.label(element, section: role == .section) {
                 guard targets.count < 64 else { overflow = true; return "" }
                 let semanticID = element.attribute(forName: "id")?.stringValue.flatMap(Self.clean)
                 let context = semanticID ?? (role == .heading ? "" : heading)
@@ -290,21 +332,47 @@ struct WebGuideImportedPage: Identifiable {
             }
         }
 
-        private static func skipped(_ element: XMLElement) -> Bool {
-            let tag = element.name?.lowercased() ?? ""
+        private static func hidden(_ element:XMLElement) -> Bool {
             let inline = (element.attribute(forName: "style")?.stringValue ?? "").lowercased().filter { !$0.isWhitespace }
-            return excluded.contains(tag) || inline.contains("display:none") || inline.contains("visibility:hidden") ||
-                ["hidden", "inert", "contenteditable", "disabled"].contains { element.attribute(forName: $0) != nil } ||
+            return element.attribute(forName:"hidden") != nil || inline.contains("display:none") || inline.contains("visibility:hidden")
+        }
+
+        private static func skipped(_ element: XMLElement) -> Bool {
+            excluded.contains(element.name?.lowercased() ?? "") || hidden(element) ||
+                ["inert", "contenteditable", "disabled"].contains { element.attribute(forName: $0) != nil } ||
                 ["aria-hidden", "aria-disabled"].contains { element.attribute(forName: $0)?.stringValue?.lowercased() == "true" }
+        }
+
+        // aria-hidden alone need not hide a caption from sight. Check only
+        // structure in omitted subtrees, never extract their text as a label.
+        private static func mayMaskCaption(_ element:XMLElement, depth:Int, inIcon:Bool = false) -> Bool {
+            guard depth <= 24 else { return true }
+            let tag = element.name?.lowercased() ?? ""
+            if ["script","style","template","title","desc"].contains(tag) || hidden(element) { return false }
+            if ["form","input","textarea","select","option","iframe","frame","object","embed","canvas"].contains(tag) { return true }
+            let icon = inIcon || tag == "svg"
+            if icon, ["text","tspan","textpath","foreignobject"].contains(tag) { return true }
+            for node in element.children ?? [] {
+                if !icon, node.kind == .text { return true }
+                if let child = node as? XMLElement, mayMaskCaption(child,depth:depth+1,inIcon:icon) { return true }
+            }
+            return false
         }
 
         static func label(_ element: XMLElement, section: Bool = false) -> String? {
             guard !skipped(element) else { return nil }
-            if let label = element.attribute(forName: "aria-label")?.stringValue.flatMap(clean) { return label }
+            let attribute = element.attribute(forName: "aria-label")?.stringValue ?? ""
+            let accessible = clean(attribute)
+            guard accessible != nil || attribute.allSatisfy(\.isWhitespace) else { return nil }
             if section {
-                let tags = ["h1", "h2", "h3", "h4", "h5", "h6"]
-                return element.children?.compactMap { $0 as? XMLElement }.first { tags.contains($0.name?.lowercased() ?? "") }
-                    .flatMap { label($0) }
+                let heading = element.children?.compactMap { $0 as? XMLElement }.first {
+                    Target.Role(tag:$0.name?.lowercased() ?? "") == .heading
+                }
+                if let heading {
+                    guard let title = label(heading), accessible == nil || accessible == title else { return nil }
+                    return title
+                }
+                guard accessible != nil else { return nil }
             }
             var text = ""
             var remaining = 4096
@@ -316,13 +384,26 @@ struct WebGuideImportedPage: Identifiable {
                     remaining -= fragment.utf16.count
                     if remaining >= 0 { text += fragment }
                 }
-                else if let child = node as? XMLElement, !skipped(child) {
-                    if child.name?.lowercased() == "br" { remaining -= 1; text += " "; return }
+                else if let child = node as? XMLElement {
+                    let tag = child.name?.lowercased() ?? ""
+                    if skipped(child) {
+                        // A partial caption cannot establish an exact match.
+                        if mayMaskCaption(child,depth:depth) { remaining = -1 }
+                        return
+                    }
+                    // Independent controls do not name their containing landmark.
+                    if section, depth > 0, let role = Target.Role(tag:tag), role != .heading { return }
+                    if tag == "br" { remaining -= 1; text += " "; return }
                     for node in child.children ?? [] { gather(node, depth: depth + 1) }
                 }
             }
             gather(element, depth: 0)
-            return remaining >= 0 ? clean(text) : nil
+            guard remaining >= 0 else { return nil }
+            // Keep icon-only labels. Never hide a conflicting, oversized or
+            // sensitive visible caption behind a stale accessible name.
+            if text.allSatisfy(\.isWhitespace) { return accessible }
+            guard let visible = clean(text), accessible == nil || accessible == visible else { return nil }
+            return visible
         }
 
         private static func clean(_ value: String) -> String? {

@@ -66,8 +66,13 @@ final class VoiceWorkspaceSession {
     private var navigationCode: WorkChatRoute?
     var canGuidePanels:Bool { model.capabilities.contains("panelVoice.v1") }
     var guidePanels = false {
-        didSet { panelRoute = guidePanels ? PanelAudioRoute(voice) : nil }
+        didSet {
+            panelRoute = guidePanels ? PanelAudioRoute(voice) : nil
+            if !guidePanels { panelInteraction = false }
+        }
     }
+    var canInteractWithPanels:Bool { canGuidePanels && model.capabilities.contains("panelInteraction.v1") }
+    var panelInteraction = false
     private var panelRoute: PanelAudioRoute?
     @ObservationIgnored private var handoff: AdaptivePanelVoice?
 
@@ -120,6 +125,7 @@ final class VoiceWorkspaceSession {
     }
     func routeChanged() {
         if panelRoute != PanelAudioRoute(voice) { guidePanels = false }
+        if !canInteractWithPanels { panelInteraction = false }
         guard presented, consent && !routesMatch || approvedChat != nil && approvedChat != voice.workChat ||
                 approvedCode != nil && approvedCode != voice.workCode else { return }
         if stage == .running || stage == .paused || stage == .starting {
@@ -364,11 +370,12 @@ final class VoiceWorkspaceSession {
                     // End the work session even when the operator explicitly
                     // requested separate on-device orientation in this panel.
                     let route = panelRoute, remaining = voice.turnsLeft
+                    let interaction = guidePanels && panelInteraction && canInteractWithPanels
                     operation = nil
                     end(close:true)
                     if canGuidePanels, let route, route == PanelAudioRoute(voice), remaining > 0, let cleanup {
                         self.handoff = AdaptivePanelVoice(request:request,model:model,route:route,
-                                                         remaining:remaining,cleanup:cleanup)
+                                                         remaining:remaining,cleanup:cleanup,interaction:interaction)
                     }
                     navigate(["verifiedPanel":request])
                     self.handoff = nil
@@ -736,8 +743,14 @@ struct VoiceWorkspace: View {
                     if !active, session.stage != .paused, session.canGuidePanels, let route = PanelAudioRoute(session.voice) {
                         Toggle("Continue with local panel guidance",isOn:$session.guidePanels)
                             .toggleStyle(.checkbox).accessibilityIdentifier("rig.voiceWork.panelConsent")
-                        Text("After a spoken open-panel request, Rig ends Work by voice and listens in that panel for up to four remaining turns or 90 seconds. Only panel names and visible controls. No approvals, Chat, Code or reading private content. Escape stops the microphone.")
+                        Text("After a spoken open-panel request, Rig ends Work by voice and listens for up to four remaining turns or 90 seconds. Ask about visible controls. Escape stops the microphone.")
                             .font(.caption).foregroundStyle(.secondary)
+                        if session.guidePanels, session.canInteractWithPanels {
+                            Toggle("Allow panel navigation and a private Research draft",isOn:$session.panelInteraction)
+                                .toggleStyle(.checkbox).accessibilityIdentifier("rig.voiceWork.panelInteraction")
+                            Text("You can switch panels, close, focus a question or dictate and correct a local draft. Navigation ends voice. Rig cannot submit a search, use Chat or Code, or approve changes here.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Text(verbatim:route.input+" · "+route.output).font(.caption)
                     }
                     if session.voice.trialTimings.enabled {

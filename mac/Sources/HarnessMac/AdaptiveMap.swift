@@ -362,7 +362,8 @@ struct AdaptiveResearchView: View {
     var body: some View {
         Panel {
             TextField(result.isEmpty ? "Ask about saved work" : "Ask a follow-up",text:$question,axis:.vertical).lineLimit(2...5)
-                .panelVoiceControl(.question)
+                .panelVoiceQuestion($question,available:self.result.isEmpty && self.lastQuestion.isEmpty &&
+                                    self.comparison.isEmpty && self.fixtureQuestion.isEmpty && self.evidenceExpiry == nil)
             Picker("Sources",selection:$mode) {
                 Text("Automatic").tag("auto"); Text("Private saved work").tag("private"); Text("Include project snapshots").tag("context")
             }.panelVoiceControl(.sources)

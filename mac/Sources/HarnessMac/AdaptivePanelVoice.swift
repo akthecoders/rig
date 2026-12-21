@@ -50,13 +50,28 @@ enum PanelVoiceIntent: String {
 
 private struct PanelVoiceMarker: NSViewRepresentable {
     @Environment(AdaptivePanelVoice.self) private var session: AdaptivePanelVoice?
+    @Environment(\.isEnabled) private var enabled
+    enum Endpoint {
+        case close(@MainActor () -> Void)
+        case tab(AdaptivePage)
+        case question(Binding<String>,FocusState<Bool>.Binding,@MainActor () -> Bool)
+    }
     let role: PanelVoiceControl
-    init(role:PanelVoiceControl) { self.role = role }
+    let endpoint:Endpoint?
+    init(role:PanelVoiceControl,endpoint:Endpoint? = nil) { self.role = role; self.endpoint = endpoint }
     final class Marker: NSView {
+        let identity = UUID()
         var role: PanelVoiceControl?
+        var endpoint:Endpoint?
+        var enabled = false
         weak var session: AdaptivePanelVoice?
         var visible: Bool {
-            !isHiddenOrHasHiddenAncestor && bounds.width > 2 && bounds.height > 2 &&
+            var ancestor:NSView? = self
+            while let view = ancestor {
+                guard !view.isHidden, view.alphaValue > 0 else { return false }
+                ancestor = view.superview
+            }
+            return bounds.width > 2 && bounds.height > 2 &&
                 visibleRect.contains(bounds.insetBy(dx:1,dy:1))
         }
     }
@@ -64,14 +79,43 @@ private struct PanelVoiceMarker: NSViewRepresentable {
     func updateNSView(_ view:Marker,context:Context) {
         view.role = role
         view.session = session
+        view.endpoint = endpoint
+        view.enabled = enabled
         session?.markers.add(view)
     }
-    static func dismantleNSView(_ view:Marker,coordinator:()) { view.session = nil; view.role = nil }
+    static func dismantleNSView(_ view:Marker,coordinator:()) {
+        view.session = nil; view.role = nil; view.endpoint = nil
+    }
+}
+
+private struct PanelQuestion: ViewModifier {
+    @Binding var text:String
+    let available:@MainActor () -> Bool
+    @FocusState private var focused:Bool
+    init(_ value:Binding<String>,available:@escaping @MainActor () -> Bool) {
+        _text = value
+        self.available = available
+    }
+    func body(content:Content) -> some View {
+        content.focused($focused).background {
+            PanelVoiceMarker(role:.question,endpoint:.question($text,$focused,available))
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
 }
 
 extension View {
     func panelVoiceControl(_ role:PanelVoiceControl) -> some View {
         background { PanelVoiceMarker(role:role).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+    func panelVoiceClose(_ action:@escaping @MainActor () -> Void) -> some View {
+        background { PanelVoiceMarker(role:.close,endpoint:.close(action)).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+    func panelVoiceTab(_ page:AdaptivePage) -> some View {
+        background { PanelVoiceMarker(role:.panels,endpoint:.tab(page)).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+    func panelVoiceQuestion(_ value:Binding<String>,available:@autoclosure @escaping @MainActor () -> Bool) -> some View {
+        modifier(PanelQuestion(value,available:available))
     }
 }
 
@@ -81,6 +125,7 @@ extension View {
 final class AdaptivePanelVoice {
     let request: CommandPanelRequest
     let voice = NativeVoice()
+    let interaction:Bool
     private(set) var presented = true
     private(set) var running = false
     private let route: PanelAudioRoute
@@ -90,6 +135,7 @@ final class AdaptivePanelVoice {
     private let deadline = ContinuousClock.now + .seconds(90)
     private let profile, context, projectRevision: String
     private let page: String
+    private let workTab,grantRevision:String
     @ObservationIgnored private weak var model: RigState?
     @ObservationIgnored private weak var client: AdaptiveClient?
     @ObservationIgnored private weak var sheet: NSWindow?
@@ -99,8 +145,11 @@ final class AdaptivePanelVoice {
     @ObservationIgnored private var spokenControls: [String]?
     @ObservationIgnored private var turn: Task<Void,Never>?
     @ObservationIgnored private var claimed = false
+    @ObservationIgnored private var observationID:String?
+    @ObservationIgnored private var draft:(marker:UUID,text:String)?
 
-    init(request:CommandPanelRequest, model:RigState, route:PanelAudioRoute, remaining:Int, cleanup:Task<Void,Never>) {
+    init(request:CommandPanelRequest, model:RigState, route:PanelAudioRoute, remaining:Int, cleanup:Task<Void,Never>,
+         interaction:Bool = false) {
         self.request = request
         self.route = route
         self.cleanup = cleanup
@@ -108,14 +157,12 @@ final class AdaptivePanelVoice {
         turns = min(remaining,4)
         profile = model.profileID
         context = model.context
-        projectRevision = model.projects.first { $0.str("id") == request.selection.project }?.str("localRevision") ?? ""
-        page = switch request.page {
-        case .goals: "goals"
-        case .context: "context"
-        case .research: "research"
-        case .delivery: "delivery"
-        case .skills: "skills"
-        }
+        self.interaction = interaction && model.capabilities.contains("panelInteraction.v1")
+        let selected = model.projects.first { $0.str("id") == request.selection.project }
+        projectRevision = selected?.str("localRevision") ?? ""
+        grantRevision = selected?.str("grantRevision") ?? ""
+        workTab = model.taskTab
+        page = request.page.panelID
     }
 
     private func controls(_ window:NSWindow) -> [String] {
@@ -128,20 +175,41 @@ final class AdaptivePanelVoice {
     private func current() -> Bool {
         guard presented, let client, client.panelVoice === self, let model, client.model === model,
               let sheet, client.directSheet(sheet,request:request), !client.busy, client.message.isEmpty,
-              !model.busy, model.context == context, model.profileID == profile,
+              !model.busy, model.context == context, model.profileID == profile, model.taskTab == workTab,
+              !interaction || model.capabilities.contains("panelInteraction.v1"),
               model.capabilities.contains("panelVoice.v1"), model.capabilities.contains(request.page.capability), model.workVoice.idle,
               !model.workVoice.conversing, model.pendingVoiceSessions.isEmpty, model.body.isEmpty,
               model.webGuide.attachmentID == nil, model.proposed.isEmpty, model.choiceTask.isEmpty,
+              model.pendingTitle.isEmpty, model.question.isEmpty, !model.pendingDiscussion, !model.dirtyNote,
+              !model.dirtyFlow, !model.sourceFiles.hasPendingChanges, !model.sourceFiles.checking,
               PanelAudioRoute(voice) == route, PanelAudioRoute(model.workVoice) == route,
               ContinuousClock.now < deadline, running || ContinuousClock.now < handoffDeadline,
               lease.map({ ContinuousClock.now < $0 }) ?? !running else { return false }
         if !client.project.isEmpty {
             guard let project = privatePresentationProject(model.projects,id:client.project),
                   project.str("checkoutGeneration") == request.selection.generation,
+                  project.str("grantRevision") == grantRevision,
                   project.str("localRevision") == projectRevision else { return false }
+        }
+        if let draft {
+            guard let field = markers.allObjects.first(where:{ $0.identity == draft.marker }),
+                  field.session === self, field.window === sheet, field.visible, field.role == .question,
+                  case .some(.question(let value,let focus,let available)) = field.endpoint,
+                  !field.enabled, !focus.wrappedValue, available(),
+                  value.wrappedValue.utf8.elementsEqual(draft.text.utf8) else { return false }
         }
         let shown = controls(sheet)
         return shown.contains("stop") && (!voice.reading || spokenControls == shown)
+    }
+
+    private func fields(_ client:AdaptiveClient,_ intent:String,_ shown:[String]) -> Record {
+        var fields:Record = ["revision":route.revision,"page":page,"intent":intent,"controls":shown]
+        if !client.project.isEmpty {
+            fields["projectRevision"] = projectRevision
+            fields["checkoutGeneration"] = request.selection.generation
+        }
+        if client.work { fields["focus"] = client.model.target.plus(["taskRevision":client.revision]) }
+        return fields
     }
 
     private func authorize(_ intent:PanelVoiceIntent, matching expected:[String]? = nil) async throws -> (String,[String]) {
@@ -149,14 +217,8 @@ final class AdaptivePanelVoice {
         guard current(), let client, let sheet else { throw CancellationError() }
         let shown = controls(sheet)
         guard expected == nil || shown == expected else { throw CancellationError() }
-        var fields:Record = ["revision":route.revision,"page":page,"intent":intent.rawValue,"controls":shown]
-        if !client.project.isEmpty {
-            fields["projectRevision"] = projectRevision
-            fields["checkoutGeneration"] = request.selection.generation
-        }
-        if client.work { fields["focus"] = client.model.target.plus(["taskRevision":client.revision]) }
         let started = ContinuousClock.now
-        let reply = try await client.call("assistant.panelGuide",fields)
+        let reply = try await client.call("assistant.panelGuide",fields(client,intent.rawValue,shown))
         guard current(), controls(sheet) == shown,
               let result = intent.validated(reply,page:page,controls:shown) else { throw CancellationError() }
         let until = started + .milliseconds(result.validForMs)
@@ -165,6 +227,97 @@ final class AdaptivePanelVoice {
         guard until > ContinuousClock.now + .seconds(1) else { throw CancellationError() }
         lease = max(lease ?? until,until)
         return (result.summary,shown)
+    }
+
+    // Pin the actual controls, including the individual tab label. A new
+    // field with the same role or a different first responder is a new view.
+    private struct Observation:Equatable {
+        let controls:[String]
+        let pages:[AdaptivePage]
+        let marker:UUID
+        let frames:[UUID:CGRect]
+        let responder:ObjectIdentifier?
+    }
+
+    private func observe(_ action:PanelVoiceAction, _ client:AdaptiveClient, _ window:NSWindow)
+        -> (Observation,PanelVoiceMarker.Endpoint)? {
+        guard interaction, current(), running, voice.conversing, !voice.recording, !voice.reading,
+              client === self.client, window === sheet else { return nil }
+        let shown = markers.allObjects.filter { $0.session === self && $0.window === window && $0.visible }
+        guard shown.filter({ $0.role == .stop && $0.enabled }).count == 1 else { return nil }
+        let pages = client.availablePages
+        let matches = shown.filter { marker in
+            guard marker.role == action.role, let endpoint = marker.endpoint else { return false }
+            switch (action,endpoint) {
+            case (.closePanel,.close): return marker.enabled && draft == nil
+            case (.switchPanel(let target),.tab(let tab)):
+                return marker.enabled && draft == nil && target == tab && target != client.page && pages.contains(target)
+            case (_, .question(let value,let focused,let available)):
+                // The scroll view deliberately locks manual input during
+                // guidance. Only an untouched question in a new turn is
+                // eligible. The field is enabled again before taking focus.
+                guard client.page == .research, !marker.enabled, !focused.wrappedValue, available() else { return false }
+                if let draft {
+                    guard case .correctQuestion = action else { return false }
+                    return marker.identity == draft.marker && value.wrappedValue.utf8.elementsEqual(draft.text.utf8)
+                }
+                if case .correctQuestion = action { return false }
+                return value.wrappedValue.isEmpty
+            default: return false
+            }
+        }
+        guard matches.count == 1, let marker = matches.first, let endpoint = marker.endpoint else { return nil }
+        let frames = Dictionary(uniqueKeysWithValues:shown.map { ($0.identity,$0.convert($0.bounds,to:nil)) })
+        return (Observation(controls:controls(window),pages:pages,marker:marker.identity,frames:frames,
+                            responder:window.firstResponder.map(ObjectIdentifier.init)),endpoint)
+    }
+
+    private func apply(_ action:PanelVoiceAction,generation:UUID) async throws {
+        guard !Task.isCancelled, observationID == nil, let client, let sheet,
+              let (seen,_) = observe(action,client,sheet) else { throw CancellationError() }
+        let id = UUID().uuidString.lowercased()
+        observationID = id
+        var input = fields(client,action.intent,seen.controls)
+        input["observationId"] = id
+        if case .switchPanel(let target) = action { input["targetPage"] = target.panelID }
+        let start = ContinuousClock.now
+        let reply = try await client.call("assistant.panelGuide",input)
+        guard observationID == id, !Task.isCancelled, voice.generation == generation,
+              let duration = action.validated(reply,page:page,controls:seen.controls,observationId:id),
+              let (fresh,endpoint) = observe(action,client,sheet), fresh == seen,
+              ContinuousClock.now < start + .milliseconds(duration) else { throw CancellationError() }
+        // No suspension between this final read and consumption. Navigation
+        // always ends capture, including a move within the same sheet.
+        observationID = nil
+        previous = nil
+        switch (action,endpoint) {
+        case (.closePanel,.close(let close)):
+            stop()
+            close()
+        case (.switchPanel(let target),.tab(let tab)) where target == tab:
+            stop()
+            client.page = target
+        case (.focusQuestion,.question(_,let focus,_)):
+            stop()
+            focus.wrappedValue = true
+        case (.dictateQuestion(let text),.question(let value,_,_)),
+             (.correctQuestion(let text),.question(let value,_,_)):
+            draft = (fresh.marker,text)
+            value.wrappedValue = text
+            guard voice.turnsLeft > 0 else { stop(); return }
+            await Task.yield()
+            guard !Task.isCancelled, voice.generation == generation, current(), voice.conversing else { throw CancellationError() }
+            let after = controls(sheet)
+            spokenControls = after
+            // A fixed on-device acknowledgement keeps the next local turn
+            // available. No dictated bytes go to speech or to panelGuide.
+            voice.reply("Question drafted locally. Say correct question followed by the replacement, or stop voice to edit.",
+                        allowInterruption:false) { [weak self] in
+                guard let self else { throw CancellationError() }
+                _ = try await self.authorize(.location,matching:after)
+            }
+        default: throw CancellationError()
+        }
     }
 
     func run(_ owner:AdaptiveClient) async {
@@ -215,13 +368,17 @@ final class AdaptivePanelVoice {
     }
 
     private func submit(_ words:String) {
-        guard current(), running, voice.conversing, turn == nil,
-              let intent = PanelVoiceIntent.parse(words,previous:previous) else { stop(); return }
+        guard current(), running, voice.conversing, turn == nil else { stop(); return }
+        let intent = PanelVoiceIntent.parse(words,previous:previous)
+        let action = interaction && intent == nil ? PanelVoiceAction.parse(words) : nil
+        guard intent != nil || action != nil else { stop(); return }
         let generation = voice.generation
         turn = Task { [weak self] in
             guard let self else { return }
             defer { self.turn = nil }
             do {
+                if let action { try await apply(action,generation:generation); return }
+                guard let intent else { stop(); return }
                 let (summary,shown) = try await authorize(intent)
                 guard voice.generation == generation, voice.conversing, current() else { stop(); return }
                 previous = intent
@@ -249,6 +406,8 @@ final class AdaptivePanelVoice {
         turn?.cancel()
         turn = nil
         previous = nil
+        observationID = nil
+        draft = nil
         spokenControls = nil
         lease = nil
         sheet = nil
@@ -265,8 +424,17 @@ struct PanelVoiceBar: View {
                 Label(session.running ? "Local guidance · \(session.voice.phase) · \(session.voice.turnsLeft) left" : "Checking local guidance…",
                       systemImage:session.voice.microphoneOn ? "mic.fill" : "waveform")
                     .font(.headline).accessibilityAddTraits(.updatesFrequently)
-                Text("Say “Where am I?”, “What’s visible?” or “What can I do here?” Other requests end guidance. Stop voice to use the controls.")
-                    .font(.caption).foregroundStyle(.secondary)
+                if session.interaction {
+                    Text("Ask “What’s visible?”, say “Close panel” or “Switch to” and a shown tab. Navigation ends voice.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if client.page == .research {
+                        Text("Say “Focus question” to type, or “Dictate question” and your text. “Correct question” replaces your dictated draft. Stop voice to edit or search. Drafting sends nothing.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Say “Where am I?”, “What’s visible?” or “What can I do here?” Other requests end guidance. Stop voice to use the controls.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if session.voice.recording {

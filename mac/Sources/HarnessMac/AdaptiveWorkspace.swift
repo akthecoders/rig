@@ -58,6 +58,12 @@ final class AdaptiveClient: Identifiable {
     let title: String
     private let stamp: [String]
     let initial: AdaptivePage
+    var page: AdaptivePage
+    var availablePages:[AdaptivePage] {
+        AdaptivePage.allCases.filter { p in
+            model.capabilities.contains(p.capability) && (p == .research || (p == .context ? !project.isEmpty : work))
+        }
+    }
     let panelVoice: AdaptivePanelVoice?
     @ObservationIgnored private weak var host: NSWindow?
     @ObservationIgnored private var pending: Task<Void,Never>?
@@ -71,6 +77,7 @@ final class AdaptiveClient: Identifiable {
     init(_ model: RigState, project: String, work: Bool, initial: AdaptivePage, host: NSWindow,
          guidance: AdaptivePanelVoice? = nil) {
         self.initial = initial
+        page = initial
         panelVoice = guidance
         self.host = host
         keyID = NSApp.keyWindow.map(ObjectIdentifier.init)
@@ -107,7 +114,8 @@ final class AdaptiveClient: Identifiable {
         guard current, let host, request.window == ObjectIdentifier(host), host.attachedSheet === window,
               window.sheetParent === host, window.attachedSheet == nil, window === NSApp.keyWindow,
               window.isKeyWindow, window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
-              folderPanel == nil, initial == request.page, request.selection.project == project,
+              folderPanel == nil, initial == request.page, page == initial, availablePages.contains(page),
+              request.selection.project == project,
               request.selection.work == work else { return false }
         return true
     }
@@ -156,15 +164,15 @@ final class AdaptiveClient: Identifiable {
 
 struct AdaptiveWorkspace: View {
     let client: AdaptiveClient
-    @State private var page: AdaptivePage
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.dismiss) private var dismiss
     private var guiding: Bool { client.panelVoice?.presented == true }
-    init(client: AdaptiveClient) {
-        self.client = client
-        _page = State(initialValue:client.initial)
-    }
+    private var page:AdaptivePage { client.page }
+    init(client:AdaptiveClient) { self.client = client }
+    private func close() { client.close(); dismiss() }
 
     var body: some View {
+        @Bindable var bound = client
         VStack(alignment:.leading,spacing:13) {
             HStack {
                 VStack(alignment:.leading) {
@@ -174,14 +182,28 @@ struct AdaptiveWorkspace: View {
                 }
                 Spacer()
                 if client.busy { ProgressView().controlSize(.small) }
-                Button("Close") { client.close(); dismiss() }
-                    .keyboardShortcut(guiding ? nil : KeyboardShortcut.cancelAction).panelVoiceControl(.close)
+                Button("Close",action:close)
+                    .keyboardShortcut(guiding ? nil : KeyboardShortcut.cancelAction).panelVoiceClose(close)
             }
-            Picker("Workspace view", selection:$page) {
-                ForEach(AdaptivePage.allCases.filter { p in
-                    client.model.capabilities.contains(p.capability) && (p == .research || (p == .context ? !client.project.isEmpty : client.work))
-                }) { p in Text(p.rawValue).tag(p) }
-            }.pickerStyle(.segmented).labelsHidden().disabled(client.busy || guiding).panelVoiceControl(.panels)
+            if guiding, client.panelVoice?.interaction == true {
+                // A marker on a native picker cannot establish which segments
+                // fit. Present and measure each available destination instead.
+                HStack(spacing:4) {
+                    ForEach(client.availablePages) { p in
+                        Text(verbatim:p.rawValue).font(.callout).multilineTextAlignment(.center)
+                            .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity)
+                            .padding(.vertical,5)
+                            .background(p == page ? Color.accentColor.opacity(0.28) : Color.secondary.opacity(0.08),
+                                        in:RoundedRectangle(cornerRadius:6))
+                            .accessibilityAddTraits(p == page ? .isSelected : [])
+                            .panelVoiceTab(p)
+                    }
+                }.accessibilityIdentifier("rig.panelVoice.destinations")
+            } else {
+                Picker("Workspace view", selection:$bound.page) {
+                    ForEach(client.availablePages) { p in Text(p.rawValue).tag(p) }
+                }.pickerStyle(.segmented).labelsHidden().disabled(client.busy || guiding).panelVoiceControl(.panels)
+            }
             if let session = client.panelVoice, session.presented {
                 PanelVoiceBar(session:session,client:client)
             }
@@ -205,6 +227,7 @@ struct AdaptiveWorkspace: View {
         }.padding(22).frame(minWidth:610,idealWidth:770,minHeight:465,idealHeight:630)
         .environment(client.panelVoice)
         .onChange(of:page) { _,_ in client.panelVoice?.stop() }
+        .onChange(of:enabled) { _,active in if !active { client.panelVoice?.stop() } }
         .privacySensitive()
         .onDisappear { client.close() }
     }

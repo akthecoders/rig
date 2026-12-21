@@ -1,4 +1,4 @@
-import {fail,missing,type Data} from './contracts.ts';
+import {fail,id,missing,type Data} from './contracts.ts';
 
 // A foreground Mac sheet can report only known control names. Visible does
 // not mean enabled. Never read field contents or treat a label as permission.
@@ -16,14 +16,26 @@ const pages={
     guidance:'Review a saved lesson or teach one from an example. Check what the lesson will retain before saving it.'}
 };
 export function panelGuide(a:Data,hasProject:boolean,hasTask:boolean){
-  const {page,intent,controls}=a;
-  if(typeof page!=='string'||!Object.hasOwn(pages,page)||!['location','controls','guidance'].includes(intent))
-    fail(400,'Choose an available panel and a guidance question.');
-  if(page!=='research'&&!hasProject||!hasTask&&page!=='research'&&page!=='context')missing();
+  const {page,intent,controls,targetPage}=a;
+  const eligible=(value:unknown)=>typeof value==='string'&&Object.hasOwn(pages,value)&&
+    (value==='research'||hasProject&&(value==='context'||hasTask));
+  if(!eligible(page))missing();
+  if(typeof intent!=='string')fail(400,'Choose a panel request.');
   const entry=pages[page as keyof typeof pages],labels:Record<string,string>={...shared,...entry.controls};
   if(!Array.isArray(controls)||!controls.includes('stop')||controls.length>Object.keys(labels).length||
     controls.some((key,i)=>typeof key!=='string'||!Object.hasOwn(labels,key)||i>0&&key<=controls[i-1]))
     fail(400,'The visible controls changed. Reopen the panel.');
+  if(!['location','controls','guidance'].includes(intent)){
+    // This acknowledges only a single, local observation. The foreground
+    // client checks the same visible instance again before applying a draft.
+    const role=intent==='switchPanel'?'panels':intent==='closePanel'?'close':
+      ['focusQuestion','dictateQuestion','correctQuestion'].includes(intent)&&page==='research'?'question':null;
+    if(!role||!controls.includes(role)|| (intent==='switchPanel'?
+      !eligible(targetPage)||targetPage===page:targetPage!==undefined))missing();
+    return {version:1,page,intent,controls:[...controls],observationId:id(a.observationId),
+      ...(intent==='switchPanel'&&{targetPage}),validForMs:1500};
+  }
+  if(a.observationId!==undefined||targetPage!==undefined)missing();
   const location='You are in '+entry.name+' in Rig. ';
   const summary=intent==='location'?location+'Local guidance is on. Ask what is visible or what you can do here.':
     intent==='controls'?location+'I can see '+controls.map(key=>labels[key]).join(', ')+'. Stop voice to interact with the panel.':

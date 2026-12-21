@@ -1212,7 +1212,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(p)fail(400,'No project filter expected.');
       only(a,'');
       return {...owner,contextId:issue('context','',{},8*3600_000),projects:db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY name,id').all().map(r=>project(String(r.id))),
-        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentPager.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryActionsReadback.v1']:[]),
+        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1','panelInteraction.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentPager.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryActionsReadback.v1']:[]),
           ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
     }
     resolve(a.contextId,'context','');
@@ -1238,7 +1238,15 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         if(a.projectRevision!==undefined||a.checkoutGeneration!==undefined||a.focus!==undefined)missing();
         requireOwner();
       }
-      return panelGuide(a,!!p,!!a.focus);
+      const result=panelGuide(a,!!p,!!a.focus);
+      if(a.observationId!==undefined){
+        const observed:Map<string,number>=current.panelObservations??=new Map();
+        const now=performance.now();
+        for(const [key,until] of observed)if(until<=now)observed.delete(key);
+        if(observed.size>=32||observed.has(a.observationId))stale();
+        observed.set(a.observationId,now+90_000);
+      }
+      return result;
     }
     const typed=op==='assistant.command'||op==='assistant.commandConfirm';
     if(typed||op==='assistant.endDrive'||op==='assistant.drive'||op==='assistant.voiceConfirm'){

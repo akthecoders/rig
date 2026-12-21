@@ -1,6 +1,9 @@
 import type {Data} from './contracts.ts';
+import {prepareQuantity} from './retrieval/quantity.ts';
+import {prepareResponsibility} from './retrieval/responsibility.ts';
+import {prepareApplicability} from './retrieval/applicability.ts';
 import {normalizeResearch,prepareSubject,researchAnchorMatches,researchAnchors,sensitive,type ResearchAnchor} from './retrieval/runtime-rank.ts';
-import {absenceQuestion,followUpFocus,relatedPassage,researchPassage,researchWords,supportsContext,topicalTerms} from './research-evidence.ts';
+import {absenceQuestion,followUpFocus,relatedPassage,researchPassage,researchWords,supportsContext,supportsTopic,topicalTerms} from './research-evidence.ts';
 
 const ownerQuestion=/\b(?:who|which team|what team|what about|how about)\b[^?\n]{0,100}\b(?:owns?|owned|owners?|ownership|maintain(?:s|ed|er)?)\b|\b(?:who is responsible for|who was responsible for|its owner)\b/i;
 const quantityQuestion=/\b(?:how (?:long|many|much)|what (?:was|is|were|are|about)|how about)\b/i;
@@ -80,8 +83,16 @@ export function evidenceFocus(question:string,anchors:ResearchAnchor[],facet?:Fa
   const topics='error' in fresh?[]:explicitSubject(question,fresh.lookup,anchors).topics;
   return [...new Set([...(facet==='owner'?['owner']:[]),...subjects,...topics])];
 }
+type Reader={subject:string;read:(text:string)=>'supported'|'ambiguous'|undefined};
+
+// Prepare the relation once per standalone question. The reader stays in this
+// call. Neither the question nor a new predicate is retained on a shared turn.
+export function privateReader(question:string,policy:Focus):Reader|undefined{
+  if(policy.subjects||referent.test(question)||/[\r\n]|\?\s*\S/.test(question))return;
+  return prepareResponsibility(question)??prepareQuantity(question)??prepareApplicability(question);
+}
 type EvidenceMatch={line:number;excerpt:string;terms:number;canQuote?:boolean;competingPassages?:boolean};
-export function focusedPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[],focus:string[],policy:Focus):EvidenceMatch|undefined{
+export function focusedPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[],focus:string[],policy:Focus,reader?:Reader):EvidenceMatch|undefined{
   if(policy.subjects?.length===0||sensitive(name))return;
   const {facet}=policy;
   const describesSubject=(text:string)=>{
@@ -89,27 +100,47 @@ export function focusedPassage(name:string,text:string,lookup:Set<string>,anchor
     const words=researchWords(text);
     return policy.subjects.every(term=>words.has(term));
   };
-  const fallback=()=>{
+  const search=()=>{
     const base=researchPassage(name,text,lookup,anchors,focus,facet==='owner');
     if(base)return describesSubject(base.excerpt)?base:undefined;
     if(anchors.length||policy.subjects)return;
     return relatedPassage(text,focus.length?focus:topicalTerms(lookup,anchors));
   };
-  if(!facet)return fallback();
+  const fallback=()=>{
+    const hit=search();
+    // A qualified passage from a different service should not veto a
+    // directly named fact. Preserve uncertain remarks about this subject.
+    if(hit&&reader&&uncertain.test(hit.excerpt)&&
+      !researchAnchorMatches({type:'quote',text:reader.subject},hit.excerpt))return;
+    return hit;
+  };
+  if(!facet&&!reader)return fallback();
   const topics=focus.filter(word=>word!=='owner');
   const identity=anchors.filter(a=>a.type==='reference'||a.type==='quote');
   const needsIdentity=!topics.some(word=>!opposedStates.has(word));
   const lines=text.split(/\r\n|\r|\n/);
   let best:EvidenceMatch|undefined,qualified:EvidenceMatch|undefined,prior:string|undefined,competing=false;
   for(const [i,line] of lines.entries()){
-    if(!looksRelevant(facet,line)&&!uncertain.test(line)||sensitive(lines.slice(Math.max(0,i-1),i+2).join('\n')))continue;
     const report=line.trim();
-    if(!describesSubject(report)||!supportsContext(anchors,report,[name]))continue;
-    if(needsIdentity&&(!identity.length||!identity.every(anchor=>researchAnchorMatches(anchor,report))))continue;
-    // A weak topical match remains a search result, never a second answer.
-    // Keep complete but qualified or oversized claims blocking a conclusion.
-    if(!matchesFocus(facet,report,focus))continue;
-    if(!candidatePassage(facet,report)||report.length>320){
+    if(!report)continue;
+    let claim:'supported'|'ambiguous'|undefined;
+    if(reader){
+      // The same words can describe the opposite relationship. Once a reader
+      // recognizes the question, topical overlap can only offer a search hit.
+      claim=report.length<=320?reader.read(report):undefined;
+      if(!claim&&report.length>320&&supportsContext(anchors,report,[])&&
+        supportsTopic(report,new Set(topicalTerms(lookup,anchors))))claim='ambiguous';
+      if(!claim||!supportsContext(anchors,report,[]))continue;
+      if(!safeSentence(report))claim='ambiguous';
+    }else if(facet){
+      if(!looksRelevant(facet,line)&&!uncertain.test(line)||!describesSubject(report)||!supportsContext(anchors,report,[name]))continue;
+      if(needsIdentity&&(!identity.length||!identity.every(anchor=>researchAnchorMatches(anchor,report))))continue;
+      if(!matchesFocus(facet,report,focus))continue;
+      if(!candidatePassage(facet,report)||report.length>320)claim='ambiguous';
+      else if(boundClaim(facet,report,focus,anchors))claim='supported';
+    }
+    if(!claim||sensitive(lines.slice(Math.max(0,i-1),i+2).join('\n')))continue;
+    if(claim==='ambiguous'){
       competing=true;
       // A qualified inflection may have no exact fallback hit. Keep its
       // presence visible even when the full sentence exceeds the quote limit.
@@ -117,7 +148,6 @@ export function focusedPassage(name:string,text:string,lookup:Set<string>,anchor
       qualified??={excerpt,line:i+1,terms:0,canQuote:false,competingPassages:true};
       continue;
     }
-    if(!boundClaim(facet,report,focus,anchors))continue;
     if(prior!==undefined&&prior!==report)competing=true;
     prior=report;
     const body=researchWords(report);
@@ -138,8 +168,11 @@ function looksRelevant(facet:Facet,text:string){
   if(facet==='quantity'||facet==='state')return !text.matchAll(reported[facet]).next().done;
   return reported[facet].test(text);
 }
+function safeSentence(text:string){
+  return !!text&&!sensitive(text)&&!uncertain.test(text)&&!/[{};]|[.!]\s+\S|(?:^|\s)\/\/|…/.test(text);
+}
 export function candidatePassage(facet:Facet,text:string){
-  if(!text||sensitive(text)||uncertain.test(text)||/[{};]|[.!]\s+\S|(?:^|\s)\/\//.test(text)||text.includes('…'))return false;
+  if(!safeSentence(text))return false;
   if(facet==='state'||facet==='quantity')return [...text.matchAll(reported[facet])].length===1;
   return [...text.matchAll(new RegExp(reported[facet],'giu'))].length===1;
 }
@@ -176,6 +209,9 @@ for(const group of ['fail failed fails','rise rose rises','increase increased in
 }
 function matchesFocus(facet:Facet,text:string,focus:string[]){
   const body=researchWords(facet==='owner'?text.replace(separable,'owner'):text);
+  if(facet==='state'&&(body.has('paused')||body.has('suspended'))){
+    body.add('paused');body.add('suspended');
+  }
   const inflected=facet==='cause'||facet==='quantity';
   if(inflected)for(const word of body)body.add(actions.get(word)??word);
   return focus.every(word=>body.has(word)||inflected&&body.has(actions.get(word)??word)||
@@ -203,9 +239,10 @@ function stateEvidence(text:string,focus:string[],anchors:ResearchAnchor[]){
   const value=normalizeResearch(text);
   const state=value.matchAll(reported.state).next().value;
   if(!state)return;
-  const requested=focus.filter(word=>opposedStates.has(word)||word===state[0]);
-  const opposite=opposedStates.get(state[0]);
-  if(requested.length>1||requested.length===1&&requested[0]!==state[0]&&requested[0]!==opposite)return;
+  const canonical=(word:string)=>word==='suspended'?'paused':word;
+  const requested=focus.filter(word=>opposedStates.has(canonical(word))||word===state[0]);
+  const observed=canonical(state[0]),opposite=opposedStates.get(observed);
+  if(requested.length>1||requested.length===1&&canonical(requested[0])!==observed&&canonical(requested[0])!==opposite)return;
   // The subject has to name the thing in this state, not just occur somewhere
   // in the same line ("billing uses the enabled archive").
   const subject=focus.filter(word=>!requested.includes(word));
@@ -215,14 +252,24 @@ function stateEvidence(text:string,focus:string[],anchors:ResearchAnchor[]){
   for(const anchor of anchors)if(anchor.type==='environment')
     prefix=prefix.replace(new RegExp('\\b(?:(?:in|on|against|within) (?:the )?)?'+anchor.text+'\\b','g'),'');
   prefix=prefix.replace(/\s+/g,' ').trim();
-  const names=subject.length?[subject.join(' ')]:anchors.filter(a=>a.type==='reference'||a.type==='quote').map(a=>a.text);
-  if(!names.some(name=>prefix===name||prefix.endsWith(' '+name)))return;
+  const identities=anchors.filter(a=>a.type==='reference'||a.type==='quote');
+  if(subject.length){
+    // An explicit issue key can sit on either side of the named subject.
+    // Remove only that exact key, never an arbitrary leading service name.
+    for(const anchor of identities){
+      if(researchAnchorMatches(anchor,value)&&!researchAnchorMatches(anchor,prefix))return;
+      if(researchAnchorMatches(anchor,prefix))prefix=prefix.replace(anchor.text,' ').replace(/\s+/g,' ').trim();
+    }
+    prefix=prefix.replace(/^[: -]+|[: -]+$/g,'').trim();
+  }
+  const names=subject.length?[subject.join(' ')]:identities.map(a=>a.text);
+  if(!names.some(name=>prefix===name||prefix==='the '+name))return;
   return true;
 }
 export function groundedAnswer(question:string,lookup:string[],anchors:ResearchAnchor[],results:Data[],blocked:boolean,
-  facet=questionFacet(question),focus=evidenceFocus(question,anchors,facet)){
+  facet=questionFacet(question),focus=evidenceFocus(question,anchors,facet),reader?:Reader){
   const abstain={kind:'abstain' as const,citations:[] as number[]};
-  if(!facet||blocked||!results.length||differentAccounts(results)||new Set(results.map(r=>r.projectId)).size!==1)return abstain;
+  if(!facet&&!reader||blocked||!results.length||differentAccounts(results)||new Set(results.map(r=>r.projectId)).size!==1)return abstain;
   const {topics,missing}=explicitSubject(question,lookup,anchors);
   if(missing||!topics.length&&!anchors.length)return abstain;
   const claims=new Map<string,{text:string;citations:number[]}>();
@@ -230,14 +277,19 @@ export function groundedAnswer(question:string,lookup:string[],anchors:ResearchA
     if(r.kind==='approved pattern'||r.tier==='fictional'||typeof r.excerpt!=='string')continue;
     const text=r.excerpt.trim();
     if(r.competingPassages||uncertain.test(text))return abstain;
-    if(!r.canQuote||!candidatePassage(facet,text)||normalizeResearch(text)===normalizeResearch(r.title))continue;
-    if(!matchesFocus(facet,text,focus)||!boundClaim(facet,text,focus,anchors))continue;
-    if(facet==='quantity'&&/\b(?:how long|latency|duration|timeout)\b/i.test([question,...focus].join(' '))&&
-      !/\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?)\b/i.test(text))continue;
-    if(facet==='quantity'&&/\b(?:how many|count)\b/i.test(question)&&!describesCount(text,focus))continue;
-    if(!anchors.some(a=>a.type==='reference'||a.type==='quote')&&
-      !focus.some(word=>word!=='owner'&&!opposedStates.has(word)&&!measurement.test(word))&&
-      (facet==='owner'||facet==='state'||facet==='cause'))continue;
+    if(r.tier==='context'&&r.coverage!=='complete')return abstain;
+    if(!r.canQuote||normalizeResearch(text)===normalizeResearch(r.title))continue;
+    if(reader){
+      if(!safeSentence(text)||!supportsContext(anchors,text,[])||reader.read(text)!=='supported')continue;
+    }else{
+      if(!facet||!candidatePassage(facet,text)||!matchesFocus(facet,text,focus)||!boundClaim(facet,text,focus,anchors))continue;
+      if(facet==='quantity'&&/\b(?:how long|latency|duration|timeout)\b/i.test([question,...focus].join(' '))&&
+        !/\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?)\b/i.test(text))continue;
+      if(facet==='quantity'&&/\b(?:how many|count)\b/i.test(question)&&!describesCount(text,focus))continue;
+      if(!anchors.some(a=>a.type==='reference'||a.type==='quote')&&
+        !focus.some(word=>word!=='owner'&&!opposedStates.has(word)&&!measurement.test(word))&&
+        (facet==='owner'||facet==='state'||facet==='cause'))continue;
+    }
     // Separately worded reports are left for comparison. An identical copy
     // can be cited but cannot establish an independent confirmation.
     const key=text;

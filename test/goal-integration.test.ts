@@ -193,6 +193,79 @@ test('research carries the service through facet and environment switches withou
   assert.deepEqual(scoped.results,[]);
 });
 
+test('private research keeps named roles, measurements and rollout scope bound to the cited subject',async t=>{
+  const {call,bind}=await pilot(t);
+  const facts=[
+    'Kite is owned by the Payments team.',
+    'Iris maintains Kite.',
+    'Kite on-call: @dana',
+    'Escalations for Kite go to Platform Ops.',
+    'Rae signed off on Kite.',
+    'Uma can approve Kite.',
+    '17 messages were discarded by Finch.',
+    'Finch recorded 27 messages.',
+    'The 95th percentile latency for Finch was 95 ms.',
+    'Finch p50 latency was 30 ms.',
+    'Only the East and West regions were affected by the Mercury outage.',
+    'Atlas versions 3.1 and 3.2 are affected.',
+    'Cobalt caching is enabled only in staging.',
+    'Jade was unavailable for 8 minutes.',
+    'Ochre logs are retained for 9 days.',
+    'Topaz is suspended.',
+    'Maya owns the docs for Snow.',
+    'June maintains Snow.',
+    'Sage supports desktop clients.',
+    'Moon latency rose while Dawn responded in 50 ms.',
+    'Rain on-call: unknown.',
+    'Lark owner: Syd\nLark owner: Xuan',
+    'Juno is owned by Kit.\nJuno might be owned by Jules.',
+    'Wind is enabled.\nAPI key: none',
+    'The Salt outage may affect EU regions.',
+    'Tara is responsible for Luna.',
+    'Luna is responsible for the satellite.',
+    'The peak service is disabled.',
+    'The MT-17 reschedule request was withdrawn.',
+    'The MT-17 funding request was approved.'
+  ];
+  await call('context.refresh',{...await bind('Operations'),revision:'one',
+    files:facts.map((text,i)=>({path:'notes/'+i+'.md',text}))});
+  const check=async(question:string,index?:number)=>{
+    const result=await call('research.open',{question,mode:'context'});
+    assert.equal(result.externalReads,0);
+    if(index===undefined){
+      assert.deepEqual(result.answer,{kind:'abstain',citations:[]},question);
+      return;
+    }
+    assert.equal(result.answer.text,facts[index],question+' · '+result.reason);
+    assert.deepEqual(result.answer.citations.map((n:number)=>result.results[n-1].excerpt),[facts[index]]);
+  };
+  await check('Who owns Kite?',0);
+  await check('Who maintains Kite?',1);
+  await check('Who is on call for Kite?',2);
+  await check('Who handles escalations for Kite?',3);
+  await check('Who approved Kite?',4);
+  await check('Who can approve Kite?',5);
+  await check('How many messages did Finch discard?',6);
+  await check('How many messages did Finch record?',7);
+  await check('What was Finch p95 latency?',8);
+  await check('Which regions did the Mercury outage affect?',10);
+  await check('Which versions of Atlas are affected?',11);
+  await check('Where is Cobalt caching enabled?',12);
+  await check('How long did the Jade outage last?',13);
+  await check('What is the retention period for Ochre logs?',14);
+  await check('Is Topaz paused?',15);
+  await check('Who is responsible for Luna?',25);
+  await check('What was the status of the MT-17 reschedule request?',28);
+  for(const question of ['Who owns Snow?','Who approved Snow?','Which clients support Sage?',
+    'What was Moon latency?','Who is on call for Rain?','Who owns Lark?','Who owns Juno?',
+    'Is Wind enabled?','Which regions did the Salt outage affect?','Who owns Kite in production?',
+    'Who owns the Payments team?','Is the service disabled?','How many events did Finch discard?',
+    'What was Finch p99 latency?','What is the latest retention period for Ochre logs?'])await check(question);
+  await call('context.refresh',{...await bind('Partial readings'),revision:'one',gaps:['Missing a partition'],
+    files:[{path:'receipt.md',text:'Aster processed 45 rows.'}]});
+  await check('How many rows did Aster process?');
+});
+
 test('research advisor sends only the reviewed projection once and rechecks evidence after inference',async t=>{
   let route={revision:'one',destination:'http://127.0.0.1:9001/v1',model:'reader'};
   let reply='{"version":1,"ids":["p1"]}';

@@ -4,7 +4,7 @@ import {savedProjection} from './local-search.ts';
 import {normalizeResearch as normalize,orderResearchHits,researchAnchorMatches,researchAnchors,
   resultLimit,sensitive,snapshotByteLimit,type ResearchAnchor} from './retrieval/runtime-rank.ts';
 import {differences,statement} from './evidence-comparison.ts';
-import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,prepareResearchQuestion,type Focus,type Restriction} from './research-answer.ts';
+import {answerRestriction,contextFocus,differentAccounts,evidenceFocus,focusedPassage,groundedAnswer,prepareResearchQuestion,privateReader,type Focus,type Restriction} from './research-answer.ts';
 import {researchPassage} from './research-evidence.ts';
 export {researchAnchors,researchAnchorMatches,researchPassage,type ResearchAnchor};
 
@@ -123,6 +123,7 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   let truncated=scopeTruncated||localTruncated;
   const checked=['Private saved work'];
   const needLive=restriction==='coverage'||absence;
+  const readClaim=needLive?undefined:privateReader(question,policy);
   const factual=/\?|^\s*(?:please\s+)?(?:tell me\s+)?(?:who|what|when|where|why|how|which|is|are|was|were|can|could|did|does|do|should)\b|\b(?:whether|why|how many)\b/i.test(question);
   const direct=results.length===1&&results[0].match==='phrase'&&!needLive&&!factual&&!truncated&&
     normalize(results[0].excerpt)!==normalize(results[0].title)&&!researchAnchors(results[0].excerpt)
@@ -138,7 +139,7 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
         if(bytes>snapshotByteLimit){truncated=true;break}
         if(sensitive(r.name))continue;
         const text=typeof r.read==='function'?r.read():r.text;
-        const match=focusedPassage(r.name,text,query,anchors,focus,policy);
+        const match=focusedPassage(r.name,text,query,anchors,focus,policy,readClaim);
         if(!match)continue;
         const hit={projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,title:r.name,kind:r.kind,sourceId:r.id,
           revision:r.revision,excerpt:match.excerpt,line:match.line,tier:'context',terms:match.terms,
@@ -180,7 +181,7 @@ export function research(db:DatabaseSync,actor:string,op:string,a:Data,filter:st
   const inside=displayed.flatMap((hit,i)=>hit.competingPassages?[i+1]:[]);
   if(!competing.length&&differentAccounts(displayed))reason='The cited passages give distinct accounts. Compare the original revisions before choosing an answer.';
   if(inside.length)reason='Passages '+inside.join(', ')+' contain competing or qualified observations. Review the original revision before choosing a value.';
-  const answer=groundedAnswer(question,lookup,anchors,displayed,truncated||qualified||absence||needLive||!!competing.length||!!inside.length,policy.facet,focus);
+  const answer=groundedAnswer(question,lookup,anchors,displayed,truncated||qualified||absence||needLive||!!competing.length||!!inside.length,policy.facet,focus,readClaim);
   if(answer.kind==='passage')reason='Passage '+answer.citations[0]+' records the requested detail in the cited revision.';
   const turnId=save({question,filter,mode,words,lookup,anchors,focus,...policy,restriction,basis:selected,scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis,localProof});
   return {turnId,status,reason,answer,checked,truncated,terms:lookup,results:displayed,

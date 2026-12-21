@@ -63,6 +63,22 @@ export function supportsTopic(excerpt:string,topics:Set<string>){
   return found.some(word=>!quantity.test(word))||[...topics].every(word=>quantity.test(word));
 }
 
+// These word families are only for finding review candidates. They must
+// never authorize a quote. Keep one literal word and two distinct concepts.
+const related=new Map<string,string>();
+for(const group of [
+  'outage downtime unavailable offline', 'pause paused suspended suspension',
+  'failure failed fail failing', 'retention retained retain keeps kept',
+  'crash crashed crashes', 'rollout rolled roll', 'restart restarted',
+  'retry retries retried', 'deployment deployed deploy', 'delay delayed delays',
+  'affected impacted affect impact', 'restriction restricted restrict ban banned',
+  'threshold maximum limit capped cap', 'discard dropped discarded drop',
+  'permission permitted allow allowed', 'ownership owned owns owner'
+]){
+  const [root,...forms]=group.split(' ');
+  for(const form of forms)related.set(form,root);
+}
+
 // A nearby pair of content words can make a paraphrase useful to inspect.
 // These weak matches have no authority to answer, cannot supply an explicit
 // anchor, and sort below literal matches. Never bridge two lines or quote a
@@ -72,21 +88,24 @@ export function relatedPassage(text:string,terms:string[]){
     !/^(?:owner|team|state|status|many|much|long|cause|caused|were|reported|recorded)$/.test(word);
   const topics=terms.filter(salient);
   if(topics.length<2)return;
-  const root=(word:string)=>word.endsWith('ies')&&word.length>5?word.slice(0,-3)+'y':
-    word.length>4&&/[^siu]s$/.test(word)?word.slice(0,-1):word;
+  const root=(word:string)=>related.get(word)??(word.endsWith('ies')&&word.length>5?word.slice(0,-3)+'y':
+    word.length>4&&/[^siu]s$/.test(word)?word.slice(0,-1):word);
   const stems=new Set(topics.map(root));
   if(stems.size<2)return;
   const lines=text.split(/\r\n|\r|\n/);
   for(const [i,line] of lines.entries()){
     if(line.length>320||!line.trim())continue;
     const tokens=normalizeResearch(line).match(words)??[];
-    let previous=-10;
+    const nearby=new Map<string,number>();
     for(const [j,word] of tokens.entries()){
-      if(!stems.has(root(word)))continue;
-      if(j-previous<=3&&root(tokens[previous])!==root(word)&&(topics.includes(tokens[previous])||topics.includes(word))&&
-        !sensitive(lines.slice(Math.max(0,i-1),i+2).join('\n')))
-        return {line:i+1,excerpt:line.trim(),terms:0,canQuote:false};
-      previous=j;
+      const concept=root(word);
+      if(!stems.has(concept))continue;
+      for(const [prior,at] of nearby){
+        if(prior!==concept&&j-at<=5&&(topics.includes(tokens[at])||topics.includes(word))&&
+          !sensitive(lines.slice(Math.max(0,i-1),i+2).join('\n')))
+          return {line:i+1,excerpt:line.trim(),terms:0,canQuote:false};
+      }
+      nearby.set(concept,j);
     }
   }
 }

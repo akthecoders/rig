@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {newRegistry} from '../src/registry.ts';
+import {shortlist} from '../src/retrieval/shortlist.ts';
 import {newWorkspace} from '../src/rpc.ts';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -15,10 +16,13 @@ const panel=join(root,'fixtures/evaluation/workspace');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const baseline='f70fcb6b69d9e0a79e4611e0f339cd8dade6e854';
 const candidate='4219a7b68d136eea55498a5c22fbc1a9747b04cc';
+const previous='4a4e9a5026622bd4c4418705d6539324c3502ae6';
+const previousHash='5c516b0520961bad5f46f224e67cc4bf7ccfd8e8b2287bcd8aa521ddd85dbbf9';
 const historical=process.argv[2]==='--historical';
 assert.ok(process.argv.length===2||historical&&process.argv.length===3,'Use --historical for the original two revisions.');
 const files=['research.ts','research-evidence.ts','research-answer.ts','retrieval/runtime-rank.ts',
   'local-search.ts','contracts.ts','evidence-comparison.ts','registry.ts','checkout.ts'];
+const liveFiles=[...files,'retrieval/quantity.ts','retrieval/responsibility.ts','retrieval/applicability.ts'];
 const policy={minimumSuccess:0.9,minGainPp:5,noMoreFalseAnswers:true,noFamilyRegression:true,rankP95Ms:150};
 const manifest=JSON.parse(readFileSync(join(panel,'manifest.json'),'utf8'));
 const read=name=>{
@@ -42,14 +46,14 @@ async function load(dir,revision){
   mkdirSync(join(dir,'retrieval'),{recursive:true});
   writeFileSync(join(dir,'package.json'),'{"type":"module"}');
   const hashes=[];
-  for(const file of files){
+  for(const file of revision?files:liveFiles){
     const bytes=revision?execFileSync('git',['--no-replace-objects','show',revision+':src/'+file],{cwd:root}):
       readFileSync(join(root,'src',file));
     hashes.push([file,sha(bytes)]);
     writeFileSync(join(dir,file),bytes,{flag:'wx'});
   }
   const hash=sha(JSON.stringify(hashes));
-  if(revision)assert.equal(hash,manifest.sources[revision]);
+  if(revision)assert.equal(hash,revision===previous?previousHash:manifest.sources[revision]);
   return {hash,research:(await import(pathToFileURL(join(dir,'research.ts')).href)).research};
 }
 
@@ -66,9 +70,16 @@ async function phase(dir,revision){
       const snapshots=q.observations.map((text,i)=>({id:String(i+1),name:'Observation '+(i+1),text,revision:'1',kind:'document',complete:true}));
       const mapped=id=>{assert.equal(id,project.id);return snapshots};
       const start=performance.now();
-      const {answer,results,externalReads}=research(store.db,'reader','research.open',
-        {question:q.question,mode:'auto'},project.id,()=>[project],mapped,undefined,()=>'turn');
+      let restriction;
+      const result=research(store.db,'reader','research.open',
+        {question:q.question,mode:'auto'},project.id,()=>[project],mapped,undefined,turn=>{restriction=turn.restriction;return 'turn'});
       const ms=performance.now()-start;
+      const {answer,results,externalReads}=result;
+      // Measure the reviewed projection boundary, never a provider result.
+      // This fictional descriptor is passed only to the pure eligibility check.
+      const reviewable=!historical&&!restriction&&!!shortlist(result,q.question,{
+        destination:'http://127.0.0.1:1/v1',model:'fixture',revision:'fixture'
+      });
       assert.equal(externalReads,0);
       assert.ok(results.every(r=>r.projectId===project.id&&r.tier==='context'));
       let choice=0;
@@ -81,7 +92,7 @@ async function phase(dir,revision){
         assert.equal(answer.text,q.observations[choice-1].trim());
       }else assert.equal(answer.kind,'abstain');
       const candidates=results.map(r=>Number(r.sourceId));
-      observations.push({id:q.id,choice,candidates,ms});
+      observations.push({id:q.id,choice,candidates,reviewable,ms});
     }
     return {hash,observations};
   }finally{workspace?.close();store.close()}
@@ -105,16 +116,18 @@ function score(run,labels){
       supportDisplayedFirst:count(r=>r.expected&&r.candidates[0]===r.expected),
       requiredAbstentions:count(r=>!r.expected),correctAbstentions:count(r=>!r.expected&&!r.choice),
       unsupportedAnswers:count(r=>r.choice&&r.choice!==r.expected),missedAnswers:count(r=>r.expected&&!r.choice),
+      ...(!historical&&{missedWithSupportReviewable:count(r=>r.expected&&!r.choice&&r.reviewable&&r.candidates.includes(r.expected))}),
       p50Ms:percentile(.5),p95Ms:percentile(.95),providerCostMicroUsd:0};
   }
   return {hash:run.hash,...Object.fromEntries([...groups].map(([key,rows])=>[key,summary(rows)]))};
 }
 const dir=mkdtempSync(join(tmpdir(),'rig-research-score-'));
 try{
-  const original=await phase(join(dir,'reference'),baseline);
+  const reference=historical?baseline:previous;
+  const original=await phase(join(dir,'reference'),reference);
   const trial=await phase(join(dir,'candidate'),historical?candidate:null);
-  const restored=await phase(join(dir,'restored'),baseline);
-  const responses=run=>run.observations.map(({id,choice,candidates})=>[id,choice,candidates]);
+  const restored=await phase(join(dir,'restored'),reference);
+  const responses=run=>run.observations.map(({id,choice,candidates,reviewable})=>[id,choice,candidates,reviewable]);
   assert.equal(original.hash,restored.hash);
   assert.deepEqual(responses(original),responses(restored));
   // Neither the expected choice nor the family is supplied to retrieval.

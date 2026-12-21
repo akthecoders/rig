@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='26218515a80bc78ea9a62c9f82841f4fec8399a6';
+export const revision='efe11904ad398c99fe2853f7c8127693dfe1b733';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -125,9 +125,9 @@ export const register=[
     'Submission, independent provider receipts and recovery after an uncertain write still need explicit repository authority. A readback cannot prove submission.',
     'src/delivery/forge.ts src/delivery/correlation.ts src/delivery/index.ts src/delivery/pull-observation.ts src/direct/observations.ts src/studio-observations.ts ui/workspace/observations.js mac/Sources/HarnessMac/PullReadback.swift'),
   row('F30',ops,'Service recovery and rollout','partial',
-    'Recover a controlled service with a separate authority journal. A stale directory, lost organization row or revoked grant blocks access even after a restart.',
+    'Report readiness from the constrained database role, tenant rows and independent journal. Recover from connection loss and fence missing or mismatched state across service restarts.',
     'Complete independent service failover and staging observation paths, then exercise agreed recovery limits.',
-    'src/storage.ts src/store-schema.ts server/team-recovery.ts server/recovery-files.ts server/ledger.ts server/recovery-authority.ts server/teams.ts server/team-state.ts server/team-runs.ts src/delivery/evidence.ts'),
+    'src/storage.ts src/store-schema.ts server/team-recovery.ts server/recovery-files.ts server/ledger.ts server/recovery-authority.ts server/readiness.ts server/teams.ts server/team-state.ts server/team-runs.ts src/delivery/evidence.ts'),
   row('F31',qual,'Physical voice trial','observation',
     'The Mac client exposes software timing measurements.',
     'Measure physical response, interruption and false stops with speakers and a headset.',

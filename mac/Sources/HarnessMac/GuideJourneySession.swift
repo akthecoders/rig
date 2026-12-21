@@ -429,11 +429,63 @@ struct GuideJourneyTemplate:Decodable, Equatable, Identifiable {
                                           hasPrevious:Bool,completed:Int,remaining:Int) -> Bool {
         guard (0..<4).contains(completed), remaining >= 0 else { return false }
         if let target {
-            return target.address == page.address && hasPrevious &&
-                page.headings.contains { label in page.headings.filter { $0 == label }.count == 1 }
+            return target.address == page.address && hasPrevious && page.hasUniqueHeading
         }
         // A shorter route also requires explicit review before it can replace a procedure.
         return completed > 0 || (remaining > 0 && page.links.contains(where:page.unique))
+    }
+
+    // A fetched destination is not a completed step. Only the preceding
+    // confirmed walk can be kept if the destination has no usable heading.
+    nonisolated static func canKeepPrefix(_ visits:[GuideJourneyVisit],on page:GuideJourneyPage,
+                                          target:GuideJourneyPage.Link?,previous:GuideJourneyAddress?,
+                                          replay:[GuideJourneyStep]?,input:String) -> Bool {
+        guard (1...3).contains(visits.count), let last = visits.last,
+              last.link.address.journeyOrigin == page.address.journeyOrigin,
+              last.link.address.policy == page.address.policy else { return false }
+        if let replay {
+            guard visits.count < replay.count,
+                  replay.starts(with:visits.map { $0.step(input) }) else { return false }
+        }
+        if let target { return target.address == page.address && previous == last.link.address }
+        return previous == nil && last.matchesResult(page,value:input)
+    }
+
+    var canReviewPrefix:Bool {
+        guard pending == nil, validGrant, !reviewingHistory, let page,
+              page.address.policy == policy, page.address.journeyOrigin == startingAddress?.journeyOrigin,
+              mode == .teach || baseline != nil else { return false }
+        switch phase {
+        case .drift:
+            guard approvedVisit != nil || expected != nil else { return false }
+        case .walking:
+            // A second window can spend the shared allowance mid-replay.
+            guard mode == .replay ? (target == nil && !canReadNext) : target != nil else { return false }
+        default: return false
+        }
+        return Self.canKeepPrefix(visits,on:page,target:target,previous:previous?.address,
+                                  replay:replayVersion?.steps,input:input)
+    }
+
+    func confirmPrefix(on presentation:UUID,access:Access) {
+        guard canReviewPrefix, page?.presentation == presentation else { return }
+        let pinned = baseline, original = mode, state = phase, snapshot = visits, value = input
+        run(access) {
+            try await self.verify(access,against:pinned)
+            guard self.current(access), self.canReviewPrefix, self.page?.presentation == presentation,
+                  self.baseline == pinned, self.phase == state, self.mode == original,
+                  self.visits == snapshot, self.input == value else { throw CancellationError() }
+            self.previous = nil
+            self.target = nil
+            self.page = nil
+            self.approvedVisit = nil
+            self.mode = pinned == nil ? .teach : .revise
+            self.confirmed = false
+            self.saved = false
+            self.replacement = value
+            self.phase = .finished
+            self.notice = "Only the confirmed steps remain for review. No site request or save was made."
+        }
     }
 
     func reteach(on presentation:UUID,access:Access) {

@@ -7,11 +7,12 @@ import {canonical,decodeIntegerRecord,digest,fail,id,only,type Data} from '../co
 import {fixedJobAllowed,grantPlan,installAuthority,type GrantPlan,type Installation,type SignedGrant} from '../isolation/approvals.ts';
 import type {Receipt} from '../isolation/supervisor.ts';
 import {jobSummary} from './job-summary.ts';
+import {operatorCandidate as candidate,operatorSourcePin as sourcePin,type RetainedReview} from './operator-reference.ts';
 import {checkSource,sensitiveModelInput} from '../source-checks.ts';
 import {sourceText} from '../source-files.ts';
 import {admittedCheckout,appliedPredecessors,checkoutVerification,type AppliedOrder,type CheckoutTarget,
   type OperatorOptions,type VerificationControls} from './checkout-operator.ts';
-import {nodeVerification,verificationReview,type RepairRequest,type ReviewedCandidate,type VerificationInput,
+import {nodeVerification,verificationReview,type RepairRequest,type VerificationInput,
   type VerificationReview} from './node-verification.ts';
 
 type Edit={path:string;text:string};
@@ -24,7 +25,7 @@ export type LocalRepair={
 export type VerificationServiceOptions={
   db:DatabaseSync;installation:Installation;scope:readonly string[];target:CheckoutTarget;deliveryId:string;
   controls:Omit<VerificationControls,'repair'>;
-  currentView:(deliveryId:string)=>Data|undefined;
+  currentView:(deliveryId:string,retained?:RetainedReview)=>Data|undefined;
   current:(review:VerificationReview)=>boolean;
   appliedOrder?:(order:AppliedOrder)=>boolean;
   proposal?:LocalRepair;
@@ -36,6 +37,7 @@ const instant=z.number().int().positive();
 const check=z.enum(['unit','contract','independent-unit','independent-contract','negative-case']);
 const phase=z.strictObject({
   deliveryId:uuid,packet:hash,source:hash,grantsDigest:hash,approvalIds:z.array(uuid).min(1).max(12),
+  reviewed:z.strictObject({revision:z.string().regex(/^[1-9]\d{0,17}$/),proofId:uuid}).optional(),
   issuedAt:instant,expiresAt:instant,dispatchedAt:instant.optional()
 });
 const saved=z.strictObject({
@@ -47,16 +49,6 @@ type State=z.infer<typeof saved>;
 type Phase=z.infer<typeof phase>;
 function requireCurrent(ok:unknown):asserts ok{
   if(!ok)fail(409,'Review the current delivery, installation and verification approvals.','VERIFICATION_REQUIRED');
-}
-function candidate(view:Data):ReviewedCandidate{
-  const {deliveryId,revision,proof,bundle}=view;
-  requireCurrent(proof&&bundle);
-  return {deliveryId,revision,proofId:proof.proofId,reviewDigest:proof.reviewDigest,exact:bundle};
-}
-function sourcePin(view:Data){
-  requireCurrent(view.proof);
-  const {current:_,...proof}=view.proof;
-  return digest([candidate(view),proof]);
 }
 const unavailable={version:1 as const,status:'blocked' as const,applicationAllowed:false as const,retryAllowed:false as const};
 // The verification packet describes the patch and jobs. Bind the exact
@@ -101,8 +93,8 @@ export function verificationService(options:VerificationServiceOptions){
       db.prepare('INSERT OR IGNORE INTO verification_service_v1 VALUES(?,?,?)').run(attempt,body,seal);
     requireCurrent(update.changes===1);
   }
-  function view(key:string){
-    const data=currentView(key);
+  function view(key:string,retained?:RetainedReview){
+    const data=currentView(key,retained);
     requireCurrent(data&&data.deliveryId===key&&data.status!=='unavailable');
     return structuredClone(data);
   }
@@ -120,16 +112,22 @@ export function verificationService(options:VerificationServiceOptions){
     requireCurrent(digest(result)===stage.grantsDigest);
     return result;
   }
-  // Historical reconstruction is also used for cleanup after a later
-  // review prevents reversal. Its result can never authorize a run.
-  function history(state:State){
-    const first=view(deliveryId);
-    requireCurrent(sourcePin(first)===state.origin.source);
+  // A later review may prevent current verification. Rebuild spent jobs
+  // separately so cleanup never depends on signing a replacement review.
+  function history(state:State,spent=false){
+    function read(record:Phase){
+      // Retained revisions are available only to status, cancellation and
+      // cleanup. All live snapshots must still resolve the current review.
+      const data=view(record.deliveryId,spent?record.reviewed??{sourcePin:record.source}:undefined);
+      requireCurrent(sourcePin(data)===record.source&&(!record.reviewed||
+        record.reviewed.revision===data.revision&&record.reviewed.proofId===data.proof.proofId));
+      return data;
+    }
+    const first=read(state.origin);
     const original=candidate(first);
     const input={...controls,scope:[...scope] as VerificationInput['scope'],candidate:original};
     const stage=state.successor??state.origin;
-    const selected=state.successor?view(stage.deliveryId):first;
-    requireCurrent(sourcePin(selected)===stage.source);
+    const selected=state.successor?read(stage):first;
     const checkId=state.successor?state.failure!.check:undefined;
     const successor=state.successor?candidate(selected):undefined;
     return {input,stage,selected,checkId,successor};
@@ -292,6 +290,7 @@ export function verificationService(options:VerificationServiceOptions){
       expiresAt<=(approvals.expiresAt??Infinity)&&
       current(structuredClone(review))===true);
     const fixed={deliveryId:review.deliveryId,source:sourcePin(selected),packet:review.packetDigest,
+      reviewed:{revision:review.revision,proofId:review.proofId},
       approvalIds:review.planned.map(()=>randomUUID()),issuedAt,expiresAt};
     return phase.parse({...fixed,grantsDigest:digest(signedPlans(fixed,review))});
   }
@@ -365,7 +364,7 @@ export function verificationService(options:VerificationServiceOptions){
       // A declaration can expire or a live selection can be absent on
       // restart. Require the exact prior review and job commitments again.
       // Report only unresolved work; never rebuild an approval from them.
-      const prior=inspect(history(state));
+      const prior=inspect(history(state,true));
       const pending=prior.repairReserved||prior.jobs.some(j=>j.receipt?.status==='needs_reconciliation');
       return {...unavailable,status:pending?'needs_reconciliation' as const:'blocked' as const,
         gateAllowed:false,reconciliationPending:pending,
@@ -461,7 +460,7 @@ export function verificationService(options:VerificationServiceOptions){
     }
     if(state.origin.dispatchedAt){
       try{
-        const s=history(state),base=runner.status(s.input);
+        const s=history(state,true),base=runner.status(s.input);
         if(base.started&&!base.cancelled){
           if(revoke)runner.cancel(s.input);
           else pending=true;
@@ -478,7 +477,7 @@ export function verificationService(options:VerificationServiceOptions){
     requireCurrent(!busy);
     const state=load();
     requireCurrent(state);
-    const s=history(state);
+    const s=history(state,true);
     busy=true;
     try{
       const report=()=>{

@@ -109,7 +109,21 @@ function keyPin(key:KeyObject){
   ensure(key instanceof KeyObject&&key.type==='public'&&key.asymmetricKeyType==='ed25519');
   return sha(key.export({format:'der',type:'spki'}));
 }
-function database(config:Installation,domain:Domain,create:boolean){
+// Even a read-only SQLite open may create shared memory for a WAL file.
+// Inspect only a complete rollback-mode database, with no sidecars.
+export function initialDatabase(path:string,identity:string){
+  for(const suffix of ['-wal','-shm','-journal'])ensure(!lstatSync(path+suffix,{throwIfNoEntry:false}));
+  const fd=openSync(path,constants.O_RDONLY|constants.O_NONBLOCK|constants.O_NOFOLLOW);
+  try{
+    const s=fstatSync(fd,{bigint:true}),header=Buffer.alloc(20);
+    ensure(s.isFile()&&[s.dev,s.ino,s.birthtimeNs].join(':')===identity&&
+      readSync(fd,header)===20&&header.subarray(0,16).equals(Buffer.from('SQLite format 3\0'))&&
+      header[18]===1&&header[19]===1&&privateIdentity(path)===identity);
+  }finally{closeSync(fd)}
+}
+
+function database(config:Installation,domain:Domain,create:boolean,readInitial=false){
+  ensure(!create||!readInitial);
   const {journalPath,witnessPath,projectId,installationId,runtimeDigest}=config;
   const operator=keyPin(config.operatorKey),reviewer=keyPin(config.reviewerKey);
   ensure(operator!==reviewer&&id(projectId)&&id(installationId)&&hash.safeParse(runtimeDigest).success&&
@@ -133,7 +147,7 @@ function database(config:Installation,domain:Domain,create:boolean){
     for(const [i,path] of paths.entries()){
       ensure(privateIdentity(dirs[i],true)===folders[i]&&privateIdentity(path)===files[i]);
       for(const suffix of ['-wal','-shm','-journal'])if(lstatSync(path+suffix,{throwIfNoEntry:false})){
-        ensure(suffix==='-journal');
+        ensure(!readInitial&&suffix==='-journal');
         privateIdentity(path+suffix);
       }
     }
@@ -141,9 +155,11 @@ function database(config:Installation,domain:Domain,create:boolean){
   guard();
   const anchor=digest(['rig.node.grants.v1',domain,projectId,installationId,operator,reviewer,
     config.endpoint,runtimeDigest,folders,files]);
-  const db=new DatabaseSync(journalPath,{allowExtension:false,enableDoubleQuotedStringLiterals:false});
+  if(readInitial)paths.forEach((path,i)=>initialDatabase(path,files[i]));
+  const db=new DatabaseSync(journalPath,{readOnly:readInitial,allowExtension:false,enableDoubleQuotedStringLiterals:false});
   try{
     db.exec('PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY');
+    if(readInitial)db.exec('PRAGMA query_only=ON');
     db.prepare('ATTACH DATABASE ? AS witness').run(witnessPath);
     for(const name of ['main','witness']){
       ensure(db.prepare('PRAGMA '+name+'.journal_mode').get()?.journal_mode==='delete');
@@ -353,6 +369,20 @@ function open(config:Installation,domain:Domain,create=false){
     ensure(!busy);
     if(!closed){closed=true;db.close()}
   }};
+}
+
+// Lost the first provisioning reply. This lookup cannot recover an
+// authority after use, attach a declaration or spend a grant.
+export function initialApprovalAnchor(config:Installation){
+  const {db,guard,anchor}=database(config,'operator',false,true);
+  try{
+    db.exec('BEGIN');
+    const head=db.prepare('SELECT anchor,seq,stamp FROM witness.head WHERE id=1').get();
+    ensure(head?.anchor===anchor&&head.seq===0&&head.stamp===anchor&&
+      !db.prepare('SELECT 1 FROM grants LIMIT 1').get());
+    guard();
+    return anchor;
+  }finally{db.close()}
 }
 
 export function provisionApprovals(config:Installation,domain:Domain){

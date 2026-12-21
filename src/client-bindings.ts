@@ -99,12 +99,13 @@ rig.discovery.inspect = discovery.inspect
 rig.discovery.save = discovery.save
 rig.discovery.forget = discovery.forget discovery.list
 rig.discovery.lessUseful rig.discovery.useful = discovery.feedback discovery.list
+rig.journey.prefix rig.journey.cancelPrefix = @view
 rig.journey.open = work.get project.get guide.template.list
 rig.journey.end rig.journey.presentation rig.journey.outline rig.journey.eligible = @view
 rig.journey.revision rig.journey.promote rig.journey.input rig.journey.url rig.journey.procedure rig.journey.reviewStart rig.journey.consent rig.journey.filter rig.journey.repeat rig.journey.replacement rig.journey.name rig.journey.remove rig.journey.route rig.journey.link rig.journey.outline.review = @form
 rig.journey.policy = work.get project.get guide.template.list guide.journeyPolicy
 rig.journey.read = work.get project.get guide.template.list guide.journeyPolicy guide.journeyRead @journeyRead
-rig.journey.heading rig.journey.outline.heading rig.journey.finish rig.journey.restore rig.journey.reteach rig.journey.fixedRoute = work.get project.get guide.template.list guide.journeyPolicy
+rig.journey.heading rig.journey.outline.heading rig.journey.finish rig.journey.restore rig.journey.reteach rig.journey.fixedRoute rig.journey.confirmPrefix = work.get project.get guide.template.list guide.journeyPolicy
 rig.journey.confirmPromotion rig.journey.save = work.get project.get guide.template.list guide.template.save guide.journeyPolicy
 rig.journey.confirmRemove = work.get project.get guide.template.list guide.template.remove guide.journeyPolicy
 rig.forge.review = context.forgeReview
@@ -708,11 +709,14 @@ group('delivery-operator.ts',`
 close = @job
 string = @value
 `);
+group('storage.ts',`
+provision provision.receipt = @job
+`);
 group('session.ts',`
-approve cancel identify open prepare provision reconcile run status = @job
+approve cancel identify open prepare provision provision.receipt reconcile run status = @job
 `);
 group('effects.ts',`
-checkout.create checkout.history checkout.position checkout.permit checkout.recover checkout.review apply cleanup finish inspect journal reverse = @tree
+checkout.create checkout.created checkout.history checkout.position checkout.permit checkout.recover checkout.review apply cleanup finish inspect journal reverse = @tree
 publication.compare publication.history publication.review = @publish
 `);
 group('failover.ts',`

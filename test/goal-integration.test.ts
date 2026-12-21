@@ -5358,11 +5358,35 @@ test('reviewed delivery binds the exact Git pair, rejects a failed check and rec
   assert.ok(requests>calls);assert.equal(posts,1);assert.equal(decisions,1);
   assert.equal(outbox.prepare('SELECT count(*) n FROM forge_gateway_hold_v1').get()?.n,1);
   assert.equal(readFileSync(join(root,name),'utf8'),before);
+  // A PR-title-only edit creates a new review revision over the same patch.
+  // It must neither orphan the spent one nor make it eligible for another job.
+  const {operatorSourcePin}=await import('../src/delivery/operator-reference.ts');
+  const earlier={revision:reviewed.revision,proofId:reviewed.proof.proofId};
+  const legacy={sourcePin:operatorSourcePin(reviewed)};
+  const changedTitle=await call('delivery.update',{...edit,deliveryId,expectedRevision:reviewed.revision,
+    pr:{...designDelivery(edit,fileId).pr,title:'Longer loan period'}});
+  assert.throws(()=>selection.currentView());
+  assert.throws(()=>restore.priorReview());
+  const spentReview=restore.priorReview(earlier);
+  assert.equal(spentReview.proof.current,false);
+  assert.equal(spentReview.proof.proofId,earlier.proofId);
+  assert.deepEqual(restore.priorReview(legacy),spentReview);
+  assert.throws(()=>checkoutVerification(selection.scope,spentReview,target,controls));
+  assert.throws(()=>restore.priorReview({...earlier,revision:changedTitle.revision}));
+  assert.throws(()=>restore.priorReview({...earlier,proofId:randomUUID()}));
+  assert.throws(()=>restore.priorReview({sourcePin:digest('different proof')}));
+  const secondReview=await call('delivery.review',{...edit,deliveryId,expectedRevision:changedTitle.revision,
+    reviewDigest:changedTitle.reviewDigest});
+  assert.notEqual(secondReview.proof.proofId,earlier.proofId);
+  assert.equal(restore.priorReview().proof.proofId,secondReview.proof.proofId);
+  assert.deepEqual(restore.priorReview(earlier),spentReview);
+  assert.deepEqual(restore.priorReview(legacy),spentReview);
+  assert.throws(()=>restore.priorReview({...earlier,revision:secondReview.revision}));
   await call('file.saveDraft',{...edit,fileId,expectedRevision:'1',baseDigest,text:'export const period = 9;\n'});
   assert.throws(()=>selection.currentView());
   assert.equal((await prior.status(offered.operationKey)).status,'recorded_once');
   assert.equal(posts,1);
-  const spent=restore.priorReview();
+  const spent=restore.priorReview(earlier);
   assert.equal(spent.proof.current,false);
   assert.equal(spent.proof.proofId,reviewed.proof.proofId);
   assert.ok(!('status' in spent));

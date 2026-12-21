@@ -23,6 +23,7 @@ CREATE INDEX private_knowledge_children ON private_knowledge_parents(parent);
 `;
 export type LibraryScope={
  principal:string;projectId?:string;authority:string;contextId:string;
+ projectAuthority:(projectId:string,generation:string)=>string;
  issue:(type:string,context:string,data:Data,ttl:number)=>string;
  resolve:(key:string,type:string,context:string)=>Data;
  saveTemplate?:(definition:unknown)=>Data;
@@ -217,11 +218,19 @@ export function library(db:DatabaseSync,ctx:LibraryScope,op:string,a:Data,now=Da
    if(db.prepare('UPDATE private_knowledge_sources SET body=?,stamp=?,revision=revision+1 WHERE principal=? AND source_id=? AND revision=?')
      .run(...params,principal,sourceId,Number(previous.revision)).changes!==1)stale();
  }else{
-   // The profile limit also applies to project views opened after adding
-   // another library source. Enforce it before the global library grows.
-   if(!target&&db.prepare(`SELECT 1 FROM private_knowledge_sources WHERE principal=? AND project_id IS NOT NULL
-      GROUP BY project_id,authority HAVING count(*)+?>=64 LIMIT 1`).get(principal,rows.filter(r=>r.project_id===null).length))
-     fail(409,'Withdraw an older project source before adding to this library.');
+   // Protect every current project view, including unavailable folders. A
+   // relink permanently retires the old generation. Never open its contents
+   // or count them against the new generation's limit.
+   if(!target){
+     const full=db.prepare(`SELECT k.project_id,k.authority,coalesce(r.generation,0) AS generation
+       FROM private_knowledge_sources k LEFT JOIN root_identity r ON r.project_id=k.project_id
+       WHERE k.principal=? AND k.project_id IS NOT NULL
+       GROUP BY k.project_id,k.authority,r.generation HAVING count(*)+?>=64`);
+     for(const row of full.iterate(principal,rows.filter(r=>r.project_id===null).length)){
+       if(row.authority===ctx.projectAuthority(String(row.project_id),String(row.generation)))
+         fail(409,'Withdraw an older project source before adding to this library.');
+     }
+   }
    db.prepare('INSERT INTO private_knowledge_sources VALUES(?,?,?,?,1,?,?)').run(principal,target,owner,sourceId,...params);
    for(const parent of s.answerTo?.parents??[])db.prepare('INSERT INTO private_knowledge_parents VALUES(?,?,?)')
      .run(sourceId,parent,Number(current.get(parent)!.revision));

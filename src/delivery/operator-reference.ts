@@ -1,5 +1,20 @@
-import {id,isRecord,type Data} from '../contracts.ts';
+import {digest,fail,id,isRecord,type Data} from '../contracts.ts';
+import type {ReviewedCandidate} from './node-verification.ts';
 import {digestText} from './patch.ts';
+
+// Recovery only. Prior attempts recorded the complete source commitment
+// without an index into the delivery's append-only review history.
+export type RetainedReview={revision:string;proofId:string}|{sourcePin:string};
+export function operatorCandidate(view:Data):ReviewedCandidate{
+  const {deliveryId,revision,proof,bundle}=view;
+  if(!proof||!bundle)fail(409,'Review the current delivery, installation and verification approvals.','VERIFICATION_REQUIRED');
+  return {deliveryId,revision,proofId:proof.proofId,reviewDigest:proof.reviewDigest,exact:bundle};
+}
+export function operatorSourcePin(view:Data){
+  const candidate=operatorCandidate(view);
+  const {current:_,...proof}=view.proof;
+  return digest([candidate,proof]);
+}
 
 // Shared with the installation's live selection. A display reference by
 // itself is never an authenticated selection or a source of approved input.

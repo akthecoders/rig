@@ -39,6 +39,36 @@ import Testing
         #expect(GuideJourneyVisit.reviewed([resultOnly],value:"green",replacement:"green")?.count == 1)
     }
 
+    @Test func keepOnlyTheConfirmedPartOfAStoppedJourney() throws {
+        let start = try #require(GuidePageAddress(origin))
+        let a = try #require(GuideJourneyPage.parse(html("<h1>Index</h1><a href=\"/status\">Status</a>"),at:start))
+        let ab = try #require(a.links.first)
+        let b = try #require(GuideJourneyPage.parse(html("<h1>Current</h1><a href=\"/details\">Details</a>"),at:ab.address))
+        let bc = try #require(b.links.first)
+        let visited = GuideJourneyVisit(from:GuideJourneyAddress(start),link:ab,heading:"Current",
+                                        startHeadings:["Index"],resultHeadings:["Current"])
+        let step = visited.step("sample")
+        let later = GuideJourneyVisit(from:ab.address,link:bc,heading:"Done").step("sample")
+        for body in ["<a href=\"/next\">Continue</a>", "<h1>Updated</h1><h2>Updated</h2>"] {
+            let c = try #require(GuideJourneyPage.parse(html(body),at:bc.address))
+            func keep(_ visits:[GuideJourneyVisit],_ replay:[GuideJourneyStep]?,_ previous:GuideJourneyAddress?,
+                      _ target:GuideJourneyPage.Link) -> Bool {
+                GuideJourneySession.canKeepPrefix(visits,on:c,target:target,previous:previous,replay:replay,input:"sample")
+            }
+            #expect(keep([visited],nil,ab.address,bc))
+            #expect(keep([visited],[step,later],ab.address,bc))
+            #expect(!keep([],nil,ab.address,bc))
+            #expect(!keep([visited],[step],ab.address,bc))
+            #expect(!keep([visited],[later,step],ab.address,bc))
+            #expect(!keep([visited],nil,bc.address,bc))
+            #expect(!keep([visited],nil,ab.address,ab))
+            #expect(!keep([visited],nil,nil,bc))
+        }
+        let changed = try #require(GuideJourneyPage.parse(html("<h1>Changed</h1>"),at:ab.address))
+        #expect(GuideJourneySession.canKeepPrefix([visited],on:b,target:nil,previous:nil,replay:[step,later],input:"sample"))
+        #expect(!GuideJourneySession.canKeepPrefix([visited],on:changed,target:nil,previous:nil,replay:[step,later],input:"sample"))
+    }
+
     @Test func replaceOnlyWholeReviewedInputsAndStopAtDrift() throws {
         let start = try #require(GuidePageAddress(origin))
         func index(_ color:String, label:String = "Open") throws -> GuideJourneyPage {

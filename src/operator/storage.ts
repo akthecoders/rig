@@ -8,7 +8,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {z} from 'zod';
 import {digest} from '../contracts.ts';
 import {privateItem} from '../delivery/broker/journal.ts';
-import {installAuthority,provisionApprovals,type Installation} from '../isolation/approvals.ts';
+import {initialApprovalAnchor,initialDatabase,installAuthority,provisionApprovals,type Installation} from '../isolation/approvals.ts';
 import {ensure} from '../isolation/supervisor-policy.ts';
 
 export const hash=z.string().regex(/^[a-f0-9]{64}$/);
@@ -79,8 +79,10 @@ export function witness(directory:string,kind:'activation'|'exchange'|'publicati
 }
 
 type Bound={profile:string;projectId:string;checkoutRoot:string;home:string};
-export function operatorStore(input:unknown,scope:Bound,create:boolean,live:()=>boolean){
-  const config=create?registration.parse(input):enrollment.parse(input);
+const initialSchema='CREATE TABLE operator_store_v1(id INTEGER PRIMARY KEY CHECK(id=1),binding TEXT NOT NULL) STRICT';
+export function operatorStore(input:unknown,scope:Bound,action:'provision'|'provision.receipt'|'identify'|'open',live:()=>boolean){
+  const create=action==='provision',receipt=action==='provision.receipt';
+  const config=create||receipt?registration.parse(input):enrollment.parse(input);
   const {installationId,runtimeDigest,endpoint,journalDirectory:local,witnessDirectory:remote,operatorSpki,reviewerSpki}=config;
   const {profile,projectId,checkoutRoot,home}=scope;
   separate([home,checkoutRoot,local,remote]);
@@ -97,20 +99,26 @@ export function operatorStore(input:unknown,scope:Bound,create:boolean,live:()=>
     // truncate an existing ledger as a side effect of starting the host.
     closeSync(openSync(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600));
   }
-  const identity=file(path,!create);
+  const identity=file(path,!create&&!receipt);
+  if(receipt)initialDatabase(path,identity);
   function current(){
     try{
-      return live()&&file(path,true)===identity&&folders[0]===privateItem(local,true)&&
+      return live()&&file(path,!receipt)===identity&&folders[0]===privateItem(local,true)&&
         folders[1]===privateItem(remote,true);
     }catch{return false}
   }
-  const db=new DatabaseSync(path,{allowExtension:false,enableDoubleQuotedStringLiterals:false});
+  const db=new DatabaseSync(path,{readOnly:receipt,allowExtension:false,enableDoubleQuotedStringLiterals:false});
   try{
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA synchronous=EXTRA; PRAGMA temp_store=MEMORY');
     ensure(current()&&db.prepare('PRAGMA journal_mode').get()?.journal_mode==='delete'&&
       db.prepare('PRAGMA synchronous').get()?.synchronous===3&&db.prepare('PRAGMA quick_check').get()?.quick_check==='ok');
     let anchor:string;
-    if('anchor' in config){
+    if(receipt){
+      db.exec('PRAGMA query_only=ON; BEGIN');
+      const tables=db.prepare('SELECT sql FROM sqlite_schema LIMIT 2').all();
+      ensure(tables.length===1&&tables[0].sql===initialSchema);
+      anchor=initialApprovalAnchor(installation);
+    }else if('anchor' in config){
       const reviewed=enrollment.parse(config);
       const source=installAuthority(installation);
       try{anchor=source.anchor;ensure(anchor===config.anchor)}finally{source.close()}
@@ -124,7 +132,7 @@ export function operatorStore(input:unknown,scope:Bound,create:boolean,live:()=>
     }
     const binding=digest(['rig.operator.store.v1',installationId,anchor,projectId,profile,folders,identity]);
     if(create){
-      db.exec('CREATE TABLE operator_store_v1(id INTEGER PRIMARY KEY CHECK(id=1),binding TEXT NOT NULL) STRICT');
+      db.exec(initialSchema);
       db.prepare('INSERT INTO operator_store_v1 VALUES(1,?)').run(binding);
       sync(local);sync(remote);
     }

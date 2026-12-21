@@ -289,6 +289,10 @@ struct GuideJourneyPage {
         }
     }
 
+    var hasUniqueHeading:Bool {
+        headings.contains { label in headings.filter { $0 == label }.count == 1 }
+    }
+
     func unique(_ link:Link) -> Bool {
         links.contains(link) && links.filter { $0.label == link.label }.count == 1 && link.address != address
     }

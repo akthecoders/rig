@@ -338,17 +338,30 @@ function summarize(ranked:Ranked[],hits:KnowledgeHit[]){
   return brief;
 }
 
-// The caller supplies current, permission-filtered heads on every invocation.
-// This projection has no cache, model, action dispatch or persistence.
-export function briefKnowledge(input:readonly KnowledgeSource[],query:string,asOf:number,linked?:ReadonlySet<string>):KnowledgeBrief{
-  const sources=current(input,asOf),replaced=replacements(sources);
+function rankedPassages(sources:KnowledgeSource[],query:string,replaced:Set<string>,linked?:ReadonlySet<string>){
   const {groups,passages}=collect(sources,query,replaced,linked);
-  const basis=digest(['knowledge.brief.v1',query,...(linked?[[...linked].sort()]:[]),sources.map(s=>[s.sourceId,s.revision,s.scope,s.purpose,
-    s.title,s.group??null,s.owner??null,s.updatedAt,s.expiresAt??null,s.index.digest,[...s.reviewedFactIds].sort(),s.answerTo??null])]);
   const ordered=(a:{score:number;updatedAt:number},b:typeof a)=>b.score-a.score||b.updatedAt-a.updatedAt;
   const ranked=[...groups.values()].map(rows=>rank(rows,replaced,passages))
     .filter((item):item is Ranked=>!!item).sort(ordered);
   const hits=[...passages.values()].sort(ordered).slice(0,10).map(p=>p.hit);
+  return {ranked,hits,passages,ordered};
+}
+
+// A linked answer needs its current parents, and a parent can have retired
+// statements. Resolve both before restricting lexical search to one source.
+export function firstSourceSection(input:readonly KnowledgeSource[],sourceId:string,query:string,asOf:number){
+  const sources=current(input,asOf),source=sources.find(s=>s.sourceId===sourceId);
+  if(!source)stale();
+  return rankedPassages([source],query,replacements(sources)).hits[0]?.citation.sectionId;
+}
+
+// The caller supplies current, permission-filtered heads on every invocation.
+// This projection has no cache, model, action dispatch or persistence.
+export function briefKnowledge(input:readonly KnowledgeSource[],query:string,asOf:number,linked?:ReadonlySet<string>):KnowledgeBrief{
+  const sources=current(input,asOf);
+  const {ranked,hits,passages,ordered}=rankedPassages(sources,query,replacements(sources),linked);
+  const basis=digest(['knowledge.brief.v1',query,...(linked?[[...linked].sort()]:[]),sources.map(s=>[s.sourceId,s.revision,s.scope,s.purpose,
+    s.title,s.group??null,s.owner??null,s.updatedAt,s.expiresAt??null,s.index.digest,[...s.reviewedFactIds].sort(),s.answerTo??null])]);
   const all=ranked.flatMap(group=>group.findings),facts=all.slice(0,20);
   const open=[...ranked].sort((a,b)=>Number(b.conflict)-Number(a.conflict)||ordered(a,b))
     .map(clarification).filter((q):q is KnowledgeQuestion=>!!q);

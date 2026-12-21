@@ -84,7 +84,11 @@ export async function recoveryAccess(input:RecoveryInput,action:Action|'journal'
   const {authority}=recoveryScope();
   function authorized(){
     requireBroker(value.admission?.nativeDigest===requireCheckoutPackage());
-    const live=recoveryScope(),prior=recoveryScope.priorReview();
+    // An amended PR description can supersede a spent review. Recover
+    // the exact witnessed predecessor for rollback or inspection only.
+    // Finishing forward still requires the latest, live delivery below.
+    const live=recoveryScope(),prior=recoveryScope.priorReview(action==='finish'?undefined:
+      {revision:value.revision,proofId:value.proofId});
     requireBroker(exclusive()===true&&hash(authority)&&live.authority===authority&&live.checkoutRoot===root&&
       live.deliveryId===value.deliveryId&&digest(live.scope)===digest(value.scope)&&
       live.checkoutGeneration===value.target.checkoutGeneration&&live.checkoutIdentity===value.target.rootIdentity&&

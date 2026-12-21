@@ -6,6 +6,7 @@ import {dirname,normalize} from 'node:path';
 import {digest,only,stale,type Data} from '../contracts.ts';
 import {isOperatorDelivery,isOperatorRecovery,type newWorkspace} from '../rpc.ts';
 import {verificationService,type VerificationServiceOptions} from './verification-service.ts';
+import type {RetainedReview} from './operator-reference.ts';
 import type {ReceiptStore} from './broker/receipt-witness.ts';
 
 type Dispatcher=ReturnType<typeof newWorkspace>;
@@ -77,16 +78,16 @@ export function operatorHandoff(options:OperatorHandoffOptions){
   const location=db.location();
   requireMatch(location&&outside(location)&&realpathSync(location)===location&&
     outside(installation.journalPath)&&outside(installation.witnessPath));
-  function currentView(key:string):Data{
+  function currentView(key:string,retained?:RetainedReview):Data{
     authorized();
     const source=key===deliveryId?recoveryScope:key===selected.deliveryId?successorRecovery:undefined;
     requireMatch(source);
-    if(selection&&key===selected.deliveryId){
+    if(!retained&&selection&&key===selected.deliveryId){
       try{return live().currentView()}catch{/* A stale review can still identify a spent attempt. */}
     }
     // The service compares this exact proof and bundle with the stored
     // source commitment. Neither checkoutCandidate nor current accepts it.
-    const prior=source.priorReview();
+    const prior=source.priorReview(retained);
     requireMatch(prior.deliveryId===key&&prior.proof.current===false);
     authorized();
     return prior;

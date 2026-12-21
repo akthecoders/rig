@@ -22,7 +22,8 @@ import {draftRequirements} from './requirement-links.ts';
 import {coordinatedChange} from './change.ts';
 import {buildTapReport} from './check-import.ts';
 import {discoverReversal,snapshotReversal} from './reversal.ts';
-import {repositoryPath,requireCheckoutMapping,snapshotName,snapshotRoot,verifyPatch,verifySnapshotMapping} from './patch.ts';
+import {digestText,repositoryPath,requireCheckoutMapping,snapshotName,snapshotRoot,verifyPatch,verifySnapshotMapping} from './patch.ts';
+import {operatorSourcePin,type RetainedReview} from './operator-reference.ts';
 import {portablePatch} from './portable.ts';
 import {checkDeliveryOrder,priorReview,reviewedPredecessors,reversalOrder,type PriorReview} from './continuity.ts';
 import {Fault} from '../registry.ts';
@@ -309,11 +310,11 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     return digest(['delivery.review.v1',keys,deliveryId,revision,exact.bundleDigest,exact.taskRevision,
       draft.plan,draft.critique,draft.pr,assessmentDigest,...(draft.repair?[draft.repair]:[])]);
   }
-  function proofCurrent(keys:string[],deliveryId:string,exact:Bundle,draft:Draft,observed:ReturnType<typeof assessment>){
+  function recordedProof(keys:string[],deliveryId:string,exact:Bundle,draft:Draft){
     const {proof,revision}=draft;
     const now=Date.now();
-    if(!proof||!observed.current||proof.reviewedBy!==keys[4]||proof.bundleDigest!==exact.bundleDigest||
-       proof.type!=='private_review'||proof.assessmentDigest!==digest(observed)||!Number.isSafeInteger(now)||
+    if(!proof||proof.reviewedBy!==keys[4]||proof.bundleDigest!==exact.bundleDigest||
+       proof.type!=='private_review'||!Number.isSafeInteger(now)||
        !Number.isSafeInteger(proof.reviewedAt)||proof.reviewedAt<1||proof.reviewedAt>now||
        proof.reviewedRevision!==String(Number(revision)-1))return false;
     // The proof appends one event to the exact reviewer context. Check
@@ -323,7 +324,11 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(!row)return false;
     const before=JSON.parse(String(row.body)) as Draft;
     const fields=(d:Draft)=>digest([d.plan,d.critique,d.pr,d.attachments,d.repair]);
-    if(before.revision!==proof.reviewedRevision||before.proof||fields(before)!==fields(draft))return false;
+    return before.revision===proof.reviewedRevision&&!before.proof&&fields(before)===fields(draft);
+  }
+  function proofCurrent(keys:string[],deliveryId:string,exact:Bundle,draft:Draft,observed:ReturnType<typeof assessment>){
+    const {proof}=draft;
+    if(!proof||!observed.current||proof.assessmentDigest!==digest(observed)||!recordedProof(keys,deliveryId,exact,draft))return false;
     // A runner recommendation includes transient observations which are
     // not retained. Its durable evidence is the bound assessment above.
     if(draft.checked?.runnerKey)return true;
@@ -331,6 +336,47 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const basis=reviewBasis(keys,deliveryId,proof.reviewedRevision,exact,draft,digest(plain));
     return proof.reviewDigest===(draft.checked?
       digest(['delivery.check-review.v1',keys,basis,draft.checked.assessmentDigest]):basis);
+  }
+  // A superseded review can identify a spent job or an interrupted
+  // exchange. It must never be returned as a live delivery.get result.
+  function retainedReview(deliveryId:string,pin:RetainedReview):Data{
+    const head=latest(deliveryId),exact=patch(deliveryId,head);
+    const maximum=Number(head.revision);
+    if(!isRecord(pin)||maximum<2||maximum>32)stale();
+    let revision:string,proofId:string;
+    if('sourcePin' in pin){
+      only(pin,'sourcePin');
+      if(!digestText(pin.sourcePin))stale();
+      // Legacy journals only. Search this one delivery's proof metadata
+      // across its entire revision range. The writer rejects revision 33.
+      const rows=db.prepare("SELECT revision,body->'$.proof' AS proof FROM adaptive_delivery_events WHERE "+where+
+        " AND delivery_id=? AND action='reviewed' AND revision BETWEEN 2 AND 32").all(...scope,deliveryId);
+      const matches=rows.filter(row=>operatorSourcePin({deliveryId,revision:String(row.revision),
+        proof:JSON.parse(String(row.proof)),bundle:exact})===pin.sourcePin);
+      if(matches.length!==1)stale();
+      revision=String(matches[0].revision);
+      proofId=id(JSON.parse(String(matches[0].proof)).proofId);
+    }else{
+      only(pin,'revision proofId');
+      if(typeof pin.revision!=='string'||!/^([2-9]|[12]\d|3[0-2])$/.test(pin.revision)||Number(pin.revision)>maximum)stale();
+      revision=pin.revision;
+      proofId=id(pin.proofId);
+    }
+    const row=db.prepare('SELECT body FROM adaptive_delivery_events WHERE '+where+
+      " AND delivery_id=? AND revision=? AND action='reviewed'").get(...scope,deliveryId,revision);
+    if(!row)missing();
+    const draft=JSON.parse(String(row.body)) as Draft;
+    const {proof,attachments,checked}=draft;
+    if(draft.revision!==revision||proof?.proofId!==proofId||!digestText(proof.reviewDigest)||
+       !digestText(proof.assessmentDigest)||!Array.isArray(proof.effects)||proof.effects.length||
+       !recordedProof(scope,deliveryId,exact,draft))stale();
+    if([attachments.policy,attachments.ci,attachments.release,...attachments.metrics].some(
+         entry=>entry&&!ctx.sourceAllowed(entry.citation.source,false))||
+       checked?.citations.some(entry=>!ctx.sourceAllowed(entry.source,false)))missing();
+    const record=view(deliveryId,draft,exact);
+    if(!record.proof||record.status==='unavailable')missing();
+    return {deliveryId,revision,status:'stale',bundle:exact,proof:{...proof,current:false},
+      links:record.links,evidenceBlock:record.evidenceBlock};
   }
   function currentParent(exact:Bundle,draft:Draft,taskId:string,sessionId:string,deliveryId:string){
     const files=sourceWorkspace(db,p,{...ctx,taskId,sessionId});
@@ -837,5 +883,5 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const key=id(delivery);
     requireCheckoutMapping(patch(key,latest(key)));
   }
-  return {handle:(op:string,a:Data)=>handle(op,a),listItems,implementationLinks,testingProof,pullReview,requireCheckout};
+  return {handle:(op:string,a:Data)=>handle(op,a),listItems,implementationLinks,testingProof,pullReview,requireCheckout,retainedReview};
 }

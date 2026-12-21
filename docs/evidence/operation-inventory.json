@@ -6315,9 +6315,9 @@
             149,
             208,
             278,
-            292,
             296,
-            314
+            300,
+            318
           ],
           "component": {
             "intent": "Review a static site route or a private procedure",
@@ -6327,7 +6327,7 @@
           },
           "handlerLines": 10,
           "handlerDigest": "2f7650339ab1aca3c8165fcbca189e7144cc622549512fd464fa344207d81232",
-          "reviewedSourceDigest": "d1ee7d4c362ad2ce2258235bf5b597443af01283ee8b7adc7c034c251d96f1af"
+          "reviewedSourceDigest": "1ec0b84aa1e804017310e275855b1bdec5d7cb128a28b00b2b3337d4117c2039"
         },
         {
           "path": "mac/Sources/HarnessMac/GuideJourneySession.swift",
@@ -6338,7 +6338,8 @@
             81,
             293,
             377,
-            428
+            428,
+            441
           ],
           "component": {
             "intent": "Review a static site route or a private procedure",
@@ -6346,13 +6347,15 @@
             "recovery": "end the session on access loss and review changed steps before explicitly saving",
             "automaticReplay": false
           },
-          "handlerLines": 5,
-          "handlerDigest": "939bd644e29527acaaa1639f2faf7f7d02ca8975dc58aed5c8c842d9dd0a2d4e",
-          "reviewedSourceDigest": "28f19334be613ed618aec302836ff10e4c9b7ecd5ac05c6ca14b6225172126b7"
+          "handlerLines": 6,
+          "handlerDigest": "3be69c1d3e2ee7cd210c5a0a26548b8dd8a128095d8c1e9d5873a2f570365154",
+          "reviewedSourceDigest": "728c37cca80363332c54ccce0b218e8573c234769b67cf863ef6445ddb3eb028"
         },
         {
           "path": "mac/Sources/HarnessMac/GuideJourneyView.swift",
           "controls": [
+            "rig.journey.cancelPrefix",
+            "rig.journey.confirmPrefix",
             "rig.journey.confirmPromotion",
             "rig.journey.confirmRemove",
             "rig.journey.consent",
@@ -6364,6 +6367,7 @@
             "rig.journey.link",
             "rig.journey.name",
             "rig.journey.policy",
+            "rig.journey.prefix",
             "rig.journey.presentation",
             "rig.journey.procedure",
             "rig.journey.promote",
@@ -6380,6 +6384,25 @@
             "rig.journey.url"
           ],
           "classified": [
+            {
+              "name": "rig.journey.cancelPrefix",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.journey.cancelPrefix · change the displayed selection or panel",
+              "reconciliation": "inspect the current selection or return to its parent"
+            },
+            {
+              "name": "rig.journey.confirmPrefix",
+              "operations": [
+                "work.get",
+                "project.get",
+                "guide.template.list",
+                "guide.journeyPolicy"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "rig.journey.confirmPrefix · work.get; project.get; guide.template.list; guide.journeyPolicy",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
             {
               "name": "rig.journey.confirmPromotion",
               "operations": [
@@ -6488,6 +6511,13 @@
               "boundary": "current authority for each operation",
               "effect": "rig.journey.policy · work.get; project.get; guide.template.list; guide.journeyPolicy",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "rig.journey.prefix",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.journey.prefix · change the displayed selection or panel",
+              "reconciliation": "inspect the current selection or return to its parent"
             },
             {
               "name": "rig.journey.presentation",
@@ -6611,39 +6641,42 @@
             }
           ],
           "handlerSites": [
-            15,
-            63,
-            93,
-            97,
-            103,
-            107,
-            109,
-            126,
-            131,
-            142,
-            149,
-            161,
-            167,
-            187,
-            189,
-            218,
-            222,
+            16,
+            66,
+            96,
+            100,
+            106,
+            110,
+            112,
+            129,
+            134,
+            145,
+            152,
+            164,
+            170,
+            190,
+            192,
+            221,
             225,
-            239,
-            251,
-            284,
-            296,
-            311,
-            338,
-            339,
-            406,
-            422,
-            430,
-            455,
-            472,
-            475,
-            489,
-            491
+            228,
+            242,
+            250,
+            267,
+            270,
+            281,
+            321,
+            332,
+            347,
+            377,
+            378,
+            445,
+            461,
+            469,
+            494,
+            511,
+            514,
+            528,
+            530
           ],
           "component": {
             "intent": "Review a static site route or a private procedure",
@@ -6651,9 +6684,9 @@
             "recovery": "end the session on access loss and review changed steps before explicitly saving",
             "automaticReplay": false
           },
-          "handlerLines": 33,
-          "handlerDigest": "099505d0af2445603cd9bdbdef8c00c1d1f10e550ddaa53a2b3e2aa9dd313c2d",
-          "reviewedSourceDigest": "f3a05d8b998853d81989649664c14fa4caf18d14c87b2a0372b05b84cbd7145a"
+          "handlerLines": 36,
+          "handlerDigest": "7bdd90995d41e6c7dc2adb79e139f5a5b7ca3c4689d7fb5fc453b841cd176b06",
+          "reviewedSourceDigest": "dceef77acec8f4e80f651ae533b0c14b91eb3c6c7c935737a3d190dc37c830f6"
         },
         {
           "path": "mac/Sources/HarnessMac/GuidePageReadReview.swift",
@@ -21773,6 +21806,7 @@
           "controls": [
             "apply",
             "checkout.create",
+            "checkout.created",
             "checkout.history",
             "checkout.permit",
             "checkout.position",
@@ -21800,6 +21834,13 @@
               "operations": [],
               "boundary": "exclusive disposable Linux boundary and current checkout stamp",
               "effect": "checkout.create · inspect or transition one signed checkout journal",
+              "reconciliation": "preserve the journal and compare the observed tree before any signed recovery"
+            },
+            {
+              "name": "checkout.created",
+              "operations": [],
+              "boundary": "exclusive disposable Linux boundary and current checkout stamp",
+              "effect": "checkout.created · inspect or transition one signed checkout journal",
               "reconciliation": "preserve the journal and compare the observed tree before any signed recovery"
             },
             {
@@ -21899,15 +21940,15 @@
             40,
             41,
             44,
-            61,
-            74,
-            79,
-            80,
-            98,
-            100,
-            101,
-            115,
-            116
+            66,
+            85,
+            90,
+            91,
+            109,
+            111,
+            112,
+            126,
+            127
           ],
           "component": {
             "intent": "Request an exact checkout or publication transition",
@@ -21916,8 +21957,8 @@
             "automaticReplay": false
           },
           "handlerLines": 13,
-          "handlerDigest": "819e3898a5896a14b3e578e8b3d09eccd6c9e5547349858a0647cd28649988eb",
-          "reviewedSourceDigest": "77e8cbb0feb9bbb91447194de4645a49f0636c9247ee7ebd1924ce30df9a9c1d"
+          "handlerDigest": "945696b2488b6391969672436f5409ef15fd7f023daffc55ebd20ae2f044a509",
+          "reviewedSourceDigest": "149bdd78abea41d2196c79a6f38c325682d9662ee09d1ba328ebbc772ff7e5d2"
         },
         {
           "path": "src/operator/session.ts",
@@ -21928,6 +21969,7 @@
             "open",
             "prepare",
             "provision",
+            "provision.receipt",
             "reconcile",
             "run",
             "status"
@@ -21976,6 +22018,13 @@
               "reconciliation": "reopen the same attempt and reconcile the durable receipts before continuing"
             },
             {
+              "name": "provision.receipt",
+              "operations": [],
+              "boundary": "exclusive private operator and a matching delivery reference",
+              "effect": "provision.receipt · read or coordinate a job under its separate installation and per-step grants",
+              "reconciliation": "reopen the same attempt and reconcile the durable receipts before continuing"
+            },
+            {
               "name": "reconcile",
               "operations": [],
               "boundary": "exclusive private operator and a matching delivery reference",
@@ -22014,8 +22063,43 @@
             "automaticReplay": false
           },
           "handlerLines": 8,
-          "handlerDigest": "4b7f6c351b0d03f92751872f3f49369031da33343c7d50644a106b0dc54baf1b",
-          "reviewedSourceDigest": "84a91bcd9475b18f0a784a9ee9107b1be3d51c4b2052b678ddb398dcbb95805b"
+          "handlerDigest": "8dbecf4d3c39d4bbc255066c98e094e0b7cb7892ef16bc544fc7a1b407e7cb19",
+          "reviewedSourceDigest": "c852bf6bc4a8da14cb3b1c462d81aaf438b226b25b2831a28a4c678158c68643"
+        },
+        {
+          "path": "src/operator/storage.ts",
+          "controls": [
+            "provision",
+            "provision.receipt"
+          ],
+          "classified": [
+            {
+              "name": "provision",
+              "operations": [],
+              "boundary": "exclusive private operator and a matching delivery reference",
+              "effect": "provision · read or coordinate a job under its separate installation and per-step grants",
+              "reconciliation": "reopen the same attempt and reconcile the durable receipts before continuing"
+            },
+            {
+              "name": "provision.receipt",
+              "operations": [],
+              "boundary": "exclusive private operator and a matching delivery reference",
+              "effect": "provision.receipt · read or coordinate a job under its separate installation and per-step grants",
+              "reconciliation": "reopen the same attempt and reconcile the durable receipts before continuing"
+            }
+          ],
+          "handlerSites": [
+            84
+          ],
+          "component": {
+            "intent": "Coordinate a private verification session",
+            "authority": "exclusive local account and exact reviewed delivery",
+            "recovery": "check the original attempt, journal and witness before continuing",
+            "automaticReplay": false
+          },
+          "handlerLines": 1,
+          "handlerDigest": "075a0859e032bbdfd12ff06ed548e3d20d3753a31a6397fdef0ea797c2af3c1f",
+          "reviewedSourceDigest": "c62a4461f08d32a7b9c3446d78239898f8cee7956aaf7b05dfcb56f020eaa38c"
         },
         {
           "path": "server/failover-operator.ts",

@@ -1059,3 +1059,75 @@ test('paired task metadata uses the current daemon scope, shares the request bud
   await assert.rejects(op({revision:undefined}));
   assert.equal(reads,limit);
 });
+
+test('relinked knowledge stops counting towards the private limit without dropping active project sources',async t=>{
+  const {project,other,call,add,restart}=await local(t);
+  const global=(n:number)=>add({...note,projectOnly:false,title:'Guide '+n,text:'# Transit\nRoute: Stop '+n});
+  for(let i=0;i<63;i++)await global(i);
+  const first=await add(note,project);
+  const second=await add({...note,title:'Pine manual'},other);
+  await assert.rejects(global(64),{status:409});
+  const before=await call('project.get',{},project);
+  await call('project.relink',{root:folder(t),expectedRevision:before.localRevision,
+    checkoutGeneration:before.checkoutGeneration},project);
+  await restart();
+  await assert.rejects(call('onboarding.get',{sourceId:first.sourceId,revision:first.revision},project));
+  await assert.rejects(global(64),{status:409});
+  await call('onboarding.withdraw',{sourceId:second.sourceId,expectedRevision:second.revision},other);
+  await global(64);
+  await assert.rejects(global(65),{status:409});
+  await assert.rejects(add(note,project),{status:409});
+});
+
+test('linked comparison ranks only the reviewed clarification and detects retirement of reused vectors',async t=>{
+  const sent:string[][]=[];
+  let hold:(()=>Promise<void>)|undefined,change=false;
+  const {project,call,add}=await local(t,{comparison:{
+    route:()=>({revision:'1',model:'sections',destination:'http://127.0.0.1:8761/',pin:{reportedModel:'sections',deploymentRevision:'d1'}}),
+    async embed(_route,texts,_signal){
+      sent.push(texts.slice());
+      const pause=hold,wrongSize=change;
+      hold=undefined;change=false;
+      if(pause)await pause();
+      return texts.map(text=>wrongSize?[1,0,0]:text.includes('Limits')?[0,1]:[1,0]);
+    }
+  }});
+  const parent=await add({...note,title:'Directory',text:'# Atlas\nOwner: TBD\nHidden parent details'},project);
+  const question='Who owns Atlas?';
+  const brief=await call('onboarding.brief',{query:'Atlas'},project);
+  const response={...note,title:'Clarification',origin:'Private clarification',text:'# Atlas\nOwner: Core'};
+  const linked=await add({...response,answerTo:{query:'Atlas',basis:brief.basis,questionId:brief.questions[0].questionId}},project);
+  const {sourceId,revision}=await add({...response,sourceId:linked.sourceId,expectedRevision:linked.revision,
+    text:response.text+'\n# Limits\nTimeout: 10 seconds'},project);
+  const prepare=async(i=0,query=question)=>{
+    const {comparison}=await call('onboarding.get',{sourceId,revision},project);
+    const input={sourceId,revision,query,sectionId:comparison.choices[i].sectionId};
+    const {previewId}=await call('onboarding.compareReview',input,project);
+    return {...input,previewId};
+  };
+  const run=(input:Data)=>call('onboarding.compare',input,project);
+  assert.equal((await run(await prepare())).firstMatch,true);
+  assert.deepEqual(sent[0],[question,'Atlas\nOwner: Core','Limits\nTimeout: 10 seconds']);
+  assert.equal((await run(await prepare(1))).firstMatch,false);
+  assert.equal((await run(await prepare(0,'Unmatched delta'))).firstMatch,null);
+  for(const wrong of [false,true]){
+    const wait=Promise.withResolvers<void>(),entered=Promise.withResolvers<void>();
+    const first=await prepare(),second=await prepare();
+    hold=()=>{entered.resolve();return wait.promise};change=wrong;
+    const prior=assert.rejects(run(first),{status:409});
+    await entered.promise;
+    try{
+      const winner=await run(second);
+      assert.equal(winner.reused,2);
+      assert.equal(winner.similarity.uniqueFirst,true);
+    }finally{wait.resolve()}
+    await prior;
+    const current=await run(await prepare());
+    assert.equal(current.reused,2);
+    assert.equal(current.similarity.uniqueFirst,true);
+  }
+  hold=async()=>{await call('onboarding.withdraw',{sourceId:parent.sourceId,expectedRevision:parent.revision},project)};
+  await assert.rejects(run(await prepare()));
+  await assert.rejects(prepare());
+  assert.doesNotMatch(JSON.stringify(sent),/Hidden parent|TBD|Directory/);
+});

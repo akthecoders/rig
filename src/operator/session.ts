@@ -19,14 +19,14 @@ type Device={home:string;profileId:string;profile:string;live:()=>boolean;connec
 const scope=z.strictObject({projectId:z.uuidv4(),workItemId:z.uuidv4(),taskId:z.uuidv4(),sessionId:z.uuidv4(),deliveryId:z.uuidv4()});
 const revision=z.string().regex(/^[1-9][0-9]{0,17}$/);
 const review=z.strictObject({proofId:z.uuidv4(),expectedTaskRevision:revision,expectedRevision:revision});
-const common=z.strictObject({version:z.literal(1),action:z.enum(['provision','identify','open']),profileId:z.uuidv4(),
+const common=z.strictObject({version:z.literal(1),action:z.enum(['provision','provision.receipt','identify','open']),profileId:z.uuidv4(),
   scope,installation:z.record(z.string(),z.unknown()),successorId:z.uuidv4().optional(),review:review.optional(),
   job:z.strictObject({repository:z.string(),branch:z.string(),commit:z.string(),controls:z.record(z.string(),z.unknown()),
     proposalPin:hash.optional(),appliedOrderDigest:hash.optional()}).optional()});
 export async function deliverySession(dispatch:Workspace,device:Device,request:unknown,exchange:Exchange){
   const input=common.parse(request),{profileId,scope,successorId,job,review}=input;
-  const create=input.action==='provision';
-  ensure(device.profileId===profileId&&device.connected()&&device.live()&&(!create||!successorId&&!job)&&successorId!==scope.deliveryId);
+  const setup=input.action==='provision'||input.action==='provision.receipt';
+  ensure(device.profileId===profileId&&device.connected()&&device.live()&&(!setup||!successorId&&!job)&&successorId!==scope.deliveryId);
   const account=await dispatch({version:2,operation:'project.list',requestId:randomUUID(),input:{}});
   ensure(account.profileId===profileId&&device.connected()&&device.live());
   const ref={version:1,contextId:account.contextId,...scope};
@@ -36,7 +36,7 @@ export async function deliverySession(dispatch:Workspace,device:Device,request:u
   const selection=review?dispatch.bindOperatorDelivery({...ref,...review,deliveryId:successorId??scope.deliveryId}):undefined;
   const bound=selected(),{authority,checkoutRoot,checkoutIdentity,gitIdentity,checkoutGeneration}=bound;
   const store=operatorStore(input.installation,{home:device.home,profile:device.profile,
-    projectId:scope.projectId,checkoutRoot},create,device.live);
+    projectId:scope.projectId,checkoutRoot},input.action,device.live);
   const comparisons=forgeComparisons();
   let host:DeliveryHost|undefined;
   function close(){comparisons.close();try{host?.close()}finally{store.close()}}
@@ -44,7 +44,7 @@ export async function deliverySession(dispatch:Workspace,device:Device,request:u
     const {anchor,installation,db}=store;
     const base={version:1 as const,anchor,installationId:installation.installationId,
       executionAllowed:false,applicationAllowed:false,retryAllowed:false};
-    if(create)return {receipt:{...base,status:'provisioned'},close};
+    if(setup)return {receipt:{...base,status:'provisioned'},close};
     // Digest for the independent, removable activation file. The signed
     // installation declaration and signatures on every exact job are still
     // checked separately. A new selection needs a new activation.

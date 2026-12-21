@@ -4,7 +4,7 @@
 import {join} from 'node:path';
 import {z} from 'zod';
 import {canonical,digest,only,type Data} from '../contracts.ts';
-import {checkoutRecoveryPermit,inspectCheckoutHistory,inspectCheckoutPosition,openCheckoutBroker,openCheckoutRecovery,
+import {checkoutRecoveryPermit,inspectCheckoutHistory,inspectCheckoutPosition,inspectCheckoutProvision,openCheckoutBroker,openCheckoutRecovery,
   provisionCheckoutJournal,type RecoveryInput} from '../delivery/checkout-broker.ts';
 import {checkoutJournalPermit,recoverCheckoutJournal} from '../delivery/broker/journal-recovery.ts';
 import {readRequest,recoverForge,verifiedForge,type GatewayRequest,type GatewayGrant} from '../forge/gateway.ts';
@@ -37,9 +37,9 @@ export async function checkoutCommand(session:Session,q:Data,ask:Exchange,signal
   const {action,operation,genesis,expectedStamp}=q;
   const known='action journalId approvalSpki';
   const history=action==='checkout.history',position=action==='checkout.position',recover=action==='checkout.recover';
-  const permit=action==='checkout.permit';
-  ensure(history||position||recover||permit||action==='checkout.create'||action==='checkout.review');
-  const fields=position?' original genesis':history?' original genesis expectedStamp':' describe expiresAt'+(recover||permit?
+  const permit=action==='checkout.permit',created=action==='checkout.created';
+  ensure(created||history||position||recover||permit||action==='checkout.create'||action==='checkout.review');
+  const fields=created?' original':position?' original genesis':history?' original genesis expectedStamp':' describe expiresAt'+(recover||permit?
     ' original genesis expectedStamp operation appliedOrderDigest'+(permit?'':' permit recoverySignature'):
     ' testsDigest'+(action==='checkout.review'?' operation genesis expectedStamp':''));
   only(q,known+fields);
@@ -48,6 +48,11 @@ export async function checkoutCommand(session:Session,q:Data,ask:Exchange,signal
   ensure(!approvalKey.equals(operatorKey)&&!approvalKey.equals(reviewerKey)&&store.current()&&!signal.aborted);
   const journalPath=join(store.local,'checkout-'+journalId+'.sqlite');
   const base={version:1 as const,root:selected().checkoutRoot,approvalKey,journalId,journalPath,receiptStore:store.receiptStore};
+  if(created){
+    const result=await inspectCheckoutProvision({...base,original:q.original,recoveryScope:selected});
+    ensure(store.current()&&!signal.aborted);
+    return result;
+  }
   const audit={...base,original:q.original,genesis,expectedStamp,recoveryScope:selected};
   if(history||position){
     const result=await (position?inspectCheckoutPosition(audit):inspectCheckoutHistory(audit));
@@ -61,10 +66,16 @@ export async function checkoutCommand(session:Session,q:Data,ask:Exchange,signal
   if(action==='checkout.create'){
     ensure(host);
     const {provision,original}=host.checkout(hash.parse(q.testsDigest),options);
-    const created=provisionCheckoutJournal(provision);
-    // These bytes stay with the private operator, outside the project. The
-    // immutable history reader also rechecks the current delivery authority.
-    return {status:'provisioned',...created,original};
+    // Retain the original outside the project *before* creating anything.
+    // It must fit back through the private input pipe for recovery.
+    ensure(Buffer.byteLength(JSON.stringify(original))<=2*1024*1024-4096);
+    const pin=digest(['rig.checkout.retain.v1',journalId,q.approvalSpki,original]);
+    const response=await ask({kind:'checkout-retain',version:1,journalId,original,pin},signal);
+    only(response,'retained');
+    if(response.retained===null)return {status:'declined'};
+    ensure(response.retained===pin&&!signal.aborted&&live()&&digest(provision.current())===digest(original));
+    const receipt=provisionCheckoutJournal(provision);
+    return {status:'provisioned',...receipt,original};
   }
   hash.parse(expectedStamp);hash.parse(genesis);
   const fixed:RecoveryInput={...audit,selection,exclusive:live,current:pin=>live()&&pin===digest(q.permit),

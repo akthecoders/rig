@@ -4,7 +4,7 @@ import {digest,expected,fail,id,missing,stale,textField,type Data} from '../cont
 import type {ReviewedEndpoint} from '../model/identity.ts';
 import {vectors} from '../model/embedding.ts';
 import {normalizeResearch} from '../retrieval/runtime-rank.ts';
-import {briefKnowledge,type KnowledgeSource} from './knowledge.ts';
+import {firstSourceSection,type KnowledgeSource} from './knowledge.ts';
 import {usableText} from './sections.ts';
 import type {knowledgeHeads,LibraryScope} from './library.ts';
 
@@ -56,6 +56,9 @@ export function comparisonIndex(model:ComparisonModel|undefined){
     cache?.rows.forEach(row=>row.fill(0));
     cache=undefined;
   }
+  function retire(rows:Map<string,number[]>|undefined){
+    if(rows&&cache?.rows===rows)clear();
+  }
   function prune(source?:KnowledgeSource){
     if(!cache)return;
     if(!source)return clear();
@@ -86,9 +89,9 @@ export function comparisonIndex(model:ComparisonModel|undefined){
       const reusable=epoch&&cache?.scope===scope&&performance.now()<cache.deadline?cache.rows:undefined;
       const sections=rows.map(({text,line,key})=>({line,text,sent:!reusable?.has(key)}));
       const pin=digest([scope,snapshot,sections,target,query]);
-      return {pin,source,rows,sections,target,route,scope,epoch,reusable,snapshot,validUntil};
+      return {pin,sources,rows,sections,target,route,scope,epoch,reusable,snapshot,validUntil};
     }
-    const {pin,source,rows,sections,target,route,scope,epoch,reusable,snapshot,validUntil}=prepare();
+    const {pin,rows,sections,target,route,scope,epoch,reusable,snapshot,validUntil}=prepare();
     if(preview){
       const previewId=access.issue('library-comparison',contextId,{pin},60_000);
       return {version:1,previewId,snapshot,validUntil,query,sections,route,target};
@@ -96,7 +99,15 @@ export function comparisonIndex(model:ComparisonModel|undefined){
     const grant=access.consume(a.previewId,'library-comparison',contextId);
     if(grant.pin!==pin)stale();
     const stop=AbortSignal.any([AbortSignal.timeout(55_000),...(signal?[signal]:[])]);
-    function recheck(){stop.throwIfAborted();if(prepare().pin!==pin)stale()}
+    function verifiedSources(){
+      stop.throwIfAborted();
+      const view=prepare();
+      // An overlapping comparison can replace and wipe the previous vectors
+      // without changing any of the reviewed passage or disclosure flags.
+      if(view.pin!==pin||view.reusable!==reusable)stale();
+      return view.sources;
+    }
+    function recheck(){verifiedSources()}
     const texts=[query,...sections.filter(s=>s.sent).map(s=>s.text)];
     let batch:number[][];
     try{
@@ -106,26 +117,26 @@ export function comparisonIndex(model:ComparisonModel|undefined){
       recheck();
       fail(409,'The provider could not return a complete comparison. Review the route and try again.');
     }
-    recheck();
+    const sources=verifiedSources();
     const needle=unit(batch[0]);
     let cursor=1;
     const matrix=rows.map(row=>reusable?.get(row.key)??unit(batch[cursor++]));
     if(matrix.some(row=>row.length!==needle.length)){
-      clear();
+      retire(reusable);
       fail(409,'The embedding dimensions changed. Review all passages again.');
     }
     const similarity=place(matrix.map(row=>needle.reduce((sum,x,i)=>sum+x*row[i],0)),target);
     const words=tokens(query);
     const overlap=place(rows.map(row=>[...tokens(row.text)].filter(w=>words.has(w)).length),target);
-    const first=briefKnowledge([source],query,Date.now()).hits[0];
-    const firstMatch=first?first.citation.sectionId===a.sectionId:null;
+    const first=firstSourceSection(sources,sourceId,query,Date.now());
+    const firstMatch=first?first===a.sectionId:null;
     recheck();
     if(epoch){
       const next=new Map(rows.map((row,i)=>[row.key,matrix[i].slice()]));
       clear();
       const ms=Math.min(90_000,validUntil?validUntil-Date.now():90_000);
       cache={scope,deadline:performance.now()+ms,rows:next};
-      timer=setTimeout(clear,ms);timer.unref();
+      timer=setTimeout(()=>retire(next),ms);timer.unref();
     }
     return {version:1,snapshot,validUntil,similarity,overlap,firstMatch,count:rows.length,
       reused:rows.length-texts.length+1,targetLine:rows[target].line,changedSearch:false};

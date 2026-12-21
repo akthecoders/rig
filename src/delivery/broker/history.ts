@@ -21,6 +21,9 @@ export type CheckoutHistoryInput={version:1;expectedStamp?:string}&(
   {root:string;journalPath:string;journalId:string;genesis:string;approvalKey:KeyObject;
     original:ApprovedCheckout;recoveryScope:()=>RecoveryScope;receiptStore?:ReceiptStore}
 );
+type ProvisionRead={version:1;genesis?:never;expectedStamp?:never}&(
+  {qualification:Provision}|Omit<Extract<CheckoutHistoryInput,{root:string}>,'expectedStamp'|'genesis'>
+);
 const hash=(value:unknown)=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const absolute=(path:string)=>typeof path==='string'&&path.isWellFormed()&&path.startsWith('/')&&
   !path.endsWith('/')&&normalize(path)===path&&!/[\p{Cc}\p{Cf}]/u.test(path);
@@ -79,12 +82,12 @@ function inspect(config:JournalIdentity,value:ApprovedCheckout,expectedStamp?:st
 
 // A signed intent authenticates the predecessor and the proposed changes.
 // Later observations still need a separate head witness to detect rollback.
-async function authorizedRead<T>(input:CheckoutHistoryInput,
-  inspect:(config:JournalIdentity,value:ApprovedCheckout,expectedStamp?:string,genesis?:string)=>T){
+async function authorizedRead<T>(input:CheckoutHistoryInput|ProvisionRead,
+  inspect:(config:JournalIdentity,value:ApprovedCheckout,expectedStamp?:string,genesis?:string)=>T,initial=false){
   try{
     requireBroker(isMainThread&&process.platform==='linux'&&process.geteuid?.()&&input?.version===1);
     const {expectedStamp}=input;
-    requireBroker(expectedStamp===undefined||hash(expectedStamp));
+    requireBroker(initial?expectedStamp===undefined&&input.genesis===undefined:expectedStamp===undefined||hash(expectedStamp));
     let history:T,evidence:'qualification'|'admitted';
     if('qualification' in input){
       only(input,'version expectedStamp qualification genesis');
@@ -100,7 +103,7 @@ async function authorizedRead<T>(input:CheckoutHistoryInput,
       only(input,'version expectedStamp root journalPath journalId approvalKey genesis original recoveryScope receiptStore');
       const {root,journalPath,journalId,approvalKey,genesis,recoveryScope,receiptStore}=input;
       const value=approved(structuredClone(input.original));
-      requireBroker(value.admission&&hash(genesis));
+      requireBroker(value.admission&&(initial||hash(genesis)));
       const {isOperatorRecovery}=await import('../../rpc.ts');
       requireBroker(isOperatorRecovery(recoveryScope));
       function authorize(){
@@ -118,6 +121,23 @@ async function authorizedRead<T>(input:CheckoutHistoryInput,
     }
     return {version:1 as const,evidence,...history,actions:[] as never[],applicationAllowed:false as const,executionAllowed:false as const};
   }catch{return blocked()}
+}
+
+// A caller who retained the original approval before provisioning may
+// lose the reply containing its genesis. Recompute it only on an untouched,
+// independently witnessed pair. Any reserved or attempted step needs the
+// usual receipt chain and signed recovery instead.
+export function inspectCheckoutProvision(input:ProvisionRead){
+  return authorizedRead(input,(config,value)=>{
+    const {position,genesis}=identify(config,value);
+    requireBroker(position);
+    const prior=position.read();
+    requireBroker(prior.epoch===0&&prior.sequence===0&&!prior.proposed&&prior.stamp===genesis);
+    const result=inspect(config,value,genesis,genesis);
+    requireBroker(result.sequence===0&&result.stamp===genesis&&
+      position.read().witnessDigest===prior.witnessDigest);
+    return {journalId:config.journalId,genesis,sequence:0 as const,status:'provision_receipt' as const};
+  },true);
 }
 
 export async function inspectCheckoutHistory(input:CheckoutHistoryInput){

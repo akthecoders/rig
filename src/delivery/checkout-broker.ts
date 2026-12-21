@@ -15,7 +15,7 @@ export {classifyCheckout,matchesExchange,planCheckout,reconcileCheckout,
   type ApprovedCheckout,type CheckoutObservation,type CheckoutPlan,type CheckoutAction,
   type CheckoutProof,type CheckoutCheckpoint} from './broker/plan.ts';
 export type {CheckoutPacket,Provision as CheckoutProvision} from './broker/journal.ts';
-export {inspectCheckoutHistory,inspectCheckoutPosition,type CheckoutHistoryInput} from './broker/history.ts';
+export {inspectCheckoutHistory,inspectCheckoutPosition,inspectCheckoutProvision,type CheckoutHistoryInput} from './broker/history.ts';
 export {checkoutRecoveryPermit,type RecoveryInput,type RecoveryPermit,type RecoveryRequest} from './broker/recovery.ts';
 export type {CleanupPacket} from './broker/journal.ts';
 

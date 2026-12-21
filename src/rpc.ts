@@ -24,7 +24,7 @@ import {toolCatalog} from './onboarding/catalog.ts';
 import {playbook} from './playbooks.ts';
 import {delivery} from './delivery/index.ts';
 import {operatorGuidance} from './delivery/operator-guidance.ts';
-import {matchesOperatorReview,operatorReference} from './delivery/operator-reference.ts';
+import {matchesOperatorReview,operatorReference,type RetainedReview} from './delivery/operator-reference.ts';
 import {sensitiveModelInput} from './source-checks.ts';
 import {typeCheck,typeRepair} from './delivery/typecheck.ts';
 import {skills,reviewedLessons} from './skills/index.ts';
@@ -868,11 +868,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     return adaptiveProject(p);
   }
   const comparisons=comparisonIndex(team?undefined:workModels?.comparison);
+  const projectAuthority=(id:string,generation:string)=>digest([onboardingPrincipal,id,generation]);
   function knowledgeScope(projectId?:string){
     requireOwner();
     const info=projectId?ownedProject(projectId):undefined;
-    return {projectId,principal:onboardingPrincipal,
-      authority:info?digest([onboardingPrincipal,projectId,info.checkoutGeneration]):onboardingPrincipal};
+    return {projectId,principal:onboardingPrincipal,projectAuthority,
+      authority:info?projectAuthority(info.id,info.checkoutGeneration):onboardingPrincipal};
   }
   function researchLibrary(p?:string){
     return team?undefined:()=>knowledgeHeads(db,knowledgeScope(p));
@@ -2057,10 +2058,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(state.authority!==authority)stale();
       return Object.freeze({scope,deliveryId,authority,checkoutGeneration,checkoutIdentity,gitIdentity,...(recover&&{checkoutRoot:state.checkoutRoot})});
     }
-    function priorReview(){
+    function priorReview(pin?:RetainedReview){
       const state=authorized();
       if(!recover||state.authority!==authority)stale();
-      const view=delivery(db,p,state.ctx).handle('delivery.get',{deliveryId});
+      const records=delivery(db,p,state.ctx);
+      const view=pin===undefined?records.handle('delivery.get',{deliveryId}):records.retainedReview(deliveryId,pin);
       if(!['reviewed','stale'].includes(view.status)||!view.proof||view.proof.reviewedBy!==actor||
         !view.bundle||view.evidenceBlock||view.links?.requirementCurrent!==true||
         view.links?.priorCurrent!==true||view.bundle.designs&&view.links?.designCurrent!==true)missing();

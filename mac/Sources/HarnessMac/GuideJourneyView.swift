@@ -5,6 +5,7 @@ struct GuideJourneyView: View {
     let access:GuideJourneySession.Access
     let dismiss:@MainActor () -> Void
     @State private var explore = false
+    @State private var reviewingPrefix:UUID?
 
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
@@ -39,6 +40,8 @@ struct GuideJourneyView: View {
                         Text("Stopping cancels pending reads. Requests already received by the server and submitted saves cannot be recalled.")
                     } else if let review = session.pending {
                         consent(review)
+                    } else if let page = session.page, reviewingPrefix == page.presentation, session.canReviewPrefix {
+                        prefixReview(page)
                     } else {
                         switch session.phase {
                         case .setup: setup
@@ -242,6 +245,33 @@ struct GuideJourneyView: View {
         }.pickerStyle(.segmented).accessibilityIdentifier("rig.journey.presentation")
     }
 
+    @ViewBuilder private func prefixChoice(_ page:GuideJourneyPage) -> some View {
+        if session.canReviewPrefix {
+            Button("Review only confirmed steps (\(session.visits.count))…") {
+                reviewingPrefix = page.presentation
+            }.accessibilityIdentifier("rig.journey.prefix")
+        }
+    }
+
+    private func prefixReview(_ page:GuideJourneyPage) -> some View {
+        Panel {
+            Text("Finish with the confirmed steps?").font(.headline)
+            if let procedure = session.baseline { Text(verbatim:procedure.title) }
+            if let target = session.target {
+                Text(verbatim:"Exclude the unconfirmed step “"+target.label+"” to "+target.address.journeyPath+". Its request has already been sent.")
+            }
+            Text("The walk will end here. All later steps are excluded. You can review the shorter route before deciding whether to save it.")
+            if !session.input.isEmpty { Text(verbatim:"Input · "+session.input) }
+            if let start = session.visits.first?.from { address(start) }
+            itinerary(session.visits)
+            Button("Keep these steps for review") {
+                session.confirmPrefix(on:page.presentation,access:access)
+            }.disabled(!access.foreground()).accessibilityIdentifier("rig.journey.confirmPrefix")
+            Button("Back to this step") { reviewingPrefix = nil }
+                .accessibilityIdentifier("rig.journey.cancelPrefix")
+        }
+    }
+
     private func current(_ page:GuideJourneyPage) -> some View {
         Panel {
             address(page.address)
@@ -254,10 +284,15 @@ struct GuideJourneyView: View {
             if !session.canReadNext && session.target == nil {
                 Text("Too few reads remain to continue. Review the observed steps or end the session.").foregroundStyle(.orange)
             }
+            if session.target != nil, !page.hasUniqueHeading {
+                Text(page.headings.isEmpty ? "No result heading found." : "Every result heading is repeated.")
+                    .foregroundStyle(.orange)
+                if !session.canReviewPrefix { Text("End the session and check the site.") }
+            }
+            prefixChoice(page)
             if explore {
                 if let link = session.target {
                     Text(verbatim:"After “"+link.label+"” · Inspect a result heading").font(.headline)
-                    if page.headings.isEmpty { Text("No result heading found. End the session and check the site.") }
                 } else {
                     Text("Step \(session.visits.count+1) · Inspect a link to review its destination").font(.headline)
                     if page.links.isEmpty { Text("No further links.") }
@@ -273,8 +308,10 @@ struct GuideJourneyView: View {
     @ViewBuilder private func list(_ page:GuideJourneyPage) -> some View {
             if let link = session.target {
                 Text(verbatim:"After “"+link.label+"”").font(.headline)
-                Text(session.expected == nil ? "Choose the exact heading required after this step." :
-                    "The recorded result matches. Inspect the heading before continuing.")
+                if page.hasUniqueHeading {
+                    Text(session.expected == nil ? "Choose the exact heading required after this step." :
+                        "The recorded result matches. Inspect the heading before continuing.")
+                }
                 ForEach(page.headings.indices,id:\.self) { i in
                     let heading = page.headings[i]
                     let matches = session.expected.map { page.result($0,value:session.input) == heading } ??
@@ -286,7 +323,6 @@ struct GuideJourneyView: View {
                         }.accessibilityIdentifier("rig.journey.heading")
                     }
                 }
-                if page.headings.isEmpty { Text("No result heading found. End the session and check the site.") }
             } else {
                 ForEach(page.headings.indices,id:\.self) { i in Text(verbatim:page.headings[i]).font(.headline) }
                 Text("Step \(session.visits.count+1) · Choose a unique link").font(.headline)
@@ -313,11 +349,14 @@ struct GuideJourneyView: View {
                 }.accessibilityIdentifier("rig.journey.reteach")
             } else if session.reviewingHistory {
                 Text("This earlier version could not be verified. End the session and re-teach from the current version to propose changes.")
+            } else if session.canReviewPrefix {
+                Text("This result has no unique heading. You can keep the earlier steps for review.")
             } else if session.remaining == 0 {
                 Text("No reads remain. Inspect this response or end the session.")
             } else {
                 Text("No unique replacement is available here. End this session and start a new walk to review a replacement.")
             }
+            prefixChoice(page)
             presentation
             if let previous = session.approvedVisit {
                 Text(verbatim:"Approved link · "+previous.link.label+" · "+previous.link.address.journeyPath)

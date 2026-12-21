@@ -105,6 +105,22 @@ test('private operator pipe reopens a real reviewed checkout, retains attempts a
   assert.equal(created.status,'provisioned');
   assert.equal(created.executionAllowed,false);
   await run(request,[],true);
+  // Losing the initial pipe reply must never require overwriting either ledger.
+  const lookup={...request,action:'provision.receipt'};
+  const ledgers=[join(local,'jobs.sqlite'),join(local,'grants.sqlite'),join(remote,'witness.sqlite')];
+  const pins=()=>ledgers.map(p=>digest(readFileSync(p).toString('hex')));
+  const first=pins();
+  assert.deepEqual((await run(lookup))[0],created);
+  await run({...lookup,installation:{...installation,installationId:randomUUID()}},[],true);
+  await run({...lookup,installation:{...installation,reviewerSpki:spki()}},[],true);
+  await run({...lookup,installation:{...installation,anchor:created.anchor}},[],true);
+  const sidecar=ledgers[2]+'-journal';
+  writeFileSync(sidecar,'incomplete',{mode:0o600,flag:'wx'});
+  await run(lookup,[],true);
+  assert.equal(readFileSync(sidecar,'utf8'),'incomplete');
+  rmSync(sidecar);
+  assert.deepEqual(pins(),first);
+  assert.deepEqual((await run(lookup))[0],created);
   const job={repository:'library/catalog',branch:'main',commit,controls:{version:1,attemptId:randomUUID(),epoch:1,
     preparedAt:Date.now(),toolchain:'node',checks:[{checkId:'unit',path:'spec.mjs',text:"import test from 'node:test'; test('catalog',()=>{});"}],
     independent:{reviewerId:randomUUID(),sourceRevision:'1',checks:[{checkId:'independent-unit',path:'case.mjs',
@@ -120,6 +136,7 @@ test('private operator pipe reopens a real reviewed checkout, retains attempts a
   assert.equal(Object.hasOwn(status,'grants'),false);
   assert.notEqual(prepared.signing[0].operator,prepared.signing[0].reviewer);
   assert.equal(status.status,'prepared');
+  await run(lookup,[],true); // Initial receipt is no longer an option once the operator store has been used.
   const activation=join(remote,'activation.sha256');
   writeFileSync(activation,opened.activation,{mode:0o600});
   const monitor=witness(remote,'activation',opened.activation);

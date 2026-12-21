@@ -2,6 +2,7 @@ import {normalizeResearch,researchAnchorMatches,researchAnchors} from './runtime
 import {prepareResponsibility} from './responsibility.ts';
 import {prepareQuantity} from './quantity.ts';
 import {prepareDurationClaim} from './duration-support.ts';
+import {citedTable} from './structured-passage.ts';
 
 export type CitedSpan={source:string;quote:string};
 
@@ -35,18 +36,50 @@ function assignment(text:string){
 // Only inspect a complete, simple record or a row whose identity and
 // requested field are unambiguous. Never borrow a neighboring row's value.
 function record(text:string,subject:string){
+  if(text.includes('|')){
+    const table=citedTable(text);
+    if(!table)return [];
+    const matches=table.rows.filter(row=>name(clean(row[0]))===subject);
+    if(matches.length!==1)return [];
+    return table.labels.slice(1).map((label,i)=>subject+' '+label+': '+matches[0][i+1]);
+  }
   const lines=text.trim().split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
   if(lines.length<2)return [];
-  const cells=(line:string)=>line.replace(/^\||\|$/g,'').split('|').map(value=>value.trim());
-  if(lines[0].includes('|')&&cells(lines[1]).every(value=>/^:?-+:?$/.test(value))){
-    const labels=cells(lines[0]);
-    const matches=lines.slice(2).map(cells).filter(row=>name(clean(row[0]))===subject);
-    if(matches.length!==1||matches[0].length!==labels.length)return [];
-    return labels.slice(1).map((label,i)=>subject+' '+label+': '+matches[0][i+1]);
-  }
   const identity=/^(?:#{1,6}\s+|(?:id|name|service|project|component|module|job|queue|system|incident|issue|ticket|repository|repo|task|build|run|application)(?:[ _-](?:name|id))?\s*[:=]\s*)(.+)$/i.exec(lines[0]);
   if(!identity||name(clean(identity[1]))!==subject)return [];
   return lines.slice(1).map(line=>subject+' '+line.replace(/^[-*+] +/,''));
+}
+
+// Outside the dedicated readers, require an explicit row key and field.
+// The answer must copy that cell, including identifier and unit case. A
+// quotation of the entire table alone cannot bind a value to the question.
+function supportedCell(question:string,answer:string,source:string){
+  const table=citedTable(source);
+  if(!table)return false;
+  const query=normalizeResearch(question).replace(/\?$/,'').replace(/’/g,"'")
+    .replace(/^(?:what|which)(?: is| are)? (?:the )?/,'');
+  let match:{value:string;names:string[]}|undefined;
+  for(const row of table.rows){
+    const key=normalizeResearch(row[0]);
+    for(let i=1;i<table.labels.length;i++){
+      const field=normalizeResearch(table.labels[i]);
+      const names=[key+' '+field,key+"'s "+field,field+' for '+key,field+' of '+key];
+      if(!names.includes(query)&&query!==field+' is '+key+' in')continue;
+      if(match)return false;
+      match={value:row[i],names:[field,...names]};
+    }
+  }
+  if(!match)return false;
+  const {value,names}=match;
+  const line=answer.trim();
+  for(const candidate of [line,line.replace(/\.$/,'')]){
+    if(candidate===value)return true;
+    if(!candidate.endsWith(value))continue;
+    const before=candidate.slice(0,-value.length);
+    const prefix=normalizeResearch(before).replace(/’/g,"'");
+    if(names.some(key=>prefix===key+':'||prefix===key+' is'&&/\s$/.test(before)))return true;
+  }
+  return false;
 }
 
 const ownership=/\b(?:owns|owned|owner|ownership|maintains?|maintainer|maintained|responsible for|belongs to)\b/i;
@@ -68,19 +101,19 @@ function supportedAssignment(question:string,answer:string,spans:CitedSpan[]){
   });
 }
 
-// Demand a common span for literals and, outside the dedicated readers,
-// substantive words. This cannot check the meaning of a reordering.
+// Demand a common span for literals and an ordered phrase outside the
+// dedicated readers. A set of words would lose both order and multiplicity.
 const statements=(text:string)=>text.split(/(?<=[.!?])\s+|[;\r\n]+/u);
 const words=(text:string)=>(normalizeResearch(text).match(/[\p{L}\p{M}]+|\p{N}+/gu)??[])
   .filter(word=>!/^(?:a|an|the|is|are|of|for|in|on|at|to|and)$/.test(word));
 function supportedStatements(answer:string,spans:CitedSpan[],facts:(text:string)=>string[],relation:boolean){
   const excerpts=spans.flatMap(({quote})=>statements(quote)).flatMap(part=>
     part.split(/,\s+(?=\p{L})|\s+(?:but|whereas|while|and)\s+(?=\p{L}[\p{L}\p{N}]*-\d)/iu)
-  ).map(text=>({text,body:new Set(words(text)),values:facts(text)}));
+  ).map(text=>({text,body:words(text),values:facts(text)}));
   const lines=statements(answer).filter(line=>line.trim());
   return lines.length>0&&lines.every(line=>{
     const terms=words(line),required=facts(line),anchors=researchAnchors(line);
-    return excerpts.some(({text,body,values})=>(relation||terms.length>0&&terms.every(term=>body.has(term)))&&
+    return excerpts.some(({text,body,values})=>(relation||terms.length>0&&body.some((_,i)=>terms.every((term,j)=>body[i+j]===term)))&&
       required.every(value=>values.includes(value))&&anchors.every(anchor=>researchAnchorMatches(anchor,text)));
   });
 }
@@ -88,12 +121,16 @@ function supportedStatements(answer:string,spans:CitedSpan[],facts:(text:string)
 // A copied state without its subject can be true of a different object.
 // Keep these simple reports together unless a specific relation is checked.
 const assertion=/\b(?:enabled|disabled|available|unavailable|healthy|unhealthy|inactive|active|allowed|permitted|forbidden|passed|failed|passing|failing|supported|unsupported|paused|resumed|approved|rejected|accepted|blocked|cancelled|caused|triggered|because|due to|led to|resulted in)\b/i;
+const directed=/→|←|->|<-|=>|\b(?:calls?|called|invokes?|invoked|depends? on|depended on|uses?|used|supports?|affects?|affected|sends?|sent|receives?|received|routes?|routed|forwards?|forwarded|publishes|published|reads? from|writes? to|consumes?|consumed|produces?|produced|upstream|downstream)\b/i;
 export function supportsClaims(question:string,answer:string,spans:CitedSpan[],literal:RegExp){
   const anchors=researchAnchors(question);
   if(spans.some(({quote})=>anchors.some(anchor=>!researchAnchorMatches(anchor,quote))))return false;
+  const table=spans.some(({source})=>source.includes('|'));
+  if(table&&spans.some(({source,quote})=>source.trim()!==quote.trim()||!citedTable(source)))return false;
   const copied=spans.length===1&&answer.trim()===spans[0].source.trim()&&spans[0].quote.trim()===spans[0].source.trim();
   const duration=prepareDurationClaim(question);
   if(qualified(answer)||spans.some(span=>qualified(span.source))){
+    if(table)return false;
     const request=prepareResponsibility(question)??prepareQuantity(question)??duration;
     return copied&&(!request||researchAnchorMatches({type:'quote',text:request.subject},answer));
   }
@@ -124,6 +161,16 @@ export function supportsClaims(question:string,answer:string,spans:CitedSpan[],l
   }
   const assigned=supportedAssignment(question,answer,spans);
   if(assigned===false)return false;
-  if(assertion.test(answer)||spans.some(span=>assertion.test(span.source)))return copied;
+  if(assertion.test(answer)||spans.some(span=>assertion.test(span.source)))return !table&&copied;
+  if(table&&!assigned)return spans.every(({source})=>supportedCell(question,answer,source))&&
+    supportedStatements(answer,spans,facts,true);
+  if(!assigned&&(directed.test(answer)||spans.some(span=>directed.test(span.source)))){
+    // A shortened quote can hide a second actor, a preposition or a second
+    // edge. Keep the complete relation, allowing terminal punctuation only.
+    const sentence=(text:string)=>text.trim().replace(/\.$/,'');
+    return spans.length===1&&sentence(answer)===sentence(spans[0].source)&&
+      sentence(spans[0].quote)===sentence(spans[0].source)&&
+      (copied||supportedStatements(answer,spans,facts,false));
+  }
   return copied||supportedStatements(answer,spans,facts,assigned===true);
 }

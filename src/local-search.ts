@@ -1,5 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite';
-import {digest,fail,isRecord,textField,type Data} from './contracts.ts';
+import {digest,fail,isRecord,stale,textField,type Data} from './contracts.ts';
 import {sensitive,type ResearchAnchor} from './retrieval/runtime-rank.ts';
 import {supportsContext,supportsTopic,topicalTerms} from './research-evidence.ts';
 import {focusedPassage,type Focus,type Reader} from './research-answer.ts';
@@ -105,6 +105,12 @@ function fields(content:string,document:boolean):string[]{
 }
 
 type VisibleHead={kind:Hit['kind'];row:Data};
+// Keep the replay reader scoped to this call and just its selected rows.
+// Positions are in SQL order, before scoring, so ties replay identically.
+function headSearch(projectId:string,rows:VisibleHead[],truncated:boolean){
+  return (terms:string[],anchors:ResearchAnchor[]=[],focus:string[]=[],policy?:Focus,reader?:Reader,matches?:number[])=>
+    searchRows(projectId,rows,truncated,terms,anchors,focus,policy,reader,matches);
+}
 export function savedProjection(db:DatabaseSync,projectId:string,actor:string){
   const rows:VisibleHead[]=[];
   let truncated=false;
@@ -118,9 +124,14 @@ export function savedProjection(db:DatabaseSync,projectId:string,actor:string){
   }
   // The digest covers the ordered, bounded rows that can affect ranking,
   // including text, labels, visibility-filtered membership and truncation.
-  // Only this digest leaves the lifetime of the request.
-  return {stamp:()=>digest([projectId,actor,truncated,rows]),
-    search:(terms:string[],anchors:ResearchAnchor[]=[],focus:string[]=[],policy?:Focus,reader?:Reader)=>searchRows(projectId,rows,truncated,terms,anchors,focus,policy,reader)};
+  // Only digests, counts and bounded match positions survive the request.
+  return {stamp:()=>digest([projectId,actor,truncated,rows]),count:rows.length,
+    search:headSearch(projectId,rows,truncated),
+    reviewed(count:number,positions:number[]){
+      if(truncated||count!==rows.length||positions.length>maxHits||
+        positions.some((p,i)=>!Number.isInteger(p)||p<0||p>=count||i>0&&p<=positions[i-1]))stale();
+      return headSearch(projectId,positions.map(p=>rows[p]),false);
+    }};
 }
 
 export function localSearch(db:DatabaseSync,projectId:string,actor:string,query:unknown,anchors:ResearchAnchor[]=[],focus:string[]=[]){
@@ -128,10 +139,10 @@ export function localSearch(db:DatabaseSync,projectId:string,actor:string,query:
   return savedProjection(db,projectId,actor).search(terms,anchors,focus);
 }
 
-function searchRows(projectId:string,rows:VisibleHead[],truncated:boolean,terms:string[],anchors:ResearchAnchor[],focus:string[],policy?:Focus,reader?:Reader){
+function searchRows(projectId:string,rows:VisibleHead[],truncated:boolean,terms:string[],anchors:ResearchAnchor[],focus:string[],policy?:Focus,reader?:Reader,matches?:number[]){
   const topics=new Set(focus.length?focus:anchors.length?topicalTerms(new Set(terms),anchors):[]);
-  const hits:{score:number;hit:Hit}[]=[];
-  for(const {kind,row} of rows){
+  const hits:{position:number;score:number;hit:Hit}[]=[];
+  for(const [position,{kind,row}] of rows.entries()){
     const reference=typeof row.reference==='string'?row.reference:'';
     const body=fields(row.content,kind==='document');
     const text=[row.title,reference,...body];
@@ -140,8 +151,8 @@ function searchRows(projectId:string,rows:VisibleHead[],truncated:boolean,terms:
       const evidence=focusedPassage(row.title+' '+reference,body.join('\n'),new Set(terms),anchors,focus,policy,reader);
       // A newline inserted between separate checkpoint fields or document
       // blocks is not part of a verbatim source passage.
-      if(evidence&&/[\r\n]/.test(evidence.excerpt)&&!body.some(part=>part.includes(evidence.excerpt)))continue;
-      if(evidence)hits.push({score:40+evidence.terms,hit:{kind,workItemId:row.work_item_id,taskId:row.task_id,
+      if(!evidence||/[\r\n]/.test(evidence.excerpt)&&!body.some(part=>part.includes(evidence.excerpt)))continue;
+      hits.push({position,score:40+evidence.terms,hit:{kind,workItemId:row.work_item_id,taskId:row.task_id,
         ...(kind==='document'?{documentId:row.document_id}:{}),title:clip(compact(row.title),120),revision:row.revision,
         excerpt:evidence.excerpt,match:'terms',...('canQuote' in evidence&&{canQuote:evidence.canQuote,competingPassages:evidence.competingPassages})}});
       continue;
@@ -170,10 +181,11 @@ function searchRows(projectId:string,rows:VisibleHead[],truncated:boolean,terms:
       }
     }
     if(!best)continue;
-    hits.push({score:best.score,hit:{kind,workItemId:row.work_item_id,taskId:row.task_id,
+    hits.push({position,score:best.score,hit:{kind,workItemId:row.work_item_id,taskId:row.task_id,
       ...(kind==='document'?{documentId:row.document_id}:{}),title:clip(compact(row.title),120),
       revision:row.revision,excerpt:best.excerpt,match:best.match}});
   }
+  if(matches&&!truncated&&hits.length<=maxHits)for(const hit of hits)matches.push(hit.position);
   hits.sort((a,b)=>b.score-a.score);
   return {projectId,results:hits.slice(0,maxHits).map(h=>h.hit),truncated:truncated||hits.length>maxHits};
 }

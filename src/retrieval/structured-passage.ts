@@ -18,6 +18,24 @@ function cells(line:string){
 }
 const duplicate=(labels:string[])=>new Set(labels.map(normalizeResearch)).size!==labels.length;
 
+// A citation carries the original table, including rows that did not match
+// the search. Reconstruct it before accepting any claim about a single cell.
+export function citedTable(text:string){
+  const lines=text.trim().split(/\r\n?|\n/);
+  if(lines.length>10||caveat.test(text)||text.includes('\\|'))return;
+  if(heading.test(lines[0])){
+    lines.shift();
+    if(!lines[0]?.trim())lines.shift();
+  }
+  if(lines.length<3||lines.some(line=>!line.includes('|')))return;
+  const [labels,separator,...rows]=lines.map(cells);
+  if(labels.length<2||duplicate(labels)||labels.some(label=>!label)||
+    separator.length!==labels.length||separator.some(value=>!/^:?-+:?$/.test(value))||
+    rows.some(row=>row.length!==labels.length||row.some(value=>!value))||
+    duplicate(rows.map(row=>row[0])))return;
+  return {labels,rows};
+}
+
 // A structured search result remains one verbatim slice of one revision.
 // Never manufacture a statement from a header and value, splice distant
 // rows together, or give a multi-line result authority to answer directly.

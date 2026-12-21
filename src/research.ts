@@ -93,7 +93,7 @@ function checkSnapshots(selected:Scope[],reader:ReturnType<typeof snapshotReader
 
 // The review proof retains only hashes and bounded positions in the original
 // search order. No source text, callable reader or provider reply is cached.
-type ReviewProof={pin:string;content:string;matches:number[]};
+type ReviewProof={pin:string;content:string;matches:number[];saved:{count:number;matches:number[]}[]};
 const proofs=new WeakMap<ResearchTurn,ReviewProof>();
 function reviewPin(turn:ResearchTurn){
   return digest([turn.question,turn.words,turn.mode,turn.restriction,turn.privateCoverage,
@@ -135,31 +135,47 @@ function scanSnapshots(selected:Scope[],reader:ReturnType<typeof snapshotReader>
 type Search=Pick<ResearchTurn,'lookup'|'anchors'|'focus'|'facet'|'subjects'>;
 export type ResearchRequest=Search&Pick<ResearchTurn,'question'|'words'|'restriction'>;
 const searchKey=(q:Search)=>digest([q.lookup,q.anchors,q.focus??[],q.facet??null,q.subjects??null]);
-function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search,previous?:ResearchBasis,reader?:Reader,strict=false){
+function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search,previous?:ResearchBasis,reader?:Reader,strict=false,proof?:ReviewProof){
   type Hit=Data&{title:string;terms?:number};
   const results:Hit[]=[],legacy:Hit[]=[],oldHashes:string[]=[],newHashes:string[]=[];
   const localProof:NonNullable<ResearchTurn['localProof']>={};
+  const saved:ReviewProof['saved']=[];
   const same=!reader&&!!request&&!!previous&&searchKey(request)===searchKey(previous);
   let priorReader:Reader|undefined;
   let truncated=false,legacyTruncated=false;
-  for(const project of selected){
-    const projection=savedProjection(db,project.id,actor);
-    const input=digest([project.name,project.generation,projection.stamp()]);
-    // Managed continuity depends on every earlier scope. A changed private
-    // input invalidates the thread even if the newest predicate misses it.
-    if(strict&&previous?.localProof?.[project.id]?.input!==input)stale();
-    const read=(q:Search,relation?:Reader)=>{
-      const local=projection.search(q.lookup,q.anchors,q.focus,q,relation);
+  if(proof&&(!strict||!request||!previous||proof.saved.length!==selected.length||
+    digest(previous.basis)!==digest(selected)||searchKey(request)!==searchKey(previous)))stale();
+  function* projections(){
+    for(const [index,project] of selected.entries()){
+      const projection=savedProjection(db,project.id,actor);
+      const input=digest([project.name,project.generation,projection.stamp()]);
+      // Strict continuity depends on every head, including all nonmatches.
+      const prior=previous?.localProof?.[project.id];
+      if(strict&&prior?.input!==input)stale();
+      const reviewed=proof?.saved[index];
+      if(proof&&(!reviewed||!!reader!==!!prior?.bound))stale();
+      const search=reviewed?projection.reviewed(reviewed.count,reviewed.matches):projection.search;
+      yield {project,input,search,reviewed,count:projection.count,prior};
+    }
+  }
+  // On replay check every project's full ordered input first. Retain only
+  // the selected heads for this synchronous read. Ordinary searches still
+  // process one project at a time, including every new follow-up predicate.
+  for(const {project,input,search,reviewed,count,prior} of proof?[...projections()]:projections()){
+    const read=(q:Search,relation?:Reader,matches?:number[])=>{
+      const local=search(q.lookup,q.anchors,q.focus,q,relation,matches);
       const hits=local.results.map(hit=>({...hit,projectId:project.id,projectName:sensitive(project.name)?'Private project':project.name,tier:'private'}));
       return {hits,truncated:local.truncated,hash:digest([project.id,hits,local.truncated])};
     };
-    const fresh=request?read(request,reader):undefined;
+    const matches:number[]=[];
+    const fresh=request?read(request,reader,reviewed?undefined:matches):undefined;
     if(fresh){
+      if(reviewed&&(fresh.truncated||fresh.hits.length!==reviewed.matches.length||fresh.hash!==prior?.hits))stale();
+      if(!fresh.truncated)saved.push(reviewed??{count,matches});
       results.push(...fresh.hits);truncated||=fresh.truncated;newHashes.push(fresh.hash);
       localProof[project.id]={input,hits:fresh.hash,...(reader&&{bound:true})};
     }
     if(previous){
-      const prior=previous.localProof?.[project.id];
       if(prior&&prior.input===input)oldHashes.push(prior.hits);
       else{
         // A changed saved head must be reread under the original relation.
@@ -181,7 +197,9 @@ function savedWork(db:DatabaseSync,actor:string,selected:Scope[],request?:Search
       digest([previous.lookup,previous.anchors,legacy,legacyTruncated]);
     if(basis!==previous.localBasis)stale();
   }
-  return {results,truncated,localBasis:request?digest([searchKey(request),newHashes]):'',localProof};
+  const localBasis=request?digest([searchKey(request),newHashes]):'';
+  if(proof&&localBasis!==previous?.localBasis)stale();
+  return {results,truncated,localBasis,localProof,saved};
 }
 
 export function verifyResearchBasis(db:DatabaseSync,actor:string,previous:ResearchBasis,eligible:()=>Scope[],mapped:(projectId:string)=>Data[],strict=false){
@@ -259,7 +277,8 @@ function projectResearch(db:DatabaseSync,actor:string,filter:string|undefined,el
   const absence=restriction==='absence';
   const needLive=restriction==='coverage'||absence;
   const readClaim=needLive?undefined:privateReader(question,policy);
-  const {results,localBasis,localProof,truncated:localTruncated}=savedWork(db,actor,selected,{lookup,anchors,focus,...policy},previous,readClaim,strict);
+  if(proof&&scopeTruncated)stale();
+  const {results,localBasis,localProof,saved,truncated:localTruncated}=savedWork(db,actor,selected,{lookup,anchors,focus,...policy},previous,readClaim,strict,proof);
   let truncated=scopeTruncated||localTruncated;
   let scan:ReturnType<typeof scanSnapshots>|undefined;
   const checked=['Private saved work'];
@@ -324,7 +343,8 @@ function projectResearch(db:DatabaseSync,actor:string,filter:string|undefined,el
   const turn={question,filter,mode,words,lookup,anchors,focus,...policy,restriction,namedSubject,basis:selected,
     scopeTruncated,evidenceBasis:reader.evidenceBasis,localBasis,localProof,privateCoverage,consultedSnapshots:checked.length>1};
   if(!restriction&&!privateCoverage.truncated&&displayed.length){
-    proofs.set(turn,{pin:reviewPin(turn),content:scan?.content??digest([]),matches:scan?.matches??[]});
+    if(saved.length!==selected.length)stale();
+    proofs.set(turn,{pin:reviewPin(turn),content:scan?.content??digest([]),matches:scan?.matches??[],saved});
   }
   reader.checkExpiry();
   return {turn,result:{status,reason,answer,checked,truncated,...(incompleteSnapshot&&{incompleteSnapshot}),terms:lookup,results:displayed,

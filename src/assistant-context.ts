@@ -2,6 +2,7 @@ import type {DatabaseSync} from 'node:sqlite';
 import {isRecord, type Data} from './contracts.ts';
 import {nextStepSuggestion} from './next-step.ts';
 import {sensitive} from './local-search.ts';
+import {taskProgress,type TaskProgressInput} from './task-progress.ts';
 
 type Question = 'status'|'next'|'blocker'|'objective'|'tried'|'open'|'checkpoint';
 type Focus = {projectId:string; workItemId:string; taskId:string; sessionId:string};
@@ -118,23 +119,36 @@ function checkpoint(scope:Scope,row:Data):Data|undefined{
   return isRecord(saved)?saved:undefined;
 }
 
-// Local reply only. Reuse the normal checkpoint visibility and redaction
-// checks, never a draft, previous list or model prompt. The three records
-// are saved on the task and can outlive this session.
-export function progressWithCheckpoint<T extends {summary:string;sections:{category:string;summary:string}[];empty?:true}>(progress:T,scope:Scope){
+// A recap may combine task-wide saved notes with session-specific progress.
+// Keep both local, using the same visibility and redaction as a direct lookup.
+export function progressWithCheckpoint(input:TaskProgressInput,scope:Scope){
   const focus=scope.focus,row=focus&&scope.rows.find(item=>sameTask(item,focus));
-  if(!row||String(row.checkpointRevision)==='0')return progress;
-  const saved=checkpoint(scope,row);
-  if(!saved)return progress;
+  const saved=row&&checkpoint(scope,row);
   const excerpts:string[]=[];
+  const line=(key:'blocker'|'nextStep'|'unresolved'|'objective')=>{
+    const value=reveal(saved?.[key],76);
+    // Bound UTF-16 length too, without cutting a surrogate pair.
+    const text=value.length<=76?value:reveal(saved?.[key],38);
+    return text?labels[key]+text+(/[.!?…]$/.test(text)?'':'.'):'';
+  };
   for(const key of ['blocker','nextStep','unresolved'] as const){
-    const value=reveal(saved[key],120);
-    if(value)excerpts.push(labels[key]+value+(/[.!?…]$/.test(value)?'':'.'));
+    const value=line(key);
+    if(value)excerpts.push(value);
   }
-  if(!excerpts.length)return progress;
-  const summary=progress.empty?excerpts.join(' '):[progress.summary,...excerpts].reduce((out,line)=>
-    out.length+line.length<500?out+' '+line:out);
-  return {...progress,empty:undefined,summary,sections:[{category:'checkpoint',summary:excerpts.join(' ')},...progress.sections]};
+  // Reserve space for the saved blocker and next step before shortening
+  // progress. Clients that speak just the summary still get both.
+  const important=excerpts.slice(0,2).join(' ');
+  const progress=taskProgress(input,500-(important?important.length+1:0));
+  if(progress.empty){
+    const objective=line('objective');
+    if(objective)excerpts.unshift(objective);
+  }
+  const base={intent:'context',status:'answered',contextual:true,choices:[],chat:'never'};
+  if(!excerpts.length)return {...base,...progress};
+  const notes=excerpts.join(' ');
+  const summary=progress.empty?notes:progress.summary+' '+
+    (progress.summary.length+notes.length<500?notes:important);
+  return {...base,summary,sections:[{category:'checkpoint',summary:notes},...progress.sections]};
 }
 
 const labels={objective:'The saved objective is ',nextStep:'The saved next step is ',blocker:'The saved blocker is ',

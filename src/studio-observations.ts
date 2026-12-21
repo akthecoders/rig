@@ -1,6 +1,6 @@
 import {digest,id,isRecord,only,type Data} from './contracts.ts';
 import {directEndpoint,directTarget} from './direct/index.ts';
-import {prometheusQuery,type PrometheusQuery} from './direct/prometheus.ts';
+import {prometheusQuery,reviewedWindows,type PrometheusQuery,type PrometheusReading} from './direct/prometheus.ts';
 import {lokiQuery,type LokiQuery} from './direct/loki.ts';
 import {pagerEndpoint,pagerTarget,type PagerTarget} from './direct/pager.ts';
 import {incidentInstant,millisecondsToNs} from './incident-time.ts';
@@ -9,7 +9,7 @@ import {branchPolicyEndpoint,type BranchPolicyTarget} from './direct/branch-poli
 import {isGitObjectId} from './delivery/git-index.ts';
 import {snapshotEvidenceId,snapshotRoute} from './snapshot-evidence.ts';
 
-const metricUsage='/observe metric PORT METRIC SECONDS SERVICE ENVIRONMENT [LABEL=VALUE ...]';
+const metricUsage='/observe metric PORT METRIC SECONDS SERVICE ENVIRONMENT [LABEL=VALUE ...] [--compare]';
 const logUsage='/observe log PORT CATEGORY SECONDS SERVICE ENVIRONMENT [LABEL=VALUE ...]';
 const pagerUsage='/observe pager PORT SERVICE_ID INCIDENT_ID [INSTANCE]';
 const pullUsage='/observe pull PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE_ID';
@@ -17,6 +17,7 @@ const branchUsage='/observe branch PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE
 const actionsUsage='/observe actions PORT DELIVERY_ID POLICY_FILE_ID PIPELINE_FILE_ID';
 export const observationHelp=[
   'Metrics      '+metricUsage,
+  '             --compare compares the final reported values of two equal halves in one read.',
   'Loki count   '+logUsage,
   'PagerDuty    '+pagerUsage,
   'Pull request '+pullUsage,
@@ -125,7 +126,7 @@ function metricLines(row:Data,offer:Offer&{kind:'metric'},started:number){
     gaps.some(s=>typeof s!=='string'||!coverage.has(s)&&!/^[1-9]\d{0,3} intervals between samples exceed 120 seconds\.$/.test(s)))refuse();
   const lines=['Prometheus relay · observed '+utc(observedAt)+' · '+offer.query.expression];
   if(status==='unknown'){
-    if(points.length||omitted||gaps.length)refuse();
+    if(points.length||omitted||gaps.length||reading.windows!==undefined)refuse();
     const reason=unavailable.has(reading.reason)?reading.reason:'Check the exact labels, scalar samples and any relay notices.';
     return [...lines,'Reading unknown. '+reason];
   }
@@ -140,6 +141,18 @@ function metricLines(row:Data,offer:Offer&{kind:'metric'},started:number){
     previous=point.at;
   }
   if(status==='reported'&&offer.query.to-previous>120_000)refuse();
+  const windows=reviewedWindows(offer.query,reading as PrometheusReading);
+  if(windows){
+    const {earlier,later,splitAt,direction}=windows;
+    const summary=(label:string,from:number,to:number,row:typeof earlier)=>
+      label+' ('+utc(from)+', '+utc(to)+'] · '+row.count+' samples · longest gap including edges '+row.maxGapMs+' ms'+
+      (row.last?' · last '+row.last.value+' at '+utc(row.last.at):' · no sample');
+    lines.push('Equal halves · all returned samples before the display limit',
+      summary('Earlier',offer.query.from,splitAt,earlier),summary('Later',splitAt,offer.query.to,later),
+      direction?'Later final value · '+direction+'. No rate or trend inferred.':
+        windows.status==='unknown'?'Comparison unknown. A half has no samples.':
+        'Comparison limited. Each half needs two samples and no gap over 120 seconds, including across the split.');
+  }
   return [...lines,'Reported samples only. Units, cause and current service health remain unverified.'];
 }
 
@@ -488,13 +501,14 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
         expiresAt=reply.expiresAt;
         limit=view.validUntil??expiresAt;
       }else if(kind==='metric'||kind==='log'){
-        const target=incidentTarget(kind,args);
+        const compareWindows=kind==='metric'&&args.at(-1)==='--compare'?true:undefined;
+        const target=incidentTarget(kind,compareWindows?args.slice(0,-1):args);
         const view=incidentView(await local('work.get'),at);
         const {basis}=view;
         const {[kind==='metric'?'metricToken':'logToken']:handle,basis:echo,expiresAt:end,...reply}=kind==='metric'?
-          await local('incident.metricReview',{basis,target}):await local('incident.logReview',{basis,target});
+          await local('incident.metricReview',{basis,target,...(compareWindows&&{compareWindows})}):await local('incident.logReview',{basis,target});
         if(echo!==basis||!clock(reply.to)||reply.to>Date.now()||reply.to<Math.floor(start/1000)*1000)refuse();
-        selection=kind==='metric'?{kind,query:prometheusQuery(target,reply.to),basis}:{kind,query:lokiQuery(target,reply.to),basis};
+        selection=kind==='metric'?{kind,query:prometheusQuery(target,reply.to,compareWindows),basis}:{kind,query:lokiQuery(target,reply.to),basis};
         const {query}=selection;
         if(digest(query)!==digest(reply)||end>query.to+60_000)refuse();
         token=id(handle);
@@ -504,6 +518,8 @@ export function studioObservations(call:Call,current:()=>Scope|undefined,has:(na
           (kind==='metric'?'Original samples after ':'Matching log lines after ')+utc(query.from)+' through '+utc(query.to)+'.',
           kind==='metric'?'The local relay receives the metric, labels and time window. The incident text stays private.':
             'The relay receives the case-sensitive category, exact labels and window. Count only. No incident text or log lines.'];
+        if(compareWindows)details.push('Compare the last sample in each half locally. The first half includes '+
+          utc((query.from+query.to)/2)+'. No additional GET.');
       }else{
         if(args.length!==4)throw new Guidance(kind==='pull'?pullUsage:kind==='branch'?branchUsage:actionsUsage);
         const port=portOf(args[0]),deliveryId=id(args[1]),branchPolicyFileId=id(args[2]),pipelineFileId=id(args[3]);

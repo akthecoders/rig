@@ -13,9 +13,12 @@ export function id(value:unknown):string {
   if(typeof value!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value))fail(400,'Invalid identifier.');
   return value;
 }
-export function expected(value:unknown,n:number|string|bigint){
+export function revisionText(value:unknown):string{
   if(typeof value!=='string'||!/^(0|[1-9][0-9]{0,18})$/.test(value)||BigInt(value)>9223372036854775807n)fail(400,'Invalid revision.');
-  if(value!==String(n))stale()
+  return value;
+}
+export function expected(value:unknown,n:number|string|bigint){
+  if(revisionText(value)!==String(n))stale()
 }
 export function only(o:Data,keys:string){
   const allowed=new Set(keys.split(' '));

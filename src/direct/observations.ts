@@ -17,7 +17,7 @@ function choose(kind:Kind,evidence:Evidence,a:Data,start:number):Selection{
   if('metric' in evidence){
     if(kind==='pager'&&evidence.pager)return {kind,target:evidence.pager.target};
     if(kind==='log')return {kind,query:lokiQuery(a.target,start)};
-    if(kind==='metric')return {kind,query:prometheusQuery(a.target,start)};
+    if(kind==='metric')return {kind,query:prometheusQuery(a.target,start,a.compareWindows)};
   }else{
     if(kind==='branch'&&!('snapshot' in evidence.pull))return {kind,target:branchPolicyTarget(evidence.pull,a.port)};
     if(kind==='actions'&&'snapshot' in evidence.pull)return {kind,target:actionsTarget(evidence.pull,a.port)};

@@ -207,6 +207,16 @@ struct AssistantScreen: View {
                                 Spacer()
                                 Button("Clear results"){ m.run { try await m.cancelPrompt();search.wrappedValue = true } }
                             }
+                            if !m.answerDetails.isEmpty {
+                                DisclosureGroup("More about this task · Local only") {
+                                    VStack(alignment:.leading,spacing:10) {
+                                        ForEach(Array(m.answerDetails.enumerated()),id:\.offset) { _, detail in
+                                            Text(verbatim:detail).textSelection(.enabled)
+                                                .fixedSize(horizontal:false,vertical:true)
+                                        }
+                                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
+                                }.id(m.turn).accessibilityIdentifier("rig.assistant.progressDetails")
+                            }
                             ForEach(Array(m.choices.enumerated()),id:\.offset) { _, item in
                                 WorkChoice(item:item,active:false,lab:m.isLabProject(item.str("projectId"))) { previewTask(item,routed:true) }
                             }

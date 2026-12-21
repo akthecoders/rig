@@ -1,3 +1,4 @@
+import {recoveryReport} from './service-recovery.ts';
 import {localReceiptStore} from './receipt-resolution.ts';
 import {providerBasis} from './provider-review.ts';
 import {capabilities,classify} from './action-registry.ts';
@@ -48,11 +49,11 @@ import type {TeamSettings} from './teams/endpoint.ts';
 import {mkdtempSync,realpathSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {Fault,type newRegistry} from './registry.ts';
-import {progressRequest,taskProgress} from './task-progress.ts';
+import {progressRequest} from './task-progress.ts';
 import {allowed,changes,localOnly,receipt} from './operations.ts';
 import {decodeIntegerRecord,digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
 import {assistantCheckpoint,assistantFocus,createWork,session,transaction,upgrade,work,workList} from './workspace.ts';
-import {documents} from './documents.ts';
+import {documents,taskDiscussionCounts} from './documents.ts';
 import {expireSteps,rememberStep,nextStepSuggestion} from './next-step.ts';
 import {preference,rememberPattern,privateEvidenceSuggestion,rememberAcceptedEvidence,type ReviewLookup} from './preferences.ts';
 import {listFindings} from './findings.ts';
@@ -123,7 +124,14 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   async function sync(op:string,p:string|undefined,a:Data){
     if(!device)fail(409,'Team fixture unavailable.');
     try{
-      if(op==='sync.status')return await device.status();
+      if(op==='sync.status'){
+        if(a.report===undefined&&a.limitMs===undefined)return await device.status();
+        if(a.report!=='recovery'||a.limitMs!==undefined&&(!Number.isSafeInteger(a.limitMs)||a.limitMs<1||a.limitMs>300_000))
+          fail(400,'Choose a comparison interval from 1 to 300000 ms.');
+        const {recovery}=await device.status();
+        if(!recovery)missing();
+        return recoveryReport(recovery,a.limitMs);
+      }
       if(op==='sync.start')return {projects:(await device.refresh()).map(row=>({...row}))};
       if(op==='sync.lifecycle')return {projects:await device.lifecycle(db.prepare('SELECT id FROM sync_links ORDER BY id').all().map(row=>String(row.id)))};
       if(op==='sync.link'){
@@ -869,25 +877,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       goals:()=>goalRows??missing(),journey:stages=>currentJourneyApprovals(db,ctx,stages)
     }).run);
     const stages=read('journey',()=>journey(db,'journey.get',ctx,{}));
-    const papers=read('documents',()=>{
-      const page=documents(db,'document.list',scope,ctx);
-      if(page.nextCursor||!Array.isArray(page.documents))return;
-      const keys=page.documents.map((item:Data)=>id(item.documentId));
-      const counts=db.prepare(`SELECT count(*) FILTER (WHERE t.status='open') AS threads,
-        count(s.suggestion_id) AS pending FROM document_threads t
-        LEFT JOIN document_suggestions s ON s.project_id=t.project_id AND s.work_item_id=t.work_item_id
-        AND s.task_id=t.task_id AND s.document_id=t.document_id AND s.thread_id=t.thread_id AND s.state='pending'
-        WHERE t.project_id=? AND t.work_item_id=? AND t.task_id=?
-        AND t.document_id IN (SELECT value FROM json_each(?))`).get(p,session.workItemId,session.taskId,JSON.stringify(keys))!;
-      return {total:keys.length,openThreads:Number(counts.threads),pendingSuggestions:Number(counts.pending)};
-    });
+    const papers=read('documents',()=>taskDiscussionCounts(db,ctx));
     const shipments=read('deliveries',()=>{
-      const reader=delivery(db,p,ctx),items=reader.handle('delivery.list',{}).items;
-      if(!Array.isArray(items))return;
+      const reader=delivery(db,p,ctx),items=reader.listItems();
       return {total:items.length,...(items.length&&{latest:reader.handle('delivery.get',{deliveryId:items[0].deliveryId})})};
     });
-    const result=taskProgress({goals:goalRows,run,journey:stages,documents:papers,deliveries:shipments,gaps});
-    return {intent:'context',status:'answered',contextual:true,choices:[],chat:'never',...result};
+    return {goals:goalRows,run,journey:stages,documents:papers,deliveries:shipments,gaps};
   }
   function internal(op:string,p:string,a:Data,rid:string):Data{
     const context=a.contextId;
@@ -1269,8 +1264,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(p)fail(400,'No project filter expected.');
       only(a,'');
       return {...owner,contextId:issue('context','',{},8*3600_000),projects:db.prepare('SELECT id FROM projects WHERE archived=0 ORDER BY name,id').all().map(r=>project(String(r.id))),
-        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1','panelInteraction.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentPager.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryBranchReadback.v1','deliveryActionsReadback.v1']:[]),
-          ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
+        home:layout(db,actor),capabilities:['assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1','panelInteraction.v1','panelEvidence.v1','panelSelection.v1','panelDisclosure.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentPager.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryBranchReadback.v1','deliveryActionsReadback.v1']:[]),
+          ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1','serviceRecovery.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
     }
     resolve(a.contextId,'context','');
     if(op==='assistant.capabilities'){

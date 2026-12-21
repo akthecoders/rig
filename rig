@@ -17,6 +17,7 @@ With a running workspace, open a second terminal in the same checkout.
 
   ./rig studio                       Work in the terminal
   ./rig projects                     Browse registered projects
+  ./rig sync-status [limit-ms]       Review observed team connection intervals
   ./rig list                         List projects as JSON
   ./rig add <folder> [name]          Register a local project
   ./rig get <project-id>             Read the current project record

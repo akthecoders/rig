@@ -171,9 +171,8 @@ struct AdaptiveReversalView: View {
                         .confirmationDialog("Discard \(preview.rows("files").count) saved private drafts?",isPresented:$confirm) {
                             Button("Discard saved private drafts",role:.destructive,action:discard)
                                 .accessibilityIdentifier("rig.delivery.reversalApply")
-                        } message: {
-                            Text("This restores each reviewed file to its private base. Other deliveries using these drafts can become stale. Your checkout stays untouched.")
-                        }
+                        } message: { Text(verbatim:PanelConfirmation.discardDrafts.message) }
+                        .panelConfirmation(.discardDrafts,open:confirm,client:c)
                 }
                 Button("Close preview",action:reset)
             }

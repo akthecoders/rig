@@ -75,9 +75,15 @@ struct AdaptiveResearchView: View {
     @State private var dataset = "relay"
     @State private var comparison:Record = [:]
     @State private var evidenceExpiry: ContinuousClock.Instant?
+    @State private var panelEvidenceKey = UUID()
+    @State private var highlighted:Int?
     @State private var review = Review.idle
 
     private func purgeResearch(_ message: String = "") {
+        highlighted = nil
+        c.orientation.hasResults = false
+        c.orientation.resetNotice()
+        panelEvidenceKey = UUID()
         evidenceExpiry = nil
         review = .idle
         result = [:]
@@ -89,6 +95,103 @@ struct AdaptiveResearchView: View {
         result["canAnswer"] as? Bool == true && !result.str("modelQuestion").isEmpty
     }
     private var canSelect: Bool { result["canReview"] as? Bool == true }
+
+    private var panelEvidence:PanelEvidence {
+        let hits = result.rows("results")
+        let state:PanelEvidence.State
+        switch review {
+        case .preview,.sending: state = .pending
+        default:
+            if hits.contains(where:{ $0["compare"] as? Bool == true || $0["competingPassages"] as? Bool == true }) {
+                state = .conflict
+            } else if result["truncated"] as? Bool == true || result["incompleteSnapshot"] as? Bool == true ||
+                result.str("status") == "partial" { state = .partial }
+            else if hits.isEmpty { state = .empty }
+            else { state = result.str("status") == "match" ? .results : .partial }
+        }
+        return PanelEvidence(state:state,count:hits.count,attention:hits.count)
+    }
+
+    private func panelStatus(_ fact:PanelEvidence) -> String {
+        let label:String = switch fact.state {
+        case .pending: "Chat review pending"
+        case .partial: "Partial evidence"
+        case .empty: "No saved match"
+        case .conflict: "Compare reported accounts"
+        default: "Saved match"
+        }
+        return "\(label) · \(fact.count) " + (fact.count == 1 ? "excerpt" : "excerpts") + " to inspect"
+    }
+
+    private func mayHighlight(_ number:Int,entity:UUID,clearing:Bool) -> Bool {
+        guard c.current, c.page == .research, !c.busy, !c.orientation.blocked, c.message.isEmpty,
+              panelEvidenceKey == entity, !result.str("turnId").isEmpty, question.isEmpty,
+              let expiry = evidenceExpiry, ContinuousClock.now < expiry,
+              number > 0, number <= result.rows("results").count,
+              (highlighted == number) == clearing else { return false }
+        switch review {
+        case .preview,.sending: return false
+        default: return true
+        }
+    }
+
+    private func excerpt(_ row:Record,number:Int,fact:PanelEvidence,entity:UUID) -> some View {
+        let active = highlighted == number
+        let available = { @MainActor in self.mayHighlight(number,entity:entity,clearing:active) }
+        let clear = { @MainActor in
+            guard self.c.panelVoice?.presented != true, self.panelEvidenceKey == entity,
+                  self.highlighted == number else { return }
+            self.highlighted = nil
+            self.c.orientation.resetNotice()
+        }
+        let select = { @MainActor in
+            guard self.c.panelVoice?.presented != true, available() else { return }
+            if active { clear(); return }
+            self.c.orientation.resetNotice()
+            self.highlighted = number
+        }
+        return VStack(alignment:.leading,spacing:7) {
+            HStack(alignment:.firstTextBaseline) {
+                Text(verbatim:"\(number) · " + row.str("title")).font(.headline)
+                Spacer()
+                if active {
+                    Button("Clear highlight",action:clear)
+                        .fixedSize()
+                        .accessibilityIdentifier("rig.research.clearHighlight")
+                        .help("Remove this local highlight. Saved excerpts and Chat suggestions stay unchanged.")
+                        .panelVoiceResult(fact,entity:entity,position:number,expiry:evidenceExpiry,clearing:true,
+                                          available:available,select:select)
+                } else {
+                    Button("Highlight \(number) of \(fact.count)",action:select)
+                        .fixedSize()
+                        .accessibilityLabel("Highlight result \(number) of \(fact.count)")
+                        .accessibilityIdentifier("rig.research.highlight")
+                        .help("Highlight this saved excerpt locally. Clear the highlight at any time. Nothing is sent to Chat.")
+                        .panelVoiceResult(fact,entity:entity,position:number,expiry:evidenceExpiry,
+                                          available:available,select:select)
+                        .disabled(!available())
+                }
+            }
+            if active {
+                Label("Result \(number) of \(fact.count) · Local highlight",systemImage:"highlighter")
+                    .font(.callout.bold()).foregroundStyle(.tint)
+            }
+            if case .suggested(let ids) = review, ids.contains(number) {
+                Label("Suggested by Chat", systemImage:"bookmark").font(.caption).foregroundStyle(.tint)
+            } else if case .answered(let synthesis) = review, synthesis.ordinals.contains(number) {
+                Label("Cited by Chat", systemImage:"quote.bubble").font(.caption).foregroundStyle(.tint)
+            }
+            Text(verbatim:[row.str("projectName"),row.str("tier"),row.str("revision")].filter { !$0.isEmpty }.joined(separator:" · "))
+                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(verbatim:row.str("excerpt")).textSelection(.enabled)
+        }
+        .padding(10)
+        .background(Color.accentColor.opacity(active ? 0.09 : 0),in:RoundedRectangle(cornerRadius:8))
+        .overlay {
+            RoundedRectangle(cornerRadius:8).stroke(Color.accentColor.opacity(active ? 0.7 : 0))
+                .allowsHitTesting(false)
+        }
+    }
 
     private func directEnabled(_ result:Record) -> Bool {
         guard let flag = result["canReadDirect"] as? NSNumber else { return false }
@@ -345,6 +448,7 @@ struct AdaptiveResearchView: View {
                 evidenceExpiry = expiry
             }
             result = reply
+            c.orientation.hasResults = !reply.rows("results").isEmpty
             lastQuestion = prompt
             if !widen, question == prompt { question = "" }
         }
@@ -405,6 +509,9 @@ struct AdaptiveResearchView: View {
         }
         if !result.isEmpty {
             Panel {
+                let fact = panelEvidence
+                Text(verbatim:panelStatus(fact)).font(.callout.bold())
+                    .panelVoiceEvidence(fact,entity:panelEvidenceKey,expiry:evidenceExpiry)
                 Text(verbatim:lastQuestion).font(.headline)
                 Text(verbatim:result.str("status").capitalized+" · "+result.str("reason"))
                 Text(verbatim:(result["checked"] as? [String] ?? []).joined(separator:" · ")).font(.caption)
@@ -431,16 +538,8 @@ struct AdaptiveResearchView: View {
                     Text(verbatim:answer.str("text")).textSelection(.enabled)
                 }
                 ForEach(hits.indices, id: \.self) { index in
-                    let r = hits[index]
                     Divider()
-                    Text(verbatim:String(index+1)+" · "+r.str("title")).font(.headline)
-                    if case .suggested(let ids) = review, ids.contains(index + 1) {
-                        Label("Suggested by Chat", systemImage:"bookmark").font(.caption).foregroundStyle(.tint)
-                    } else if case .answered(let synthesis) = review, synthesis.ordinals.contains(index + 1) {
-                        Label("Cited by Chat", systemImage:"quote.bubble").font(.caption).foregroundStyle(.tint)
-                    }
-                    Text(verbatim:[r.str("projectName"),r.str("tier"),r.str("revision")].filter { !$0.isEmpty }.joined(separator:" · ")).font(.caption)
-                    Text(verbatim:r.str("excerpt")).textSelection(.enabled)
+                    excerpt(hits[index],number:index+1,fact:fact,entity:panelEvidenceKey)
                 }
             }
             .task(id:evidenceExpiry) {
@@ -921,7 +1020,8 @@ struct AdaptiveMapView: View {
             Button("Remove source",role:.destructive) { c.perform {
                 _ = try await c.call("context.remove",["sourceId":sourceID,"version":source.int("version"),"generation":generation]); try await load()
             } }
-        }
+        } message: { Text(verbatim:PanelConfirmation.removeSource.message) }
+        .panelConfirmation(.removeSource,open:removing,client:c)
     }
     private func selection(_ options: [(String,String)], selection: Binding<Set<String>>) -> some View {
         VStack(alignment:.leading) {

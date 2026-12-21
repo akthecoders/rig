@@ -12,8 +12,8 @@ const positive=n=>Number.isSafeInteger(n)&&n>0;
 const identifier=s=>typeof s==='string'&&positive(Number(s))&&String(Number(s))===s;
 const utc=time=>new Date(time).toISOString();
 
-function exactWindow(query,target){
-  if(query?.version!==1||!Number.isSafeInteger(query?.to)||query.to%1000||query.to>Date.now()||
+function exactWindow(query,target,compareWindows){
+  if(query?.version!==1||query.compareWindows!==compareWindows||!Number.isSafeInteger(query?.to)||query.to%1000||query.to>Date.now()||
     query.from!==query.to-target.rangeSeconds*1000||!same(query.target,target))return false;
   const log='category' in target;
   const values=log?target.labels:{__name__:target.metric,...target.labels};
@@ -51,9 +51,73 @@ function exactDelivery(reply,port,pull,mode){
     reply.endpoint===base+'/actions/runs/'+target.runId;
 }
 
-function points({status,reason,observedAt,points,omitted,gaps}){
+// Compare only validated scalar strings. Keep the decimal exponent apart
+// from the significand so very small values and large counters stay distinct.
+function metricDirection(before,after){
+  function decimal(value){
+    const [coefficient,exponent='0']=value.split(/[Ee]/);
+    const [whole,fraction='']=coefficient.replace(/^[+-]/,'').split('.');
+    const digits=(whole+fraction).replace(/^0+/,'');
+    return {sign:!digits?0:coefficient.startsWith('-')?-1:1,
+      magnitude:BigInt(exponent)+BigInt(digits.length-fraction.length),digits:digits.replace(/0+$/,'')};
+  }
+  const a=decimal(before),b=decimal(after);
+  if(a.sign!==b.sign)return b.sign>a.sign?'higher':'lower';
+  if(!a.sign||a.magnitude===b.magnitude&&a.digits===b.digits)return 'same';
+  const larger=b.magnitude===a.magnitude?b.digits>a.digits:b.magnitude>a.magnitude;
+  return larger===(b.sign>0)?'higher':'lower';
+}
+
+function metricWindows({status,windows,points,omitted},query){
+  if(!query.compareWindows||status==='unknown'){
+    if(windows!==undefined)throw Error();
+    return '';
+  }
+  const {from,to}=query,split=(from+to)/2;
+  if(windows?.version!==1||windows.statistic!=='last'||windows.splitAt!==split||
+    !points.length||!Number.isSafeInteger(omitted)||omitted<0||omitted&&points.length!==24||points.length+omitted>1024)
+    throw Error();
+  const valid=(point,start,end)=>positive(point?.at)&&point.at>start&&point.at<=end&&
+    typeof point.value==='string'&&point.value.length<=64&&Number.isFinite(Number(point.value))&&
+    /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(point.value);
+  if(points.some((point,i)=>!valid(point,i?points[i-1].at:from,to)))throw Error();
+  function summary(label,{count,maxGapMs,firstAt,last},start,end){
+    const visible=points.filter(p=>p.at>start&&p.at<=end);
+    if(!Number.isSafeInteger(count)||count<visible.length||count>1024||!positive(maxGapMs)||maxGapMs>end-start)throw Error();
+    if(!count){
+      if(firstAt!==undefined||last!==undefined||maxGapMs!==end-start)throw Error();
+    }else{
+      if(!valid(last,start,end)||!positive(firstAt)||firstAt<=start||last.at-firstAt<count-1||
+        count===1&&firstAt!==last.at||maxGapMs<Math.max(firstAt-start,end-last.at)||
+        (visible.length?last.at!==visible.at(-1).at||last.value!==visible.at(-1).value:last.at>=points[0].at)||
+        (visible.length===count?firstAt!==visible[0].at:firstAt>=points[0].at))throw Error();
+      const knownGap=Math.max(firstAt-start,end-last.at,...visible.slice(1).map((p,i)=>p.at-visible[i].at));
+      // The omitted prefix must fit in the stated gap bound. A larger
+      // maximum than any visible gap must actually fit in that prefix.
+      const intervals=count-Math.max(1,visible.length),span=(visible[0]?.at??last.at)-firstAt;
+      if(knownGap>maxGapMs||span<intervals||span>intervals*maxGapMs||
+        knownGap<maxGapMs&&(!intervals||span<maxGapMs+intervals-1))throw Error();
+    }
+    return '<p><b>'+label+'</b> · after '+utc(start)+' through '+utc(end)+'<br>'+count+' samples · longest gap including edges '+
+      maxGapMs+' ms<br>'+(last?'Last value <code>'+esc(last.value)+'</code> at '+utc(last.at):'No sample')+'</p>';
+  }
+  const {earlier,later,direction}=windows;
+  const rows=summary('Earlier',earlier,from,split)+summary('Later',later,split,to);
+  const expected=!earlier.count||!later.count?'unknown':
+    earlier.count<2||later.count<2||Math.max(earlier.maxGapMs,later.maxGapMs,later.firstAt-earlier.last.at)>120000?
+      'limited':'comparable';
+  if(earlier.count+later.count!==points.length+omitted||windows.status!==expected||
+    direction!==(expected==='comparable'?metricDirection(earlier.last.value,later.last.value):undefined))throw Error();
+  const headline=direction?'Later final value · '+direction:expected==='unknown'?'Comparison unknown · a half has no samples':
+    'Comparison limited · each half needs two samples and no gap over 120 seconds, including across the split';
+  return '<div data-metric-windows="'+expected+'"><strong>'+headline+'</strong>'+rows+
+    '<p>Uses all returned samples before the display limit. No rate, trend, cause or health inferred.</p></div>';
+}
+
+function points(reading,query){
+  const {status,reason,observedAt,points,omitted,gaps}=reading;
   if(!['unknown','limited','reported'].includes(status)||points.length>24||status==='unknown'&&points.length)throw Error();
-  return `<strong>Samples · ${esc(status)}</strong><p>${esc(reason)}</p>
+  return metricWindows(reading,query)+`<strong>Samples · ${esc(status)}</strong><p>${esc(reason)}</p>
     ${gaps.map(note=>`<p>${esc(note)}</p>`).join('')}
     ${points.length?`<p>Read at ${esc(stamp(observedAt))} UTC${omitted?' · '+esc(omitted)+' earlier samples omitted':''}</p>
       <dl class="relaySamples">${points.map(row=>`<div><dt>${esc(stamp(row.at))}</dt><dd>${esc(row.value)}</dd></div>`).join('')}</dl>`:''}`;
@@ -261,7 +325,8 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
     <form class="relayForm" autocomplete="off">
       <div class="relayFields">${choice}${field('port','Local relay port',true,'inputmode="numeric" pattern="[1-9][0-9]{3,4}" maxlength="5"')}
         ${pagerFields}${incident?field('metric','Metric')+category+field('service','Service')+field('environment','Environment')+
-          '<label>Window<select name="range"><option value="300">5 minutes</option><option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option></select></label>':''}
+          '<label>Window<select name="range"><option value="300">5 minutes</option><option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option></select></label>'+
+          '<label>View<select name="comparison"><option value="raw">Raw samples</option><option value="windows">Compare final values by half</option></select></label>':''}
       </div>
       ${incident?`<details><summary>Additional labels</summary><div class="relayFields">
         ${labels.slice(2).map(key=>field(key,key[0].toUpperCase()+key.slice(1),false)).join('')}</div></details>`:''}
@@ -315,7 +380,7 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
       for(const input of form.querySelectorAll('input,select')){
         if(input.name==='port'||input.name==='observation')continue;
         const enabled=['serviceId','incidentId','pagerInstance'].includes(input.name)?mode==='pager':
-          input.name==='metric'?mode==='metric':input.name==='category'?mode==='log':mode!=='pager';
+          ['metric','comparison'].includes(input.name)?mode==='metric':input.name==='category'?mode==='log':mode!=='pager';
         input.disabled=input.parentElement.hidden=!enabled;
       }
     }
@@ -334,6 +399,7 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
     const port=Number(data.port),mode=extra?data.observation:initial;
     if(mode!==root.dataset.relaySelection||!modes.includes(mode))return reset();
     const log=mode==='log',run=mode==='actions',page=mode==='pager',policy=mode==='branch';
+    const compareWindows=mode==='metric'&&data.comparison==='windows'?true:undefined;
     if(!Number.isInteger(port)||String(port)!==data.port||port<1024||port>65535)return reset('Choose port 1024–65535.');
     if(log&&(!categories.includes(data.category)||!['300','900','1800','3600'].includes(data.range)||
       !data.environment||!data.service||labels.some(key=>data[key]&&!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(data[key]))))
@@ -352,13 +418,13 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
         log?call('incident.logReview',{basis,target},signal):
         policy?call('delivery.branchReview',{...pull.fields,port},signal):
         run?call('delivery.actionsReview',{...pull.fields,port},signal):
-        incident?call('incident.metricReview',{basis,target},signal):call('delivery.pullReview',{...pull.fields,port},signal));
+        incident?call('incident.metricReview',{basis,target,...(compareWindows&&{compareWindows})},signal):call('delivery.pullReview',{...pull.fields,port},signal));
       if(generation!==last)return;
       const deadline=tick+Math.min(60000,reply.expiresAt-started);
-      const ticket={reply,started,deadline,target,port,data,mode,log,run,page,policy};
+      const ticket={reply,started,deadline,target,port,data,mode,log,run,page,policy,compareWindows};
       if(!valid(ticket)||reply.version!==1||!Number.isSafeInteger(reply.expiresAt)||reply.expiresAt>Date.now()+60000||
          (page?!nonce(reply.pagerToken)||!exactPager(reply,basis,target)||'observation' in reply:
-          incident?reply.basis!==basis||!nonce(log?reply.logToken:reply.metricToken)||!exactWindow(reply,target)||reply.expiresAt>reply.to+60000:
+          incident?reply.basis!==basis||!nonce(log?reply.logToken:reply.metricToken)||!exactWindow(reply,target,compareWindows)||reply.expiresAt>reply.to+60000:
            !nonce(policy?reply.branchToken:run?reply.actionsToken:reply.pullToken)||
            policy&&('observation' in reply||'pullToken' in reply||'actionsToken' in reply)||!exactDelivery(reply,port,pull,mode)))throw Error();
       review=ticket;controller=undefined;
@@ -366,6 +432,8 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
       ticket.details='<code>GET '+esc(reply.endpoint)+'</code>'+
         (page?pagerReview(reply):incident?'<p>'+esc(reply.expression)+'</p>':'')+
         (log?'<p>Window · '+utc(reply.from)+' to '+utc(reply.to)+'</p>':'')+
+        (compareWindows?'<p>After '+utc(reply.from)+' through '+utc(reply.to)+'. Compare the last reported value in each half locally. '+
+          'The earlier half includes '+utc((reply.from+reply.to)/2)+'. No additional GET.</p>':'')+
         (policy?'<p>Base branch · '+esc(reply.target.branch)+'<br>Required names in supplied policy · '+pull.reviewedCount+'</p>':'')+
         (run?'<p>Workflow '+reply.target.workflowId+' · run '+reply.target.runId+' · supplied attempt '+reply.target.attempt+'</p>':'');
       result.innerHTML=ticket.details+(log||run||page||policy?'<p>Confirm one GET to your approved local relay. The reply is unverified. No credentials or execution.</p>':'');
@@ -392,13 +460,13 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
       if(generation!==last)return;
       if(!valid(r)||response.version!==1||response.expiresAt!==reply.expiresAt||
         (page?!exactPager(response,basis,r.target)||!sameReceipt(response,reply)||'pagerToken' in response:
-          incident?response.basis!==basis||!exactWindow(response.query,r.target)||response.query.endpoint!==reply.endpoint:
+          incident?response.basis!==basis||!exactWindow(response.query,r.target,r.compareWindows)||response.query.endpoint!==reply.endpoint:
           !exactDelivery(response,r.port,pull,mode)||response.endpoint!==reply.endpoint||
           policy&&('branchToken' in response||'pullToken' in response||'actionsToken' in response)))throw Error();
       const html=page?pagerComparison(response.observation,reply):
         policy?branchComparison(response.observation,pull):
         log?logCount(response.reading,response.query):run?actionsComparison(response.observation,pull.githubActions):
-        incident?points(response.reading):comparisons(response.observation);
+        incident?points(response.reading,response.query):comparisons(response.observation);
       result.innerHTML=r.details+html;
       status.textContent='Local relay report · clears at '+stamp(reply.expiresAt)+' UTC';
     }catch(e){fail(e,generation)}

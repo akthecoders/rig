@@ -104,19 +104,22 @@ export function parseResearchAnswer(raw:string,visible:{id:string;text:string}[]
   if(!text.trim()||sensitive(text)||sensitiveModelInput(text)||/[<>]|\[\d+\]/u.test(text))throw Error();
   const ordinals:number[]=[],quotes:string[]=[],spans:CitedSpan[]=[];
   for(const item of value.citations){
+    let alias:unknown,excerpt:unknown;
     if(compact){
       if(typeof item!=='string')throw Error();
+      alias=item;
     }else{
       if(!isRecord(item))throw Error();
       only(item,'id quote');
+      alias=item.id;
+      excerpt=item.quote;
     }
     // Resolve aliases only against the exact ordered review. A compact
     // citation always covers the complete excerpt, including qualifications.
-    const alias=compact?item:item.id;
     const index=visible.findIndex((_,i)=>alias==='p'+(i+1));
     if(index<0)throw Error();
     const source=visible[index]?.text;
-    const quote=textField(compact?source:item.quote,400);
+    const quote=textField(compact?source:excerpt,400);
     if(compact&&(quote.includes('…')||sensitive(quote)||sensitiveModelInput(quote)))throw Error();
     if(!source||quote.trim().length<Math.min(8,source.trim().length)||!matchesQuote(source,quote)||ordinals.includes(index+1))throw Error();
     ordinals.push(index+1);

@@ -1,7 +1,8 @@
 import {createInterface} from 'node:readline/promises';
 import {resolve} from 'node:path';
 import {decode} from './contracts.ts';
-import {call,rpc} from './client.ts';
+import {call,rpc,invoke} from './client.ts';
+import {diagnosticInput} from './service-recovery.ts';
 import type {Project,Registry} from './config.ts';
 function clean(x:string){return x.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' ');}
 function print(p:Project){
@@ -63,6 +64,14 @@ async function main(){
       }
       q=query;break;
     }
+    case 'sync-status':{
+      const input=diagnosticInput(a.join(' '));
+      const profile=await invoke('project.list');
+      if(!profile.capabilities?.includes('serviceRecovery.v1'))throw Error('A connected team profile is required.');
+      const view=await invoke('sync.status',{contextId:profile.contextId,...input});
+      console.log([view.heading,...view.lines].map(clean).join('\n'));
+      return;
+    }
     case 'sync': case 'synced': q={op};break;
     case 'list': q={op:'list',cwd:process.cwd()};break;
     case 'add': if(!a[0])throw new Error('Usage: add <folder> [name]');q={op,root:resolve(a[0]),name:a[1]};break;
@@ -86,7 +95,7 @@ async function main(){
     case 'link': if(!a[1])throw new Error('Usage: link <synced-id> <folder>');q={op,id:a[0],root:resolve(a[1])};break;
     case 'relink': if(!a[2])throw new Error('Usage: relink <id> <revision> <folder>');q={op,id:a[0],revision:Number(a[1]),root:resolve(a[2])};break;
     case 'archive':q={op,id:a[0],revision:Number(a[1])};break;
-    default:throw new Error('Commands: studio, projects, lab, compare, share, list, add, get, resume, relink, archive, sync, synced, link, evidence-policy, observe, knowledge, approve, isolation. Run without arguments for the studio.');
+    default:throw new Error('Commands: studio, projects, lab, compare, share, list, add, get, resume, relink, archive, sync, sync-status, synced, link, evidence-policy, observe, knowledge, approve, isolation. Run without arguments for the studio.');
   }
   console.log(JSON.stringify(await call(q)));
 }

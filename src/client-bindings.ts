@@ -43,6 +43,9 @@ function group(scope:string, specification:string){
   }
 }
 group('Rig for Mac',String.raw`
+rig.teamConnection.open rig.teamConnection.close = @view
+rig.teamConnection.compare rig.teamConnection.limit = @form
+rig.teamConnection.observe = sync.status @managed
 rig.team.research.start = @view
 rig.team.research.question rig.team.research.dataset = @form
 rig.team.research.ask = research.open research.ask research.stage @managed
@@ -130,7 +133,12 @@ rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.codeConsent = @workCode
 rig.voiceWork.panelConsent rig.voiceWork.panelInteraction = @form
 rig.panelVoice.destinations = assistant.panelGuide @view
-rig.panelVoice = @playback assistant.panelGuide
+rig.panelVoice rig.panelVoice.describe rig.panelVoice.disclose rig.panelPreview.ask = @playback assistant.panelGuide playbook.get delivery.get
+rig.panelVoice.highlight = @playback assistant.panelGuide
+rig.delivery.changeDisclosure rig.playbook.promptDisclosure = @view
+rig.panelPreview.open rig.panelPreview.refresh = @view playbook.get delivery.get
+rig.panelPreview.close rig.panelPreview.row = @view
+rig.assistant.progressDetails rig.panelVoice.orientation rig.research.highlight rig.research.clearHighlight = @view
 rig.panelVoice.stop rig.panelVoice.finish = @playback
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm assistant.endDrive project.get work.get inbox.list
 rig.voiceWork.end = @playback assistant.endDrive
@@ -138,8 +146,8 @@ rig.voiceWork.openProposal = @playback assistant.endDrive project.get delivery.c
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize
 rig.fixture.replay.service.\(replacement.rawValue) = @form
 rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.incident.investigation rig.delivery.githubActions rig.imported.page = @view
-rig.incident.metric.target rig.incident.metric.confirm rig.delivery.pullPort = @form
-rig.incident.metric.clear rig.incident.metric.samples rig.delivery.pullDismiss = @view
+rig.incident.metric.compare rig.incident.metric.target rig.incident.metric.confirm rig.delivery.pullPort = @form
+rig.incident.metric.windows rig.incident.metric.clear rig.incident.metric.samples rig.delivery.pullDismiss = @view
 rig.incident.log.target rig.incident.log.confirm rig.delivery.readbackKind rig.delivery.actionsPort rig.delivery.branchPort = @form
 rig.incident.log.clear rig.incident.log.count rig.delivery.actionsDismiss rig.delivery.branchDismiss = @view
 rig.incident.pager.port rig.incident.pager.service rig.incident.pager.incident rig.incident.pager.instance rig.incident.pager.confirm = @form
@@ -206,6 +214,7 @@ private-end = assistant.endDrive
 close cancel = @view assistant.endDrive
 private-run = assistant.command assistant.commandConfirm assistant.endDrive project.get work.get @provider
 settings providers = @view @provider
+sync-status = sync.status @managed
 project = project.add
 feature task incident design = project.add work.create task.create
 incident-refresh = work.get
@@ -494,6 +503,7 @@ group('Studio',`
 /fence = request.fenceLocal
 /pending /unresolved = request.status
 /settings /team /model /models /assist /mcp = @provider @device
+/sync-status = sync.status @managed
 /catalog = catalog.discover
 /find = knowledge.search
 /who = identity.resolve
@@ -575,6 +585,7 @@ rpc = @protocol
 get knowledge list projects synced = @legacyRead
 add approve archive evidence-policy link observe relink resume share = @legacyWrite
 sync = @sharing
+sync-status = project.list sync.status @managed
 lab compare isolation = @device
 studio = @view
 settings voice = @provider
@@ -627,12 +638,13 @@ const componentPolicies=[
   ['FixtureTeaching.swift NativeGuide.swift','Authorize one visible navigation or revise a saved procedure','active Mac window, attachment and current template','inspect the verified destination or revoke navigation'],
   ['FolderSourceView.swift SourceFiles.swift SourceCodeDraft.swift files.js studio-files.ts','Review a local import, selected text or draft diff','session file and optional folder grant or reviewed model route','compare snapshot and draft revisions'],
   ['LabDiscoveryPanel.swift sources.js','Rank permitted sources or inspect authorized reads','current catalog and source grant','refresh the scoped inventory and run status'],
+  ['TeamConnection.swift','Describe the client observation window','one explicit authenticated team status request','close on loss of scope or foreground and check again deliberately'],
   ['ManagedTeamBoard.swift ManagedResearch.swift ResolutionPanel.swift board.js TransientMetric.swift','Read a leased projection or submit an authorized team operation','current tenant, member and source permissions','clear on access loss and reconcile against the service'],
   ['NativeSettings.swift settings.html settings.js adaptive-priority.js','Review provider settings or request a scoped model result','saved route and explicit sample or labels','inspect the active configuration and revision'],
   ['settings.intake.js intake.js','Review a subscription or import supplied evidence','current local project and one reviewed request','inspect intake status and refresh the inbox'],
   ['PersonalPresentation.swift preferences.js','Review local presentation and learning choices','current person and selected scope','reload preferences and revision'],
   ['ReviewScreen.swift review.js index.html','Navigate, edit or review a document and its discussions','current document, thread and session revisions','reopen draft or check the document and discussion history'],
-  ['AdaptivePanelVoice.swift','Describe only visible panel roles in Rig','single foreground sheet, current local audio route and explicit panel opt-in','end guidance and reopen from the active view'],
+  ['AdaptivePanelVoice.swift PanelEvidence.swift PanelSelection.swift PanelOrientation.swift PanelRegionPreview.swift','Describe visible Rig panel roles or acknowledge a local selection','single foreground sheet, current local audio route and explicit panel opt-in','end guidance and reopen from the active view'],
   ['VoiceWorkspace.swift VoiceCodeProposal.swift speech.js voice-service.ts voice-client.ts','Control a local conversation or invoke a selected voice route','opted-in session and current input route','check microphone, cancel and inspect the current receipt'],
   ['reports.js','Inspect selected evidence','authorized project snapshots','refresh the report and its citations'],
   ['studio-terminal.ts cli.ts daemon.ts web.ts','Route a device command or render a result','authenticated local session with operation-specific authority','use the original request ID or reopen the current view'],

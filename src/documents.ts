@@ -42,6 +42,33 @@ function replacementFor(body:Block[],anchor:Fields) {
   return `After a 5xx response, wait ${first} seconds before the first retry and ${second} seconds before the second. The waits total ${wait} seconds against a ${budget}-second budget, excluding network time.`;
 }
 
+// Filter the complete task using exactly the grants used by the document
+// list. A progress request must neither stop at the first page nor create
+// cursor handles that could evict someone's outstanding inspection.
+function visibleHeads<T>(db:DatabaseSync,ctx:Fields,project:(head:Fields,links:Source[])=>T){
+  const keys=[text(ctx.projectId),text(ctx.workItemId),text(ctx.taskId)];
+  const query=db.prepare(`SELECT d.document_id,title,head,d.updated_at FROM documents d
+      JOIN document_revisions USING(project_id,work_item_id,task_id,document_id)
+      WHERE ${task} AND owner=? AND state='active' AND revision=head ORDER BY d.updated_at DESC,d.document_id`);
+  query.setReadBigInts(true);
+  const sources=db.prepare('SELECT source_json FROM document_sources WHERE '+doc+' AND revision=? ORDER BY evidence_id,route_id');
+  return query.all(...keys,text(ctx.principalId)).flatMap(head=>{
+    const links=sources.all(...keys,head.document_id,head.head).map(row=>JSON.parse(String(row.source_json)) as Source);
+    return links.every(link=>ctx.sourceAllowed?.(link,false)===true)?[project(head,links)]:[];
+  });
+}
+
+export function taskDiscussionCounts(db:DatabaseSync,ctx:Fields){
+  const keys=visibleHeads(db,ctx,row=>text(row.document_id));
+  const counts=db.prepare(`SELECT count(*) FILTER (WHERE t.status='open') AS threads,
+    count(s.suggestion_id) AS pending FROM document_threads t
+    LEFT JOIN document_suggestions s ON s.project_id=t.project_id AND s.work_item_id=t.work_item_id
+    AND s.task_id=t.task_id AND s.document_id=t.document_id AND s.thread_id=t.thread_id AND s.state='pending'
+    WHERE t.project_id=? AND t.work_item_id=? AND t.task_id=?
+    AND t.document_id IN (SELECT value FROM json_each(?))`).get(ctx.projectId,ctx.workItemId,ctx.taskId,JSON.stringify(keys))!;
+  return {total:keys.length,openThreads:Number(counts.threads),pendingSuggestions:Number(counts.pending)};
+}
+
 // Called inside the daemon writer transaction. The caller owns parent scope,
 // preview consumption, request deduplication, recording receipts and events.
 export function documents(db:DatabaseSync,op:string,input:Fields,ctx:Fields,origins=documentGoals(db,ctx)):any {
@@ -82,14 +109,9 @@ export function documents(db:DatabaseSync,op:string,input:Fields,ctx:Fields,orig
     ...keys).map(r=>JSON.parse(r.source_json) as Source);
   if(op==='document.list'){
     accept('cursor limit');
-    const rows=all(`SELECT d.document_id,title,head,d.updated_at FROM documents d
-      JOIN document_revisions USING(project_id,work_item_id,task_id,document_id)
-      WHERE ${task} AND owner=? AND state='active' AND revision=head ORDER BY d.updated_at DESC,d.document_id`,...T,actor);
-    return page(rows.flatMap(r=>{
-      const links=committedSources([...T,r.document_id,r.head]);
-      return links.every(s=>allowed(s))?
-        [{documentId:r.document_id,title:r.title,revision:String(r.head),updatedAt:r.updated_at,...sourceStatus(links,r.document_id)}]:[];
-    }),'documents');
+    return page(visibleHeads(db,ctx,(r,links)=>({
+      documentId:r.document_id,title:r.title,revision:String(r.head),updatedAt:r.updated_at,...sourceStatus(links,r.document_id)
+    })),'documents');
   }
 
   const create=op==='document.create';

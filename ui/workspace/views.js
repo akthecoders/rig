@@ -35,12 +35,18 @@ export function canReadReply(reply,mode){
 }
 export function assistantInput({chat,result,mode,task,attach,savedContext,paper,query,spoken,talk,thinking,handsFree,interruptions,researchAvailable,compact=false}){
   const answered=chat.length||result||thinking;
+  // A local progress recap is never a chat bubble or an attachment.
+  const details=task&&result?.intent==='context'&&result.contextual&&result.chat==='never'&&Array.isArray(result.sections)?
+    result.sections.filter(row=>typeof row?.summary==='string'&&row.summary&&!result.summary.includes(row.summary)):[];
   const bubbles=chat.map((t,i)=>`<div class="bubble ${t.role}"><small>${t.role==='user'?'You':'Rig · AI suggestion'+(t.fallbackModel?' · Fallback assignment · '+esc(t.fallbackModel):'')+
     (t.privateAnswer?' · Private · On-device playback only':'')}</small>${esc(t.content)}${t.role==='assistant'?'<div class="actions">'+
     (canReadReply(t,mode)?button('listen',ic('wave')+' Read aloud','',i):'')+(task?button('apply','Review as next step','',i):'')+
     (paper?button('append','Add to document draft','',i):'')+'</div>':''}</div>`).join('');
   return `${answered?`<div class="aRecap" aria-live="polite">${bubbles}${thinking?'<p>Checking your request…</p>':''}
-    ${result?`<section class="stack">${result.request?`<div class="bubble user"><small>You</small>${esc(result.request)}</div>`:''}<h2>${esc(result.summary)}</h2>${result.choices.map((t,i)=>workItem(t,i,'choose','aOption')).join('')}
+    ${result?`<section class="stack">${result.request?`<div class="bubble user"><small>You</small>${esc(result.request)}</div>`:''}<h2>${esc(result.summary)}</h2>
+      ${details.length?`<details class="attachedCheckpoint"><summary>More about this task · Local only</summary>
+        <ul>${details.map(row=>`<li>${esc(row.summary)}</li>`).join('')}</ul></details>`:''}
+      ${result.choices.map((t,i)=>workItem(t,i,'choose','aOption')).join('')}
     ${result.cta?button(result.cta.id,esc(result.cta.label),'aWorkspace'):''}</section>`:''}</div>`:''}
     <div class="aPromptArea${handsFree?' aConversing':''}">
       ${task?`<div class="scopeHint">${ic(symbol(task.kind),15)} <span class="truncate">${esc(taskTitle(task))}</span> ${mode.chat?`<label><input type="checkbox" id="attach" ${attach?'checked':''}> Include checkpoint</label>`:''}</div>`:''}

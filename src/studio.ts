@@ -4,6 +4,7 @@ import {invoke} from './client.ts';
 import type {Data} from './contracts.ts';
 import {describe,type Block} from './documents/model.ts';
 import {adaptiveFields} from './adaptive-operations.ts';
+import {diagnosticInput} from './service-recovery.ts';
 import {studioObservations,observationHelp} from './studio-observations.ts';
 import {adaptiveCapability,adaptiveHelp,isAdaptiveCommand,studioAdaptive} from './studio-adaptive.ts';
 import {studioJourney} from './studio-journey.ts';
@@ -20,7 +21,7 @@ type DraftTarget={revision:string;draftId:string;draftRevision:string;draftBaseR
 type DraftList={scope:string;revision:string;rows:Data[]};
 type DocumentPresentation='editor'|'draft'|'document'|'thread'|'comparison';
 const help=[
-  'Control      /settings   /models   /model TEXT   /assist REQUEST   /go TARGET   /team   /close-panel',
+  'Control      /settings   /models   /model TEXT   /assist REQUEST   /go TARGET   /team   /sync-status [LIMIT_MS]   /close-panel',
   'Journey      /journey   /journey start FILE_ID   /journey submit STAGE JSON   /mcp configured',
   'Private      /do REQUEST   /do help   /capabilities [GROUP]   /clear to end',
   'Assistant    /voice for browser setup   /ask TEXT for private navigation   /model TEXT for Chat   /clear to cancel',
@@ -659,6 +660,12 @@ export async function studio(){
     }
     if(cmd==='/observe')return observations.command(arg);
     if(isAdaptiveCommand(cmd))return adaptive.command(cmd,arg);
+    if(cmd==='/sync-status'){
+      if(!adaptiveEnabled('serviceRecovery.v1'))throw Error('A connected team profile is required.');
+      const view=await ask('sync.status',diagnosticInput(arg));
+      say([view.heading,...view.lines].join('\n'));
+      return;
+    }
     if(cmd==='/settings'||cmd==='/team'){
       const central=profile.capabilities.includes('centralBoard.v1');
       if(cmd==='/team'&&!central)throw Error('A central profile is required.');
@@ -865,7 +872,14 @@ export async function studio(){
       if(reply.chat==='question'&&!reply.choices?.length&&reply.status==='unavailable'){
         say('For a general question use /model TEXT. Only the text you enter there goes to the configured Chat model.');
         say('For private evidence use /research QUESTION. No question was sent.');
-      }else say(reply.summary);
+      }else{
+        say(reply.summary);
+        if(task&&reply.intent==='context'&&reply.chat==='never'&&reply.contextual&&Array.isArray(reply.sections)){
+          for(const section of reply.sections)
+            if(typeof section?.summary==='string'&&section.summary&&!reply.summary.includes(section.summary))
+              say('  ·',section.summary);
+        }
+      }
       if(reply.intent==='switch'){
         if(reply.switchTo==='project'){
           profile.projects.forEach((p:Data,i:number)=>{

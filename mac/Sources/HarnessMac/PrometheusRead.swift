@@ -119,10 +119,15 @@ struct IncidentSeriesReview<Target: IncidentSeriesTarget> {
     let target:Target
     let token, basis:String
     let from, to, expiresAt:Int
+    let compareWindows:Bool
     private static var tokenKey:String { Target.logs ? "logToken" : "metricToken" }
+    private static func keys(_ compare:Bool) -> Set<String> {
+        compare ? queryKeys.union(["compareWindows"]) : queryKeys
+    }
 
-    init(_ reply:Record, target:Target, basis:String, now:Int) throws {
-        guard Set(reply.keys) == queryKeys.union([Self.tokenKey,"basis","expiresAt"]),
+    init(_ reply:Record, target:Target, basis:String, now:Int, compareWindows:Bool = false) throws {
+        guard !Target.logs || !compareWindows,
+              Set(reply.keys) == Self.keys(compareWindows).union([Self.tokenKey,"basis","expiresAt"]),
               metricDigest(basis), reply.str("basis") == basis, teamUUID(reply.str(Self.tokenKey)),
               let start = metricNumber(reply,"from"), let end = metricNumber(reply,"to"),
               let expires = metricNumber(reply,"expiresAt"), end % 1000 == 0,
@@ -131,6 +136,7 @@ struct IncidentSeriesReview<Target: IncidentSeriesTarget> {
               expires <= end + 60_000 else { throw BridgeError.failed }
         self.target = target
         self.basis = basis
+        self.compareWindows = compareWindows
         token = reply.str(Self.tokenKey)
         from = start
         to = end
@@ -141,6 +147,10 @@ struct IncidentSeriesReview<Target: IncidentSeriesTarget> {
     func matches(_ query:Record) -> Bool {
         let sent = query.obj("target")
         let key = Target.logs ? "category" : "metric"
+        if compareWindows {
+            guard let optIn = query["compareWindows"] as? NSNumber, CFGetTypeID(optIn) == CFBooleanGetTypeID(),
+                  optIn.boolValue else { return false }
+        } else if query["compareWindows"] != nil { return false }
         guard let labels = sent["labels"] as? [String:String], labels.count == target.labels.count,
               labels.allSatisfy({ key,value in target.labels[key]?.utf8.elementsEqual(value.utf8) == true })
         else { return false }
@@ -162,7 +172,7 @@ struct IncidentSeriesReview<Target: IncidentSeriesTarget> {
         guard Set(reply.keys) == ["version","basis","expiresAt","query","reading"],
               metricNumber(reply,"version") == 1, reply.str("basis") == basis,
               metricNumber(reply,"expiresAt") == expiresAt, now < expiresAt,
-              Set(query.keys) == queryKeys, matches(query),
+              Set(query.keys) == Self.keys(compareWindows), matches(query),
               metricNumber(reading,"version") == 1, metricDigest(reading.str("stamp")),
               let observed = metricNumber(reading,"observedAt"), to <= observed, observed <= now
         else { throw BridgeError.failed }
@@ -213,19 +223,72 @@ struct LokiReading {
 }
 
 struct PrometheusReading {
-    struct Point:Identifiable {
+    struct Point:Identifiable, Equatable {
         let at:Int
         let value:String
         var id:Int { at }
+
+        init(_ row:Record, after:Int, through:Int) throws {
+            let value = row.str("value")
+            guard Set(row.keys) == ["at","value"], let at = metricNumber(row,"at"),
+                  after < at, at <= through, (1...64).contains(value.utf8.count),
+                  value.range(of:#"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z"#,
+                              options:.regularExpression) != nil, Double(value)?.isFinite == true
+            else { throw BridgeError.failed }
+            self.at = at
+            self.value = value
+        }
     }
     let observedAt, omitted:Int
     let status, reason, stamp:String
-    let gaps:[String]
+    let gaps, windowLines:[String]
     let points:[Point]
+
+    // Points already have a validated ASCII scalar of at most 64 bytes.
+    // Keep exponent digits separate, even when they exceed machine integers.
+    private struct Scalar {
+        let sign, shift:Int
+        let digits:String
+        let exponent:[Int]
+
+        init(_ point:Point) {
+            let parts = point.value.lowercased().split(separator:"e")
+            let coefficient = parts[0].drop(while:{ $0 == "+" || $0 == "-" })
+            let pieces = coefficient.split(separator:".",omittingEmptySubsequences:false)
+            let significant = pieces.joined().drop(while:{ $0 == "0" })
+            sign = significant.isEmpty ? 0 : (point.value.first == "-" ? -1 : 1)
+            shift = significant.count - (pieces.count == 2 ? pieces[1].count : 0)
+            digits = String(significant.reversed().drop(while:{ $0 == "0" }).reversed())
+            let power:Substring = parts.count == 2 ? parts[1] : "0"
+            let multiplier = power.first == "-" ? -1 : 1
+            exponent = power.reversed().compactMap(\.wholeNumberValue).map { multiplier * $0 }
+        }
+
+        func direction(since earlier:Scalar) -> String {
+            if sign != earlier.sign { return sign > earlier.sign ? "higher" : "lower" }
+            if sign == 0 { return "same" }
+            var difference = 0
+            for i in (0..<max(exponent.count,earlier.exponent.count)).reversed() {
+                let current = i < exponent.count ? exponent[i] : 0
+                let prior = i < earlier.exponent.count ? earlier.exponent[i] : 0
+                difference = difference * 10 + current - prior
+                // Remaining digits cannot reverse this lead, even with both
+                // decimal-point shifts (each bounded by the scalar length).
+                if abs(difference) > 128 { break }
+            }
+            difference += shift - earlier.shift
+            if difference == 0 && digits == earlier.digits { return "same" }
+            let larger = difference == 0 ? digits > earlier.digits : difference > 0
+            return larger == (sign > 0) ? "higher" : "lower"
+        }
+    }
 
     init(_ reply:Record, review:PrometheusReview, now:Int) throws {
         let reading = try review.verifiedReading(reply,now:now)
-        guard Set(reading.keys) == ["version","observedAt","status","reason","points","gaps","omitted","stamp"],
+        let comparing = review.compareWindows && reading.str("status") != "unknown"
+        var keys:Set<String> = ["version","observedAt","status","reason","points","gaps","omitted","stamp"]
+        if comparing { keys.insert("windows") }
+        guard Set(reading.keys) == keys,
               let missing = metricNumber(reading,"omitted"),
               let rows = reading["points"] as? [Record], rows.count <= 24, rows.count + missing <= 1024,
               missing == 0 || rows.count == 24,
@@ -241,14 +304,9 @@ struct PrometheusReading {
         gaps = notes
         var checked = [Point](), previous = review.from
         for row in rows {
-            let value = row.str("value")
-            guard Set(row.keys) == ["at","value"], let at = metricNumber(row,"at"),
-                  previous < at, at <= review.to, (1...64).contains(value.utf8.count),
-                  value.range(of:#"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z"#,
-                              options:.regularExpression) != nil, Double(value)?.isFinite == true
-            else { throw BridgeError.failed }
-            checked.append(Point(at:at,value:value))
-            previous = at
+            let point = try Point(row,after:previous,through:review.to)
+            checked.append(point)
+            previous = point.at
         }
         // Keep the original strings. Never infer rates, units or health.
         switch status {
@@ -261,6 +319,70 @@ struct PrometheusReading {
         default: throw BridgeError.failed
         }
         points = checked
+        if comparing {
+            windowLines = try Self.summary(reading.obj("windows"),review,checked,missing)
+        } else { windowLines = [] }
+    }
+
+    private static func summary(_ windows:Record, _ review:PrometheusReview,
+                                _ points:[Point], _ omitted:Int) throws -> [String] {
+        let split = (review.from + review.to) / 2
+        guard let oldest = points.first, metricNumber(windows,"version") == 1,
+              metricNumber(windows,"splitAt") == split, windows.str("statistic") == "last"
+        else { throw BridgeError.failed }
+        typealias Half = (count:Int, gap:Int, first:Int?, last:Point?, line:String)
+        func half(_ name:String, _ from:Int, _ to:Int) throws -> Half {
+            let row = windows.obj(name)
+            let visible = points.filter { from < $0.at && $0.at <= to }
+            guard let count = metricNumber(row,"count"), (visible.count...1024).contains(count),
+                  let gap = metricNumber(row,"maxGapMs"), (1...(to - from)).contains(gap)
+            else { throw BridgeError.failed }
+            let bounds = "\(name.capitalized) · after \(metricUTC(from)) through \(metricUTC(to))"
+            let details = "\n\(count) samples · longest gap including edges \(gap) ms"
+            if count == 0 {
+                guard Set(row.keys) == ["count","maxGapMs"], gap == to - from else { throw BridgeError.failed }
+                return (0,gap,nil,nil,bounds + details + " · no sample")
+            }
+            let last = try Point(row.obj("last"),after:from,through:to)
+            guard Set(row.keys) == ["count","firstAt","last","maxGapMs"],
+                  let first = metricNumber(row,"firstAt"), first > from, last.at - first >= count - 1,
+                  count > 1 || first == last.at,
+                  (visible.isEmpty ? last.at < oldest.at : visible.last == last),
+                  (visible.count == count ? visible.first?.at == first : first < oldest.at)
+            else { throw BridgeError.failed }
+            var known = max(first - from,to - last.at)
+            for (before,after) in zip(visible,visible.dropFirst()) { known = max(known,after.at - before.at) }
+            // Require a feasible omitted prefix, including at least one gap
+            // of the stated size when no known interval reaches that size.
+            let intervals = count - max(visible.count,1)
+            let span = (visible.first?.at ?? last.at) - first
+            guard known <= gap, span >= intervals, span <= intervals * gap,
+                  known == gap || (intervals > 0 && span >= gap + intervals - 1)
+            else { throw BridgeError.failed }
+            return (count,gap,first,last,bounds + details + "\nLast value \(last.value) at \(metricUTC(last.at))")
+        }
+        let earlier = try half("earlier",review.from,split), later = try half("later",split,review.to)
+        guard earlier.count + later.count == points.count + omitted else { throw BridgeError.failed }
+        var keys:Set<String> = ["version","statistic","splitAt","earlier","later","status"]
+        let headline:String, status:String
+        if let last = earlier.last, let first = later.first {
+            if earlier.count < 2 || later.count < 2 || max(earlier.gap,later.gap,first - last.at) > 120_000 {
+                status = "limited"
+                headline = "Comparison limited. Each half needs two samples and no gap over 120 seconds, including across the split."
+            } else {
+                keys.insert("direction")
+                let direction = windows.str("direction")
+                guard let final = later.last, direction == Scalar(final).direction(since:Scalar(last))
+                else { throw BridgeError.failed }
+                status = "comparable"
+                headline = "Later final value · " + direction
+            }
+        } else {
+            status = "unknown"
+            headline = "Comparison unknown. A half has no samples."
+        }
+        guard Set(windows.keys) == keys, windows.str("status") == status else { throw BridgeError.failed }
+        return [headline,earlier.line,later.line,"Uses all returned samples before the display limit. No rate, trend, cause or health inferred."]
     }
 }
 
@@ -331,6 +453,7 @@ private final class MetricSession<Target: IncidentSeriesTarget>: PrivateOverlay 
     var selector = ""
     var labels:[String:String] = [:]
     var rangeSeconds = 300
+    var compareWindows = false
     var window:MetricWindow<Target>?
     var review:IncidentSeriesReview<Target>?
     var reading:SeriesReading?
@@ -351,6 +474,7 @@ private final class MetricSession<Target: IncidentSeriesTarget>: PrivateOverlay 
         selector = ""
         labels = [:]
         rangeSeconds = 300
+        compareWindows = false
         window = nil
         review = nil
         reading = nil
@@ -401,15 +525,18 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
     private func start(_ permission:IncidentSeriesReview<Target>? = nil) {
         guard selection == kind, let pinned = scope, pinned == state.scope, state.pending == nil, state.reading == nil,
               let target = state.target else { return }
+        let compareWindows = !Target.logs && state.compareWindows
         let fields:Record
         if let permission {
             guard state.confirmed, state.review?.token == permission.token, permission.basis == pinned.basis,
-                  permission.target == target, state.window?.current == true,
+                  permission.target == target, permission.compareWindows == compareWindows, state.window?.current == true,
                   let request = permission.readFields(now:metricTime()) else { return }
             fields = request
         } else {
             guard state.window == nil, state.review == nil else { return }
-            fields = ["basis":pinned.basis,"target":target.fields]
+            var request:Record = ["basis":pinned.basis,"target":target.fields]
+            if compareWindows { request["compareWindows"] = true }
+            fields = request
         }
         // Consume the local approval before starting I/O, even on cancellation.
         state.review = nil
@@ -420,7 +547,7 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
         state.pending = Task { @MainActor in
             @MainActor func current() -> Bool {
                 !Task.isCancelled && state.generation == id && scope == pinned && state.scope == pinned &&
-                    selection == kind && state.target == target && state.window?.current != false
+                    selection == kind && state.target == target && state.compareWindows == compareWindows && state.window?.current != false
             }
             defer {
                 if state.generation == id {
@@ -444,7 +571,8 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
                     if Target.logs { reply = try await model.rpc("incident.logReview",fields,scoped:true) }
                     else { reply = try await model.rpc("incident.metricReview",fields,scoped:true) }
                     guard current() else { return }
-                    let review = try IncidentSeriesReview(reply,target:target,basis:pinned.basis,now:metricTime())
+                    let review = try IncidentSeriesReview(reply,target:target,basis:pinned.basis,now:metricTime(),
+                                                          compareWindows:compareWindows)
                     guard review.to >= started / 1000 * 1000,
                           review.expiresAt <= (snapshot.validUntil ?? Int.max) else { throw BridgeError.failed }
                     state.window = MetricWindow(review)
@@ -509,6 +637,10 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
                 Text(verbatim:window.target.expression).font(.callout.monospaced())
                 Text(verbatim:"After \(metricUTC(window.from)) through \(metricUTC(window.to))")
                     .font(.caption.monospacedDigit())
+                if state.compareWindows {
+                    Text(verbatim:"Compare the last reported sample in each half locally. The earlier half includes " +
+                         metricUTC((window.from + window.to) / 2) + ". No additional GET.")
+                }
                 Text(verbatim:"GET " + window.target.endpoint(to:window.to))
                     .font(.caption.monospaced()).fixedSize(horizontal:false,vertical:true)
                 Text(verbatim:"Clears at " + metricUTC(window.expiresAt)).font(.caption).foregroundStyle(.secondary)
@@ -573,6 +705,10 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
             Picker("Range",selection:$edit.rangeSeconds) {
                 ForEach([300,900,1800,3600],id:\.self) { seconds in Text("\(seconds/60) minutes").tag(seconds) }
             }.pickerStyle(.segmented)
+            if !Target.logs {
+                Toggle("Compare the final sample in each half",isOn:$edit.compareWindows)
+                    .accessibilityIdentifier("rig.incident.metric.compare")
+            }
             let review = Button("Review exact GET") { start() }.disabled(state.target == nil)
             if Target.logs { review.accessibilityIdentifier("rig.incident.log.review") }
             else { review.accessibilityIdentifier("rig.incident.metric.review") }
@@ -603,6 +739,16 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
                   systemImage:"exclamationmark.shield").font(.headline)
             Text(verbatim:result.reason)
             Text(verbatim:"Observed " + metricUTC(result.observedAt)).font(.caption.monospacedDigit())
+            if !result.windowLines.isEmpty {
+                VStack(alignment:.leading,spacing:8) {
+                    ForEach(result.windowLines.indices,id:\.self) { i in
+                        Text(verbatim:result.windowLines[i])
+                            .font(i == 0 ? .headline : .callout.monospacedDigit())
+                            .fixedSize(horizontal:false,vertical:true)
+                    }
+                }.padding(10).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+                    .accessibilityIdentifier("rig.incident.metric.windows")
+            }
             ForEach(result.gaps.indices,id:\.self) { i in
                 Text(verbatim:result.gaps[i]).foregroundStyle(.orange)
             }

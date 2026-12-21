@@ -317,13 +317,38 @@ private struct PlaybookSessionView:View {
     @State private var goal = ""
     @State private var confirming = false
     @State private var stopping = false
+    @State private var panelEntity = UUID()
 
+    private var checkPanel:@MainActor (AdaptiveClient) async throws -> Bool {
+        let key = run.runId, revision = run.revision, token = run.reviewToken, status = run.status
+        return { client in
+            let reply = try await client.call("playbook.get",["runId":key],task:true)
+            let live = try decodePlaybook(PlaybookRun.self,reply)
+            return live.valid && live.status != .stopped && live.status == status &&
+                live.runId == key && live.revision == revision && live.reviewToken == token
+        }
+    }
     private var selectedGoal:PlaybookRun.Goal? { run.goals.first { $0.goalId == goal } }
     private var progress:String {
         let required = run.definition.steps.filter(\.required)
         let recorded = Set(run.progress.filter { $0.state == .recorded }.map(\.stepId))
         let done = required.filter { recorded.contains($0.id) }.count
         return "\(done) of \(required.count) required steps recorded"
+    }
+    private var panelEvidence:PanelEvidence {
+        let left = zip(run.definition.steps,run.progress).filter { step,row in step.required && row.state != .recorded }.count
+        let state:PanelEvidence.State
+        if pending { state = .pending }
+        else if run.progress.contains(where:{ $0.state == .stale }) { state = .stale }
+        else { state = run.status == .complete ? .complete : .open }
+        return PanelEvidence(state:state,count:run.definition.steps.count,attention:left)
+    }
+    private func panelStatus(_ fact:PanelEvidence) -> String {
+        let state = fact.state == .pending ? "Decision pending" :
+            fact.state == .stale ? "Evidence changed" : run.status.rawValue.capitalized
+        let total = fact.count == 1 ? "1 step" : "\(fact.count) steps"
+        let left = fact.attention == 1 ? "1 required step left" : "\(fact.attention) required steps left"
+        return state + " · " + total + " · " + left
     }
     private func select(_ id:String = "",_ verb:PlaybookRun.Decision = .record) {
         stepId = id
@@ -345,11 +370,16 @@ private struct PlaybookSessionView:View {
                 }
             }
             Text(verbatim:run.definition.name).font(.title3.bold())
-            Text(verbatim:"\(run.status.rawValue.capitalized) · Template revision \(run.templateRevision) · \(progress)")
-                .font(.callout).foregroundStyle(.secondary)
             if run.status == .stopped {
+                Text(verbatim:"Stopped · Template revision \(run.templateRevision) · \(progress)")
+                    .font(.callout).foregroundStyle(.secondary)
                 Text("Read only. Evidence is assessed against current references. These statuses can change after the checklist stops.")
             } else {
+                let fact = panelEvidence
+                Text(verbatim:"Template revision \(run.templateRevision) · \(progress)")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text(verbatim:panelStatus(fact))
+                    .font(.callout.bold()).panelVoiceEvidence(fact,entity:panelEntity,recheck:checkPanel)
                 Text("This checklist keeps the version you started. Completion covers required steps only. Recording evidence runs no tests or external actions.")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -382,7 +412,14 @@ private struct PlaybookSessionView:View {
                 Text(verbatim:row.state.name).font(.callout.bold())
                     .foregroundStyle(row.state == .stale ? Color.orange : Color.primary)
             }
-            Text(verbatim:step.prompt)
+            if run.status != .stopped, let i = run.progress.firstIndex(where:{ $0.stepId == row.stepId }) {
+                PanelDisclosure(page:.playbooks,title:"Step \(i+1) of \(run.progress.count) · Prompt",
+                                fact:panelEvidence,entity:panelEntity,position:i+1) {
+                    Text(verbatim:step.prompt)
+                }.accessibilityIdentifier("rig.playbook.promptDisclosure")
+            } else {
+                Text(verbatim:step.prompt)
+            }
             Text(verbatim:(step.required ? "Required" : "Optional") + " · " + step.evidenceTitle)
                 .font(.callout).foregroundStyle(.secondary)
             if !step.after.isEmpty {

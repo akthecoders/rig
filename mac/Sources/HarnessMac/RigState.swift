@@ -212,7 +212,8 @@ final class RigState {
     var choices = [Record]()
     var lastPrompt = ""
     var question = ""
-    var answer = ""
+    private(set) var answerDetails:[String] = []
+    var answer = "" { didSet { answerDetails = [] } }
     var turn = ""
     private var requests: [(scope:String, text:String)] = []
     var recentRequests: [String] { requests.filter { $0.scope == activeProject }.map { $0.text } }
@@ -631,6 +632,12 @@ final class RigState {
         turn = response.str("turnId")
         choices = response.rows("choices")
         answer = response.str("summary")
+        // Keep expanded detail out of model history and spoken summaries.
+        if response.str("intent") == "context", response.str("chat") == "never",
+           response["contextual"] as? Bool == true, selected {
+            answerDetails = response.rows("sections").map { $0.str("summary") }
+                .filter { !$0.isEmpty && !answer.contains($0) }
+        }
         answerRevision = modelRevision
         privateAnswer = response["contextual"] as? Bool == true || !choices.isEmpty
         inference = false

@@ -66,7 +66,8 @@ final class AdaptiveClient: Identifiable {
             model.capabilities.contains(p.capability) && (p == .research || (p == .context ? !project.isEmpty : work))
         }
     }
-    let panelVoice: AdaptivePanelVoice?
+    private(set) var panelVoice: AdaptivePanelVoice?
+    let orientation = PanelOrientation()
     @ObservationIgnored private weak var host: NSWindow?
     @ObservationIgnored private var pending: Task<Void,Never>?
     @ObservationIgnored weak var folderPanel: NSOpenPanel?
@@ -108,18 +109,38 @@ final class AdaptiveClient: Identifiable {
 
     func keyChanged(_ window:NSWindow?) {
         keyID = window.map(ObjectIdentifier.init)
+        guard let window, let panel = host?.attachedSheet else { return }
+        if window === panel {
+            orientation.cover(panel.attachedSheet != nil,panelVoice)
+        } else if window.sheetParent === panel || window.parent === panel {
+            orientation.cover(true,panelVoice)
+        }
+    }
+
+    func nestedSheet(_ parent:NSWindow?,open:Bool) {
+        guard let parent, parent === host?.attachedSheet else { return }
+        orientation.cover(open,panelVoice)
     }
 
     // Choosers and nested dialogs can belong to this workspace without
     // being the exact sheet that received the one-time microphone handoff.
-    func directSheet(_ window:NSWindow, request:CommandPanelRequest) -> Bool {
-        guard current, let host, request.window == ObjectIdentifier(host), host.attachedSheet === window,
+    func directSheet(_ window:NSWindow,request:CommandPanelRequest?,page expected:AdaptivePage,selection:AdaptiveSelection) -> Bool {
+        guard current, let host, host.attachedSheet === window,
               window.sheetParent === host, window.attachedSheet == nil, window === NSApp.keyWindow,
               window.isKeyWindow, window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
-              folderPanel == nil, initial == request.page, page == initial, availablePages.contains(page),
-              request.selection.project == project,
-              request.selection.work == work else { return false }
-        return true
+              folderPanel == nil, !orientation.blocked, page == expected, availablePages.contains(page),
+              selection.project == project, selection.work == work else { return false }
+        if let request {
+            return request.window == ObjectIdentifier(host) && initial == request.page && page == initial &&
+                request.selection == selection
+        }
+        return PanelEvidence.pages.contains(page.panelID)
+    }
+
+    func askAboutPanel(_ route:PanelAudioRoute,selecting:AdaptivePage? = nil,preview:PanelRegion.Choice? = nil) {
+        guard let session = AdaptivePanelVoice.oneQuestion(self,route:route,selecting:selecting,preview:preview) else { return }
+        orientation.resetNotice()
+        panelVoice = session
     }
 
     var current: Bool {
@@ -166,6 +187,7 @@ final class AdaptiveClient: Identifiable {
 
 struct AdaptiveWorkspace: View {
     let client: AdaptiveClient
+    @State private var preview = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.dismiss) private var dismiss
     private var guiding: Bool { client.panelVoice?.presented == true }
@@ -184,6 +206,21 @@ struct AdaptiveWorkspace: View {
                 }
                 Spacer()
                 if client.busy { ProgressView().controlSize(.small) }
+                if !guiding, client.current, !client.orientation.blocked {
+                    if preview {
+                        Button("Close preview") { preview = false }
+                            .accessibilityIdentifier("rig.panelPreview.close")
+                    } else if PanelRegion.supported(client) {
+                        Button("Preview status",systemImage:"rectangle.dashed") { preview = true }
+                            .accessibilityIdentifier("rig.panelPreview.open")
+                            .help("Choose a visible region for a local preview. Private text stays hidden.")
+                            .disabled(client.busy)
+                    } else {
+                        Image(systemName:"rectangle.slash").foregroundStyle(.secondary)
+                            .accessibilityLabel("Status preview unavailable. No screenshot is taken.")
+                            .help("Status preview is limited to private Research, Delivery and Playbooks. Rig takes no screenshots.")
+                    }
+                }
                 Button("Close",action:close)
                     .keyboardShortcut(guiding ? nil : KeyboardShortcut.cancelAction).panelVoiceClose(close)
             }
@@ -206,8 +243,18 @@ struct AdaptiveWorkspace: View {
                     ForEach(client.availablePages) { p in Text(p.rawValue).tag(p) }
                 }.pickerStyle(.segmented).labelsHidden().disabled(client.busy || guiding).panelVoiceControl(.panels)
             }
+            if client.current, let message = client.orientation.message {
+                Text(verbatim:message).font(.callout).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("rig.panelVoice.orientation")
+            }
             if let session = client.panelVoice, session.presented {
-                PanelVoiceBar(session:session,client:client)
+                PanelVoiceBar(session:session,client:client).id(ObjectIdentifier(session))
+            } else if preview, client.current, !client.orientation.blocked, PanelRegion.supported(client) {
+                PanelRegionPreview(client:client)
+            } else if PanelEvidence.pages.contains(page.panelID), client.current, !client.orientation.blocked,
+                      client.model.capabilities.contains("panelVoice.v1"),
+                      client.model.capabilities.contains("panelEvidence.v1") {
+                PanelEvidenceInvitation(client:client)
             }
             if client.current && !client.message.isEmpty { Text(verbatim:client.message).foregroundStyle(.orange).accessibilityAddTraits(.updatesFrequently) }
             Divider()
@@ -229,8 +276,24 @@ struct AdaptiveWorkspace: View {
             }
         }.padding(22).frame(minWidth:610,idealWidth:770,minHeight:465,idealHeight:630)
         .environment(client.panelVoice)
-        .onChange(of:page) { _,_ in client.panelVoice?.stop() }
-        .onChange(of:enabled) { _,active in if !active { client.panelVoice?.stop() } }
+        .environment(client.orientation)
+        .onChange(of:page) { _,_ in
+            preview = false
+            client.orientation.resetNotice()
+            client.orientation.interrupt(.selection,client.panelVoice)
+        }
+        .onChange(of:guiding || client.orientation.blocked || !client.current || !PanelRegion.supported(client)) {
+            _,blocked in if blocked { preview = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.willBeginSheetNotification)) {
+            client.nestedSheet($0.object as? NSWindow,open:true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didEndSheetNotification)) {
+            client.nestedSheet($0.object as? NSWindow,open:false)
+        }
+        .onChange(of:enabled) { _,active in
+            if !active { client.orientation.interrupt(.focus,client.panelVoice) }
+        }
         .privacySensitive()
         .onDisappear { client.close() }
     }
@@ -973,6 +1036,9 @@ struct AdaptiveGoalsView: View {
             }
         }
         Color.clear.frame(height:0).onAppear { c.perform { try await load() } }
-            .confirmationDialog("Stop this goal?",isPresented:$confirmStop) { Button("Stop goal",role:.destructive) { mutate("stop") } }
+            .confirmationDialog("Stop this goal?",isPresented:$confirmStop) {
+                Button("Stop goal",role:.destructive) { mutate("stop") }
+            } message: { Text(verbatim:PanelConfirmation.stopGoal.message) }
+            .panelConfirmation(.stopGoal,open:confirmStop,client:c)
     }
 }

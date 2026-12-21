@@ -9,6 +9,9 @@ struct SourceFileEntry: Identifiable {
     let id, name, kind, revision, draftRevision, baseDigest: String
     let hasDraft, changed, conflict: Bool
     var voiceBasis:[String] { [id, revision, draftRevision] }
+    @MainActor func screenBasis(_ model:RigState) -> [String] {
+        [model.context,model.source,model.work.str("workItemId"),model.work.str("taskId"),model.session] + voiceBasis
+    }
 
     init?(_ row: Record) {
         id = row.str("fileId"); name = row.str("name"); kind = row.str("kind")
@@ -135,6 +138,7 @@ final class SourceFileState {
     var selected: String { location.selected }
     var dirty: Bool { file.map { !sameBytes(text,$0.text) } ?? false }
     var hasPendingChanges: Bool { dirty || needsRecheck }
+    var screenBasis:[String] { scope + (file?.entry.voiceBasis ?? []) }
 
     func closeScope() {
         if !scope.isEmpty {
@@ -637,17 +641,18 @@ struct SourceFilesView: View {
                     ScrollView([.horizontal,.vertical]) {
                         Text(verbatim:compared.patch.isEmpty ? "No saved changes." : compared.patch)
                             .font(.system(.body,design:.monospaced)).textSelection(.enabled)
+                            .voiceControl(.sourceDiff,basis:state.screenBasis)
                             .frame(maxWidth:.infinity,alignment:.leading).padding(10)
-                    }.voiceControl(.sourceDiff,basis:file.entry.voiceBasis)
+                    }
                         .simultaneousGesture(TapGesture().onEnded { voiceScreen?.remember("sourceDiff",model:model) })
                 } else {
                     PlainSourceEditor(text:Binding(get:{state.text},set:{ value in
                         if state.file?.entry.voiceBasis == file.entry.voiceBasis { state.text = value }
                     }),selection:Binding(get:{state.selection},set:{ value in
                         if state.file?.entry.voiceBasis == file.entry.voiceBasis { state.selection = value }
-                    }),label:file.entry.name,
+                    }),label:file.entry.name,screenBasis:state.screenBasis,
                                       onFocus:{ voiceScreen?.remember("sourceEditor",model:model) })
-                        .id(file.entry.id).frame(minHeight:110).voiceControl(.sourceEditor,basis:file.entry.voiceBasis)
+                        .id(file.entry.id).frame(minHeight:110)
                 }
                 if state.needsRecheck || file.entry.conflict {
                     Button(state.needsRecheck ? "Check saved version" : "Review changed base") {
@@ -818,9 +823,11 @@ private struct ImportSourceFile: View {
 /// AppKit holds the editor's text and ranges directly. Swift String equality
 /// can fold canonically equivalent Unicode, so draft comparisons use UTF-8.
 private struct PlainSourceEditor: NSViewRepresentable {
+    @Environment(\.voiceScreen) private var voiceScreen
     @Binding var text: String
     @Binding var selection: NSRange
     let label: String
+    var screenBasis:[String]? = nil
     var onFocus: (() -> Void)? = nil
 
     final class Editor: NSTextView {
@@ -849,8 +856,8 @@ private struct PlainSourceEditor: NSViewRepresentable {
         }
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeNSView(context:Context) -> NSScrollView {
-        let scroll = NSScrollView()
+    func makeNSView(context:Context) -> VoiceSourceViewport {
+        let scroll = VoiceSourceViewport()
         scroll.borderType = .bezelBorder
         scroll.hasVerticalScroller = true
         let editor = Editor(frame:scroll.contentView.bounds)
@@ -871,12 +878,13 @@ private struct PlainSourceEditor: NSViewRepresentable {
         editor.delegate = context.coordinator
         return scroll
     }
-    func updateNSView(_ scroll:NSScrollView,context:Context) {
+    func updateNSView(_ scroll:VoiceSourceViewport,context:Context) {
         guard let editor = scroll.documentView as? Editor else { return }
         context.coordinator.parent = self
         editor.onFocus = onFocus
         editor.identifier = onFocus == nil ? nil : NSUserInterfaceItemIdentifier("rig.localSourceEditor")
         editor.setAccessibilityLabel(label)
+        defer { scroll.bind(screenBasis == nil ? nil : voiceScreen,basis:screenBasis ?? []) }
         guard !sameBytes(editor.string,text) || editor.selectedRange() != selection else { return }
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
@@ -885,5 +893,8 @@ private struct PlainSourceEditor: NSViewRepresentable {
         let start = min(length,selection.location)
         editor.setSelectedRange(NSRange(location:start,length:min(selection.length,length-start)))
         if selection.length > 0 { editor.scrollRangeToVisible(editor.selectedRange()) }
+    }
+    static func dismantleNSView(_ scroll:VoiceSourceViewport,coordinator:Coordinator) {
+        scroll.bind(nil,basis:[])
     }
 }

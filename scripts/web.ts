@@ -62,6 +62,17 @@ async function rpc(q:Data,central:boolean,signal?:AbortSignal){
   if(central&&typeof projectId==='string'&&op==='team.list')return transientBoard(input,projectId);
   if(central&&typeof projectId==='string'&&['team.assign','team.handoff','team.propose','team.promote','team.withdraw','team.pattern'].includes(op))
     return invoke(op,input,projectId);
+  if(op==='sync.status'&&central&&projectId===undefined){
+    only(input,'contextId report limitMs');
+    if(input.report!=='recovery')throw Error('Select the connection report.');
+    // The unrestricted device status includes a private journal. This
+    // bridge returns only the explicit, identity-free diagnostic view.
+    const result=await invoke(op,input);
+    only(result,'version source heading lines');
+    if(result.version!==1||result.source!=='sync/open'||typeof result.heading!=='string'||
+      !Array.isArray(result.lines)||!result.lines.every(item=>typeof item==='string'))throw Error('Report unavailable.');
+    return result;
+  }
   if(op==='sync.start'&&central)return invoke(op,input);
   if(op==='project.add'){
     only(input,'name root contextId');

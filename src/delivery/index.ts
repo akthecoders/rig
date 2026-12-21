@@ -395,6 +395,14 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(exact.requirement&&exact.requirement.fileId!==ticketId&&workspace.open(exact.requirement.fileId).kind==='ticket')return;
     return {pin:digest(['journey.testing.v1',scope,deliveryId,proof])};
   }
+  function listItems(){
+    const rows=db.prepare(`SELECT e.delivery_id,e.revision,e.action FROM adaptive_delivery_events e WHERE ${where}
+      AND e.revision=(SELECT max(s.revision) FROM adaptive_delivery_events s WHERE s.project_id=e.project_id
+        AND s.work_item_id=e.work_item_id AND s.task_id=e.task_id AND s.session_id=e.session_id
+        AND s.principal_id=e.principal_id AND s.delivery_id=e.delivery_id)
+      ORDER BY e.created_at DESC,e.delivery_id`).all(...scope);
+    return rows.map(row=>({deliveryId:row.delivery_id,revision:String(row.revision),lastAction:row.action}));
+  }
   function requireCapacity(){
     const count=db.prepare('SELECT count(*) AS n FROM adaptive_delivery_events WHERE '+where+' AND revision=1').get(...scope)?.n;
     if(Number(count)>=32)fail(413,'Delivery bundle limit reached for this session.');
@@ -402,15 +410,8 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
   function handle(op:string,a:Data,resultVersion:1|2=2,legacyFileId?:string):Data {
     if(op==='delivery.designList')return designList(db,p,ctx);
     if(op==='delivery.designRead')return designRead(db,p,ctx,a.documentId,a.documentRevision);
-    if(op==='delivery.list'){
-      const rows=db.prepare(`SELECT e.delivery_id,e.revision,e.action FROM adaptive_delivery_events e WHERE ${where}
-        AND e.revision=(SELECT max(s.revision) FROM adaptive_delivery_events s WHERE s.project_id=e.project_id
-          AND s.work_item_id=e.work_item_id AND s.task_id=e.task_id AND s.session_id=e.session_id
-          AND s.principal_id=e.principal_id AND s.delivery_id=e.delivery_id)
-        ORDER BY e.created_at DESC,e.delivery_id`).all(...scope);
-      return {schemaVersion:1,items:rows.map(row=>({deliveryId:row.delivery_id,revision:String(row.revision),lastAction:row.action})),
-        predecessors:reviewedPredecessors(db,scope,currentParent)};
-    }
+    if(op==='delivery.list')return {schemaVersion:1,items:listItems(),
+      predecessors:reviewedPredecessors(db,scope,currentParent)};
     if(op==='delivery.changeOpen'||op==='delivery.changePreview'||op==='delivery.changeSave'){
       const design=a.design===undefined?undefined:designSelection(db,p,ctx,a.design);
       const requirement=a.requirementFileId===undefined?undefined:selectedRequirement(a.requirementFileId);
@@ -779,5 +780,5 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     return {pull,pipelineText};
   }
   // Only verified checkpoint replay selects the legacy reconciliation path.
-  return {handle:(op:string,a:Data)=>handle(op,a),testingProof,pullReview};
+  return {handle:(op:string,a:Data)=>handle(op,a),listItems,testingProof,pullReview};
 }

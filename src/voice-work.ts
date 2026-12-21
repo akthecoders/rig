@@ -609,7 +609,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
           return {summary:current.summary,...(detail&&{detail})};
         }
       }
-      const book=await voicePlaybooks(work,projects.find(x=>x.id===p)?.lab===true);
+      const book=await voicePlaybooks(work,projects.find(x=>x.id===p)?.lab===true,task);
       if(book)return book;
       if(asksForSuggestion(work.command)){
         // Keep learned actions out of replay and subsequent model context.

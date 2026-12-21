@@ -54,6 +54,7 @@ struct RigWorkspace: View {
     private var adaptive: AdaptiveClient? { adaptiveSheet?.client }
     @State private var adaptiveHost = AdaptiveWindowReference()
     @State private var settings = false
+    @State private var teamConnection: TeamConnectionScope?
     @State private var navigationReview: NavigationReview?
     @State private var switchContext: SwitchContext?
     @State private var displayedSwitch: WorkspaceSwitch?
@@ -66,6 +67,10 @@ struct RigWorkspace: View {
     private let launchTarget: TaskWindowTarget?
     private var canGuide: Bool { !home && GuideScope(model:m) != nil }
     private var canAttachFixture: Bool { canGuide && m.capabilities.contains("macWebGuide.v1") }
+    private var connectionAvailable: Bool {
+        !voiceWork.presented && !commands.presented && !guiding && !settings && adaptive == nil &&
+            importedTeaching == nil && navigationReview == nil && switchContext == nil
+    }
     private var switchInTask: Bool { canGuide && companion && (m.activeProject.isEmpty || m.activeProject == m.source) }
 
     private var currentSwitchContext: SwitchContext {
@@ -644,26 +649,47 @@ struct RigWorkspace: View {
         if navigationReview == proposal { dismissNavigation() }
     }
 
+    // Keep the right discussion column and split-pane source editor clear.
+    // For the fixture chart, first try the full prompt in another corner.
+    // Only shorten a scrollable prompt when its review controls are absent.
+    private func promptPlacement(_ size:CGSize, chart:CGRect?) -> (alignment:Alignment, height:CGFloat?) {
+        if !m.body.isEmpty || (!home && !focus && m.taskTab == "files") { return (.topLeading,nil) }
+        guard let chart, chart.intersects(CGRect(origin:.zero,size:size)) else { return (.topTrailing,nil) }
+        let width:CGFloat = commands.presented ? 420 : 430
+        let height:CGFloat = commands.presented ? 560 : 440
+        let above = chart.minY - 18, below = size.height - chart.maxY - 18
+        if above >= height || size.width - chart.maxX >= width + 18 { return (.topTrailing,nil) }
+        if chart.minX >= width + 18 { return (.topLeading,nil) }
+        if below >= height { return (.bottomTrailing,nil) }
+        let compact = commands.presented ? commands.review.isEmpty : voiceWork.stage == .running && voiceWork.review.isEmpty
+        let available = max(above,below)
+        guard compact, available >= (commands.presented ? 310 : 230) else { return (.topTrailing,nil) }
+        return (above >= below ? .topTrailing : .bottomTrailing,available)
+    }
+
     private var activeContent: some View {
         content
         .environment(\.voiceScreen, voiceWork.screen)
         .disabled(voiceWork.presented || commands.presented)
         .accessibilityHidden(voiceWork.presented || commands.presented)
-        .overlay(alignment: .topTrailing) {
-            if commands.presented {
-                ZStack(alignment:.topTrailing) {
-                    Color.black.opacity(0.16).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
-                    PrivateCommands(session:commands, workspace:{ !home }, navigate:applyVoiceView)
+        .overlayPreferenceValue(VoiceChartAnchor.self) { anchor in
+            if commands.presented || voiceWork.presented {
+                GeometryReader { proxy in
+                    let placement = promptPlacement(proxy.size,chart:anchor.map { proxy[$0] })
+                    ZStack(alignment:placement.alignment) {
+                        Color.black.opacity(0.16).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+                        Group {
+                            if commands.presented {
+                                PrivateCommands(session:commands, workspace:{ !home }, navigate:applyVoiceView)
+                            } else {
+                                VoiceWorkspace(session: voiceWork, workspace: { !home }, navigate: applyVoiceView,
+                                               openEditor: openVoiceProposal)
+                            }
+                        }
                         .voicePanelCover(voiceWork.screen)
+                        .frame(maxHeight:placement.height)
                         .padding(14)
-                }
-            } else if voiceWork.presented {
-                ZStack(alignment: .topTrailing) {
-                    Color.black.opacity(0.16).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
-                    VoiceWorkspace(session: voiceWork, workspace: { !home }, navigate: applyVoiceView,
-                                   openEditor: openVoiceProposal)
-                        .voicePanelCover(voiceWork.screen)
-                        .padding(14)
+                    }
                 }
             }
         }
@@ -812,6 +838,9 @@ struct RigWorkspace: View {
         }
         .sheet(isPresented: $settings, onDismiss: { Task { await refreshVoiceSettings() } }) {
             NativeSettingsSheet(onReview: reviewSettingsTarget)
+        }
+        .sheet(item:$teamConnection) { scope in
+            TeamConnection(model:m,scope:scope,available:{ teamConnection?.id == scope.id && connectionAvailable })
         }
         .sheet(isPresented:Binding(get:{ !m.choiceTask.isEmpty },set:{ if !$0 { m.dismissSessionChoices() } })) {
             sessionPicker
@@ -993,6 +1022,14 @@ struct RigWorkspace: View {
                            systemImage:"pin",action:savePreferredProject)
                 }
                 Button("Manage projects…",systemImage:"folder.badge.gearshape") { m.legacy = true }
+                if m.capabilities.contains("serviceRecovery.v1") {
+                    Button("Team connection…",systemImage:"network") {
+                        guard teamConnection == nil, connectionAvailable, m.guide.foreground,
+                              let keys = TeamConnectionScope.current(m) else { return }
+                        teamConnection = TeamConnectionScope(keys:keys)
+                    }.disabled(!connectionAvailable || TeamConnectionScope.current(m) == nil)
+                        .accessibilityIdentifier("rig.teamConnection.open")
+                }
                 Button("Refresh inbox",systemImage:"arrow.clockwise") {
                     m.run { try await m.inbox(); try await m.refreshBriefing() }
                 }

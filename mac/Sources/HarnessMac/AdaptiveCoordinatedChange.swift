@@ -298,7 +298,8 @@ struct AdaptiveCoordinatedChangeView: View {
                 Button("Discard proposed changes", role: .destructive) {
                     leave(intent)
                 }
-            }
+            } message: { _ in Text(verbatim:PanelConfirmation.discardProposal.message) }
+            .panelConfirmation(.discardProposal,open:exitIntent != nil,client:c)
     }
 
     private var chooseFiles: some View {

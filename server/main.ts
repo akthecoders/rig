@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {FixtureLedger} from './ledger.ts';
 import {authorized,Denied,validLabel,type Identity} from './team-access.ts';
-import {postgresStore} from './team-state.ts';
+import {postgresStore,TeamConnectionUnavailable} from './team-state.ts';
 import {fixtureReadiness,initializeFixtureOrganizations} from './readiness.ts';
 import {sweepFixture,teamFixture} from './teams.ts';
 import {InvestigationFixture} from './team-investigation.ts';
@@ -157,6 +157,8 @@ const server=createServer(async(req,res)=>{
         const result=await teams.execute(enrollment.actor,path.pathname.slice(4),body);
         return reply(200,{version:2,requestId:body.requestId,ok:true,result});
       }catch(err){
+        if(path.pathname==='/v2/sync/open'&&err instanceof TeamConnectionUnavailable&&id(body?.requestId))
+          return reply(503,{version:2,requestId:body.requestId,ok:false,error:{code:'SERVICE_UNAVAILABLE',retryable:false}});
         if(!(err instanceof Denied))throw err;
         return reply(err.status,{version:2,requestId:id(body?.requestId)?body.requestId:undefined,ok:false,
           error:{code:err.message,retryable:false}});

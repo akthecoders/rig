@@ -128,10 +128,105 @@ struct VoiceScreenObservation: Equatable {
     }
 }
 
+// The registered view, its clips and the prompt are measured in the same
+// window coordinates. Only walk ancestors of Rig's own registered views.
+struct VoiceViewport {
+    let frame, visible:NSRect
+
+    init(frame:NSRect,visible:NSRect) {
+        self.frame = frame
+        self.visible = frame.intersection(visible)
+    }
+
+    @MainActor init?(_ view:NSView, in owner:NSWindow) {
+        guard view.window === owner, let root = owner.contentView, let screen = owner.screen,
+              !view.bounds.isEmpty, !view.visibleRect.isEmpty else { return nil }
+        var clip = view.convert(view.visibleRect,to:nil).intersection(owner.convertFromScreen(screen.visibleFrame))
+        var node = view, depth = 0
+        while true {
+            guard depth < 96, node.window === owner, !node.isHidden,
+                  node.alphaValue > 0, node.boundsRotation == 0, node.frameRotation == 0 else { return nil }
+            if node === root || node is NSClipView || node.clipsToBounds {
+                clip = clip.intersection(node.convert(node.bounds,to:nil))
+            }
+            if node === root { break }
+            guard let parent = node.superview else { return nil }
+            node = parent
+            depth += 1
+        }
+        self.init(frame:view.convert(view.bounds,to:nil),visible:clip)
+        guard !visible.isEmpty, !visible.isInfinite else { return nil }
+    }
+
+    func exposes(_ rect:NSRect, behind cover:NSRect?) -> Bool {
+        !rect.isEmpty && visible.insetBy(dx:-0.5,dy:-0.5).contains(rect) && cover?.intersects(rect) != true
+    }
+
+    func complete(behind cover:NSRect?) -> Bool {
+        frame.width >= 8 && frame.height >= 8 && exposes(frame,behind:cover)
+    }
+
+    // A large editor or scrollable comparison may extend outside the window.
+    // Require a contiguous readable patch beside, above or below the prompt.
+    func readable(behind cover:NSRect?) -> Bool {
+        guard frame.width >= 12, frame.height >= 12 else { return false }
+        let width = min(frame.width,96) - 0.5, height = min(frame.height,36) - 0.5
+        guard visible.width >= width, visible.height >= height else { return false }
+        guard let cover, visible.intersects(cover) else { return true }
+        return max(cover.minX - visible.minX,visible.maxX - cover.maxX) >= width ||
+            max(cover.minY - visible.minY,visible.maxY - cover.maxY) >= height
+    }
+}
+
+// Registered only by the saved-file editor, never paste or merge fields.
+final class VoiceSourceViewport: NSScrollView {
+    fileprivate weak var registry: VoiceScreenRegistry?
+    fileprivate var basis = [String]()
+
+    func bind(_ next:VoiceScreenRegistry?, basis:[String]) {
+        if registry !== next { registry?.editors.remove(self) }
+        registry = next
+        self.basis = basis
+        next?.editors.add(self)
+    }
+
+    func shows(_ cursor:NSRange, length:Int, in owner:NSWindow, behind cover:NSRect?) -> Bool {
+        guard cursor.location >= 0, cursor.location <= length, cursor.length >= 0, cursor.length <= length - cursor.location,
+              let editor = documentView as? NSTextView, editor.enclosingScrollView === self,
+              editor.identifier?.rawValue == "rig.localSourceEditor",
+              let port = VoiceViewport(contentView,in:owner),
+              let viewport = VoiceViewport(editor,in:owner), !editor.hasMarkedText(),
+              editor.selectedRanges.count == 1, editor.selectedRange() == cursor,
+              editor.textStorage?.length == length else { return false }
+        if cursor.length == 0 { return port.readable(behind:cover) }
+        guard cursor.length <= 6000, let layout = editor.layoutManager,
+              let container = editor.textContainer, container.textView === editor,
+              layout.textContainers.count == 1, layout.textContainers.first === container else { return false }
+        var actual = NSRange()
+        let glyphs = layout.glyphRange(forCharacterRange:cursor,actualCharacterRange:&actual)
+        guard actual == cursor, glyphs.location != NSNotFound, glyphs.length > 0 else { return false }
+        let origin = editor.textContainerOrigin
+        var index = glyphs.location
+        while index < NSMaxRange(glyphs) {
+            var line = NSRange()
+            _ = layout.lineFragmentRect(forGlyphAt:index,effectiveRange:&line)
+            let run = NSIntersectionRange(glyphs,line)
+            guard run.location == index, run.length > 0 else { return false }
+            let rect = layout.boundingRect(forGlyphRange:run,in:container).offsetBy(dx:origin.x,dy:origin.y)
+            let area = editor.convert(rect,to:nil)
+            guard viewport.exposes(area,behind:cover), port.exposes(area,behind:cover) else { return false }
+            index = NSMaxRange(run)
+        }
+        return true
+    }
+}
+
 @MainActor final class VoiceScreenRegistry {
     private let markers = NSHashTable<VoiceScreenMarker.Marker>.weakObjects()
+    fileprivate let editors = NSHashTable<VoiceSourceViewport>.weakObjects()
+    fileprivate let panels = NSHashTable<VoicePanelCover.Cover>.weakObjects()
     private weak var owner: NSWindow?
-    fileprivate weak var panel: NSView?
+    private weak var frozenOwner:NSWindow?
     private weak var previousResponder: NSView?
     private var previousScope = [String]()
     private var lastFocus = "workspace"
@@ -144,16 +239,10 @@ struct VoiceScreenObservation: Equatable {
         if owner !== window { lastFocus = "workspace"; focusScope = []; previousResponder = nil; previousScope = [] }
         owner = window
     }
-    fileprivate func register(_ view: VoiceScreenMarker.Marker) { markers.add(view) }
-
-    // visibleRect accounts for scrolling but not a floating command panel.
-    // Require the entire selected timestamp, reading and series label.
-    private func exposed(_ marker:NSView, in window:NSWindow) -> Bool {
-        guard marker.visibleRect.contains(marker.bounds.insetBy(dx:0.5,dy:0.5)) else { return false }
-        guard frozen else { return true }
-        guard let panel, panel.window === window, !panel.isHiddenOrHasHiddenAncestor,
-              !panel.visibleRect.isEmpty else { return false }
-        return !marker.convert(marker.bounds,to:nil).intersects(panel.convert(panel.visibleRect,to:nil))
+    fileprivate func register(_ view: VoiceScreenMarker.Marker) {
+        if view.registry !== self { view.registry?.markers.remove(view) }
+        view.registry = self
+        markers.add(view)
     }
     private func scope(_ m: RigState) -> [String] {
         [m.context, m.activeProject, m.source, m.session, m.taskTab, m.body.str("generation"), String(m.textMode),
@@ -168,6 +257,7 @@ struct VoiceScreenObservation: Equatable {
     }
 
     func freeze(_ m: RigState) {
+        frozenOwner = owner
         let responder = owner?.firstResponder as? NSView
         if let field = responder as? NSTextView, field.isFieldEditor {
             previousResponder = field.delegate as? NSTextField
@@ -183,6 +273,7 @@ struct VoiceScreenObservation: Equatable {
 
     func finish(_ m:RigState, restoreFocus:Bool) {
         frozen = false
+        frozenOwner = nil
         let original = previousScope
         let candidate = previousResponder
         previousResponder = nil
@@ -198,7 +289,7 @@ struct VoiceScreenObservation: Equatable {
     }
 
     func capture(_ m: RigState, workspace: Bool) -> VoiceScreenObservation? {
-        guard let owner, owner.isKeyWindow, owner.attachedSheet == nil, m.guide.foreground,
+        guard let owner, owner === NSApp.keyWindow, owner.isKeyWindow, owner.attachedSheet == nil, m.guide.foreground,
               !m.context.isEmpty, m.webGuide.attachmentID == nil, !m.legacy, !m.making,
               m.proposed.isEmpty, m.choiceTask.isEmpty, !m.confirmRevision, !m.showHistory, m.comment.isEmpty else { return nil }
         let document = !m.body.isEmpty
@@ -211,19 +302,32 @@ struct VoiceScreenObservation: Equatable {
                   row["lab"] as? Bool != true || row["enabled"] as? Bool == true else { return nil }
         }
         let surface = document ? "document" : !workspace ? "home" : m.selected ? "task" : "project"
-        let visible = markers.allObjects.filter {
-            $0.window === owner && !$0.isHiddenOrHasHiddenAncestor &&
-                $0.visibleRect.width >= 2 && $0.visibleRect.height >= 2
+        let covers = panels.allObjects.filter { $0.registry === self && $0.window != nil }
+        let cover:NSRect?
+        if frozen {
+            guard frozenOwner === owner, covers.count == 1, let panel = covers.first, let viewport = VoiceViewport(panel,in:owner),
+                  viewport.visible.width >= 96, viewport.visible.height >= 36 else { return nil }
+            cover = viewport.frame
+        } else {
+            guard covers.isEmpty else { return nil }
+            cover = nil
         }
-        func rendered(_ role:VoiceControl, _ basis:[String]) -> Bool {
-            visible.contains { $0.role == role && $0.basis == basis }
+        let mounted = markers.allObjects.filter { $0.registry === self && $0.window === owner && $0.role != nil }
+        func marker(_ role:VoiceControl) -> VoiceScreenMarker.Marker? {
+            let matches = mounted.filter { $0.role == role }
+            guard matches.count == 1, let view = matches.first, let viewport = VoiceViewport(view,in:owner) else { return nil }
+            switch role {
+            case .suggestionDiff, .incidentChart, .threads:
+                guard viewport.complete(behind:cover) else { return nil }
+            default:
+                guard viewport.readable(behind:cover) else { return nil }
+            }
+            return view
         }
+        func rendered(_ role:VoiceControl, _ basis:[String]) -> Bool { marker(role)?.basis == basis }
         var roles = Set<String>()
         if ["document", "task"].contains(surface) {
-            for marker in visible {
-                // Identity-bearing roles are added only after a matching rendered selection below.
-                if marker.role == .threads && document { roles.insert(VoiceControl.threads.rawValue) }
-            }
+            if document && marker(.threads) != nil { roles.insert(VoiceControl.threads.rawValue) }
             if !document {
                 for target in GuideTarget.allCases where target.webRoute == nil && m.guide.isPresented(target) {
                     roles.insert(target.rawValue)
@@ -240,9 +344,7 @@ struct VoiceScreenObservation: Equatable {
         }
         if surface == "task", ["overview","checkpoint"].contains(m.taskTab),
            let scope = IncidentEvidenceScope(m) {
-            let candidates = visible.filter { $0.role == .incidentChart && $0.trend != nil }
-            if candidates.count == 1, let marker = candidates.first, exposed(marker,in:owner),
-               let trend = marker.trend, trend.scope == scope, trend.snapshot(m.checkpoint) != nil {
+            if let trend = marker(.incidentChart)?.trend, trend.scope == scope, trend.snapshot(m.checkpoint) != nil {
                 result.trend = trend
                 roles.insert(VoiceControl.incidentChart.rawValue)
             }
@@ -282,16 +384,17 @@ struct VoiceScreenObservation: Equatable {
             let comparing = m.sourceFiles.diff != nil
             let role:VoiceControl = comparing ? .sourceDiff : .sourceEditor
             guard !m.sourceFiles.checking else { return nil }
-            if !rendered(role,file.entry.voiceBasis) {
-                if visible.contains(where:{ $0.role == .sourceDiff || $0.role == .sourceEditor }) { return nil }
-                result.controls = roles.sorted()
-                result.focus = "workspace"
-                return result
-            }
+            let basis = file.entry.screenBasis(m)
+            let sources = editors.allObjects.filter { $0.registry === self && $0.window === owner }
+            let diffs = mounted.filter { $0.role == .sourceDiff }
+            guard sources.count + diffs.count <= 1,
+                  sources.allSatisfy({ !comparing && $0.basis == basis }),
+                  diffs.allSatisfy({ comparing && $0.basis == basis }) else { return nil }
             let cursor = comparing ? NSRange(location:0,length:0) : m.sourceFiles.selection
             let length = file.text.utf16.count
             if let rev = UInt64(file.entry.draftRevision), String(rev) == file.entry.draftRevision,
-               cursor.location >= 0, cursor.location <= length, cursor.length >= 0, cursor.length <= length - cursor.location {
+               cursor.location >= 0, cursor.location <= length, cursor.length >= 0, cursor.length <= length - cursor.location,
+               comparing ? rendered(role,basis) : sources.first?.shows(cursor,length:length,in:owner,behind:cover) == true {
                 result.file = .init(item: item, draftRevision: file.entry.draftRevision, diff: comparing, cursor: cursor)
                 roles.insert(role.rawValue)
             }
@@ -321,6 +424,7 @@ private struct VoiceScreenMarker: NSViewRepresentable {
     let trend: VoiceScreenObservation.Trend?
     @Environment(\.voiceScreen) private var registry
     final class Marker: NSView {
+        weak var registry:VoiceScreenRegistry?
         var role: VoiceControl?
         var basis:[String] = []
         var trend: VoiceScreenObservation.Trend?
@@ -335,20 +439,46 @@ private struct VoiceScreenMarker: NSViewRepresentable {
         view.role = role
         view.basis = basis
         view.trend = trend
+        if registry == nil { view.registry = nil }
         registry?.register(view)
     }
-    static func dismantleNSView(_ view: Marker, coordinator: ()) { view.role = nil; view.trend = nil }
+    static func dismantleNSView(_ view: Marker, coordinator: ()) {
+        view.registry = nil
+        view.role = nil
+        view.trend = nil
+    }
 }
 
 private struct VoicePanelCover: NSViewRepresentable {
     let registry: VoiceScreenRegistry
-    func makeNSView(context:Context) -> NSView { NSView() }
-    func updateNSView(_ view:NSView,context:Context) { registry.panel = view }
+    final class Cover: NSView {
+        weak var registry:VoiceScreenRegistry?
+    }
+    func makeNSView(context:Context) -> Cover { Cover() }
+    func updateNSView(_ view:Cover,context:Context) {
+        if view.registry !== registry { view.registry?.panels.remove(view) }
+        view.registry = registry
+        registry.panels.add(view)
+    }
+    static func dismantleNSView(_ view:Cover,coordinator:()) {
+        view.registry?.panels.remove(view)
+        view.registry = nil
+    }
+}
+
+// A layout hint only. The registry still verifies the actual mounted chart
+// against the final prompt frame at the time of every observation.
+struct VoiceChartAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value:inout Anchor<CGRect>?, nextValue:() -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
+    }
 }
 
 extension View {
     func voiceControl(_ role: VoiceControl, basis:[String] = []) -> some View {
         background { VoiceScreenMarker(role,basis:basis).allowsHitTesting(false).accessibilityHidden(true) }
+            .anchorPreference(key:VoiceChartAnchor.self,value:.bounds) { role == .incidentChart ? $0 : nil }
     }
     func voiceTrend(scope:IncidentEvidenceScope?,readingID:String) -> some View {
         background {

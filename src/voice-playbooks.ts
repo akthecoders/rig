@@ -1,4 +1,5 @@
-import {digest,type Data} from './contracts.ts';
+import {digest,revisionText,type Data} from './contracts.ts';
+import {requiresIncident} from './playbooks.ts';
 import {sensitive} from './retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from './source-checks.ts';
 import {ordinal} from './voice-work-lists.ts';
@@ -119,8 +120,8 @@ function consequences(run:Run,step:Step){
     ' No other recorded decisions will be cleared.');
 }
 
-export async function voicePlaybooks(w:VoiceWork,lab=false):Promise<VoiceResult|undefined>{
-  if(!/\bplay ?books?\b/u.test(w.command)||/\bplay ?books? panel\b/u.test(w.command))return;
+export async function voicePlaybooks(w:VoiceWork,lab:boolean,task:Data|undefined):Promise<VoiceResult|undefined>{
+  if(!/\bplay ?books?\b/u.test(w.command))return;
   const c=w.command.replace(/\bplay ?books?\b/u,word=>word.replace(' ',''));
   if(/^(?:help (?:with|on)|show commands for) playbooks?$/.test(c))
     return {summary:playbookVoiceHelp.join(' ')};
@@ -141,10 +142,14 @@ export async function voicePlaybooks(w:VoiceWork,lab=false):Promise<VoiceResult|
        /^(?:research |(?:open|read|show|create|edit|update|change) (?:my |the |a )?(?:file|document|project|task|assignment|goal)\b)/.test(c))return;
     return {summary:'Use private playbook commands only. Say help with playbooks. Nothing was changed.'};
   }
-  if(lab||!w.focus.taskId||!w.focus.sessionId)return {summary:'Open a private task before using playbooks.'};
+  if(lab||!task||!w.focus.taskId||!w.focus.sessionId||task.projectId!==w.projectId||
+    task.workItemId!==w.focus.workItemId||task.taskId!==w.focus.taskId)
+    return {summary:'Open a private task before using playbooks.'};
   const why=decision&&reason(w,decision[4]);
   if(decision&&!why)return reasonHelp;
-  const {taskRevision}=await w.call('work.get');
+  // Use the owner-filtered task already matched to this foreground session.
+  // playbook.list and every write independently recheck session access.
+  const taskRevision=revisionText(task.taskRevision);
   const {templates,run,history}=await w.call('playbook.list') as {templates:Template[];run:Run|null;history:Data[]};
   const basis=digest([w.projectId,w.focus,taskRevision,templates,run,history]);
   if(w.state.playbookPage?.basis!==basis)w.state.playbookPage={basis};
@@ -157,7 +162,9 @@ export async function voicePlaybooks(w:VoiceWork,lab=false):Promise<VoiceResult|
       if(op==='playbook.start')await w.call('playbook.start',input);
       else if(op==='playbook.stop')await w.call('playbook.stop',input);
       else await w.call('playbook.decide',input);
-      return {summary,refresh:true};
+      // The active file or document has not changed. Reloading it here
+      // would discard its transient inspection or editing position.
+      return {summary};
     });
 
   if(list||page?.[2]==='playbooks'){
@@ -175,6 +182,9 @@ export async function voicePlaybooks(w:VoiceWork,lab=false):Promise<VoiceResult|
     const description=steps.map((step,index)=>(index+1)+'. '+step.label+', '+requirement(step)+dependencies(step,steps)+'.').join('\n');
     if(template[1]!=='start')return {summary:title+' '+steps.map((step,index)=>(index+1)+'. '+step.label+'.').join(' '),detail:description};
     if(run)return {summary:'This session already has a playbook. Review its progress and stop it separately before starting another.'};
+    if(history.length>=64)return {summary:'This session has reached its playbook limit. Open a new session first.'};
+    if(task.kind!=='incident'&&requiresIncident(steps))
+      return {summary:'This playbook requires an incident journey. Open an incident or adapt a copy of the playbook.'};
     return review('playbook.start','Start a private playbook',title+' Keep this version for this session. No steps will execute.\n'+description,
       {expectedTaskRevision:taskRevision,templateId,expectedRevision:revision},'Private playbook started. Say show playbook progress.');
   }

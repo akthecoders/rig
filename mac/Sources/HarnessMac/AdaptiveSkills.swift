@@ -552,7 +552,8 @@ struct AdaptiveSkillsView: View {
         Color.clear.frame(height:0).onAppear { c.perform { try await reload() } }
             .confirmationDialog("Withdraw this private skill?",isPresented:$withdrawing) {
                 Button("Withdraw skill",role:.destructive) { save("withdraw",[:]) }
-            }
+            } message: { Text(verbatim:PanelConfirmation.withdrawSkill.message) }
+            .panelConfirmation(.withdrawSkill,open:withdrawing,client:c)
     }
     private var editor:some View {
         Panel {

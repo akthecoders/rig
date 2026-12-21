@@ -7,7 +7,8 @@ import type {teamClient} from './client.ts';
 import {teamOrigin} from './endpoint.ts';
 import {checkJournalSchema,journalSchema,type RegistrationWitness} from './registration-witness.ts';
 
-type Client=Pick<ReturnType<typeof teamClient>,'open'|'call'>;
+type TeamClient=ReturnType<typeof teamClient>;
+type Client=Pick<TeamClient,'open'|'call'>&Partial<Pick<TeamClient,'recovery'|'clear'>>;
 type Session=Awaited<ReturnType<Client['open']>>;
 type Settings={
   path:string;client:Client;origin:string;central?:boolean;localProfileId:string;installationId:string;
@@ -110,7 +111,13 @@ export function openTeamDevice(settings:Settings){
     must(current(),'CONTINUITY');
   }
   function serial<T>(fn:()=>Promise<T>){
-    const result=tail.then(()=>{must(!closed,'DEVICE_CLOSED');must(current(),'CONTINUITY');return fn();});
+    const result=tail.then(()=>{must(!closed,'DEVICE_CLOSED');must(current(),'CONTINUITY');return fn();}).catch(error=>{
+      // Journal and scope checks can fail after an otherwise valid open.
+      // Never carry observations across a change of device authority.
+      if(error instanceof Error&&['CONTINUITY','PROFILE_MISMATCH','INVALID_BINDING','RESYNC_REQUIRED'].includes(error.message))
+        client.clear?.(error);
+      throw error;
+    });
     tail=result.then(()=>{},()=>{});
     return result;
   }
@@ -391,7 +398,8 @@ export function openTeamDevice(settings:Settings){
     // An operator can restart this profile with a different token. Establish
     // the actor and device before handing even historical fields to a client.
     const session=await open();
-    return {pending:pending(),historical:meta().scope===scope(session)?historical():[]};
+    return {pending:pending(),historical:meta().scope===scope(session)?historical():[],
+      ...(client.recovery&&{recovery:client.recovery(session)})};
   });
   // An explicit shared command is never queued, replayed or projected locally.
   function directory(contextId:string){
@@ -490,5 +498,5 @@ export function openTeamDevice(settings:Settings){
     });
   }
   return {board,directory,preview,confirm,recover,pending,isBound,refresh,historical,lifecycle,journalId,verifyRegistrations,installed,status,resolutions,resolutionDetail,resolveCase,
-    close(){if(!closed){closed=true;previews.clear();boardViews.clear();db.close();}}};
+    close(){if(!closed){closed=true;previews.clear();boardViews.clear();client.clear?.();db.close();}}};
 }

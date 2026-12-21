@@ -138,7 +138,7 @@ function deliveryProgress({total,latest}:NonNullable<TaskProgressInput['deliveri
 
 // Only aggregate known local states. Neither the speech nor the expanded
 // sections echo user labels, source text, provider guidance or read errors.
-export function taskProgress(input:TaskProgressInput):{summary:string;sections:Section[];empty?:true}{
+export function taskProgress(input:TaskProgressInput,budget=500):{summary:string;sections:Section[];empty?:true}{
   const {goals,run,journey,documents,deliveries,gaps}=input;
   const readings:Reading[]=[],missing:string[]=[];
   function add(category:string,reading:Reading|undefined){
@@ -171,7 +171,7 @@ export function taskProgress(input:TaskProgressInput):{summary:string;sections:S
   const next=readings.find(row=>row.next)?.next??(partial?'Check the unavailable records before relying on this update.':undefined);
   // Keep complete observations and the most important next step together.
   const omitted=' Some details omitted.';
-  const limit=500-(next?next.length+1:0);
+  const limit=budget-(next?next.length+1:0);
   const fullLength=readings.reduce((length,row)=>length+row.summary.length+1,summary.length);
   for(const row of readings){
     if(fullLength>limit&&summary.length+row.summary.length+1+omitted.length>limit){

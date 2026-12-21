@@ -1,4 +1,6 @@
 import {randomUUID} from 'node:crypto';
+import {decodeIntegerRecord} from '../contracts.ts';
+import {serviceRecovery,serviceUnavailable} from '../service-recovery.ts';
 import {teamProfile,teamSettings,type TeamSettings} from './endpoint.ts';
 type Data=Record<string,unknown>;
 type Binding={orgId:string;deviceId:string;principalId:string;incarnation:string;policyVersion:string;visibilityVersion:string};
@@ -15,15 +17,17 @@ function project(row:unknown):Project{
 // One origin and authenticated identity per instance. Never retry a write.
 export function teamClient(settings:TeamSettings){
   const {origin,token,expectedProfile}=teamSettings(settings);
+  const observer=serviceRecovery();
   let current:Binding|undefined,profile=expectedProfile,active=new Map<string,Project>();
   let refreshing:Promise<Project[]>|undefined;
   let generation=0;
-  function clear(){
+  function clear(reason?:unknown){
     generation++;
     current=undefined;
     active.clear();
+    observer.clear(reason);
   }
-  async function call(path:string,input:Data={},requestId:string=randomUUID()):Promise<Data>{
+  async function request(path:string,input:Data={},requestId:string=randomUUID()):Promise<Data>{
     if(!/^(sync\/[a-zA-Z]+|projects\/[a-f0-9-]+\/(archive|(runs|reviews|actions|work)\/[a-z]+|intake\/(status|enroll|deliver|withdraw)))$/.test(path)||!uuid(requestId))
       throw new Error('INVALID_OPERATION');
     const binding=current,started=generation;
@@ -34,13 +38,15 @@ export function teamClient(settings:TeamSettings){
     if(Buffer.byteLength(body)>262144)throw new Error('TOO_LARGE');
     // Refuse the process-wide TLS bypass even when the server uses a private CA.
     if(origin.startsWith('https:')&&process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')throw Error('TLS_VERIFICATION_REQUIRED');
-    const r=await fetch(origin+'/v2/'+path,{method:'POST',body,redirect:'error',signal:AbortSignal.timeout(5000),
+    const url=origin+'/v2/'+path;
+    const r=await fetch(url,{method:'POST',body,redirect:'error',signal:AbortSignal.timeout(5000),
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+token}});
     if(r.status===401){
+      if(started===generation&&binding===current)clear(Error('UNAUTHENTICATED'));
       await r.body?.cancel();
-      if(started===generation&&binding===current)clear();
       throw Error('UNAUTHENTICATED');
     }
+    if(r.status===403&&started===generation&&binding===current)observer.clear(Error('ACCESS_DENIED'));
     const reader=r.body?.getReader();
     if(!reader)throw new Error('OUTCOME_UNKNOWN');
     const chunks:Uint8Array[]=[];
@@ -53,33 +59,67 @@ export function teamClient(settings:TeamSettings){
       chunks.push(value);
     }
     let msg;
-    try{msg=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(chunks)))}
+    try{
+      const raw=new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(chunks));
+      // A repeated request ID, version or failure flag is ambiguous even
+      // when JSON.parse would leave a plausible last value.
+      msg=path==='sync/open'?decodeIntegerRecord(raw):JSON.parse(raw);
+    }
     catch{throw Error('OUTCOME_UNKNOWN')}
     if(started!==generation||binding!==current)throw new Error('RESYNC_REQUIRED');
     if(msg?.error?.code==='RESYNC_REQUIRED')clear();
     if(msg?.requestId!==requestId||msg.version!==2)throw new Error('OUTCOME_UNKNOWN');
+    // Both success and interruption evidence need the same response
+    // identity and content checks. Other requests cannot supply samples.
+    const canonicalOpen=path==='sync/open'&&r.url===url&&!r.redirected&&
+      r.headers.get('content-type')?.split(';')[0].trim().toLowerCase()==='application/json'&&
+      !r.headers.has('www-authenticate')&&!r.headers.has('proxy-authenticate')&&Object.keys(msg).length===4;
     if(!r.ok||msg.ok!==true||!msg.result){
       const code=msg.error?.code;
-      throw Error(typeof code==='string'&&/^[A-Z_]{3,45}$/.test(code)&&!code.includes(token)?code:'OUTCOME_UNKNOWN');
+      // Only this authenticated, request-bound envelope identifies an
+      // explicit service failure. Never promote a proxy page or transport
+      // exception to one, or use this diagnostic to retry an operation.
+      if(canonicalOpen&&[502,503,504].includes(r.status)&&
+        msg.ok===false&&code==='SERVICE_UNAVAILABLE'&&
+        msg.error.retryable===false&&Object.keys(msg.error).length===2)throw serviceUnavailable();
+      const error=Error(typeof code==='string'&&/^[A-Z_]{3,45}$/.test(code)&&!code.includes(token)?code:'OUTCOME_UNKNOWN');
+      if(['ACCESS_DENIED','UNAUTHENTICATED','STALE_CREDENTIAL','RECOVERY_REQUIRED','PROFILE_MISMATCH'].includes(error.message))
+        observer.clear(error);
+      throw error;
     }
     const result=msg.result;
-    if(!uuid(result.incarnation)||![result.policyVersion,result.visibilityVersion].every(x=>typeof x==='string'&&/^\d+$/.test(x)))
+    if(!uuid(result.incarnation)||![result.policyVersion,result.visibilityVersion].every(x=>typeof x==='string'&&/^\d+$/.test(x))){
+      observer.clear(Error('INVALID_BINDING'));
       throw new Error('INVALID_BINDING');
+    }
     if(binding!==current)throw new Error('RESYNC_REQUIRED');
     if(path==='sync/open'){
       if(![result.orgId,result.deviceId,result.principalId].every(uuid))throw new Error('INVALID_BINDING');
+      // Do not count a noncanonical success or a contradictory envelope as
+      // recovery evidence, even if the ordinary session fields are usable.
+      if(r.status!==200||!canonicalOpen||Object.hasOwn(msg,'error'))
+        observer.clear(Error('INVALID_BINDING'));
       // Check even the first open before publishing a binding or initializing the journal.
       const id=teamProfile(origin,result);
       if(profile!==undefined&&profile!==id){clear();throw new Error('PROFILE_MISMATCH');}
       profile=id;
     }else if(Object.entries(tuple).some(([k,v])=>result[k]!==v)){
+      observer.clear();
       current=undefined;
       if(!path.endsWith('/archive'))throw new Error('RESYNC_REQUIRED');
     }
     return result;
   }
+  function call(path:string,input?:Data,requestId?:string):Promise<Data>{
+    // A raw open does not establish the new session. Do not let it
+    // change which session the current recovery assessment describes.
+    if(path==='sync/open')observer.clear();
+    return request(path,input,requestId);
+  }
   async function open(){
-    const r=await call('sync/open') as Binding;
+    const started=generation,binding=current;
+    const r=await observer.observe(()=>request('sync/open') as Promise<Binding>);
+    if(started!==generation||binding!==current)throw Error('RESYNC_REQUIRED');
     const {orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion}=r;
     current={orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion};
     return {...current};
@@ -118,5 +158,10 @@ export function teamClient(settings:TeamSettings){
     return [...active.values()].map(p=>({...p}));
   }
   return {open,call,refresh:()=>refreshing??=reload().finally(()=>{refreshing=undefined;}),
+    recovery:(session:Binding)=>{
+      if(!current||Object.entries(current).some(([key,value])=>session?.[key as keyof Binding]!==value))
+        throw Error('RESYNC_REQUIRED');
+      return observer.assessment();
+    },
     historical:()=>[...active.values()].map(p=>({...p})),clear};
 }

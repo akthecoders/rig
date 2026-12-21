@@ -32,6 +32,9 @@ type Step={
   evidence:'note'|'goal'|'journey';stage?:string;
 };
 type Definition={version:1;name:string;steps:Step[]};
+export function requiresIncident(steps:Pick<Step,'required'|'stage'>[]){
+  return steps.some(step=>step.required&&step.stage==='diagnosis');
+}
 type Template={templateId:string;revision:string;definition:Definition};
 type Decision={
   stepId:string;decision:'record'|'skip'|'reopen';reason:string;pin:string;goalId?:string;
@@ -285,7 +288,7 @@ export function playbook(db:DatabaseSync,ctx:Data,op:string,a:Data,lookup:Playbo
     }
     if(db.prepare('SELECT 1 FROM private_playbook_runs WHERE '+scope+' AND stopped=0').get(...session))
       fail(409,'Stop the current playbook before starting another one.');
-    if(ctx.kind!=='incident'&&draft.definition.steps.some(step=>step.required&&step.stage==='diagnosis'))
+    if(ctx.kind!=='incident'&&requiresIncident(draft.definition.steps))
       fail(409,'This playbook requires an incident journey. Open an incident or adapt a copy of the playbook.');
     if(Number(db.prepare('SELECT count(*) AS n FROM private_playbook_runs WHERE '+scope).get(...session)?.n)>=64)
       fail(413,'Session playbook limit reached.');

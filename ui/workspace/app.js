@@ -1660,6 +1660,7 @@ function menu(){
   ${task&&mode.mcp?item('mcp','stack','MCP capabilities','Inspect approved sources'):''}
   ${lab?item('plan-reads','list','Parallel investigation','Fictional Relay observations'):''}
   ${mode.central?item('directory','web','Shared projects'):item('relay','build','Open Relay','Fictional project and test services')}
+  ${mode.central&&supportsAdaptive('serviceRecovery.v1')?item('sync-status','web','Team connection','Check recent authenticated requests'):''}
   ${item('harbor','page','Harbor rehearsal','Recorded test results')}
   ${item('checks','test','System checks')}
   ${item('stop','close','Stop Rig','Closes the local server for every open tab')}
@@ -1990,6 +1991,39 @@ async function action(id,i){
         scope=r.projectId;await load(scope);
         await enter(rows.find(t=>t.reference==='INC-42'));
       });
+    case 'sync-status':{
+      if(!mode.central||!supportsAdaptive('serviceRecovery.v1'))return;
+      const {contextId,profileId}=account,locationId=location.hash;
+      const foreground=()=>account.contextId===contextId&&account.profileId===profileId&&location.hash===locationId&&
+        mode.central&&supportsAdaptive('serviceRecovery.v1')&&!document.hidden&&document.hasFocus()&&sheet.open;
+      modal('Team connection',`<div data-team-report>
+        <p>Check once with the team service. The report closes 30 seconds after the check starts or when you leave this window.</p>
+        <label>Comparison limit in milliseconds (optional)
+          <input name="limit" inputmode="numeric" pattern="[1-9][0-9]{0,5}" maxlength="6" autocomplete="off" placeholder="1 to 300000">
+        </label>
+        <small>Compare with the interval until two successful requests. This does not change the service.</small>
+      </div>`,'Check connection',async({limit})=>{
+        const target=sheet.querySelector('[data-team-report]');
+        if(!target||!foreground())return;
+        if(limit&&(!/^[1-9]\d{0,5}$/.test(limit)||Number(limit)>300000))
+          throw Error('Choose a comparison interval from 1 to 300000 ms.');
+        const until=performance.now()+30000;
+        let report;
+        try{report=await rpc('sync.status',{report:'recovery',...(limit&&{limitMs:Number(limit)})})}
+        catch(e){
+          if(e.accessLost)throw e;
+          if(!target.isConnected||!foreground())return;
+          throw Error('Connection report unavailable. Verify access and try again.');
+        }
+        if(!target.isConnected||!foreground()||performance.now()>=until)return;
+        popup('Team connection',`<div data-team-report><h3>${esc(report.heading)}</h3>
+          ${report.lines.map(line=>`<p>${esc(line)}</p>`).join('')}</div>
+          <div class="actions">${btn('sync-status','New check')}${btn('settings','Back to menu')}</div>`);
+        const reading=sheet.querySelector('[data-team-report]');
+        setTimeout(()=>{if(reading?.isConnected)clearTeamReport()},Math.max(0,until-performance.now()));
+      });
+      return;
+    }
     case 'directory':return sharedDirectory();
     case 'scope':return popup('Project scope',`<div class="dialoglist">
       ${item('scope-set','stack','All projects','',-1)}
@@ -2548,7 +2582,14 @@ function adaptivePanel(pane,initialGoalId){
       await refresh();await readPaper(documentId);tab='docs';bodyMode='edit';filter='open';workspace();
     })});
 }
+function clearTeamReport(){
+  if(!sheet.querySelector('[data-team-report]'))return;
+  if(sheet.open)sheet.close();
+  sheet.replaceChildren();
+}
+sheet.addEventListener('close',()=>{if(!sheet.open)clearTeamReport()});
 function leaveForeground(){
+  clearTeamReport();
   leaveJourney();files.cancelModel();
   if(commandActive)void resetCommands()?.catch(()=>{});
   if(sheet.querySelector('#private-command,[data-act=private-compare]')){

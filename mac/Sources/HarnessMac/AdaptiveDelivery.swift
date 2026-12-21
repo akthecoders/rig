@@ -172,6 +172,13 @@ struct AdaptiveDeliveryView: View {
     @State private var review = false
     @State private var coordinating = false
     @State private var runnerSave = RunnerSaveState()
+    @State private var panelReviewExpiry:ContinuousClock.Instant?
+    @State private var needsDeliveryCheck = false
+
+    private var checksExpired:Bool {
+        draft["reviewedChecks"] != nil && !(panelReviewExpiry.map { ContinuousClock.now < $0 } ?? false)
+    }
+    private var refreshRequired:Bool { needsDeliveryCheck || checksExpired }
 
     private var changes:[Record] { files.filter { ["source","contract","ci","test"].contains($0.str("kind")) && $0["changed"] as? Bool == true && $0["conflict"] as? Bool != true } }
     private func lines(_ s:String) -> [String] { s.components(separatedBy:.newlines).map { $0.trimmingCharacters(in:.whitespaces) }.filter { !$0.isEmpty } }
@@ -185,11 +192,22 @@ struct AdaptiveDeliveryView: View {
         }
         files = snapshots.rows("files")
     }
+    private func bindAssessment(_ r:Record) {
+        panelReviewExpiry = nil
+        if let ms = r.obj("reviewedChecks")["expiresAt"] as? Int, (1...253402300799999).contains(ms) {
+            panelReviewExpiry = ContinuousClock.now + .seconds(Date(timeIntervalSince1970:Double(ms)/1000).timeIntervalSinceNow)
+        }
+        draft = r
+        needsDeliveryCheck = false
+    }
     private func choose(_ r:Record) {
         refreshID = UUID()
         let same = !r.isEmpty && r.str("deliveryId") == draft.str("deliveryId") && r.str("revision") == draft.str("revision")
         runnerSave = RunnerSaveState(savedID:same ? runnerSave.savedID : "")
-        draft = r
+        bindAssessment(r)
+        resetFields(r)
+    }
+    private func resetFields(_ r:Record) {
         let plan = r.obj("plan"), critique = r.obj("critique"), pr = r.obj("pr")
         summary = plan.str("summary"); checks = (plan["checks"] as? [String] ?? []).joined(separator:"\n")
         risks = (plan["risks"] as? [String] ?? []).joined(separator:"\n")
@@ -201,6 +219,29 @@ struct AdaptiveDeliveryView: View {
         release = r.obj("release").obj("source").str("fileId"); metrics = Set(r.obj("release").rows("metrics").map { $0.str("fileId") })
         selected = []; editing = r.isEmpty; review = false
         requirement = nil; predecessor = nil
+    }
+
+    private func returnToDelivery() {
+        // A lost save reply never reaches didSave. Fence the previous
+        // selection even on that exit, without retrying a write.
+        needsDeliveryCheck = !draft.isEmpty
+        coordinating = false
+        guard !draft.isEmpty, c.message.isEmpty, !runnerSave.needsRefresh else { return }
+        c.perform { try await recheckSelection() }
+    }
+    private func recheckSelection() async throws {
+        let id = draft.str("deliveryId"), revision = draft.str("revision"), selection = refreshID
+        guard !id.isEmpty, !revision.isEmpty else { return }
+        let current = try await c.call("delivery.get",["deliveryId":id],task:true)
+        guard !coordinating, selection == refreshID, current.str("deliveryId") == id else { return }
+        if current.str("status") == "unavailable" { choose(current); return }
+        guard current.str("revision") == revision else {
+            c.message = "This delivery has a newer revision. Keep a copy of any notes before opening it from Saved deliveries."
+            return
+        }
+        // Only replace the saved assessment. Keep the user's edits and
+        // attachment choices bound to the original delivery revision.
+        bindAssessment(current)
     }
     private var requirements: [Record] {
         files.filter {
@@ -275,24 +316,34 @@ struct AdaptiveDeliveryView: View {
         }
     }
     private func save(_ op:String, _ fields:Record) {
+        guard !refreshRequired, !runnerSave.needsRefresh else { return }
         var input = fields.plus(["expectedTaskRevision":c.revision])
         if !draft.isEmpty { input["deliveryId"] = draft.str("deliveryId"); input["expectedRevision"] = draft.str("revision") }
         c.perform { choose(try await c.call("delivery."+op,input,task:true)); try await load() }
     }
     var body:some View {
         if coordinating {
-            AdaptiveCoordinatedChangeView(c: c, availableFiles: files, close: { coordinating = false }, didSave: load)
+            AdaptiveCoordinatedChangeView(c:c,availableFiles:files,close:returnToDelivery,didSave:{
+                needsDeliveryCheck = !draft.isEmpty
+                try await load()
+            })
         } else {
             deliveries
         }
         Color.clear.frame(height:0).onAppear { c.perform { try await load() } }
+            .task(id:panelReviewExpiry) {
+                guard let expiry = panelReviewExpiry else { return }
+                do { try await ContinuousClock().sleep(until:expiry,tolerance:.zero) } catch { return }
+                if !Task.isCancelled, panelReviewExpiry == expiry { panelReviewExpiry = nil }
+            }
             .confirmationDialog("Record a private review of these exact drafts and observations?",isPresented:$review) {
                 Button("Record private review") {
-                    guard !runnerSave.needsRefresh, draft.str("evidenceBlock").isEmpty,
+                    guard !refreshRequired, !runnerSave.needsRefresh, draft.str("evidenceBlock").isEmpty,
                           !draft.str("reviewDigest").isEmpty else { return }
                     save("review",["reviewDigest":draft.str("reviewDigest")])
                 }
-            }
+            } message: { Text(verbatim:PanelConfirmation.recordReview.message) }
+            .panelConfirmation(.recordReview,open:review,client:c)
     }
     @ViewBuilder private var deliveries: some View {
         HStack {
@@ -305,8 +356,12 @@ struct AdaptiveDeliveryView: View {
             Button("Coordinate file changes") { coordinating = true }.panelVoiceControl(.coordinate)
             Spacer()
             Button("Refresh") { c.perform {
+                needsDeliveryCheck = !draft.isEmpty
                 try await load()
-                if !draft.isEmpty { choose(try await c.call("delivery.get",["deliveryId":draft.str("deliveryId")],task:true)) }
+                if !draft.isEmpty {
+                    if editing { try await recheckSelection() }
+                    else { choose(try await c.call("delivery.get",["deliveryId":draft.str("deliveryId")],task:true)) }
+                }
             } }.panelVoiceControl(.refresh)
         }
         if draft.isEmpty || editing { editor } else { detail }
@@ -314,6 +369,10 @@ struct AdaptiveDeliveryView: View {
     private var editor:some View {
         Panel {
             Text(draft.isEmpty ? "Prepare a private delivery" : "Edit delivery notes").font(.headline)
+            if !draft.isEmpty, refreshRequired || draft["canReviseEvidence"] as? Bool != true {
+                Text("Refresh the assessment or prepare a new bundle. Keep a copy of any notes before leaving this editor.")
+                    .foregroundStyle(.orange)
+            }
             if draft.isEmpty {
                 TextField("Repository label (owner/repository)",text:$repo)
                 HStack { TextField("Base ref",text:$base); TextField("Head ref",text:$head) }
@@ -340,9 +399,10 @@ struct AdaptiveDeliveryView: View {
                     if draft.isEmpty { fields = fields.plus(["repository":repo,"base":base,"head":head,"fileIds":selected.sorted()]) }
                     save(draft.isEmpty ? "prepare" : "update",fields)
                 }.disabled([title,bodyText,rollback,summary].contains { $0.isEmpty } ||
+                    !draft.isEmpty && (refreshRequired || draft["canReviseEvidence"] as? Bool != true) ||
                     draft.isEmpty && (selected.isEmpty || repo.isEmpty || base.isEmpty || head.isEmpty || missingRequirement || missingPredecessor))
                 .buttonStyle(.borderedProminent)
-                if !draft.isEmpty { Button("Cancel") { choose(draft) } }
+                if !draft.isEmpty { Button("Cancel") { resetFields(draft) } }
             }
         }
     }
@@ -352,46 +412,100 @@ struct AdaptiveDeliveryView: View {
             AdaptiveRows(rows:files.filter { $0.str("kind") == kind }) { f in Text(verbatim:f.str("name")).tag(f.str("fileId")) }
         }
     }
+    private var checkPanel:@MainActor (AdaptiveClient) async throws -> Bool {
+        let id = draft.str("deliveryId"), revision = draft.str("revision"), status = draft.str("status")
+        let digest = draft.str("reviewDigest"), proof = draft.obj("proof").str("proofId")
+        let valid = draft.obj("proof")["current"] as? Bool
+        let notes = draft.obj("critique")["assessment"] as? [String]
+        return { client in
+            guard !id.isEmpty, !revision.isEmpty else { return false }
+            let live = try await client.call("delivery.get",["deliveryId":id],task:true)
+            return live.str("deliveryId") == id && live.str("revision") == revision &&
+                live.str("status") == status && live.str("reviewDigest") == digest &&
+                live.obj("proof").str("proofId") == proof && (live.obj("proof")["current"] as? Bool) == valid &&
+                (live.obj("critique")["assessment"] as? [String]) == notes
+        }
+    }
+    private var panelEvidence:PanelEvidence {
+        let count = draft.obj("bundle").rows("files").count
+        let findings = (draft.obj("critique")["assessment"] as? [String] ?? []).count
+        let state:PanelEvidence.State
+        if runnerSave.needsRefresh || review {
+            state = runnerSave.uncertain || review ? .pending : .stale
+        } else if refreshRequired {
+            state = .stale
+        } else if draft.str("status") == "unavailable" {
+            return PanelEvidence(state:.unavailable,count:0,attention:0)
+        } else if draft.str("status") == "draft" {
+            state = .draft
+        } else if draft.str("status") == "reviewed", draft.obj("proof")["current"] as? Bool == true {
+            state = .reviewed
+        } else {
+            state = .stale
+        }
+        return PanelEvidence(state:state,count:count,attention:runnerSave.needsRefresh || refreshRequired ? 0 : findings)
+    }
+    private func panelStatus(_ value:PanelEvidence) -> String {
+        let prefix = value.state.rawValue.capitalized + " · Revision " + draft.str("revision")
+        if value.state == .unavailable { return prefix }
+        let files = value.count == 1 ? "1 file" : "\(value.count) files"
+        let notes = value.attention == 1 ? "1 assessment note" : "\(value.attention) assessment notes"
+        return prefix + " · " + files + " · " + (runnerSave.needsRefresh || refreshRequired ? "Refresh required" : notes)
+    }
     private var detail:some View {
         VStack(alignment:.leading,spacing:13) {
+            let fact = panelEvidence
+            let showAssessment = !runnerSave.needsRefresh && !refreshRequired
             Panel {
+                let expiry = fact.state == .reviewed ? panelReviewExpiry : nil
+                let rows = draft.obj("bundle").rows("files")
                 Text(verbatim:draft.obj("pr").str("title","Delivery")).font(.title3.bold())
+                Text(verbatim:panelStatus(fact)).foregroundStyle(.tint)
+                    .panelVoiceEvidence(fact,entity:refreshID,expiry:expiry,recheck:checkPanel)
                 if runnerSave.needsRefresh {
                     Text(runnerSave.uncertain ?
                         "Checkpoint save unconfirmed. Refresh this delivery and inspect its saved history before any further review or save." :
                         "Checkpoint saved. Refresh this delivery before relying on an earlier review or recording another decision.")
                         .foregroundStyle(.orange)
-                } else {
-                    Text(verbatim:draft.str("status").capitalized+" · Revision "+draft.str("revision")).foregroundStyle(.tint)
+                } else if refreshRequired {
+                    Text(needsDeliveryCheck ?
+                         "Refresh the delivery to check the current drafts and review." :
+                         "The supplied checks expired. Refresh the delivery before reviewing the evidence.")
+                        .foregroundStyle(.orange)
                 }
                 Text(verbatim:[repo,base,head].filter { !$0.isEmpty }.joined(separator:" · "))
                 if draft.str("status") != "unavailable" {
                     savedLinks
                     Text(verbatim:summary); Text(verbatim:bodyText).textSelection(.enabled)
                     LabeledContent("Rollback",value:rollback)
-                    AdaptiveRows(rows:draft.obj("bundle").rows("files")) { f in
-                        DisclosureGroup(f.str("name")) { Text(verbatim:f.str("diff")).font(.body.monospaced()).textSelection(.enabled) }
+                    ForEach(rows.indices,id:\.self) { index in
+                        let f = rows[index]
+                        PanelDisclosure(page:.delivery,title:"Change \(index+1) of \(fact.count) · " + f.str("name"),
+                                        fact:fact,entity:refreshID,position:index+1,expiry:expiry) {
+                            Text(verbatim:f.str("diff")).font(.body.monospaced()).textSelection(.enabled)
+                        }.id(refreshID.uuidString + "-" + String(index))
+                            .accessibilityIdentifier("rig.delivery.changeDisclosure")
                     }
-                    if !runnerSave.needsRefresh {
+                    if showAssessment {
                         ForEach(draft.obj("critique")["assessment"] as? [String] ?? [],id:\.self) { Text(verbatim:$0).foregroundStyle(.secondary) }
                     }
                 }
-                if draft.str("status") == "stale" {
+                if showAssessment, draft.str("status") == "stale" {
                     Text(draft["canReviseEvidence"] as? Bool == true
                          ? "Review the updated evidence below. Saving a new revision requires a fresh review."
                          : "Review the current task, drafts and linked evidence before preparing a new bundle.")
                 }
-                if !runnerSave.needsRefresh, !draft.str("evidenceBlock").isEmpty { RunnerEvidenceBlock(reason:draft.str("evidenceBlock")) }
+                if showAssessment, !draft.str("evidenceBlock").isEmpty { RunnerEvidenceBlock(reason:draft.str("evidenceBlock")) }
                 HStack {
-                    if !runnerSave.needsRefresh, draft["canReviseEvidence"] as? Bool == true {
+                    if showAssessment, draft["canReviseEvidence"] as? Bool == true {
                         Button("Edit plan and PR text") { editing = true }
                     }
-                    if !runnerSave.needsRefresh, !draft.str("reviewDigest").isEmpty, draft.str("evidenceBlock").isEmpty {
+                    if showAssessment, !draft.str("reviewDigest").isEmpty, draft.str("evidenceBlock").isEmpty {
                         Button("Review bundle") { review = true }
                     }
                 }
             }
-            if !runnerSave.needsRefresh, !draft.obj("reviewedChecks").isEmpty {
+            if fact.state == .reviewed, !draft.obj("reviewedChecks").isEmpty {
                 Panel {
                     Text("Supplied checks in this review").font(.headline)
                     Text("Rig ran no tests. Changes or expiry invalidate the private review.")
@@ -404,13 +518,13 @@ struct AdaptiveDeliveryView: View {
                     }
                 }
             }
-            if !runnerSave.needsRefresh, draft.str("status") == "reviewed", draft.obj("proof")["current"] as? Bool == true {
+            if fact.state == .reviewed {
                 ReviewedPatchView(c:c,draft:draft).id(draft.obj("proof").str("proofId"))
                 if let checkout = SelectedCheckoutView(c:c,draft:draft) {
                     checkout.id(checkout.identity + [refreshID.uuidString])
                 }
             }
-            if !runnerSave.needsRefresh, draft.str("status") != "unavailable" {
+            if showAssessment, draft.str("status") != "unavailable" {
                 AdaptiveReversalView(c:c, draft:draft) {
                     let id = draft.str("deliveryId")
                     choose(try await c.call("delivery.get",["deliveryId":id],task:true))
@@ -419,14 +533,15 @@ struct AdaptiveDeliveryView: View {
                 }.id(draft.str("deliveryId") + "/" + draft.str("revision") + "/" + refreshID.uuidString)
             }
             if !["stale","unavailable"].contains(draft.str("status")) {
-                if !runnerSave.needsRefresh { DeliveryCorrelationView(c:c,draft:draft,files:files).id(refreshID) }
+                if showAssessment { DeliveryCorrelationView(c:c,draft:draft,files:files).id(refreshID) }
                 AdaptiveVerificationView(c:c,draft:draft,files:$files,deliveries:list,refreshID:refreshID,
                                          runnerSave:$runnerSave) { deliveryId in
                     try await load()
                     choose(try await c.call("delivery.get",["deliveryId":deliveryId],task:true))
                 }.id(draft.str("deliveryId")+"/"+draft.str("revision"))
+                    .disabled(refreshRequired)
             }
-            if !runnerSave.needsRefresh, draft["canReviseEvidence"] as? Bool == true {
+            if showAssessment, draft["canReviseEvidence"] as? Bool == true {
                 Panel {
                     Text("Supplied CI and release evidence").font(.headline)
                     ForEach(["ci","release"],id:\.self) { key in

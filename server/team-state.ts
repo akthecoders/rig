@@ -26,11 +26,19 @@ export type Store={
   mutate:<T>(org:string,incarnation:string,write:(state:State)=>T)=>Promise<T>;
   mutateTimed?:<T>(org:string,incarnation:string,write:(state:State,now:number)=>T)=>Promise<T>;
 };
+// Only a failure to acquire a connection can take this path. Never label
+// a transaction error or an uncertain commit as a retryable operation.
+export class TeamConnectionUnavailable extends Error {}
 // The disposable fixture serializes one bounded synthetic organization aggregate per
 // row. All mutations are synchronous under the row lock. Only state is persisted.
 export function postgresStore(pool:Pool,options:{requireExisting?:boolean}={}):Store{
   async function transact<T>(org:string,incarnation:string,write:(state:State,now:number)=>T,timed:boolean){
-    const db=await pool.connect();
+    const db=await pool.connect().catch((error:unknown)=>{
+      if(error instanceof Error&&'code' in error&&typeof error.code==='string'&&
+        ['ECONNREFUSED','ETIMEDOUT','ENETUNREACH','EHOSTUNREACH','ECONNRESET','EAI_AGAIN'].includes(error.code))
+        throw new TeamConnectionUnavailable('SERVICE_UNAVAILABLE');
+      throw error;
+    });
     try{
       await db.query('BEGIN');
       await db.query("SET LOCAL statement_timeout='2s'");

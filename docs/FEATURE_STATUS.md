@@ -2,7 +2,7 @@
 
 **21 December 2026 · Local engineering build.** Start with [the installer](../README.md#start-rig). [Acceptance](ACCEPTANCE.md) records the test environment and coverage. The 31-item tracker measures the approved synthetic build. It does not measure production readiness.
 
-[Engineering workflow guide](ENGINEERING_LOOP.md) · [Adaptive verification](ACCEPTANCE.md#adaptive-build-verification) · [Completion evidence](ACCEPTANCE.md#completion-cycle-evidence) · [Open packages](../Rig.html#completion)
+[Current development plan](../Rig-tasks.html#plan) · [What to do next](HANDOFF.md#how-to-resume) · [Engineering workflow guide](ENGINEERING_LOOP.md) · [Adaptive verification](ACCEPTANCE.md#adaptive-build-verification) · [Completion evidence](ACCEPTANCE.md#completion-cycle-evidence) · [Open packages](../Rig.html#completion)
 
 [Private engineering checks](ACCEPTANCE.md#private-engineering-workflows) cover cross-service design changes, model drafting, file recovery and provider event history. [Earlier interactive checks](evidence/interactive-checks.json) cover connected voice cancellation, local narration, a duplicate monitoring alert during a draft and a model gateway measurement rehearsal. [Earlier checks](evidence/production-checks.json) cover speech without a local text model, provider changes, upgrade, staged clients and a database restore with membership changes. [F18](ACCEPTANCE.md#f18) remains open. The Codex reference passed the synthetic accuracy floor and missed the interactive latency targets. Neither deployment identity nor price was verified. No runtime model was promoted.
 
@@ -11,6 +11,8 @@
 **How far can Rig take a change?** Give it a requirement and selected files, inspect the affected services, compare a coordinated draft and check for errors across TypeScript callers. In the [installed Inventory case](ACCEPTANCE.md#compiler-checks-and-service-impact--21-december-2026), both Chrome and Studio caught a type error in the unchanged reader and rechecked a correction supplied by a test provider. Chrome saved the reviewed draft. In the [Todo repair exercise](ACCEPTANCE.md#reviewed-patches-and-check-reports--21-december-2026), Rig retained the failed candidate and successful retest evidence with the corrected two-file review. The fixture runner ran those tests. Running an arbitrary project's own tests inside a qualified worker remains open.
 
 **What improved in this build**
+
+- [The latest review](ACCEPTANCE.md#handoff-verification) covers interruption during setup, pending drafts and model route changes, repository-relative patch paths, catalog and incident conflicts, private procedure revisions and team withdrawals. These are controlled local and fixture checks. The remaining dependencies are listed in [the handoff](HANDOFF.md#how-to-resume).
 
 - [Follow-through](ENGINEERING_LOOP.md#work-from-a-reviewed-assignment) covers task-bound MCP reading, incident follow-ups, project-specific research, line-range changes, module analysis, a local revision bridge, private Mac commands and opt-in checkpoint questions. [Evidence](ACCEPTANCE.md#product-follow-through--21-december-2026) identifies which steps ran against simulated providers and which used the installed clients.
 

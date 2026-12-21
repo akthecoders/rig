@@ -1,6 +1,23 @@
 # Independent engineering plan
 
-**21 December 2026 · Continuing product engineering.** The first eight items have local evidence. The [next review](#product-development-follow-through) tracks engineering work discovered afterward. Work began on local main `ecfec56`. The implementation is in `3dca1ed` with additional boundary checks in `17a7db1`. The [completion board](COMPLETION.md) remains the record of authority, pilots and release. This work covers the parts we can implement and exercise with isolated local data while those decisions are pending.
+## Current review
+
+**21 December 2026 · Paused after the controlled batch on `main` at `bdafaa5`.** Use [the current handoff](HANDOFF.md#start-here), [task-level plan](../Rig-tasks.html#plan) and [observed results](ACCEPTANCE.md#handoff-verification). The six questions below were used to find engineering gaps in the approved local paths. They stay separate from the six F25 integration trials on a qualified candidate.
+
+| Question | Local outcome | Remaining proof or authority |
+| --- | --- | --- |
+| J1 · Changes across repositories | Selected drafts retain repository-relative names. Linked design, task and reversal checks reject changed evidence. | Isolated execution, authorized checkout broker and real CI. |
+| J2 · Interruptions | Preserved the pending proposal on a denied switch. Conflicting measurements and changed grants cannot silently replace the reviewed state. | Live source approval and observations during monitoring. |
+| J3 · Supplied results | Reconciled independent result fields, denied mismatched model receipts and kept test reports separate from telemetry. | Independent observer records and a qualified worker. |
+| J4 · Changing sources | Invalidated changed MCP catalogs and route consent. Re-teaching recovered after a lost reply and competing edits. | Independent model comparison, live browser and connector decisions. |
+| J5 · Multimodal use | Verified command expiry, selection and focus in disposable clients. Studio and Web kept unsaved edits visible. | Physical audio, accessibility and uncoached use. |
+| J6 · Restore and offboard | Tested startup interruption, permission changes, disabled accounts and restored fixture authority. | OS sleep and restoration, agreed staging targets and observed failover. |
+
+The earlier queues below are historical. Use the latest ledger to choose work. A new reproducible issue can reopen a task. Keep unapproved proposals, attendance and release decisions separate.
+
+## Earlier implementation
+
+**21 December 2026 · Earlier product engineering.** The first eight items have local evidence. The [next review](#product-development-follow-through) tracks engineering work discovered afterward. Work began on local main `ecfec56`. The implementation is in `3dca1ed` with additional boundary checks in `17a7db1`. The [completion board](COMPLETION.md) remains the record of authority, pilots and release. This work covers the parts we can implement and exercise with isolated local data while those decisions are pending.
 
 ## Work queue
 
@@ -43,7 +60,7 @@ One lead coordinated three contributors. A handled Mac and voice, B handled supp
 
 ## Product development follow-through
 
-The eight results above describe a completed local batch. They cannot establish that all development is complete. Continue from local main `c06c781` across the user journeys below. Record remaining implementation separately from missing access and independent observations.
+The eight results above describe a completed local batch. They cannot establish that all development is complete. The follow-up started on local main `c06c781` across the user journeys below. Record remaining implementation separately from missing access and independent observations.
 
 | Work | Required behavior | Evidence to collect |
 | --- | --- | --- |
@@ -80,9 +97,9 @@ The lead and three contributors worked through the open questions above on local
 | R5 | Lead | Require optional response identities and count validated observations separately. Reconstruct individual comparison results from private ledgers. | Synthetic identities, alternate choices, stale access, timing and reconciliation checked. F18 remains failed. |
 | R6 | Lead | Review the updated entry points and the installed bundle. Keep one maintainer for verification, evidence and commits. | Staged Mac build, package, local installer, private operation inventory, migration and recovery checks passed. |
 
-### Next engineering pass
+### Questions used for the engineering review
 
-Use the six [controlled journeys](COMPLETION.md#release-trials) to find uncovered independent work before requesting credentials or a participant. For each new finding record a concrete failure and its affected boundary. Verify the whole affected path in a disposable project. Keep the evaluator's held-out material separate from development exercises.
+The team used the six [controlled journeys](COMPLETION.md#release-trials) to find uncovered independent work using disposable projects. Keep the evaluator’s held-out material separate from development exercises.
 
 | ID | Question to resolve | Evidence required |
 | --- | --- | --- |

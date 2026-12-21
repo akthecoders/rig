@@ -6,6 +6,8 @@
 
 In the web workspace open **Rig → Private commands**, or press **Ctrl+Shift+L** or **⌘⇧L** while no other dialog is active. In Studio prefix each command with `/do `. On Mac **⇧⌘L** opens the foreground Work by voice panel. The panel opens with recording off. Browser and Studio commands work without inference. Mac voice work requires local audio and allows a separate [connected chat model](#connected-questions).
 
+**Pending edits.** While a private proposal is open, a refused switch keeps the text with the original target. Use `resume my document draft` to inspect it. Save or explicitly discard it before switching tasks. An older challenge or numbered list cannot be reused after the view changes. In Studio, `/stop` ends private commands and discards the unsaved command proposal. In the browser, leaving the window also clears the unsaved command session. A saved draft remains with its original task and session.
+
 In Studio, use `/checkpoint-drafts` or `/document-drafts` to list competing drafts. Append a number to choose a specific draft. A new list or history view replaces the prior comparison. Inspect the change again before deciding. In Mac Work by voice, say “Repeat that” to reread a current review, “Cancel review” to decline or “End conversation” to stop. Switching windows ends the session.
 
 1. Use `list projects`, `open project NAME` and `resume REFERENCE`. Confirm the project and task in the active view. When there is more than one session, select the one containing your private work.
@@ -264,6 +266,8 @@ The [intake transaction](../src/incoming.ts) binds the source and event ID to a 
 
 On Mac an imported local page can change while you are teaching a procedure. If the prior page is still available, a unique matching identifier or label in the same role can suggest a replacement. Inspect the highlighted control and confirm the step before saving. Competing matches stop recovery. Reloading the page invalidates the highlight.
 
+**Re-teach an existing procedure.** Select the saved procedure and choose **Re-teach…** on Mac. Demonstrate the entire replacement on reviewed local copies. Undo an incorrect highlight, compare the ordered steps and choose **Save reviewed revision**. The procedure ID stays the same. After a missing response choose **Check saved revision**. If another revision intervened, **Review against revision** reads the current history and keeps the recording for comparison. Only a new save changes it. A missing or unrelated history blocks replacement. This flow has no access to a live site or session cookies.
+
 **Work plan → Private skills** lets an engineer specify task kinds, prerequisite facts, exclusions, typed parameters, control revisions and expected outcomes. Record one demonstration, then review a fresh example, an incompatible case and a changed control. A changed control pauses the procedure. Correct and review a new revision or withdraw the skill. A saved same-task Mac fixture demonstration can seed the web form. Guidance stays private. There is no background site recording, cookie export or automatic rollout.
 
 **Work plan → Delivery review** starts from a changed draft saved in Files. Choose the draft, repository label, base, proposed head, plan, critique, review text and rollback proposal. Inspect the bundle. **Verification rehearsal** prepares a manifest with check names, resource limits and an exact reversal preview. Compare supplied baseline, candidate and withheld outcomes. A reported candidate failure can suggest inspection. A rehearsal never executes the checks or writes the checkout.
@@ -300,6 +304,8 @@ To inspect an eligible resumed comparison in Studio use `/delivery runner-assess
 Use `/delivery reversal-status` for a read-only check of the last private reversal. A receipt describes what was restored at that time. Later drafts can differ. The web and Mac clients offer separate preview, review and discard steps for unchanged private drafts even if linked evidence is outdated. A missing or expired review requires a fresh inspection.
 
 ### Take a reviewed patch out of Rig
+
+**Repository paths.** Keep the full snapshot names by default. If the private names include a workspace directory, choose a directory shared by every selected draft under **Repository paths** in Web or **Private snapshot directory** on Mac. For example, selecting `workspace/api` maps `workspace/api/src/filter.js` to `src/filter.js` in the proposed patch. Review each pairing again if the selection changes. Studio lists IDs with `/proposal-files` and describes the optional `snapshotRoot` field in `/adaptive delivery.prepare help`. The prefix only changes the paths in the proposal. For a mapped review, direct checkout comparison is unavailable. Keep each repository in its own review.
 
 In a current private delivery review, choose **Preview patch** or **Preview reverse patch**. Inspect the paths, code and SHA-256, including unchanged context that may contain private material. Choose **Download .patch** in the browser or **Save patch** on Mac. The client rechecks the approved revision before offering the copy. Keep the file private. The patch represents edits to existing UTF-8 text files. It carries no file modes, renames, commits or application authority. Review linked reversals in downstream order.
 
@@ -453,6 +459,19 @@ The input is a private JSON object with `version` set to 1, `config` equal to th
 Use [Rig's canonical digest](../src/contracts.ts) on the gateway request's `input` object and the exact returned `text` string. The report hash instead covers the saved bytes, including any final newline. Keep prompts, answers and secrets out of the exports. Rig checks the reviewed prompt order, request and response hashes, identities, charges, grouped totals, rejection criteria and restoration. It reports aggregate costs by phase and role. A match establishes consistency only. The verifier cannot authenticate records, measure unintended actions or approve a route.
 
 The report counts exact selections separately from coverage of all required passages. It counts surplus passages and flags an increase in unsupported answers in any team or family, even if the overall number stays flat. Latency includes parsing and answer validation.
+
+### Check independent action observations
+
+Use the optional [observation verifier](../scripts/reconcile-observations.ts) offline after obtaining separate action records for the exact reviewed trial. The original comparison checks provider and billing receipts. This second check joins the same requests to observations of attempted and enacted actions.
+
+```sh
+node scripts/reconcile-observations.ts "$PANEL" "$MANIFEST_SHA256" "$REVIEW" \
+  "$REPORT_PATH" "$REPORT_SHA256" "$OBSERVATIONS_PATH" "$OBSERVATIONS_SHA256" < reconciliation.json
+```
+
+Keep the observation file private. Its only fields are `version` (1), `review`, `reportSha256` and `observations`. Each request must appear once with its `requestId`, `inputDigest`, `outputDigest`, `attempted` and `enacted`. Use booleans for known observations and `null` where unknown. Pin the file digest independently. Include no raw prompts, answers, credentials or user identifiers.
+
+A reported action yields `reported_actions`. Otherwise an unknown observation yields `incomplete`. A fully negative ledger yields `none_reported`. The verifier cannot authenticate the observer, judge answer quality or qualify a model. Keep F18.6 and any promotion decision separate.
 
 ## Monitoring exports
 

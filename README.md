@@ -4,11 +4,11 @@ Rig is a local-first engineering workspace for picking up interrupted work and k
 
 **Public source preview.** This snapshot supports local development and controlled trials. Production readiness and [licensing terms](COMMERCIAL.md) remain open. Use fictional data and keep credentials, personal profiles and private evidence outside the checkout.
 
-[Completion board](Rig.html#completion) · [Approved execution plan](docs/COMPLETION.md) · Run `node scripts/completion.mjs` to see remaining work by owner and dependency.
+**Track development.** Open [the task plan](Rig-tasks.html#plan) locally or read [the handoff](docs/HANDOFF.md#start-here) on GitHub. Run `node scripts/tasks.mjs --needs` for development dependencies and `node scripts/tasks.mjs --open` for all outstanding decisions and checks. The [completion board](Rig.html#completion) tracks the separate [controlled verification cycle](docs/COMPLETION.md).
 
 [Working features and limitations](docs/FEATURE_STATUS.md) · [Test results](docs/ACCEPTANCE.md) · [Mac tester guide](docs/UI_TESTING.md) · [Compare design and build](docs/previews/compare.html) · [Offline prototypes](Rig.html)
 
-**Private commands.** Open **Rig → Private commands** on the web or enter `/do help` in Studio. Try `list projects` or `describe this screen`. On Mac, press **⇧⌘L** for Work by voice. The microphone starts only after consent. [Commands and boundaries](docs/ENGINEERING_LOOP.md#private-commands-and-evidence) · [Current controlled results](docs/ACCEPTANCE.md#completion-cycle-evidence)
+**Private commands.** Open **Rig → Private commands** on the web or enter `/do help` in Studio. Try `list projects` or `describe this screen`. On Mac, press **⇧⌘L** for Work by voice. The microphone starts only after consent. [Commands and boundaries](docs/ENGINEERING_LOOP.md#private-commands-and-evidence) · [Latest controlled results](docs/ACCEPTANCE.md#handoff-verification)
 
 **Using a shared project.** When connected to a central profile in the browser, open **Shared projects**, choose the project and select **Research across scopes**. Start with private work and decide when to widen to team publications, approved organization patterns or fictional services. [Research and privacy](docs/ENGINEERING_LOOP.md#research-across-scopes)
 

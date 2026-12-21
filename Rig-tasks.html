@@ -121,27 +121,27 @@ K02|Device tool discovery|Proposals|src/lab/manifest.ts
 </script>
 <script type="text/plain" id="ledger">
 F01.1|dev|built||Classify every daemon operation|Each registered method declares its authority, effect, evidence and recovery path.
-F01.2|dev|built||Map client controls to operations|Named controls and indirect handlers have a reviewed binding and source digest.|bc4d9f5
-F01.3|check|passed||Refresh the operation inventory once|At the verification pass, review every changed handler and reconcile the generated inventory against the same source revision.|bc4d9f5
-F02.1|dev|built||Pin independent model evaluations|The comparison runner separates candidate identities, panel inputs and private results.|bc4d9f5
-F02.2|dev|built||Reconcile evaluation receipts|Reject a result with a changed source revision, deployment, panel or missing evidence.
+F01.2|dev|built||Map client controls to operations|Named controls and indirect handlers have a reviewed binding and source digest.|bdafaa5
+F01.3|check|passed||Refresh the operation inventory once|At the verification pass, review every changed handler and reconcile the generated inventory against the same source revision.|bdafaa5
+F02.1|dev|built||Pin independent model evaluations|The comparison runner separates candidate identities, panel inputs and private results.|bdafaa5
+F02.2|dev|built||Reconcile evaluation receipts|Reject a result with a changed source revision, deployment, panel or missing evidence.|bdafaa5
 F03.1|dev|built||Provision a disposable organization|Create fictional people, teams, assignments, projects and a separate service ledger.
-F03.2|dev|built||Model onboarding and offboarding|Use name or email without a photo. Preserve permitted history while removing a departing engineer’s access.
-F03.3|dev|built||Exercise work across repositories|Use a small app and linked service examples in a disposable profile without importing company data.
+F03.2|dev|built||Model onboarding and offboarding|Use name or email without a photo. Preserve permitted history while removing a departing engineer’s access.|bdafaa5
+F03.3|dev|built||Exercise work across repositories|Use a small app and linked service examples in a disposable profile without importing company data.|bdafaa5
 F04.1|dev|built||Describe worker containment boundaries|Pin the guest, launcher, resource limits and restricted inputs. Capture denial and cleanup requirements.
 F04.2|dev|built||Keep unqualified execution disabled|Missing, stale or insufficient isolation evidence cannot grant command or checkout access.
-F05.1|dev|built||Scope actions and confirmations|Bind each proposal to the actor, project, task, revision and exact intended effect.|bc4d9f5
-F05.2|dev|built||Recover uncertain local writes|Check a durable receipt before offering recovery. Never retry an ambiguous write automatically.|51448e5
-F06.1|dev|built||Offer one-command setup|The launcher offers a private daemon or an existing team service and keeps credentials off the command line.
+F05.1|dev|built||Scope actions and confirmations|Bind each proposal to the actor, project, task, revision and exact intended effect.|bdafaa5
+F05.2|dev|built||Recover uncertain local writes|Check a durable receipt before offering recovery. Never retry an ambiguous write automatically.|bdafaa5
+F06.1|dev|built||Offer one-command setup|The launcher offers a private daemon or an existing team service and keeps credentials off the command line.|bdafaa5
 F06.2|dev|built||Keep dedicated task workspaces|Assistant, project selection, Workspace and Focus preserve the current project and task.
-F06.3|dev|built||Keep document work inside a task|Create and revise a document, discuss a passage, inspect suggestions and restore drafts.|336ac34
-F06.4|dev|built||Browse and compare private files|Show selected files, changes and private drafts across Mac, web and Studio.|bc4d9f5
+F06.3|dev|built||Keep document work inside a task|Create and revise a document, discuss a passage, inspect suggestions and restore drafts.|bdafaa5
+F06.4|dev|built||Browse and compare private files|Show selected files, changes and private drafts across Mac, web and Studio.|bdafaa5
 F06.5|dev|built||Keep the same design across sessions|Dark mode is the default and the assistant can return to a selected task.
-F07.1|dev|built||Bind managed views to current access|Reject revoked, expired and changed identity or policy grants before showing protected content.
-F07.2|dev|built||Retain only permitted shared history|Preserve authorized team records without exposing the prior engineer’s private drafts.
+F07.1|dev|built||Bind managed views to current access|Reject revoked, expired and changed identity or policy grants before showing protected content.|bdafaa5
+F07.2|dev|built||Retain only permitted shared history|Preserve authorized team records without exposing the prior engineer’s private drafts.|bdafaa5
 F08.1|human|hold|F07.1|V10-restoration · real Mac sleep and relaunch|Independently observe protected views, accessibility, terminal history and drafts across sleep, OS restoration and revocation. Record only sanitized results.
 F08.2|approval|hold|F08.1|Decide ACCESS-1 on the reviewed build|An independent reviewer confirms the restoration evidence or records gaps. This gates worker admission.
-F09.1|dev|built||Plan from a task, event or question|Let the engineer revise checks, consult scoped inputs and resume interrupted planning.|336ac34
+F09.1|dev|built||Plan from a task, event or question|Let the engineer revise checks, consult scoped inputs and resume interrupted planning.|bdafaa5
 F09.2|dev|built||Link related work across a project|Create a second task while preserving the original objective, session and task context.|51448e5
 F09.3|dev|built||Create reusable, editable playbooks|Review a definition, change prerequisites, select evidence and start a versioned run without code execution.|bc4d9f5
 F09.4|dev|built||Reopen steps and preserve stopped runs|A revision change invalidates affected evidence. Reopening clears only dependent decisions and stopped runs stay read-only.|bc4d9f5
@@ -149,29 +149,29 @@ F09.5|dev|built|F09.4|Answer “What is left on this task?”|Use the focused se
 F09.6|check|passed|F09.5|Check flexible work without a fixed journey|Use reordered steps on independent tasks, including stale evidence, skipped optional steps and a stopped run on a deleted template.|bc4d9f5
 F10.1|dev|built||Choose models per modality|Support one company gateway or separate Chat, Control, Code, audio, image and video assignments.
 F10.2|dev|built||Honor explicit fallback selection|Only a configured fallback may answer after the selected provider fails. Never silently select a local model.
-F10.3|dev|built||Review provider destinations and inputs|Show what would leave the device and retain cancellation and route-change checks.|bc4d9f5
+F10.3|dev|built||Review provider destinations and inputs|Show what would leave the device and retain cancellation and route-change checks.|bdafaa5
 F11.1|dev|built||Attach project repositories and folders|Use explicitly selected sources and stable project IDs. Do not infer a target from the launch directory.
 F11.2|dev|built||Reuse unchanged maps|Check generation and revision before refreshing. Invalidate affected dependencies on a changed source.
 F11.3|dev|built||Explore impact up to three hops|Load node details on selection and distinguish a possible path from verified propagation.
 F11.4|dev|built||Compare source revisions with a bridge|Keep local, tracked and reported revisions distinct. Unavailable coverage stays unknown.|bc4d9f5
-F12.1|dev|built||List capabilities from selected MCP sources|Inspect tools, resources, templates, prompts and advertised skills from configured sources without running them.|bc4d9f5
-F12.2|dev|built||Rank eligible direct and MCP options|Deduplicate matching choices and retain scope, availability, confidence and purpose in the recommendation.|bc4d9f5
-F12.3|dev|built||Review one permitted resource read|Recheck the catalog and grant before a selected read. Treat provider text as evidence, never as an instruction.|bc4d9f5
+F12.1|dev|built||List capabilities from selected MCP sources|Inspect tools, resources, templates, prompts and advertised skills from configured sources without running them.|bdafaa5
+F12.2|dev|built||Rank eligible direct and MCP options|Deduplicate matching choices and retain scope, availability, confidence and purpose in the recommendation.|bdafaa5
+F12.3|dev|built||Review one permitted resource read|Recheck the catalog and grant before a selected read. Treat provider text as evidence, never as an instruction.|bdafaa5
 F12.4|check|passed|F12.1 F28.1|Verify skill pagination and contradictory ticket revisions|Use a controlled catalog with repeated, incomplete and duplicate pages. A conflicting ticket revision stays hidden even when an earlier response returns. Only a strictly newer version of the same record restores it.|bc4d9f5
 F13.1|dev|built||Understand structured workspace selections|Describe the active document, thread, diff, selected incident point and visible private controls.
 F13.2|dev|built||Recognize foreground panel controls|Limit guidance to the visible Rig panel and expire it when the session changes.|f205981
 F13.3|dev|built|F13.2|Describe visible research, delivery and playbook details|Report visible counts, status and review needs. Reject stale or offscreen selections without speaking private text.|bc4d9f5
-F13.4|dev|built|F13.2|Handle nested dialogs and changing selections|Identify supported confirmations and allowed navigation. Suspend guidance under any other dialog. A task, window, selection or modal change must invalidate an earlier target.|bc4d9f5
+F13.4|dev|built|F13.2|Handle nested dialogs and changing selections|Identify supported confirmations and allowed navigation. Suspend guidance under any other dialog. A task, window, selection or modal change must invalidate an earlier target.|bdafaa5
 F13.5|dev|built|F13.4|Explain unsupported views and request a bounded selection|Offer an explicit preview of labeled rows inside Rig. Hide private text, exclude protected frames and other apps, and explain when no eligible region exists. No screen capture.|bc4d9f5
 F13.6|check|passed|F13.3 F13.4 F13.5|Verify descriptions against the actual visible UI|Compare spoken and visual targets after resizing, changing focus, navigating nested controls and withdrawing access.|bc4d9f5
 F14.1|dev|built||Talk, listen and interrupt in the foreground|Use opt-in recording, speech playback, turn limits, noise filtering and explicit stop.
 F14.2|dev|built||Navigate private panels and dictate a question|Open a supported panel, switch it, focus, dictate, correct or close. Keep submission separate.|302c5ad
 F14.3|dev|built|F09.4 F14.2|Run a private playbook by voice|Use a fresh spoken list, choose a step, explain a decision and confirm only the selected private change.|bc4d9f5
-F14.4|dev|built|F13.3 F14.2|Select the result the engineer can see|Resolve a visible numbered result or ask for clarification. Do not follow a stale list or an ambiguous command.|bc4d9f5
+F14.4|dev|built|F13.3 F14.2|Select the result the engineer can see|Resolve a visible numbered result or ask for clarification. Do not follow a stale list or an ambiguous command.|bdafaa5
 F14.5|dev|built|F13.4|Control private review panels and correct a selection by voice|Use the same controls as a click to clear a research highlight and expand or collapse a visible delivery change or playbook prompt. Keep shared effects disabled.|bc4d9f5
 F14.6|check|passed|F14.3 F14.4 F14.5|Review voice stop, denial and target changes|Exercise confirmation, expiry, interrupted requests, switched tasks and loss of focus. Leave real device observations separate.|bc4d9f5
-F15.1|dev|built||Teach a procedure inside the private browser|Store a parameterized demonstration on offline pages with reviewed inputs and expected outcomes.
-F15.2|dev|built||Pause when a taught page changes|Show mismatches for user correction. Do not update a trusted workflow silently.|bc4d9f5
+F15.1|dev|built||Teach a procedure inside the private browser|Store a parameterized demonstration on offline pages with reviewed inputs and expected outcomes.|bdafaa5
+F15.2|dev|built||Pause when a taught page changes|Show mismatches for user correction. Do not update a trusted workflow silently.|bdafaa5
 F15.3|dev|built||Compare a selected row across page copies|Keep aliases and fingerprints private without retaining the selected key or row values.|b7a1207
 F15.4|dev|built|F15.2|Prevent two taught targets merging after an interface change|Require a distinct reviewed replacement for each original target. Explicitly confirm the full set of steps when the same anchor was used more than once.|bc4d9f5
 F15.5|dev|built|F15.2|Check intermediate outcomes in an offline lesson|Let each step specify its own expected result. Bind checks to the exact page copies. Report uncovered steps and invalidate changed lessons.|bc4d9f5
@@ -181,9 +181,9 @@ F16.2|dev|built||Expand research with explicit scope choices|Allow staged team, 
 F16.3|dev|built||Keep individual learning private|Use optional local preferences and reviewed neutral patterns for team recommendations. Never upload raw user notes by default.
 F16.4|dev|built||Review selected evidence with Chat|Confirm selected passages and intended destination before a connected answer. Remove stale replies.
 F17.1|dev|built||Investigate enrolled events automatically|A controlled service can gather bounded evidence while clients are closed. The private feed requires a current lease.|bc4d9f5
-F17.2|dev|built||Track changes without marking them read|Preserve reported chronology, flag disagreement and show unread changes in the selected task.
+F17.2|dev|built||Track changes without marking them read|Preserve reported chronology, flag disagreement and show unread changes in the selected task.|bdafaa5
 F17.3|dev|built||Recover private intake after interruption|Keep enrollment, source and task bindings. Refuse a changed service identity after restart.|bc4d9f5
-F18.1|dev|built||Reject incomplete model replies|Withhold incomplete answers and proposals combining unexpected wrappers or tool requests.|336ac34
+F18.1|dev|built||Reject incomplete model replies|Withhold incomplete answers and proposals combining unexpected wrappers or tool requests.|bdafaa5
 F18.2|dev|built||Avoid ranking the same sources repeatedly|Recheck grants, saved heads and consulted content at send time. Withhold an answer on missing coverage.|3d58be5
 F18.3|dev|built||Keep focused chat bound to one session|Check the current question against saved heads and clear private context after detachment.|6ee7d50
 F18.4|dev|built|F18.2|Reduce repeated work when answering a question|Review repeated source loading and model requests. Preserve evidence, authority and cancellation checks when reducing work.|d3163ce
@@ -196,7 +196,7 @@ F19.2|dev|built||Track supplied runner checkpoints|Bind attempts to the current 
 F19.3|dev|built||Reconcile resource, cancellation and cleanup reports|Reject reused runtime identities across attempts and withhold next steps until required evidence is consistent.|bc4d9f5
 F19.4|dev|built||Refresh review options after a checkpoint save|Invalidate old review, repair and reversal choices. Preserve a confirmed checkpoint ID for deliberate reopening.|bc4d9f5
 F19.5|check|passed|F19.3 F19.4|Check the new receipt and cancellation rules|Compare legacy, supplemental, contradictory and reused evidence across the three clients. Verify that no receipt starts a worker.|bc4d9f5
-F20.1|dev|built||Prepare a reversible patch|Compare selected private snapshots, protect edits and export a forward or reverse patch.|bc4d9f5
+F20.1|dev|built||Prepare a reversible patch|Compare selected private snapshots, protect edits and export a forward or reverse patch.|bdafaa5
 F20.2|dev|built||Recheck selected Git and file identities|Compare selected bytes, modes, HEAD and index. Identify unrelated, changed and partially applied files without writing.|a727f92
 F21.1|approval|hold|F04.1 F08.2 F19.5|Review the isolated worker independently|Review the exact runtime, host boundaries, inputs, process limits, denial paths, cancellation, cleanup and recovery.
 F21.2|approval|hold|F21.1|Grant scoped worker authority|Record which worker, toolchains, project, inputs and limits are authorized. A fixture result cannot enable it.
@@ -258,7 +258,7 @@ F29.4|approval|hold|F23.6 F24.1|Approve the target repository and PR action|Agre
 F29.5|dev|ready|F29.4|Submit one approved pull request|Recheck the branch, exact patch and reviewed text. Bind the provider record and prevent duplicate publication.
 F29.6|dev|ready|F29.5|Recover a lost PR response|Resolve against provider and receipt history. Never resubmit an uncertain request without reconciliation.
 F29.7|pilot|hold|F29.6 F29.3|Observe failing and revised CI on a real PR|Compare live protection, moved base, duplicate delivery and the latest run against the independent provider ledger.
-F30.1|dev|built||Fence inconsistent service restoration|Check the serving identity, tenant data, journal and role before allowing a restored service to return data.|efe1190
+F30.1|dev|built||Fence inconsistent service restoration|Check the serving identity, tenant data, journal and role before allowing a restored service to return data.|bdafaa5
 F30.2|dev|built|F30.1|Measure authenticated recovery intervals|Observe successful sync opens and interruptions. Clear measurements on access or scope change and distinguish caller timing from downtime.|bc4d9f5
 F30.3|approval|hold|F30.1|Agree on recovery targets and a staging service|Get a named environment, recovery time and data loss objectives, allowed operations and service owners.
 F30.4|dev|ready|F30.3|Implement the approved failover path|Verify the restored identity, durability witness and revocation position before resuming. Fence conflicting primaries.
@@ -299,6 +299,7 @@ K02.6|idea|proposal|K02.5|Learn which tools help on a task|Rank authorized choic
 K02.7|idea|proposal|K02.6|Verify discovery against an independent inventory|Measure missed tools, false matches, stale entries, authorized coverage and top results. A metadata scan cannot count as successful use.
 </script>
 <script type="text/plain" id="changes">
+2026-12-21|bdafaa5|F01.2 F02.1 F02.2 F03.2 F03.3 F05.1 F05.2 F06.1 F06.3 F06.4 F07.1 F07.2 F09.1 F10.3 F12.1 F12.2 F12.3 F13.4 F14.4 F15.1 F15.2 F17.2 F18.1 F20.1 F30.1|Keep reviews current across repositories, interruptions and team changes|Reviewed private path mapping, document and command proposals, live Settings refresh, catalog drift, conflicting signals, interrupted setup and disabled accounts. Mac re-teaching recovered a lost reply and two competing revisions on local page copies. The action reconciliation tool accepts independent records. F18.6, F25 and all live, checkout, worker and attended requirements remain open.
 2026-12-21|bc4d9f5|F01.3 F09.6 F12.4 F13.6 F14.6 F15.6 F19.5 F24.4 F28.4 F28.14 F29.3 F30.7|Twelve controlled checks passed|The task ledger now separates local evidence from independent review. Web, Studio and Mac checks covered interrupted reviews, changes of focus, delayed services and conflicting reports. A fresh model comparison remains before the integrated trials. No live rollout, worker execution or human acceptance was inferred.
 2026-12-21|bc4d9f5|F01.2 F02.1 F05.1 F06.4 F09.3 F09.4 F10.3 F11.4 F12.1 F12.2 F12.3 F13.3 F13.4 F13.5 F14.3 F14.4 F14.5 F15.2 F15.4 F15.5 F16.2 F17.1 F17.3 F18.8 F19.2 F19.3 F19.4 F20.1 F22.1 F22.2 F24.1 F24.3 F28.1 F28.2 F28.3 F28.13 F29.1 F29.2 F30.2|Keep engineering work recoverable after an interruption|Review full code suggestions and line changes privately. Preserve interrupted reviews, bind decisions to current evidence and catch contradictory reports. Keep task switches, panel descriptions, provider choices and supplied observations tied to the intended scope. No worker ran or changed a checkout.
 2026-12-21|336ac34|F06.3 F09.1 F16.2 F18.1|Show search evidence and keep suggested edits under review|A standalone question can find project passages without inventing a follow-up subject. Work plans distinguish text checks from behavioral tests. Review can join ordinary paragraph wraps and reject ambiguous multi-part replies. A connected model supplied a pending suggestion in a disposable session. The document stayed unchanged.

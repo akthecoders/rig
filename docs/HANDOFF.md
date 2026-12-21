@@ -1,5 +1,62 @@
 # Resume Rig in a new session
 
+## Start here
+
+**21 December 2026 · Source handoff on `main`.** The current reviewed engineering commit is `bdafaa5`. Documentation and tracker commits can follow it. The owner wrapped this batch and authorized a single reviewed source push to `akthecoders/rig` on `main`. Product release and all outstanding decisions remain deferred. Check the local and remote tips before reporting synchronization. This record grants no future push.
+
+[Execution plan](../Rig-tasks.html#plan) · [What works](FEATURE_STATUS.md) · [Latest checks](ACCEPTANCE.md#handoff-verification) · [How to exercise it](ENGINEERING_LOOP.md) · [Architecture and design](DESIGN.md)
+
+### First five minutes
+
+Read [AGENTS.md](../AGENTS.md), [README](../README.md), the [design index](DESIGN.md) and the latest [acceptance entry](ACCEPTANCE.md#handoff-verification). From the repository root inspect the working tree before writing anything.
+
+```sh
+git status --short --branch
+git log -5 --oneline
+git diff --stat
+git diff --cached --stat
+git ls-files --others --exclude-standard
+node scripts/tasks.mjs
+node scripts/tasks.mjs --needs
+node scripts/tasks.mjs F18.6
+node scripts/tasks.mjs F25.1
+```
+
+The ledger records **81 of 103 development tasks implemented**. All **22 open** development tasks are blocked. There are **46 further open checks and decisions**. The 16 K01/K02 onboarding and discovery proposals are outside the approved development count. The latest work improved already implemented paths. No new independent or human verdict was recorded. For a coarser source review, `node scripts/progress.mjs --pending` groups the development tasks into 27 areas. Nineteen have their scoped implementation, five are partial and three lack the core product path. Seven other areas track decisions. The 19/34 package board and 27/31 synthetic results are historical acceptance scopes. Use `node scripts/tasks.mjs --open` for all current work. Treat a source drift warning as a reason to compare the changed files with the recorded review.
+
+### What changed
+
+- A private review can map a shared snapshot directory to repository-relative paths. Draft, requirement, design and review identities are rechecked at handoff. An exported patch is still a proposal.
+- Web and Studio preserve pending edits through denied navigation. Settings changes invalidate stale model actions while preserving the editor. Mac can re-teach a saved procedure from local page copies and recover after a lost response or a competing revision.
+- Setup handles interruption, offboarding fences stale access, and team publication checks both the source and the version being replaced. Changed catalogs and inconsistent incident readings are withheld. Model comparisons can reconcile separately supplied action observations offline.
+
+See [the six engineering questions](INDEPENDENT_ENGINEERING.md#current-review) and [verification boundaries](ACCEPTANCE.md#handoff-verification) for the exact scope. These are controlled results. Do not apply them to a user's older installation without checking its revision.
+
+### How to resume
+
+**First independent check.** F18.6 is absent from `--needs` because it is a check. It is the remaining prerequisite for F25.1. Obtain independently authored and reviewed new cases, two identifiable deployments, approved destination, request volume and spending ceiling, plus independent outcome, cost and action records. Use [the panel protocol](ENGINEERING_LOOP.md#independent-model-comparison-inputs). Inspect the offline plan before any separately authorized send. Preserve the current model defaults. F18.7 is a separate decision. Only after qualification can the lead pin the candidate and reference results for F25.1, check installation and upgrade in F25.2, then run F25.3–8 on that same candidate.
+
+| First unmet requirement | Development rows | What follows |
+| --- | --- | --- |
+| F08.1 · real Mac sleep and restoration | 12 | F08.2 managed access decision, F21.1 independent containment review and F21.2 explicit authority precede worker work. F22 needs isolated tests and repair. F23 and F29 require separate checkout and PR authorization. |
+| F28.5 · approve individual live destinations and scopes | 6 | F28.6–11 cover source control, work records, paging, logs, metrics and enterprise MCP. Use the approved identities and destinations only. |
+| F27.2 · approve one live browser origin | 3 | F27.3–5 cover session isolation, live replay and reviewed drift. Until then keep teaching on local copies. |
+| F30.3 · agree recovery targets and a staging service | 1 | F30.4 implements the agreed failover path. The disposable fixture supplies no staging authority. |
+
+Each row can require further approvals. Use `node scripts/tasks.mjs F21.3` or the relevant ID to trace the next link. F26 company-model validation, F31 physical audio, F32 attended evidence and F33–34 release work stay separate. Leave the full regression suite for a frozen candidate. When a new defect is reported, start from its concrete reproducer with synthetic data. There is no need to replay completed drills to refresh a count.
+
+### Ready-to-use continuation prompt
+
+> Read AGENTS.md and the current section of docs/HANDOFF.md. Inspect the Git state, then compare Rig-tasks.html with the latest acceptance entry. State what changed since the last review, identify the requested task and its first unmet prerequisite, and work only within the granted scope. Preserve concurrent work, private data and existing acceptance evidence. Use the smallest relevant installed or fixture check after a substantial change. Keep the lead responsible for shared verification, tracking and local commits. Do not publish, grant access, deploy or run generated code.
+
+### Attended observations
+
+For the original synthetic acceptance, the four open items are DOC-2, ACCESS-1, OPERATE-1 and QA-1. Give the participant the [Mac tester guide](UI_TESTING.md) and keep the answer key hidden until the first task is timed. Follow the [acceptance sequence](ACCEPTANCE.md#mac-latency-and-remaining-manual-checks). The [walkthrough](../scripts/walkthrough.ts) passed the automated rehearsal. Run `make walkthrough` in an attended Mac terminal to build the local bundle and collect private observations. Record VoiceOver, installed input method, actual sleep and restoration, and first correct action separately. Run `node scripts/walkthrough.ts --verify /absolute/path/to/results.json` against the same source and binary. Review each observation. The [first attended walkthrough](ACCEPTANCE.md#attended-walkthrough-review) matched the reviewed build. Preserve its eight observations, one failure and six skips as historical evidence. The separate keyboard pass leaves the six skipped checks outstanding. Confirm the accessibility and sleep conditions before crediting those observations. Keep Skydive practice separate. Use `make ui-practice` for unscored practice only. The timed walkthrough needs an uncoached participant. Only a person can provide the outstanding observations. Do not infer pixel presentation from display callbacks. SAFE-2 passed only for [this recorded Docker guest](evidence/worker-isolation-gate.json). Never infer a worker grant. An actual agent and production model adoption are separate decisions. Preserve the retrieval panels and use unseen questions for future evaluation.
+
+## Earlier session notes
+
+The entries below preserve past decisions and evidence. Their instructions to continue or rerun checks refer to earlier revisions. Use [Start here](#start-here) for the current queue.
+
 **Controlled checks · 21 December 2026.** Read the [execution plan](../Rig-tasks.html#plan) and [targeted evidence](ACCEPTANCE.md#controlled-task-checks--21-december-2026) for `336ac34` and `bc4d9f5`. Twelve of the thirteen prerequisites for F25.1 passed. F18.6 still needs a new independently reviewed comparison with approved routes and a budget. Run `node scripts/tasks.mjs --needs` for the first requirements of the remaining development rows. Continue with interruption during first setup, changes to linked designs, ambiguous voice switches and conflicting incident observations. Use controlled exercises only. Keep the separate authority and attended decisions unchanged.
 
 **Engineering review · 21 December 2026.** Continue on local main. [The active queue](INDEPENDENT_ENGINEERING.md#review-and-recovery) records outcomes after `0c08109`, including receipt conflicts, late alerts, approval-dependent learning, accessible long lists and voice cancellation. See [local evidence](ACCEPTANCE.md#review-and-recovery--21-december-2026) before rerunning a check. Next, inspect the six controlled journeys for remaining independent engineering, including fresh-profile recovery, unsupported fields and ambiguous writes. Keep personal data on device. No commercial or release decision has changed. F18 and F25 remain open alongside the separate authority, attended and pilot rows.
@@ -77,17 +134,6 @@ In an unlinked profile with an active loopback Chat provider, eligible first sea
 **Prior build follow-up.** Use the [previous results](evidence/engineering-loop.json) as the pre-adaptive baseline. Remaining synthetic coverage includes a native managed-board consent walkthrough and full demonstration editing through the UI. Broader integration requires explicit source and execution authority. The owner has not authorized AGENT-1 in this follow-up. Do not run generated code or change a checkout on behalf of a worker. Leave six attended observations open and preserve the existing practice profile.
 
 **Earlier v1.3 review.** The lead completed the integrated regression and focused corrections. The final Mac, browser and Studio check followed one private draft across an incident, rejected stale evidence and saved a fresh reviewed document. The synthetic browser team board verified a confirmed assignment and loss of access. A local model copied editing feedback verbatim. The new guard and reviewed example are covered in the [voice test](../test/voice.test.ts). The isolated service run passed after one earlier failed request under overlapping load. Read the [candidate review](EXECUTION.md#candidate-review) before extending claims. Next collect the six outstanding observations on an attended Mac and document their conditions separately. Do not coach the timed task or convert practice into acceptance. Keep the previous profile and its private records intact.
-
-## Start here
-
-1. Read [AGENTS.md](../AGENTS.md), the [quickstart](../README.md#try-relay), [design index](DESIGN.md) and [acceptance log](ACCEPTANCE.md). Inspect tracked, staged and untracked changes. Generated resources and the lockfiles are needed.
-2. The terminal, Mac client, private document editor, synthetic service lab and disposable team fixtures are implemented. Use a clean profile for a demonstration. Use [the recorded tests](ACCEPTANCE.md#local-product-checks) for the bounded local AI, TLS, Docker and voice trials. Leave employer sources, production deployments, training, shell-capable workers and product releases disabled. Follow the [owner decision](../GOVERNANCE.md).
-3. The four open items are DOC-2, ACCESS-1, OPERATE-1 and QA-1. Give the participant the [Mac tester guide](UI_TESTING.md) and keep the answer key hidden until the first task is timed. Follow the [acceptance sequence](ACCEPTANCE.md#mac-latency-and-remaining-manual-checks). The [walkthrough](../scripts/walkthrough.ts) passed the automated rehearsal. Run `make walkthrough` in an attended Mac terminal to build the local bundle and collect private observations. Record VoiceOver, installed input method, actual sleep and restoration, and first correct action separately. Run `node scripts/walkthrough.ts --verify /absolute/path/to/results.json` against the same source and binary. Review each observation. The [first attended walkthrough](ACCEPTANCE.md#attended-walkthrough-review) matched the reviewed build. Preserve its eight observations, one failure and six skips as historical evidence. The separate keyboard pass leaves the six skipped checks outstanding. Confirm the accessibility and sleep conditions before crediting those observations. Keep Skydive practice separate. Use `make ui-practice` for unscored practice only. The timed walkthrough needs an uncoached participant. Only a person can provide the outstanding observations. Do not infer pixel presentation from display callbacks. SAFE-2 passed only for [this recorded Docker guest](evidence/worker-isolation-gate.json). Never infer a worker grant. An actual agent and production model adoption are separate decisions. Preserve the retrieval panels and use unseen questions for future evaluation.
-4. At each substantial batch boundary the integration lead checks the changed entry points, records actual results once and runs `npm run tracker:sync` and `npm run tracker:check`. The combined regression belongs to the release candidate. Current acceptance evidence supersedes the historical planning sections below.
-
-### Ready-to-use continuation prompt
-
-> Read AGENTS.md, README.md, docs/HANDOFF.md, docs/DESIGN.md, docs/ACCEPTANCE.md, docs/ENGINEERING_LOOP.md and docs/ADAPTIVE_EXECUTION.md. The adaptive private and controlled build reached integration review. Inspect the working tree and compare docs/evidence/talk-to-rig.sha256 to current sources. Review the Waymark result and the owner’s distinction between successful manual audio and the revised conversation. Preserve concurrent work. Consult the remaining gaps before naming a live capability. Keep one owner for tests and documentation, six attended observations open, and separate decisions disabled.
 
 ## Working state at the design review
 

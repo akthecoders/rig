@@ -549,6 +549,9 @@ export async function studio(){
   async function command(line:string):Promise<void>{
     const [cmd,...words]=line.split(/\s+/),arg=line.slice(cmd.length).trim(),n=Number(words[0])-1,rest=words.slice(1).join(' ');
     if(!line)return;
+    // The file model handler consumes and revalidates each review, including
+    // critique and correction. Unrelated commands abandon the pending review.
+    if(!isFileCommand(cmd)||!cmd.startsWith('/file-model'))files?.cancelModel();
     if(cmd!=='/draft-ai')rewriteConsent=undefined;
     if(cmd==='/help'||cmd==='?'){
       if(adaptiveProject()&&['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
@@ -1336,7 +1339,6 @@ export async function studio(){
   async function run(line:string){
     if(!line)return;
     if(line!=='/delivery change-send confirm')adaptive.cancelModel();
-    if(!/^\/file-model-(?:send|keep) confirm$/.test(line))files?.cancelModel();
     if(!/^\/focus(?:\s|$)/.test(line))lines.length=0;
     if(!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();
     try{await command(line)}

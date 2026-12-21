@@ -49,7 +49,7 @@ function namedControls(client,path,source){
   }
   if(client==='Web')names.push(...select(source,/\b(?:action|cmd|act)\s*===\s*['"]([a-z][\w.-]*)['"]/g),
     ...select(source,/\b(?:command|cmd)\(['"]([a-z][\w.-]*)['"]/g));
-  if(client==='Managed')names.push(...select(source,/['"](intake\/(?:enroll|withdraw|deliver|status))['"]/g));
+  if(client==='Managed')names.push(...select(source,/['"]((?:intake|actions|runs|reviews)\/[a-z]+)['"]/g));
   return names;
 }
 for(const [client,files] of Object.entries(contexts)){

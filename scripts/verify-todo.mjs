@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
+import {createServer} from 'node:http';
 import {mkdtempSync,readFileSync,realpathSync,rmSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname,join} from 'node:path';
@@ -268,7 +269,7 @@ function trialRoute(){
   const url='http://127.0.0.1:'+port+(kind==='compatible'?'/v1':kind==='gateway'?'/':'');
   return {kind,model,url};
 }
-async function localCodeRoute({kind,model,url}){
+async function localCodeRoute({kind,model,url,reviewer}){
   const api=async(name,data={})=>{
     const response=await fetch(origin+'/api/'+name,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
       headers:{origin,'x-rig-session':key,'content-type':'application/json'},body:JSON.stringify(data)});
@@ -279,6 +280,7 @@ async function localCodeRoute({kind,model,url}){
   const provider={id:'todo',label:'Daylist trial',kind,url};
   config.providers=[provider];
   config.routes.code={provider:provider.id,model};
+  if(reviewer)config.routes.chat={provider:provider.id,model:reviewer};
   config.timeout=50;
   await api('configure',{revision,config,active:[provider.id],tokens:{}});
 }
@@ -310,6 +312,43 @@ async function todoApp(page){
   assert.deepEqual(await titles(),initial);
   console.log('Chrome · Todo clear, cross-list retention, undo, add, pin, completion, reload, remove and narrow layout passed.');
 }
+// Run through the real Studio parser. A direct studioFiles() call misses
+// cancellation between commands. The loopback double never evaluates a draft.
+async function studioExercise(){
+  await assignment();
+  const calls=[];
+  const provider=createServer(async(req,res)=>{
+    if(req.url!=='/v1/chat/completions'||req.method!=='POST')return res.writeHead(404).end();
+    const data=[];
+    for await(const chunk of req)data.push(chunk);
+    const {model,messages}=JSON.parse(Buffer.concat(data).toString());
+    calls.push({model,messages});
+    const content=model==='critic'?'The example still needs six.':'export const batch = '+(calls.length===1?'5':'6')+';';
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}]}));
+  });
+  provider.listen(0,'127.0.0.1');await once(provider,'listening');
+  try{
+    await localCodeRoute({kind:'compatible',model:'writer',reviewer:'critic',url:'http://127.0.0.1:'+provider.address().port+'/v1'});
+    const client=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+    const lines=['open Daylist tasks','/open 1','/file-import source ["batch.ts","export const batch = 4;"]',
+      '/file-model "Raise to five"','/file-model-send confirm','/file-model-check','/file-model-check confirm',
+      '/file-model-correct "Use six"','/file-model-send confirm','/file-model-keep confirm','/file-text',
+      '/file-model "No transmission"','/help','/file-model-send confirm','/quit'];
+    let output='';
+    client.stdout.on('data',chunk=>output+=chunk);
+    client.stderr.resume();
+    client.stdin.end(lines.join('\n')+'\n');
+    const [exit]=await once(client,'close');
+    assert.equal(exit,0);
+    const errors=output.split('\n').filter(line=>/^  !/.test(line));
+    assert.equal(errors.length,1,errors.join(' '));
+    assert.match(errors[0],/Review the model request/);
+    assert.deepEqual(calls.map(row=>row.model),['writer','critic','writer']);
+    assert.match(JSON.stringify(calls[2].messages),/batch = 5/);
+    assert.match(output,/The example still needs six\.[\s\S]*batch = 6/);
+    console.log('Studio · Reviewed a proposal, requested a correction, kept the private draft and cancelled a later request.');
+  }finally{provider.closeAllConnections();provider.close()}
+}
 async function browserExercise(route){
   const {chromium}=createRequire(process.env.RIG_PLAYWRIGHT?realpathSync(process.env.RIG_PLAYWRIGHT):import.meta.url)('playwright');
   browser=await chromium.launch({headless:true,channel:'chrome',env,
@@ -325,7 +364,7 @@ async function browserExercise(route){
   page.setDefaultTimeout(5000);
   if(route)await localCodeRoute(route);
   else await todoApp(page);
-  const {fileIds,scope,requirementFileId}=await assignment();
+  const {fileIds,scope,requirementFileId,edit}=await assignment();
   const {workItemId,taskId,sessionId}=scope;
   await page.setViewportSize({width:1320,height:850});
   await page.goto(origin+'/#key='+key);
@@ -386,6 +425,24 @@ async function browserExercise(route){
       assert.ok(index>=0);
       await editor.fill(first[index]);
     }
+    // Hold the actual request so a fast loopback response cannot hide a race.
+    const endpoint=origin+'/api/workspace',release=Promise.withResolvers();
+    const previewRequest=req=>req.url()===endpoint&&req.postDataJSON()?.op==='delivery.changePreview';
+    const intercept=async route=>{
+      if(previewRequest(route.request()))await release.promise;
+      await route.fallback();
+    };
+    const editor=field('change-preview','slot0'),value=await editor.inputValue();
+    await page.route(endpoint,intercept);
+    try{
+      await Promise.all([page.waitForRequest(previewRequest),submit('change-preview')]);
+      assert.equal(await editor.isEditable(),false);
+      assert.equal(await editor.inputValue(),value);
+    }finally{release.resolve()}
+    await act('change-edit');
+    await page.unroute(endpoint,intercept);
+    assert.ok(await editor.isEditable());
+    assert.equal(await editor.inputValue(),value);
     await submit('change-preview');
     await act('change-save');
     await form('delivery-save').waitFor();
@@ -410,8 +467,49 @@ async function browserExercise(route){
     await act('tap-save');
     await page.locator('[data-check-report]').getByText(/browser-baseline/).first().waitFor();
     assert.equal(await form('delivery-assess-checks').locator('[name=evidenceFileIds]:checked').count(),1);
+    const receipt=field('delivery-assess-checks','evidenceFileIds');
+    const baseline=await receipt.inputValue(),report=page.locator('[data-check-report]');
+    await act('delivery-checks-open');
+    await report.getByText(/browser-baseline/).first().waitFor();
+    assert.equal(await receipt.inputValue(),baseline);
+    assert.ok(await receipt.isChecked());
+    await receipt.uncheck();
+    assert.equal(await report.count(),0);
+    await act('delivery-checks-open');
+    await report.waitFor();
+    assert.equal(await receipt.isChecked(),false);
+    assert.doesNotMatch(await report.innerText(),/browser-baseline/);
+    await receipt.check();
+    await submit('delivery-assess-checks');
+    await report.getByText(/browser-baseline/).first().waitFor();
+    const target={...edit,deliveryId:items[0].deliveryId,expectedRevision:items[0].revision,evidenceFileIds:[baseline],
+      policy:{toolchain:'node',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:16384}};
+    await record(target,fileIds[0],'candidate','candidate',0);
+    await record(target,fileIds[0],'candidate','withheld',2);
+    await act('delivery-checks-open');
+    const check=id=>form('delivery-assess-checks').locator('[value="'+id+'"]');
+    for(const id of target.evidenceFileIds.slice(1))await check(id).check();
+    await submit('delivery-assess-checks');
+    await act('delivery-repair-open');
+    await field('delivery-repair-preview','text').fill(fixed[0]);
+    await submit('delivery-repair-preview');
+    await act('delivery-repair-save');
+    await act('delivery-retest');
+    await report.waitFor();
+    const successor=(await call('delivery.list',scope)).items.find(item=>item.deliveryId!==target.deliveryId);
+    await checkBundle(scope,fileIds,successor.deliveryId,fixed);
+    const revised={...target,deliveryId:successor.deliveryId,expectedRevision:successor.revision,previousDeliveryId:target.deliveryId,
+      evidenceFileIds:[...target.evidenceFileIds]};
+    await record(revised,fileIds[0],'repair','candidate',0);
+    await act('delivery-checks-open');
+    const added=check(revised.evidenceFileIds.at(-1));
+    await added.check();
+    await act('delivery-checks-open');
+    await report.getByText(/repair-candidate/).first().waitFor();
+    assert.ok(await added.isChecked()&&await added.isEnabled());
+    for(const id of target.evidenceFileIds)assert.ok(await check(id).isChecked()&&await check(id).isDisabled());
     assert.deepEqual(errors,[]);
-    console.log('Chrome · Rig Delivery opened two files, saved both edits, prepared a bundle and imported the reviewed test receipt.');
+    console.log('Chrome · Two-file review, failed check, private repair and original and new evidence selections verified.');
   }catch(error){
     console.error('Delivery status:',await page.locator('.ad-banner').first().textContent({timeout:400}).catch(()=>'Unavailable'));
     throw error;
@@ -419,14 +517,15 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
+  else if(modes[0]==='--studio')await studioExercise();
   else if(modes.length)await browserExercise(route);
   else await exercise();
 }catch(error){

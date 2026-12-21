@@ -40,6 +40,7 @@ function group(scope:string, specification:string){
   }
 }
 group('Rig for Mac',String.raw`
+rig.checkpoint.evidenceSuggestion = @view preference.list
 rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
 rig.voiceWork.end = @playback assistant.endDrive
@@ -83,15 +84,16 @@ doc = document.get thread.list
 source = evidence.read
 seen = work.review
 inbound-open = session.resume
-inbound-review = work.review
-inbound-plan = work.review
+inbound-review = goal.get journey.get
+inbound-plan = goal.get
 history = @view document.history
 sessions = work.get
 companion tab = @view
-metrics preferences = @view
+metrics = @view
+preferences = preference.list @view
 knowledge = knowledge.search knowledge.local
 open-hit = document.get file.open
-mcp = catalog.discover @provider
+mcp = work.get project.get @provider @device
 plan-reads = assistant.plan
 rfc prepare = assistant.preview
 simulate = flow.saveDraft flow.simulate
@@ -105,7 +107,7 @@ discard-document = document.discardDraft
 rebase-checkpoint = work.rebaseDraft
 discard = work.get
 save = work.save
-save-doc = document.save
+save-doc = document.saveDraft document.save
 propose rewrite = suggestion.prepare @provider
 inspect = suggestion.get
 private-compare = suggestion.get assistant.command assistant.commandConfirm @form
@@ -125,18 +127,20 @@ research-compare = research.compare
 research-compare-stop research-stop = research.stop
 research-widen = research.widen research.check
 research-open-hit = document.get file.open
-map-mode impact-open impact-close impact-path intake-open source-add scan-open remove-open sources = @view
+map-mode impact-open impact-close impact-path intake-open source-add scan-open remove-open = @view
+sources = @view context.list
 source-preview = context.preview
-source-apply = context.apply
-source-remove = context.remove
+source-apply = context.apply context.list
+source-remove = context.remove context.list
 intake-import = trigger.import
 intake-inbox = inbox.list
 scan-preview = context.scanPreview
-scan-apply = context.scanApply
-tracking-stop = context.trackStop
+scan-apply = context.scanApply context.list
+tracking-stop = context.trackStop context.list
 import-open = file.list
-import-apply = context.import
-graph graph-more graph-direction graph-neighbor-more = graph.neighbors
+import-apply = context.import context.list
+graph = context.list graph.neighbors
+graph-more graph-direction graph-neighbor-more = graph.neighbors
 graph-edge = graph.detail
 graph-node = graph.detail graph.neighbors
 impact-preview = impact.preview
@@ -188,7 +192,7 @@ delivery-review = delivery.review
 delivery-save = delivery.prepare delivery.update
 delivery-manifest = delivery.manifest
 delivery-simulate = delivery.simulate
-delivery-checks-open = file.list delivery.list delivery.manifest delivery.assessChecks
+delivery-checks-open = file.list delivery.list delivery.assessChecks
 delivery-assess-checks = delivery.assessChecks
 delivery-retest = delivery.manifest file.list delivery.list delivery.assessChecks
 delivery-repair-open delivery-repair-preview = delivery.repairPreview
@@ -209,11 +213,12 @@ group('settings.js',`
 answer route speak connect disable disconnect navigate = @provider @form
 `);
 group('settings.html',`
-configuration save discover refresh = @provider
+configuration save discover refresh refresh-observations = @provider
 add-provider timeout add-connector diagnostic-role diagnostic-text diagnostic-context diagnostic-file assist-text dismiss-suggestion apply-suggestion = @form
-intake-form intake-refresh = feed.status @device
-intake-stop = feed.stop @device
-intake-confirm = feed.start @device
+intake-form = project.list feed.start feed.status @device
+intake-refresh = feed.status @device
+intake-stop = feed.stop feed.status @device
+intake-confirm = feed.start feed.status @device
 intake-cancel = @view
 assist-form ask-assistant diagnostic-form run-diagnostic = @provider
 `);
@@ -223,8 +228,8 @@ format insert title message comment cancel = @form
 post = thread.create thread.reattach
 save = document.saveDraft document.save
 `);
-group('adaptive-knowledge.js','load = context.list');
-group('adaptive-work.js','load = goal.list delivery.list skill.list');
+group('adaptive-knowledge.js','load = context.list graph.neighbors');
+group('adaptive-work.js','load = goal.list goal.get delivery.list skill.list');
 group('board.js',`
 assign handoff withdraw propose promote pattern pattern-promote pattern-withdraw catalog catalog-withdraw = @form
 commit = team.assign team.handoff team.propose team.promote team.withdraw team.pattern
@@ -248,7 +253,8 @@ folder-list = folder.list
 folder-preview = folder.preview
 folder-import = folder.import
 folder-close = folder.revoke
-model-start model-review model-revise model-feedback model-critique = @form work.get file.open @provider
+model-feedback = @form work.get file.open
+model-start model-review model-revise model-critique = @form work.get file.open @provider
 model-cancel = @form
 model-send = @provider work.get file.open file.previewEdit
 model-check = @provider work.get file.open
@@ -323,18 +329,18 @@ group('Studio',`
 /suggest = suggestion.prepare
 /inspect = suggestion.get
 /accept /reject = suggestion.decide
-/adaptive = @view
-/goal = goal.get goal.brief goal.open goal.preview goal.revise goal.start goal.stop goal.resume goal.pause goal.decide goal.report
+/adaptive = @view @protocol
+/goal = work.get document.create goal.get goal.brief goal.open goal.preview goal.revise goal.start goal.stop goal.resume goal.pause goal.decide goal.report
 /goals = goal.list
 /context-map = context.list context.preview context.apply context.scanPreview context.scanApply context.import context.trackStop context.remove
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
-/delivery = @provider delivery.changeOpen delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.prepare delivery.update delivery.review delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
+/delivery = @provider work.get delivery.runnerPacket delivery.runnerReconcile delivery.correlate delivery.reversalPreview delivery.reversalReview delivery.reversalApply delivery.reversalStatus delivery.changeOpen delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSave
 /research = research.open research.ask research.widen research.stop research.compare
 /proposal-files /files = file.list
 /file /file-text = file.open
-/file-compare = file.open file.diff
+/file-compare = work.get file.open file.diff
 /file-edit /file-save = file.saveDraft
 /file-rebase = work.get file.open file.saveDraft
 /file-model /file-model-check /file-model-correct = @form work.get file.open @provider
@@ -364,6 +370,8 @@ settings voice = @provider
 `);
 group('Managed',`
 cancel claim heartbeat submit = @worker
+runs/submit runs/claim runs/status runs/recover runs/cancel runs/list runs/resume runs/heartbeat runs/fail runs/chunk runs/publish = @worker
+reviews/get reviews/decide actions/begin actions/resolve actions/status actions/reserve actions/uncertain actions/receipt = @managed
 list = @managed
 intake/enroll intake/withdraw intake/deliver intake/status = @managed
 project.archived project.registered sync/browse sync/fenceRegistration sync/lifecycle sync/pull sync/push sync/receipt sync/resolutions sync/snapshot sync/open withdraw = @managed
@@ -372,7 +380,7 @@ catalog organization personal team fact oncall procedure runbook task duration_m
 group('Provider',`
 ask assist code configure discover media probe rewrite settings speak status transcribe warm /api/mcp /api/media /api/provider-status /api/speak /api/transcribe /api/warm = @provider
 /api/intake = feed.status feed.start feed.stop @device
-/api/status /api/stop /report preview rank rate refresh cancel = @device
+/api/status /api/stop /report preview rank rate refresh observe cancel = @device
 start = feed.start @device
 stop = feed.stop @device
 /api/workspace = @protocol
@@ -389,10 +397,10 @@ export function clientBinding(client:string,path:string,name:string){
 // share the enclosing component's scope. Each reviewed source file must be
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
-  ['AdaptiveDelivery.swift AdaptiveCoordinatedChange.swift','Review a private patch and reconcile supplied delivery observations','private task and selected snapshots','check the delivery revision or reconciliation status'],
+  ['AdaptiveDelivery.swift AdaptiveCoordinatedChange.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
   ['AdaptiveMap.swift','Attach and refresh approved source snapshots or explore impact','project sources and approved folder grants','refresh the graph generation and inspect the source'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor and authorized source revisions','repeat the scoped search or refresh the skill'],
-  ['AdaptiveWorkspace.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Choose a goal, context source, skill or delivery and review transitions','selected project and work session','reopen the selected item and reconcile its revision'],
+  ['AdaptiveWorkspace.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Choose a goal, context source, skill or delivery and review transitions','selected project, work session and explicitly reviewed model inputs','reopen the selected item and reconcile its revision'],
   ['AssistantHome.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],
   ['WebGuideImportedPage.swift WebGuideImportedCanvas.swift WebGuideImportedTeaching.swift','Inspect a sanitized page, teach a selection or review a replacement step','explicitly selected local HTML in the current private task','reopen the page and verify the saved procedure revision'],

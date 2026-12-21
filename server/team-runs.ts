@@ -166,9 +166,14 @@ export function reconcileRestored(s:State,ledger:FixtureLedger,watermark:number,
   const {epoch,items}=ledger.rotate(s.orgId,watermark,expected);
   s.incarnation=epoch;s.cursors={};s.receipts={};
   for(const job of Object.values(s.jobs)){
+    // A transfer was authorized in the previous incarnation. Require the
+    // original assignee to resume it explicitly after the authority reset.
+    const recovery=job.prepareRecovery?.state;
+    const pendingTransfer=job.phase==='queued'&&recovery==='requeued'||
+      job.phase==='failed'&&recovery==='awaiting_recovery';
     delete job.prepareRecovery;
     if(job.phase==='dispatching')interrupt(s,job,now);
-    else if(['approved','preparing','waiting_review'].includes(job.phase))move(s,job,'stale',now);
+    else if(pendingTransfer||['approved','preparing','waiting_review'].includes(job.phase))move(s,job,'stale',now);
   }
   for(const item of items){
     if(s.actions[item.actionId])continue;

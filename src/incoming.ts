@@ -75,7 +75,7 @@ export function providerHistory(db:DatabaseSync,p:string,ctx:Data){
     summary:assessment.summary+' '+telemetry.summary,
     gaps:[...assessment.gaps.filter(gap=>gap!=='Current service impact, cause and recovery still require telemetry.'),
       'Service impact, cause and recovery still require independent confirmation.',...telemetry.gaps],
-    handoff:assessment.conflictingLatest?assessment.handoff+' '+telemetry.handoff:telemetry.handoff,
+    handoff:assessment.handoff+' '+telemetry.handoff,
     evidenceFileIds:[...new Set([...assessment.evidenceFileIds,...telemetry.evidenceFileIds])]}:assessment};
 }
 

@@ -66,7 +66,12 @@ function lab(){
     const {actionId,taskId,attemptId,generation,brokerInstanceId}=out;
     return {actionId,taskId,attemptId,generation,brokerInstanceId,expectedRevision:out.revision};
   };
-  return {author,reviewer,resolver,other,projectId,ledger,service,state,mapping,event,call,register,submit,ready,reserve,clock,
+  const reconnect=()=>{
+    const recovered=teamFixture({store,ledger,actors,clock,mapping});
+    return (path:string,input:Data={},a=author)=>recovered.execute(a,'projects/'+projectId+'/'+path,
+      {version:2,requestId:randomUUID(),...versions(state,a),input});
+  };
+  return {author,reviewer,resolver,other,projectId,ledger,service,state,mapping,event,call,register,submit,ready,reserve,clock,reconnect,
     advance:(ms:number)=>{now+=ms;},pause:(ms:number)=>{pause=ms;}};
 }
 
@@ -183,6 +188,40 @@ test('delayed send cannot apply, stale resolution and wrong resolver denied afte
   assert.deepEqual((await holds()).cases,[]);
   await assert.rejects(x.call('actions/resolve',decision,x.resolver),/REVISION_CONFLICT/);
   assert.deepEqual(x.state.holds,{});
+});
+
+test('restoring an interrupted transfer requires owner resumption and invalidates both devices',async()=>{
+  for(const transferred of [false,true]){
+    const x=lab();
+    await x.register();
+    // A second enrolled device belongs to this same engineer.
+    const second=x.reviewer;
+    second.principalId=x.author.principalId;
+    second.roles![x.projectId]=['view','prepare'];
+    const taskId=randomUUID(),inputDigest=bytesDigest('fixture');
+    await x.call('runs/submit',{taskId,workItemId:randomUUID(),targetId:'fixture-ledger',requiresTaskIds:[],inputDigest,
+      prepareRecovery:{version:1,maxAttempts:2,seconds:120}});
+    const claim=await x.call('runs/claim');
+    assert.equal(claim.taskId,taskId);
+    x.advance(30001);
+    const expired=await x.call('runs/status',{taskId});
+    assert.equal((expired.prepareRecovery as Data).state,'awaiting_recovery');
+    const pending=transferred?await x.call('runs/recover',{taskId,expectedRevision:expired.revision},second):expired;
+    if(transferred)assert.equal((pending.prepareRecovery as Data).state,'requeued');
+    const ordinary=await x.submit();
+    reconcileRestored(x.state,x.ledger,0,x.clock());
+    await assert.rejects(x.call('runs/status',{taskId}),{status:409});
+    const recovered=x.reconnect();
+    const status=await recovered('runs/status',{taskId});
+    assert.equal(status.phase,'stale');
+    assert.equal(status.prepareRecovery,undefined);
+    assert.notEqual(status.revision,pending.revision);
+    assert.equal((await recovered('runs/claim',{},second)).job,null);
+    assert.equal((await recovered('runs/claim')).taskId,ordinary);
+    const resume={taskId,expectedRevision:status.revision,inputDigest};
+    await assert.rejects(recovered('runs/resume',resume,second));
+    assert.equal((await recovered('runs/resume',resume)).phase,'queued');
+  }
 });
 
 test('independent ledger survives restart and recovers a missing intent without authority',async t=>{

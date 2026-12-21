@@ -172,11 +172,13 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const call=(operation:string,input:Data={})=>send(operation,{contextId,...input},projectId);
   const {port}=addr;
   const types=['incident.triggered','incident.acknowledged','incident.resolved'];
-  async function deliver(payload:typeof trigger,generic=false,instance?:string){
+  async function deliver(payload:typeof trigger,generic=false,instance?:string,metric?:Data){
     const event=providerEvents('pagerduty-v3',payload)[0];
     body=generic?{version:1,events:[event]}:instance?{version:1,instance,webhook:payload}:payload;
+    if(metric)body={version:2,instance,webhook:payload,evidence:[{...metric,kind:'metrics',source:event.source,occurrence:payload.event.data.id}]};
     const config={url:'http://127.0.0.1:'+port+'/rig/v1/events',interval:5,...(generic?{}:{format:'pagerduty-v3'}),
-      subscription:{source:event.source,...(instance?{types,instance}:{type:event.type}),purpose:'incident',events:1,seconds:8}};
+      subscription:{source:event.source,...(instance?{types,instance}:{type:event.type}),purpose:'incident',
+        ...(metric?{evidence:['metrics']}:{}),events:metric?2:1,seconds:8}};
     await call('feed.start',{config});
     let status:Data={};
     for(let i=0;i<150;i++){
@@ -228,6 +230,37 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const histories=await Promise.all((await tasks()).map(async ({workItemId,taskId}:Data)=>
     (await call('work.get',{workItemId,taskId})).incoming.providerHistory?.total??0));
   assert.deepEqual(histories.sort(),[0,1,2,3]);
+
+  const priorIds=new Set((await tasks()).map((row:Data)=>row.workItemId));
+  const now=Date.now(),ago=(minutes:number)=>new Date(now-minutes*60000).toISOString();
+  const page=record('event04','resolved','00');
+  page.event.occurred_at=ago(2);
+  const metric=(id:string,minutes:number,value=12)=>({id,at:ago(minutes),metric:'queue_depth',value,samples:10,windowSeconds:60,
+    baseline:{at:ago(5),value:4,samples:10,windowSeconds:60}});
+  const observe=(row:Data)=>deliver(page,false,'south',row);
+  assert.equal((await observe(metric('before',3))).processed,2);
+  const south=(await tasks()).find((row:Data)=>!priorIds.has(row.workItemId));
+  const inspect=async()=>(await call('work.get',{workItemId:south.workItemId,taskId:south.taskId})).incoming;
+  const first=await inspect();
+  const needsMetric=(assessment:Data)=>{
+    assert.match(assessment.handoff,/before closing the incident\. Request a metric window after/);
+    assert.match(assessment.gaps.join(' '),/covers time after the latest provider transition/);
+  };
+  needsMetric(first.providerHistory.assessment);
+  assert.equal((await observe(metric('before',3))).enrollment.duplicates,2);
+  assert.equal((await observe(metric('equal',2))).processed,1);
+  needsMetric((await inspect()).providerHistory.assessment);
+  assert.equal((await observe(metric('after',1))).processed,1);
+  const latest=await inspect();
+  assert.equal(latest.sessionId,first.sessionId);
+  assert.equal(latest.providerHistory.total,1);
+  const {assessment}=latest.providerHistory;
+  assert.equal(assessment.telemetry.timeline.length,3);
+  assert.match(assessment.handoff,/before closing the incident\. Check whether the reported increase/);
+  assert.doesNotMatch(assessment.gaps.join(' '),/covers time after/);
+  assert.equal((await observe(metric('conflict',1,2))).processed,1);
+  assert.equal((await inspect()).providerHistory.assessment.telemetry.status,'conflict');
+  assert.equal((await tasks()).length,5);
 });
 
 test('a single bounded lifecycle lease receives all reviewed types and stops automatically',{timeout:24000},async t=>{

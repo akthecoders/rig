@@ -439,6 +439,86 @@
       ]
     },
     {
+      "operation": "context.trackStop",
+      "effect": "commit",
+      "authority": "validated operation and scope",
+      "boundary": "local transaction",
+      "postcondition": "verify receipt and resulting revision",
+      "recovery": "request.status with original ID",
+      "scope": "operation-specific",
+      "assistant": "review",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
+      "operation": "delivery.assessChecks",
+      "effect": "preview",
+      "authority": "current access and input scope",
+      "boundary": "private preview",
+      "postcondition": "compare inputs and digest",
+      "recovery": "regenerate after a change",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
+      "operation": "delivery.changeOpen",
+      "effect": "inspect",
+      "authority": "current access",
+      "boundary": "scoped view",
+      "postcondition": "current revision or absence",
+      "recovery": "reopen the current scope",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
+      "operation": "delivery.changePreview",
+      "effect": "preview",
+      "authority": "current access and input scope",
+      "boundary": "private preview",
+      "postcondition": "compare inputs and digest",
+      "recovery": "regenerate after a change",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
+      "operation": "delivery.changeSave",
+      "effect": "commit",
+      "authority": "validated operation and scope",
+      "boundary": "local transaction",
+      "postcondition": "verify receipt and resulting revision",
+      "recovery": "request.status with original ID",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
       "operation": "delivery.checkoutPreview",
       "effect": "filesystem",
       "authority": "pinned local grant",
@@ -540,6 +620,38 @@
       ]
     },
     {
+      "operation": "delivery.repairPreview",
+      "effect": "preview",
+      "authority": "current access and input scope",
+      "boundary": "private preview",
+      "postcondition": "compare inputs and digest",
+      "recovery": "regenerate after a change",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
+      "operation": "delivery.repairSave",
+      "effect": "commit",
+      "authority": "validated operation and scope",
+      "boundary": "local transaction",
+      "postcondition": "verify receipt and resulting revision",
+      "recovery": "request.status with original ID",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
       "operation": "delivery.reversalApply",
       "effect": "commit",
       "authority": "validated operation and scope",
@@ -607,7 +719,7 @@
       "postcondition": "verify receipt and resulting revision",
       "recovery": "request.status with original ID",
       "scope": "task session",
-      "assistant": "manual",
+      "assistant": "review",
       "automaticRetry": false,
       "referencedBy": [
         "Web"
@@ -650,6 +762,38 @@
       "boundary": "private preview",
       "postcondition": "compare inputs and digest",
       "recovery": "regenerate after a change",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
+      "operation": "delivery.tapPreview",
+      "effect": "preview",
+      "authority": "current access and input scope",
+      "boundary": "private preview",
+      "postcondition": "compare inputs and digest",
+      "recovery": "regenerate after a change",
+      "scope": "task session",
+      "assistant": "manual",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
+      "operation": "delivery.tapSave",
+      "effect": "commit",
+      "authority": "validated operation and scope",
+      "boundary": "local transaction",
+      "postcondition": "verify receipt and resulting revision",
+      "recovery": "request.status with original ID",
       "scope": "task session",
       "assistant": "manual",
       "automaticRetry": false,
@@ -1221,6 +1365,22 @@
       ]
     },
     {
+      "operation": "goal.brief",
+      "effect": "inspect",
+      "authority": "current access",
+      "boundary": "scoped view",
+      "postcondition": "current revision or absence",
+      "recovery": "reopen the current scope",
+      "scope": "task session",
+      "assistant": "read",
+      "automaticRetry": false,
+      "referencedBy": [
+        "Rig for Mac",
+        "Web",
+        "Studio"
+      ]
+    },
+    {
       "operation": "goal.decide",
       "effect": "commit",
       "authority": "validated operation and scope",
@@ -1228,10 +1388,11 @@
       "postcondition": "verify receipt and resulting revision",
       "recovery": "request.status with original ID",
       "scope": "task session",
-      "assistant": "manual",
+      "assistant": "review",
       "automaticRetry": false,
       "referencedBy": [
-        "Web"
+        "Web",
+        "Studio"
       ]
     },
     {
@@ -1352,6 +1513,7 @@
       "assistant": "review",
       "automaticRetry": false,
       "referencedBy": [
+        "Rig for Mac",
         "Web",
         "Studio"
       ]
@@ -2803,10 +2965,14 @@
       "context.refresh",
       "context.remove",
       "context.scanApply",
+      "context.trackStop",
+      "delivery.changeSave",
       "delivery.prepare",
+      "delivery.repairSave",
       "delivery.reversalApply",
       "delivery.reversalReview",
       "delivery.review",
+      "delivery.tapSave",
       "delivery.update",
       "document.create",
       "document.discardDraft",
@@ -2914,10 +3080,19 @@
         "context.remove",
         "context.scanApply",
         "context.scanPreview",
+        "context.trackStop",
+        "delivery.assessChecks",
+        "delivery.changeOpen",
+        "delivery.changePreview",
+        "delivery.changeSave",
         "delivery.get",
         "delivery.list",
         "delivery.manifest",
+        "delivery.repairPreview",
+        "delivery.repairSave",
         "delivery.simulate",
+        "delivery.tapPreview",
+        "delivery.tapSave",
         "document.create",
         "document.discardDraft",
         "document.get",
@@ -2943,10 +3118,12 @@
         "folder.preview",
         "folder.prompt",
         "folder.revoke",
+        "goal.brief",
         "goal.get",
         "goal.list",
         "goal.open",
         "goal.report",
+        "goal.revise",
         "graph.detail",
         "graph.neighbors",
         "guide.authorize",
@@ -3014,54 +3191,115 @@
       ],
       "bindings": [
         {
+          "path": "mac/Sources/HarnessMac/AdaptiveCoordinatedChange.swift",
+          "controls": [],
+          "classified": [],
+          "handlerSites": [
+            138,
+            142,
+            165,
+            179,
+            184,
+            190,
+            192,
+            202,
+            210,
+            218,
+            221,
+            223,
+            249,
+            251,
+            269,
+            271
+          ],
+          "component": {
+            "intent": "Review a private patch and reconcile supplied delivery observations",
+            "authority": "private task, selected snapshots and explicitly reviewed Code route",
+            "recovery": "check the delivery revision or reconciliation status",
+            "automaticReplay": false
+          },
+          "handlerLines": 16,
+          "handlerDigest": "a05d2f56f07368032a90d54c2ca018d6b2b587f4925a11f23419b6470e5d4523",
+          "reviewedSourceDigest": "c5210d43a29c22283962a46cf7ad64625cba52079a4825d3f54f81b3cbc221c8"
+        },
+        {
           "path": "mac/Sources/HarnessMac/AdaptiveDelivery.swift",
           "controls": [],
           "classified": [],
           "handlerSites": [
-            53,
-            54,
-            58,
-            60,
+            62,
+            67,
             68,
+            72,
+            73,
             75,
-            76,
-            80,
-            83,
-            84,
-            85,
             86,
             87,
-            88,
-            89,
-            90,
-            92,
+            91,
+            94,
+            95,
+            96,
+            97,
+            98,
+            99,
             100,
-            105,
-            126,
-            127,
-            145,
-            147,
-            176,
-            178,
-            179,
-            182,
-            185,
-            186,
-            187,
-            199,
-            205,
-            207,
-            215
+            101,
+            103,
+            111,
+            116,
+            137,
+            138,
+            159,
+            161,
+            219,
+            225,
+            227,
+            228,
+            231,
+            234,
+            235,
+            236,
+            249,
+            255,
+            256,
+            258,
+            267,
+            281,
+            293,
+            299,
+            306,
+            313,
+            328,
+            484,
+            487,
+            488,
+            492,
+            493,
+            494,
+            495,
+            496,
+            503,
+            504,
+            507,
+            512,
+            552,
+            564,
+            583,
+            590,
+            592,
+            606,
+            614,
+            616
           ],
           "component": {
             "intent": "Review a private patch and reconcile supplied delivery observations",
-            "authority": "private task and selected snapshots",
+            "authority": "private task, selected snapshots and explicitly reviewed Code route",
             "recovery": "check the delivery revision or reconciliation status",
             "automaticReplay": false
           },
-          "handlerLines": 34,
-          "handlerDigest": "68ecb00e92b4e6fe35b69e35014ffdc0d67a41166b18c6a63f66ccdb4460efaa",
-          "reviewedSourceDigest": "1cb3f43e6435a6ff74bef607abb92dcf69b339653681865f6f9aec8c97de6940"
+          "handlerLines": 63,
+          "handlerDigest": "d1884c851ef96e5f7605f10ced00ffb4903ddd522053061f7ebd636550353233",
+          "reviewedSourceDigest": "7d86e53eabbebc4bcf8b8f5b7d93f4cddf387da45c189a52e6e765885a92b6ef"
         },
         {
           "path": "mac/Sources/HarnessMac/AdaptiveMap.swift",
@@ -3077,35 +3315,37 @@
             105,
             106,
             116,
-            208,
-            213,
-            216,
-            222,
-            223,
-            228,
-            238,
-            245,
-            246,
-            247,
+            219,
+            224,
+            227,
+            233,
+            234,
+            239,
             248,
-            256,
-            267,
+            259,
+            262,
+            271,
+            272,
+            273,
             274,
-            277,
-            288,
-            305,
-            306,
-            307,
-            308,
-            326,
-            329,
-            337,
-            345,
+            282,
+            293,
+            300,
+            303,
+            314,
+            331,
+            332,
+            333,
+            334,
+            352,
+            355,
             363,
-            364,
-            379,
-            385,
-            423
+            371,
+            389,
+            390,
+            405,
+            411,
+            449
           ],
           "component": {
             "intent": "Attach and refresh approved source snapshots or explore impact",
@@ -3113,9 +3353,9 @@
             "recovery": "refresh the graph generation and inspect the source",
             "automaticReplay": false
           },
-          "handlerLines": 38,
-          "handlerDigest": "0ec88ce6ed1011c387b88a1bfe5e811fe4d383659ef545a73bc0bb38843545c3",
-          "reviewedSourceDigest": "4407132d3d2a861d712b23b3c74055a28d8e2d9db821b5b98f0c7f5391bb83b2"
+          "handlerLines": 40,
+          "handlerDigest": "08cfcaa861c97187be367862373284dbc6a83aa26c77f8bff58786cb3383895a",
+          "reviewedSourceDigest": "e00646e208775c2e707be4b3a4ab0123b42283cba8e4615b5ce94aea17c561d2"
         },
         {
           "path": "mac/Sources/HarnessMac/AdaptiveSkills.swift",
@@ -3165,37 +3405,45 @@
           "handlerSites": [
             161,
             163,
-            234,
-            236,
-            241,
-            243,
-            248,
-            249,
-            253,
-            254,
-            259,
-            266,
-            279,
-            282,
-            284,
-            286,
-            292,
-            294,
-            317,
+            306,
+            308,
             320,
-            328,
-            334,
-            350
+            322,
+            331,
+            333,
+            341,
+            345,
+            350,
+            351,
+            355,
+            356,
+            357,
+            362,
+            369,
+            385,
+            387,
+            388,
+            391,
+            393,
+            395,
+            402,
+            404,
+            435,
+            438,
+            447,
+            450,
+            456,
+            472
           ],
           "component": {
             "intent": "Choose a goal, context source, skill or delivery and review transitions",
-            "authority": "selected project and work session",
+            "authority": "selected project, work session and explicitly reviewed model inputs",
             "recovery": "reopen the selected item and reconcile its revision",
             "automaticReplay": false
           },
-          "handlerLines": 23,
-          "handlerDigest": "8680f217658bf6990701580a5649d66e03143cf8373e7799f660f67abebbbdac",
-          "reviewedSourceDigest": "cd0826fdaacaba0dafa43fac28bae9e28d0ae23279595a2c00b1e0109465caa2"
+          "handlerLines": 31,
+          "handlerDigest": "64d69d45d9e73b692bbae44a94636b468acddd9295bd33762881a478252648bc",
+          "reviewedSourceDigest": "966d2cd08721216de2e37f886efe2ca76dcb288408ad1e3912dd6fb155af57a6"
         },
         {
           "path": "mac/Sources/HarnessMac/AssistantHome.swift",
@@ -3258,10 +3506,20 @@
         {
           "path": "mac/Sources/HarnessMac/Desktop.swift",
           "controls": [
+            "rig.checkpoint.evidenceSuggestion",
             "rig.incident.intake",
             "rig.incident.providerHistory"
           ],
           "classified": [
+            {
+              "name": "rig.checkpoint.evidenceSuggestion",
+              "operations": [
+                "preference.list"
+              ],
+              "boundary": "current client window and current authority for each operation",
+              "effect": "rig.checkpoint.evidenceSuggestion · change the displayed selection or panel; preference.list",
+              "reconciliation": "inspect the current selection or return to its parent; check the classified postcondition and recovery path for each operation"
+            },
             {
               "name": "rig.incident.intake",
               "operations": [],
@@ -3286,17 +3544,17 @@
             78,
             79,
             80,
-            266,
-            267,
-            271,
-            312,
+            325,
             326,
-            327,
-            337,
-            341,
-            345,
-            348,
-            363
+            330,
+            372,
+            386,
+            387,
+            397,
+            401,
+            405,
+            408,
+            423
           ],
           "component": {
             "intent": "Select work, display evidence or review a scoped command",
@@ -3306,7 +3564,7 @@
           },
           "handlerLines": 19,
           "handlerDigest": "43b3a279cf2c23c59902959fbe07bd82bad160a9748df7d685877763330fe4f3",
-          "reviewedSourceDigest": "c67c11e6600ad2d39b6e0f737b8128e5337359d2313817833efa0ff828da9e44"
+          "reviewedSourceDigest": "09d64b751105e46fae1f7abfca98b5ce20d4e605d55a4d888e54a24eb1e3b19e"
         },
         {
           "path": "mac/Sources/HarnessMac/EngineeringJourney.swift",
@@ -3762,15 +4020,26 @@
           "controls": [],
           "classified": [],
           "handlerSites": [
-            119,
-            141,
-            143,
-            148,
-            157,
-            168,
-            182,
-            183,
-            184
+            158,
+            193,
+            196,
+            200,
+            202,
+            207,
+            216,
+            229,
+            243,
+            244,
+            245,
+            262,
+            264,
+            269,
+            274,
+            276,
+            291,
+            293,
+            307,
+            312
           ],
           "component": {
             "intent": "Review a local import, selected text or draft diff",
@@ -3778,9 +4047,9 @@
             "recovery": "compare snapshot and draft revisions",
             "automaticReplay": false
           },
-          "handlerLines": 9,
-          "handlerDigest": "728faa3a23fb28218e6a2ddc2542294a8349ad8981a1f2a6db21c39f5e466e81",
-          "reviewedSourceDigest": "ce9a864cc6f7d8d1d76f34c70237e2661f21825fa0d5858ecf80507f3fa0e4eb"
+          "handlerLines": 20,
+          "handlerDigest": "255751305fa25ad53d01f81e9be9ddd03262fd098b70884f0168b77340dd5af7",
+          "reviewedSourceDigest": "abd95f6cce8b85895963347db1bf0bf96ef0826f3b910f5ee666e844d922c51a"
         },
         {
           "path": "mac/Sources/HarnessMac/SourceFiles.swift",
@@ -3925,7 +4194,63 @@
           "handlerSites": [],
           "handlerLines": 0,
           "handlerDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "reviewedSourceDigest": "0f0e35a14ed153ee185f0fc84d0e0f41d407e5d47f30bb5056f07b3dd509e3e7"
+          "reviewedSourceDigest": "74100f4ef43b98b82bd71770846569fae3cf1033c8e3c426ca16b905ec6d5425"
+        },
+        {
+          "path": "mac/Sources/HarnessMac/WebGuideImportedTeaching.swift",
+          "controls": [
+            "rig.imported.page"
+          ],
+          "classified": [
+            {
+              "name": "rig.imported.page",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.imported.page · change the displayed selection or panel",
+              "reconciliation": "inspect the current selection or return to its parent"
+            }
+          ],
+          "handlerSites": [
+            68,
+            70,
+            99,
+            100,
+            101,
+            102,
+            103,
+            104,
+            124,
+            131,
+            132,
+            141,
+            143,
+            156,
+            157,
+            159,
+            160,
+            173,
+            176,
+            187,
+            190,
+            193,
+            198,
+            199,
+            203,
+            205,
+            206,
+            208,
+            212,
+            222
+          ],
+          "component": {
+            "intent": "Inspect a sanitized page, teach a selection or review a replacement step",
+            "authority": "explicitly selected local HTML in the current private task",
+            "recovery": "reopen the page and verify the saved procedure revision",
+            "automaticReplay": false
+          },
+          "handlerLines": 30,
+          "handlerDigest": "a3211e9577b2120a1c9e91e7d717319ac260d6c43c3714f4132ec8bedc076304",
+          "reviewedSourceDigest": "538881f69680a3da8d497d20fcda53812fc76b34e8c817b0d49ad1cd4a9df4fc"
         },
         {
           "path": "mac/Sources/HarnessMac/Workbench.swift",
@@ -4004,86 +4329,88 @@
             }
           ],
           "handlerSites": [
-            240,
-            249,
-            257,
-            260,
+            244,
+            253,
+            261,
             264,
-            274,
+            268,
             278,
-            287,
-            294,
-            300,
-            308,
-            309,
-            475,
-            477,
-            499,
-            501,
-            504,
-            525,
-            588,
-            595,
-            598,
-            615,
-            640,
-            653,
-            654,
+            282,
+            291,
+            298,
+            304,
+            312,
+            313,
+            479,
+            481,
+            503,
+            505,
+            508,
+            531,
+            594,
+            601,
+            604,
+            621,
+            646,
             659,
             660,
+            665,
             666,
-            667,
-            671,
             672,
             673,
             677,
-            678,
-            679,
             680,
-            685,
+            681,
+            682,
+            686,
+            687,
             688,
-            693,
-            698,
-            701,
-            708,
-            715,
-            740,
-            757,
-            774,
-            776,
-            788,
-            793,
-            801,
-            811,
+            689,
+            694,
+            697,
+            702,
+            707,
+            710,
+            717,
+            724,
+            749,
+            766,
+            783,
+            785,
+            797,
+            802,
+            810,
             820,
-            821,
-            849,
-            859,
-            860,
-            874,
-            879,
-            882,
-            883,
-            887,
-            897,
-            901,
-            910,
-            912,
-            913,
-            919,
+            829,
+            830,
+            836,
+            870,
+            880,
+            881,
+            895,
+            900,
+            903,
+            904,
+            908,
+            918,
             922,
-            924,
-            927,
-            935,
-            937,
-            938,
-            939,
-            941,
+            931,
+            933,
+            934,
+            940,
             943,
-            946,
-            947,
-            949,
-            953
+            945,
+            948,
+            956,
+            958,
+            959,
+            960,
+            962,
+            964,
+            967,
+            968,
+            970,
+            974
           ],
           "component": {
             "intent": "Select work, display evidence or review a scoped command",
@@ -4091,9 +4418,9 @@
             "recovery": "read the selected identity and reconcile the receipt before another change",
             "automaticReplay": false
           },
-          "handlerLines": 80,
-          "handlerDigest": "37298a954ae50a17ff1383789c54cf90827968850a2df7995d910571c2929fb1",
-          "reviewedSourceDigest": "f3c9a1d40f77a197dcf514ce5e3412acdf434b47a8c89775d3e960b456291fe9"
+          "handlerLines": 82,
+          "handlerDigest": "52a2ff4183db6c7e780b66ff47b88a787d8d36f32d6e091bf1b482d383ffda75",
+          "reviewedSourceDigest": "56ff79bb869eff462f04b6662937be948d631b4fb5a8fe5df3afc65493a30a48"
         }
       ]
     },
@@ -4117,11 +4444,18 @@
         "context.remove",
         "context.scanApply",
         "context.scanPreview",
+        "context.trackStop",
+        "delivery.assessChecks",
+        "delivery.changeOpen",
+        "delivery.changePreview",
+        "delivery.changeSave",
         "delivery.correlate",
         "delivery.get",
         "delivery.list",
         "delivery.manifest",
         "delivery.prepare",
+        "delivery.repairPreview",
+        "delivery.repairSave",
         "delivery.reversalApply",
         "delivery.reversalPreview",
         "delivery.reversalReview",
@@ -4130,6 +4464,8 @@
         "delivery.runnerPacket",
         "delivery.runnerReconcile",
         "delivery.simulate",
+        "delivery.tapPreview",
+        "delivery.tapSave",
         "delivery.update",
         "document.create",
         "document.discardDraft",
@@ -4155,6 +4491,7 @@
         "folder.preview",
         "folder.prompt",
         "folder.revoke",
+        "goal.brief",
         "goal.decide",
         "goal.get",
         "goal.list",
@@ -4233,6 +4570,152 @@
       ],
       "bindings": [
         {
+          "path": "ui/workspace/adaptive-change.js",
+          "controls": [
+            "change-close",
+            "change-edit",
+            "change-model",
+            "change-open",
+            "change-preview",
+            "change-save",
+            "change-send",
+            "change-start",
+            "tap-close",
+            "tap-preview",
+            "tap-save",
+            "tap-start"
+          ],
+          "classified": [
+            {
+              "name": "change-close",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "change-close · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "change-edit",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "change-edit · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "change-model",
+              "operations": [],
+              "boundary": "explicit provider route",
+              "effect": "change-model · request the selected model or change its settings",
+              "reconciliation": "check the selected route and its current status before resubmission"
+            },
+            {
+              "name": "change-open",
+              "operations": [
+                "delivery.changeOpen"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "change-open · delivery.changeOpen",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "change-preview",
+              "operations": [
+                "delivery.changePreview"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "change-preview · delivery.changePreview",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "change-save",
+              "operations": [
+                "delivery.changeSave",
+                "file.list"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "change-save · delivery.changeSave; file.list",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "change-send",
+              "operations": [
+                "delivery.changeOpen",
+                "delivery.changePreview"
+              ],
+              "boundary": "explicit provider route and current authority for each operation",
+              "effect": "change-send · request the selected model or change its settings; delivery.changeOpen; delivery.changePreview",
+              "reconciliation": "check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "change-start",
+              "operations": [
+                "file.list"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "change-start · file.list",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "tap-close",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "tap-close · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "tap-preview",
+              "operations": [
+                "delivery.tapPreview"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "tap-preview · delivery.tapPreview",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "tap-save",
+              "operations": [
+                "delivery.tapSave",
+                "file.list",
+                "delivery.assessChecks"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "tap-save · delivery.tapSave; file.list; delivery.assessChecks",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "tap-start",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "tap-start · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            }
+          ],
+          "handlerSites": [
+            15,
+            41,
+            51,
+            53,
+            54,
+            60,
+            61,
+            68,
+            71,
+            96,
+            141,
+            142,
+            143,
+            153
+          ],
+          "component": {
+            "intent": "Choose a goal, context source, skill or delivery and review transitions",
+            "authority": "selected project, work session and explicitly reviewed model inputs",
+            "recovery": "reopen the selected item and reconcile its revision",
+            "automaticReplay": false
+          },
+          "handlerLines": 14,
+          "handlerDigest": "1facfe6e232fdda9bcea8fed3239003f9d115590086cb35c8bbaa953fbd92e78",
+          "reviewedSourceDigest": "9d92a1ae9d884f2a5e4286460f51c761f96a8530e78d8465889736ed53efa338"
+        },
+        {
           "path": "ui/workspace/adaptive-knowledge.js",
           "controls": [
             "graph",
@@ -4269,16 +4752,18 @@
             "source-apply",
             "source-preview",
             "source-remove",
-            "sources"
+            "sources",
+            "tracking-stop"
           ],
           "classified": [
             {
               "name": "graph",
               "operations": [
+                "context.list",
                 "graph.neighbors"
               ],
               "boundary": "current authority for each operation",
-              "effect": "graph · graph.neighbors",
+              "effect": "graph · context.list; graph.neighbors",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -4388,10 +4873,11 @@
             {
               "name": "import-apply",
               "operations": [
-                "context.import"
+                "context.import",
+                "context.list"
               ],
               "boundary": "current authority for each operation",
-              "effect": "import-apply · context.import",
+              "effect": "import-apply · context.import; context.list",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -4431,10 +4917,11 @@
             {
               "name": "load",
               "operations": [
-                "context.list"
+                "context.list",
+                "graph.neighbors"
               ],
               "boundary": "current authority for each operation",
-              "effect": "load · context.list",
+              "effect": "load · context.list; graph.neighbors",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -4512,10 +4999,11 @@
             {
               "name": "scan-apply",
               "operations": [
-                "context.scanApply"
+                "context.scanApply",
+                "context.list"
               ],
               "boundary": "current authority for each operation",
-              "effect": "scan-apply · context.scanApply",
+              "effect": "scan-apply · context.scanApply; context.list",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -4544,10 +5032,11 @@
             {
               "name": "source-apply",
               "operations": [
-                "context.apply"
+                "context.apply",
+                "context.list"
               ],
               "boundary": "current authority for each operation",
-              "effect": "source-apply · context.apply",
+              "effect": "source-apply · context.apply; context.list",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -4562,60 +5051,75 @@
             {
               "name": "source-remove",
               "operations": [
-                "context.remove"
+                "context.remove",
+                "context.list"
               ],
               "boundary": "current authority for each operation",
-              "effect": "source-remove · context.remove",
+              "effect": "source-remove · context.remove; context.list",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "sources",
-              "operations": [],
-              "boundary": "current client window",
-              "effect": "sources · change the displayed selection or panel",
-              "reconciliation": "inspect the current selection or return to its parent"
+              "operations": [
+                "context.list"
+              ],
+              "boundary": "current client window and current authority for each operation",
+              "effect": "sources · change the displayed selection or panel; context.list",
+              "reconciliation": "inspect the current selection or return to its parent; check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "tracking-stop",
+              "operations": [
+                "context.trackStop",
+                "context.list"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "tracking-stop · context.trackStop; context.list",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
             }
           ],
           "handlerSites": [
-            37,
-            49,
-            60,
-            199,
-            200,
+            40,
+            41,
+            54,
+            65,
             206,
-            210,
-            214,
-            220,
-            224,
-            238,
-            239,
-            240,
-            241,
-            249,
-            250,
-            251,
+            207,
+            213,
+            217,
+            221,
+            227,
+            231,
+            245,
+            246,
+            247,
+            248,
             256,
+            257,
             258,
-            259,
-            262,
+            263,
+            265,
+            266,
             269,
-            274,
-            280,
-            281,
-            284,
-            286,
+            276,
+            282,
             287,
-            291,
-            296,
-            298,
+            293,
+            294,
+            297,
+            299,
             300,
-            305,
-            306,
-            307,
+            304,
+            309,
+            311,
             313,
-            314,
-            315,
-            320
+            318,
+            319,
+            320,
+            326,
+            327,
+            328,
+            333
           ],
           "component": {
             "intent": "Inspect private evidence and reviewed procedures",
@@ -4623,9 +5127,9 @@
             "recovery": "repeat the scoped search or refresh the skill",
             "automaticReplay": false
           },
-          "handlerLines": 39,
-          "handlerDigest": "b357a472d1be53b2e1545e6a6255b7cb20d7d52cf29d879f022edcd3ffeca609",
-          "reviewedSourceDigest": "da1541cb63acb29e991bacad7fe2dd76f2464ac9a8aee9c9d364c5bae987ee4b"
+          "handlerLines": 41,
+          "handlerDigest": "c1a59e50c817242c1357be24bea143486d371a8e0a670ee8957d6b9b2727551d",
+          "reviewedSourceDigest": "6518a0a412a16392aadb82b3ddf4e5334ed099001f5ea694d722f1910bad9098"
         },
         {
           "path": "ui/workspace/adaptive-priority.js",
@@ -4686,6 +5190,9 @@
         {
           "path": "ui/workspace/adaptive-work.js",
           "controls": [
+            "change-start",
+            "delivery-assess-checks",
+            "delivery-checks-open",
             "delivery-edit",
             "delivery-edit-cancel",
             "delivery-list",
@@ -4695,15 +5202,29 @@
             "delivery-new",
             "delivery-open",
             "delivery-refresh",
+            "delivery-repair-close",
+            "delivery-repair-edit",
+            "delivery-repair-model",
+            "delivery-repair-open",
+            "delivery-repair-preview",
+            "delivery-repair-save",
+            "delivery-repair-send",
+            "delivery-retest",
             "delivery-review",
             "delivery-review-close",
             "delivery-review-open",
             "delivery-save",
             "delivery-simulate",
             "goal-add-criterion",
+            "goal-brief",
+            "goal-brief-list",
             "goal-decide",
             "goal-decision-close",
             "goal-decision-open",
+            "goal-design",
+            "goal-design-dismiss",
+            "goal-design-review",
+            "goal-design-send",
             "goal-edit",
             "goal-edit-cancel",
             "goal-list",
@@ -4743,15 +5264,47 @@
             "skill-use",
             "skill-use-open",
             "skill-withdraw",
-            "skill-withdraw-open"
+            "skill-withdraw-open",
+            "tap-start"
           ],
           "classified": [
             {
+              "name": "change-start",
+              "operations": [
+                "file.list"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "change-start · file.list",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "delivery-assess-checks",
+              "operations": [
+                "delivery.assessChecks"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "delivery-assess-checks · delivery.assessChecks",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "delivery-checks-open",
+              "operations": [
+                "file.list",
+                "delivery.list",
+                "delivery.assessChecks"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "delivery-checks-open · file.list; delivery.list; delivery.assessChecks",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
               "name": "delivery-edit",
-              "operations": [],
-              "boundary": "current client window",
-              "effect": "delivery-edit · edit or review pending input",
-              "reconciliation": "cancel the form or inspect the unsent values"
+              "operations": [
+                "file.list"
+              ],
+              "boundary": "current client window and current authority for each operation",
+              "effect": "delivery-edit · edit or review pending input; file.list",
+              "reconciliation": "cancel the form or inspect the unsent values; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "delivery-edit-cancel",
@@ -4794,10 +5347,12 @@
             },
             {
               "name": "delivery-new",
-              "operations": [],
-              "boundary": "current client window",
-              "effect": "delivery-new · edit or review pending input",
-              "reconciliation": "cancel the form or inspect the unsent values"
+              "operations": [
+                "file.list"
+              ],
+              "boundary": "current client window and current authority for each operation",
+              "effect": "delivery-new · edit or review pending input; file.list",
+              "reconciliation": "cancel the form or inspect the unsent values; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "delivery-open",
@@ -4815,6 +5370,78 @@
               ],
               "boundary": "current authority for each operation",
               "effect": "delivery-refresh · delivery.get",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "delivery-repair-close",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "delivery-repair-close · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "delivery-repair-edit",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "delivery-repair-edit · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "delivery-repair-model",
+              "operations": [
+                "delivery.repairPreview"
+              ],
+              "boundary": "explicit provider route and current authority for each operation",
+              "effect": "delivery-repair-model · request the selected model or change its settings; delivery.repairPreview",
+              "reconciliation": "check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "delivery-repair-open",
+              "operations": [
+                "delivery.repairPreview"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "delivery-repair-open · delivery.repairPreview",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "delivery-repair-preview",
+              "operations": [
+                "delivery.repairPreview"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "delivery-repair-preview · delivery.repairPreview",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "delivery-repair-save",
+              "operations": [
+                "delivery.repairSave",
+                "delivery.get"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "delivery-repair-save · delivery.repairSave; delivery.get",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "delivery-repair-send",
+              "operations": [
+                "delivery.repairPreview"
+              ],
+              "boundary": "explicit provider route and current authority for each operation",
+              "effect": "delivery-repair-send · request the selected model or change its settings; delivery.repairPreview",
+              "reconciliation": "check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "delivery-retest",
+              "operations": [
+                "delivery.manifest",
+                "file.list",
+                "delivery.list",
+                "delivery.assessChecks"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "delivery-retest · delivery.manifest; file.list; delivery.list; delivery.assessChecks",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -4867,6 +5494,25 @@
               "reconciliation": "cancel the form or inspect the unsent values"
             },
             {
+              "name": "goal-brief",
+              "operations": [
+                "goal.brief",
+                "file.list"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "goal-brief · goal.brief; file.list",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "goal-brief-list",
+              "operations": [
+                "file.list"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "goal-brief-list · file.list",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
               "name": "goal-decide",
               "operations": [
                 "goal.decide"
@@ -4888,6 +5534,39 @@
               "boundary": "current client window",
               "effect": "goal-decision-open · edit or review pending input",
               "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "goal-design",
+              "operations": [
+                "goal.report"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "goal-design · goal.report",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "goal-design-dismiss",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "goal-design-dismiss · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "goal-design-review",
+              "operations": [],
+              "boundary": "explicit provider route",
+              "effect": "goal-design-review · request the selected model or change its settings",
+              "reconciliation": "check the selected route and its current status before resubmission"
+            },
+            {
+              "name": "goal-design-send",
+              "operations": [
+                "goal.get",
+                "goal.report"
+              ],
+              "boundary": "explicit provider route and current authority for each operation",
+              "effect": "goal-design-send · request the selected model or change its settings; goal.get; goal.report",
+              "reconciliation": "check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "goal-edit",
@@ -5051,11 +5730,12 @@
               "name": "load",
               "operations": [
                 "goal.list",
+                "goal.get",
                 "delivery.list",
                 "skill.list"
               ],
               "boundary": "current authority for each operation",
-              "effect": "load · goal.list; delivery.list; skill.list",
+              "effect": "load · goal.list; goal.get; delivery.list; skill.list",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -5212,80 +5892,107 @@
               "boundary": "current client window",
               "effect": "skill-withdraw-open · edit or review pending input",
               "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "tap-start",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "tap-start · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
             }
           ],
           "handlerSites": [
-            34,
-            239,
-            246,
-            313,
-            417,
-            420,
-            421,
-            422,
-            425,
-            426,
-            428,
-            431,
-            443,
-            444,
-            445,
-            446,
-            447,
-            448,
-            449,
-            450,
-            451,
-            452,
-            453,
-            454,
-            455,
-            456,
-            460,
-            469,
-            473,
-            477,
-            478,
-            479,
-            482,
-            484,
-            486,
-            487,
-            488,
-            489,
-            491,
-            492,
-            493,
-            494,
-            500,
-            501,
-            507,
-            508,
-            515,
-            516,
+            37,
+            41,
+            253,
+            260,
+            287,
+            370,
+            402,
+            514,
+            517,
+            518,
+            520,
+            525,
             526,
-            527,
-            528,
             529,
-            531,
+            530,
             532,
-            543,
-            544,
-            545,
-            547,
-            548,
-            549,
-            556
+            540,
+            552,
+            553,
+            554,
+            555,
+            556,
+            557,
+            558,
+            559,
+            560,
+            561,
+            562,
+            563,
+            565,
+            566,
+            567,
+            574,
+            592,
+            593,
+            597,
+            606,
+            610,
+            614,
+            615,
+            616,
+            619,
+            621,
+            623,
+            624,
+            625,
+            626,
+            628,
+            629,
+            630,
+            631,
+            637,
+            638,
+            644,
+            645,
+            652,
+            653,
+            666,
+            667,
+            668,
+            669,
+            671,
+            672,
+            683,
+            684,
+            685,
+            687,
+            690,
+            691,
+            698,
+            699,
+            704,
+            712,
+            722,
+            729,
+            730,
+            731,
+            742,
+            762,
+            768,
+            776
           ],
           "component": {
             "intent": "Choose a goal, context source, skill or delivery and review transitions",
-            "authority": "selected project and work session",
+            "authority": "selected project, work session and explicitly reviewed model inputs",
             "recovery": "reopen the selected item and reconcile its revision",
             "automaticReplay": false
           },
-          "handlerLines": 61,
-          "handlerDigest": "8bf8d7c741c665011da9770b3aa9a6d36405ecbaf6ef6072f86f36095890d2f1",
-          "reviewedSourceDigest": "23efcceb5945eb247c3d095f9c078f1753194334421e036ef8bc013929ab2cba"
+          "handlerLines": 81,
+          "handlerDigest": "24253a03ad1de27fafe94193e22fceac351351db5705a70a4e32b6cb0ebb2bf2",
+          "reviewedSourceDigest": "8e6af90000e69051d7ba21c29f366d1ba04e4ce4c3d8682d7972d5d88a2f5565"
         },
         {
           "path": "ui/workspace/adaptive.js",
@@ -5438,28 +6145,28 @@
             180,
             184,
             191,
-            222,
-            227,
-            228,
-            232,
-            233,
-            237,
-            243,
-            286,
-            385,
-            388,
-            404,
-            433
+            224,
+            229,
+            230,
+            234,
+            235,
+            239,
+            245,
+            294,
+            393,
+            407,
+            423,
+            457
           ],
           "component": {
             "intent": "Choose a goal, context source, skill or delivery and review transitions",
-            "authority": "selected project and work session",
+            "authority": "selected project, work session and explicitly reviewed model inputs",
             "recovery": "reopen the selected item and reconcile its revision",
             "automaticReplay": false
           },
           "handlerLines": 26,
           "handlerDigest": "cd348e0ef02a81b4daf81e0a1272fc7475cfdecb2b9757121e05298b3390db8e",
-          "reviewedSourceDigest": "cb49866a1917aabe735f154337ff14839a0d1bcc3a64eff5a6ffc2ebe549d787"
+          "reviewedSourceDigest": "3a089f8239306290cf5c17c97ea50fc867398ccd7864936aa33315680b1be455"
         },
         {
           "path": "ui/workspace/app.js",
@@ -5522,6 +6229,7 @@
             "harbor",
             "history",
             "inbound-open",
+            "inbound-plan",
             "inbound-review",
             "inbox",
             "incident",
@@ -6085,12 +6793,22 @@
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
-              "name": "inbound-review",
+              "name": "inbound-plan",
               "operations": [
-                "work.review"
+                "goal.get"
               ],
               "boundary": "current authority for each operation",
-              "effect": "inbound-review · work.review",
+              "effect": "inbound-plan · goal.get",
+              "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "inbound-review",
+              "operations": [
+                "goal.get",
+                "journey.get"
+              ],
+              "boundary": "current authority for each operation",
+              "effect": "inbound-review · goal.get; journey.get",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -6220,11 +6938,12 @@
             {
               "name": "mcp",
               "operations": [
-                "catalog.discover"
+                "work.get",
+                "project.get"
               ],
-              "boundary": "explicit provider route and current authority for each operation",
-              "effect": "mcp · request the selected model or change its settings; catalog.discover",
-              "reconciliation": "check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
+              "boundary": "explicit provider route and local device or CLI service and current authority for each operation",
+              "effect": "mcp · request the selected model or change its settings; dispatch the named device command; work.get; project.get",
+              "reconciliation": "check the selected route and its current status before resubmission; inspect its reported status and reconcile ambiguous changes; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "metrics",
@@ -6337,10 +7056,12 @@
             },
             {
               "name": "preferences",
-              "operations": [],
-              "boundary": "current client window",
-              "effect": "preferences · change the displayed selection or panel",
-              "reconciliation": "inspect the current selection or return to its parent"
+              "operations": [
+                "preference.list"
+              ],
+              "boundary": "current client window and current authority for each operation",
+              "effect": "preferences · change the displayed selection or panel; preference.list",
+              "reconciliation": "inspect the current selection or return to its parent; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "prepare",
@@ -6563,10 +7284,11 @@
             {
               "name": "save-doc",
               "operations": [
+                "document.saveDraft",
                 "document.save"
               ],
               "boundary": "current authority for each operation",
-              "effect": "save-doc · document.save",
+              "effect": "save-doc · document.saveDraft; document.save",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -6785,142 +7507,143 @@
             646,
             654,
             657,
-            802,
-            854,
-            855,
-            856,
-            862,
-            864,
-            867,
-            878,
+            823,
+            875,
+            876,
+            877,
+            883,
             885,
-            1001,
-            1052,
-            1055,
-            1104,
-            1110,
-            1224,
-            1228,
-            1233,
-            1234,
-            1483,
-            1484,
-            1485,
-            1486,
-            1491,
-            1492,
-            1493,
-            1494,
-            1495,
-            1496,
-            1500,
-            1501,
-            1503,
+            888,
+            899,
+            906,
+            1022,
+            1073,
+            1076,
+            1125,
+            1131,
+            1245,
+            1249,
+            1254,
+            1255,
+            1504,
+            1505,
+            1506,
             1507,
-            1508,
-            1509,
-            1510,
+            1512,
+            1513,
+            1514,
+            1515,
+            1516,
             1517,
-            1529,
-            1535,
-            1540,
-            1545,
-            1550,
+            1520,
+            1524,
+            1525,
+            1527,
+            1531,
+            1532,
+            1533,
+            1534,
+            1541,
             1553,
-            1554,
             1559,
-            1567,
+            1564,
+            1569,
             1574,
-            1575,
             1577,
-            1581,
-            1588,
-            1590,
-            1592,
-            1593,
-            1594,
-            1595,
-            1596,
-            1597,
-            1602,
-            1603,
-            1604,
+            1578,
+            1583,
+            1591,
+            1598,
+            1599,
+            1601,
             1605,
-            1608,
-            1611,
             1612,
             1614,
+            1616,
+            1617,
+            1618,
+            1619,
             1620,
-            1634,
+            1621,
+            1626,
+            1627,
+            1628,
+            1629,
+            1632,
             1635,
             1636,
-            1637,
-            1643,
+            1638,
             1644,
-            1646,
-            1647,
             1658,
-            1679,
-            1681,
+            1659,
+            1660,
+            1661,
+            1667,
+            1668,
+            1670,
+            1671,
             1682,
-            1683,
-            1685,
-            1701,
-            1714,
-            1718,
-            1719,
-            1722,
-            1726,
-            1727,
-            1728,
-            1730,
-            1737,
+            1703,
+            1705,
+            1706,
+            1707,
+            1709,
+            1725,
+            1738,
+            1742,
             1743,
-            1747,
-            1749,
-            1760,
-            1765,
-            1770,
-            1774,
-            1775,
-            1776,
-            1777,
-            1778,
-            1782,
-            1783,
+            1746,
+            1750,
+            1751,
+            1752,
+            1754,
+            1761,
+            1767,
+            1771,
+            1773,
             1784,
-            1785,
-            1786,
-            1787,
-            1788,
-            1793,
+            1789,
             1794,
-            1795,
-            1796,
-            1797,
             1798,
             1799,
             1800,
             1801,
             1802,
-            1803,
-            1815,
+            1806,
+            1807,
+            1808,
+            1809,
+            1810,
+            1811,
+            1812,
             1817,
-            1877,
-            1881,
-            1882,
-            1894,
-            1908,
-            1919,
-            1925,
-            1928,
-            1929,
-            1968,
-            2029,
-            2041,
-            2047,
-            2048,
-            2049
+            1818,
+            1819,
+            1820,
+            1821,
+            1822,
+            1823,
+            1824,
+            1825,
+            1826,
+            1827,
+            1839,
+            1841,
+            1901,
+            1905,
+            1906,
+            1918,
+            1932,
+            1943,
+            1949,
+            1952,
+            1953,
+            1992,
+            2053,
+            2065,
+            2071,
+            2072,
+            2073
           ],
           "component": {
             "intent": "Select work, display evidence or review a scoped command",
@@ -6928,9 +7651,9 @@
             "recovery": "read the selected identity and reconcile the receipt before another change",
             "automaticReplay": false
           },
-          "handlerLines": 161,
-          "handlerDigest": "9c1a2e2c83a7c392805aa01b61d94735099912658c92eb65a0d8b9daf4dc058a",
-          "reviewedSourceDigest": "6bea91eec82b0516628019aecb8df2eabff725be1e679cbac0a5273e652497e5"
+          "handlerLines": 162,
+          "handlerDigest": "c12a5ea62f38fa87841d433fd0d6c4b91e1fa5b60f796bc8b7d158a7fae24b4d",
+          "reviewedSourceDigest": "8233bd4417788581e863b4bc568d3bae1a95d3c2a679e81112188e50756fa966"
         },
         {
           "path": "ui/workspace/board.js",
@@ -7143,15 +7866,15 @@
             217,
             218,
             253,
-            267,
-            350,
-            402,
-            411,
-            465,
-            476,
-            493,
-            498,
-            503
+            269,
+            352,
+            404,
+            413,
+            467,
+            478,
+            495,
+            500,
+            505
           ],
           "component": {
             "intent": "Read a leased projection or submit an authorized team operation",
@@ -7161,7 +7884,7 @@
           },
           "handlerLines": 20,
           "handlerDigest": "210462102e4e647c08195544ee5c1174bea46ca44413aa2ea40b9caeb427372a",
-          "reviewedSourceDigest": "552a83b624b689c9853e10fdace8fef7130960a7afdb9910fa948d9219f88485"
+          "reviewedSourceDigest": "8e878e2e6eaa816882ae4e1011e4d23100b04ba88db043b76268770b8439f654"
         },
         {
           "path": "ui/workspace/engineering.js",
@@ -7213,7 +7936,11 @@
             "folder-prompt",
             "import",
             "model-apply",
+            "model-back",
             "model-cancel",
+            "model-check",
+            "model-critique",
+            "model-feedback",
             "model-review",
             "model-revise",
             "model-send",
@@ -7348,11 +8075,48 @@
               "reconciliation": "cancel the form or inspect the unsent values; check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
             },
             {
+              "name": "model-back",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "model-back · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
               "name": "model-cancel",
               "operations": [],
               "boundary": "current client window",
               "effect": "model-cancel · edit or review pending input",
               "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "model-check",
+              "operations": [
+                "work.get",
+                "file.open"
+              ],
+              "boundary": "explicit provider route and current authority for each operation",
+              "effect": "model-check · request the selected model or change its settings; work.get; file.open",
+              "reconciliation": "check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "model-critique",
+              "operations": [
+                "work.get",
+                "file.open"
+              ],
+              "boundary": "current client window and explicit provider route and current authority for each operation",
+              "effect": "model-critique · edit or review pending input; request the selected model or change its settings; work.get; file.open",
+              "reconciliation": "cancel the form or inspect the unsent values; check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "model-feedback",
+              "operations": [
+                "work.get",
+                "file.open"
+              ],
+              "boundary": "current client window and current authority for each operation",
+              "effect": "model-feedback · edit or review pending input; work.get; file.open",
+              "reconciliation": "cancel the form or inspect the unsent values; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "model-review",
@@ -7474,26 +8238,33 @@
             466,
             482,
             483,
-            541,
-            553,
-            570,
-            590,
-            612,
-            632,
+            550,
+            562,
+            565,
+            568,
+            575,
+            597,
+            607,
             639,
-            645,
-            648,
-            651,
-            670,
-            674,
-            690,
-            693,
-            735,
+            660,
+            682,
+            702,
+            709,
+            715,
+            718,
+            721,
+            740,
             744,
-            751,
-            752,
+            760,
+            763,
             805,
-            810
+            814,
+            822,
+            826,
+            827,
+            862,
+            896,
+            901
           ],
           "component": {
             "intent": "Review a local import, selected text or draft diff",
@@ -7501,9 +8272,9 @@
             "recovery": "compare snapshot and draft revisions",
             "automaticReplay": false
           },
-          "handlerLines": 44,
-          "handlerDigest": "a71e0cf16dfd099a6c02025673dbe23a2b28c5ed818937bdd31e0db6e1be4620",
-          "reviewedSourceDigest": "f8be1a4407be64c0f5dac917e182f9d29b03f86ace0235946b21c01f68fac6c5"
+          "handlerLines": 51,
+          "handlerDigest": "0ede53c71b9c6b5858ed576f86b9ba65e8d9ae351dfcf6d6ad3e6ffb9164570a",
+          "reviewedSourceDigest": "328e3abbab1397910714acbfe235a0d7b5e6e83e67216676c2aab821eae4ab97"
         },
         {
           "path": "ui/workspace/intake.js",
@@ -7803,12 +8574,12 @@
             }
           ],
           "handlerSites": [
-            39,
-            41,
-            42,
-            43,
+            45,
+            47,
             48,
-            59
+            49,
+            54,
+            65
           ],
           "component": {
             "intent": "Review local presentation and learning choices",
@@ -7817,8 +8588,8 @@
             "automaticReplay": false
           },
           "handlerLines": 6,
-          "handlerDigest": "db3ef23521767d4a9267dbf765537a84614261f468b0e8ba5d8f9e568ef36823",
-          "reviewedSourceDigest": "f1326940a239318c5bf1bacb0109412d315400753e882711583d5ab8f932b641"
+          "handlerDigest": "3a9c0e350f52e65d5284142d770de4330047f2254f04b1aeed58cfcc8f254f48",
+          "reviewedSourceDigest": "86e8b1094a03eb90053acb71b8b1a39ef312469c482445b280a07c3a5d362a2a"
         },
         {
           "path": "ui/workspace/reports.js",
@@ -7862,6 +8633,7 @@
             "intake-refresh",
             "intake-stop",
             "refresh",
+            "refresh-observations",
             "run-diagnostic",
             "save",
             "timeout"
@@ -7975,19 +8747,22 @@
             {
               "name": "intake-confirm",
               "operations": [
-                "feed.start"
+                "feed.start",
+                "feed.status"
               ],
               "boundary": "local device or CLI service and current authority for each operation",
-              "effect": "intake-confirm · dispatch the named device command; feed.start",
+              "effect": "intake-confirm · dispatch the named device command; feed.start; feed.status",
               "reconciliation": "inspect its reported status and reconcile ambiguous changes; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "intake-form",
               "operations": [
+                "project.list",
+                "feed.start",
                 "feed.status"
               ],
               "boundary": "local device or CLI service and current authority for each operation",
-              "effect": "intake-form · dispatch the named device command; feed.status",
+              "effect": "intake-form · dispatch the named device command; project.list; feed.start; feed.status",
               "reconciliation": "inspect its reported status and reconcile ambiguous changes; check the classified postcondition and recovery path for each operation"
             },
             {
@@ -8002,10 +8777,11 @@
             {
               "name": "intake-stop",
               "operations": [
-                "feed.stop"
+                "feed.stop",
+                "feed.status"
               ],
               "boundary": "local device or CLI service and current authority for each operation",
-              "effect": "intake-stop · dispatch the named device command; feed.stop",
+              "effect": "intake-stop · dispatch the named device command; feed.stop; feed.status",
               "reconciliation": "inspect its reported status and reconcile ambiguous changes; check the classified postcondition and recovery path for each operation"
             },
             {
@@ -8013,6 +8789,13 @@
               "operations": [],
               "boundary": "explicit provider route",
               "effect": "refresh · request the selected model or change its settings",
+              "reconciliation": "check the selected route and its current status before resubmission"
+            },
+            {
+              "name": "refresh-observations",
+              "operations": [],
+              "boundary": "explicit provider route",
+              "effect": "refresh-observations · request the selected model or change its settings",
               "reconciliation": "check the selected route and its current status before resubmission"
             },
             {
@@ -8038,41 +8821,46 @@
             }
           ],
           "handlerSites": [
-            49,
-            54,
-            60,
-            64,
-            73,
-            74,
-            75,
-            77,
-            78,
+            50,
+            57,
+            62,
+            68,
+            72,
+            81,
             82,
-            88,
-            89,
+            83,
+            85,
+            86,
             90,
-            93,
-            94,
-            95,
-            100,
+            96,
+            97,
+            98,
             101,
+            103,
             104,
-            106,
+            105,
+            109,
+            110,
             111,
             116,
             117,
-            118,
-            119,
-            128,
-            129,
+            120,
+            122,
+            127,
+            132,
+            133,
             134,
             135,
+            145,
             146,
-            147,
-            156,
-            157,
-            166,
-            167
+            152,
+            153,
+            164,
+            165,
+            174,
+            175,
+            184,
+            185
           ],
           "component": {
             "intent": "Review provider settings or request a scoped model result",
@@ -8080,22 +8868,22 @@
             "recovery": "inspect the active configuration and revision",
             "automaticReplay": false
           },
-          "handlerLines": 35,
-          "handlerDigest": "487e0622dbb9e54a00ab1aac875eafdbabad9d0709c5aeb6118e8326ec43bfdb",
-          "reviewedSourceDigest": "0882a7b493b0ddf752b09d4e3dbe9348be212f4805f4e93563de989dd77693d9"
+          "handlerLines": 40,
+          "handlerDigest": "7c463addfc26bbd79e0db25fe66228c8cd0cb90e9dbf825e7fa5846eb636e36b",
+          "reviewedSourceDigest": "fa36b56f25aa00fbf1bdf4b0f83ccf62106bdf74117c43de93934ee53896f2b3"
         },
         {
           "path": "ui/workspace/settings.intake.js",
           "controls": [],
           "classified": [],
           "handlerSites": [
-            108,
-            156,
-            158,
-            159,
-            160,
-            161,
-            162
+            121,
+            174,
+            176,
+            177,
+            178,
+            179,
+            180
           ],
           "component": {
             "intent": "Review a subscription or import supplied evidence",
@@ -8105,7 +8893,7 @@
           },
           "handlerLines": 7,
           "handlerDigest": "01f4d915477c63ab8772a3ea7e5766a083658f92659604b067aa610303ead985",
-          "reviewedSourceDigest": "3c0138f9773ea4f6a9b646567c28164164e9183c1264dc59c6f77f9fd2d07d0d"
+          "reviewedSourceDigest": "41c60ef9be2d4051dbd08245a7ab76ea70d8cad82fd93997b0286caaf3e8b849"
         },
         {
           "path": "ui/workspace/settings.js",
@@ -8172,53 +8960,55 @@
           "handlerSites": [
             64,
             71,
-            164,
-            165,
-            167,
+            168,
+            169,
             171,
-            189,
-            193,
-            194,
-            195,
-            196,
-            201,
-            203,
-            206,
-            207,
-            224,
-            227,
-            228,
-            229,
-            230,
-            304,
-            362,
-            371,
-            380,
-            409,
-            500,
-            526,
-            528,
-            575,
-            576,
-            601,
-            651,
-            654,
-            656,
-            658,
-            660,
-            664,
-            671,
-            684,
-            685,
-            689,
-            700,
-            705,
-            708,
-            712,
-            722,
-            727,
-            728,
-            734
+            175,
+            246,
+            247,
+            272,
+            276,
+            277,
+            278,
+            279,
+            284,
+            286,
+            289,
+            290,
+            307,
+            310,
+            311,
+            312,
+            313,
+            388,
+            446,
+            455,
+            464,
+            493,
+            593,
+            619,
+            621,
+            668,
+            669,
+            694,
+            745,
+            748,
+            750,
+            752,
+            754,
+            758,
+            765,
+            781,
+            782,
+            786,
+            797,
+            802,
+            805,
+            809,
+            819,
+            824,
+            825,
+            831
           ],
           "component": {
             "intent": "Review provider settings or request a scoped model result",
@@ -8226,9 +9016,9 @@
             "recovery": "inspect the active configuration and revision",
             "automaticReplay": false
           },
-          "handlerLines": 49,
-          "handlerDigest": "3863ecad194bccd74400a14a6913a5633aafb52873828d2372c467383215998b",
-          "reviewedSourceDigest": "42a76827e3e71eca098df8aca040dfe496833a1ceafc0a74ac3e7dddb150fe7d"
+          "handlerLines": 51,
+          "handlerDigest": "6303560fb5f5892ff8018ec59c8d82bc53afe3bd49556860062004b7c160643a",
+          "reviewedSourceDigest": "dcf14faeb7d19e123991b83d15e242623b72774fae1d8531cfbcf0a9a95b5098"
         },
         {
           "path": "ui/workspace/sources.js",
@@ -8270,10 +9060,16 @@
             11,
             12,
             13,
-            24,
-            42,
-            43,
-            44
+            14,
+            35,
+            36,
+            37,
+            38,
+            51,
+            57,
+            75,
+            76,
+            77
           ],
           "component": {
             "intent": "Rank permitted sources or inspect authorized reads",
@@ -8281,9 +9077,9 @@
             "recovery": "refresh the scoped inventory and run status",
             "automaticReplay": false
           },
-          "handlerLines": 7,
-          "handlerDigest": "384970af56672da7a3d807afce4ff6f652e6fe675e3de8cf319b9a973cab5c98",
-          "reviewedSourceDigest": "287db1feb1b4c33e107b63892b51c5c6e3939d7299ec5ec7b39fd7dd7244d0c1"
+          "handlerLines": 13,
+          "handlerDigest": "6e4ea903964722c48aa1c6c5e76b31c2ac70b8b363f1f45803913819f1187ac3",
+          "reviewedSourceDigest": "c36e13734420d41ed49a8e6780968d7263df86747b45b180cef4b96ccf135bf6"
         },
         {
           "path": "ui/workspace/speech.js",
@@ -8595,10 +9391,12 @@
             },
             {
               "name": "preferences",
-              "operations": [],
-              "boundary": "current client window",
-              "effect": "preferences · change the displayed selection or panel",
-              "reconciliation": "inspect the current selection or return to its parent"
+              "operations": [
+                "preference.list"
+              ],
+              "boundary": "current client window and current authority for each operation",
+              "effect": "preferences · change the displayed selection or panel; preference.list",
+              "reconciliation": "inspect the current selection or return to its parent; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "preview",
@@ -9029,10 +9827,17 @@
         "context.remove",
         "context.scanApply",
         "context.scanPreview",
+        "context.trackStop",
+        "delivery.assessChecks",
+        "delivery.changeOpen",
+        "delivery.changePreview",
+        "delivery.changeSave",
         "delivery.correlate",
         "delivery.get",
         "delivery.list",
         "delivery.manifest",
+        "delivery.repairPreview",
+        "delivery.repairSave",
         "delivery.reversalApply",
         "delivery.reversalPreview",
         "delivery.reversalReview",
@@ -9040,6 +9845,8 @@
         "delivery.runnerPacket",
         "delivery.runnerReconcile",
         "delivery.simulate",
+        "delivery.tapPreview",
+        "delivery.tapSave",
         "document.create",
         "document.discardDraft",
         "document.get",
@@ -9066,6 +9873,8 @@
         "folder.preview",
         "folder.prompt",
         "folder.revoke",
+        "goal.brief",
+        "goal.decide",
         "goal.get",
         "goal.list",
         "goal.open",
@@ -9139,17 +9948,24 @@
             {
               "name": "/adaptive",
               "operations": [],
-              "boundary": "current client window",
-              "effect": "/adaptive · change the displayed selection or panel",
-              "reconciliation": "inspect the current selection or return to its parent"
+              "boundary": "current client window and validated RPC envelope",
+              "effect": "/adaptive · change the displayed selection or panel; dispatch the explicitly named registered operation",
+              "reconciliation": "inspect the current selection or return to its parent; use the operation receipt and current authorized state"
             },
             {
               "name": "/context-map",
               "operations": [
-                "context.list"
+                "context.list",
+                "context.preview",
+                "context.apply",
+                "context.scanPreview",
+                "context.scanApply",
+                "context.import",
+                "context.trackStop",
+                "context.remove"
               ],
               "boundary": "current authority for each operation",
-              "effect": "/context-map · context.list",
+              "effect": "/context-map · context.list; context.preview; context.apply; context.scanPreview; context.scanApply; context.import; context.trackStop; context.remove",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -9164,16 +9980,29 @@
             {
               "name": "/delivery",
               "operations": [
+                "work.get",
+                "delivery.runnerPacket",
+                "delivery.runnerReconcile",
+                "delivery.correlate",
+                "delivery.reversalPreview",
+                "delivery.reversalReview",
+                "delivery.reversalApply",
+                "delivery.reversalStatus",
+                "delivery.changeOpen",
+                "delivery.changePreview",
+                "delivery.changeSave",
+                "delivery.tapPreview",
+                "delivery.tapSave",
                 "delivery.get",
-                "delivery.prepare",
-                "delivery.update",
-                "delivery.review",
                 "delivery.manifest",
-                "delivery.simulate"
+                "delivery.simulate",
+                "delivery.assessChecks",
+                "delivery.repairPreview",
+                "delivery.repairSave"
               ],
-              "boundary": "current authority for each operation",
-              "effect": "/delivery · delivery.get; delivery.prepare; delivery.update; delivery.review; delivery.manifest; delivery.simulate",
-              "reconciliation": "check the classified postcondition and recovery path for each operation"
+              "boundary": "explicit provider route and current authority for each operation",
+              "effect": "/delivery · request the selected model or change its settings; work.get; delivery.runnerPacket; delivery.runnerReconcile; delivery.correlate; delivery.reversalPreview; delivery.reversalReview; delivery.reversalApply; delivery.reversalStatus; delivery.changeOpen; delivery.changePreview; delivery.changeSave; delivery.tapPreview; delivery.tapSave; delivery.get; delivery.manifest; delivery.simulate; delivery.assessChecks; delivery.repairPreview; delivery.repairSave",
+              "reconciliation": "check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "/docs",
@@ -9187,7 +10016,10 @@
             {
               "name": "/goal",
               "operations": [
+                "work.get",
+                "document.create",
                 "goal.get",
+                "goal.brief",
                 "goal.open",
                 "goal.preview",
                 "goal.revise",
@@ -9199,7 +10031,7 @@
                 "goal.report"
               ],
               "boundary": "current authority for each operation",
-              "effect": "/goal · goal.get; goal.open; goal.preview; goal.revise; goal.start; goal.stop; goal.resume; goal.pause; goal.decide; goal.report",
+              "effect": "/goal · work.get; document.create; goal.get; goal.brief; goal.open; goal.preview; goal.revise; goal.start; goal.stop; goal.resume; goal.pause; goal.decide; goal.report",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -9257,61 +10089,81 @@
             }
           ],
           "handlerSites": [
-            26,
-            76,
-            84,
-            88,
-            95,
-            103,
-            104,
+            31,
+            97,
             105,
-            110,
-            138,
-            146,
+            121,
+            122,
+            126,
+            130,
+            131,
+            137,
+            145,
+            151,
+            152,
             153,
-            167,
-            176,
-            261,
-            268,
-            270,
-            271,
-            272,
-            279,
-            280,
-            282,
-            290,
-            311,
-            316,
-            326,
-            333,
-            343,
-            352,
-            371,
-            387,
-            392,
-            400,
-            405,
-            406,
-            417,
-            423,
-            431,
-            451,
-            464,
-            466,
-            467,
-            468,
-            469,
-            470
+            158,
+            187,
+            195,
+            202,
+            208,
+            216,
+            226,
+            231,
+            318,
+            325,
+            327,
+            328,
+            329,
+            336,
+            337,
+            339,
+            375,
+            427,
+            428,
+            452,
+            486,
+            519,
+            543,
+            544,
+            550,
+            555,
+            565,
+            572,
+            582,
+            591,
+            610,
+            623,
+            640,
+            649,
+            665,
+            670,
+            678,
+            683,
+            684,
+            695,
+            701,
+            709,
+            729,
+            730,
+            731,
+            732,
+            748,
+            750,
+            751,
+            752,
+            753,
+            754
           ],
           "component": {
             "intent": "Choose a goal, context source, skill or delivery and review transitions",
-            "authority": "selected project and work session",
+            "authority": "selected project, work session and explicitly reviewed model inputs",
             "recovery": "reopen the selected item and reconcile its revision",
             "automaticReplay": false
           },
-          "handlerLines": 45,
-          "handlerDigest": "84bd59eb814633f563c34b8f2773d4f1b754b40f8bae8e491872b288d582429a",
-          "reviewedSourceDigest": "764a3c1b3fd7a5f26d9f8885ff49d50ab0cba582e66cf206333801e163aa90a4"
+          "handlerLines": 65,
+          "handlerDigest": "033496a1265106e4a579f92b89165fb9974122a91b307c0c1ba3766e63afedc9",
+          "reviewedSourceDigest": "205b0b2529ecaabe78b85e2543d388a1c9ce1cc186f98d75d10f535135fc3354"
         },
         {
           "path": "src/studio-files.ts",
@@ -9324,6 +10176,8 @@
             "/file-import",
             "/file-model",
             "/file-model-cancel",
+            "/file-model-check",
+            "/file-model-correct",
             "/file-model-keep",
             "/file-model-send",
             "/file-rebase",
@@ -9355,11 +10209,12 @@
             {
               "name": "/file-compare",
               "operations": [
+                "work.get",
                 "file.open",
                 "file.diff"
               ],
               "boundary": "current authority for each operation",
-              "effect": "/file-compare · file.open; file.diff",
+              "effect": "/file-compare · work.get; file.open; file.diff",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -9414,6 +10269,26 @@
               "boundary": "current client window",
               "effect": "/file-model-cancel · edit or review pending input",
               "reconciliation": "cancel the form or inspect the unsent values"
+            },
+            {
+              "name": "/file-model-check",
+              "operations": [
+                "work.get",
+                "file.open"
+              ],
+              "boundary": "current client window and explicit provider route and current authority for each operation",
+              "effect": "/file-model-check · edit or review pending input; request the selected model or change its settings; work.get; file.open",
+              "reconciliation": "cancel the form or inspect the unsent values; check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "/file-model-correct",
+              "operations": [
+                "work.get",
+                "file.open"
+              ],
+              "boundary": "current client window and explicit provider route and current authority for each operation",
+              "effect": "/file-model-correct · edit or review pending input; request the selected model or change its settings; work.get; file.open",
+              "reconciliation": "cancel the form or inspect the unsent values; check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "/file-model-keep",
@@ -9574,27 +10449,29 @@
             }
           ],
           "handlerSites": [
-            96,
-            97,
-            127,
-            204,
-            211,
-            216,
-            229,
-            230,
-            235,
-            272,
+            104,
+            105,
+            147,
+            150,
+            190,
+            268,
+            275,
             280,
-            290,
-            297,
-            298,
-            301,
-            318,
-            333,
-            337,
-            343,
-            347,
-            368
+            293,
+            294,
+            299,
+            336,
+            344,
+            354,
+            361,
+            362,
+            365,
+            382,
+            397,
+            401,
+            407,
+            411,
+            432
           ],
           "component": {
             "intent": "Review a local import, selected text or draft diff",
@@ -9602,9 +10479,9 @@
             "recovery": "compare snapshot and draft revisions",
             "automaticReplay": false
           },
-          "handlerLines": 21,
-          "handlerDigest": "74d900a8bc7ad803d2c73374192831e853ec6ede1318778fd0968a6487b24cea",
-          "reviewedSourceDigest": "76b1c1fb3cde5f511afb7db291044ccbe45af14054dc3099f72e40410ee06242"
+          "handlerLines": 23,
+          "handlerDigest": "3db08bf5ad639dd4e2dbb3c79c29b58a6fda1ffda9513c9dafffa3c61cc4f545",
+          "reviewedSourceDigest": "3119848615230cdb6c090b83bc80c0236c06fb87861822fb160ce373a4ef9f9c"
         },
         {
           "path": "src/studio-journey.ts",
@@ -9771,6 +10648,7 @@
             "/context-map",
             "/delay",
             "/deliveries",
+            "/delivery",
             "/design",
             "/discard-edit",
             "/do",
@@ -9784,6 +10662,7 @@
             "/fence",
             "/figure",
             "/file-import",
+            "/file-model",
             "/files",
             "/find",
             "/focus",
@@ -9871,9 +10750,9 @@
             {
               "name": "/adaptive",
               "operations": [],
-              "boundary": "current client window",
-              "effect": "/adaptive · change the displayed selection or panel",
-              "reconciliation": "inspect the current selection or return to its parent"
+              "boundary": "current client window and validated RPC envelope",
+              "effect": "/adaptive · change the displayed selection or panel; dispatch the explicitly named registered operation",
+              "reconciliation": "inspect the current selection or return to its parent; use the operation receipt and current authorized state"
             },
             {
               "name": "/add-figure",
@@ -10047,10 +10926,17 @@
             {
               "name": "/context-map",
               "operations": [
-                "context.list"
+                "context.list",
+                "context.preview",
+                "context.apply",
+                "context.scanPreview",
+                "context.scanApply",
+                "context.import",
+                "context.trackStop",
+                "context.remove"
               ],
               "boundary": "current authority for each operation",
-              "effect": "/context-map · context.list",
+              "effect": "/context-map · context.list; context.preview; context.apply; context.scanPreview; context.scanApply; context.import; context.trackStop; context.remove",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -10070,6 +10956,33 @@
               "boundary": "current authority for each operation",
               "effect": "/deliveries · delivery.list",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
+            },
+            {
+              "name": "/delivery",
+              "operations": [
+                "work.get",
+                "delivery.runnerPacket",
+                "delivery.runnerReconcile",
+                "delivery.correlate",
+                "delivery.reversalPreview",
+                "delivery.reversalReview",
+                "delivery.reversalApply",
+                "delivery.reversalStatus",
+                "delivery.changeOpen",
+                "delivery.changePreview",
+                "delivery.changeSave",
+                "delivery.tapPreview",
+                "delivery.tapSave",
+                "delivery.get",
+                "delivery.manifest",
+                "delivery.simulate",
+                "delivery.assessChecks",
+                "delivery.repairPreview",
+                "delivery.repairSave"
+              ],
+              "boundary": "explicit provider route and current authority for each operation",
+              "effect": "/delivery · request the selected model or change its settings; work.get; delivery.runnerPacket; delivery.runnerReconcile; delivery.correlate; delivery.reversalPreview; delivery.reversalReview; delivery.reversalApply; delivery.reversalStatus; delivery.changeOpen; delivery.changePreview; delivery.changeSave; delivery.tapPreview; delivery.tapSave; delivery.get; delivery.manifest; delivery.simulate; delivery.assessChecks; delivery.repairPreview; delivery.repairSave",
+              "reconciliation": "check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
             },
             {
               "name": "/design",
@@ -10191,6 +11104,16 @@
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
+              "name": "/file-model",
+              "operations": [
+                "work.get",
+                "file.open"
+              ],
+              "boundary": "current client window and explicit provider route and current authority for each operation",
+              "effect": "/file-model · edit or review pending input; request the selected model or change its settings; work.get; file.open",
+              "reconciliation": "cancel the form or inspect the unsent values; check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
+            },
+            {
               "name": "/files",
               "operations": [
                 "file.list"
@@ -10225,7 +11148,10 @@
             {
               "name": "/goal",
               "operations": [
+                "work.get",
+                "document.create",
                 "goal.get",
+                "goal.brief",
                 "goal.open",
                 "goal.preview",
                 "goal.revise",
@@ -10237,7 +11163,7 @@
                 "goal.report"
               ],
               "boundary": "current authority for each operation",
-              "effect": "/goal · goal.get; goal.open; goal.preview; goal.revise; goal.start; goal.stop; goal.resume; goal.pause; goal.decide; goal.report",
+              "effect": "/goal · work.get; document.create; goal.get; goal.brief; goal.open; goal.preview; goal.revise; goal.start; goal.stop; goal.resume; goal.pause; goal.decide; goal.report",
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
@@ -10794,105 +11720,106 @@
             }
           ],
           "handlerSites": [
-            100,
-            167,
-            170,
-            172,
-            183,
-            187,
-            191,
-            542,
-            569,
-            571,
-            575,
-            578,
-            581,
-            584,
-            590,
+            76,
+            101,
+            168,
+            171,
+            173,
+            184,
+            188,
+            192,
+            556,
+            583,
+            585,
+            589,
             592,
-            597,
-            625,
-            626,
-            627,
-            634,
+            595,
+            598,
+            604,
+            606,
+            611,
+            639,
+            640,
             641,
-            650,
-            652,
-            653,
+            648,
             655,
+            664,
+            666,
             667,
-            673,
-            678,
-            683,
+            669,
+            681,
+            687,
             692,
-            693,
-            699,
-            701,
-            712,
-            718,
-            725,
-            735,
-            736,
-            741,
-            742,
-            743,
-            759,
-            775,
-            781,
-            788,
-            816,
-            847,
-            854,
-            883,
-            886,
-            893,
-            900,
-            911,
+            697,
+            706,
+            707,
+            713,
+            715,
+            726,
+            732,
+            739,
+            749,
+            750,
+            755,
+            756,
+            757,
+            773,
+            789,
+            795,
+            802,
+            830,
+            861,
+            868,
+            913,
             916,
-            932,
+            923,
+            930,
+            941,
             946,
-            951,
-            970,
-            973,
-            985,
-            993,
-            994,
-            997,
-            1001,
-            1002,
-            1009,
-            1010,
-            1018,
-            1019,
-            1021,
-            1022,
+            962,
+            976,
+            981,
+            1000,
+            1003,
+            1015,
             1023,
             1024,
             1027,
-            1029,
-            1030,
-            1035,
-            1036,
-            1042,
-            1043,
+            1031,
+            1032,
+            1039,
+            1040,
             1048,
+            1049,
+            1051,
+            1052,
             1053,
+            1054,
+            1057,
+            1059,
             1060,
-            1064,
-            1075,
-            1076,
-            1082,
-            1093,
-            1096,
-            1099,
-            1103,
-            1110,
-            1117,
-            1119,
-            1121,
-            1155,
-            1161,
-            1164
+            1065,
+            1066,
+            1072,
+            1073,
+            1078,
+            1083,
+            1090,
+            1094,
+            1105,
+            1106,
+            1112,
+            1123,
+            1126,
+            1129,
+            1133,
+            1140,
+            1147,
+            1149,
+            1151,
+            1185,
+            1191,
+            1194
           ],
           "component": {
             "intent": "Select work, display evidence or review a scoped command",
@@ -10900,9 +11827,9 @@
             "recovery": "read the selected identity and reconcile the receipt before another change",
             "automaticReplay": false
           },
-          "handlerLines": 99,
-          "handlerDigest": "8e0a9bd544f64d18640aa208c645ab0be200e39c9017a4d64cecde5baddd2704",
-          "reviewedSourceDigest": "352f3abcc1119ebb76e351937e92f531c6d1ce959105348005a47f91679e6015"
+          "handlerLines": 100,
+          "handlerDigest": "9987334454fdaceb03ae226317e988c878d4f1a8721ef146ad0c4c04ad6b3afc",
+          "reviewedSourceDigest": "0f4f2c4cfb0df0e6ef5dbb0f8669478cfd466699713a1d9b5a58fc794919370c"
         }
       ]
     },
@@ -11256,21 +12183,21 @@
             }
           ],
           "handlerSites": [
-            112,
-            113,
+            116,
             117,
-            118,
-            120,
+            121,
+            122,
             124,
-            125,
-            126,
-            132,
-            133,
-            134,
-            135,
+            128,
+            129,
+            130,
             136,
             137,
-            138
+            138,
+            139,
+            140,
+            141,
+            142
           ],
           "component": {
             "intent": "Route a device command or render a result",
@@ -11280,7 +12207,7 @@
           },
           "handlerLines": 15,
           "handlerDigest": "3d0ea6437b18c6cc842053c3e038c3ea93ada24780ea8f239f29080194214dd5",
-          "reviewedSourceDigest": "fae59fc1926ddf12dbfcef37e2d9be29bf861e24de91f76d0f918a824f0bac97"
+          "reviewedSourceDigest": "078a3298e2171a15237985ebfbe10d6dabb89a1655bf03a9f0a9b8c2ba25da94"
         }
       ]
     },
@@ -11576,27 +12503,182 @@
         },
         {
           "path": "server/team-runs.ts",
-          "controls": [],
-          "classified": [],
+          "controls": [
+            "actions/begin",
+            "actions/receipt",
+            "actions/reserve",
+            "actions/resolve",
+            "actions/status",
+            "actions/uncertain",
+            "reviews/decide",
+            "reviews/get",
+            "runs/cancel",
+            "runs/chunk",
+            "runs/claim",
+            "runs/fail",
+            "runs/heartbeat",
+            "runs/list",
+            "runs/publish",
+            "runs/recover",
+            "runs/resume",
+            "runs/status",
+            "runs/submit"
+          ],
+          "classified": [
+            {
+              "name": "actions/begin",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "actions/begin · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "actions/receipt",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "actions/receipt · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "actions/reserve",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "actions/reserve · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "actions/resolve",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "actions/resolve · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "actions/status",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "actions/status · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "actions/uncertain",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "actions/uncertain · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "reviews/decide",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "reviews/decide · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "reviews/get",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "reviews/get · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "runs/cancel",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/cancel · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/chunk",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/chunk · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/claim",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/claim · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/fail",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/fail · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/heartbeat",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/heartbeat · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/list",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/list · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/publish",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/publish · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/recover",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/recover · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/resume",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/resume · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/status",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/status · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/submit",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/submit · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            }
+          ],
           "handlerSites": [
-            152,
-            167,
-            171,
-            185,
-            196,
-            208,
-            209,
-            214,
-            220,
-            238,
-            250,
-            253,
-            256,
-            268,
-            279,
-            301,
-            302,
-            306
+            197,
+            212,
+            216,
+            230,
+            249,
+            264,
+            265,
+            277,
+            282,
+            288,
+            305,
+            319,
+            322,
+            325,
+            337,
+            350,
+            372,
+            373,
+            377
           ],
           "component": {
             "intent": "Validate, project or transition scoped service state",
@@ -11604,9 +12686,9 @@
             "recovery": "inspect durable state, current grant and event or request ID",
             "automaticReplay": false
           },
-          "handlerLines": 18,
-          "handlerDigest": "7a2c428387eb4cb04775b80ea78dc57cd7ee06bfe610987bdf99b19b5935f898",
-          "reviewedSourceDigest": "81583101a42c64bbf5732dde83d683744ef8e2f346979c84a3ebf705b60510f0"
+          "handlerLines": 19,
+          "handlerDigest": "70949fd91131203108b888c158410ed755b4749138def82cf7a4f7d8b9e80cff",
+          "reviewedSourceDigest": "f5c7dc75427ff574b4cd8eab104c8ce9a53889a571a62ae1f304d3f37390ab74"
         },
         {
           "path": "server/team-sync.ts",
@@ -11760,14 +12842,33 @@
         {
           "path": "server/teams.ts",
           "controls": [
+            "actions/begin",
+            "actions/status",
             "intake/deliver",
             "intake/enroll",
             "intake/status",
+            "reviews/get",
+            "runs/list",
+            "runs/status",
             "sync/browse",
             "sync/open",
             "sync/resolutions"
           ],
           "classified": [
+            {
+              "name": "actions/begin",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "actions/begin · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "actions/status",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "actions/status · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
             {
               "name": "intake/deliver",
               "operations": [],
@@ -11788,6 +12889,27 @@
               "boundary": "authenticated service endpoint",
               "effect": "intake/status · apply endpoint-specific authorization and conditional updates",
               "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "reviews/get",
+              "operations": [],
+              "boundary": "authenticated service endpoint",
+              "effect": "reviews/get · apply endpoint-specific authorization and conditional updates",
+              "reconciliation": "consult the server state or event receipt before resubmission"
+            },
+            {
+              "name": "runs/list",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/list · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
+            },
+            {
+              "name": "runs/status",
+              "operations": [],
+              "boundary": "tenant-scoped job API",
+              "effect": "runs/status · apply the named job lifecycle transition",
+              "reconciliation": "read the current job and its lease before repeating"
             },
             {
               "name": "sync/browse",
@@ -11812,16 +12934,16 @@
             }
           ],
           "handlerSites": [
-            75,
-            108,
-            123,
-            141,
-            181,
+            76,
+            109,
+            124,
+            142,
             182,
             183,
-            187,
-            191,
-            200
+            184,
+            188,
+            192,
+            201
           ],
           "component": {
             "intent": "Validate, project or transition scoped service state",
@@ -11831,7 +12953,7 @@
           },
           "handlerLines": 10,
           "handlerDigest": "4adac536520904432510e1fca8aa83369730aece08e560dc21e028377b438466",
-          "reviewedSourceDigest": "9e9a0b0466887e3dc14f42766996a69926f0634527ae9de6a9d7df56764c1ec6"
+          "reviewedSourceDigest": "6bd942ed019675212afca677ab429df931231db4cf67a0c1953200a02caa3ab1"
         }
       ]
     },
@@ -12044,22 +13166,22 @@
             }
           ],
           "handlerSites": [
-            62,
             63,
             64,
-            70,
-            97,
-            105,
+            65,
+            71,
+            98,
             106,
-            112,
-            154,
-            158,
-            174,
-            175,
-            176,
-            184,
-            189,
-            193
+            107,
+            113,
+            196,
+            200,
+            216,
+            217,
+            218,
+            226,
+            231,
+            235
           ],
           "component": {
             "intent": "Control a local conversation or invoke a selected voice route",
@@ -12069,7 +13191,7 @@
           },
           "handlerLines": 16,
           "handlerDigest": "4f94c2e958da1ed1a9543f98722554a465eb79692d34c45ec297a7bcb672ab92",
-          "reviewedSourceDigest": "ea66fabcf98e207aa1596af2f290573c505abc2d79ffe1b593064a52ba592660"
+          "reviewedSourceDigest": "bef4b81f8670642a83dedf5af118a49b35eb719c2d7f820c2cb91908e0db40ff"
         },
         {
           "path": "src/voice-client.ts",
@@ -12143,6 +13265,7 @@
             "cancel",
             "configure",
             "discover",
+            "observe",
             "preview",
             "rank",
             "rate",
@@ -12256,6 +13379,13 @@
               "reconciliation": "check the selected route and its current status before resubmission"
             },
             {
+              "name": "observe",
+              "operations": [],
+              "boundary": "local device or CLI service",
+              "effect": "observe · dispatch the named device command",
+              "reconciliation": "inspect its reported status and reconcile ambiguous changes"
+            },
+            {
               "name": "preview",
               "operations": [],
               "boundary": "local device or CLI service",
@@ -12333,20 +13463,22 @@
             102,
             103,
             104,
-            190,
-            195,
-            196,
-            200,
-            201,
+            105,
+            192,
+            197,
+            198,
             202,
-            210,
-            218,
-            227,
-            235,
-            298,
-            307,
-            308,
-            309
+            203,
+            204,
+            212,
+            220,
+            230,
+            238,
+            301,
+            310,
+            311,
+            312,
+            313
           ],
           "component": {
             "intent": "Route a device command or render a result",
@@ -12354,9 +13486,9 @@
             "recovery": "use the original request ID or reopen the current view",
             "automaticReplay": false
           },
-          "handlerLines": 30,
-          "handlerDigest": "6bd40b15095c40e2e8fc14515b8981517a3262d619c32577d6479d62549865d5",
-          "reviewedSourceDigest": "1895f3c185a9d3546b944c9768f485bddc9763c9d2c1014b5b4a17538fa3013b"
+          "handlerLines": 32,
+          "handlerDigest": "6a3767d2daef69f2099ba47727934ec1119495d8ef34da482f65e7a23ef2e742",
+          "reviewedSourceDigest": "b20e7f1caebfb18fe15872f765badb61c985cb32d19f73cb0bbb98aa5a214139"
         }
       ]
     }

@@ -4,6 +4,7 @@ struct AdaptiveDeliveryView: View {
     let c:AdaptiveClient
     @State private var list = [Record]()
     @State private var files = [Record]()
+    @State private var refreshID = UUID()
     @State private var selected = Set<String>()
     @State private var draft:Record = [:]
     @State private var repo = ""
@@ -28,6 +29,7 @@ struct AdaptiveDeliveryView: View {
     private var changes:[Record] { files.filter { ["source","contract","ci","test"].contains($0.str("kind")) && $0["changed"] as? Bool == true && $0["conflict"] as? Bool != true } }
     private func lines(_ s:String) -> [String] { s.components(separatedBy:.newlines).map { $0.trimmingCharacters(in:.whitespaces) }.filter { !$0.isEmpty } }
     private func load() async throws {
+        refreshID = UUID()
         list = try await c.call("delivery.list",task:true).rows("items")
         files = try await c.call("file.list",task:true).rows("files")
     }
@@ -138,7 +140,7 @@ struct AdaptiveDeliveryView: View {
                 }
             }
             if !["stale","unavailable"].contains(draft.str("status")) {
-                AdaptiveVerificationView(c:c,draft:draft,files:files,deliveries:list) { deliveryId in
+                AdaptiveVerificationView(c:c,draft:draft,files:$files,deliveries:list,refreshID:refreshID) { deliveryId in
                     try await load()
                     choose(try await c.call("delivery.get",["deliveryId":deliveryId],task:true))
                 }.id(draft.str("deliveryId")+"/"+draft.str("revision"))
@@ -169,9 +171,16 @@ struct AdaptiveDeliveryView: View {
 }
 
 private struct AdaptiveVerificationView: View {
+    private struct SimulationCheck: Identifiable {
+        let stage, checkID: String
+        var id: String { stage + "/" + checkID }
+    }
+
     let c:AdaptiveClient
     let draft:Record
-    let files, deliveries:[Record]
+    @Binding var files: [Record]
+    let deliveries: [Record]
+    let refreshID: UUID
     let didRepair: @MainActor (String) async throws -> Void
     @State private var toolchain = "node"
     @State private var normal = "unit"
@@ -185,7 +194,6 @@ private struct AdaptiveVerificationView: View {
     @State private var evidence = Set<String>()
     @State private var previousDelivery = ""
     @State private var assessment:Record = [:]
-    @State private var importedEvidence = [Record]()
     @State private var evidenceNotice = ""
     private var target:Record { ["expectedTaskRevision":c.revision,"deliveryId":draft.str("deliveryId"),"expectedRevision":draft.str("revision")] }
     private var evidenceLimit: Int { previousDelivery.isEmpty ? 12 : 21 }
@@ -194,10 +202,11 @@ private struct AdaptiveVerificationView: View {
         if !previousDelivery.isEmpty { fields["previousDeliveryId"] = previousDelivery }
         return target.plus(fields)
     }
-    private var evidenceFiles: [Record] {
-        let loaded = Set(files.map { $0.str("fileId") })
-        return (files + importedEvidence.filter { !loaded.contains($0.str("fileId")) }).filter {
-            $0.str("kind") == "ci" && $0["hasDraft"] as? Bool == false && $0["conflict"] as? Bool == false
+    private var simulationChecks: [SimulationCheck] {
+        let policy = manifest.obj("policy")
+        return ["baseline", "candidate", "withheld"].flatMap { stage in
+            let checks = policy[stage == "withheld" ? "withheld" : "checks"] as? [String] ?? []
+            return checks.map { SimulationCheck(stage: stage, checkID: $0) }
         }
     }
     var body:some View {
@@ -236,26 +245,29 @@ private struct AdaptiveVerificationView: View {
                     AdaptiveRows(rows:manifest.obj("reversal").rows("files")) { file in
                         DisclosureGroup("Reversal · "+file.str("path")) { Text(verbatim:file.str("diff")).textSelection(.enabled) }
                     }
-                    ForEach(["baseline","candidate","withheld"],id:\.self) { stage in
-                        Picker(stage.capitalized+" · "+(stage == "withheld" ? withheld : normal),
-                               selection:Binding(get:{ results[stage] ?? "" },set:{ results[stage] = $0 })) {
+                    ForEach(simulationChecks) { check in
+                        Picker(check.stage.capitalized+" · "+check.checkID,
+                               selection:Binding(get:{ results[check.id] ?? "" },set:{ results[check.id] = $0; simulation = [:] })) {
                             Text("Missing").tag("")
                             ForEach(["passed","failed","unavailable"],id:\.self) { Text($0.capitalized).tag($0) }
                         }
                     }
                     Stepper("Supplied repair attempts   \(attempts)",value:$attempts,in:0...1)
+                        .onChange(of: attempts) { simulation = [:] }
                     HStack {
                         Button("Compare supplied outcomes") { c.perform {
-                            let receipts:[Record] = results.compactMap { stage,value in
-                                guard !value.isEmpty else { return nil }
-                                return ["stage":stage,"checkId":stage == "withheld" ? withheld : normal,"outcome":value]
+                            let receipts:[Record] = simulationChecks.compactMap { check in
+                                guard let value = results[check.id], !value.isEmpty else { return nil }
+                                return ["stage":check.stage,"checkId":check.checkID,"outcome":value]
                             }
                             let fields:Record = ["policy":manifest.obj("policy"),"manifestDigest":manifest.str("manifestDigest"),"receipts":receipts,"repairAttempts":attempts]
                             simulation = try await c.call("delivery.simulate",target.plus(fields),task:true)
                         } }
-                        Button("Change manifest") {
-                            manifest = [:]; simulation = [:]; results = [:]; attempts = 0
-                            assessment = [:]; evidence = []; previousDelivery = ""
+                        if draft.obj("repair").isEmpty {
+                            Button("Change manifest") {
+                                manifest = [:]; simulation = [:]; results = [:]; attempts = 0
+                                assessment = [:]; evidence = []; previousDelivery = ""; evidenceNotice = ""
+                            }
                         }
                     }
                     if !simulation.isEmpty {
@@ -266,7 +278,62 @@ private struct AdaptiveVerificationView: View {
                     checkEvidence
                 }
             }
+        }.onChange(of: refreshID) {
+            // The delivery revision can stay the same while its report snapshots change.
+            assessment = [:]
+            evidenceNotice = ""
         }
+    }
+
+    @ViewBuilder private var evidenceSelection: some View {
+        let repair = draft.obj("repair")
+        let pins = Set(repair["evidenceFileIds"] as? [String] ?? [])
+        let earlier = deliveries.filter { $0.str("deliveryId") != draft.str("deliveryId") }
+        let missingDelivery = !previousDelivery.isEmpty && !earlier.contains { $0.str("deliveryId") == previousDelivery }
+        Picker("Earlier delivery for repair comparison", selection: $previousDelivery) {
+            Text("Assess this candidate").tag("")
+            AdaptiveRows(rows: earlier) { item in
+                Text(verbatim: item.obj("pr").str("title", item.str("deliveryId"))).tag(item.str("deliveryId"))
+            }
+            if missingDelivery { Text(verbatim: previousDelivery + " · Unavailable").tag(previousDelivery) }
+        }.disabled(!repair.isEmpty).onChange(of: previousDelivery) { assessment = [:]; evidenceNotice = "" }
+        let eligible = files.filter {
+            $0.str("kind") == "ci" && $0["hasDraft"] as? Bool == false && $0["conflict"] as? Bool == false
+        }
+        let missing = evidence.subtracting(eligible.map { $0.str("fileId") })
+        AdaptiveRows(rows: eligible) { file in
+            let id = file.str("fileId")
+            Toggle(file.str("name"), isOn: Binding(get: { evidence.contains(id) }, set: { chosen in
+                if chosen { evidence.insert(id) } else { evidence.remove(id) }
+                assessment = [:]; evidenceNotice = ""
+            })).disabled(pins.contains(id) || (evidence.count >= evidenceLimit && !evidence.contains(id)))
+        }
+        ForEach(missing.sorted(), id: \.self) { id in
+            let name = files.first { $0.str("fileId") == id }?.str("name") ?? id
+            Toggle(name + " · Unavailable", isOn: Binding(get: { evidence.contains(id) }, set: { chosen in
+                guard !chosen, !pins.contains(id) else { return }
+                evidence.remove(id)
+                assessment = [:]; evidenceNotice = ""
+            })).disabled(pins.contains(id))
+        }
+        if !pins.isDisjoint(with: missing) || (missingDelivery && !repair.isEmpty) {
+            Text("This repair requires the original delivery and its reports. Restore access and refresh.").font(.callout)
+        } else if !missing.isEmpty || missingDelivery {
+            Text("Clear unavailable selections or restore the reports and refresh.").font(.callout)
+        } else if evidence.count > evidenceLimit {
+            Text("Choose at most \(evidenceLimit) reports for this comparison.").font(.callout)
+        } else if !evidenceNotice.isEmpty {
+            Text(verbatim: evidenceNotice).font(.callout)
+        }
+        Button("Assess selected reports") { c.perform {
+            assessment = [:]; evidenceNotice = ""
+            let result = try await c.call("delivery.assessChecks", evidenceRequest, task:true)
+            guard result.int("version") == 1, result.str("mode") == "supplied_check_evidence",
+                  result["executionAllowed"] as? Bool == false, result["applicationAllowed"] as? Bool == false else {
+                throw BridgeError.failed
+            }
+            assessment = result
+        } }.disabled(!missing.isEmpty || missingDelivery || evidence.count > evidenceLimit)
     }
 
     private var checkEvidence: some View {
@@ -274,30 +341,7 @@ private struct AdaptiveVerificationView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Compare supplied CI reports with the exact delivery and manifest. Results are for review.")
                     .font(.callout).foregroundStyle(.secondary)
-                Picker("Earlier delivery for repair comparison", selection: $previousDelivery) {
-                    Text("Assess this candidate").tag("")
-                    AdaptiveRows(rows: deliveries.filter { $0.str("deliveryId") != draft.str("deliveryId") }) { item in
-                        Text(verbatim: item.obj("pr").str("title", item.str("deliveryId"))).tag(item.str("deliveryId"))
-                    }
-                }.disabled(!draft.obj("repair").isEmpty).onChange(of: previousDelivery) { assessment = [:] }
-                AdaptiveRows(rows: evidenceFiles) { file in
-                    let id = file.str("fileId")
-                    Toggle(file.str("name"), isOn: Binding(get: { evidence.contains(id) }, set: { chosen in
-                        if chosen { evidence.insert(id) } else { evidence.remove(id) }
-                        assessment = [:]
-                    })).disabled((draft.obj("repair")["evidenceFileIds"] as? [String] ?? []).contains(id) ||
-                        (evidence.count >= evidenceLimit && !evidence.contains(id)))
-                }
-                if !evidenceNotice.isEmpty { Text(verbatim: evidenceNotice).font(.callout) }
-                Button("Assess selected reports") { c.perform {
-                    assessment = [:]
-                    let result = try await c.call("delivery.assessChecks", evidenceRequest, task:true)
-                    guard result.int("version") == 1, result.str("mode") == "supplied_check_evidence",
-                          result["executionAllowed"] as? Bool == false, result["applicationAllowed"] as? Bool == false else {
-                        throw BridgeError.failed
-                    }
-                    assessment = result
-                } }
+                evidenceSelection
                 if !assessment.isEmpty {
                     Text(verbatim: assessment.str("status").replacingOccurrences(of: "_", with: " ").capitalized).font(.headline)
                     AdaptiveRows(rows: assessment.rows("observations")) { row in
@@ -335,9 +379,7 @@ private struct AdaptiveVerificationView: View {
                                 evidence.insert(fileId)
                                 assessment = [:]
                                 evidenceNotice = "The imported report is selected. Assess selected reports to update the comparison."
-                                let loaded = Set(files.map { $0.str("fileId") })
-                                let rows = try await c.call("file.list", task: true).rows("files")
-                                importedEvidence = rows.filter { !loaded.contains($0.str("fileId")) }
+                                files = try await c.call("file.list", task: true).rows("files")
                             }.id(assessment.str("assessmentDigest"))
                         }
                     }

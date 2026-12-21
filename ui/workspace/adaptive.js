@@ -234,15 +234,20 @@ export class AdaptiveWorkspace {
       if(action==='close')return this.close();
       if(action==='pane')return this.#switch(id);
       const form=button.closest('form');
-      void this.#run(action,id,form?new FormData(form):null);
+      void this.#run(action,id,form?new FormData(form):null,form);
     });
     dialog.addEventListener('submit',event=>{
       event.preventDefault();
       const form=event.target;
       const operation=form.getAttribute('data-ad-form');
-      if(operation)void this.#run(operation,'',new FormData(form));
+      if(operation)void this.#run(operation,'',new FormData(form),form);
     });
     dialog.addEventListener('change',event=>{
+      if(event.target.closest('[data-ad-form="delivery-assess-checks"]')){
+        delete this.#state.checkReport;
+        dialog.querySelector('[data-check-report]')?.remove();
+        return;
+      }
       const form=event.target.closest('[data-ad-form="prep-correlate"]');
       if(!form)return;
       this.#state.prepEvidenceInput=evidenceInput(new FormData(form));
@@ -381,7 +386,7 @@ export class AdaptiveWorkspace {
     }
   }
 
-  async #run(action,id,data){
+  async #run(action,id,data,form){
     if(this.#busy||!this.#dialog)return;
     if(!this.#binding.current()){this.close();return}
     const sequence=this.#sequence,binding=this.#binding,pane=this.#pane;
@@ -389,6 +394,13 @@ export class AdaptiveWorkspace {
     if(pane==='delivery'&&['delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action)){
       delete this.#state.checkReport;
       this.#dialog.querySelector('[data-check-report]')?.remove();
+    }
+    const freeze=pane==='delivery'&&['change-open','change-preview','change-model','tap-preview',
+      'delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model'].includes(action);
+    const fields=freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
+    for(const field of fields){
+      if(field.tagName==='TEXTAREA')field.readOnly=true;
+      else field.disabled=true;
     }
     this.#busy=true;this.#message=undefined;this.#banner();
     const start=performance.now(),wall=Date.now();
@@ -433,6 +445,10 @@ export class AdaptiveWorkspace {
       }
       this.#message=error.message||'The operation could not be completed.';
     }finally{
+      for(const field of fields){
+        if(field.tagName==='TEXTAREA')field.readOnly=false;
+        else field.disabled=false;
+      }
       if(sequence===this.#sequence&&this.#dialog){
         this.#busy=false;
         if(!binding.current())this.close();

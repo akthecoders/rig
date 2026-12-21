@@ -87,6 +87,9 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt:string){
   const ambiguous=new Set(conflict.map(group=>group[0].group));
   const reliable=[...latest.values()].filter(group=>!ambiguous.has(group[0].group)).map(group=>group[0]);
   const metric=reliable.find(e=>e.s.kind==='metrics');
+  // The latest unambiguous metric can still describe only the period before
+  // an acknowledgement or resolution, even inside the 15-minute local window.
+  const needsLaterMetric=metric!==undefined&&key(metric.s)<=pageAt.slice(0,-1);
   const logs=reliable.find(e=>e.s.kind==='logs');
   const release=reliable.find(e=>e.s.kind==='release');
   const notes:string[]=[];
@@ -107,9 +110,13 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt:string){
   if(entries.some(e=>e.future))gaps.push('A report was dated after receipt or after the local clock. Verify its timestamp.');
   if(!latest.size)gaps.push('No supplied evidence falls within the last 15 minutes.');
   if(!metric)gaps.push('A current unambiguous metric reading is needed to assess service impact.');
-  else if(!metric.s.baseline)gaps.push('A comparable earlier baseline is missing for the current metric.');
+  else{
+    if(needsLaterMetric)gaps.push('No recent unambiguous metric reading covers time after the latest provider transition.');
+    if(!metric.s.baseline)gaps.push('A comparable earlier baseline is missing for the current metric.');
+  }
   const handoff=conflict.length?'Reconcile the conflicting evidence before interpreting the trend.':
     !metric?'Request a current service metric and a comparable baseline.':
+    needsLaterMetric?'Request a metric window after the latest provider transition and compare it with the earlier reading.':
     !metric.s.baseline?'Compare the measured window with an earlier baseline of the same duration.':
     metric.s.value>metric.s.baseline.value?'Check whether the reported increase also appears in a second service measure and affects users.':
     'Check current user symptoms and corroborate the measured window before declaring recovery.';

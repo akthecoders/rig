@@ -352,11 +352,20 @@ function deliveryChecks(s,t){
   if(!s.checkFiles)return btn('delivery-checks-open','Assess saved check evidence');
   const pin=s.delivery.repair;
   const choices=s.checkFiles.filter(file=>file.kind==='ci'&&!file.hasDraft&&!file.conflict);
+  const available=new Set(choices.map(file=>file.fileId));
+  for(const fileId of s.checkIds??[]){
+    if(available.has(fileId))continue;
+    const unavailable=s.checkFiles.find(file=>file.fileId===fileId);
+    choices.push({fileId,name:(unavailable?.name??fileId)+' · Unavailable'});
+  }
+  const earlier=s.checkDeliveries.filter(d=>d.deliveryId!==s.delivery.deliveryId)
+    .map(d=>[d.deliveryId,d.deliveryId+' · Revision '+d.revision]);
+  if(s.previousCheckDelivery&&!earlier.some(([id])=>id===s.previousCheckDelivery))
+    earlier.push([s.previousCheckDelivery,s.previousCheckDelivery+' · Unavailable']);
   return `<section class="ad-card ad-fields"><h4>Check evidence for this patch</h4>
     <form data-ad-form="delivery-assess-checks" class="ad-fields">
       ${pin?`<p>Original failure · ${esc(pin.previousDeliveryId)} · ${esc(pin.checkId)}</p>`:select('previousDeliveryId','Earlier failed delivery for a repair',[
-        ['','Assess this candidate'],...s.checkDeliveries.filter(d=>d.deliveryId!==s.delivery.deliveryId)
-          .map(d=>[d.deliveryId,d.deliveryId+' · Revision '+d.revision])],s.previousCheckDelivery??'')}
+        ['','Assess this candidate'],...earlier],s.previousCheckDelivery??'')}
       <fieldset class="ad-checklist"><legend>Saved CI reports</legend>
         ${choices.length?choices.map(f=>`<label><input type="checkbox" name="evidenceFileIds" value="${esc(f.fileId)}"
           ${pin?.evidenceFileIds.includes(f.fileId)?'checked disabled':s.checkIds?.includes(f.fileId)?'checked':''}><span>${esc(f.name)}</span></label>`).join(''):
@@ -686,19 +695,16 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       const policy={toolchain,checks,withheld,maxSteps:checks.length*2+withheld.length,maxSeconds:Number(maxSeconds),maxOutputBytes:Number(maxOutputBytes)};
       s.manifest=await call('delivery.manifest',{...target(),policy});return;
     }
-    case 'delivery-checks-open':{
-      if(s.delivery.repair)return deliveryAction(s,'delivery-retest',id,form,call,t,binding);
-      s.checkReport=undefined;
-      const files=(await call('file.list')).files,deliveries=(await call('delivery.list')).items;
-      s.checkFiles=files;s.checkDeliveries=deliveries;
-      s.previousCheckDelivery=undefined;s.checkIds=[];
-      s.checkReport=await call('delivery.assessChecks',{...target(),policy:s.manifest.policy,evidenceFileIds:[]});
-      return;
-    }
+    case 'delivery-checks-open':
     case 'delivery-assess-checks':{
+      const pin=s.delivery.repair;
       s.checkReport=undefined;
-      s.checkIds=[...(s.delivery.repair?.evidenceFileIds??[]),...form.getAll('evidenceFileIds')];
-      s.previousCheckDelivery=s.delivery.repair?.previousDeliveryId??form.get('previousDeliveryId');
+      s.checkIds=[...new Set([...(pin?.evidenceFileIds??[]),...(form?.getAll('evidenceFileIds')??s.checkIds??[])])];
+      s.previousCheckDelivery=pin?.previousDeliveryId??form?.get('previousDeliveryId')??s.previousCheckDelivery;
+      if(action==='delivery-checks-open'){
+        const files=(await call('file.list')).files,deliveries=(await call('delivery.list')).items;
+        s.checkFiles=files;s.checkDeliveries=deliveries;
+      }
       s.checkReport=await call('delivery.assessChecks',{...target(),policy:s.manifest.policy,evidenceFileIds:s.checkIds,
         ...(s.previousCheckDelivery?{previousDeliveryId:s.previousCheckDelivery}:{})});
       return;

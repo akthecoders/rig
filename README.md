@@ -67,6 +67,10 @@ Start with `./install --local --no-voice` to skip built-in models. Open **Rig me
 
 In **Settings**, enable your provider and select its model for **Chat**. **Ask Rig** uses that assignment. A model available to the coding assistant is separate from a provider enabled inside Rig. For a supported Apple Silicon Mac, `./install --local --audio-only --mac` starts Rig with Whisper and local playback. A fresh profile leaves **Chat**, **Code** and **Control** unassigned. Choose **Chat** for questions. Control requires its own choice. Existing assignments are preserved, so check **Settings** when changing modes. [Connected setup and limits](docs/ENGINEERING_LOOP.md#connected-questions)
 
+Each provider role can have one optional **Fallback provider** and **Fallback model**. Leave it at **No fallback** to stop when the primary is unavailable. Enabling another provider alone never selects it as a backup. Rig can still show saved work and drafts. [When a backup can receive a request](docs/ENGINEERING_LOOP.md#model-fallback)
+
+In a private project, **Research → Answer with Chat** lets you review the exact question, excerpts and destinations before sending them once. Studio offers `/research answer` followed by `/research answer confirm`. Check the cited excerpts before relying on the result.
+
 With **Speak replies** enabled and on-device playback selected, try “List tasks” or “What am I working on?” Rig can read the local answer even when you use a provider for Chat. A connected chat service receives general questions. Rig keeps this private task narration away from external speech services. [See the checks](docs/evidence/interactive-checks.json).
 
 We used Codex models to compare responses on [fictional research and engineering cases](docs/ACCEPTANCE.md#f18). The evaluation runs separately from Rig. It does not configure a model for your workspace.

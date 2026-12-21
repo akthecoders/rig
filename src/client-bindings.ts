@@ -58,6 +58,10 @@ rig.checkpoint.evidenceSuggestion = @view preference.list work.get
 rig.checkpoint.nextStepSuggestion = @view preference.list work.get
 rig.checkpoint.dismissNextStep = preference.dismiss preference.list work.get
 rig.preferences.nextStepLearning = @form preference.configure
+rig.research.directTarget = @form
+rig.research.reviewDirect = research.directReview research.check
+rig.research.readDirect = research.directRead research.check
+rig.research.clearDirect = @view
 rig.research.reviewResources rig.research.listResources = research.resources research.check
 rig.research.readResource = research.resourceRead research.check
 rig.research.clearResources = @view
@@ -203,6 +207,9 @@ evidence-keep preference-apply = assistant.keep
 preference-configure = preference.configure
 preference-dismiss = preference.dismiss
 preference-dismiss-next-step = preference.list preference.dismiss work.get
+research-direct-review = research.directReview research.check
+research-direct-read = research.directRead research.check
+research-direct-dismiss research-direct-cancel = @view
 research-sources research-discover = research.resources research.check
 research-resource-read = research.resourceRead research.check
 research-resource-dismiss research-resource-cancel = @view
@@ -459,7 +466,7 @@ group('Studio',`
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
 /delivery = @provider @patchCopy work.get delivery.checkoutPreview delivery.checkoutVerify delivery.review delivery.patch delivery.compareFiles delivery.recoveryPatch delivery.runnerPacket delivery.runnerReconcile delivery.runnerSave delivery.correlate delivery.reversalPreview delivery.reversalReview delivery.reversalApply delivery.reversalStatus delivery.designList delivery.designRead delivery.changeOpen delivery.changeSuggest delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSuggest delivery.repairSave
-/research = @provider research.resources research.resourceRead research.open research.ask research.widen research.stop research.compare research.review research.cancel research.select research.answer
+/research = @provider research.directReview research.directRead research.resources research.resourceRead research.open research.ask research.widen research.stop research.compare research.review research.cancel research.select research.answer
 /proposal-files /files = file.list
 /file /file-text = file.open
 /file-compare = work.get file.open file.diff
@@ -521,6 +528,7 @@ export function clientBinding(client:string,path:string,name:string){
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
   ['IncidentTrends.swift IncidentReview.swift','Inspect or refresh reported metric windows','current local intake and project revision','refresh the existing intake or reopen the selected item'],
+  ['DirectResearch.swift','Review a direct ticket or pull request read','private question and one approved loopback GET for the exact displayed record','clear the excerpt and review a new request'],
   ['ResearchResources.swift','Review configured connectors or read one selected resource','current private search and explicit one-use catalog and read permissions','discard the excerpt and review the current endpoints again'],
   ['SelectedCheckout.swift','Read the reviewed paths and required Git data once','private reviewed patch with current checkout and fresh consent','review paths and Git metadata again for each new comparison'],
   ['AdaptiveDelivery.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift DeliveryCorrelation.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],

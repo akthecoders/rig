@@ -78,11 +78,15 @@ export function createIntakeInvestigator(config:{
     if(lifetime.signal.aborted)return 'stopped';
     requireThat(validId(org));
     const epoch=serviceEpoch(org);
-    const timed=<T>(operation:(state:State,now:number)=>T)=>store.mutateTimed!(org,epoch,(state,now)=>{
-      requireThat(state.orgId===org&&state.incarnation===epoch&&ledger.epoch(org)===epoch,'RECOVERY_REQUIRED',409);
-      sweepIntake(state,now,actors);
-      return operation(state,now);
-    });
+    const timed=async<T>(operation:(state:State,now:number)=>T)=>{
+      const result=await store.mutateTimed!(org,epoch,(state,now)=>{
+        requireThat(serviceEpoch(org,state)===epoch,'RECOVERY_REQUIRED',409);
+        sweepIntake(state,now,actors);
+        return operation(state,now);
+      });
+      requireThat(serviceEpoch(org)===epoch,'RECOVERY_REQUIRED',409);
+      return result;
+    };
     const claim=await timed((state,now)=>lifetime.signal.aborted?undefined:claimInvestigation(state,worker,actors,now));
     if(!claim)return 'idle';
     const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(4000)]);

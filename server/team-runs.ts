@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {authorized,authorizeSource,binding,bytesDigest,canonical,Denied,digest,fields,requireThat,role,validId,type Data,type Identity} from './team-access.ts';
 import {bump,cursor,stamped,versions,type Action,type State} from './team-state.ts';
 import type {FixtureLedger,Intent,Proof} from './ledger.ts';
+import type {Rotation} from './recovery-authority.ts';
 
 type Phase='queued'|'preparing'|'failed'|'waiting_review'|'approved'|'rejected'|'stale'|'dispatching'|'needs_reconciliation'|'cancelled'|'complete';
 type Lease={attemptId:string;generation:string;leaseUntil:number;deadline:number;stamp:string};
@@ -162,9 +163,10 @@ function complete(s:State,action:Action,proof:Proof,now:number){
   }
   return actionStatus(action);
 }
-export function reconcileRestored(s:State,ledger:FixtureLedger,watermark:number,now:number,expected?:{epoch:string;head:number}){
-  const {epoch,items}=ledger.rotate(s.orgId,watermark,expected);
+export function reconcileRestored(s:State,ledger:FixtureLedger,watermark:number,now:number,expected?:Rotation){
+  const {epoch,items,recoveryAuthority}=ledger.rotate(s.orgId,watermark,expected);
   s.incarnation=epoch;s.cursors={};s.receipts={};
+  if(recoveryAuthority)s.recoveryAuthority=recoveryAuthority;
   for(const job of Object.values(s.jobs)){
     // A transfer was authorized in the previous incarnation. Require the
     // original assignee to resume it explicitly after the authority reset.

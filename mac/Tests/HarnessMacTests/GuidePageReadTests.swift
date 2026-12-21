@@ -66,7 +66,8 @@ import Testing
         let port = try #require(ProcessInfo.processInfo.environment["RIG_GUIDE_PAGE_FIXTURE"].flatMap(Int.init))
         let base = "http://127.0.0.1:\(port)"
         func start(_ path:String) throws -> (GuidePageReadConsent,GuidePageReadConsent.Review) {
-            let value = GuidePageReadConsent(previous:try #require(GuidePageAddress(base+path)))
+            let address:GuidePageAddress = try #require(GuidePageAddress(base+path))
+            let value = GuidePageReadConsent(previous:address)
             value.prepare()
             let reviewed = try #require(value.review)
             value.confirmed = true

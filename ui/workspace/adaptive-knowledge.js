@@ -421,6 +421,121 @@ async function resourceAction(s,action,id,form,call){
   s.researchResource={...result,filter};
 }
 
+const directKinds=[
+  ['github_issue','GitHub issue'],['github_pull','GitHub pull request'],
+  ['gitlab_issue','GitLab issue'],['jira_issue','Jira Cloud issue']
+];
+
+export function directFields(form){
+  const {provider,tenant,project}=form.elements;
+  const jira=provider.value==='jira_issue',gitlab=provider.value==='gitlab_issue';
+  form.querySelector('[data-direct-tenant]').hidden=!jira;
+  tenant.disabled=!jira;
+  tenant.required=jira;
+  if(!jira)tenant.value='';
+  form.querySelector('[data-direct-project]').textContent=jira?'Project key':gitlab?'Numeric project ID':'Repository';
+  project.placeholder=jira?'OPS':gitlab?'42':'owner/repository';
+  form.querySelector('[data-direct-number]').textContent=jira?'Issue number without project key':
+    gitlab?'Issue number in project (IID)':provider.value==='github_pull'?'Pull request number':'Issue number';
+}
+
+function directView(s,{btn,field,select,submit,esc}){
+  if(s.research.canReadDirect!==true||s.shortlist?.preview)return '';
+  const review=s.researchDirect,target=review?.target;
+  const properties='required autocomplete="off" spellcheck="false" autocapitalize="none"';
+  const number=properties+' inputmode="numeric" pattern="[1-9][0-9]*"';
+  const passages=review?.passages;
+  return `<form class="ad-card ad-fields" data-ad-form="research-direct-review" autocomplete="off">
+    <h4>Read one issue or pull request</h4>
+    <p>Use an approved local relay. Review the exact GET before reading the title and body. Your question stays on this device. Never enter credentials.</p>
+    ${select('provider','Record type',directKinds,target?.provider)}
+    ${field('port','Relay port on 127.0.0.1',target?.port??'',number+' maxlength="5" placeholder="1024–65535"')}
+    <div data-direct-tenant hidden>${field('tenant','Jira tenant before .atlassian.net',target?.tenant??'','disabled maxlength="63" placeholder="example" autocomplete="off" spellcheck="false" autocapitalize="none"')}</div>
+    <label><span data-direct-project>Repository</span><input name="project" value="${esc(target?.project??'')}" maxlength="140" ${properties}></label>
+    <label><span data-direct-number>Issue number</span><input name="number" value="${esc(target?.number??'')}" maxlength="16" ${number}></label>
+    <div class="ad-actions">${submit('Review local GET')}
+      <span hidden data-direct-stop>${btn('research-direct-cancel','Cancel request')}</span></div>
+    ${review?`<section data-research-direct class="ad-fields" tabindex="-1" aria-label="Local relay record">
+      <h4>${passages?'Unverified relay excerpts':'Review one local read'}</h4>
+      <p class="ad-wrap">${esc(directKinds.find(([key])=>key===target.provider)[1])} · ${esc(target.project)}${target.tenant?`-${target.number} · ${esc(target.tenant)}.atlassian.net`:` #${target.number}`}</p>
+      <code class="ad-wrap">GET ${esc(review.endpoint)}</code>
+      ${passages?`<small>Record ID ${esc(review.recordId)} · Reported update ${esc(review.updatedAt)} · Read ${esc(new Date(review.observedAt).toISOString())}</small>
+        <p class="ad-wrap">Stamp · <code>${esc(review.stamp)}</code></p>
+        <p>${review.status==='matched'?'Matching excerpts from the title and body.':review.status==='limited'?
+          'No excerpts could be shown within the reading limits.':'No matching passage in the title or body.'}
+          ${review.limited?'Coverage is limited. Some text may be missing.':''}</p>
+        ${passages.map(row=>`<article><small>${row.endLine===row.line?'Line '+row.line:'Lines '+row.line+'–'+row.endLine}</small>
+          <pre class="ad-wrap" dir="auto">${esc(row.text)}</pre></article>`).join('')}
+        <p>Permission consumed. Excerpts stay out of Chat, saved work and follow-up questions.</p>`:
+        '<p>Allow this request once. Rig sends no question or credentials. Only the title and body are searched here, with no comments or attachments.</p>'}
+      <small>Expires ${esc(new Date(review.expiresAt).toISOString())}</small>
+      <div class="ad-actions">${btn('research-direct-dismiss','Dismiss')}${passages?'':btn('research-direct-read','Read record once',{primary:true})}</div>
+    </section>`:''}
+  </form>`;
+}
+
+function directInput(form){
+  const invalid=()=>{throw Error('Enter a valid port, project and record number for this provider.')};
+  const integer=value=>{
+    if(!/^[1-9]\d{0,15}$/.test(value)||!Number.isSafeInteger(Number(value)))invalid();
+    return Number(value);
+  };
+  const provider=form.get('provider'),project=form.get('project'),tenant=form.get('tenant');
+  const port=integer(form.get('port')),number=integer(form.get('number'));
+  if(port<1024||port>65535||!directKinds.some(([key])=>key===provider)||typeof project!=='string'||
+    (provider!=='jira_issue'&&tenant!==null))invalid();
+  let path;
+  if(provider==='jira_issue'){
+    if(!/^[A-Z][A-Z0-9]{1,31}$/.test(project)||!tenant||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(tenant))invalid();
+    path='/rest/api/3/issue/'+project+'-'+number;
+  }else if(provider==='gitlab_issue'){
+    integer(project);
+    path='/api/v4/projects/'+project+'/issues/'+number;
+  }else{
+    if(!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(project)||
+      project.includes('..')||project.endsWith('.'))invalid();
+    path='/repos/'+project+(provider==='github_pull'?'/pulls/':'/issues/')+number;
+  }
+  return {target:{provider,port,project,number,...(tenant&&{tenant})},endpoint:'http://127.0.0.1:'+port+path};
+}
+
+export const directRemaining=review=>review&&Date.now()>=review.started?
+  Math.min(review.until-performance.now(),review.expiresAt-Date.now()):0;
+
+async function directAction(s,action,form,call){
+  const review=s.researchDirect,turn=s.research,read=action==='research-direct-read';
+  delete s.researchDirect;
+  const stale=()=>{throw Error('This record review changed or expired. Review the local GET again.')};
+  if(turn?.canReadDirect!==true||!turn.turnId||s.shortlist?.preview)stale();
+  const {target,endpoint}=directInput(form),{turnId}=turn;
+  const started=read?review?.started:Date.now(),until=read?review?.until:performance.now()+60_000;
+  const same=row=>row?.version===1&&row.turnId===turnId&&row.endpoint===endpoint&&
+    sameResource(row.target,target,Object.keys(target))&&Object.keys(row.target).length===Object.keys(target).length&&
+    Number.isSafeInteger(row.expiresAt)&&row.expiresAt<=Date.now()+60_000&&directRemaining({...row,started,until})>0;
+  const validToken=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+  if(read&&(!same(review)||!validToken(review.directToken)))stale();
+  const result=await call(read?'research.directRead':'research.directReview',read?{turnId,directToken:review.directToken}:{turnId,target});
+  if(s.research!==turn||!same(result))stale();
+  const common={version:1,turnId,target,endpoint,started,until,expiresAt:result.expiresAt};
+  if(!read){
+    if(!validToken(result.directToken)||result.passages!==undefined)stale();
+    s.researchDirect={...common,directToken:result.directToken};
+    return;
+  }
+  const {observedAt,recordId,updatedAt,stamp,status,limited,passages}=result;
+  if(result.expiresAt!==review.expiresAt||result.directToken!==undefined||
+    !Number.isSafeInteger(observedAt)||observedAt<started||observedAt>Date.now()||observedAt>result.expiresAt||
+    typeof recordId!=='string'||!/^[1-9]\d{0,15}$/.test(recordId)||!Number.isSafeInteger(Number(recordId))||
+    typeof updatedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(updatedAt)||
+    !(Date.parse(updatedAt)>0)||Date.parse(updatedAt)>observedAt||new Date(updatedAt).toISOString().slice(0,19)!==updatedAt.slice(0,19)||
+    typeof stamp!=='string'||!/^[0-9a-f]{64}$/.test(stamp)||typeof limited!=='boolean'||
+    status==='limited'&&!limited||status==='no_match'&&limited||!['matched','no_match','limited'].includes(status)||
+    !Array.isArray(passages)||passages.length>5||(status==='matched')!==!!passages.length||
+    passages.some(p=>!Number.isSafeInteger(p?.line)||p.line<1||!Number.isSafeInteger(p.endLine)||p.endLine<p.line||
+      p.endLine>512||p.endLine-p.line>=10||!token(p.text)||p.text.length>320||p.text.split(/\r\n|\r|\n/).length!==1+p.endLine-p.line))stale();
+  s.researchDirect={...common,observedAt,recordId,updatedAt,stamp,status,limited,passages};
+}
+
 function researchView(s,t){
   const {esc,btn,area,select,submit}=t;
   const result=s.research,comparison=s.comparison;
@@ -435,6 +550,7 @@ function researchView(s,t){
         result.answer?.kind==='abstain'&&!s.shortlist?.answer?'<strong>No supported answer yet</strong>':''}
       <small>${esc(result.checked.join(' · '))}${result.truncated?' · Bounded results':''}</small></div>
       ${researchSources(s,t)}
+      ${directView(s,t)}
       <div class="ad-cards">${result.results.map((hit,index)=>{
         const suggested=s.shortlist?.ordinals?.includes(index+1);
         return `<article class="ad-card${suggested?' ad-accent':''}">
@@ -486,6 +602,7 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
       return;
     }
     if(['research-sources','research-discover','research-resource-read'].includes(action))return resourceAction(s,action,id,form,call);
+    if(action==='research-direct-review'||action==='research-direct-read')return directAction(s,action,form,call);
     if(['research-review','research-select','research-answer','research-answer-confirm','research-cancel'].includes(action))return shortlistAction(s,action,call);
     if(action==='research-ask'){
       const question=form.get('question'),mode=form.get('mode');

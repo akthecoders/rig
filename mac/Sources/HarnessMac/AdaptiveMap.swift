@@ -90,9 +90,15 @@ struct AdaptiveResearchView: View {
     }
     private var canSelect: Bool { result["canReview"] as? Bool == true }
 
-    private func canBrowse(_ turn:String) -> Bool {
+    private func directEnabled(_ result:Record) -> Bool {
+        guard let flag = result["canReadDirect"] as? NSNumber else { return false }
+        return CFGetTypeID(flag) == CFBooleanGetTypeID() && flag.boolValue
+    }
+
+    private func canBrowse(_ turn:String, direct:Bool = false) -> Bool {
         guard c.current, !c.busy, !turn.isEmpty, turn == result.str("turnId"),
-              result["canBrowseResources"] as? Bool == true, !lastQuestion.isEmpty, question.isEmpty,
+              (direct ? directEnabled(result) : result["canBrowseResources"] as? Bool == true),
+              !lastQuestion.isEmpty, question.isEmpty,
               let expiry = evidenceExpiry, ContinuousClock.now < expiry else { return false }
         switch review {
         case .preview, .sending: return false
@@ -331,7 +337,7 @@ struct AdaptiveResearchView: View {
             purgeResearch()
             let clock = ContinuousClock(), expiry = clock.now.advanced(by: .seconds(5))
             let reply = try await c.call(widen ? "research.widen" : turn.isEmpty ? "research.open" : "research.ask",input)
-            if !reply.rows("results").isEmpty || reply["canBrowseResources"] as? Bool == true {
+            if !reply.rows("results").isEmpty || reply["canBrowseResources"] as? Bool == true || directEnabled(reply) {
                 guard clock.now < expiry else {
                     purgeResearch("Private evidence expired. Search again.")
                     return
@@ -407,6 +413,12 @@ struct AdaptiveResearchView: View {
                     Divider()
                     ResearchResources(c:c,turn:turn,question:lastQuestion,current:{ canBrowse(turn) })
                         .id([turn,mode])
+                }
+                if canBrowse(turn,direct:true) {
+                    Divider()
+                    let selectedMode = mode
+                    DirectResearch(c:c,turn:turn,current:{ mode == selectedMode && canBrowse(turn,direct:true) })
+                        .id([turn,selectedMode,"direct"])
                 }
                 if canAnswer || canSelect, !hits.isEmpty, evidenceExpiry != nil { reviewControls }
                 if !hits.isEmpty { Text("Saved excerpts").font(.headline) }

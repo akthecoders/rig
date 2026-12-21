@@ -3670,3 +3670,98 @@ test('Actions imports tie every job and tested base to one reviewed same-reposit
     {jobPages:pages({...job,started_at:when(3)})}
   ])await assert.rejects(compare(change),{status:400});
 });
+
+test('direct record research consumes one permission, pins the target and reads only selected title and description lines',async t=>{
+  const visits:string[]=[];
+  const repository='https://api.github.com/repos/orbit/queue';
+  const updated_at='2026-01-02T12:00:00Z',title='Routing ownership',body='Redwood is owned by Sable.';
+  const github={id:123,number:7,url:repository+'/issues/7',repository_url:repository,title,body,updated_at};
+  const pull={id:124,number:7,url:repository+'/pulls/7',base:{repo:{id:40,full_name:'orbit/queue'}},title,body,updated_at};
+  const gitlab={id:125,iid:7,project_id:40,_links:{self:'https://gitlab.com/api/v4/projects/40/issues/7'},
+    issue_type:'issue',confidential:false,title,description:body,updated_at};
+  const jira={id:'126',key:'OPS-7',self:'https://example.atlassian.net/rest/api/3/issue/126',
+    fields:{project:{id:'40',key:'OPS'},summary:title,description:{type:'doc',version:1,content:[
+      {type:'paragraph',content:[{type:'text',text:body}]}]},updated:'2026-01-02T12:00:00.000+0000'}};
+  let record:Data=github,mode='normal';
+  let served=()=>{},closed=()=>{};
+  const relay=createServer((req,res)=>{
+    visits.push(req.url!);
+    assert.equal(req.method,'GET');
+    for(const name of ['authorization','cookie','referer','proxy-authorization'])assert.equal(req.headers[name],undefined);
+    assert.doesNotMatch(JSON.stringify(req.headers),/Redwood|Sable/);
+    if(mode==='wait'){res.on('close',closed);served();return}
+    if(mode==='redirect')return res.writeHead(302,{location:'/other'}).end();
+    res.setHeader('Content-Type','application/json');
+    const data=JSON.stringify({...record,comments:[{body:'Redwood is owned by a different team.'}],author:'Ignored User'});
+    res.end(mode==='duplicate'?data.replace('{"id":','{"id":22,"id":'):data);
+  });
+  relay.listen(0,'127.0.0.1');await once(relay,'listening');
+  t.after(()=>{relay.closeAllConnections();relay.close()});
+  const address=relay.address();assert.ok(address&&typeof address==='object');
+  const {port}=address;
+  const {call,db}=await pilot(t);
+  const open=()=>call('research.open',{question:'Who owns Redwood?'},true);
+  const turn=await open(),turnId=turn.turnId;
+  assert.equal(turn.canReadDirect,true);
+  const target={provider:'github_issue',port,project:'orbit/queue',number:7};
+  const preview=(input:Data=target)=>call('research.directReview',{turnId,target:input},true);
+  const read=(directToken:string)=>call('research.directRead',{turnId,directToken},true);
+  for(const invalid of [{endpoint:'http://127.0.0.1/'},{port:444},{project:'bad path'},{number:0},{tenant:'wrong'}])
+    await assert.rejects(preview({...target,...invalid}));
+  const stale=await preview(),fresh=await preview();
+  await assert.rejects(read(stale.directToken));
+  await assert.rejects(call('research.directRead',{turnId,directToken:fresh.directToken,target},true));
+  await assert.rejects(call('research.directRead',{turnId:(await open()).turnId,directToken:fresh.directToken},true));
+  await assert.rejects(call('research.directRead',{turnId,directToken:fresh.directToken}));
+  assert.equal(visits.length,0);
+  const first=await read(fresh.directToken);
+  assert.equal(first.expiresAt,fresh.expiresAt);
+  assert.equal(first.endpoint,'http://127.0.0.1:'+port+'/repos/orbit/queue/issues/7');
+  assert.equal(first.status,'matched');
+  assert.equal(first.recordId,'123');
+  assert.deepEqual(first.passages,[{line:3,endLine:3,text:body}]);
+  assert.doesNotMatch(JSON.stringify(first),/Ignored User|different team|directToken/);
+  await assert.rejects(read(fresh.directToken));
+  assert.equal(visits.length,1);
+  record={...github,updated_at:'2026-01-03T12:00:00Z'};
+  const later=await read((await preview()).directToken);
+  assert.notEqual(later.stamp,first.stamp);
+  for(const [selected,source,expected] of [
+    [{provider:'github_pull'},pull,'/repos/orbit/queue/pulls/7'],
+    [{provider:'gitlab_issue',project:'40'},gitlab,'/api/v4/projects/40/issues/7'],
+    [{provider:'jira_issue',project:'OPS',tenant:'example'},jira,'/rest/api/3/issue/OPS-7']
+  ] as const){
+    record=source;
+    const entry={...target,...selected};
+    const outline=await preview(entry);
+    const item=await read(outline.directToken);
+    assert.equal(visits.at(-1),expected);
+    assert.equal(item.recordId,String(source.id));
+    assert.equal(item.status,'matched');
+    assert.equal(item.passages[0].text,body);
+    record={...record,...(selected.provider==='github_pull'?{base:{repo:{id:40,full_name:'orbit/billing'}}}:
+      selected.provider==='gitlab_issue'?{project_id:41}:{self:'https://another.atlassian.net/rest/api/3/issue/126'})};
+    await assert.rejects(read((await preview(entry)).directToken),{status:503});
+  }
+  for(const invalid of [{number:8},{private:true},{body:'<script>unsafe</script>'},{updated_at:'invalid'}]){
+    record={...github,...invalid};
+    await assert.rejects(read((await preview()).directToken),{status:503});
+  }
+  record=github;
+  for(const kind of ['redirect','duplicate']){
+    mode=kind;
+    const permission=await preview();
+    await assert.rejects(read(permission.directToken),{status:503});
+    await assert.rejects(read(permission.directToken));
+    assert.ok(!visits.includes('/other'));
+  }
+  mode='wait';
+  const incoming=new Promise<void>(r=>served=r),aborted=new Promise<void>(r=>closed=r);
+  const held=await preview();
+  const pending=assert.rejects(read(held.directToken));
+  await incoming;
+  await call('research.stop',{turnId},true);
+  await pending;
+  await aborted;
+  assert.equal(db().prepare('SELECT count(*) AS n FROM source_entries').get()?.n,0);
+});

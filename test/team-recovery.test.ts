@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
 import {authorizeSource, bytesDigest, type Data, type Identity} from '../server/team-access.ts';
 import {FixtureLedger} from '../server/ledger.ts';
 import {fresh, versions, type State, type Store} from '../server/team-state.ts';
@@ -121,6 +122,7 @@ test('five-minute service restore fences the old writer and reconciles a lost re
   const divergent = structuredClone(copy);
   divergent.state.projects[project].shareLabel = 'Wrong branch';
   assert.throws(() => witness.recover(divergent, history), /INVALID_SNAPSHOT/);
+  const oldActors = structuredClone(actors);
   const result = witness.recover(copy, history);
   const s = result.state;
   actors = result.actors;
@@ -167,6 +169,31 @@ test('five-minute service restore fences the old writer and reconciles a lost re
     await assert.rejects(freshCall(route('actions/resolve'), resolution, operator), /REVISION_CONFLICT/);
   }
   assert.deepEqual(s.holds, {});
+  const boot=(roster:Identity[],state=s)=>teamFixture({actors:roster,ledger,clock,store:store(state)});
+  // A newly opened process must not acquire fresh authority from a shared
+  // journal when either the old directory or a blank state is mounted.
+  const oldService=boot(oldActors);
+  await assert.rejects(oldService.execute(author,'sync/open',request(s,author,{})),/RECOVERY_REQUIRED/);
+  await assert.rejects(oldService.expire(org),/RECOVERY_REQUIRED/);
+  const absent=boot(actors,fresh(org,s.incarnation));
+  await assert.rejects(absent.execute(owner,'sync/open',request(s,owner,{})),/RECOVERY_REQUIRED/);
+  const altered=structuredClone(actors);
+  altered[0].roles![project].push('resolve');
+  await assert.rejects(boot(altered).expire(org),/RECOVERY_REQUIRED/);
+  owner.grants=[{...grant,active:true}];
+  await assert.rejects(freshCall('sync/open'),/RECOVERY_REQUIRED/);
+  owner.grants=[{...grant,id:randomUUID(),active:true}];
+  await freshCall('sync/open');
+  const priorGrant=structuredClone(actors);
+  owner.grants[0].active=false;
+  await freshCall('sync/open');
+  await assert.rejects(boot(priorGrant).expire(org),/RECOVERY_REQUIRED/);
+  const prior=structuredClone(actors);
+  reader.active=false;
+  await assert.rejects(freshCall('sync/open',{},reader),/UNAUTHENTICATED/);
+  await freshCall('sync/open');
+  await assert.rejects(boot(prior).expire(org),/RECOVERY_REQUIRED/);
+  await boot(actors).expire(org);
   assert.equal(ledger.version(pending.targetKey), '1');
   t.diagnostic('In-memory recovery to fresh snapshot ' + elapsed.toFixed(2) + ' ms. ' +
     result.lostLabels + ' label update lost, age ' + result.oldestLostMs / 1000 + ' s. Two outcomes reconciled, one counter increment.');
@@ -207,4 +234,44 @@ test('cold restore rejects a pending transaction, stale pin, corrupt backup and 
   assert.equal(result.actors[0].credentialVersion,'2');
   assert.notEqual(result.state.incarnation,state.incarnation);
   assert.throws(()=>recover(last));
+});
+
+test('a second recovery retains the rotated roster after restart and fails closed on loss of the independent authority',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'rig-restart-fence-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const path=join(dir,'journal.sqlite'),clock=()=>Date.UTC(2026,11,20);
+  let journal=new FixtureLedger(path,clock);
+  t.after(()=>journal.close());
+  const org=randomUUID();
+  const actor=():Identity=>({orgId:org,principalId:randomUUID(),deviceId:randomUUID(),credentialVersion:'1',
+    visibilityVersion:'1',policyVersion:'1',active:true,expiresAt:clock()+600000,roles:{}});
+  const old=[actor(),actor()];
+  const restore=(state:State,actors:Identity[])=>{
+    const rehearsal=serviceRehearsal(org,journal,clock);
+    rehearsal.acknowledge(state,actors);
+    const snapshot=rehearsal.snapshot(state);
+    return rehearsal.recover(snapshot,rehearsal.stop());
+  };
+  const one=restore(fresh(org,journal.epoch(org)),old);
+  const superseded=structuredClone(one.actors);
+  const first=journal.bindOrganizations(one.actors);
+  one.actors[1].active=false;
+  assert.equal(first(org,one.state),one.state.incarnation);
+  journal.close();
+  journal=new FixtureLedger(path,clock);
+  assert.throws(()=>journal.bindOrganizations(old)(org,one.state),/RECOVERY_REQUIRED/);
+  assert.throws(()=>journal.bindOrganizations(superseded)(org,one.state),/RECOVERY_REQUIRED/);
+  assert.equal(journal.bindOrganizations(one.actors)(org,one.state),one.state.incarnation);
+  const next=restore(one.state,one.actors);
+  assert.equal(next.actors[1].active,false);
+  assert.equal(next.actors[0].credentialVersion,'3');
+  assert.throws(()=>journal.bindOrganizations(one.actors)(org,next.state),/RECOVERY_REQUIRED/);
+  const current=journal.bindOrganizations(next.actors);
+  assert.equal(current(org,next.state),next.state.incarnation);
+  const replica=new DatabaseSync(path);
+  try{
+    assert.equal(replica.prepare('DELETE FROM recovery_authority_v1 WHERE org=?').run(org).changes,1);
+    assert.throws(()=>current(org,next.state),/RECOVERY_REQUIRED/);
+    assert.throws(()=>journal.epoch(org),/RECOVERY_REQUIRED/);
+  }finally{replica.close()}
 });

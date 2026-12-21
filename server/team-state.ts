@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {Pool} from 'pg';
 import {digest,type Data,type Identity} from './team-access.ts';
 import type {Intent,Proof} from './ledger.ts';
+import type {RecoveryPin} from './recovery-authority.ts';
 import type {Board} from './team-work.ts';
 import type {Job} from './team-runs.ts';
 export type Project={projectId:string;revision:string;state:'active'|'archived'|'deleted';admin:string;offline:boolean;shareLabel:string};
@@ -9,7 +10,7 @@ export type Cursor={principal:string;scope:string;expires:number;mode:string;off
 export type Receipt={binding:string;projectId:string;hash:string;at:number;value:Data};
 export type Action={item:Intent;revision:string;state:'reserved'|'sending'|'needs_reconciliation'|'applied'|'not_applied';
   proof?:Proof;resolution?:{principal:string;reason:string;at:number;priorRevision:string}};
-export type State={orgId:string;incarnation:string;visibility:string;events:Data[];projects:Record<string,Project>;
+export type State={orgId:string;incarnation:string;recoveryAuthority?:RecoveryPin;visibility:string;events:Data[];projects:Record<string,Project>;
   cursors:Record<string,Cursor>;receipts:Record<string,Receipt>;jobs:Record<string,Job>;actions:Record<string,Action>;
   runEvents:Data[];holds:Record<string,string>;boards?:Record<string,Board>};
 export function fresh(orgId:string,incarnation:string):State{

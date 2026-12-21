@@ -72,3 +72,38 @@ import Testing
         #expect(!chosen.accepts(result.plus(["applicationAllowed":true]),draft:draft,session:"current"))
     }
 }
+
+extension ProviderEvidenceTests {
+    @Test func directReadsBindExactProviderTenantAndRevision() throws {
+        let date = Date(timeIntervalSince1970:1_780_000_000)
+        let start = Int(date.timeIntervalSince1970*1000)
+        for (provider,project,tenant,path) in [
+            ("github_issue","grove/daylist","","/repos/grove/daylist/issues/7"),
+            ("github_pull","grove/daylist","","/repos/grove/daylist/pulls/7"),
+            ("gitlab_issue","20","","/api/v4/projects/20/issues/7"),
+            ("jira_issue","OPS","example","/rest/api/3/issue/OPS-7")
+        ] {
+            let target = try #require(DirectResearchTarget(provider:provider,port:"4578",project:project,number:"7",tenant:tenant))
+            #expect(target.endpoint == "http://127.0.0.1:4578"+path)
+            let common:Record = ["target":target.fields,"version":1,"endpoint":target.endpoint,
+                                 "turnId":"question","expiresAt":start+55_000]
+            let proposal = common.plus(["directToken":UUID().uuidString])
+            let preview = try DirectResearchReview(proposal,turn:"question",target:target,now:date)
+            let fields = try #require(preview.readFields(now:date))
+            #expect(Set(fields.keys) == ["turnId","directToken"])
+            #expect(preview.readFields(now:date.addingTimeInterval(55)) == nil)
+            let reply = common.plus(["recordId":"100","observedAt":start-1500,"updatedAt":"2026-01-02T07:12:01.001012Z",
+                "stamp":String(repeating:"b",count:64),"status":"matched","limited":false,
+                "passages":[["line":3,"endLine":3,"text":"A line of evidence."] as Record]])
+            let view = try DirectResearchExcerpt(reply,review:preview,now:date)
+            #expect(view.recordID == "100" && view.passages.first?.line == 3)
+            for changed:Record in [["turnId":"other"],["endpoint":target.endpoint+"1"],["expiresAt":start+59_000],
+                ["target":target.fields.plus(["tenant":"other"])],["status":"no_match"],["updatedAt":"2126-06-20T00:00:00Z"]] {
+                #expect(throws:BridgeError.self) { try DirectResearchExcerpt(reply.plus(changed),review:preview,now:date) }
+            }
+        }
+        #expect(DirectResearchTarget(provider:"github_issue",port:"80",project:"grove/daylist",number:"7") == nil)
+        #expect(DirectResearchTarget(provider:"jira_issue",port:"4578",project:"OPS",number:"7",tenant:"example.com") == nil)
+        #expect(DirectResearchTarget(provider:"gitlab_issue",port:"4578",project:"20",number:"7#") == nil)
+    }
+}

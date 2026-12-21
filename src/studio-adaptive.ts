@@ -1,5 +1,6 @@
 import {adaptiveFields} from './adaptive-operations.ts';
 import {pinLabel} from './model/identity.ts';
+import {directEndpoint,directTarget,type DirectTarget} from './direct/index.ts';
 import {decode,decodeIntegerRecord,digest,isRecord,only,type Data} from './contracts.ts';
 
 const capabilities:Record<string,string>={
@@ -27,6 +28,7 @@ export const adaptiveHelp=[
   'Task files   /context-map import N ["FILE_ID", ...]   /proposal-files lists file IDs',
   'Map          /graph   /graph N   /graph next   /impact [1–3] [incoming|outgoing|both]',
   'Research     /research QUESTION   /research project QUESTION   /research private QUESTION   /research follow QUESTION',
+  'Direct       /research direct PROVIDER PORT PROJECT NUMBER [TENANT]   /research direct confirm',
   'Connected    /research sources [FILTER]   /research discover confirm   /research resource N confirm   /research dismiss',
   'Chat         /research answer   /research answer confirm   /research review   /research select confirm',
   'Rehearsal    /deliveries   /delivery N   /delivery manifest POLICY_JSON   /delivery reversal   /delivery simulate RECEIPTS_JSON',
@@ -49,7 +51,8 @@ export function adaptiveCapability(name:string){return capabilities[name.split('
 type Call=(operation:string,input?:Data,researchProject?:string,signal?:AbortSignal)=>Promise<Data>;
 type Say=(...args:unknown[])=>void;
 type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
-type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[];canBrowseResources?:boolean};
+type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[];canBrowseResources?:boolean;canReadDirect?:boolean};
+type ResearchDirect={turn:ResearchTurn;project?:string;target:DirectTarget;token:string;expiresAt:number};
 type ResearchCatalog={turn:ResearchTurn;project?:string;filter?:string;expiresAt:number;sources:Data[];
   connectorToken?:string;resources?:Data[]};
 type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>;passages:string[];
@@ -59,7 +62,7 @@ type GitReview={record:Data;projectId:string;root:string;paths:string[];expiresA
   consentId?:string;verifyId?:string;previewDigest?:string;observation?:string};
 const gitOperations=new Set(['delivery.checkoutPreview','delivery.checkoutVerify']);
 const shortlistOperations=new Set(['research.review','research.cancel','research.select','research.answer']);
-const resourceOperations=new Set(['research.resources','research.resourceRead']);
+const resourceOperations=new Set(['research.resources','research.resourceRead','research.directReview','research.directRead']);
 function validChatRoute(route:unknown){
   if(!isRecord(route)||![route.destination,route.model].every(value=>typeof value==='string'&&value.trim()&&
     value.isWellFormed()&&!/[\p{Cc}\p{Cf}]/u.test(value)))return false;
@@ -103,14 +106,14 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
   let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
   let researchTurn:ResearchTurn|undefined,researchReview:ResearchReview|undefined;
-  let researchCatalog:ResearchCatalog|undefined,resourceRequest:AbortController|undefined;
+  let researchCatalog:ResearchCatalog|undefined,resourceRequest:AbortController|undefined,directReview:ResearchDirect|undefined;
   let connectorReview:ConnectorReview|undefined,reviewEpoch=0;
   // These invitations last one command only. Do not retain raw resource text.
   let pendingResource:Data|undefined,pendingRevision:Data|undefined,pendingIntake:Data|undefined;
   let pendingGit:GitReview|undefined;
   function cancelReviews(sending?:ResearchReview){
     const pending=researchReview;
-    resourceRequest?.abort();researchCatalog=undefined;
+    resourceRequest?.abort();researchCatalog=undefined;directReview=undefined;
     researchReview=connectorReview=undefined;
     pendingResource=pendingRevision=pendingIntake=undefined;
     pendingGit=undefined;
@@ -710,10 +713,63 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     say('/research resource N confirm ·',validUntil(expiresAt),'· Any other command cancels.');
     researchCatalog={...review,resources};
   }
-  async function researchCommand(arg:string,reviewed?:ResearchReview,catalog?:ResearchCatalog){
+  async function inspectDirect(rest:string,prior?:ResearchDirect){
+    const turn=researchTurn,at=project(),epoch=reviewEpoch;
+    if(!turn?.id||!turn.canReadDirect||turn.projectId&&turn.projectId!==at)
+      throw Error('Start with an eligible question in private Research.');
+    const confirm=rest==='confirm';
+    if(confirm&&(!prior||prior.turn!==turn||prior.project!==at||prior.expiresAt<=Date.now()))
+      throw Error('Review the direct read again. Confirmation must be the next command.');
+    let target:DirectTarget;
+    if(confirm)target=prior!.target;
+    else{
+      const args=rest.trim().split(/\s+/);
+      const [provider,port,project,number,tenant]=args;
+      if(args.length!==(provider==='jira_issue'?5:4)||!/^\d{4,5}$/.test(port)||!(/^[1-9]\d{0,15}$/.test(number)))
+        throw Error('Use /research direct PROVIDER PORT PROJECT NUMBER [TENANT]. Choose github_issue or github_pull with owner/repo, gitlab_issue with project ID, or jira_issue with project key and tenant slug.');
+      target=directTarget({provider,port:Number(port),project,number:Number(number),...(tenant&&{tenant})});
+    }
+    const endpoint=directEndpoint(target),controller=resourceRequest=new AbortController();
+    let result:Data;
+    try{
+      result=await call(confirm?'research.directRead':'research.directReview',
+        {turnId:turn.id,...(confirm?{directToken:prior!.token}:{target})},turn.projectId,controller.signal);
+    }finally{if(resourceRequest===controller)resourceRequest=undefined}
+    const {expiresAt,directToken,observedAt,recordId,updatedAt,stamp,status,limited,passages}=result;
+    if(controller.signal.aborted||epoch!==reviewEpoch||turn!==researchTurn||project()!==at||result.version!==1||
+      result.turnId!==turn.id||!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()||expiresAt>Date.now()+60_000||
+      result.endpoint!==endpoint||digest(directTarget(result.target))!==digest(target)||
+      confirm&&expiresAt!==prior!.expiresAt)
+      throw Error('The selected question, relay or permission changed. Review the record again.');
+    if(!confirm){
+      if(typeof directToken!=='string'||!/^[a-f0-9-]{36}$/.test(directToken))throw Error('Cannot verify this review.');
+      directReview={turn,project:at,target,expiresAt,token:directToken};
+      say('One local relay request · GET',endpoint,...(target.tenant?['· Jira tenant',target.tenant]:[]));
+      say('Only confirm a relay you control and a record you may read. Rig looks for matching lines in the title and description.');
+      say('Your question stays local. No credentials, search, follow-up calls or writes. Terminal scrollback may retain printed passages.');
+      say('/research direct confirm ·',validUntil(expiresAt),'· Any other command cancels.');
+      return;
+    }
+    if(directToken!==undefined||typeof updatedAt!=='string'||!Number.isFinite(Date.parse(updatedAt))||
+      typeof recordId!=='string'||!/^[1-9]\d{0,15}$/.test(recordId)||typeof stamp!=='string'||!/^[0-9a-f]{64}$/.test(stamp)||
+      !Number.isSafeInteger(observedAt)||observedAt<expiresAt-60_000||observedAt>=expiresAt||
+      !Array.isArray(passages)||passages.length>5||typeof limited!=='boolean'||
+      status!==(passages.length?'matched':limited?'limited':'no_match')||
+      passages.some(p=>!Number.isSafeInteger(p?.line)||p.line<1||!Number.isSafeInteger(p.endLine)||p.endLine<p.line||
+        typeof p.text!=='string'||!p.text.trim()||p.text.length>320))
+      throw Error('The relay returned an unexpected result. Review the record again.');
+    say('Supplied by a local relay ·',endpoint,'· record',recordId,'· reported update',visible(updatedAt));
+    say('Retrieved',new Date(observedAt).toISOString(),'· stamp',stamp);
+    say('Unverified excerpts · Rig does not save them or send them to Chat.');
+    if(status==='no_match')say('No matching passage in this record.');
+    if(limited)say('Limited coverage. Some text was withheld.');
+    for(const p of passages)say(p.line===p.endLine?'Line '+p.line:'Lines '+p.line+'–'+p.endLine,visible(p.text));
+  }
+  async function researchCommand(arg:string,reviewed?:ResearchReview,catalog?:ResearchCatalog,direct?:ResearchDirect){
     if(!arg)throw Error('Use /research QUESTION, /research follow QUESTION, /research widen or /research stop.');
     const [action,rest]=word(arg);
     if(action==='dismiss'){say('Source review dismissed.');return}
+    if(action==='direct')return inspectDirect(rest,direct);
     if(['sources','discover','resource'].includes(action))return browseResearch(action,rest,catalog);
     if(arg==='review'||action==='select'||arg==='answer'||arg==='answer confirm')return researchChat(arg,reviewed);
     if(action==='compare'){
@@ -743,7 +799,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     const epoch=reviewEpoch;
     const result=await call(operation,input,scope);
     if(epoch!==reviewEpoch||scope&&project()!==scope)throw Error('The research context changed. Start a new search.');
-    researchTurn={id:result.turnId,projectId:scope,canBrowseResources:result.canBrowseResources===true};
+    researchTurn={id:result.turnId,projectId:scope,canBrowseResources:result.canBrowseResources===true,canReadDirect:result.canReadDirect===true};
     // Verify the question and each numbered excerpt without caching either.
     if(!continuing&&result.canReview===true&&result.results?.length&&'question' in input)
       researchTurn.reviewBasis=result.results.map((hit:Data)=>digest([input.question,hit.excerpt]));
@@ -756,6 +812,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Answer with Chat · /research answer previews the question, passages and destination before sending.');
     }
     showResearch(result);
+    if(researchTurn.canReadDirect)say('Optional · /research direct PROVIDER PORT PROJECT NUMBER [TENANT] reviews one ticket or pull request through a local relay.');
     if(researchTurn.canBrowseResources)say('Optional · /research sources [FILTER] reviews configured endpoints before listing names.');
     if(researchTurn.reviewBasis)say('Optional · /research review previews a request for the local Chat model to suggest relevant passages.');
     say(result.canWiden?'Use /research follow QUESTION or /research widen.':'Use /research follow QUESTION or /research stop.');
@@ -1558,6 +1615,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if(shortlistOperations.has(operation))throw Error('Use /research answer followed by /research answer confirm, or /research review followed by /research select confirm.');
+    if(operation==='research.directReview'||operation==='research.directRead')throw Error('Use /research direct and review the exact GET first.');
     if(resourceOperations.has(operation))throw Error('Use /research sources to review configured endpoints before selecting a resource.');
     if(gitOperations.has(operation))throw Error('Use /delivery git and review the displayed scope before each local read.');
     if(/^(goal\.resource|context\.revision)/.test(operation))throw Error('Use /goal or /context-map to review the selected source and its scope first.');
@@ -1614,7 +1672,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(cmd!=='/delivery'||!['runner-save confirm','runner-save conflict confirm'].includes(arg))pendingRunner=undefined;
       const reviewed=cmd==='/research'&&(arg==='select confirm'||arg==='answer confirm')?researchReview:undefined;
       const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
-      const resource=pendingResource,revision=pendingRevision,intake=pendingIntake,catalog=researchCatalog,git=pendingGit;
+      const resource=pendingResource,revision=pendingRevision,intake=pendingIntake,catalog=researchCatalog,direct=directReview,git=pendingGit;
       cancelReviews(reviewed);
       if(cmd!=='/delivery'||!(arg==='change-send confirm'&&modelReview||arg==='repair-send confirm'&&repairReview))cancelModel();
       if(cmd==='/adaptive')return advanced(arg);
@@ -1624,7 +1682,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(cmd==='/graph')return graphCommand(arg);
       if(cmd==='/impact')return impactCommand(arg);
       if(cmd==='/delivery'||cmd==='/deliveries')return deliveryCommand(cmd,arg,git);
-      return researchCommand(arg,reviewed,catalog);
+      return researchCommand(arg,reviewed,catalog,direct);
     },
     reset(full=false){
       cancelReviews();

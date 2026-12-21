@@ -1,6 +1,7 @@
 // Offline rehearsal for one synthetic organization. Keep this witness and the
 // inert ledger outside the simulated service failure. No endpoint or cutover.
-import {binding, bytesDigest, digest, object, requireThat, validId, type Identity} from './team-access.ts';
+import {binding, bytesDigest, digest, fields, object, requireThat, validId, type Identity} from './team-access.ts';
+import {grantFingerprints, rosterFingerprints} from './recovery-authority.ts';
 import type {FixtureLedger} from './ledger.ts';
 import {reconcileRestored} from './team-runs.ts';
 import {bump, type State} from './team-state.ts';
@@ -12,14 +13,20 @@ type Snapshot = {at:number; watermark:number; state:State};
 
 // The independent projection retains revocations, project lifecycle and
 // registration fences. Ordinary label text and proposal bytes stay out of it.
-function projectHistory(s:State, actors:Identity[], ledger:FixtureLedger) {
+function projectHistory(s:State, actors:Identity[], ledger:FixtureLedger, prior:string[]) {
   const roster = actors.map(a => {
+    fields(a,['orgId','principalId','deviceId','active','expiresAt','credentialVersion','visibilityVersion',
+      'policyVersion','roles','teams','serviceKind','canCreateProject','grants']);
     requireThat(a.orgId === s.orgId && validId(a.deviceId) && validId(a.principalId), 'UNKNOWN_AUTHORITY');
-    return structuredClone(a);
+    return structuredClone({...a,grants:[]}) as Identity;
   });
   requireThat(new Set(roster.map(binding)).size === roster.length, 'UNKNOWN_AUTHORITY');
+  // A grant withdrawn entirely from the latest roster must not revive on a
+  // later restart. Only its opaque identity is needed to prevent that replay.
+  const retired=[...new Set([...prior,...grantFingerprints(s.orgId,actors)])].sort();
+  requireThat(retired.length<=65536,'INCOMPLETE_HISTORY',409);
   return {
-    actors: roster,
+    actors: roster, retired,
     boards:Object.entries(s.boards??{}).map(([projectId,board])=>({projectId,hash:digest(board),
       withdrawn:structuredClone(board.withdrawn),revision:board.revision})),
     head: ledger.head(s.orgId),
@@ -52,22 +59,22 @@ export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>num
     // A publication failure invalidates this writer instance. Do not return
     // a stale pin as if the newly committed state had been acknowledged.
     try {
-      witnessDigest = publishArtifact(files.witnessPath, {schemaVersion:1, kind:'fixture-recovery-witness',
+      witnessDigest = publishArtifact(files.witnessPath, {schemaVersion:2, kind:'fixture-recovery-witness',
         org, epoch, sequence:++sequence, phase:'committed', backupDigest:backupDigest ?? null, latest, replica}, witnessDigest);
     } catch (error) { stopped = true; witnessDigest = undefined; throw error; }
   }
-  function checkOrigin(state:State) {
+  function checkOrigin(state:State,actors?:Identity[]) {
     requireThat(!stopped && state.orgId === org && state.incarnation === epoch &&
-      ledger.epoch(org) === epoch, 'WRITER_FENCED', 409);
+      ledger.checkAuthority(org,actors,state) === epoch, 'WRITER_FENCED', 409);
   }
   return {
     // In disk mode the old pin must become unusable before the primary
     // transaction starts. An ambiguous COMMIT leaves the witness incomplete.
     beginMutation() {
       if (!files) return;
-      requireThat(!stopped && !mutationPending && ledger.epoch(org) === epoch, 'RECOVERY_REQUIRED', 409);
+      requireThat(!stopped && !mutationPending && ledger.checkAuthority(org) === epoch, 'RECOVERY_REQUIRED', 409);
       try {
-        witnessDigest = publishArtifact(files.witnessPath, {schemaVersion:1, kind:'fixture-recovery-witness',
+        witnessDigest = publishArtifact(files.witnessPath, {schemaVersion:2, kind:'fixture-recovery-witness',
           org, epoch, sequence:++sequence, phase:'pending'}, witnessDigest);
         mutationPending = true;
       } catch (error) { stopped = true; witnessDigest = undefined; throw error; }
@@ -75,9 +82,9 @@ export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>num
     // The fixture store must call this before acknowledging each commit,
     // including access changes. Take independent copies while it is healthy.
     acknowledge(state:State, actors:Identity[]) {
-      checkOrigin(state);
+      checkOrigin(state,actors);
       requireThat(!files || mutationPending || !backupDigest && !witnessDigest, 'MUTATION_FENCE_REQUIRED', 409);
-      latest = projectHistory(state, actors, ledger);
+      latest = projectHistory(state, actors, ledger,latest?.retired??[]);
       replica=structuredClone(state.boards??{});
       historyHash = digest(latest);
       publishWitness();
@@ -114,15 +121,16 @@ export function serviceRehearsal(org:string, ledger:FixtureLedger, clock:()=>num
         requireThat(!mutationPending && witnessDigest, 'INCOMPLETE_HISTORY', 409);
         return recoverColdRehearsal(org, ledger, clock, files, witnessDigest);
       }
-      return recoverState(org, ledger, clock, epoch, copy, independent, replica);
+      return recoverState(org, ledger, clock, epoch, copy, independent, replica,
+        digest(['fixture-recovery.v2',org,epoch,backupHash,historyHash]));
     }
   };
 }
 
 function recoverState(org:string, ledger:FixtureLedger, clock:()=>number, epoch:string, copy:Snapshot,
-  independent:History, replica:State['boards']) {
+  independent:History, replica:State['boards'],witness:string) {
   const now = clock(), age = now - copy.at;
-  requireThat(epoch === ledger.epoch(org), 'RECOVERY_REQUIRED', 409);
+  requireThat(epoch === ledger.checkAuthority(org,independent.actors,copy.state), 'RECOVERY_REQUIRED', 409);
   requireThat(age >= 0 && age <= interval, 'INVALID_SNAPSHOT', 409);
   requireThat(independent.head === ledger.head(org) && independent.head >= copy.watermark, 'JOURNAL_GAP', 409);
   const s = structuredClone(copy.state);
@@ -161,7 +169,9 @@ function recoverState(org:string, ledger:FixtureLedger, clock:()=>number, epoch:
   }
   // rotate() validates journal continuity and fences the old writer. Any
   // subsequent failure leaves both service incarnations unavailable.
-  reconcileRestored(s, ledger, copy.watermark, now, {epoch, head:independent.head});
+  reconcileRestored(s, ledger, copy.watermark, now, {epoch, head:independent.head,
+    priorRoster:rosterFingerprints(org,independent.actors),
+    recovery:{version:1,witness,roster:rosterFingerprints(org,actors),retired:independent.retired}});
   sweepIntake(s,now,actors);
   for (const {id, hash} of independent.actions) {
     requireThat(s.actions[id] && digest(s.actions[id].item) === hash, 'UNKNOWN_INTENT', 409);
@@ -184,7 +194,17 @@ function recoverState(org:string, ledger:FixtureLedger, clock:()=>number, epoch:
     delete job.staged;
     if (job.phase === 'queued') job.phase = 'cancelled';
   }
+  // A subsequent witness must still be able to date retained labels. Keep
+  // receipts only for unchanged, witnessed labels, never a lost update.
+  for (const e of s.events) if(e.type==='project.labelUpdated'){
+    const key='e:'+e.eventId,receipt=copy.state.receipts[key];
+    requireThat(receipt?.value.status==='accepted'&&receipt.projectId===e.projectId&&receipt.value.eventId===e.eventId&&
+      independent.labels.some(row=>row.eventId===e.eventId&&row.projectId===e.projectId&&row.acceptedAt===receipt.at),
+      'INCOMPLETE_METADATA',409);
+    s.receipts[key]=structuredClone(receipt);
+  }
   for (const {key, receipt} of independent.fences) s.receipts[key] = structuredClone(receipt);
+  ledger.checkAuthority(org,actors,s);
   return {state:s, actors, snapshotAgeMs:age, lostLabels:lost.length,
     oldestLostMs:lost.reduce((max, event) => Math.max(max, now - event.acceptedAt), 0)};
 }
@@ -199,9 +219,10 @@ export function recoverColdRehearsal(org:string, ledger:FixtureLedger, clock:()=
   const bytes = readArtifact(files.witnessPath);
   requireThat(bytesDigest(bytes) === expectedWitnessDigest, 'STALE_RECOVERY_WITNESS', 409);
   const witness:unknown = JSON.parse(bytes.toString('utf8'));
-  requireThat(object(witness) && witness.schemaVersion === 1 && witness.kind === 'fixture-recovery-witness' &&
+  requireThat(object(witness) && witness.schemaVersion === 2 && witness.kind === 'fixture-recovery-witness' &&
     witness.phase === 'committed' && witness.org === org && validId(witness.epoch) && Number.isSafeInteger(witness.sequence) &&
-    Number(witness.sequence)>0 && object(witness.latest) && object(witness.replica), 'INVALID_RECOVERY_WITNESS', 409);
+    Number(witness.sequence)>0 && object(witness.latest) && Array.isArray(witness.latest.retired) &&
+    object(witness.replica), 'INVALID_RECOVERY_WITNESS', 409);
   const backup = readArtifact(files.backupPath);
   requireThat(bytesDigest(backup) === witness.backupDigest, 'INVALID_SNAPSHOT', 409);
   const record:unknown = JSON.parse(backup.toString('utf8'));
@@ -210,5 +231,5 @@ export function recoverColdRehearsal(org:string, ledger:FixtureLedger, clock:()=
     record.copy.state.orgId === org && record.copy.state.incarnation === record.epoch, 'INVALID_SNAPSHOT', 409);
   const copy = record.copy as Snapshot;
   const history = witness.latest as History;
-  return recoverState(org, ledger, clock, witness.epoch, copy, history, witness.replica as State['boards']);
+  return recoverState(org, ledger, clock, witness.epoch, copy, history, witness.replica as State['boards'],expectedWitnessDigest);
 }

@@ -1,6 +1,6 @@
 import {esc} from './views.js';
 import {ic} from './art.js';
-import {knowledgeView,knowledgeAction} from './adaptive-knowledge.js';
+import {knowledgeView,knowledgeAction,directFields,directRemaining} from './adaptive-knowledge.js';
 import {workView,workAction,gitView} from './adaptive-work.js';
 
 const navigation={
@@ -375,6 +375,8 @@ export class AdaptiveWorkspace {
   #researchRenewal;
   #resourceExpiry;
   #resourceController;
+  #directExpiry;
+  #directController;
   #gitExpiry;
   #goalExpiry;
   #skillExpiry;
@@ -401,11 +403,11 @@ export class AdaptiveWorkspace {
     document.body.append(dialog);
     document.addEventListener('visibilitychange',()=>{
       if(!document.hidden&&this.#pane==='skills')this.#checkSkillExpiry();
-      if(document.hidden&&this.#pane==='research')this.#clearResource();
+      if(document.hidden&&this.#pane==='research'){this.#clearResource();this.#clearDirect(true)}
       if(document.hidden&&this.#pane==='delivery')this.#clearGit();
     },{signal});
     window.addEventListener('blur',()=>{
-      if(this.#pane==='research')this.#clearResource();
+      if(this.#pane==='research'){this.#clearResource();this.#clearDirect(true)}
       if(this.#pane==='delivery')this.#clearGit();
     },{signal});
     dialog.addEventListener('cancel',event=>{event.preventDefault();this.close()});
@@ -420,6 +422,11 @@ export class AdaptiveWorkspace {
         dialog.querySelector('[data-ad-form="research-sources"] input')?.focus();
         return;
       }
+      if(action==='research-direct-dismiss'||action==='research-direct-cancel'){
+        this.#clearDirect(true);
+        dialog.querySelector('[data-ad-form="research-direct-review"] select')?.focus();
+        return;
+      }
       const form=button.closest('form');
       void this.#run(action,id,form?new FormData(form):null,form);
     });
@@ -429,6 +436,17 @@ export class AdaptiveWorkspace {
       const operation=form.getAttribute('data-ad-form');
       if(operation)void this.#run(operation,'',new FormData(form),form);
     });
+    const invalidateDirect=event=>{
+      if(this.#pane!=='research')return;
+      const form=event.target.closest('form'),action=form?.dataset.adForm;
+      if(action==='research-direct-review'){
+        this.#clearDirect();
+        directFields(form);
+        this.#message=undefined;this.#banner();
+      }else if(action==='research-ask'||action==='research-compare')this.#clearDirect(true);
+    };
+    dialog.addEventListener('input',invalidateDirect);
+    dialog.addEventListener('change',invalidateDirect);
     dialog.addEventListener('input',event=>{
       const form=event.target.closest('[data-ad-form]')?.dataset.adForm;
       if(this.#pane==='research'&&form==='research-sources'&&event.target.name==='resourceFilter'){
@@ -479,6 +497,7 @@ export class AdaptiveWorkspace {
     if(!this.#dialog)return;
     this.#clearGit();
     this.#clearResource();
+    this.#clearDirect();
     this.#cancelResearchLease();
     clearTimeout(this.#goalExpiry);
     clearTimeout(this.#skillExpiry);
@@ -493,9 +512,10 @@ export class AdaptiveWorkspace {
   }
 
   #switch(pane){
-    if(this.#busy||!this.#binding?.panes.includes(pane))return;
+    if(!this.#binding?.panes.includes(pane)||this.#busy&&!this.#directController)return;
     this.#clearGit();
     this.#clearResource();
+    this.#clearDirect();
     this.#cancelResearchLease();
     clearTimeout(this.#goalExpiry);
     clearTimeout(this.#skillExpiry);
@@ -519,9 +539,27 @@ export class AdaptiveWorkspace {
       return `<button type="button" data-ad-action="pane" data-id="${id}" aria-current="${pane===id?'page':'false'}">${ic(glyph,15)}${esc(text)}</button>`;
     }).join('');
     const body=dialog.querySelector('.ad-body');
+    const previous=body.querySelector('[data-ad-form="research-direct-review"]');
+    if(state.researchDirect&&directRemaining(state.researchDirect)<=0)this.#clearDirect(true);
     body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:workView)(pane,state,tool)+
       (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
     if(pane==='skills')this.#checkSkillExpiry();
+    const direct=body.querySelector('[data-ad-form="research-direct-review"]');
+    if(direct){
+      // Keep an unsubmitted relay form in the view when the separate MCP
+      // panel repaints. A reviewed request always uses its pinned fields.
+      if(previous&&!state.researchDirect){
+        for(const key of ['provider','port','project','number','tenant'])direct.elements[key].value=previous.elements[key].value;
+      }
+      directFields(direct);
+      if(state.researchDirect){
+        clearTimeout(this.#directExpiry);
+        const review=state.researchDirect;
+        this.#directExpiry=setTimeout(()=>{
+          if(this.#state===state&&state.researchDirect===review)this.#clearDirect(true);
+        },Math.max(0,directRemaining(review)));
+      }
+    }
     if(pane==='research'&&state.researchResource){
       clearTimeout(this.#resourceExpiry);
       const review=state.researchResource;
@@ -537,7 +575,9 @@ export class AdaptiveWorkspace {
         this.#removeGoalOptions();
       },Math.max(0,options.expiresAt-Date.now()));
     }
-    if(researchDraft?.showResource&&body.querySelector('[data-research-resources]')){
+    if(researchDraft?.showDirect&&body.querySelector('[data-research-direct]')){
+      body.querySelector('[data-research-direct]').focus();
+    }else if(researchDraft?.showResource&&body.querySelector('[data-research-resources]')){
       body.querySelector('[data-research-resources]').focus();
     }else if(active){
       const control=[...body.querySelectorAll('[data-ad-action]')].find(e=>e.dataset.adAction===active.action&&e.dataset.id===active.id);
@@ -661,8 +701,36 @@ export class AdaptiveWorkspace {
     panel?.remove();
   }
 
+  #clearDirect(reset=false){
+    clearTimeout(this.#directExpiry);
+    if(this.#directController){
+      // Aborting the transport can race with a completed read. Invalidate
+      // the invocation immediately, including its catch and repaint paths.
+      this.#sequence++;
+      this.#directController.abort();
+      this.#directController=undefined;
+      this.#busy=false;
+      const stop=this.#dialog.querySelector('[data-direct-stop]');
+      if(stop)stop.hidden=true;
+      this.#banner();
+    }
+    if(this.#state)delete this.#state.researchDirect;
+    const form=this.#dialog?.querySelector('[data-ad-form="research-direct-review"]');
+    if(!form)return;
+    const panel=form.querySelector('[data-research-direct]');
+    if(panel?.contains(document.activeElement)&&document.hasFocus())form.elements.provider.focus({preventScroll:true});
+    panel?.remove();
+    if(reset){
+      for(const option of form.elements.provider.options)option.defaultSelected=false;
+      form.elements.provider.selectedIndex=0;
+      for(const key of ['port','project','number','tenant'])form.elements[key].defaultValue=form.elements[key].value='';
+      directFields(form);
+    }
+  }
+
   #removeResearchHits(){
     this.#clearResource();
+    this.#clearDirect(true);
     delete this.#state.researchFilter;
     delete this.#state.shortlist;
     this.#dialog?.querySelector('.ad-research-result')?.remove();
@@ -703,6 +771,7 @@ export class AdaptiveWorkspace {
 
   async #checkResearch(lease){
     if(this.#researchLease!==lease)return;
+    if(this.#state.researchDirect&&directRemaining(this.#state.researchDirect)<=0)this.#clearDirect(true);
     const binding=this.#binding,start=performance.now(),wall=Date.now();
     const current=()=>this.#researchLease===lease&&binding?.current()&&!document.hidden&&document.hasFocus()&&
       this.#state.research?.turnId===lease.turnId&&this.#researchRemaining(lease)>0;
@@ -720,6 +789,7 @@ export class AdaptiveWorkspace {
   }
 
   async #run(action,id,data,form){
+    if(this.#directController&&['research-ask','research-widen','research-stop','research-compare'].includes(action))this.#clearDirect(true);
     if(this.#busy||!this.#dialog)return;
     if(!this.#binding.current()){this.close();return}
     const sequence=this.#sequence,binding=this.#binding,pane=this.#pane;
@@ -729,13 +799,26 @@ export class AdaptiveWorkspace {
       this.#dialog.querySelector('[data-git-checkout]')?.replaceChildren();
     }else if(pane==='delivery')this.#clearGit();
     const browsing=pane==='research'&&['research-sources','research-discover','research-resource-read'].includes(action);
+    const direct=pane==='research'&&['research-direct-review','research-direct-read'].includes(action);
+    const directController=direct?new AbortController():undefined;
+    if(direct){
+      if(form?.dataset.adForm!=='research-direct-review'||!this.#dialog.contains(form))return;
+      this.#directController=directController;
+      clearTimeout(this.#directExpiry);
+      const remaining=action==='research-direct-read'?directRemaining(this.#state.researchDirect):60_000;
+      this.#directExpiry=setTimeout(()=>{
+        if(this.#directController===directController)this.#clearDirect(true);
+      },Math.max(0,remaining));
+      form.querySelector('[data-research-direct]')?.remove();
+      form.querySelector('[data-direct-stop]').hidden=false;
+    }else if(pane==='research'&&!browsing)this.#clearDirect(true);
     const browsingController=browsing?new AbortController():undefined;
     if(browsing){
       this.#resourceController=browsingController;
       clearTimeout(this.#resourceExpiry);
       this.#dialog.querySelector('[data-research-resources]')?.remove();
       this.#dialog.querySelector('[data-resource-stop]').hidden=false;
-    }else if(pane==='research')this.#clearResource();
+    }else if(pane==='research'&&!direct)this.#clearResource();
     const catalogRead=pane==='goals'&&['goal-options','goal-connectors','goal-resource-read'].includes(action);
     const filter=pane==='goals'&&this.#dialog.querySelector('[name=resourceFilter]');
     const query=filter?.value;
@@ -762,7 +845,7 @@ export class AdaptiveWorkspace {
     const privateSearch=pane==='research'&&(action==='research-ask'||action==='research-widen');
     const sending=action==='research-select'||action==='research-answer-confirm';
     const reviewing=pane==='research'&&(sending||['research-review','research-answer','research-cancel'].includes(action));
-    const turn=reviewing||browsing?this.#state.research:undefined;
+    const turn=reviewing||browsing||direct?this.#state.research:undefined;
     if(pane==='research'&&['research-ask','research-widen','research-stop','research-compare'].includes(action)){
       this.#cancelResearchLease();
       this.#removeResearchHits();
@@ -773,7 +856,10 @@ export class AdaptiveWorkspace {
       // Renewal can replace the lease while Chat is responding. A lost turn
       // or a gap in its lease must invalidate both the preview and the reply.
       if(browsingController?.signal.aborted)throw Error('Source request cancelled. Review the sources before trying again.');
-      if(reviewing||browsing){
+      if(direct&&(directController.signal.aborted||!this.#dialog.contains(form)||
+        JSON.stringify([...new FormData(form)])!==JSON.stringify([...data])))
+        throw Error('The local read was cancelled or changed.');
+      if(reviewing||browsing||direct){
         const lease=this.#researchLease;
         if(!this.active||this.#pane!=='research'||document.hidden||!document.hasFocus()||
           !turn||this.#state.research!==turn||!lease||lease.turnId!==turn.turnId||this.#researchRemaining(lease)<=0)
@@ -786,7 +872,7 @@ export class AdaptiveWorkspace {
       if(controller)this.#selectionController=controller;
       try{
         const scope=pane==='research'&&!action.startsWith('research-compare')?this.#state.researchScope:undefined;
-        const result=await binding.call(op,input,browsingController?.signal??controller?.signal,scope);
+        const result=await binding.call(op,input,directController?.signal??browsingController?.signal??controller?.signal,scope);
         requireCurrent();
         return result;
       }finally{
@@ -810,8 +896,23 @@ export class AdaptiveWorkspace {
           requireCurrent();
           if(sending)this.#dialog.querySelector('[data-research-preview]')?.remove();
         }
-        await (pane==='context'||pane==='research'?knowledgeAction:workAction)(pane,state,action,id,data,call,tool,binding);
+        // Consume a direct handle before calling the daemon. Keep the new
+        // handle or text out of the shared view until the turn recheck passes.
+        const pending=direct?{research:turn,shortlist:state.shortlist,researchDirect:state.researchDirect}:state;
+        if(direct)delete state.researchDirect;
+        await (pane==='context'||pane==='research'?knowledgeAction:workAction)(pane,pending,action,id,data,call,tool,binding);
         if(browsing)requireCurrent();
+        if(direct){
+          try{
+            if((await call('research.check',{turnId:turn.turnId})).current!==true)throw Error();
+          }catch(error){
+            if(sequence===this.#sequence&&!error.accessLost)this.#purgeResearch('Private evidence changed or expired. Search again.');
+            throw error;
+          }
+          if(directRemaining(pending.researchDirect)<=0)throw Error('The local read expired.');
+          requireCurrent();
+          state.researchDirect=pending.researchDirect;
+        }
         if(reviewing){
           if(action!=='research-cancel'&&(await call('research.check',{turnId:turn.turnId})).current!==true)
             throw Error('Evidence could not be verified.');
@@ -819,7 +920,8 @@ export class AdaptiveWorkspace {
         }
         if(pane==='delivery'&&(state.delivery!==previous||action==='delivery-runner-assess'||action==='delivery-manifest'&&state.prepMode==='runner'))clearPreparation(state);
       }
-      if(privateSearch&&state.research?.turnId&&(state.research.results?.length||state.research.canBrowseResources))this.#leaseResearch(state.research.turnId,start,wall);
+      if(privateSearch&&state.research?.turnId&&(state.research.results?.length||state.research.canBrowseResources||state.research.canReadDirect===true))
+        this.#leaseResearch(state.research.turnId,start,wall);
       repaint=true;
     }catch(error){
       if(sequence!==this.#sequence)return;
@@ -842,6 +944,14 @@ export class AdaptiveWorkspace {
           error.message||'Could not verify the resource. Review the sources again.';
         return;
       }
+      if(direct){
+        this.#directController=undefined;
+        this.#clearDirect();
+        if(!this.#state.research)return;
+        this.#message=action==='research-direct-review'?'Could not review the target. Check the port, provider, project and record number.':
+          'Could not verify this record. The relay may have received the GET. Review again to retry.';
+        return;
+      }
       if(pane==='research'){
         this.#cancelResearchLease();
         for(const name of ['research','question','turns','comparison','comparisonQuestion','shortlist'])delete this.#state[name];
@@ -858,6 +968,12 @@ export class AdaptiveWorkspace {
         else field.disabled=false;
       }
       if(sequence===this.#sequence&&this.#dialog){
+        if(direct){
+          clearTimeout(this.#directExpiry);
+          this.#directController=undefined;
+          const stop=this.#dialog.querySelector('[data-direct-stop]');
+          if(stop)stop.hidden=true;
+        }
         if(browsing){
           this.#resourceController=undefined;
           const stop=this.#dialog.querySelector('[data-resource-stop]');
@@ -874,7 +990,7 @@ export class AdaptiveWorkspace {
           const input=pane==='research'?this.#dialog.querySelector('[data-ad-form="research-ask"] [name="question"]'):null;
           const submitted=action==='research-ask'?data?.get('question'):undefined;
           const draft=input&&action!=='research-stop'&&(this.#message||input.value!==submitted)?
-            {value:input.value,mode:reviewing||browsing?input.form.elements.mode.value:undefined,showResource:browsing,
+            {value:input.value,mode:reviewing||browsing||direct?input.form.elements.mode.value:undefined,showResource:browsing,showDirect:direct,
               focused:document.activeElement===input,start:input.selectionStart,end:input.selectionEnd}:undefined;
           this.#paint(draft);
         }

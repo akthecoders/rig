@@ -29,6 +29,7 @@ export async function sweepFixture(orgs:readonly string[],jobs:()=>Promise<void>
 export function teamFixture(config:Config){
   const {actors,store,ledger}=config,clock=config.clock??Date.now;
   const serviceEpoch=ledger.bindOrganizations(actors);
+  const organizations=new Set(actors.map(a=>a.orgId));
   const brokerInstanceId=randomUUID();
   const evidence=config.investigationEvidence;
   const investigator=evidence?createIntakeInvestigator({store,ledger,actors,evidence,
@@ -44,9 +45,17 @@ export function teamFixture(config:Config){
     })().catch(()=>{}).finally(()=>{running.delete(org)});
     running.set(org,job);
   }
-  function timed<T>(org:string,epoch:string,write:(state:State,now:number)=>T){
-    if(store.mutateTimed&&(investigator||!config.clock))return store.mutateTimed(org,epoch,write);
-    return store.mutate(org,epoch,state=>write(state,clock()));
+  async function timed<T>(org:string,epoch:string,write:(state:State,now:number)=>T){
+    const checked=(state:State,now:number)=>{
+      // The underlying store lazily initializes new organizations. A missing
+      // restored row lacks the installation pin and must roll back instead.
+      requireThat(serviceEpoch(org,state)===epoch,'RECOVERY_REQUIRED',409);
+      return write(state,now);
+    };
+    const result=store.mutateTimed&&(investigator||!config.clock)?await store.mutateTimed(org,epoch,checked):
+      await store.mutate(org,epoch,state=>checked(state,clock()));
+    requireThat(serviceEpoch(org)===epoch,'RECOVERY_REQUIRED',409);
+    return result;
   }
   function lookup(key:string){
     const matches=actors.filter(a=>binding(a)===key&&a.active);
@@ -58,7 +67,6 @@ export function teamFixture(config:Config){
   async function expire(org:string){
     const epoch=serviceEpoch(org);
     const uncertain=await timed(org,epoch,(s,now)=>{
-      requireThat(s.incarnation===epoch&&serviceEpoch(org)===epoch,'RECOVERY_REQUIRED',409);
       sweep(s,now,context(org));
       sweepWorkPatterns(s,now,actors);
       sweepIntake(s,now,actors);
@@ -69,13 +77,17 @@ export function teamFixture(config:Config){
   }
   async function execute(actor:Identity,path:string,request:unknown):Promise<Data>{
     const identity=binding(actor),credential=actor.credentialVersion;
+    // A revoked caller may be the first request to observe an issuer
+    // withdrawal. Record it before the ordinary credential check denies it.
+    const bound=organizations.has(actor.orgId)?serviceEpoch(actor.orgId):undefined;
     const auth=(now=clock())=>{
       const current=lookup(identity);
       requireThat(current&&current.credentialVersion===credential,'UNAUTHENTICATED',401);
       authorized(current,now);
       return current;
     };
-    const a=auth(),org=a.orgId;
+    const a=auth(),org=a.orgId,authority=digest(a);
+    const currentCaller=()=>requireThat(digest(auth())===authority,'RESYNC_REQUIRED',409);
     fields(request,['requestId','version','incarnation','visibilityVersion','policyVersion','input']);
     const envelope=structuredClone(request);
     const {requestId,input}=envelope;
@@ -91,9 +103,8 @@ export function teamFixture(config:Config){
     const write=run&&!['runs/status','runs/list','reviews/get','actions/status','work/list','intake/status'].includes(op);
     const receiptKey='r:'+requestId;
     const hash=digest({path,input});
-    const epoch=serviceEpoch(org),c=context(org);
+    const epoch=bound??serviceEpoch(org),c=context(org);
     const validate=(s:State,now=clock())=>{
-      requireThat(org===s.orgId&&s.incarnation===epoch&&epoch===ledger.epoch(org),'RECOVERY_REQUIRED',409);
       const current=auth(now),v=versions(s,current);
       requireThat(path==='sync/open'||envelope.incarnation===v.incarnation&&envelope.visibilityVersion===v.visibilityVersion&&
         envelope.policyVersion===v.policyVersion,'RESYNC_REQUIRED',409);
@@ -155,6 +166,7 @@ export function teamFixture(config:Config){
     if(op==='actions/begin'){
       const check=await transaction(true);
       if(check.error)throw check.error;
+      currentCaller();
       if(check.intent)ledger.append(check.intent); // durable acknowledgment outside the PostgreSQL transaction
     }
     const out=await transaction(false);
@@ -179,7 +191,7 @@ export function teamFixture(config:Config){
     // Reauthorize on a fresh transaction after snapshot materialization or mutation.
     const checkDelivery=(state:State,now:number)=>{
       const current=auth(now);
-      requireThat(state.incarnation===ledger.epoch(org)&&digest(stamped(state,current))===out.stamp,'RESYNC_REQUIRED',409);
+      requireThat(digest(stamped(state,current))===out.stamp,'RESYNC_REQUIRED',409);
       if(path==='sync/browse'){
         const live=syncOperation(state,current,path,input,now);
         requireThat(live.revision===out.response.revision,'RESYNC_REQUIRED',409);
@@ -211,7 +223,6 @@ export function teamFixture(config:Config){
     };
     const delivered=await timed(org,epoch,(state,now)=>{
       if(!board&&!intake)return checkDelivery(state,now);
-      requireThat(state.orgId===org&&state.incarnation===epoch&&ledger.epoch(org)===epoch,'RESYNC_REQUIRED',409);
       // A grant or membership may have ended after materialization. Persist
       // both sweeps even when delivery is denied. Rejoining requires fresh
       // consent and cannot revive a withdrawn approval or an expired lease.
@@ -225,6 +236,7 @@ export function teamFixture(config:Config){
     });
     if(delivered instanceof Denied)throw delivered;
     requireThat(delivered,'STALE_APPROVAL',409);
+    currentCaller();
     if(op==='intake/deliver'&&out.response.investigation==='queued')kickInvestigation(org);
     return out.response;
   }

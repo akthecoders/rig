@@ -17,6 +17,7 @@ import {connectorManifest,discoverGoalNames,readGoalResource} from './lab/manife
 import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
 import {privateConnectors} from './research-connectors.ts';
+import {directResearch} from './direct/research.ts';
 import {parseSelection} from './retrieval/selection.ts';
 import {shortlist,parseResearchAnswer} from './retrieval/shortlist.ts';
 import {research,verifyResearchBasis,type ResearchTurn} from './research.ts';
@@ -321,10 +322,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       return !r.lab&&!r.detached&&r.available&&r.authority==='local'?[{id,name:r.name,generation:r.checkoutGeneration}]:[];
     });
   }
-  const researchSources=privateConnectors({
-    settings:()=>!team?workModels?.goalCatalog?.():undefined,issue,resolve,drop:key=>{handles.delete(key)},
-    verify:(turn,contextId,p)=>verifyResearchBasis(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId))
-  });
+  const researchAccess={
+    issue,resolve,drop:(key:string)=>{handles.delete(key)},
+    verify:(turn:ResearchTurn,contextId:string,p?:string)=>verifyResearchBasis(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId))
+  };
+  const researchSources=privateConnectors({...researchAccess,settings:()=>!team?workModels?.goalCatalog?.():undefined});
+  const direct=directResearch(researchAccess);
   const activeResearch=new Map<string,{previewId:string;abort:AbortController;turn:ResearchTurn}>();
   function stopResearch(turnId:string){
     const old=activeResearch.get(turnId);
@@ -593,8 +596,11 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         key=>mapped(key,contextId),previous as Parameters<typeof research>[7],t=>issue('research',contextId,t,15*60_000));
       if(previous){
         stopResearch(a.turnId);
+        direct.end(a.turnId,previous as ResearchTurn);
         handles.delete(a.turnId);
       }
+      if(result.turnId&&!team&&direct.available(resolve(result.turnId,'research',contextId) as ResearchTurn))
+        result.canReadDirect=true;
       if(result.turnId&&!team&&workModels?.goalCatalog&&researchSources.available(resolve(result.turnId,'research',contextId) as ResearchTurn))
         result.canBrowseResources=true;
       if(result.turnId&&!team&&workModels?.research){
@@ -1262,6 +1268,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         ...(answer.selectTask||answer.selectProject||answer.tab||answer.display||answer.focusMode!==undefined?{verifyInClient:true}:{})}};
     }
     if(op==='research.stage')missing();
+    if(op==='research.directReview'||op==='research.directRead'){
+      if(voiceReceipt||team)missing();
+      const turn=resolve(a.turnId,'research',a.contextId);
+      if(isStagedResearch(turn)||turn.fictional)missing();
+      return direct.request(op==='research.directRead',p,a,requestSignal);
+    }
     if(op==='research.resources'||op==='research.resourceRead'){
       if(voiceReceipt||team||!workModels?.goalCatalog)missing();
       const turn=resolve(a.turnId,'research',a.contextId);
@@ -1308,6 +1320,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       }
     }
     if(p&&['project.archive','project.relink','project.delete','sync.link','sync.share'].includes(op)){
+      direct.interrupt(p);
       for(const [key,{turn}] of activeResearch)if(turn.basis.some(project=>project.id===p))stopResearch(key);
       folders.revokeProject(p);reader.clear(p);
       if(watch?.p===p){feed.stop();watch=undefined}
@@ -1739,5 +1752,5 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const context=read();
     return {context,recheck(){if(read()!==context)stale()}};
   }
-  return Object.assign(dispatch,{bound,transient,confirmResolution,bindCheckpoint,bindProviderSource,close(){for(const key of activeResearch.keys())stopResearch(key);feed.suspend();tracking.close();revisions.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
+  return Object.assign(dispatch,{bound,transient,confirmResolution,bindCheckpoint,bindProviderSource,close(){direct.interrupt();for(const key of activeResearch.keys())stopResearch(key);feed.suspend();tracking.close();revisions.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
 }

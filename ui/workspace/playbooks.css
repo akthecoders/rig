@@ -1,0 +1,109 @@
+.adaptiveDialog .pb-panel {
+  --pb-soft: #171e31;
+  --pb-bright: #8ce9c8;
+  --pb-warm: #ffd39b;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.pb-panel :is(button, input, select, textarea, [tabindex]) { scroll-margin-block: 14px; }
+.pb-panel :is(input:not([type="checkbox"]), textarea, select) { width: 100%; min-width: 0; }
+.pb-panel input[type="checkbox"] { width: 16px; height: 16px; flex: none; }
+.pb-panel .pb-check { display: flex; align-items: center; gap: 9px; }
+.pb-panel :is(.pb-editor, .pb-progress, .pb-index, .pb-tab) { display: grid; min-width: 0; gap: 10px; }
+.pb-panel .pb-progress { gap: 6px; }
+.pb-progress strong { font-size: 1.12rem; }
+.pb-progress progress {
+  appearance: none;
+  border-radius: 6px;
+  overflow: hidden;
+  height: 7px;
+  background: #0c1426;
+  border: none;
+  width: 100%;
+  accent-color: var(--pb-bright);
+}
+.pb-progress progress::-webkit-progress-bar { background: #0c1426; }
+.pb-progress progress::-webkit-progress-value { background: var(--pb-bright); }
+.pb-progress progress::-moz-progress-bar { background: var(--pb-bright); }
+.pb-panel .pb-template { grid-template-rows: auto 1fr auto; justify-items: start; }
+.pb-panel .pb-template h4 { font-size: 1.09rem; margin-top: 6px; }
+.pb-panel .pb-template p { font-size: .94rem; color: var(--muted); }
+.pb-panel .pb-empty { padding: clamp(14px, 4vw, 34px); border-style: dashed; }
+.pb-panel .pb-empty h4 { font-size: 1.14rem; }
+.pb-panel .pb-empty p { max-width: 62ch; }
+.pb-panel .pb-editor { grid-template-columns: minmax(185px, 28%) minmax(0, 1fr); gap: 16px; align-items: start; }
+.pb-panel .pb-index { align-content: start; border-radius: 12px; background: #101625; padding: 10px; }
+.adaptiveDialog .pb-index ol, .adaptiveDialog .pb-steps {
+  display: grid;
+  list-style: none;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px;
+}
+.pb-index ol { max-height: min(53dvh, 510px); overflow: auto; scrollbar-width: thin; }
+.pb-index li { min-width: 0; }
+.pb-index .pb-tab {
+  width: 100%;
+  text-align: start;
+  grid-template-columns: auto minmax(0,1fr);
+  background: var(--pb-soft);
+  border-radius: 10px;
+  border: 1px solid transparent;
+  padding: 10px 8px;
+}
+.pb-index .pb-tab:hover { background: #222d45; }
+.pb-index .pb-tab[aria-current] { background: #2c2e50; border-color: #766da6; }
+.pb-index .pb-tab strong { font-weight: 590; line-height: 1.35; }
+.pb-panel .pb-number {
+  display: inline-grid;
+  place-items: center;
+  width: 1.85em;
+  height: 1.85em;
+  border-radius: 7px;
+  font-size: .89rem;
+  color: var(--ac);
+  background: #292e4c;
+  margin-inline-end: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.pb-tab[aria-current] .pb-number { background: var(--ac); color: #151928; }
+.pb-panel .pb-step { padding: clamp(12px, 2vw, 19px); gap: 13px; }
+.pb-panel .pb-dependencies { min-inline-size: 0; margin: 0; border: none; padding: 0; }
+.pb-panel .pb-dependencies legend { padding: 0; }
+.pb-panel .pb-dependencies .ad-checklist { margin-top: 9px; }
+.adaptiveDialog .pb-steps { gap: 12px; }
+.pb-item { border-inline-start: 3px solid #414d67; }
+.pb-item:has([data-state="ready"]) { border-inline-start-color: var(--ac); }
+.pb-item:has([data-state="recorded"]) { border-inline-start-color: #51c9ae; }
+.pb-item:has([data-state="stale"]) { border-inline-start-color: var(--pb-warm); }
+.pb-panel .pb-meta { display: flex; gap: 6px 16px; flex-wrap: wrap; color: var(--muted); font-size: .91rem; }
+.pb-panel .pb-meta code { font-size: .9rem; color: var(--ac); }
+.pb-badge {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: .86rem;
+  font-weight: 570;
+  background: #28324a;
+  color: #d1dbef;
+}
+.pb-badge:is([data-state="recorded"],[data-state="complete"]) { background: #123935; color: var(--pb-bright); }
+.pb-badge:is([data-state="ready"],[data-state="open"]) { background: #302e53; color: #d4caff; }
+.pb-badge[data-state="stale"] { background: #493121; color: var(--pb-warm); }
+.pb-panel .pb-export textarea, .adaptiveDialog .pb-panel textarea[data-pb-paste] {
+  font: .91rem/1.5 var(--mono);
+  display: block;
+  resize: vertical;
+  min-height: 12rem;
+  height: min(30dvh, 370px);
+  border-radius: 9px;
+  color: var(--ink);
+  background: #101726;
+  border: 1px solid var(--line);
+  padding: 11px;
+}
+@media (max-width: 730px) {
+  .pb-panel .pb-editor { grid-template-columns: minmax(0,1fr); }
+  .pb-panel .pb-index ol { max-height: min(27dvh, 200px); }
+  .pb-panel .ad-form-grid { grid-template-columns: minmax(0,1fr); }
+}

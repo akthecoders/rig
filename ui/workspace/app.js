@@ -1127,6 +1127,7 @@ function content(){
     const job=engineeringJobs.get(jobKey()),progress=job?.result?.status;
     return `<div class="stack"><h2>Work plan</h2>
       ${canUseAdaptiveWork()?`<div class="ad-work-links">
+        ${supportsAdaptive('playbooks.v1')?item('adaptive-playbooks','list','Playbooks','Choose your steps, evidence and review order'):''}
         ${item('adaptive-goals','list','Goals','Plan bounded reads and review evidence')}
         ${supportsAdaptive('skills.v1')?item('adaptive-skills','spark','Private skills','Teach and review a reusable procedure'):''}
         ${supportsAdaptive('delivery.v1')?item('adaptive-delivery','review','Delivery review','Prepare a patch, evidence and pull request draft'):''}
@@ -1556,7 +1557,7 @@ async function privateRun(){
   if(result.display?.kind==='adaptive'){
     const page=result.display.page;
     if(result.action?.phase!=='display_requested'||result.action?.automaticRetry!==false||
-       !['research','context','goals','skills','delivery'].includes(page)||result.review||result.permit||
+       !['research','context','goals','playbooks','skills','delivery'].includes(page)||result.review||result.permit||
        original||comparison||editing||files.dirty||adaptive.active||board.active||
        !['assistant','workspace'].includes(location)||page!=='research'&&!p||
        !['research','context'].includes(page)&&!target)
@@ -1972,7 +1973,7 @@ async function action(id,i){
       return checkpoint.incoming.goalId?adaptivePanel('goals',checkpoint.incoming.goalId):journeyPanel();
     }
     case 'journey':return journeyPanel();
-    case 'adaptive-context':case 'adaptive-research':case 'adaptive-goals':case 'adaptive-skills':case 'adaptive-delivery':
+    case 'adaptive-context':case 'adaptive-research':case 'adaptive-goals':case 'adaptive-playbooks':case 'adaptive-skills':case 'adaptive-delivery':
       return adaptivePanel(id.slice('adaptive-'.length));
     case 'stop':
       if(!confirm('Stop Rig on this computer? Unsaved edits in all tabs will be lost.'))return;
@@ -2508,7 +2509,7 @@ function adaptivePanel(pane,initialGoalId){
   const available=[
     ...(canMap(target)?['context']:[]),
     ...(supportsAdaptive('research.v1')?['research']:[]),
-    ...(ids&&canUseAdaptiveWork()?['goals',...(supportsAdaptive('skills.v1')?['skills']:[]),
+    ...(ids&&canUseAdaptiveWork()?['goals',...(supportsAdaptive('playbooks.v1')?['playbooks']:[]),...(supportsAdaptive('skills.v1')?['skills']:[]),
       ...(supportsAdaptive('delivery.v1')?['delivery']:[])]:[]),
   ];
   if(!available.includes(pane))throw Error('Open an eligible local project or task.');
@@ -2534,7 +2535,7 @@ function adaptivePanel(pane,initialGoalId){
       const research=op.startsWith('research.');
       if(research&&researchScope==='project'&&!researchProject)throw Error('Reopen the selected project before searching.');
       const researchId=researchScope==='project'?researchProject.id:undefined;
-      const sessionBound=/^(goal|skill|delivery|file|document)\./.test(op)||op==='context.import';
+      const sessionBound=/^(goal|playbook|skill|delivery|file|document)\./.test(op)||op==='context.import';
       return api('workspace',{op,projectId:research?researchId:projectId,input:{contextId,...(sessionBound?ids:{}),...input}},undefined,signal);
     },
     continueTeam:mode.central&&supportsAdaptive('teamBoard.v1')?

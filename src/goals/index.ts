@@ -248,19 +248,24 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       results,nodes,reportBasis:stableBasis(h,e),budget:{...h.budget},...(includeHistory&&{history:history(h.goalId)}),generation:h.generation,reviewToken:digest([boot,scope,h.goalId,h.revision,[...e.bases]]),
       ...(valid?{previewId:h.preview!.id,expiresAt:h.preview!.expires}:{})};
   }
+  function currentGoals(){
+    const rows=db.prepare('SELECT body FROM adaptive_goal_heads WHERE '+scoped+' ORDER BY rowid DESC').all(...scope);
+    const all=rows.length?catalog():[];
+    const heads:Head[]=rows.map(row=>JSON.parse(String(row.body)));
+    const now=Date.now(),review=rows.length?intakePlan(db,p,ctx,now):undefined;
+    const offer=review&&rows.length<64&&!heads.some(h=>h.intake?.basis===review.basis);
+    return {...(offer&&{intakePlan:review}),goals:heads.map(h=>{
+      const {goalId,outcome,revision,status,reportBasis}=present(h,[...all,...copies.sources(h.goalId)],now,false,false,review??null);
+      return {goalId,outcome,revision,status,reportBasis};
+    })};
+  }
+  function playbookGoals(){return currentGoals().goals}
   function handle(op:string,a:Data):Data{
     const openBrief=(key:string)=>sourceWorkspace(db,p,ctx).open(key);
     if(op==='goal.brief')return proposeBrief(openBrief(id(a.fileId)));
     if(op==='goal.list'){
-      const rows=db.prepare('SELECT body FROM adaptive_goal_heads WHERE '+scoped+' ORDER BY rowid DESC').all(...scope);
-      const all=rows.length?catalog():[];
-      const heads:Head[]=rows.map(row=>JSON.parse(String(row.body)));
-      const now=Date.now(),review=rows.length?intakePlan(db,p,ctx,now):undefined;
-      const offer=review&&rows.length<64&&!heads.some(h=>h.intake?.basis===review.basis);
-      return {...(offer&&{intakePlan:review}),goals:heads.map(h=>{
-        const {goalId,outcome,revision,status}=present(h,[...all,...copies.sources(h.goalId)],now,false,false,review??null);
-        return {goalId,outcome,revision,status};
-      })};
+      const {goals,...view}=currentGoals();
+      return {...view,goals:goals.map(({goalId,outcome,revision,status})=>({goalId,outcome,revision,status}))};
     }
     if(op==='goal.open'){
       expected(a.expectedTaskRevision,ctx.taskRevision);
@@ -489,5 +494,5 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     if(h.phase==='cancelled'||outdated(h,sources))stale();
     return stableBasis(h,evaluation(h,sources,Date.now()));
   }
-  return {handle,admit,optionsView,changeResource,reportBasis};
+  return {handle,admit,optionsView,changeResource,reportBasis,playbookGoals};
 }

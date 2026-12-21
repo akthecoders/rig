@@ -13,6 +13,7 @@ struct CommandPanelRequest: Equatable {
         case "open research panel": .research
         case "open delivery review panel": .delivery
         case "open goals panel": .goals
+        case "open playbooks panel": .playbooks
         case "open project map panel": .context
         case "open private skills panel": .skills
         default: nil
@@ -37,6 +38,7 @@ struct CommandPanelRequest: Equatable {
         case .research: "research"
         case .delivery: "delivery"
         case .goals: "goals"
+        case .playbooks: "playbooks"
         case .context: "context"
         case .skills: "skills"
         }

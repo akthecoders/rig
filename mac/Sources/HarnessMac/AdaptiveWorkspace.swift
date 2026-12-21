@@ -2,11 +2,12 @@ import AppKit
 import SwiftUI
 
 enum AdaptivePage: String, Identifiable, CaseIterable {
-    case goals = "Goals", context = "Project map", research = "Research", skills = "Private skills", delivery = "Delivery review"
+    case goals = "Goals", playbooks = "Playbooks", context = "Project map", research = "Research", skills = "Private skills", delivery = "Delivery review"
     var id: Self { self }
     var icon: String {
         switch self {
         case .goals: "scope"
+        case .playbooks: "list.bullet.indent"
         case .context: "point.3.connected.trianglepath.dotted"
         case .research: "text.magnifyingglass"
         case .skills: "person.crop.square"
@@ -16,6 +17,7 @@ enum AdaptivePage: String, Identifiable, CaseIterable {
     var capability: String {
         switch self {
         case .goals: "adaptiveGoals.v1"
+        case .playbooks: "playbooks.v1"
         case .context: "projectContext.v1"
         case .research: "research.v1"
         case .skills: "skills.v1"
@@ -214,6 +216,7 @@ struct AdaptiveWorkspace: View {
                     VStack(alignment:.leading,spacing:15) {
                         switch page {
                         case .goals: AdaptiveGoalsView(c:client)
+                        case .playbooks: PrivatePlaybooks(client:client)
                         case .context: AdaptiveMapView(c:client)
                         case .research: AdaptiveResearchView(c:client)
                         case .skills: AdaptiveSkillsView(c:client)

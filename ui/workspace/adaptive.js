@@ -3,9 +3,10 @@ import {mountObservation} from './observations.js';
 import {ic} from './art.js';
 import {knowledgeView,knowledgeAction,directFields,directRemaining} from './adaptive-knowledge.js';
 import {workView,workAction,gitView} from './adaptive-work.js';
+import {playbookView,playbookAction,bindPlaybooks} from './playbooks.js';
 
 const navigation={
-  context:['Project knowledge','stack'],research:['Research','search'],goals:['Goals','list'],
+  context:['Project knowledge','stack'],research:['Research','search'],goals:['Goals','list'],playbooks:['Playbooks','list'],
   skills:['Private skills','spark'],delivery:['Delivery review','review']
 };
 const tool={
@@ -557,7 +558,7 @@ export class AdaptiveWorkspace {
     const body=dialog.querySelector('.ad-body');
     const previous=body.querySelector('[data-ad-form="research-direct-review"]');
     if(state.researchDirect&&directRemaining(state.researchDirect)<=0)this.#clearDirect(true);
-    body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:workView)(pane,state,tool)+
+    body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:pane==='playbooks'?playbookView:workView)(pane,state,tool)+
       (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
     const slot=body.querySelector('[data-pull-window]'),proof=state.delivery?.proof,output=state.prepCorrelation;
     if(slot&&binding.canReadPull&&state.delivery?.status==='reviewed'&&proof?.current&&output?.schemaVersion===3){
@@ -629,6 +630,7 @@ export class AdaptiveWorkspace {
         }
       }
     }
+    if(pane==='playbooks')bindPlaybooks(body,state);
     this.#banner();
   }
 
@@ -860,7 +862,7 @@ export class AdaptiveWorkspace {
       delete this.#state.checkReport;
       this.#dialog.querySelector('[data-check-report]')?.remove();
     }
-    const freeze=pane==='context'&&action==='revision-preview'||pane==='skills'&&['skill-use','skill-review'].includes(action)||pane==='delivery'&&['change-design-list','change-design-read','change-open','change-focus-open','change-unfocus','change-preview','change-model','tap-preview',
+    const freeze=pane==='playbooks'||pane==='context'&&action==='revision-preview'||pane==='skills'&&['skill-use','skill-review'].includes(action)||pane==='delivery'&&['change-design-list','change-design-read','change-open','change-focus-open','change-unfocus','change-preview','change-model','tap-preview',
       'delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model','prep-runner','prep-runner-resume','prep-runner-reconcile'].includes(action);
     const fields=filter&&!catalogRead?[filter]:action.startsWith('prep-runner')||action==='delivery-runner-assess'?
       [...this.#dialog.querySelectorAll('[data-ad-form^=prep-runner] textarea')]:freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
@@ -931,7 +933,7 @@ export class AdaptiveWorkspace {
         // handle or text out of the shared view until the turn recheck passes.
         const pending=direct?{research:turn,shortlist:state.shortlist,researchDirect:state.researchDirect}:state;
         if(direct)delete state.researchDirect;
-        await (pane==='context'||pane==='research'?knowledgeAction:workAction)(pane,pending,action,id,data,call,tool,binding);
+        await (pane==='context'||pane==='research'?knowledgeAction:pane==='playbooks'?playbookAction:workAction)(pane,pending,action,id,data,call,tool,binding);
         if(browsing)requireCurrent();
         if(direct){
           try{
@@ -968,7 +970,7 @@ export class AdaptiveWorkspace {
         }
       }
       if(pane==='delivery'&&['delivery-runner-assess','delivery-checked-save','prep-reversal-apply','prep-reversal-status'].includes(action))repaint=true;
-      if(pane==='context'&&action.startsWith('revision-')||pane==='goals'&&action.startsWith('goal-resource-'))repaint=true;
+      if(pane==='playbooks'||pane==='context'&&action.startsWith('revision-')||pane==='goals'&&action.startsWith('goal-resource-'))repaint=true;
       if(browsing){
         this.#clearResource();
         this.#message=browsingController.signal.aborted&&error.name==='AbortError'?'Source request cancelled. Review the sources again.':

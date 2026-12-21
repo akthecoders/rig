@@ -9,6 +9,10 @@ const runner=edit+'deliveryId expectedRevision policy packetDigest attempt obser
 const goal=scope+'goalId expectedRevision';
 const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
 export const adaptiveFields:Record<string,string>={
+  'playbook.list':scope,'playbook.get':scope+'runId','playbook.preview':scope+'definition',
+  'playbook.save':edit+'templateId expectedRevision definition','playbook.remove':edit+'templateId expectedRevision',
+  'playbook.start':edit+'templateId expectedRevision','playbook.stop':edit+'runId expectedRevision reviewToken',
+  'playbook.decide':edit+'runId expectedRevision reviewToken stepId decision reason goalId',
   'goal.list':scope,'goal.get':scope+'goalId','goal.brief':scope+'fileId','goal.open':edit+'outcome criteria budget brief intakeBasis',
   'goal.resourcePreview':goal+' reviewToken resourceToken resourceFilter',
   'goal.resourceSave':goal+' reviewToken expectedTaskRevision previewId previewDigest',
@@ -60,9 +64,10 @@ export const adaptiveFields:Record<string,string>={
   'delivery.correlate':edit+'deliveryId expectedRevision branchPolicyFileId pipelineFileId releaseFileId metricFileIds forgeFileId forgeLedgerFileId'
 };
 export const adaptiveChanges=new Set([
+  'playbook.save','playbook.remove','playbook.start','playbook.stop','playbook.decide',
   'goal.resourceSave','goal.resourceForget','goal.open','goal.preview','goal.revise','goal.start','goal.pause','goal.resume','goal.stop','goal.decide',
   'trigger.import','context.apply','context.remove','context.refresh','context.import','context.scanApply','context.trackStop','context.revisionApply',
   'skill.teach','skill.correct','skill.review','skill.withdraw',
   'delivery.prepare','delivery.changeSave','delivery.tapSave','delivery.runnerSave','delivery.repairSave','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
 ]);
-export const adaptiveCapabilities=['adaptiveGoals.v1','goalOptions.v1','goalResources.v1','projectContext.v1','revisionMonitor.v1','research.v1','skills.v1','delivery.v1'];
+export const adaptiveCapabilities=['playbooks.v1','adaptiveGoals.v1','goalOptions.v1','goalResources.v1','projectContext.v1','revisionMonitor.v1','research.v1','skills.v1','delivery.v1'];

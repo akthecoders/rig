@@ -8,6 +8,7 @@ extension AdaptivePage {
         case .context: "context"
         case .skills: "skills"
         case .goals: "goals"
+        case .playbooks: "playbooks"
         }
     }
 }

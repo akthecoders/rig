@@ -539,7 +539,7 @@ export async function studio(){
     if(answer.display?.kind==='adaptive'){
       const {page}=answer.display;
       if(answer.action?.phase!=='display_requested'||answer.action?.automaticRetry!==false||answer.review||
-         !['research','context','goals','skills','delivery'].includes(page)||doc||aiDraft||
+         !['research','context','goals','playbooks','skills','delivery'].includes(page)||doc||aiDraft||
          p&&!privateProjectFor(p)||page!=='research'&&!p||!['research','context'].includes(page)&&!view.focus)
         throw Error('Return to a private workspace before opening this panel.');
       // Revalidate the same project before changing the terminal view.
@@ -559,6 +559,7 @@ export async function studio(){
       }
       if(page==='context')return command('/context-map');
       if(page==='goals')return command('/goals');
+      if(page==='playbooks')return command('/playbooks');
       if(page==='delivery')return command('/deliveries');
       return command('/adaptive skill.list');
     }
@@ -628,7 +629,7 @@ export async function studio(){
     if(!isAdaptiveCommand(cmd))adaptive.cancelResearchReview();
     if(cmd!=='/draft-ai')rewriteConsent=undefined;
     if(cmd==='/help'||cmd==='?'){
-      if(adaptiveProject()&&['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
+      if(adaptiveProject()&&['playbooks.v1','adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
         adaptiveHelp.forEach(s=>say(s));
       else if(adaptiveEnabled('research.v1'))say('Research     /research QUESTION   /research follow QUESTION   /research sources [FILTER]   /adaptive');
       if(adaptiveEnabled('incidentUpdates.v1'))say('Project      /updates   Unread incidents and their sources');

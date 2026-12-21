@@ -10,6 +10,8 @@ const pages={
     guidance:'Check the mapped repositories and their revisions. Select a node to inspect its evidence and the nearby dependencies.'},
   goals:{name:'Goals',controls:{newGoal:'New goal',refresh:'Refresh'},
     guidance:'Describe an outcome, inspect the plan and choose which sources it can use. Review any proposed change separately.'},
+  playbooks:{name:'Playbooks',controls:{},
+    guidance:'Use your own steps and dependencies. Review a local definition before starting it. A completed step cannot grant approval or run a tool.'},
   delivery:{name:'Delivery review',controls:{newDelivery:'New delivery',coordinate:'Coordinate file changes',refresh:'Refresh'},
     guidance:'Inspect the proposed changes, compare the diff and check the evidence. Reviewing a proposal here does not publish it.'},
   skills:{name:'Private skills',controls:{teach:'Teach',refresh:'Refresh'},

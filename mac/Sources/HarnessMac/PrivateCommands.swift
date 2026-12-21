@@ -234,7 +234,7 @@ struct PrivateCommands: View {
                     if session.summary.isEmpty {
                         Text("Try “list projects”, “create project named Cedar” or “help”.")
                         Text("Inside a project, try “create task named Investigate retries”. In a task, try “list files” or “create document titled Recovery”.")
-                        Text("Try “open research panel” or “open project map panel”. In a private task, open the goals, private skills or delivery review panel. Opening a panel ends this command session.")
+                        Text("Try “open research panel” or “open project map panel”. In a private task, open the goals, playbooks, private skills or delivery review panel. Opening a panel ends this command session.")
                             .accessibilityIdentifier("rig.commands.panels")
                     } else {
                         Text(verbatim:session.summary).accessibilityIdentifier("rig.commands.summary")

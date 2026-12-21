@@ -1,19 +1,21 @@
 import {readbackMatches,readbackTitle,comparisonLine} from '../ui/workspace/checkout-readback.js';
 import {adaptiveFields} from './adaptive-operations.ts';
+import {studioPlaybooks} from './studio-playbooks.ts';
 import {pinLabel} from './model/identity.ts';
 import {directSourceTarget,type DirectSuggestion} from './direct/catalog.ts';
 import {directEndpoint,directTarget,type DirectTarget} from './direct/index.ts';
 import {decode,decodeIntegerRecord,digest,isRecord,only,type Data} from './contracts.ts';
 
 const capabilities:Record<string,string>={
-  goal:'adaptiveGoals.v1',trigger:'adaptiveGoals.v1',context:'projectContext.v1',graph:'projectContext.v1',
+  playbook:'playbooks.v1',goal:'adaptiveGoals.v1',trigger:'adaptiveGoals.v1',context:'projectContext.v1',graph:'projectContext.v1',
   impact:'projectContext.v1',research:'research.v1',skill:'skills.v1',delivery:'delivery.v1'
 };
 const commands:Record<string,string>={
-  '/goals':'goal','/goal':'goal','/context-map':'context','/graph':'graph','/impact':'impact','/research':'research',
+  '/playbooks':'playbook','/playbook':'playbook','/goals':'goal','/goal':'goal','/context-map':'context','/graph':'graph','/impact':'impact','/research':'research',
   '/deliveries':'delivery','/delivery':'delivery'
 };
 export const adaptiveHelp=[
+  'Playbooks    /playbooks   /playbook help   /playbook show N   /playbook start N   /playbook confirm',
   'Goals        /goals   /goal N   /goal new OUTCOME   /goal preview   /goal run confirm',
   'Options      /goal options [RESOURCE FILTER] (local)   /goal connectors (compare MCP names after reviewing sources)',
   'Skills       /adaptive skill.list   /adaptive skill.get {"skillId":"..."}',
@@ -104,6 +106,7 @@ function word(text:string){
 }
 
 export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capability:string)=>boolean,say:Say,taskRevision?:()=>Promise<string>,modelCall?:ModelCall){
+  const playbooks=studioPlaybooks(call,say,project,taskRevision);
   let brief:Data|undefined;
   let goals:Data[]=[],goal:Data|undefined,report:Data|undefined;
   let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
@@ -1657,11 +1660,12 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   async function advanced(arg:string){
     const [operation,body]=word(arg);
     if(!operation){
-      for(const name of Object.keys(adaptiveFields))if(!/^(goal\.resource|context\.revision)/.test(name)&&!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
+      for(const name of Object.keys(adaptiveFields))if(!/^(playbook\.|goal\.resource|context\.revision)/.test(name)&&!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
         !shortlistOperations.has(name)&&!resourceOperations.has(name)&&!gitOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
       say('Use /adaptive OPERATION JSON for an available operation.');
       return;
     }
+    if(operation.startsWith('playbook.'))throw Error('Use /playbooks to inspect a private playbook and /playbook help to review changes.');
     if(shortlistOperations.has(operation))throw Error('Use /research answer followed by /research answer confirm, or /research review followed by /research select confirm.');
     if(operation==='research.directReview'||operation==='research.directRead')throw Error('Use /research direct and review the exact GET first.');
     if(resourceOperations.has(operation))throw Error('Use /research sources to review configured endpoints before selecting a resource.');
@@ -1713,7 +1717,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   }
   return {
     // Studio calls this hook for every command outside the adaptive workspace.
-    cancelModel,cancelResearchReview(){pendingRunner=undefined;cancelReviews()},
+    cancelModel,cancelResearchReview(){playbooks.cancel();pendingRunner=undefined;cancelReviews()},
     researchAction:()=>researchReview?(researchReview.answering?'answer-confirm':'confirm'):
       researchTurn?.answerBasis?'answer':researchTurn?.reviewBasis?'review':undefined,
     async command(cmd:string,arg:string){
@@ -1723,8 +1727,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       const resource=pendingResource,revision=pendingRevision,intake=pendingIntake,catalog=researchCatalog,direct=directReview,git=pendingGit;
       cancelReviews(reviewed);
       if(cmd!=='/delivery'||!(arg==='change-send confirm'&&modelReview||arg==='repair-send confirm'&&repairReview))cancelModel();
+      const books=cmd==='/playbook'||cmd==='/playbooks';
+      if(!books)playbooks.cancel();
       if(cmd==='/adaptive')return advanced(arg);
       if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');
+      if(books)return playbooks.command(cmd,arg);
       if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg,connectors,resource,intake);
       if(cmd==='/context-map')return contextCommand(arg,revision);
       if(cmd==='/graph')return graphCommand(arg);
@@ -1733,6 +1740,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return researchCommand(arg,reviewed,catalog,direct);
     },
     reset(full=false){
+      playbooks.reset();
       cancelReviews();
       goals=sources=nodes=deliveries=[];
       brief=goal=report=mapPreview=scan=selected=graphCursor=undefined;
@@ -1743,6 +1751,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(full||researchTurn?.projectId)researchTurn=undefined;
     },
     async clear(){
+      playbooks.reset();
       cancelReviews();
       cancelModel();
       changeSet=changeReview=tapReview=undefined;

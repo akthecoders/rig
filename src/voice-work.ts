@@ -84,10 +84,10 @@ const nativePanels=new Set(['overview','checkpoint','documents','sources','files
 // user input before any routing or model inference can substitute an action.
 const panelRequests=new Map([
   ['open research panel','research'],['open delivery review panel','delivery'],
-  ['open goals panel','goals'],['open project map panel','context'],['open private skills panel','skills']
+  ['open goals panel','goals'],['open playbooks panel','playbooks'],['open project map panel','context'],['open private skills panel','skills']
 ]);
 const help=[
-  'Panels · Open research panel, open project map panel, open goals panel, open private skills panel, open delivery review panel. The panel opens without starting a search or approving a change.',
+  'Panels · Open research panel, open project map panel, open goals panel, open playbooks panel, open private skills panel, open delivery review panel. The panel opens without starting a search or approving a change.',
   'Workspace · Enter focus mode, exit focus mode, list projects, read more projects, next projects, create project named Cedar, open project Cedar, list tasks, read task five, next tasks, previous tasks, resume DEV 284, next tab, what is on screen?',
   'Assignments · List assignments, next assignments, previous assignments, open assignment one, review my assignment, show assignment plan, preview assignment reads, run assignment investigation or review incident follow-up. This uses the original intake session and separately reviewed local reads.',
   'Work · Create a feature called retry policy, add a related task named update the reader, list related tasks, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',

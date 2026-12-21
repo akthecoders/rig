@@ -49,6 +49,16 @@ rig.team.research.ask = research.open research.ask research.stage @managed
 rig.team.research.widen = research.stage @managed
 rig.team.research.end = research.stop research.stage @managed
 rig.goal.editChecks rig.goal.resourceFilter = @form
+rig.playbook.list = playbook.list
+rig.playbook.new rig.playbook.adapt rig.playbook.add rig.playbook.import rig.playbook.reason = @form
+rig.playbook.copy = @view
+rig.playbook.get rig.playbook.history = playbook.get
+rig.playbook.preview = playbook.preview
+rig.playbook.save = playbook.save playbook.list
+rig.playbook.remove = playbook.remove playbook.list
+rig.playbook.start = playbook.start
+rig.playbook.decide = playbook.get playbook.decide
+rig.playbook.stop = playbook.get playbook.stop
 rig.goal.saveChecks = goal.open goal.revise goal.list file.list goal.get
 rig.goal.findOptions rig.goal.compareMCPNames = goal.options
 rig.goal.intakeOpen = goal.open goal.list file.list goal.get
@@ -179,6 +189,7 @@ adaptive-context = context.list
 adaptive-research = @view
 adaptive-delivery = delivery.list
 adaptive-goals = goal.list
+adaptive-playbooks = playbook.list
 adaptive-skills = skill.list
 all attach inbox = inbox.list
 brief triage ask-side send = assistant.route assistant.focus @provider
@@ -400,6 +411,21 @@ format insert title message comment cancel = @form
 post = thread.create thread.reattach
 save = document.saveDraft document.save
 `);
+group('playbooks.js',`
+home paste edit review detail archive run decision discard stop remove recheck = @value
+load = playbook.list
+playbook-history playbook-run = playbook.get
+playbook-refresh = playbook.list playbook.get
+playbook-clear-input playbook-home playbook-copy playbook-open = @view
+playbook-new playbook-edit playbook-import playbook-step playbook-add playbook-up playbook-down playbook-remove-step playbook-cancel playbook-discard playbook-continue playbook-remove = @form
+playbook-paste playbook-review = playbook.preview
+playbook-save = playbook.save
+playbook-remove-confirm = playbook.remove
+playbook-start = playbook.start
+playbook-record playbook-skip playbook-reopen playbook-stop = playbook.get
+playbook-stop-confirm = playbook.get playbook.stop
+playbook-decide = playbook.get playbook.decide
+`);
 group('adaptive-knowledge.js','load = context.list graph.neighbors');
 group('adaptive.js','review_checks review_repair review_budget = @value');
 group('adaptive-work.js',`
@@ -512,6 +538,8 @@ group('Studio',`
 /adaptive = @view @protocol
 /goal = work.get document.create goal.options goal.resourcePreview goal.resourceSave goal.resourceForget goal.get goal.brief goal.open goal.preview goal.revise goal.start goal.stop goal.resume goal.pause goal.decide goal.report
 /goals = goal.list
+/playbooks = work.get playbook.list
+/playbook = work.get playbook.list playbook.get playbook.preview playbook.save playbook.remove playbook.start playbook.decide playbook.stop
 /context-map = context.revisionPreview context.revisionApply context.revisionStatus context.revisionStop context.list context.preview context.apply context.scanPreview context.scanApply context.import context.trackStop context.remove
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel
@@ -587,6 +615,7 @@ const componentPolicies=[
   ['AdaptiveDelivery.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift DeliveryCorrelation.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
   ['AdaptiveMap.swift','Explore project sources and review bounded revision observations','authorized snapshots, local source grants, selected loopback bridge and reviewed Chat evidence','recheck source revisions and review excerpts before a new selection'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],
+  ['PrivatePlaybooks.swift playbooks.js studio-playbooks.ts','Set up and review a private playbook','current private project, task session, frozen steps and checked evidence','inspect the latest decisions and explicitly reopen stale steps'],
   ['AdaptiveWorkspace.swift GoalCriteriaEditor.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Review goals, selected MCP text, context sources, skills and deliveries','selected project, work session, reviewed local resource or provider input','reopen the selected item and reconcile its revision'],
   ['AssistantHome.swift PrivateCommands.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
   ['EngineeringJourney.swift EngineeringProposal.swift engineering.js journey.js studio-journey.ts','Review an engineering stage or a proposed change','current work session and approved inputs','read stage status and saved draft revision'],

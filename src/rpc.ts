@@ -12,6 +12,7 @@ import {panelGuide} from './panel-guidance.ts';
 import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
 import {goalReport} from './goals/report.ts';
 import {goals} from './goals/index.ts';
+import {playbook} from './playbooks.ts';
 import {delivery} from './delivery/index.ts';
 import {sensitiveModelInput} from './source-checks.ts';
 import {typeCheck,typeRepair} from './delivery/typecheck.ts';
@@ -182,7 +183,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   function remove(p:string){
     purgeCatalog(db,p);
     db.prepare('DELETE FROM claim_basis WHERE claim_id IN (SELECT id FROM claims WHERE project_id=?)').run(p);
-    for(const name of ['adaptive_goal_heads','adaptive_skill_events','adaptive_delivery_reversals','adaptive_delivery_events','incoming_inputs','incoming_receipts','engineering_journey_events','guide_templates','private_preferences','source_drafts','source_entries','claim_heads','documents','flow_basis','flow_draft','drafts','checkpoints','sessions','tasks','work_items','lab_evidence',
+    for(const name of ['adaptive_goal_heads','adaptive_skill_events','adaptive_delivery_reversals','adaptive_delivery_events','incoming_inputs','incoming_receipts','private_playbook_runs','private_playbook_templates','engineering_journey_events','guide_templates','private_preferences','source_drafts','source_entries','claim_heads','documents','flow_basis','flow_draft','drafts','checkpoints','sessions','tasks','work_items','lab_evidence',
       'lab_reports','lab_projects','approvals','claims','project_knowledge','evidence_policy','git_identity','root_identity','sync_outbox','device_events'])
       db.prepare('DELETE FROM '+name+' WHERE project_id=?').run(p);
     db.prepare('DELETE FROM projects WHERE id=?').run(p);
@@ -313,9 +314,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(root&&prior&&prior.identity!==root)fail(409,'The mapped directory changed. Review a separate source for this location.');
     return source;
   }
-  function mapped(projectId:string,contextId:string){
+  function mapped(projectId:string,contextId:string,research=false){
     const context=projectContext(db,projectId,actor,contextId);
-    return context.evidence(true,true).map(row=>({...row,complete:!row.partial,read:()=>{
+    return context.evidence(true,research).map(row=>({...row,complete:!row.partial,read:()=>{
       const hit=context.read(row.id);
       if(!hit||hit.revision!==row.revision)stale();
       return hit.text as string;
@@ -330,7 +331,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   }
   const researchAccess={
     issue,resolve,drop:(key:string)=>{handles.delete(key)},
-    verify:(turn:ResearchTurn,contextId:string,p?:string)=>verifyResearchBasis(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId))
+    verify:(turn:ResearchTurn,contextId:string,p?:string)=>verifyResearchBasis(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId,true))
   };
   const researchSources=privateConnectors({...researchAccess,settings:()=>!team?workModels?.goalCatalog?.():undefined});
   const direct=directResearch({...researchAccess,settings:()=>!team?workModels?.goalCatalog?.():undefined});
@@ -369,7 +370,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       resolve(contextId,'context','');
       if(resolve(turnId,'research',contextId)!==turn)stale();
       const eligible=()=>eligibleResearchProjects(p);
-      const snapshot=(key:string)=>mapped(key,contextId);
+      const snapshot=(key:string)=>mapped(key,contextId,true);
       // Reprojection verifies the saved heads and every previously
       // consulted map as part of the same read.
       const result=research(db,actor,'research.recheck',{mode:turn.mode},p,eligible,snapshot,turn,()=>turnId);
@@ -402,7 +403,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       resolve(contextId,'context','');
       if(resolve(turnId,'research',contextId)!==turn||turn.filter!==p||
          digest(advisor.route()??null)!==routePin||(answering?turn.answerBasis:turn.reviewBasis)!==expectedBasis)stale();
-      verifyReviewedResearch(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId));
+      verifyReviewedResearch(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId,true));
     };
     try{
       let rejected=false;
@@ -601,12 +602,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         if(!previous||previous.filter!==p)missing();
         researchSources.current(previous as ResearchTurn);
         direct.current(previous as ResearchTurn);
-        verifyResearchBasis(db,actor,previous as ResearchTurn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId));
+        verifyResearchBasis(db,actor,previous as ResearchTurn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId,true));
         return {current:true};
       }
       if(op==='research.review'||op==='research.select'||op==='research.answer'||op==='research.cancel')missing();
       const result:Data=research(db,actor,op,a,p,()=>eligibleResearchProjects(p),
-        key=>mapped(key,contextId),previous as Parameters<typeof research>[7],t=>issue('research',contextId,t,15*60_000));
+        key=>mapped(key,contextId,true),previous as Parameters<typeof research>[7],t=>issue('research',contextId,t,15*60_000));
       if(previous){
         stopResearch(a.turnId);
         direct.end(a.turnId,previous as ResearchTurn);
@@ -683,6 +684,14 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(a.previewDigest!==saved.previewDigest||Date.now()>=saved.expiresAt||
          inspectGoalOptions(p,a,rid,context).basis!==saved.basis)stale();
       return goals(db,p,ctx,()=>mapped(p,contextId)).changeResource(a,saved.copy);
+    }
+    if(op.startsWith('playbook.')){
+      requireOwner();
+      if(!canUseFiles(p))missing();
+      return playbook(db,{...ctx,checkoutGeneration:info.checkoutGeneration},op,a,{
+        goals:()=>goals(db,p,ctx,()=>mapped(p,contextId)).playbookGoals(),
+        journey:stages=>currentJourneyApprovals(db,ctx,stages)
+      });
     }
     if(op.startsWith('goal.'))return goals(db,p,ctx,()=>mapped(p,contextId)).handle(op,a);
     if(op.startsWith('skill.'))return skills(db,p,ctx).handle(op,a);
@@ -1694,9 +1703,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(isStagedResearch(prior)&&prior.projectId!==projectId)missing();
       const {result,next}=await stagedResearch(q.input,projectId,prior as ResearchTurn|StagedResearchTurn,{
         readBoard:()=>device.board(projectId,'list',{},randomUUID(),contextId,false,checkAccess),
-        checkPrivate:seed=>verifyResearchBasis(db,actor,seed,()=>eligibleResearchProjects(seed.filter),key=>mapped(key,contextId),true),
+        checkPrivate:seed=>verifyResearchBasis(db,actor,seed,()=>eligibleResearchProjects(seed.filter),key=>mapped(key,contextId,true),true),
         searchPrivate:(seed,request)=>followPrivateResearch(db,actor,seed,request,
-          ()=>eligibleResearchProjects(seed.filter),key=>mapped(key,contextId)),
+          ()=>eligibleResearchProjects(seed.filter),key=>mapped(key,contextId,true)),
         checkAccess
       }).catch(error=>{
         if(error?.code==='STALE_REVISION'||error?.code==='NOT_AVAILABLE')handles.delete(turnId);

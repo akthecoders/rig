@@ -247,6 +247,7 @@ final class AdaptivePanelVoice {
     private let selection:AdaptiveSelection
     private let destination:AdaptivePage
     private let pressedWindow:ObjectIdentifier?
+    private let pressedFrame:CGRect?
     let voice = NativeVoice()
     let interaction:Bool
     private(set) var presented = true
@@ -318,10 +319,10 @@ final class AdaptivePanelVoice {
               PanelAudioRoute(m.voice) == route, !m.profileID.isEmpty, !m.context.isEmpty,
               let selected = AdaptiveSelection(projects:m.projects,filter:m.activeProject,
                                                 taskProject:owner.work && m.selected ? m.source : nil),
-              let sheet = NSApp.keyWindow,
+              let sheet = NSApp.keyWindow, !sheet.inLiveResize,
               owner.directSheet(sheet,request:nil,page:owner.page,selection:selected),
               let original = Self.selected(owner,in:sheet) else { return nil }
-        let session = AdaptivePanelVoice(request:nil,selection:selected,page:owner.page,window:ObjectIdentifier(sheet),
+        let session = AdaptivePanelVoice(request:nil,selection:selected,page:owner.page,window:sheet,
                                          model:m,route:route,remaining:1,cleanup:Task {},interaction:false)
         session.original = original
         if let preview {
@@ -338,12 +339,13 @@ final class AdaptivePanelVoice {
         return session
     }
 
-    private init(request:CommandPanelRequest?,selection:AdaptiveSelection,page:AdaptivePage,window:ObjectIdentifier?,
+    private init(request:CommandPanelRequest?,selection:AdaptiveSelection,page:AdaptivePage,window:NSWindow?,
                  model:RigState,route:PanelAudioRoute,remaining:Int,cleanup:Task<Void,Never>,interaction:Bool) {
         self.request = request
         self.selection = selection
         destination = page
-        pressedWindow = window
+        pressedWindow = window.map(ObjectIdentifier.init)
+        pressedFrame = window?.frame
         self.route = route
         self.cleanup = cleanup
         self.model = model
@@ -359,10 +361,11 @@ final class AdaptivePanelVoice {
     }
 
     private func owns(_ client:AdaptiveClient,_ window:NSWindow) -> Bool {
-        guard client.directSheet(window,request:request,page:destination,selection:selection) else { return false }
+        guard !window.inLiveResize, client.directSheet(window,request:request,page:destination,selection:selection) else { return false }
         if let pressedWindow {
             let m = client.model
-            return pressedWindow == ObjectIdentifier(window) && m.capabilities.contains("panelEvidence.v1") &&
+            return pressedWindow == ObjectIdentifier(window) && pressedFrame == window.frame &&
+                m.capabilities.contains("panelEvidence.v1") &&
                 PanelAudioRoute(m.voice) == route && m.voice.idle && !m.voice.conversing &&
                 m.guide.voice.idle && !m.guide.voice.conversing && Self.microphoneAvailable()
         }
@@ -433,7 +436,7 @@ final class AdaptivePanelVoice {
               !m.profileID.isEmpty, !m.context.isEmpty, m.body.isEmpty, m.webGuide.attachmentID == nil,
               let selection = AdaptiveSelection(projects:m.projects,filter:m.activeProject,
                                                 taskProject:owner.work && m.selected ? m.source : nil),
-              let window = NSApp.keyWindow, let content = window.contentView,
+              let window = NSApp.keyWindow, !window.inLiveResize, let content = window.contentView,
               owner.directSheet(window,request:nil,page:owner.page,selection:selection) else { return nil }
         let project = privatePresentationProject(m.projects,id:owner.project)
         let access = [m.profileID,selection.generation,project?.str("localRevision") ?? "",
@@ -572,19 +575,19 @@ final class AdaptivePanelVoice {
         return VisibleChoices(evidence:evidence,buttons:buttons,expanded:expanded,highlighted:highlighted)
     }
 
-    // A task revision can stay unchanged while another client updates a
-    // checklist or a delivery. Recheck its own review identity locally. No
+    // A task revision can stay unchanged while sources are withdrawn or a
+    // checklist or delivery changes. Recheck its own identity locally. No
     // document, file, decision text or service identifier enters guidance.
     static func validateSummary(_ client:AdaptiveClient) async throws {
-        if client.page == .research { return }
         guard !Task.isCancelled, client.current, !client.busy, !client.orientation.blocked,
-              let window = NSApp.keyWindow, client.owns(window),
+              let window = NSApp.keyWindow, !window.inLiveResize, client.owns(window),
               case .summary(let original)? = selected(client,in:window),
               let header = client.orientation.summaries.allObjects.compactMap({ $0 as? PanelVoiceMarker.Marker })
                 .first(where:{ $0.selectionID == original && $0.window === window }),
               let check = header.recheck, try await check(client),
               !Task.isCancelled, client.current, !client.busy, !client.orientation.blocked,
-              window === NSApp.keyWindow, selected(client,in:window) == .summary(original) else { throw CancellationError() }
+              window === NSApp.keyWindow, !window.inLiveResize,
+              selected(client,in:window) == .summary(original) else { throw CancellationError() }
     }
 
     private func validateSelection(_ client:AdaptiveClient) async throws {
@@ -883,6 +886,12 @@ final class AdaptivePanelVoice {
         }
     }
 
+    func resizing(_ window:NSWindow?) {
+        guard let window, window === sheet || pressedWindow == ObjectIdentifier(window) else { return }
+        interrupted = .view
+        stop()
+    }
+
     func stop() {
         guard presented else { return }
         if let interrupted, let client, client.panelVoice === self {
@@ -1008,6 +1017,7 @@ struct PanelVoiceBar: View {
         .onDisappear { session.stop() }
         .onChange(of:client.busy) { _,busy in if busy && session.running { session.stop() } }
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { session.losing($0.object as? NSWindow) }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.willStartLiveResizeNotification)) { session.resizing($0.object as? NSWindow) }
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.willBeginSheetNotification)) { session.losing($0.object as? NSWindow) }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willResignActiveNotification)) { _ in session.stop() }
     }

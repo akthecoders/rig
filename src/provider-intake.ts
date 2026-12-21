@@ -1,4 +1,4 @@
-import {digest, fail, isRecord, only, type Data} from './contracts.ts';
+import {digest, fail, isRecord, only, type Data, type ObservationPrecision} from './contracts.ts';
 import {checkSignalScope,projectSignal,type SignalLink,type SignalScope} from './incident-signals.ts';
 import {incidentInstant} from './incident-time.ts';
 export {incidentInstant};
@@ -43,6 +43,27 @@ export function matchesEventType(eventType:string,scope:{type?:string;types?:str
 }
 
 export type ProviderObservation = {event:Data;occurrence:string;reportedAt:string;signal?:SignalLink};
+
+// The webhook's event ID and the incident ID are different identities.
+// Optional explicit references must agree with the selected record. Never
+// inspect human-facing links or use any of these fields as a destination.
+export function consistentPagerIdentity(incident:Data,event?:Data){
+  const {id,service}=incident;
+  if(!isRecord(service)||typeof id!=='string'||typeof service.id!=='string')return false;
+  if(event?.resource_id!==undefined&&event.resource_id!==id)return false;
+  for(const row of [event,incident,service]){
+    if(!row)continue;
+    if(row.incident_id!==undefined&&row.incident_id!==id||
+      row.service_id!==undefined&&row.service_id!==service.id)return false;
+  }
+  // The existing occurrence key has no region. Only the supported US API
+  // namespace can supply explicit incident or service identities. Older
+  // webhooks can omit these links, so a match cannot attest to region.
+  const api='https://api.pagerduty.com';
+  return (incident.self===undefined||incident.self===api+'/incidents/'+id)&&
+    (service.self===undefined||service.self===api+'/services/'+service.id);
+}
+
 function pagerDutyObservation(webhook:unknown): ProviderObservation {
   if (!isRecord(webhook) || !isRecord(webhook.event)) invalidWebhook();
   const {id, occurred_at, event_type, resource_type, data} = webhook.event;
@@ -51,7 +72,8 @@ function pagerDutyObservation(webhook:unknown): ProviderObservation {
       typeof id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id) ||
       typeof data.id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(data.id) ||
       !isRecord(data.service) || data.service.type!=='service_reference' ||
-      typeof data.service.id!=='string' || !servicePattern.test(data.service.id)) invalidWebhook();
+      typeof data.service.id!=='string' || !servicePattern.test(data.service.id) ||
+      !consistentPagerIdentity(data,webhook.event)) invalidWebhook();
   const urgency = data.urgency;
   if (urgency!==undefined && urgency!=='high' && urgency!=='low') invalidWebhook();
   const time = incidentInstant(occurred_at);
@@ -120,10 +142,11 @@ function alertObservations(webhook:Data,scope?:Scope){
 
 // Nonmatching rows need only unambiguous routing metadata. Their private
 // descriptions, timestamps and incident bodies are irrelevant to this lease.
-export function enrolledProviderObservations(format:ProviderFormat,webhook:Data,scope:Scope){
+export function enrolledProviderObservations(format:ProviderFormat,webhook:Data,scope:Scope,exact?:ObservationPrecision){
   providerFeedFormat(format,scope);
   let evidence:unknown[]=[];
   if(scope.instance!==undefined){
+    exact?.(webhook,['version']);
     const enriched=webhook.version===2;
     only(webhook,enriched?'version instance webhook evidence':'version instance webhook');
     if(!enriched&&webhook.version!==1||typeof webhook.instance!=='string'||!instancePattern.test(webhook.instance)||!isRecord(webhook.webhook))
@@ -135,6 +158,7 @@ export function enrolledProviderObservations(format:ProviderFormat,webhook:Data,
     }
     webhook=webhook.webhook;
   }
+  if(format==='alertmanager-v4')exact?.(webhook,['truncatedAlerts']);
   const batch=format==='alertmanager-v4'?alertObservations(webhook,scope):enrolledPager(webhook,scope);
   if(!batch.observations.length||!evidence.length)return batch;
   const pages=[...batch.observations];
@@ -146,6 +170,11 @@ export function enrolledProviderObservations(format:ProviderFormat,webhook:Data,
         digest(['pagerduty.incident.v1',row.source,row.occurrence]):invalidWebhook();
     const page=pages.find(observation=>observation.occurrence===occurrence);
     if(!page){batch.filtered++;continue}
+    if(row.kind==='metrics'){
+      const fields=['value','samples','windowSeconds'];
+      exact?.(row,fields);
+      if(isRecord(row.baseline))exact?.(row.baseline,fields);
+    }else if(row.kind==='logs')exact?.(row,['count','windowSeconds']);
     const signal=projectSignal(row,incidentInstant,scope.instance!,occurrence);
     const event={...page.event,id:digest(['native-evidence.v1',occurrence,signal.id]),data:{...page.event.data,
       inputs:[{kind:signal.kind,text:signal.text}]}};

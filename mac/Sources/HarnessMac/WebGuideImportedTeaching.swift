@@ -22,6 +22,7 @@ struct WebGuideImportedTeaching: View {
         let steps: [WebGuideImportedAnchor]
         let history: [WebGuideProcedureRevision]
         var id: String { templateId }
+        var summary: String { name+" · Revision "+revision+" · "+String(id.prefix(8)) }
     }
     private struct Remap: Equatable {
         let position: Int
@@ -74,6 +75,8 @@ struct WebGuideImportedTeaching: View {
     @State private var templates: [SavedProcedure] = []
     @State private var selectedTemplate = ""
     @State private var procedureName = ""
+    @State private var unconfirmedSave = false
+    @State private var matchingSaves: [SavedProcedure] = []
     @State private var operation = UUID()
     @State private var listing = UUID()
     @State private var checking = false
@@ -164,13 +167,7 @@ struct WebGuideImportedTeaching: View {
         .privacySensitive()
         .task { await refreshTemplates() }
         .task {
-            canvas.onSelection = { presentation, target in
-                guard mapped == nil, tableRun == nil else { return }
-                let ticket = operation
-                Task { @MainActor in
-                    if operation == ticket { await focus(target,on:presentation) }
-                }
-            }
+            canvas.onSelection = { presentation, target in requestFocus(target,on:presentation) }
             await canvas.install()
         }
         .background(PrivateWindow(onDeactivate: { if selection == nil { finish() } }).accessibilityHidden(true))
@@ -183,8 +180,8 @@ struct WebGuideImportedTeaching: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in finish() }
         .onDisappear { clear() }
         .onChange(of: foreground) { _, active in if !active { stopReading() } }
-        .onChange(of: model.taskTab) { _,_ in stopReading() }
-        .onChange(of: model.activeProject) { _,_ in stopReading() }
+        .onChange(of: model.taskTab) { _,_ in contextChanged() }
+        .onChange(of: model.activeProject) { _,_ in contextChanged() }
         .onChange(of: pageID) { _,_ in stopReading() }
         .onChange(of: mapped.map { isCurrentMapping($0) }) { _,valid in
             if valid == false, let mapped { stopMapping(mapped,"The reviewed view changed. Replay stopped.") }
@@ -198,6 +195,12 @@ struct WebGuideImportedTeaching: View {
         guard let readConsent else { return }
         readConsent.revoke()
         self.readConsent = nil
+    }
+
+    private func contextChanged() {
+        stopReading()
+        if let spoken { closeVoice(spoken) }
+        if replayPosition != nil { interruptReplay("The active view changed. Review the procedure again.") }
     }
 
     private func readReview(_ consent:GuidePageReadConsent) -> some View {
@@ -246,8 +249,7 @@ struct WebGuideImportedTeaching: View {
         guard let index = review.position, review.steps.indices.contains(index) else { return .noReplay }
         if command == .stopReplay {
             closeVoice(review)
-            endReplay()
-            status = "Replay stopped."
+            interruptReplay("Replay stopped.")
             return nil
         }
         let step = review.steps[index]
@@ -257,11 +259,9 @@ struct WebGuideImportedTeaching: View {
             await run(step,at:index,presentation:targetPage.presentation)
             return nil
         }
-        if let origin = review.origin {
-            guard await currentOrigin(origin,at:index,ticket:review.operation,permitted:{ isCurrent(review) }) else {
-                closeVoice(review)
-                return nil
-            }
+        guard await currentOrigin(review.origin,at:index,ticket:review.operation,permitted:{ isCurrent(review) }) else {
+            closeVoice(review)
+            return nil
         }
         guard isCurrent(review), let row = fit.rows.first(where:{ $0.id == index && $0.step == step }) else { return nil }
         return .step(index + 1,review.steps.count,step.role,row.state)
@@ -383,17 +383,36 @@ struct WebGuideImportedTeaching: View {
             }.frame(maxHeight: 120)
             HStack {
                 Button("Use in this view") { keepDemonstration() }.disabled(!available)
-                Button("Undo last highlight") { undoHighlight() }.disabled(!available || demonstration.isEmpty)
-                if demonstration.count < 8 {
-                    Button("Continue recording") { reviewing = false; recording = true }.disabled(!available)
+                if !unconfirmedSave {
+                    Button("Undo last highlight") { undoHighlight() }.disabled(!available || demonstration.isEmpty)
+                    if demonstration.count < 8 {
+                        Button("Continue recording") { reviewing = false; recording = true }.disabled(!available)
+                    }
                 }
                 Button("Discard", action: discardDemonstration).disabled(!available)
             }
-            TextField("Private procedure name", text: $procedureName).disabled(checking)
-            Button("Save reviewed private procedure") { Task { await saveDemonstration() } }
-                .disabled(!available || procedureName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Text("Saves the name, page IDs and target fingerprints in the active private task session.")
-                .font(.caption).foregroundStyle(.secondary)
+            TextField("Private procedure name", text: $procedureName).disabled(checking || unconfirmedSave)
+            if unconfirmedSave {
+                Button("Check saved procedures") { Task { await checkUnconfirmedSave() } }
+                    .disabled(!available).accessibilityIdentifier("rig.imported.checkSave")
+                if !matchingSaves.isEmpty {
+                    Picker("Review a matching saved procedure",selection:Binding(get:{ "" },set:{ id in
+                        guard available, unconfirmedSave, let match = matchingSaves.first(where:{ $0.id == id }),
+                              templates.contains(match), match.steps == demonstration else { return }
+                        discardDemonstration()
+                        selectedTemplate = id
+                        status = "Matching steps selected. Recheck the revision before replaying."
+                    })) {
+                        Text("Choose a procedure").tag("")
+                        ForEach(matchingSaves) { match in Text(verbatim:match.summary).tag(match.id) }
+                    }.disabled(!available)
+                }
+            } else {
+                Button("Save reviewed private procedure") { Task { await saveDemonstration() } }
+                    .disabled(!available || procedureName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Text("Saves the name, page IDs and target fingerprints in the active private task session.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         } else if let remap {
             replacementControls(remap)
         } else if let index = replayPosition, lesson.indices.contains(index) {
@@ -421,10 +440,10 @@ struct WebGuideImportedTeaching: View {
                         status = ""
                     }.disabled(!available || pages.isEmpty).accessibilityIdentifier("rig.imported.correctStep")
                 }
-                Button("Stop replay") { endReplay(); status = "Replay stopped." }
+                Button("Stop replay") { interruptReplay("Replay stopped.") }
             }
         } else if removing, let saved {
-            Text("Remove the saved procedure \(saved.name) and its revision history?")
+            Text("Remove the saved procedure \(saved.summary) and its revision history?")
             HStack {
                 Button("Remove private procedure", role: .destructive) { Task { await remove(saved) } }.disabled(!available)
                 Button("Cancel") { removing = false }
@@ -450,7 +469,7 @@ struct WebGuideImportedTeaching: View {
                         status = ""
                     })) {
                         Text("Choose a procedure").tag("")
-                        ForEach(templates) { template in Text(verbatim: template.name).tag(template.id) }
+                        ForEach(templates) { template in Text(verbatim:template.summary).tag(template.id) }
                     }.disabled(!available)
                 }
                 Button(saved == nil ? "Reload procedures" : "Recheck saved revision") {
@@ -462,6 +481,8 @@ struct WebGuideImportedTeaching: View {
                     Button("Choose pages for one replay…") { chooseMapping(saved) }
                         .disabled(!available || !canvas.ready || canvas.unavailable)
                         .accessibilityIdentifier("rig.imported.choosePages")
+                    Text("Choose pages to check expected labels after individual steps. These checks apply only to this replay.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 WebGuideProcedureReview(review:fit,revision:saved?.revision,history:saved?.history ?? [])
                     .id(selectedTemplate + "/" + (saved?.revision ?? "local"))
@@ -587,7 +608,7 @@ struct WebGuideImportedTeaching: View {
         } else {
             if let page, page.id == original.pageID, case let .replacement(target) = recovery(for: original) {
                 Button("Highlight suggestion · \(target.label)") {
-                    Task { await focus(target, on: page.presentation) }
+                    requestFocus(target,on:page.presentation)
                 }.disabled(!available)
             }
             Text("Click a replacement \(original.role.rawValue) on a reviewed page to inspect it.")
@@ -726,9 +747,21 @@ struct WebGuideImportedTeaching: View {
         status = "Select targets in the imported pages."
     }
 
-    private func focus(_ target: WebGuideImportedPage.Target, on presentation: UUID) async {
+    private func requestFocus(_ target: WebGuideImportedPage.Target, on presentation: UUID) {
         guard available, !reviewing, !removing, pendingPages.isEmpty, replayPosition == nil || remap != nil,
-              let page, page.presentation == presentation else { return }
+              page?.presentation == presentation else { return }
+        let ticket = operation, event = canvas.unreviewedEvent
+        let correction = remap, teaching = recording, steps = demonstration
+        Task { @MainActor in
+            guard operation == ticket, canvas.unreviewedEvent == event, remap == correction,
+                  recording == teaching, demonstration == steps else { return }
+            await focus(target,on:presentation,event:event)
+        }
+    }
+
+    private func focus(_ target: WebGuideImportedPage.Target, on presentation: UUID, event: UUID) async {
+        guard available, !reviewing, !removing, pendingPages.isEmpty, replayPosition == nil || remap != nil,
+              let page, page.presentation == presentation, canvas.unreviewedEvent == event else { return }
         remap?.replacement = nil
         let anchor = WebGuideImportedAnchor(pageID: page.id, target: target)
         guard anchor.resolve(in: pages) == target else {
@@ -750,14 +783,26 @@ struct WebGuideImportedTeaching: View {
         }
         let ticket = operation
         checking = true
-        defer { if operation == ticket { checking = false } }
-        if let observedRemap, let origin = observedRemap.procedure {
-            guard await currentOrigin(origin,at:observedRemap.position,ticket:ticket), remap == observedRemap else { return }
+        defer {
+            if operation == ticket {
+                checking = false
+                if foreground, canvas.unreviewedEvent != event {
+                    status = "The selection changed during review. Choose the target again."
+                }
+            }
         }
-        let shown = await canvas.highlight(target, on: page, permitted: {
-            foreground && operation == ticket && self.page?.presentation == presentation && remap == observedRemap
-        })
-        guard foreground, operation == ticket else { return }
+        // A second click during a procedure lookup invalidates the first
+        // even before the canvas has issued a highlight observation.
+        @MainActor func current() -> Bool {
+            !Task.isCancelled && foreground && operation == ticket && self.page?.presentation == presentation &&
+                remap == observedRemap && canvas.unreviewedEvent == event
+        }
+        if let observedRemap {
+            guard await currentOrigin(observedRemap.procedure,at:observedRemap.position,ticket:ticket,permitted:current) else { return }
+        }
+        guard current() else { return }
+        let shown = await canvas.highlight(target, on: page, permitted: current)
+        guard current() else { return }
         guard shown, let observation = canvas.observation, observation.target == target,
               observation.matches(canvas.observation, on: page), self.page?.presentation == presentation,
               remap == observedRemap else { status = "The page could not verify the highlighted target."; return }
@@ -772,6 +817,8 @@ struct WebGuideImportedTeaching: View {
     }
 
     private func discardDemonstration() {
+        unconfirmedSave = false
+        matchingSaves = []
         recording = false
         reviewing = false
         demonstration = []
@@ -797,6 +844,7 @@ struct WebGuideImportedTeaching: View {
     private func beginReplay(_ procedure: SavedProcedure?) {
         guard available, replayPosition == nil, procedure == saved, selectedTemplate == (procedure?.id ?? ""),
               !(procedure?.steps ?? localLesson).isEmpty else { return }
+        operation = UUID()
         replayOrigin = procedure
         replayPosition = 0
         status = ""
@@ -810,20 +858,40 @@ struct WebGuideImportedTeaching: View {
         remap = nil
     }
 
+    private func interruptReplay(_ message:String) {
+        operation = UUID()
+        checking = false
+        endReplay()
+        if foreground, canvas.ready, let page { canvas.show(page,resetHighlight:true) }
+        status = message
+    }
+
     private func updateDrift() {
         observedDrift = replayPosition.map { !lesson.indices.contains($0) || lesson[$0].resolve(in: pages) == nil } ?? false
     }
 
-    private func currentOrigin(_ origin: SavedProcedure, at index: Int, ticket: UUID, permitted: () -> Bool = { true }) async -> Bool {
-        let current = try? await readTemplates()
-        guard !Task.isCancelled, permitted(), foreground, operation == ticket, replayPosition == index,
-              replayOrigin == origin else { return false }
-        guard let current, saved == origin, current.contains(origin) else {
-            endReplay()
-            templates = current ?? []
+    private func currentOrigin(_ origin: SavedProcedure?, at index: Int, ticket: UUID,
+                               permitted: @MainActor () -> Bool = { true }) async -> Bool {
+        @MainActor func current() -> Bool {
+            !Task.isCancelled && permitted() && foreground && operation == ticket && replayPosition == index &&
+                replayOrigin == origin && saved == origin && selectedTemplate == (origin?.id ?? "")
+        }
+        guard current() else { return false }
+        do {
+            try await verifyImportedScope { current() }
+        } catch {
+            if current() { interruptReplay("The private task or project could not be verified. Reopen the task before replaying.") }
+            return false
+        }
+        guard current() else { return false }
+        guard let origin else { return true }
+        let latest = try? await readTemplates()
+        guard current() else { return false }
+        guard latest?.contains(origin) == true else {
+            templates = latest ?? []
             selectedTemplate = ""
-            status = current == nil ? "The saved procedure could not be verified. Reload procedures." :
-                "The saved procedure changed or was removed. Select its current revision before continuing."
+            interruptReplay(latest == nil ? "The saved procedure could not be verified. Reload procedures." :
+                "The saved procedure changed or was removed. Select its current revision before continuing.")
             return false
         }
         return true
@@ -832,30 +900,39 @@ struct WebGuideImportedTeaching: View {
     private func run(_ reviewed: WebGuideImportedAnchor, at index: Int, presentation: UUID?) async {
         guard available, replayPosition == index, lesson.indices.contains(index), lesson[index] == reviewed,
               let presentation, !observedDrift, remap == nil else { return }
-        let ticket = operation
+        let ticket = operation, origin = replayOrigin, event = canvas.unreviewedEvent
         checking = true
         defer { if operation == ticket { checking = false } }
-        if let origin = replayOrigin {
-            guard await currentOrigin(origin,at:index,ticket:ticket) else { return }
-        } else if !selectedTemplate.isEmpty { endReplay(); return }
+        guard await currentOrigin(origin,at:index,ticket:ticket) else { return }
+        guard canvas.unreviewedEvent == event else { interruptReplay("The display changed. Review the procedure again."); return }
         guard foreground, !observedDrift, let target = reviewed.resolve(in: pages),
               let page = pages.first(where: { $0.id == reviewed.pageID && $0.presentation == presentation }) else {
             updateDrift()
             return
         }
         pageID = reviewed.pageID
-        let shown = await canvas.highlight(target, on: page, permitted: {
-            foreground && operation == ticket && replayPosition == index && self.page?.presentation == page.presentation
-        })
+        let permitted = { @MainActor in
+            foreground && operation == ticket && replayPosition == index && self.page?.presentation == page.presentation &&
+                replayOrigin == origin && canvas.unreviewedEvent == event && !Task.isCancelled
+        }
+        let shown = await canvas.highlight(target, on: page, permitted: permitted)
         guard foreground, operation == ticket, replayPosition == index else { return }
         guard shown, self.page?.presentation == page.presentation, let observation = canvas.observation,
               observation.target == target, observation.matches(canvas.observation, on: page)
             else { status = "The page could not verify the highlighted target. Replay paused."; return }
+        // Loading another page may suspend for several seconds. A highlight
+        // only counts while the reviewed procedure and display still match.
+        guard await currentOrigin(origin,at:index,ticket:ticket) else { return }
+        guard permitted(), await canvas.verify(observation,on:page,permitted:permitted), permitted() else {
+            if operation == ticket { interruptReplay("The highlighted display changed. Review the procedure again.") }
+            return
+        }
         if lesson.indices.contains(index + 1) {
             replayPosition = index + 1
             updateDrift()
         } else { endReplay() }
-        status = replayPosition == nil ? "All reviewed targets highlighted." : "Review the next target before highlighting it."
+        status = replayPosition == nil ? "All reviewed targets highlighted in offline copies. No site actions or result checks ran." :
+            "Review the next target before highlighting it."
     }
 
     private func saveRemap(_ review: Remap) async {
@@ -866,9 +943,7 @@ struct WebGuideImportedTeaching: View {
         let ticket = operation
         checking = true
         defer { if operation == ticket { checking = false } }
-        if let origin = review.procedure {
-            guard await currentOrigin(origin,at:review.position,ticket:ticket), remap == review else { return }
-        }
+        guard await currentOrigin(review.procedure,at:review.position,ticket:ticket), remap == review else { return }
         let verified = await canvas.verify(observed, on: page, permitted: {
             foreground && operation == ticket && self.page?.presentation == page.presentation &&
                 remap == review && replayPosition == review.position && saved == review.procedure
@@ -912,8 +987,17 @@ struct WebGuideImportedTeaching: View {
 
     private func readTemplates() async throws -> [SavedProcedure] {
         let value = try await model.rpc("guide.template.list", ["kind": "imported"], scoped: true)
-        let rows = try JSONSerialization.data(withJSONObject: value.rows("templates"))
-        return try JSONDecoder().decode([SavedProcedure].self, from: rows)
+        // A missing or malformed list cannot establish that a save is absent.
+        guard let rows = value["templates"] as? [Record], rows.count <= 20 else { throw BridgeError.failed }
+        let result = try JSONDecoder().decode([SavedProcedure].self,from:JSONSerialization.data(withJSONObject:rows))
+        guard Set(result.map(\.id)).count == result.count else { throw BridgeError.failed }
+        for procedure in result {
+            guard UUID(uuidString:procedure.id) != nil, (1...8).contains(procedure.steps.count),
+                  procedure.history.count < 20, procedure.revision == String(procedure.history.count + 1),
+                  procedure.history.enumerated().allSatisfy({ $0.element.revision == String(procedure.history.count - $0.offset) })
+            else { throw BridgeError.failed }
+        }
+        return result
     }
 
     private func refreshTemplates(report: Bool = false, replaying requested: SavedProcedure? = nil) async {
@@ -952,8 +1036,37 @@ struct WebGuideImportedTeaching: View {
         }
     }
 
+    // A lost create receipt cannot be retried as an update. A matching
+    // procedure is evidence of saved steps, not proof of which call wrote it.
+    private func checkUnconfirmedSave() async {
+        guard available, reviewing, unconfirmedSave else { return }
+        let ticket = operation
+        let steps = demonstration
+        let name = procedureName.trimmingCharacters(in:.whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        @MainActor func current() -> Bool {
+            !Task.isCancelled && foreground && operation == ticket && reviewing && unconfirmedSave && demonstration == steps
+        }
+        checking = true
+        matchingSaves = []
+        defer { if operation == ticket { checking = false } }
+        do {
+            try await verifyImportedScope { current() }
+            let latest = try await readTemplates()
+            guard current() else { return }
+            templates = latest
+            selectedTemplate = ""
+            matchingSaves = latest.filter { $0.name == name && $0.steps == steps }
+            unconfirmedSave = !matchingSaves.isEmpty
+            status = unconfirmedSave ?
+                "Found \(matchingSaves.count) current procedures with the same name and steps. Choose one to review. The original save remains unconfirmed." :
+                "No matching current procedure found. Review the name and steps before deciding whether to save again."
+        } catch {
+            if current() { status = "Could not check saved procedures. The save is still unconfirmed." }
+        }
+    }
+
     private func saveDemonstration() async {
-        guard available, reviewing, !demonstration.isEmpty, demonstration.allSatisfy({ $0.resolve(in: pages) != nil }) else { return }
+        guard available, reviewing, !unconfirmedSave, !demonstration.isEmpty, demonstration.allSatisfy({ $0.resolve(in: pages) != nil }) else { return }
         let ticket = operation
         let steps = demonstration
         let name = procedureName.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
@@ -961,6 +1074,7 @@ struct WebGuideImportedTeaching: View {
         listing = request
         checking = true
         defer { if operation == ticket { checking = false } }
+        unconfirmedSave = true
         do {
             let encoded = try JSONEncoder().encode(steps)
             let result = try await model.rpc("guide.template.save", ["kind": "imported", "name": name,
@@ -969,6 +1083,8 @@ struct WebGuideImportedTeaching: View {
             let id = result.str("templateId")
             guard UUID(uuidString:id) != nil, result.str("revision") == "1" else { throw BridgeError.failed }
             let expected = SavedProcedure(templateId:id, revision:"1", name:name, steps:steps, history:[])
+            guard try JSONDecoder().decode(SavedProcedure.self, from:JSONSerialization.data(withJSONObject:result)) == expected
+            else { throw BridgeError.failed }
             discardDemonstration()
             selectedTemplate = ""
             status = "Procedure saved. Checking the saved revision…"
@@ -986,7 +1102,7 @@ struct WebGuideImportedTeaching: View {
             selectedTemplate = id
             status = "Reviewed procedure saved in this private session."
         } catch {
-            if foreground, operation == ticket { status = "The save could not be confirmed. Reopen the view to inspect saved procedures." }
+            if foreground, operation == ticket { status = "The save could not be confirmed. Check saved procedures before saving again." }
         }
     }
 
@@ -1032,6 +1148,8 @@ struct WebGuideImportedTeaching: View {
         templates = []
         selectedTemplate = ""
         procedureName = ""
+        unconfirmedSave = false
+        matchingSaves = []
         removing = false
         demonstration = []
         recording = false

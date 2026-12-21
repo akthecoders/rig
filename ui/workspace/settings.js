@@ -40,7 +40,8 @@ const modelModes={'model-free':'No model routes enabled','local-only':'On-device
 const routeStates={ready:'Enabled',inactive:'Provider disabled for this session',unavailable:'Runtime unavailable',disabled:'Disabled'};
 const idPattern=/^[a-z][a-z0-9-]{0,31}$/;
 const maxProviders=8,maxConnectors=8;
-const recordProviders={github_issue:'GitHub issues',github_pull:'GitHub pull requests',gitlab_issue:'GitLab issues',jira_issue:'Jira Cloud issues'};
+const recordProviders={github_issue:'GitHub issues',github_pull:'GitHub pull requests',gitlab_issue:'GitLab issues',jira_issue:'Jira Cloud issues',
+  confluence_page:'Confluence pages'};
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const options=(values,selected)=>Object.entries(values).map(([value,label])=>
   `<option value="${escape(value)}"${selected===value?' selected':''}>${escape(label)}</option>`).join('');
@@ -62,6 +63,7 @@ let draftGeneration=0;
 // IDs are editable and can temporarily collide with an unrelated provider.
 // Keep row identity out of the wire format, including during a rename.
 const routeOwners=new WeakMap(),modelChoices=new WeakMap(),probes=new WeakMap();
+const sourceOrigins=new WeakMap();
 let diagnosticRequest;
 const cancelDiagnostic=document.createElement('button');
 cancelDiagnostic.type='button';
@@ -131,12 +133,47 @@ function editorState(settings){
 
 function isDirty(){return !!draft&&JSON.stringify(draft)!==original;}
 
+// An alias is editable. Keep a renamed row paired with its original even
+// when a neighbouring row was removed or the record type changed.
+function sourceChanges(config){
+  const changes=[];
+  for(const key of ['connectors','directSources']){
+    const prior=new Set(saved.config[key]??[]);
+    const rows=(config[key]??[]).map((after,index)=>{
+      const before=sourceOrigins.get(draft[key][index]);
+      prior.delete(before);
+      return {before,after};
+    });
+    for(const row of rows){
+      const after=row.after;
+      const before=row.before??[...prior].find(item=>item.id===after.id);
+      if(before){
+        prior.delete(before);
+        if(before.id===after.id&&(key==='connectors'?
+          before.protocol===after.protocol&&before.fixture===after.fixture&&before.url===after.url?.trim():
+          before.provider===after.provider&&before.project===after.project&&before.tenant===after.tenant&&
+            String(before.port)===String(after.port)))continue;
+      }
+      changes.push({key,before,after,action:before?'Changed':'Added'});
+    }
+    for(const before of prior)changes.push({key,before,action:'Removed'});
+  }
+  return changes;
+}
+
 function setSaveState(){
   draftGeneration++;
   const dirty=isDirty();
   els.saveState.dataset.closeState=pending?'pending':saveUnknown?'unknown':dirty?'dirty':'clean';
-  els.saveState.textContent=saveUnknown?'Refresh to inspect the save outcome':pending?'Saving…':refreshing?'Refreshing…':dirty?'Unsaved changes':'Saved';
+  const message=saveUnknown?'Refresh to inspect the save outcome':pending?'Saving…':refreshing?'Refreshing…':dirty?'Unsaved changes':'Saved';
+  if(els.saveState.textContent!==message)els.saveState.textContent=message;
   els.saveState.classList.toggle('dirty',dirty||saveUnknown);
+  const counts=$('#source-counts'),changes=dirty&&!saveUnknown?sourceChanges(draft):[];
+  const summary=changes.length?'Sources · '+['Added','Changed','Removed'].flatMap(action=>{
+    const n=changes.filter(change=>change.action===action).length;
+    return n?[n+' '+action.toLowerCase()]:[];
+  }).join(', '):'';
+  if(counts.textContent!==summary)counts.textContent=summary;
   els.save.disabled=pending||refreshing||saveUnknown||!dirty;
   els.refresh.disabled=pending||refreshing;
   els.config.inert=pending||refreshing;
@@ -146,10 +183,14 @@ function setSaveState(){
 }
 
 function accept(settings){
+  const first=!saved;
   const next=editorState(settings);
   diagnosticRequest?.abort();
   saved=settings;
   draft=next;
+  for(const key of ['connectors','directSources']){
+    draft[key].forEach((source,index)=>sourceOrigins.set(source,saved.config[key][index]));
+  }
   original=JSON.stringify(draft);
   saveUnknown=false;
   els.startup.hidden=true;
@@ -161,6 +202,8 @@ function accept(settings){
   clearSuggestion();
   renderHistory();
   render();
+  if(first&&!window.scrollY)sections.find(({link})=>link.hash===location.hash)?.panel.scrollIntoView();
+  scheduleSection();
 }
 
 async function refresh(){
@@ -386,6 +429,16 @@ $('#route-alternates').onclick=async event=>{
 };
 function probeAvailable(provider){return !!providerSaved(provider)&&saved.active.includes(provider.id);}
 
+function rowTitle(item,kind,index){
+  return item.label?.trim()||item.id?.trim()||'New '+kind+' '+(index+1);
+}
+
+function syncRowTitle(input,item,kind,index){
+  const row=input.closest('.row'),title=rowTitle(item,kind,index);
+  row.querySelector('h3').textContent=title;
+  row.querySelector('button.danger').setAttribute('aria-label','Remove '+kind+' '+title);
+}
+
 function renderProviders(){
   els.addProvider.disabled=draft.providers.length>=maxProviders;
   els.providers.innerHTML=draft.providers.length?draft.providers.map((p,i)=>{
@@ -393,10 +446,11 @@ function renderProviders(){
     const authenticated=persisted&&saved.authenticated.includes(p.id);
     const active=persisted&&saved.active.includes(p.id);
     const data=field=>`data-provider="${i}" data-field="${field}"`;
+    const title=escape(rowTitle(p,'provider',i));
     return `<div class="row" data-provider-row="${i}">
-      <div class="row-head"><h3>${escape(p.label||p.id||'New provider')}</h3>
+      <div class="row-head"><h3>${title}</h3>
         <div class="actions"><small class="status${active?' active':''}">${active?'Enabled for this session':'Disabled in saved settings'}</small>
-          <button type="button" class="button ghost danger" data-remove-provider="${i}" aria-label="Remove provider ${escape(p.label||p.id)}">Remove</button>
+          <button type="button" class="button ghost danger" data-remove-provider="${i}" aria-label="Remove provider ${title}">Remove</button>
         </div>
       </div>
       <div class="grid">
@@ -429,31 +483,34 @@ function renderRecords(){
   els.addDirect.disabled=draft.directSources.length>=maxConnectors;
   els.direct.innerHTML=draft.directSources.length?draft.directSources.map((source,i)=>{
     const data=field=>`data-direct="${i}" data-field="${field}"`;
-    const jira=source.provider==='jira_issue',gitlab=source.provider==='gitlab_issue';
+    const jira=source.provider==='jira_issue',gitlab=source.provider==='gitlab_issue',page=source.provider==='confluence_page';
+    const title=escape(rowTitle(source,'record source',i));
     return `<div class="row">
-      <div class="row-head"><h3>${escape(source.id||'New record source')}</h3>
-        <button type="button" class="button ghost danger" data-remove-direct="${i}" aria-label="Remove record source ${escape(source.id)}">Remove</button>
+      <div class="row-head"><h3>${title}</h3>
+        <button type="button" class="button ghost danger" data-remove-direct="${i}" aria-label="Remove record source ${title}">Remove</button>
       </div>
       <div class="grid">
-        <label>Alias<input ${data('id')} maxlength="32" value="${escape(source.id)}" placeholder="tickets" spellcheck="false" required></label>
+        <label>Alias<input ${data('id')} maxlength="32" value="${escape(source.id)}" placeholder="tickets" spellcheck="false" autocapitalize="none" required></label>
         <label>Record type<select ${data('provider')}>${options(recordProviders,source.provider)}</select></label>
         <label>Relay port on 127.0.0.1<input ${data('port')} maxlength="5" inputmode="numeric" value="${escape(source.port)}" placeholder="1024–65535" required></label>
-        <label>${jira?'Project key':gitlab?'Numeric project ID':'Repository'}<input ${data('project')} value="${escape(source.project)}"
-          maxlength="140" placeholder="${jira?'OPS':gitlab?'40':'owner/repository'}" autocapitalize="none" spellcheck="false" required></label>
-        ${jira?`<label>Tenant before .atlassian.net<input ${data('tenant')} value="${escape(source.tenant)}" maxlength="63"
+        <label>${page?'Numeric space ID':jira?'Project key':gitlab?'Numeric project ID':'Repository'}<input ${data('project')} value="${escape(source.project)}"
+          ${page?'inputmode="numeric" pattern="[1-9][0-9]*" maxlength="16"':'maxlength="140"'} placeholder="${jira?'OPS':gitlab||page?'42':'owner/repository'}" autocapitalize="none" spellcheck="false" required></label>
+        ${jira||page?`<label>Tenant before .atlassian.net<input ${data('tenant')} value="${escape(source.tenant)}" maxlength="63"
           placeholder="example" autocapitalize="none" spellcheck="false" required></label>`:''}
       </div>
+      ${page?'<p class="subtle">Use a local test relay you control. Choose a page ID in Research to review one request for its title, plain text and reported version.</p>':''}
     </div>`;
-  }).join(''):'<p class="empty">No record sources saved. You can still review a single record in Research.</p>';
+  }).join(''):'<p class="empty">No record sources selected. You can still review a single record in Research.</p>';
 }
 
 function renderConnectors(){
   els.addConnector.disabled=draft.connectors.length>=maxConnectors;
   els.connectors.innerHTML=draft.connectors.length?draft.connectors.map((c,i)=>{
     const data=field=>`data-connector="${i}" data-field="${field}"`;
+    const title=escape(rowTitle(c,'MCP source',i));
     return `<div class="row">
-      <div class="row-head"><h3>${escape(c.id||'New MCP source')}</h3>
-        <button type="button" class="button ghost danger" data-remove-connector="${i}" aria-label="Remove source ${escape(c.id)}">Remove</button>
+      <div class="row-head"><h3>${title}</h3>
+        <button type="button" class="button ghost danger" data-remove-connector="${i}" aria-label="Remove MCP source ${title}">Remove</button>
       </div>
       <div class="grid">
         <label>Source ID<input ${data('id')} value="${escape(c.id)}" pattern="[a-z][a-z0-9\\-]{0,31}" maxlength="32" required></label>
@@ -606,6 +663,7 @@ els.config.addEventListener('input',event=>{
     const index=Number(target.dataset.provider),p=draft.providers[index],field=target.dataset.field;
     const previous=p[field];
     p[field]=target.type==='checkbox'?target.checked:target.value;
+    if(field==='label'||field==='id')syncRowTitle(target,p,'provider',index);
     if(['id','url','kind'].includes(field)&&p[field]!==previous){
       forgetChangedEndpoint(p,index);
       for(const role of Object.keys(roles)){
@@ -634,10 +692,15 @@ els.config.addEventListener('input',event=>{
     if(field==='provider'){
       if(source.provider===target.value)return;
       const github=source.provider.startsWith('github_')&&target.value.startsWith('github_');
-      draft.directSources[index]={id:source.id,port:source.port,provider:target.value,project:github?source.project:'',...(target.value==='jira_issue'&&{tenant:''})};
+      draft.directSources[index]={id:source.id,port:source.port,provider:target.value,project:github?source.project:'',
+        ...(['jira_issue','confluence_page'].includes(target.value)&&{tenant:''})};
+      if(sourceOrigins.has(source))sourceOrigins.set(draft.directSources[index],sourceOrigins.get(source));
       renderRecords();
       els.direct.querySelector(`[data-direct="${index}"][data-field="provider"]`)?.focus();
-    }else source[field]=target.value;
+    }else{
+      source[field]=target.value;
+      if(field==='id')syncRowTitle(target,source,'record source',index);
+    }
   }else if(target.dataset.connector!==undefined){
     const index=Number(target.dataset.connector),c=draft.connectors[index],field=target.dataset.field;
     if(field==='fixture'){
@@ -645,7 +708,10 @@ els.config.addEventListener('input',event=>{
       else {c.fixture=target.value;delete c.url;}
       renderConnectors();
       els.connectors.querySelector(`[data-connector="${index}"][data-field="fixture"]`)?.focus();
-    }else c[field]=target.value;
+    }else{
+      c[field]=target.value;
+      if(field==='id')syncRowTitle(target,c,'MCP source',index);
+    }
   }
   setSaveState();
 });
@@ -803,9 +869,22 @@ function configuration(){
   if(new Set(connectors.map(c=>c.id)).size!==connectors.length)throw Error('MCP source IDs must be unique.');
   const timeout=Number(draft.timeout);
   if(!Number.isInteger(timeout)||timeout<5||timeout>55)throw Error('Choose an integer request timeout from 5 to 55 seconds.');
-  const directSources=draft.directSources.map(source=>{
-    const id=checkedId(source.id,'record source'),port=Number(source.port);
-    if(!/^[1-9]\d{3,4}$/.test(source.port)||port<1024||port>65535)throw Error('Enter a local port between 1024 and 65535 for '+id+'.');
+  const directSources=draft.directSources.map((source,index)=>{
+    const label='record source '+(index+1),id=checkedId(source.id,label),port=Number(source.port);
+    if(!/^[1-9]\d{3,4}$/.test(source.port)||port<1024||port>65535)throw Error('Enter a local port between 1024 and 65535 for '+label+'.');
+    // Only structured identifiers can appear in the local source review.
+    const page=source.provider==='confluence_page',jira=source.provider==='jira_issue';
+    if((page||jira)&&(!source.tenant||source.tenant.startsWith('xn--')||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(source.tenant)))
+      throw Error('Enter only the lowercase tenant name before .atlassian.net for '+label+'.');
+    if(page||source.provider==='gitlab_issue'){
+      if(!/^[1-9]\d{0,15}$/.test(source.project)||!Number.isSafeInteger(Number(source.project)))
+        throw Error('Enter a positive numeric '+(page?'space':'project')+' ID for '+label+'.');
+    }else if(jira){
+      if(!/^[A-Z][A-Z0-9]{1,31}$/.test(source.project))throw Error('Enter an uppercase Jira project key for '+label+'.');
+    }else if(!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(source.project)||
+        source.project.includes('..')||source.project.endsWith('.')){
+      throw Error('Enter only owner/repository for '+label+'.');
+    }
     return {...source,id,port};
   });
   const sources=[...connectors,...directSources];
@@ -816,6 +895,53 @@ function configuration(){
   return {revision:saved.revision,config,active,tokens};
 }
 
+function sourceDescription(key,source){
+  // Keep the projection narrow. Never serialize a configuration or splice
+  // an arbitrary URL into the review.
+  const identifier=value=>/(?:\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|glpat-|akia|asia)[\w-]{8,}|[a-z0-9_-]{32}|(?:password|access[_-]?token|secret|api[_-]?key)[_-])/i.test(value)?
+    '[identifier withheld]':value;
+  const parts=[identifier(source.id)];
+  if(key==='connectors'){
+    const port=/^http:\/\/127\.0\.0\.1:(\d{4,5})\/mcp$/.exec(source.url)?.[1];
+    parts.push(protocols[source.protocol],source.fixture?fixtures[source.fixture]:port?'127.0.0.1:'+port+'/mcp':'Endpoint unavailable');
+  }else{
+    parts.push(recordProviders[source.provider]);
+    if(source.tenant)parts.push('Tenant '+identifier(source.tenant));
+    parts.push(source.project.split('/').map(identifier).join('/'),'127.0.0.1:'+source.port);
+  }
+  return parts.join(' · ');
+}
+
+function appendSourceReview(config){
+  const changes=sourceChanges(config);
+  for(const [key,title] of [['connectors','MCP sources'],['directSources','Private Research sources']]){
+    const rows=changes.filter(change=>change.key===key);
+    if(!rows.length)continue;
+    const section=document.createElement('section'),heading=document.createElement('h3'),list=document.createElement('ul');
+    heading.textContent=title;
+    list.className='source-changes';
+    for(const {before,after,action} of rows){
+      const row=document.createElement('li'),verb=document.createElement('strong');
+      verb.textContent=action;
+      row.append(verb);
+      for(const source of [before,after].filter(Boolean)){
+        const detail=document.createElement('span');
+        const prefix=before&&after?(source===before?'From · ':'To · '):'';
+        detail.textContent=prefix+sourceDescription(key,source);
+        row.append(detail);
+      }
+      list.append(row);
+    }
+    section.append(heading,list);
+    if(key==='directSources'&&config.directSources.length){
+      const note=document.createElement('p');
+      note.textContent='Each read still requires review.';
+      section.append(note);
+    }
+    els.consentSummary.append(section);
+  }
+}
+
 function consentText(next){
   const {providers,fallbacks}=next.config;
   els.consentSummary.replaceChildren();
@@ -824,13 +950,7 @@ function consentText(next){
     'Enabled providers can receive the following input when you use their assigned capabilities. Connections and tokens expire when this Rig session ends.':
     'Save the changed settings with all additional providers disabled for this session.';
   els.consentSummary.append(paragraph);
-  if(JSON.stringify(next.config.directSources??[])!==JSON.stringify(saved.config.directSources??[])){
-    const row=document.createElement('p');
-    row.textContent=next.config.directSources?.length?'Save these local lookups for Private Research. Each read still requires review. '+
-      next.config.directSources.map(s=>s.id+' · '+recordProviders[s.provider]+' · '+[s.tenant,s.project].filter(Boolean).join('/')+' · 127.0.0.1:'+s.port).join(' / '):
-      'Remove all saved record sources.';
-    els.consentSummary.append(row);
-  }
+  appendSourceReview(next.config);
   if(Object.values(fallbacks??{}).some(Boolean)){
     const policy=document.createElement('p');
     policy.textContent=fallbackPolicy;
@@ -1125,10 +1245,42 @@ document.addEventListener('keydown',event=>{
     els.config.requestSubmit();
   }
 });
-for(const link of document.querySelectorAll('.rail nav a'))link.addEventListener('click',()=>{
+// The rail follows the section in view, including when a source is added
+// below the fold. Never change the address, history or focus while scrolling.
+const sections=[...document.querySelectorAll('.rail nav a')].map(link=>({link,panel:document.getElementById(link.hash.slice(1))}));
+let sectionFrame;
+function markSection(active){
+  if(!active||active.link.hasAttribute('aria-current'))return;
   document.querySelector('.rail nav [aria-current]')?.removeAttribute('aria-current');
-  link.setAttribute('aria-current','location');
-});
+  active.link.setAttribute('aria-current','location');
+}
+function scheduleSection(){
+  if(sectionFrame||els.content.hidden)return;
+  sectionFrame=requestAnimationFrame(()=>{
+    sectionFrame=undefined;
+    const bottom=els.savebar.getBoundingClientRect().top;
+    const threshold=Math.max(24,Math.min(150,bottom*.28));
+    const page=document.documentElement;
+    const end=window.scrollY>0&&window.scrollY+page.clientHeight>=page.scrollHeight-1;
+    const focused=sections.find(({panel})=>panel.contains(document.activeElement));
+    if(focused){
+      const box=document.activeElement.getBoundingClientRect();
+      if(box.height>0&&box.top>=0&&box.bottom<=bottom)return markSection(focused);
+    }
+    const active=end?sections.at(-1):sections.filter(({panel})=>panel.getBoundingClientRect().top<=threshold).at(-1);
+    markSection(active??sections[0]);
+  });
+}
+window.addEventListener('scroll',scheduleSection,{passive:true});
+window.addEventListener('resize',scheduleSection);
+window.addEventListener('pageshow',scheduleSection);
+window.addEventListener('hashchange',scheduleSection);
+els.content.addEventListener('focusin',event=>markSection(sections.find(({panel})=>panel.contains(event.target))));
+if(typeof ResizeObserver==='function'){
+  const layout=new ResizeObserver(scheduleSection);
+  for(const {panel} of sections)layout.observe(panel);
+  layout.observe(els.savebar);
+}
 
 if(key){
   bindIntake(api);

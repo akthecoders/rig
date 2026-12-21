@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {digest,fail,id,stale,type Data} from '../contracts.ts';
+import {ConnectorRateLimit} from '../connector-pacing.ts';
 import type {PullBasis} from '../delivery/pull-observation.ts';
 import {branchPolicyEndpoint,branchPolicyTarget,readBranchPolicyObservation,type BranchPolicyTarget} from './branch-policy.ts';
 import {relayBytes} from './relay.ts';
@@ -105,23 +106,34 @@ export function observationReviews(select:(p:string,a:Data,rid:string,kind:Kind,
         return 'query' in selection?{...selection.query,basis,[tokenKey]:entry.token,expiresAt}:{...(incident??pull),[tokenKey]:entry.token};
       }
       const cancel=AbortSignal.any([read.request!.signal,AbortSignal.timeout(Math.max(1,expiresAt-Date.now())),...(signal?[signal]:[])]);
+      const revalidate=()=>{
+        check();
+        if(fingerprint(verify())!==pin)stale();
+        check();
+      };
       let result:Data;
-      if('query' in selection&&'metric' in evidence){
-        const reading=selection.kind==='log'?await readLoki(selection.query,cancel):await readPrometheus(selection.query,cancel);
-        result={version:1,query:selection.query,basis,expiresAt,reading};
-      }else if(selection.kind==='pager'){
-        if(!pager||!incident)stale();
-        result={...incident,observation:await readPagerObservation(selection.target,pager,cancel)};
-      }else if('target' in selection&&'pull' in evidence&&pull){
-        const observation=selection.kind==='actions'?
-          ('snapshot' in evidence.pull?await readActionsObservation(selection.target,evidence.pull,cancel):stale()):
-          selection.kind==='branch'?await readBranchPolicyObservation(selection.target,evidence.pull,cancel,relayBytes):
-          await readPullObservation(selection.target,evidence.pull,cancel);
-        result={...pull,observation};
-      }else return stale();
-      check();
-      if(fingerprint(verify())!==pin)stale();
-      check();
+      try{
+        if('query' in selection&&'metric' in evidence){
+          const reading=selection.kind==='log'?await readLoki(selection.query,cancel):await readPrometheus(selection.query,cancel);
+          result={version:1,query:selection.query,basis,expiresAt,reading};
+        }else if(selection.kind==='pager'){
+          if(!pager||!incident)stale();
+          result={...incident,observation:await readPagerObservation(selection.target,pager,cancel)};
+        }else if('target' in selection&&'pull' in evidence&&pull){
+          const observation=selection.kind==='actions'?
+            ('snapshot' in evidence.pull?await readActionsObservation(selection.target,evidence.pull,cancel):stale()):
+            selection.kind==='branch'?await readBranchPolicyObservation(selection.target,evidence.pull,cancel,relayBytes):
+            await readPullObservation(selection.target,evidence.pull,cancel);
+          result={...pull,observation};
+        }else return stale();
+      }catch(error){
+        if(error instanceof ConnectorRateLimit){
+          revalidate();
+          cancel.throwIfAborted();
+        }
+        throw error;
+      }
+      revalidate();
       return result;
     }finally{
       if(read)discard(key,read);

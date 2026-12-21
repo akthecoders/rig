@@ -180,6 +180,49 @@ test('Legacy MCP metadata only · prompts, resources, templates and skills stay 
   assert.equal(methods.length,8)
 })
 
+test('skills require terminal pagination, unique resources and cursors even after a usable earlier page',async t=>{
+  let mode='ok',hits=0;
+  const server=createServer(async(req,res)=>{
+    const chunks:Buffer[]=[];
+    for await(const chunk of req)chunks.push(chunk);
+    const {id,method,params}=JSON.parse(Buffer.concat(chunks).toString());
+    if(method==='notifications/initialized'){res.writeHead(202);res.end();return}
+    const send=(result:unknown)=>res.writeHead(200,{'content-type':'application/json'})
+      .end(JSON.stringify({jsonrpc:'2.0',id,result}));
+    if(method==='initialize'){
+      send({protocolVersion:'2025-11-25',serverInfo:{name:'lab',version:'1'},
+        capabilities:{extensions:{'io.modelcontextprotocol/skills':{}}}});
+      return;
+    }
+    assert.equal(method,'skills/list');
+    hits++;
+    const second=params?.cursor==='more';
+    if(second&&mode==='incomplete'){res.writeHead(503).end();return}
+    if(second&&mode==='limited'){res.writeHead(429,{'Retry-After':'60'}).end();return}
+    const name=second&&mode!=='repeat'&&mode!=='duplicate'?'check-notes':'list-alerts';
+    send({skills:[{uri:'fixture://private/'+name+'/SKILL.md',frontmatter:{name,description:'Review private signals'},
+      resources:'dynamic'}],ttlMs:0,cacheScope:'private',
+      ...(!second||mode==='repeat'||mode==='repeat-cursor'?{nextCursor:'more'}:{})});
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const address=server.address();assert.ok(address&&typeof address==='object');
+  const sources=[{id:'pages',url:'http://127.0.0.1:'+address.port+'/mcp',protocol:'legacy'}];
+  const discovery=createDiscovery();
+  const clean=await discovery.configured(sources);
+  assert.equal(hits,2);assert.deepEqual(clean.entries.map(row=>row.name).sort(),['check-notes','list-alerts']);
+  assert.doesNotMatch(JSON.stringify(clean),/SKILL\.md|private signals/);
+  for(mode of ['repeat','repeat-cursor','duplicate','incomplete','limited']){
+    const before:number=hits;
+    await assert.rejects(discovery.configured(sources),mode==='limited'?/rate limited/:/incomplete/);
+    assert.equal(hits,before+2);
+    await assert.rejects(discovery.rate(clean.version,1,true),/manifest/);
+  }
+  const count=hits;
+  await assert.rejects(discovery.configured(sources),/rate limited/);
+  assert.equal(hits,count);
+});
+
 test('Browser MCP and Studio refuse disabled Relay even while work.get succeeds, and regrant cannot revive old votes',{timeout:20000},async t=>{
   const {dir,file,save}=local(t)
   save({id:'demo',fixture:'relay',protocol:'current'})

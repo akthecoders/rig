@@ -4,7 +4,7 @@ import type {ResearchTurn} from './research.ts';
 import {answerRestriction,focusedPassage,privateReader} from './research-answer.ts';
 import {ownershipTerms,researchWords,supportsContext,topicalTerms} from './research-evidence.ts';
 import {negated} from './retrieval/claim-support.ts';
-import {sensitive} from './retrieval/runtime-rank.ts';
+import {researchAnchors,sensitive} from './retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from './source-checks.ts';
 
 type Entry={kind:string;source:string;name:string;identity?:string;mimeType?:string;fixture?:boolean};
@@ -50,12 +50,20 @@ export function canReadResearchResources(turn:ResearchTurn){
 
 // These are search excerpts for local inspection only. No concatenated
 // evidence, answer, model input or implied authority over a later revision.
-export function researchResourcePassages(turn:ResearchTurn,text:string):Result{
+export function researchResourcePassages(turn:ResearchTurn,text:string,reviewedReference?:string):Result{
   const unavailable:Result={status:'limited',passages:[],limited:true};
   const input=query(turn);
   if(!input||text.length>8192||Buffer.byteLength(text)>8192||unsafe(text))return unavailable;
   const {lookup,focus,topics,anchored}=input;
   const reader=privateReader(turn.question,turn),scope=discoveryScope(prompt(turn));
+  // A direct record key may be separate from its title and description.
+  // Supply only that one missing reference, never a quote, clock, environment
+  // or topical hit. A competing reference anywhere bars this fallback.
+  const identity=reviewedReference?turn.anchors.find(a=>a.type==='reference'&&a.text===reviewedReference):undefined;
+  const remaining=turn.anchors.filter(a=>a!==identity);
+  const label=identity&&!remaining.some(a=>a.type==='reference')&&
+    !researchAnchors(text).some(a=>a.type==='reference'&&a.text!==identity.text)&&
+    !/#\s*\d/.test(text.normalize('NFKC'))&&!compareDiscoveryScope(scope,discoveryScope(text)).conflict?identity.text:'';
   const candidates:{passage:Passage;score:number}[]=[];
   let limited=false,offset=0;
   const lines=text.split(/\r\n|\r|\n/).map(line=>{
@@ -67,12 +75,15 @@ export function researchResourcePassages(turn:ResearchTurn,text:string):Result{
   function inspect(first:number,last:number){
     const body=text.slice(lines[first].start,lines[last].end);
     if(body.length>320||last-first>=10){limited=true;return}
-    if(!supportsContext(turn.anchors,body,[])||compareDiscoveryScope(scope,discoveryScope(body)).conflict)return;
-    const match=focusedPassage('',body,lookup,turn.anchors,focus,turn,reader);
+    if(compareDiscoveryScope(scope,discoveryScope(body)).conflict)return;
+    const explicit=supportsContext(turn.anchors,body,[]);
+    if(!explicit&&(!label||!supportsContext(remaining,body,[])||!supportsContext(turn.anchors,body,[label])))return;
+    const match=focusedPassage(explicit?'':label,body,lookup,turn.anchors,focus,turn,reader);
     if(!match)return;
     // A paraphrase without literal support can be a weak local search
     // suggestion. It cannot supply a connector passage by itself.
     const words=researchWords(turn.facet==='owner'?ownershipTerms(body):body);
+    if(!explicit&&!topics.some(t=>/\p{L}/u.test(t)&&words.has(t)))return;
     const terms=topics.filter(t=>words.has(t)).length;
     if(!match.canQuote&&!anchored&&!terms){limited=true;return}
     const passage={line:first+1,endLine:last+1,text:body};

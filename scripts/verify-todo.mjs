@@ -293,6 +293,25 @@ async function handoffExercise(){
   const comparison=await call('delivery.runnerReconcile',input);
   const waiting=await call('delivery.runnerSave',{...input,checkpointDigest:comparison.checkpointDigest});
   const completedAt=Date.now(),receipt={observerId:'outside',receiptId:'daylist-observation'};
+  const {requestedAt}=attempt;
+  const runtime={version:1,runId:randomUUID(),requestedAt,startedAt:requestedAt};
+  const final={...runtime,stopReason:'completed',stoppedAt:completedAt,cleanedAt:completedAt,
+    usage:{steps:3,peakMemoryBytes:1024,peakProcesses:2,outputBytes:30}};
+  const metric=(id,data,a=attempt)=>({kind:'runtime',packetDigest,attemptId:a.attemptId,epoch:a.epoch,receiptId:id,
+    observerId:'instrument',observedAt:completedAt,runtime:data});
+  const otherAttempt={...attempt,attemptId:randomUUID()};
+  const otherRun={...runtime,runId:randomUUID()};
+  const other={...input,attempt:otherAttempt,evidenceFileIds:[],observations:[metric('side',otherRun,otherAttempt)]};
+  const side=await call('delivery.runnerReconcile',other);
+  await call('delivery.runnerSave',{...other,checkpointDigest:side.checkpointDigest});
+  const supplement=rows=>({checkpointFileId:waiting.fileId,observations:rows});
+  const trials=[
+    [supplement([metric('begin',runtime)]),'runtime_blocked','cleanup unconfirmed'],
+    [supplement([metric('stop',{...final,cancelRequestedAt:requestedAt})]),'runtime_blocked','cancellation unconfirmed'],
+    [supplement([metric('less',{...final,usage:{...final.usage,steps:1}})]),'conflict','reported steps below completed checks'],
+    [supplement([metric('restart',otherRun)]),'conflict','runtime reused'],
+    [supplement([metric('begin',runtime),metric('end',final)]),'pending','reported']
+  ];
   const bundle={schemaVersion:2,producerPacket,attempt,reports,completedAt,receipt};
   function fromProducer(payload){
     const child=spawnSync(fileURLToPath(new URL('../rig',import.meta.url)),['producer-result','--handoff'],{
@@ -315,7 +334,7 @@ async function handoffExercise(){
   const act=name=>page.locator('[data-ad-action="'+name+'"]').first().click();
   await act('delivery-open');
   await act('prep-mode');
-  await act('prep-runner-pick');
+  await page.locator('[data-ad-action=prep-runner-pick][data-id="'+waiting.fileId+'"]').first().click();
   const form=page.locator('[data-ad-form=prep-runner-reconcile]');
   const paste=form.locator('[name=handoff]'),save=page.locator('[data-ad-action=prep-runner-save]');
   const compare=async text=>{
@@ -324,6 +343,27 @@ async function handoffExercise(){
     await form.locator('[type=submit]').click();
     return result;
   };
+  const supplied=form.locator('[name=observations]');
+  for(const [trial,status,reason] of trials){
+    await supplied.fill(JSON.stringify(trial));
+    const reply=await compare('');
+    assert.ok(reply.ok(),'The supplied runtime record should reconcile.');
+    const result=await reply.json();
+    assert.equal(result.executionAllowed,false);
+    assert.equal(result.retryAllowed,false);
+    assert.deepEqual(result.effects,[]);
+    if(status==='pending')assert.equal(result.runtimeEvidence.status,'reported');
+    else assert.equal(result.resultStatus,status);
+    const card=page.locator('[data-runner-result]');
+    await card.waitFor();
+    assert.ok((await card.innerText()).toLowerCase().includes(reason),'Missing runtime guidance for '+reason);
+    assert.equal(await card.locator('[data-ad-action=delivery-runner-assess]').count(),0);
+    if(status==='conflict'){
+      assert.equal(await save.count(),0);
+      assert.equal(await card.locator('[data-ad-action=prep-runner-conflict]').count(),1);
+    }
+  }
+  await supplied.fill(JSON.stringify({checkpointFileId:waiting.fileId}));
   assert.ok(!(await compare(response.replace('{','{"epoch":1,'))).ok());
   assert.equal(await save.count(),0);
   const reviewed=await compare(response);
@@ -336,9 +376,24 @@ async function handoffExercise(){
   await paste.fill(response+' ');
   assert.equal(await save.count(),0);
   await compare(response);
+  let acknowledgements=0,readbacks=0;
+  await page.route(origin+'/api/workspace',async route=>{
+    const {op}=route.request().postDataJSON();
+    if(op==='delivery.runnerSave')acknowledgements++;
+    // The daemon has already acknowledged this save. A failed subsequent
+    // refresh must retain only the ID, without an actionable stale packet.
+    if(op==='delivery.get'&&acknowledgements&&++readbacks===1)
+      return route.fulfill({status:400,json:{error:'Unavailable'}});
+    await route.continue();
+  });
   await save.click();
   const savedFileId=(await page.locator('[data-runner-saved]').innerText()).split(' · ').at(-1);
   assert.notEqual(savedFileId,waiting.fileId);
+  assert.equal(acknowledgements,1);
+  assert.equal(readbacks,1);
+  assert.equal(await save.count(),0);
+  assert.equal(await page.locator('[data-ad-action=prep-runner-pick]').count(),0);
+  assert.equal(await page.locator('[data-ad-action=delivery-runner-assess]').count(),0);
   const recordFile=await call('file.open',{...scope,fileId:savedFileId});
   const saved=JSON.parse(recordFile.text);
   assert.equal(saved.observations.length,1);
@@ -350,12 +405,13 @@ async function handoffExercise(){
   terminal.stdout.on('data',chunk=>output+=chunk);
   terminal.stderr.resume();
   terminal.stdin.end(['/work','/work 1','/deliveries','/delivery 1','/delivery runner-resume '+savedFileId,
-    '/delivery runner-handoff '+response,'/quit',''].join('\n'));
+    '/delivery runner-handoff '+response,...trials.map(([trial])=>'/delivery runner-reconcile '+JSON.stringify(trial)),'/quit',''].join('\n'));
   const [exit]=await once(terminal,'close');
   assert.equal(exit,0);
   assert.ok(!output.split('\n').some(line=>/^  !/.test(line)),'Studio rejected the pasted handoff.');
   assert.equal(output.split('The supplied records are already saved.').length-1,2);
   assert.ok(output.includes('Evidence matched')&&output.includes('daylist-observation'));
+  for(const [, , reason] of trials)assert.ok(output.toLowerCase().includes(reason),'Studio must surface '+reason);
   assert.deepEqual(errors,[]);
   console.log('Daylist · Intact handoff from the standalone producer matched in Chrome. Studio rechecked identical receipt bytes without creating another observation. Repair evidence only.');
 }
@@ -518,6 +574,7 @@ async function studioExercise(){
     for await(const chunk of req)data.push(chunk);
     const {model,messages}=JSON.parse(Buffer.concat(data).toString());
     calls.push({model,messages});
+    if(model==='critic'&&calls.length===2)return res.writeHead(503).end();
     const content=model==='critic'?'The example still needs six.':'export const batch = '+(calls.length===1?'5':'6')+';';
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}]}));
   });
@@ -527,6 +584,7 @@ async function studioExercise(){
     const client=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
     const lines=['open Daylist tasks','/open 1','/file-import source ["batch.ts","export const batch = 4;"]',
       '/file-model "Raise to five"','/file-model-send confirm','/file-model-check','/file-model-check confirm',
+      '/file-model-check confirm','/file-model-check','/file-model-check confirm',
       '/file-model-correct "Use six"','/file-model-send confirm','/file-model-keep confirm','/file-text',
       '/file-model "No transmission"','/help','/file-model-send confirm','/quit'];
     let output='';
@@ -536,10 +594,12 @@ async function studioExercise(){
     const [exit]=await once(client,'close');
     assert.equal(exit,0);
     const errors=output.split('\n').filter(line=>/^  !/.test(line));
-    assert.equal(errors.length,1,errors.join(' '));
-    assert.match(errors[0],/Review the model request/);
-    assert.deepEqual(calls.map(row=>row.model),['writer','critic','writer']);
-    assert.match(JSON.stringify(calls[2].messages),/batch = 5/);
+    assert.equal(errors.length,3,errors.join(' '));
+    assert.match(errors[0],/No usable critique/);
+    assert.match(errors[1],/Review the request with \/file-model-check/);
+    assert.match(errors[2],/Review the model request/);
+    assert.deepEqual(calls.map(row=>row.model),['writer','critic','critic','writer']);
+    assert.match(JSON.stringify(calls[3].messages),/batch = 5/);
     assert.match(output,/The example still needs six\.[\s\S]*batch = 6/);
     console.log('Studio · Reviewed a proposal, requested a correction, kept the private draft and cancelled a later request.');
   }finally{provider.closeAllConnections();provider.close()}
@@ -1515,14 +1575,22 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--observations','--signals','--learning','--records','--sources','--routing','--review','--audio-review','--focus'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--observations','--commands','--recovery','--signals','--learning','--records','--sources','--routing','--review','--audio-review','--focus'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --audio-review, --focus, --learning, --links, --types, --handoff, --guidance, --observations, --signals, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --records, --sources, --routing, --review, --audio-review, --focus, --learning, --links, --types, --handoff, --guidance, --observations, --commands, --recovery, --signals, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
+  else if(modes[0]==='--commands'){
+    const {verifyCommands}=await import('./verify-command-selection.mjs');
+    await verifyCommands({assignment,call,project:()=>projectId,origin,key,openBrowser,env});
+  }
+  else if(modes[0]==='--recovery'){
+    const {verifyRecovery}=await import('./verify-recovery.mjs');
+    await verifyRecovery({origin,key,openBrowser});
+  }
   else if(modes[0]==='--observations'){
     const {verifyObservations}=await import('./verify-observations.mjs');
     ({contextId}=await call('project.list'));

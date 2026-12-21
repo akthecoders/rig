@@ -1,4 +1,4 @@
-import {decodeProvider, digest, isRecord, only, type Data} from './contracts.ts';
+import {decodeObservation, digest, isRecord, only, type Data, type ObservationPrecision} from './contracts.ts';
 import {incidentInstant as instant, alertGroup, alertTimes, pagerDutyEvent} from './provider-intake.ts';
 import {validateInbound} from './incident-feed.ts';
 
@@ -34,7 +34,7 @@ function selectAlert(input: unknown, asOf: ReturnType<typeof instant>, maxAge: b
   return {alias, occurrence, eventId, text};
 }
 
-function metricText(input: unknown, asOf: ReturnType<typeof instant>, maxAge: bigint) {
+function metricText(input: unknown, asOf: ReturnType<typeof instant>, maxAge: bigint, exact:ObservationPrecision) {
   if (input===undefined) return 'Prometheus observation missing. No instant-vector export was supplied.';
   if (!isRecord(input)) invalid();
   only(input,'sourceId labels unit response');
@@ -57,9 +57,13 @@ function metricText(input: unknown, asOf: ReturnType<typeof instant>, maxAge: bi
   });
   if (!matches.length) return prefix+'No matching series. Reading missing.';
   if (matches.length!==1) return prefix+'Multiple matching series. Reading ambiguous.';
+  // A matrix and an instant vector can carry the same labels. A competing
+  // range on the selected row makes the scalar projection ambiguous.
+  if ('values' in matches[0] || 'histograms' in matches[0]) invalid();
   const {value,histogram} = matches[0];
   if (histogram!==undefined && value===undefined) return prefix+'Native histogram supplied. Scalar reading unavailable.';
   if (histogram!==undefined || !Array.isArray(value) || value.length!==2) invalid();
+  exact(value,['0'],3);
   const [seconds,raw] = value;
   const millis = Math.round(seconds*1000);
   if (typeof seconds!=='number' || seconds<0 || !Number.isSafeInteger(millis) ||
@@ -75,7 +79,8 @@ function metricText(input: unknown, asOf: ReturnType<typeof instant>, maxAge: bi
 /** Project only the explicitly selected observations. Free-form provider fields stay in the supplied export. */
 export function incidentEnvelope(raw: string): Data {
   if (typeof raw!=='string' || Buffer.byteLength(raw)>incidentEnvelopeLimit) invalid();
-  const input = decodeProvider(raw);
+  const {input,exact} = decodeObservation(raw);
+  exact(input,['version']);
   if (Object.hasOwn(input,'pagerduty')) {
     only(input,'version pagerduty');
     const selection = input.pagerduty;
@@ -86,6 +91,8 @@ export function incidentEnvelope(raw: string): Data {
     return validateInbound(event);
   }
   only(input,'version asOf maxAgeSeconds alertmanager prometheus');
+  exact(input,['maxAgeSeconds']);
+  if(isRecord(input.alertmanager?.webhook))exact(input.alertmanager.webhook,['truncatedAlerts']);
   const asOf = instant(input.asOf), age = input.maxAgeSeconds;
   if (input.version!==1 || !Number.isSafeInteger(age) || age<1 || age>86400) invalid();
   const maxAge = BigInt(age)*1_000_000_000n;
@@ -93,5 +100,5 @@ export function incidentEnvelope(raw: string): Data {
   return validateInbound({specversion:'1.0', source:'urn:rig:alertmanager:'+alert.alias, type:'rig.monitoring.alert',
     id:alert.eventId, data:{reference:'ALERT-'+alert.occurrence.slice(0,20), title:'Review monitoring alert',
       inputs:[{kind:'pager',text:alert.text+' Assessment as of '+asOf.text+' with a '+age+' second freshness window.'},
-        {kind:'metrics',text:metricText(input.prometheus,asOf,maxAge)}]}});
+        {kind:'metrics',text:metricText(input.prometheus,asOf,maxAge,exact)}]}});
 }

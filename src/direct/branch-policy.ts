@@ -1,5 +1,6 @@
 import {decodeIntegerRecord,digest,fail,isRecord,only,stale,textField,type Data} from '../contracts.ts';
 import {isGitObjectId} from '../delivery/git-index.ts';
+import {preserveConnectorPause} from '../connector-pacing.ts';
 import type {PullBasis} from '../delivery/pull-observation.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
@@ -189,7 +190,8 @@ export async function readBranchPolicyObservation(target:BranchPolicyTarget,basi
     if(Date.now()<start||performance.now()>=deadline)return malformed();
     signal.throwIfAborted();
     return comparison;
-  }catch{
+  }catch(error){
+    preserveConnectorPause(error,signal);
     fail(503,'The reviewed branch protection could not be compared. No conclusion about missing protection is available.');
   }
 }

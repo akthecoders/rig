@@ -8,6 +8,7 @@ import {invoke,transientBoard} from '../src/client.ts';
 import {stateDir} from '../src/config.ts';
 import {decode,isRecord,only,textField,type Data} from '../src/contracts.ts';
 import {createTaskDiscovery,manifestStamp} from '../src/lab/manifest.ts';
+import {connectorPauseText} from '../src/connector-pacing.ts';
 import {localVoice} from '../src/voice-client.ts';
 import {providerFeedFormat} from '../src/provider-intake.ts';
 import {teams,people,tasks} from '../fixtures/org/people.ts';
@@ -67,7 +68,7 @@ async function rpc(q:Data,central:boolean,signal?:AbortSignal){
     if(input.report!=='recovery')throw Error('Select the connection report.');
     // The unrestricted device status includes a private journal. This
     // bridge returns only the explicit, identity-free diagnostic view.
-    const result=await invoke(op,input);
+    const result=await invoke(op,input,undefined,signal);
     only(result,'version source heading lines');
     if(result.version!==1||result.source!=='sync/open'||typeof result.heading!=='string'||
       !Array.isArray(result.lines)||!result.lines.every(item=>typeof item==='string'))throw Error('Report unavailable.');
@@ -284,6 +285,8 @@ export async function startWeb({central,voice,port,stop,manifest,settingsOnly=fa
         return send(403,{code:'ACCESS_LOST',error:'Workspace access changed. Reopen a current task.'});
       }
       const message=e instanceof Error?e.message:'';
+      if(code==='CONNECTOR_RATE_LIMIT'&&['/api/workspace','/api/mcp','/api/discover'].includes(path))
+        return send(429,{code,error:connectorPauseText(message)});
       // Avoid leaking local paths, stacks, tokens and subprocess diagnostics.
       const safe=message.length<=220&&/^[\p{L}\d .,():’'?!_-]+$/u.test(message)&&!message.startsWith('Command');
       send(400,{error:safe?message:'Could not complete that action. Check the input and refresh before retrying.'});

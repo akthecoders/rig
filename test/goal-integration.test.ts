@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync,symlinkSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
-import {readFileSync,chmodSync} from 'node:fs';
+import {readFileSync,chmodSync,renameSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {produce} from '../scripts/producer-result.ts';
 import {continuity} from '../src/storage.ts';
@@ -536,6 +536,39 @@ test('normalized arbitrary events deduplicate after restart and cannot widen tas
   await assert.rejects(call('context.import',{...snapshot,...ctx,fileIds}));
 });
 
+test('relinking a private checkout does not let retired or malformed receipts hide a newly assigned event',async t=>{
+  const {call,db,p,dir,restart}=await pilot(t);
+  const event={specversion:'1.0',source:'urn:dispatch:atlas',type:'supply.review.requested',id:'evt.0082',
+    data:{title:'Trial reorder',reference:'ART-14',inputs:[{kind:'logs',text:'Review the new arrival estimates.'}]}};
+  const deliver=(input:Data=event)=>call('trigger.import',{event:input});
+  const move=async(name:string)=>{
+    const project=await call('project.get'),root=join(dir,name);mkdirSync(root);
+    await call('project.relink',{root,expectedRevision:project.localRevision,checkoutGeneration:project.checkoutGeneration});
+  };
+  assert((await deliver()).received);
+  const legacy=digest(['cloudevents.v1','manual',event.source,event.id]);
+  // Exercise an upgraded profile with the original unscoped receipt layout.
+  db().prepare('UPDATE incoming_receipts SET event_key=? WHERE project_id=?').run(legacy,p);
+  db().prepare("UPDATE source_entries SET name=? WHERE project_id=? AND name LIKE 'Inbox/%'").run('Inbox/'+legacy.slice(0,20)+'/1-logs.txt',p);
+  await restart();
+  assert((await deliver()).duplicate);
+  const changed={...event,data:{...event.data,title:'Updated trial reorder'}};
+  await assert.rejects(deliver(changed),{status:409});
+  await move('relinked');
+  assert((await deliver()).received);
+  assert((await deliver()).duplicate);
+  await assert.rejects(deliver(changed),{status:409});
+  await move('different');
+  assert((await deliver(changed)).received);
+  await restart();
+  assert((await deliver(changed)).duplicate);
+  const rows=db().prepare('SELECT task_id FROM incoming_receipts WHERE project_id=?').all(p);
+  assert.equal(new Set(rows.map(r=>r.task_id)).size,3);
+  await move('missing-provenance');
+  db().prepare('DELETE FROM incoming_inputs WHERE project_id=?').run(p);
+  await assert.rejects(deliver(),{status:409});
+});
+
 test('fixture MCP and direct readings agree without mixing a personal query into provider traffic',async t=>{
   const {call}=await pilot(t);
   const result=await call('research.compare',{question:'INC-42 p95 latency',dataset:'relay'},true);
@@ -808,6 +841,7 @@ test('an explicit Git source tracks HEAD and reuses unchanged facts across a rev
   await assert.rejects(call('context.refresh',{...repeat,remote:{...remote,observedAt:Date.now()+60000}}),{status:400});
   const {revisionComparisons}=await call('context.list');
   assert.deepEqual(revisionComparisons.map((r:Data)=>r.status),['matches','different']);
+  assert.deepEqual(revisionComparisons.map((r:Data)=>r.branchStatus),['matches',undefined]);
   assert.ok(revisionComparisons.every((r:Data)=>r.verification==='supplied_observation'));
   const rollback=await call('context.refresh',{...repeat,revision:'observation-14',remote:{...remote,
     commit:'1'.repeat(40),observedAt:Date.now()}});
@@ -856,19 +890,117 @@ test('model prioritization sends reviewed labels only, and rejects invented targ
   await act('preview');assert.equal(proposals,1);
 });
 
-async function candidate(t:TestContext){
+async function candidate(t:TestContext,base='main'){
   const setup=await pilot(t);
   const {file,call,scope,edit}=setup;
   const name='replica.ts',before='let replicas=1;',after='let replicas=3;';
   const fileId=await file(name,before);
   const {baseDigest}=await call('file.open',{...scope,fileId});
   await call('file.saveDraft',{...edit,fileId,baseDigest,expectedRevision:'0',text:after});
-  const repository='mirage/writer',base='main',head='resilience/replicas';
+  const repository='mirage/writer',head='resilience/replicas';
   const d=await call('delivery.prepare',{...edit,repository,base,head,fileIds:[fileId],
     plan:{summary:'Tolerate losing one replica',risks:['More storage'],checks:['quorum']},critique:{findings:[],openQuestions:[]},
     pr:{title:'Increase replicas',body:'Replicate across zones.',rollback:'Restore one replica.'}});
   return {...setup,d,key:{...edit,deliveryId:d.deliveryId,expectedRevision:d.revision},name,before,after,fileId,repository,base,head};
 }
+
+test('supplied checkpoints with legacy, cancellation, supplemental and reused runtime identities never authorize execution',async t=>{
+  const {call,key,p,scope,account,db,restart}=await candidate(t);
+  const policy={toolchain:'node',checks:['unit'],withheld:['negative-case'],maxSteps:4,maxSeconds:60,maxOutputBytes:16384};
+  const packet=await call('delivery.runnerPacket',{...key,policy});
+  const {packetDigest}=packet;
+  const requestedAt=Date.now();
+  const attempt={attemptId:randomUUID(),epoch:1,state:'unknown',requestedAt};
+  const start={version:1,requestedAt,runId:randomUUID(),startedAt:requestedAt};
+  const usage={steps:3,peakProcesses:1,peakMemoryBytes:4096,outputBytes:20};
+  const finish={...start,stoppedAt:requestedAt,cleanedAt:requestedAt,stopReason:'completed',usage};
+  const row=(receiptId:string,runtime:Data,a=attempt)=>({kind:'runtime',observerId:'inspector',receiptId,runtime,
+    epoch:a.epoch,attemptId:a.attemptId,packetDigest,observedAt:requestedAt});
+  const input={...key,packetDigest,attempt,policy,observations:[]};
+  const compare=async(fields:Data)=>{
+    const r=await call('delivery.runnerReconcile',{...key,...fields});
+    assert.equal(r.executionAllowed,false);
+    assert.equal(r.applicationAllowed,false);
+    assert.equal(r.admission.beforeLaunch,true);
+    assert.equal(r.admission.decision,'denied');
+    assert.equal(r.retryAllowed,false);
+    assert.deepEqual(r.effects,[]);
+    if(r.runtimeBlock||r.attemptHistory.status!=='consistent'){
+      assert.equal(r.next.review,undefined);assert.equal(r.next.repairs,undefined);
+      assert.equal(r.expectedResultDigest,undefined);
+    }
+    return r;
+  };
+  async function save(fields:Data,reviewed:Data){
+    return call('delivery.runnerSave',{...key,...fields,checkpointDigest:reviewed.checkpointDigest});
+  }
+  const neutral=await compare(input);
+  assert.equal(neutral.runtimeEvidence.status,'unreported');
+  assert.equal(neutral.runtimeBlock,undefined);
+  // A genuine v1 file can be read, but only an added observation can
+  // produce a new v2 checkpoint. The old snapshot must stay byte-identical.
+  const {checkpoint}=await import('../src/delivery/runner-checkpoint.ts');
+  const {sourceWorkspace}=await import('../src/source-files.ts');
+  const {canonical}=await import('../src/contracts.ts');
+  const principalId=account.principalId;
+  const legacy=checkpoint([p,scope.workItemId,scope.taskId,scope.sessionId,principalId],neutral,1);
+  const ws=sourceWorkspace(db(),p,{...scope,principalId});
+  const legacyFile=ws.saveRehearsal('Checks/Runner-'+legacy.checkpointDigest+'.json',canonical(legacy.record));
+  const old={checkpointFileId:legacyFile.fileId};
+  const recovered=await compare(old);
+  assert.equal(recovered.legacyCheckpoint,true);
+  await assert.rejects(save(old,recovered),{code:'LEGACY_CHECKPOINT'});
+  const interrupted={...old,observations:[row('start',start)]};
+  const first=await compare(interrupted);
+  assert.equal(first.resultVersion,2);
+  assert.equal(first.resultStatus,'runtime_blocked');
+  assert.ok(first.runtimeBlock.issues.includes('cleanup_unconfirmed'));
+  const saved=await save(interrupted,first);
+  await restart();
+  const resume={checkpointFileId:saved.fileId};
+  assert.equal((await compare(resume)).resultStatus,'runtime_blocked');
+  const different={...resume,observations:[row('other',{...finish,runId:randomUUID()})]};
+  const contradiction=await compare(different);
+  assert.equal(contradiction.resultStatus,'conflict');
+  assert.ok(contradiction.attemptHistory.reasons.includes('different_runtime'));
+  await assert.rejects(save(different,contradiction),{status:409});
+  const cancel={...finish,cancelRequestedAt:requestedAt};
+  assert.ok((await compare({...resume,observations:[row('cancel',cancel)]})).runtimeBlock.issues.includes('cancellation_unconfirmed'));
+  const stopped=await compare({...resume,observations:[row('stop',{...cancel,stopReason:'cancelled'})]});
+  assert.ok(stopped.runtimeBlock.issues.includes('abnormal_stop'));
+  const over=await compare({...resume,observations:[row('over',{...finish,usage:{...usage,steps:5}})]});
+  assert.equal(over.runtimeEvidence.status,'over_limit');
+  assert.ok(over.runtimeBlock.issues.includes('step_limit'));
+  const extra={...resume,observations:[row('complete',finish)]};
+  const ready=await compare(extra);
+  assert.deepEqual(ready.runtimeBlock.issues,['save_required']);
+  const complete=await save(extra,ready);
+  await restart();
+  const history=async()=> (await call('delivery.runnerPacket',{...key,policy})).runnerCheckpoints as Data[];
+  const current=(await history()).find(row=>row.fileId===complete.fileId);
+  assert.ok(current);
+  assert.equal(current.attemptWindow,'within_window');
+  assert.equal(current.checkpointDigest,ready.checkpointDigest);
+  assert.deepEqual(current.reportedReceipts,{runtime:2,effectCommitted:0,noEffectFinal:0,admissionDenied:0});
+  const {runnerAttemptWindow}=await import('../src/isolation/preparation.ts');
+  const week=7*86400000;
+  assert.equal(runnerAttemptWindow(requestedAt,requestedAt-1),'future');
+  assert.equal(runnerAttemptWindow(requestedAt,requestedAt+week),'within_window');
+  assert.equal(runnerAttemptWindow(requestedAt,requestedAt+week+1),'expired');
+  assert.equal(runnerAttemptWindow(requestedAt+0.1,requestedAt+week),'unavailable');
+  const checked=await compare({checkpointFileId:complete.fileId});
+  assert.equal(checked.runtimeBlock,undefined);
+  assert.equal(checked.runtimeEvidence.status,'reported');
+  const another={...attempt,attemptId:randomUUID()};
+  const reused=await compare({...input,attempt:another,observations:[row('other',finish,another)]});
+  assert.deepEqual(reused.attemptHistory.reasons,['runtime_reused']);
+  const duplicate=await compare({...input,attempt:another,observations:[row('complete',{...finish,runId:randomUUID()},another)]});
+  assert.deepEqual(duplicate.attemptHistory.reasons,['observation_reused']);
+  const denied=await compare({...input,attempt:{...another,state:'cancelled'}});
+  assert.equal(denied.resultStatus,'runtime_blocked');
+  assert.ok(denied.runtimeBlock.issues.includes('cancellation_unconfirmed'));
+  assert.equal((await call('file.open',{...scope,fileId:legacyFile.fileId})).text,canonical(legacy.record));
+});
 
 test('runner denies dispatch, fences mixed reports and reconciles one reviewed private reversal after restart',async t=>{
   const {call,scope,edit,file,restart,key,before,fileId}=await candidate(t);
@@ -1102,6 +1234,26 @@ test('controlled review ledger explains a missing response and a conflicting rep
   assert.equal((await check({forgeLedgerFileId})).forge.status,'reported_once');
   const forgeFileId=await write('conflict',{...ledger,source:'provider',receipts:[{...record,receiptId:'effect2'}]});
   assert.equal((await check({forgeLedgerFileId,forgeFileId})).forge.status,'conflict');
+  for(const [name,complete,at,expected] of [
+    ['same',true,observedAt,'conflict'],['earlier',true,observedAt-1,'reported_once'],
+    ['partial',false,observedAt,'reported_once']
+  ] as const){
+    const empty=await write('no-effect-'+name,{...ledger,source:'provider',complete,observedAt:at,receipts:[]});
+    const result=(await check({forgeLedgerFileId,forgeFileId:empty})).forge;
+    assert.equal(result.status,expected);
+    assert.equal(result.submissionAllowed,false);
+  }
+  const emptyLedger=await write('empty-ledger',{...ledger,receipts:[]});
+  const positive=await write('partial-provider',{...ledger,source:'provider',complete:false,receipts:[record]});
+  assert.equal((await check({forgeLedgerFileId:emptyLedger,forgeFileId:positive})).forge.status,'conflict');
+  for(const field of ['version','receipt','time','fence']){
+    const snapshot={schemaVersion:2,...ledger,...(field==='fence'&&{receipts:[],fence:{receiptId:'fence',observedAt}})};
+    const raw=JSON.stringify(snapshot),index=field==='time'?raw.indexOf(String(observedAt)):raw.lastIndexOf(String(observedAt));
+    const malformed=field==='version'?raw.replace('"schemaVersion":2','"schemaVersion":2.0000000000000001'):
+      raw.slice(0,index)+observedAt+'.0000001'+raw.slice(index+String(observedAt).length);
+    const invalid=await file('imprecise-'+field+'.json',malformed,'decision');
+    await assert.rejects(check({forgeLedgerFileId:invalid}),{status:400});
+  }
   const moved=await write('moved',{...pipeline,target:{...target,baseCommit:'c'.repeat(40)}},'ci');
   assert.equal((await check({pipelineFileId:moved})).ci.status,'mismatch');
   const missing=await write('missing',{...pipeline,inventory:[job,{...job,attempt:2}]},'ci');
@@ -1151,6 +1303,36 @@ test('real disposable Git index and loose objects verify only selected paths, in
   assert.equal(readFileSync(unrelated,'utf8'),'unrelated local change');
 });
 
+test('changing linked evidence invalidates a playbook decision and its dependent without touching independent notes',async t=>{
+  const {call,scope,edit,file,restart}=await pilot(t);
+  const fileId=await file('manifest.txt','12 entries');
+  const goal=await call('goal.open',{...edit,outcome:'Check manifest size',criteria:[{type:'contains',query:'12 entries',sourceIds:[fileId]}]});
+  const key={...scope,goalId:goal.goalId};
+  const preview=await call('goal.preview',{...key,expectedRevision:goal.revision});
+  const result=await call('goal.start',{...key,expectedRevision:preview.revision,previewId:preview.previewId});
+  assert.equal(result.status,'verified');
+  const step=(id:string,evidence='note',after:string[]=[])=>({id,evidence,after,required:true,label:id,prompt:'Check the record'});
+  const definition={version:1,name:'Dispatch',steps:[step('send','note',['count']),step('place'),step('count','goal')]};
+  const template=await call('playbook.save',{...edit,definition});
+  let run=await call('playbook.start',{...edit,templateId:template.templateId,expectedRevision:template.revision});
+  for(const stepId of ['place','count','send']){
+    run=await call('playbook.decide',{...edit,runId:run.runId,reviewToken:run.reviewToken,expectedRevision:run.revision,
+      stepId,decision:'record',reason:'Local check',...(stepId==='count'&&{goalId:goal.goalId})});
+  }
+  assert.equal(run.status,'complete');
+  await restart();
+  const {run:current}=await call('playbook.list',scope);
+  assert.equal(current.status,'complete');
+  const {baseDigest}=await call('file.open',{...scope,fileId});
+  await call('file.replace',{...scope,fileId,baseDigest,expectedRevision:'1',text:'14 entries'});
+  const {run:changed}=await call('playbook.list',scope);
+  assert.equal(changed.status,'open');
+  assert.notEqual(changed.reviewToken,current.reviewToken);
+  assert.deepEqual(changed.progress.map((row:Data)=>row.state),['stale','recorded','stale']);
+  await assert.rejects(call('playbook.stop',{...edit,runId:current.runId,reviewToken:current.reviewToken,
+    expectedRevision:current.revision}),{code:'STALE_REVISION'});
+});
+
 test('central investigation takes over an expired claim, ignores a late result and withholds revoked evidence',{timeout:6500},async t=>{
   const ledger=new FixtureLedger(':memory:');
   t.after(()=>ledger.close());
@@ -1187,6 +1369,60 @@ test('central investigation takes over an expired claim, ignores a late result a
   const {leaseId}=await enroll(investigator.deviceId);
   const emit=(n:number,extra:Data={})=>send(bot,prefix+'intake/deliver',{sourceId,selector,leaseId,
     eventId:samples[n].eventId,sequence:n+1,evidenceRevision:'1',...extra});
+  await t.test('the automatic drain yields after four, retains a wakeup racing idle, and never replays a failed read',async()=>{
+    const turn=()=>new Promise<void>(done=>setImmediate(done));
+    for(const fail of [false,true]){
+      const copy=structuredClone(state);
+      const burst=Array.from({length:10},()=>({...samples[1],eventId:randomUUID()}));
+      const held=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+      const idle=Promise.withResolvers<void>(),retire=Promise.withResolvers<void>();
+      let reads=0,idles=0,yielded=false,fifthAfterYield=false;
+      const isolated:Store={
+        async mutate(_,epoch,write){return write(copy)},
+        async mutateTimed(_,epoch,write){
+          const result=write(copy,now);
+          if(result&&typeof result==='object'&&'claim' in result&&result.claim===undefined){
+            if(++idles===1){idle.resolve();await retire.promise}
+          }
+          return result;
+        }
+      };
+      const service=teamFixture({...config,store:isolated,investigationEvidence:new InvestigationFixture(burst),
+        beforeInvestigationRead:async()=>{
+          if(++reads===1){
+            held.resolve();await resume.promise;
+            if(fail)throw Error('Interrupted read');
+          }
+          if(reads===4)setImmediate(()=>{yielded=true});
+          if(reads===5)fifthAfterYield=yielded;
+        }});
+      const push=(i:number)=>service.execute(bot,prefix+'intake/deliver',{version:2,requestId:randomUUID(),...versions(copy,bot),
+        input:{sourceId,selector,leaseId,eventId:burst[i].eventId,sequence:i+1,evidenceRevision:'1'}});
+      try{
+        await push(0);await held.promise;
+        for(let n=1;n<9;n++)await push(n);
+        resume.resolve();
+        if(fail){
+          await turn();await turn();
+          assert.equal(reads,1);
+          const events=copy.boards![projectId].intake!.events;
+          assert.equal(events[0].investigation?.status,'running');
+          assert.ok(events.slice(1).every(e=>e.investigation?.status==='queued'));
+          continue;
+        }
+        await idle.promise;
+        assert.equal(reads,9);
+        assert.ok(fifthAfterYield);
+        await push(9);retire.resolve();
+        await turn();await turn();
+        assert.equal(reads,10);
+        assert.equal(idles,2);
+        const events=copy.boards![projectId].intake!.events;
+        assert.equal(events.length,10);
+        assert.ok(events.every(e=>e.investigation?.status==='complete'&&e.investigation.attempts===1));
+      }finally{resume.resolve();retire.resolve();await service.closeInvestigations()}
+    }
+  });
   await assert.rejects(emit(0,{reading:{value:2}}));
   assert.equal((await emit(0)).investigation,'queued');
   await delayed.promise;
@@ -1197,6 +1433,39 @@ test('central investigation takes over an expired claim, ignores a late result a
   assert.equal(original.intakeInvestigations[0].status,'running');
   state=JSON.parse(JSON.stringify(state));
   now+=16000;
+  // Only one recovered service may finish the exact inputs accepted earlier.
+  // Try independent state copies without changing the healthy takeover below.
+  for(const fault of ['metric','citation','legacy','missing','unlisted','exhausted']){
+    const copy=structuredClone(state),row=copy.boards![projectId].intake!.events[0],job=row.investigation!;
+    if(fault==='legacy'){job.version=1;delete job.evidencePin}
+    const entries=structuredClone(samples);
+    if(fault==='exhausted')job.attempts=3;
+    if(fault==='unlisted')entries.shift();
+    if(fault==='metric')entries[0].metric.value++;
+    if(fault==='citation')entries[0].release.id=randomUUID();
+    const isolatedStore:Store={async mutate(_,epoch,write){return write(copy)},async mutateTimed(_,epoch,write){return write(copy,now)}};
+    const recovered=teamFixture({...config,store:isolatedStore,
+      investigationEvidence:fault==='missing'?undefined:new InvestigationFixture(entries)});
+    try{
+      const terminal=fault==='legacy'||fault==='exhausted';
+      if(fault==='missing')await recovered.expire(orgId);
+      else assert.equal(await recovered.investigate!(orgId),terminal?'blocked':'idle',fault);
+      assert.equal(job.status,terminal?'blocked':'queued',fault);
+      assert(!job.citations&&!row.reading&&!job.attempt);
+      if(terminal){
+        assert.equal(job.reason,fault==='legacy'?'evidence_unavailable':'attempts_exhausted');
+      }else{
+        assert.equal(job.attempts,1);
+        assert.equal(job.evidencePin,state.boards![projectId].intake!.events[0].investigation!.evidencePin);
+        const matched=teamFixture({...config,store:isolatedStore});
+        try{
+          assert.equal(await matched.investigate!(orgId),'complete');
+          assert.equal(job.attempts,2);
+          assert.equal(job.status,'complete');
+        }finally{await matched.closeInvestigations()}
+      }
+    }finally{await recovered.closeInvestigations()}
+  }
   const taken=Promise.withResolvers<void>(),finish=Promise.withResolvers<void>();
   const replacement=teamFixture({...config,afterInvestigationRead:async()=>{taken.resolve();await finish.promise}});
   const running=replacement.investigate!(orgId);
@@ -1485,7 +1754,7 @@ test('Studio paired coding consent is bound to the current source, destination a
   const {file,call,scope}=await pilot(t);
   const fileId=await file('batch.ts','export const batch = 4;');
   const output:string[]=[],requests:Data[]=[];
-  let revision='v1';
+  let revision:string=randomUUID();
   const editor=studioFiles((op,input)=>call(op,{...scope,...input}),async()=>'1',
     (...parts)=>output.push(parts.join(' ')),async(action,body)=>{
       if(action==='status')return {revision,chat:true,code:true,codeDestination:'Test code',pairDestination:'Test chat'};
@@ -1498,7 +1767,7 @@ test('Studio paired coding consent is bound to the current source, destination a
   const preview=()=>editor.command('/file-model','paired "Raise the batch to 5"');
   await preview();
   assert.equal(requests.length,0);
-  revision='v2';
+  revision=randomUUID();
   await assert.rejects(editor.command('/file-model-send','confirm'));
   assert.equal(requests.length,0);
   await preview();
@@ -1511,6 +1780,65 @@ test('Studio paired coding consent is bound to the current source, destination a
   assert.equal((await read()).text,'export const batch = 5;');
   await assert.rejects(editor.command('/file-model-keep','confirm'));
   assert.equal(requests.length,1);
+});
+
+test('Studio keeps an eligible private draft when optional critique is unavailable and binds an extended review to one destination',async t=>{
+  const {studioFiles}=await import('../src/studio-files.ts');
+  const {connectedComparison}=await import('../src/model/replacement.ts');
+  const {file,call,scope}=await pilot(t);
+  const before='// unit\n'.repeat(500)+'const group=4;\n';
+  const proposal=before.replace('group=4','group=5');
+  const fileId=await file('batch.ts',before);
+  const output:string[]=[],requests:Data[]=[];
+  const status:Data={revision:randomUUID(),chat:true,code:true,codeDestination:'Test code',pairDestination:'Test chat'};
+  const editor=studioFiles((op,input)=>call(op,{...scope,...input}),async()=>'1',
+    (...parts)=>output.push(parts.join(' ')),async(action,body)=>{
+      if(action==='status')return {...status};
+      assert.equal(action,'code');requests.push(body!);
+      if(body!.critique)return {version:1,kind:'candidate_review',observations:'Consider an empty group.'};
+      return {text:proposal};
+    },()=>'fixture');
+  await editor.command('/files','');
+  await editor.command('/file','1');
+  const propose=async()=>{
+    await editor.command('/file-model','"Increase the group by one"');
+    await editor.command('/file-model-send','confirm');
+  };
+  await propose();
+  assert.doesNotMatch(output.at(-1)!,/file-model-check/);
+  await assert.rejects(editor.command('/file-model-check',''),/unavailable/);
+  assert.equal(requests.length,1);
+  await editor.command('/file-model-keep','confirm');
+  assert.equal((await call('file.open',{...scope,fileId})).text,proposal);
+  await assert.rejects(editor.command('/file-model-keep','confirm'));
+  status.connectedComparison=connectedComparison;
+  const desired=proposal.replace('group=5','group=6');
+  const connected=studioFiles((op,input)=>call(op,{...scope,...input}),async()=>'1',
+    (...parts)=>output.push(parts.join(' ')),async(action,body)=>{
+      if(action==='status')return {...status};
+      assert.equal(action,'code');requests.push(body!);
+      return body!.critique?{version:1,kind:'candidate_review',observations:'Check the upper bound.'}:{text:desired};
+    },()=>'fixture');
+  await connected.command('/files','');
+  await connected.command('/file','1');
+  for(const switchRoute of [true,false]){
+    await connected.command('/file-model','"Increase the group by one"');
+    await connected.command('/file-model-send','confirm');
+    assert.match(output.at(-1)!,/file-model-check/);
+    await connected.command('/file-model-check','');
+    const prior:number=requests.length;
+    if(switchRoute){
+      status.pairDestination='New reviewer';
+      await assert.rejects(connected.command('/file-model-check','confirm'));
+      assert.equal(requests.length,prior);
+    }else{
+      await connected.command('/file-model-check','confirm');
+      assert.equal(requests.at(-1)!.critique.version,2);
+      assert.equal(requests.at(-1)!.critique.candidate,desired);
+      assert.equal(requests.at(-1)!.context,proposal);
+    }
+    assert.equal((await call('file.open',{...scope,fileId})).text,proposal);
+  }
 });
 
 test('conflict preview combines independent changes on the current base and rejects stale saves',async t=>{
@@ -2501,7 +2829,9 @@ test('partial checkout recovery restricts both directions and rechecks every rev
   if(!account.capabilities.includes('folder.v1'))return t.skip('Needs native descriptor support.');
   const before='let period=1;\n',after='let period=7;\n';
   const ids:string[]=[];
-  for(const name of ['a.js','b.js']){
+  mkdirSync(join(root,'service/src'),{recursive:true});
+  for(let i=0;i<134;i++)writeFileSync(join(root,'sibling-'+i+'.txt'),'unrelated');
+  for(const name of ['a.js','service/src/b.js']){
     const fileId=await file(name,before);
     ids.push(fileId);
     const {baseDigest}=await call('file.open',{...scope,fileId});
@@ -2514,7 +2844,7 @@ test('partial checkout recovery restricts both directions and rechecks every rev
   const reviewed=await call('delivery.review',{...edit,deliveryId,expectedRevision:prepared.revision,reviewDigest});
   const target={...edit,deliveryId,expectedRevision:reviewed.revision,proofId:reviewed.proof.proofId};
   const compare=async()=>call('delivery.compareFiles',{...target,consentId:(await call('delivery.compareFiles',target)).consentId});
-  const first=join(root,'a.js'),second=join(root,'b.js');
+  const first=join(root,'a.js'),second=join(root,'service/src/b.js');
   assert.equal((await compare()).status,'original');
   writeFileSync(first,after);
   const preview=async(direction:string)=>{
@@ -2523,7 +2853,7 @@ test('partial checkout recovery restricts both directions and rechecks every rev
     const args={...target,comparisonId,direction};
     const patch=await call('delivery.recoveryPatch',args);
     const {confirmId,previewDigest}=patch;
-    assert.deepEqual(patch.files.map((row:Data)=>row.name),[direction==='forward'?'b.js':'a.js']);
+    assert.deepEqual(patch.files.map((row:Data)=>row.name),[direction==='forward'?'service/src/b.js':'a.js']);
     assert.doesNotMatch(patch.text,/unrelated/);
     assert.equal(patch.paths.length,2);
     return {...args,confirmId,previewDigest};
@@ -2534,9 +2864,15 @@ test('partial checkout recovery restricts both directions and rechecks every rev
     const args=await preview(direction);
     const patch=await confirm(args);
     assert.equal(patch.previewDigest,args.previewDigest);
+    assert.deepEqual(patch.rehearsal,{version:1,scope:'selected_private_snapshots',roundTrip:true,files:1,patchSha256:patch.sha256});
     execFileSync('git',['apply','--no-index','--check','-'],{cwd:root,input:patch.text});
     await assert.rejects(confirm(args),{status:409});
   }
+  const pending=await preview('forward');
+  renameSync(join(root,'service'),join(root,'old'));
+  mkdirSync(join(root,'service'));
+  renameSync(join(root,'old','src'),join(root,'service','src'));
+  await assert.rejects(confirm(pending),{status:409});
   const replaced=await preview('forward');
   rmSync(first);
   writeFileSync(first,after);
@@ -2935,7 +3271,7 @@ test('an infeasible absence check warns before spending, but can still disprove 
 });
 
 
-test('CI comparisons bind complete JUnit coverage, independent case sets and attempt time to an exact packet',async t=>{
+async function junitExample(t:TestContext){
   const {call,key,scope,restart}=await candidate(t);
   const policy={toolchain:'jvm',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:16384};
   const packet=await call('delivery.runnerPacket',{...key,policy});
@@ -2965,6 +3301,35 @@ test('CI comparisons bind complete JUnit coverage, independent case sets and att
   const changed=await save('candidate','caseOther','candidate-2');
   const duplicated=await save('withheld','caseVisible','independent-1');
   const hidden=await save('withheld','caseHidden','independent-2');
+  return {call,key,scope,restart,policy,packet,attempt,packetDigest,observation,reconcile,baseline,visible,changed,duplicated,hidden};
+}
+
+test('a saved contradictory v2 commitment blocks a direct assessment of the same complete reports after restart',async t=>{
+  const {call,key,restart,policy,packetDigest,attempt,reconcile,baseline,visible,hidden}=await junitExample(t);
+  const evidenceFileIds=[hidden,baseline,visible];
+  const base={...key,policy,packetDigest,attempt};
+  const assess=()=>call('delivery.assessChecks',{...key,policy,evidenceFileIds});
+  const mismatch=await reconcile(evidenceFileIds);
+  assert.equal(mismatch.resultStatus,'mismatch');
+  assert.ok((await assess()).checkReview);
+  const {fileId}=await call('delivery.runnerSave',{...base,evidenceFileIds,observations:mismatch.observations,
+    checkpointDigest:mismatch.checkpointDigest});
+  await restart();
+  const blocked=await assess();
+  assert.equal(blocked.evidenceBlock,'conflict');
+  assert.equal(blocked.checkReview,undefined);
+  assert.ok(!blocked.repairSteps?.length);
+  for(const request of [{...key,checkpointFileId:fileId},{...base,observations:[]}]){
+    const denied=await call('delivery.runnerReconcile',request);
+    assert.equal(denied.resultStatus,'conflict');
+    assert.equal(denied.next.action,'resolve_conflict');
+    assert.equal(denied.next.review,undefined);
+    assert.equal(denied.executionAllowed,false);
+  }
+});
+
+test('CI comparisons bind complete JUnit coverage, independent case sets and attempt time to an exact packet',async t=>{
+  const {call,key,scope,restart,policy,packet,attempt,packetDigest,observation,reconcile,baseline,visible,changed,duplicated,hidden}=await junitExample(t);
   const partial=await reconcile([baseline,visible]);
   assert.equal(partial.resultStatus,'evidence_required');
   assert.equal(partial.expectedResultDigest,undefined);
@@ -2997,6 +3362,26 @@ test('CI comparisons bind complete JUnit coverage, independent case sets and att
   assert.equal(projected.resultStatus,'matched');
   assert.equal(projected.checkpointDigest,matched.checkpointDigest);
   assert.deepEqual(projected.observations,matched.observations);
+  const start=attempt.requestedAt;
+  const claim={version:1,runId:randomUUID(),requestedAt:start,startedAt:start};
+  const usage={steps:3,outputBytes:30,peakMemoryBytes:1024,peakProcesses:2};
+  const ended={...claim,stoppedAt:completedAt,cleanedAt:completedAt,stopReason:'completed',usage};
+  const measured=(runtime:Data)=>call('delivery.runnerReconcile',{...base,observations:[
+    ...matched.observations,{...observation,receiptId:'usage',observedAt:Date.now(),kind:'runtime',runtime}]});
+  const fair=await measured(ended);
+  assert.equal(fair.runtimeEvidence.status,'reported');
+  assert.equal(fair.resultStatus,'matched');
+  assert.equal(fair.executionAllowed,false);
+  const tooFew=await measured({...ended,usage:{...usage,steps:2}});
+  assert.deepEqual(tooFew.attemptHistory.reasons,['reported_steps_below_completed_checks']);
+  assert.equal(tooFew.next.action,'resolve_conflict');
+  assert.equal(tooFew.next.review,undefined);
+  assert.equal(tooFew.expectedResultDigest,undefined);
+  const late=await measured({...claim,startedAt:completedAt});
+  assert.equal(late.resultStatus,'conflict');
+  assert.ok(late.attemptHistory.reasons.includes('check_before_runtime_start'));
+  assert.equal(late.next.review,undefined);
+  assert.equal(late.executionAllowed,false);
   const {attempt:unused,...withoutAttempt}=base;
   const record=JSON.stringify({attempt});
   assert.equal((await call('delivery.runnerReconcile',{...withoutAttempt,record,handoffText})).resultStatus,'matched');
@@ -3774,6 +4159,126 @@ test('Actions imports tie every job and tested base to one reviewed same-reposit
   ])await assert.rejects(compare(change),{status:400});
 });
 
+test('a selected runbook page needs one review and both version and time must advance past a conflict',async t=>{
+  const visits:string[]=[];
+  const page=(number=3,updated='2026-01-03T12:00:00Z',text='Redwood is owned by Sable.')=>({
+    version:1,tenant:'example',visibility:'public',page:{id:'317',spaceId:'42',status:'current',title:'Redwood routing',
+      createdAt:'2026-01-01T12:00:00Z',version:{number,createdAt:updated},
+      body:{atlas_doc_format:{representation:'atlas_doc_format',value:JSON.stringify({
+        type:'doc',version:1,content:[{type:'paragraph',content:[{type:'text',text}]}]})}},
+      _links:{base:'https://example.atlassian.net/wiki'}}});
+  let response:Data=page(),paused=false;
+  const relay=createServer((req,res)=>{
+    assert.equal(req.method,'GET');
+    assert.doesNotMatch(JSON.stringify(req.headers),/authorization|cookie|Redwood|Sable/);
+    visits.push(req.url!);
+    if(paused)return res.writeHead(429,{'Retry-After':'45'}).end('not a safe message');
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(response));
+  });
+  relay.listen(0,'127.0.0.1');await once(relay,'listening');
+  t.after(()=>{relay.closeAllConnections();relay.close()});
+  const address=relay.address();assert.ok(address&&typeof address==='object');
+  const source={provider:'confluence_page',project:'42',tenant:'example',port:address.port};
+  const {call}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),
+    goalCatalog:()=>({revision:'pages-1',connectors:[],directSources:[{...source,id:'runbooks'}]})});
+  const search=await call('research.open',{question:'Who owns Redwood in runbooks#317?'},true);
+  assert.equal(search.directSources[0].number,317);
+  const {turnId}=search,target={...source,number:317};
+  const preview=(value:Data=target)=>call('research.directReview',{turnId,target:value},true);
+  const read=(directToken:string)=>call('research.directRead',{turnId,directToken},true);
+  const ask=async()=>read((await preview()).directToken);
+  for(const invalid of [{tenant:'example/other'},{project:'042'},{number:0},{number:Number.MAX_SAFE_INTEGER+1}])
+    await assert.rejects(preview({...target,...invalid}));
+  const grant=await preview();
+  assert.deepEqual(grant.fields,['title','description','record_state','page_version']);
+  const path='/rig/v1/confluence/example/spaces/42/pages/317';
+  assert.equal(grant.endpoint,'http://127.0.0.1:'+address.port+path);
+  assert.equal(visits.length,0);
+  const first=await read(grant.directToken);
+  assert.equal(first.recordId,'317');assert.equal(first.pageVersion,3);assert.equal(first.recordState,'current');
+  assert.match(JSON.stringify(first.passages),/Sable/);
+  await assert.rejects(read(grant.directToken));assert.equal(visits.length,1);
+  const base=page(),original=base.page;
+  const nested=(value:string)=>({...original,body:{atlas_doc_format:{representation:'atlas_doc_format',value}}});
+  const adf=original.body.atlas_doc_format.value;
+  for(const bad of [{...base,visibility:'restricted'},{...base,tenant:'other'},{...base,extra:true},
+    ...[{...original,id:'318'},{...original,spaceId:'44'},{...original,status:'draft'},
+      {...original,version:{number:2}},{...original,createdAt:'2099-01-01T12:00:00Z'},
+      {...original,_links:{base:'https://other.atlassian.net/wiki'}},
+      nested(adf.replace('"version":1','"version":2,"version":1')),
+      nested(adf.replace('"text":','"marks":[{"type":"link"}],"text":'))].map(doc=>({...base,page:doc}))]){
+    response=bad;await assert.rejects(ask(),{status:503});
+  }
+  response=page();assert.equal((await ask()).drift,'unchanged');
+  for(const [data,reason] of [
+    [page(3,undefined,'Redwood is now owned by Auburn.'),'conflict'],[page(),'conflict'],
+    [page(8),'conflict'],[page(4,'2026-01-04T12:00:00Z'),'conflict'],
+    [page(2,'2026-01-02T12:00:00Z'),'older'],
+    [{...base,page:{...original,createdAt:'2025-12-01T12:00:00Z'}},'replaced']
+  ] as const){
+    response=data;
+    const row=await ask();
+    assert.equal(row.drift,reason);assert.equal(row.pageVersion,undefined);assert.equal(row.recordState,undefined);
+    assert.equal(row.limited,true);assert.deepEqual(row.passages,[]);
+  }
+  response=page(9,'2026-01-05T12:00:00Z');
+  const next=await ask();assert.equal(next.drift,'updated');assert.equal(next.pageVersion,9);
+  paused=true;
+  const denied=await preview();
+  await assert.rejects(read(denied.directToken),{status:429,code:'CONNECTOR_RATE_LIMIT'});
+  const count=visits.length;
+  await assert.rejects(read(denied.directToken));
+  await assert.rejects(ask(),{status:429});
+  assert.equal(visits.length,count);assert(visits.every(url=>url===path));
+});
+
+test('a verified Jira identity can anchor an original passage without replacing a topic, quote or qualifier',async t=>{
+  let title='Retry timing',body='Retry delay is six seconds.',reported='OPS-317';
+  const server=createServer((req,res)=>{
+    assert.equal(req.url,'/rest/api/3/issue/OPS-317');
+    assert.equal(req.headers.authorization,undefined);
+    assert.equal(req.headers.cookie,undefined);
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({
+      id:'126',key:reported,self:'https://example.atlassian.net/rest/api/3/issue/126',
+      fields:{project:{id:'40',key:'OPS'},summary:title,description:{type:'doc',version:1,content:[
+        {type:'paragraph',content:[{type:'text',text:body}]}]},updated:'2026-01-02T12:00:00.000+0000'}}));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const address=server.address();assert.ok(address&&typeof address==='object');
+  const source={provider:'jira_issue',tenant:'example',project:'OPS',port:address.port};
+  const {call}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),
+    goalCatalog:()=>({revision:'catalog',connectors:[],directSources:[{...source,id:'records-1'}]})});
+  const search=async(question='What is the retry delay for OPS-317?')=>{
+    const {turnId,canReadDirect}=await call('research.open',{question},true);
+    const review=()=>call('research.directReview',{turnId,target:{...source,number:317}},true);
+    if(!canReadDirect){
+      // A restricted question cannot bypass the resource gate via an explicit target.
+      assert.match(question,/production|12:30|"archive"/);
+      await assert.rejects(review(),{code:'NOT_AVAILABLE'});
+      return {status:'unavailable',passages:[]};
+    }
+    const {directToken}=await review();
+    return call('research.directRead',{turnId,directToken},true);
+  };
+  for(const question of [undefined,'What is the retry delay for records-1#317?']){
+    const result=await search(question);
+    assert.equal(result.status,'matched');
+    assert.ok(result.passages.some((p:Data)=>p.line===3&&p.endLine===3&&p.text===body));
+    assert.ok(result.passages.every((p:Data)=>!p.text.includes('317')));
+  }
+  for(const question of ['What is the retry delay for records-2#317?','What is the retry delay for OPS-318?',
+    'What is the retry delay for OPS-317 in production?','What is the retry delay for OPS-317 at 12:30?',
+    'What is the retry delay for OPS-317 in "archive"?'])
+    assert.deepEqual((await search(question)).passages,[],question);
+  title='Other ticket OPS-318';
+  assert.deepEqual((await search()).passages,[]);
+  title='Storage';body='Four shelves in the storeroom.';
+  assert.deepEqual((await search()).passages,[]);
+  reported='OPS-318';
+  await assert.rejects(search(),{status:503});
+});
+
 test('direct record research consumes one permission, pins the target and reads only selected title and description lines',async t=>{
   const visits:string[]=[];
   const repository='https://api.github.com/repos/orbit/queue';
@@ -3859,10 +4364,20 @@ test('direct record research consumes one permission, pins the target and reads 
   assert.equal(repeated.drift,'conflict');
   assert.deepEqual(repeated.passages,[]);
   assert.ok(!Object.hasOwn(repeated,'recordState'));
-  record={...latest,updated_at:'2026-01-04T12:00:00Z'};
-  const restored=await read((await preview()).directToken);
+  const otherCase={...target,project:'Orbit/Queue'};
+  // The reviewed endpoint remains case-sensitive. Quarantine must cover
+  // alternate spellings of the same GitHub repository within this turn.
+  await assert.rejects(read((await preview(otherCase)).directToken),{status:503});
+  const alt=repository.replace('orbit/queue',otherCase.project);
+  record={...latest,url:alt+'/issues/7',repository_url:alt};
+  const equivalent=await read((await preview(otherCase)).directToken);
+  assert.equal(equivalent.drift,'conflict');
+  assert.deepEqual(equivalent.passages,[]);
+  record={...record,updated_at:'2026-01-04T12:00:00Z'};
+  const restored=await read((await preview(otherCase)).directToken);
   assert.equal(restored.drift,'updated');
   assert.equal(restored.passages[0].text,body);
+  record={...latest,updated_at:'2026-01-04T12:00:00Z'};
   assert.equal((await read((await preview()).directToken)).drift,'unchanged');
   for(const [selected,source,expected] of [
     [{provider:'github_pull'},pull,'/repos/orbit/queue/pulls/7'],
@@ -3999,6 +4514,70 @@ test('Actions history preserves earlier failures and binds deployment lineage to
     await assert.rejects(compare({attempts}),{status:400});
 
   const pipelineFileId=await file('current.json',JSON.stringify(record),'ci');
+  // Each supplied observer must carry its own baseline and controls. A
+  // second report can corroborate a release, never fill another's gaps.
+  const {rolloutSourceDigest}=await import('../src/delivery/rollout-evidence.ts');
+  const observation=(i:number,value=72,samples=500)=>{
+    const cohorts=Object.entries({candidate:deployed,baseline,control}).map(([cohort,reading])=>({
+      schemaVersion:1,...service,...window,...reading,cohort,
+      measurements:[{name:'duration',value:cohort==='candidate'?value:72,samples:cohort==='candidate'?samples:500}]
+    }));
+    return {schemaVersion:2,source:'rollout_observation',stage:'staging',observer:'meter-'+i,receiptId:'sample-'+i,
+      observedAt:observedAt-i,repository,headDigest:d.bundle.headDigest,commit:target.headCommit,
+      build:build.id,artifact,deployment:deployed.deployment,cohorts};
+  };
+  const stamp=async(row:Data)=>file('reading-'+(++counter)+'.json',
+    JSON.stringify({...row,sourceDigest:rolloutSourceDigest(row)}),'metrics');
+  const green=await stamp(observation(1)),red=await stamp(observation(2,105));
+  async function rollout(a:string,b:string,release=releaseFileId){
+    const outcome=await call('delivery.correlate',{...key,branchPolicyFileId,pipelineFileId,
+      releaseFileId:release,metricFileIds:[a,b]});
+    const {rollout}=outcome.release;
+    assert.equal(rollout.deploymentAllowed,false);
+    assert.equal(rollout.rollbackAllowed,false);
+    assert.equal(rollout.independentVerification,false);
+    assert.deepEqual(rollout.effects,[]);
+    assert.deepEqual(outcome.effects,[]);
+    return outcome.release;
+  }
+  const agreement=await rollout(green,await stamp(observation(2)));
+  assert.equal(agreement.rollout.status,'reported_agreement');
+  assert.equal(agreement.status,'needs_review'); // A failed first attempt is still present.
+  const rejected=await rollout(red,await stamp(observation(3,112)));
+  assert.equal(rejected.rollout.status,'reported_degraded');
+  const mixed=await rollout(green,red);
+  assert.equal(mixed.rollout.status,'conflict');
+  assert.equal(mixed.rollout.coverageComplete,true);
+  assert.equal(mixed.rollout.objectives[0].status,'conflict');
+  assert.equal(mixed.signalStatus,'conflict');
+  assert.equal(mixed.status,'needs_review');
+  const absent=observation(3);absent.cohorts.splice(1,1);
+  const sparse=await rollout(green,await stamp(absent));
+  assert.equal(sparse.rollout.status,'partial');
+  assert.equal(sparse.signalStatus,'unknown');
+  const signal=sparse.rollout.reports.find((row:Data)=>row.observer==='meter-3').signals[0];
+  assert.deepEqual(signal.missing,['baseline']);
+  assert.equal(signal.values.baseline,null);
+  assert(!Object.hasOwn(signal.sampleCounts,'baseline'));
+  const low=await rollout(green,await stamp(observation(4,72,2)));
+  assert.equal(low.rollout.coverageComplete,false);
+  assert.deepEqual(low.rollout.reports.find((row:Data)=>row.observer==='meter-4').signals[0].insufficient,['candidate']);
+  const repeated=observation(5);repeated.observedAt=observedAt-1;repeated.cohorts.reverse();
+  assert.ok((await rollout(green,await stamp(repeated))).rollout.repeated.includes('readings'));
+  assert.ok((await rollout(green,await stamp({...observation(6),receiptId:'SAMPLE-1'}))).rollout.repeated.includes('receipt'));
+  const moved=observation(7);moved.cohorts[0].deployment='another';
+  for(const separate of [moved,{...observation(8),build:'pkg-0'}]){
+    const wrong=await rollout(green,await stamp(separate));
+    assert.equal(wrong.rollout.status,'mismatch');
+    assert(wrong.rollout.reports.some((row:Data)=>row.status==='mismatch'&&!row.signals.length));
+  }
+  const expired=await rollout(green,await stamp({...observation(9),observedAt:window.end-1}));
+  assert.equal(expired.rollout.status,'stale');
+  const unrelated=await file('unrelated.json',JSON.stringify({schemaVersion:1,repository,head,headDigest:d.bundle.headDigest,
+    ...service,...window,...deployed,control,baseline,commit:target.baseCommit,build:build.id,
+    objectives:[{name:'duration',direction:'atMost',limit:90,maxRegression:10}]}),'release');
+  assert.equal((await rollout(green,red,unrelated)).rollout.status,'unbound');
+  await assert.rejects(rollout(green,metricFileIds[0]),{status:400});
   let reply:Data={version:1,observedAt:Date.now(),run:second.run};
   const hits:string[]=[];
   const relay=createServer((req,res)=>{
@@ -4121,6 +4700,7 @@ test('reviewed metric windows spend one exact GET, refuse mixed series and never
   assert.deepEqual(visits,[new URL(r.endpoint).pathname+new URL(r.endpoint).search]);
   assert.equal(result.query.endpoint,r.endpoint);
   assert.equal(result.reading.status,'reported');
+  assert.ok(!Object.hasOwn(result.reading,'windows')&&!Object.hasOwn(result.query,'compareWindows'));
   assert.deepEqual(result.reading.points.map((v:Data)=>v.value),['9.25','6.00','4']);
   assert.equal(result.metricToken,undefined);
   await assert.rejects(read(r.metricToken));
@@ -4168,6 +4748,79 @@ test('reviewed metric windows spend one exact GET, refuse mixed series and never
   for(mode of ['lines','decimal'])await assert.rejects(logRead((await logOffer()).logToken),{status:503});
   assert.equal((await current()).incoming.investigation.basis,basis);
   assert.equal((await current()).unreviewed,true);
+});
+
+test('controlled protection comparisons bind nested base paths and one current review without exposing app or check IDs',async t=>{
+  const {call,file,key,repository,base,head,d}=await candidate(t,'release/nightly');
+  const observedAt=Date.now();
+  const target={provider:'github',accountId:'7',repoId:'11',pullRequestId:'15',repository,base,head,
+    baseDigest:d.bundle.baseDigest,headDigest:d.bundle.headDigest,baseCommit:'a'.repeat(40),headCommit:'b'.repeat(40),protectionRevision:'3'};
+  const ref={source:'branch_ref',provider:'github',accountId:'7',repoId:'11',repository,observedAt};
+  const branchTips={base:{...ref,ref:base,commit:target.baseCommit},head:{...ref,ref:head,commit:target.headCommit}};
+  const policy={schemaVersion:3,target,requiredChecks:['quorum'],observedAt,branchTips};
+  const job={jobId:'quorum-1',name:'quorum',attempt:1};
+  const pipeline={schemaVersion:2,target,complete:true,observedAt,inventory:[job],attempts:[{...job,runId:'run-1',result:'passed',
+    receipt:'passed-1',headCommit:target.headCommit,baseCommit:target.baseCommit,observedAt}]};
+  const branchPolicyFileId=await file('protection.json',JSON.stringify(policy),'decision');
+  const pipelineFileId=await file('current.json',JSON.stringify(pipeline),'ci');
+  const route='/repos/'+repository+'/branches/release%2Fnightly/protection';
+  const checks={strict:true,contexts:['quorum'],checks:[{context:'quorum',app_id:371}]};
+  const rules={url:'https://api.github.com'+route,required_status_checks:checks};
+  const baseline={version:1,observedAt,repository:{id:11,full_name:repository,owner:{id:7}},
+    branch:{name:base,commit:{sha:target.baseCommit},protected:true},protection:rules};
+  let body:Data=baseline;
+  const hits:string[]=[];
+  const relay=createServer((req,res)=>{
+    hits.push(req.url!);
+    assert.equal(req.method,'GET');
+    assert.equal(req.url,route);
+    for(const h of ['cookie','authorization','referer'])assert.equal(req.headers[h],undefined);
+    assert.doesNotMatch(JSON.stringify(req.headers),/quorum|resilience|replica/i);
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(body));
+  });
+  t.after(()=>{relay.closeAllConnections();relay.close()});
+  relay.listen(0,'127.0.0.1');await once(relay,'listening');
+  const addr=relay.address();assert.ok(addr&&typeof addr!=='string');
+  const reviewed=await call('delivery.review',{...key,reviewDigest:d.reviewDigest});
+  const chosen={...key,expectedRevision:reviewed.revision,proofId:reviewed.proof.proofId,branchPolicyFileId,pipelineFileId};
+  const review=()=>call('delivery.branchReview',{...chosen,port:addr.port});
+  const read=(branchToken:string)=>call('delivery.branchRead',{...chosen,branchToken});
+  const initial=await review(),current=await review();
+  assert.equal(current.endpoint,'http://127.0.0.1:'+addr.port+route);
+  await assert.rejects(read(initial.branchToken));
+  assert.equal(hits.length,0);
+  const matched=(await read(current.branchToken)).observation;
+  assert.equal(matched.status,'names_match');
+  assert.equal(matched.reportedCount,1);
+  assert.equal(matched.origins,'reported_apps');
+  assert.doesNotMatch(JSON.stringify(matched),/quorum|app_id/);
+  await assert.rejects(read(current.branchToken));
+  assert.equal(hits.length,1);
+  const compare=async(extra:Data)=>{
+    body={...baseline,...extra};
+    const {observation}=await read((await review()).branchToken);
+    assert.equal(observation.executionAllowed,false);
+    assert.equal(observation.submissionAllowed,false);
+    assert.equal(observation.effectiveRulesVerified,false);
+    assert.deepEqual(observation.effects,[]);
+    return observation;
+  };
+  const inventory=(fields:Data)=>compare({protection:{...rules,required_status_checks:{...checks,...fields}}});
+  assert.equal((await compare({branch:{...baseline.branch,commit:{sha:'c'.repeat(40)}}})).status,'moved');
+  assert.equal((await compare({observedAt:observedAt-60_001})).status,'unknown');
+  assert.equal((await inventory({checks:[{context:'quorum',app_id:null}]})).status,'ambiguous');
+  assert.equal((await inventory({checks:[{context:'quorum',app_id:31},{context:'quorum',app_id:47}]})).status,'ambiguous');
+  const changed=await inventory({contexts:['capacity'],checks:[{context:'capacity',app_id:371}]});
+  assert.deepEqual([changed.status,changed.missingCount,changed.additionalCount],['changed',1,1]);
+  await assert.rejects(inventory({contexts:Array(129).fill('oversize')}));
+  await assert.rejects(inventory({checks:[{context:'quorum',app_id:0}]}));
+  await assert.rejects(inventory({reportedCount:17}));
+  const expiry=await review(),realNow=Date.now,before=hits.length;
+  try{
+    Date.now=()=>expiry.expiresAt+1;
+    await assert.rejects(read(expiry.branchToken));
+  }finally{Date.now=realNow}
+  assert.equal(hits.length,before);
 });
 
 test('private pull request readback binds the proof, CI and branch tips before and after one confirmed GET',async t=>{

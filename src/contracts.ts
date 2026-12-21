@@ -39,9 +39,39 @@ export function decodeProvider(raw:string):Data {return parseRecord(raw,true)}
 // Trial costs must be literal integers. JSON.parse can round fractional
 // spellings to a safe integer before the schema checks them.
 export function decodeIntegerRecord(raw:string):Data {return parseRecord(raw,false,true)}
-function parseRecord(raw:string,provider:boolean,integerTokens=false):Data {
+
+// Only selected measurements need a precision check. Keep the decoded
+// objects unchanged, and bind fractional precision to the original field.
+// Node 24 gives primitive revivers the spelling before Number rounding.
+export type ObservationPrecision=(row:object,keys:readonly string[],places?:number)=>void;
+export function decodeObservation(raw:string){
+  const fractions=new WeakMap<object,Map<string,number>>();
+  const input=parseRecord(raw,true,false,function(key,value,token){
+    if(typeof value!=='number')return value;
+    if(!token?.source)fail(400,'Observation precision unavailable.');
+    const [coefficient,exponent='0']=token.source.split(/[eE]/);
+    const [whole,fraction='']=coefficient.replace(/^-/,'').split('.');
+    const digits=whole+fraction;
+    let end=digits.length;
+    while(end&&digits[end-1]==='0')end--;
+    const places=end?end-whole.length-Number(exponent):0;
+    if(places>0){
+      const fields=fractions.get(this)??new Map<string,number>();
+      fields.set(key,places);
+      fractions.set(this,fields);
+    }
+    return value;
+  });
+  const exact:ObservationPrecision=(row,keys,places=0)=>{
+    const fields=fractions.get(row);
+    if(fields&&keys.some(key=>(fields.get(key)??0)>places))fail(400,'Invalid observation precision.');
+  };
+  return {input,exact};
+}
+type NumberSource=(this:object,key:string,value:unknown,token?:{source?:string})=>unknown;
+function parseRecord(raw:string,provider:boolean,integerTokens=false,revive?:NumberSource):Data {
   let x;
-  try{x=JSON.parse(raw)}catch{fail(400,'Invalid JSON.')}
+  try{x=JSON.parse(raw,revive)}catch{fail(400,'Invalid JSON.')}
   if(!isRecord(x))fail(400,'Expected an object.');
   const stack:Set<string>[]=[];
   for(const [token] of raw.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"\s*:?|[[\]{}]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)){

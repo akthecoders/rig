@@ -1,5 +1,5 @@
 import {request} from 'node:http';
-import {decode, decodeProvider, digest, fail, id, isRecord, only, textField, type Data} from './contracts.ts';
+import {decode, decodeObservation, digest, fail, id, isRecord, only, textField, type Data} from './contracts.ts';
 import {enrolledProviderObservations, matchesEventType, providerFeedFormat, type ProviderFormat} from './provider-intake.ts';
 import {remainingLease,type IncidentLease,type IncidentLeaseStore} from './incident-lease.ts';
 import type {SignalScope,SignalLink} from './incident-signals.ts';
@@ -144,7 +144,8 @@ async function readFeed(port:number,token:string|undefined,abort:AbortSignal,for
   if(format){
     if(!scope)fail(400,'A provider feed requires a reviewed subscription.');
     const bridge=digest(['loopback-incident-bridge.v1','127.0.0.1',port,path,...(scope.instance?[scope.instance]:[])]);
-    const {observations,filtered}=enrolledProviderObservations(format,decodeProvider(raw),scope);
+    const {input,exact}=decodeObservation(raw);
+    const {observations,filtered}=enrolledProviderObservations(format,input,scope,exact);
     return {events:observations.map(({event,occurrence,reportedAt,signal})=>({
       event:validateInbound(event),provider:{format,bridge,occurrence,reportedAt,...(signal?{signal}:{})}
     })),filtered};

@@ -185,6 +185,7 @@
 .filePatch .hunk {color:var(--ac)}
 .fileModel {
   display:grid;
+  grid-template-columns:minmax(0,1fr);
   gap:11px;
   min-width:0;
   margin:10px 12px;
@@ -239,4 +240,7 @@
 .fileModel .filePair {display:flex;align-items:flex-start;gap:9px;cursor:pointer}
 .fileModel .filePair input {width:auto;margin-top:3px}
 .filePair small {color:var(--muted);overflow-wrap:anywhere}
-.fileModel [data-file-review] .folderText {white-space:pre-wrap;overflow-wrap:anywhere}
+.fileModel > *,.fileModel details {min-width:0;max-width:100%;overflow-wrap:anywhere}
+.fileModel [data-file-review] .folderText,.fileModel .reviewProse {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.55}
+.fileModel .filePatch,.fileModel .folderText {max-width:100%}
+.fileModel details > summary {padding-block:4px}

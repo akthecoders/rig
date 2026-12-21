@@ -487,7 +487,7 @@ private struct PlaybookSessionView:View {
             case .reopen:
                 Text("Reopen this step and clear decisions on steps that depend on it.")
                 let affected = run.definition.dependents(of:step.id)
-                ForEach(run.progress.filter { affected.contains($0.stepId) && $0.canReopen }) { item in
+                ForEach(run.progress.filter { affected.contains($0.stepId) && ($0.canReopen || $0.reason != nil) }) { item in
                     Text(verbatim:run.definition.number(item.stepId)).font(.callout)
                 }
             }
@@ -517,7 +517,7 @@ private struct PlaybookScope:Hashable {
               client.work, m.selected, m.source == client.project, m.taskRevision == client.revision,
               let p = privatePresentationProject(m.projects,id:m.source) else { return nil }
         origin = [m.profileID,m.context,m.source,m.work.str("workItemId"),m.work.str("taskId"),
-                  m.session,client.revision,p.str("checkoutGeneration"),p.str("localRevision")]
+                  m.session,client.revision,p.str("checkoutGeneration"),p.str("localRevision"),p.str("grantRevision")]
     }
 }
 

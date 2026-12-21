@@ -350,8 +350,9 @@ final class RigState {
                            "research.directReview","research.directRead","incident.metricReview","incident.metricRead","incident.updates",
                            "incident.pagerReview","incident.pagerRead","incident.logReview","incident.logRead","delivery.pullReview","delivery.pullRead","delivery.actionsReview","delivery.actionsRead","delivery.branchReview","delivery.branchRead",
                            "assistant.drive","assistant.command","assistant.focus","assistant.panelGuide","delivery.changeSuggest","delivery.repairSuggest"]
+        let connectionReport = operation == "sync.status" && fields.str("report") == "recovery"
         let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) :
-            Bridge.transport(encoded, cancellableRead: cancellable.contains(operation)))
+            Bridge.transport(encoded, cancellableRead: connectionReport || cancellable.contains(operation)))
         guard generation == epoch, operation == "project.list" || fields.str("contextId") == context else { throw CancellationError() }
         guard let data = try JSONSerialization.jsonObject(with: bytes) as? Record else { throw BridgeError.failed }
         if data["ok"] as? Bool == true, let result = data["result"] as? Record {

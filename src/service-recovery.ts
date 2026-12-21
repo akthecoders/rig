@@ -82,13 +82,13 @@ function latestInterruption(rows:Sample[]):Interruption|undefined {
         episode={failures:0,failureSpanMs:0};
       }
       episode.failures++;
-      episode.failureSpanMs=row.at-first;
+      episode.failureSpanMs=Math.ceil(row.at-first);
       delete episode.firstSuccessAfterMs;
     }else{
       if(row.baseline)baseline=true;
       if(!episode||episode.confirmedAfterMs!==undefined)continue;
-      if(episode.firstSuccessAfterMs===undefined)episode.firstSuccessAfterMs=row.at-first;
-      else episode.confirmedAfterMs=row.at-first;
+      if(episode.firstSuccessAfterMs===undefined)episode.firstSuccessAfterMs=Math.ceil(row.at-first);
+      else episode.confirmedAfterMs=Math.ceil(row.at-first);
     }
   }
   return episode;
@@ -96,11 +96,11 @@ function latestInterruption(rows:Sample[]):Interruption|undefined {
 
 // This is a passive local diagnostic. It never supplies a binding, cached
 // answer, retry, alternate destination or permission to resume an operation.
-export function serviceRecovery({limitMs,clock}:{limitMs?:number;clock?:()=>number}={}){
+export function serviceRecovery({limitMs,clock,monotonic}:{limitMs?:number;clock?:()=>number;monotonic?:()=>number}={}){
   if(limitMs!==undefined&&(!Number.isSafeInteger(limitMs)||limitMs<1||limitMs>windowMs))
     throw Error('INVALID_RECOVERY_LIMIT');
   const rows:Sample[]=[];
-  let pin:string|undefined,fence:Fence|undefined,last:number|undefined,offset:number|undefined;
+  let pin:string|undefined,fence:Fence|undefined,last:number|undefined,lastWall:number|undefined,offset:number|undefined;
   let omittedAt:number|undefined,pending=0,generation=0;
 
   function invalidate(reason:Fence){
@@ -115,26 +115,38 @@ export function serviceRecovery({limitMs,clock}:{limitMs?:number;clock?:()=>numb
     invalidate(transient(issue)?'unverified':issue);
   }
 
+  function invalidClock(){
+    last=lastWall=offset=undefined;
+    invalidate('clock');
+  }
   function time(){
-    let now:number;
-    try{now=clock?clock():Date.now()}catch{invalidate('clock');return}
-    const drift=clock?0:now-performance.now();
-    const valid=Number.isSafeInteger(now)&&now>=0&&(last===undefined||now>=last)&&
-      (offset===undefined||Math.abs(drift-offset)<1000);
-    last=valid?now:undefined;
-    offset=valid?drift:undefined;
-    if(!valid){invalidate('clock');return}
+    // Wall time detects sleep and discontinuities. It cannot lengthen or
+    // shorten an interval. A single injected clock still drives both readings.
+    let now:number,wall:number;
+    try{
+      wall=clock?clock():Date.now();
+      now=monotonic?monotonic():clock?wall:performance.now();
+    }catch{invalidClock();return}
+    const drift=wall-now;
+    if(!Number.isSafeInteger(wall)||wall<0||lastWall!==undefined&&wall<lastWall||
+      !Number.isFinite(now)||now<0||now>Number.MAX_SAFE_INTEGER||last!==undefined&&now<last||
+      offset!==undefined&&Math.abs(drift-offset)>=1000){invalidClock();return}
+    last=now;
+    lastWall=wall;
     const newest=rows.at(-1);
-    if(newest&&now-newest.at>=maxGapMs)invalidate('stale');
-    while(rows.length&&now-rows[0].at>=windowMs)rows.shift();
-    if(omittedAt!==undefined&&now-omittedAt>=windowMs)omittedAt=undefined;
+    if(newest&&Math.ceil(now-newest.at)>=maxGapMs)invalidate('stale');
+    // Keep a common anchor throughout the observation sequence, including
+    // the first open, so repeated small wall adjustments cannot hide a gap.
+    if(!rows.length&&!pending)offset=drift;
+    while(rows.length&&Math.ceil(now-rows[0].at)>=windowMs)rows.shift();
+    if(omittedAt!==undefined&&Math.ceil(now-omittedAt)>=windowMs)omittedAt=undefined;
     return now;
   }
 
   function record(started:number,session:Session|undefined,failure:unknown){
     const at=time();
     if(at===undefined)return;
-    const latency=at-started;
+    const latency=Math.ceil(at-started);
     if(latency>=maxGapMs)return invalidate('stale');
     if(session){
       const next=scope(session);
@@ -162,7 +174,8 @@ export function serviceRecovery({limitMs,clock}:{limitMs?:number;clock?:()=>numb
     if(rows.length>capacity)omittedAt=rows.shift()!.at;
   }
 
-  async function observe<T extends Session>(open:()=>Promise<T>):Promise<T>{
+  async function observe<T extends Session>(open:()=>Promise<T>,signal?:AbortSignal):Promise<T>{
+    signal?.throwIfAborted();
     // Do not serialize, retry or alter the return value of concurrent opens.
     // Neither completion can certify the order of their authority checks.
     if(pending)invalidate('overlap');
@@ -178,8 +191,14 @@ export function serviceRecovery({limitMs,clock}:{limitMs?:number;clock?:()=>numb
     }finally{
       pending--;
       if(alone&&started!==undefined&&ticket===generation){
-        // A diagnostic must never replace the original return or rejection.
-        try{record(started,session,failure)}catch{invalidate('unverified')}
+        // Cancellation after launch can hide a denial. Withhold the sample
+        // and its baseline, even if the caller used a timeout as the reason.
+        // A newer authority fence already supersedes this ticket.
+        if(signal?.aborted)invalidate(!pin&&fence?fence:'unverified');
+        else{
+          // A diagnostic must never replace the original return or rejection.
+          try{record(started,session,failure)}catch{invalidate('unverified')}
+        }
       }
     }
   }
@@ -194,7 +213,7 @@ export function serviceRecovery({limitMs,clock}:{limitMs?:number;clock?:()=>numb
       latest.failure?'interrupted':confirmed!==undefined?'recovered':interruption?'confirming':'available';
     return {version:1,source:'sync/open',status,...(reason&&{reason}),
       windowMs,maxGapMs,samples:rows.length,successful,transientFailures:rows.length-successful,truncated:omittedAt!==undefined,
-      ...(latest&&now!==undefined&&{ageMs:now-latest.at,lastLatencyMs:latest.latency,maxLatencyMs:Math.max(...rows.map(r=>r.latency))}),
+      ...(latest&&now!==undefined&&{ageMs:Math.ceil(now-latest.at),lastLatencyMs:latest.latency,maxLatencyMs:Math.max(...rows.map(r=>r.latency))}),
       ...(interruption&&{interruption}),...(limitMs!==undefined&&{limitMs}),
       comparison:limitMs===undefined?'not_configured':confirmed===undefined?'unconfirmed':confirmed<=limitMs?'within':'exceeded'};
   }

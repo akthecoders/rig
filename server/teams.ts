@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {setImmediate as yieldTurn} from 'node:timers/promises';
 import {serviceIntake,sweepIntake} from './team-intake.ts';
 import {createIntakeInvestigator,type InvestigationFixture} from './team-investigation.ts';
 import {authorized,binding,Denied,digest,fields,object,requireThat,role,validId,type Data,type Identity} from './team-access.ts';
@@ -35,14 +36,29 @@ export function teamFixture(config:Config){
   const investigator=evidence?createIntakeInvestigator({store,ledger,actors,evidence,
     beforeRead:config.beforeInvestigationRead,afterRead:config.afterInvestigationRead}):undefined;
   const running=new Map<string,Promise<void>>();
+  const nudged=new Set<string>();
+  let closing=false;
   function kickInvestigation(org:string){
-    if(!investigator||running.has(org))return;
-    const job=(async()=>{
-      for(let i=0;i<4;i++){
-        const outcome=await investigator.runOne(org);
-        if(outcome!=='complete'&&outcome!=='blocked')break;
+    if(!investigator||closing)return;
+    if(running.has(org)){nudged.add(org);return}
+    const job=Promise.resolve().then(async()=>{
+      try{
+        for(let count=1;!closing;count++){
+          // A delivery can commit after the claim saw an empty queue but
+          // before it returns. One new probe absorbs all such wake-ups.
+          nudged.delete(org);
+          const outcome=await investigator.runOne(org);
+          if(outcome!=='complete'&&outcome!=='blocked'&&!(outcome==='idle'&&nudged.has(org)))break;
+          if(!closing&&count%4===0)await yieldTurn();
+        }
+      }catch{
+        // An uncertain claim or finish belongs to the normal lease sweep.
+        // Never replay it in response to a queued wake-up.
+      }finally{
+        nudged.delete(org);
+        running.delete(org);
       }
-    })().catch(()=>{}).finally(()=>{running.delete(org)});
+    });
     running.set(org,job);
   }
   async function timed<T>(org:string,epoch:string,write:(state:State,now:number)=>T){
@@ -141,7 +157,7 @@ export function teamFixture(config:Config){
                 validId(prior.value.taskId)?runOperation(s,current,projectId,'runs/status',{taskId:prior.value.taskId},now,c):{status:'recorded'};
             }else{
               if(intake&&write)requireThat(Object.values(s.receipts).filter(r=>r.value.sourceClass==='fixture-intake').length<512,'RATE_LIMIT',429);
-              result=intake?serviceIntake(s,current,projectId,op,input,now,actors,!!investigator):board?
+              result=intake?serviceIntake(s,current,projectId,op,input,now,actors,!!investigator,evidence?.pin):board?
                 workOperation(s,current,projectId,op,input,now,actors):runOperation(s,current,projectId,op,input,now,c);
               if(write)s.receipts[receiptKey]={binding:binding(current),projectId,hash,at:now,value:{...result,...(intake?{sourceClass:'fixture-intake'}:{}),
                 ...(validId(input.taskId)?{taskId:input.taskId}:{})}};
@@ -241,6 +257,7 @@ export function teamFixture(config:Config){
     return out.response;
   }
   return {execute,expire,inspectAuthority:serviceEpoch.inspect,investigate:investigator?.runOne,async closeInvestigations(){
+    closing=true;
     investigator?.close();
     await Promise.all(running.values());
   }};

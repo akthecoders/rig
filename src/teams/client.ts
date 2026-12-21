@@ -6,6 +6,16 @@ type Data=Record<string,unknown>;
 type Binding={orgId:string;deviceId:string;principalId:string;incarnation:string;policyVersion:string;visibilityVersion:string};
 type Project={projectId:string;shareLabel:string;revision:string;state:'active'};
 const uuid=(id:unknown):id is string=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
+function diagnosticBinding(result:Data){
+  // Legacy opens omit serverTime. When supplied it must be the canonical
+  // timestamp from sync/open. It never participates in interval arithmetic.
+  if(!Object.keys(result).every(key=>['orgId','principalId','deviceId','incarnation',
+    'policyVersion','visibilityVersion','serverTime'].includes(key)))return false;
+  if(!Object.hasOwn(result,'serverTime'))return true;
+  const value=result.serverTime;
+  return typeof value==='string'&&value.length===24&&Number.isFinite(Date.parse(value))&&
+    new Date(value).toISOString()===value;
+}
 function project(row:unknown):Project{
   const p=row as Data;
   if(!uuid(p?.projectId)||typeof p.shareLabel!=='string'||!p.shareLabel||p.shareLabel!==p.shareLabel.trim()||
@@ -27,7 +37,7 @@ export function teamClient(settings:TeamSettings){
     active.clear();
     observer.clear(reason);
   }
-  async function request(path:string,input:Data={},requestId:string=randomUUID()):Promise<Data>{
+  async function request(path:string,input:Data={},requestId:string=randomUUID(),signal?:AbortSignal):Promise<Data>{
     if(!/^(sync\/[a-zA-Z]+|projects\/[a-f0-9-]+\/(archive|(runs|reviews|actions|work)\/[a-z]+|intake\/(status|enroll|deliver|withdraw)))$/.test(path)||!uuid(requestId))
       throw new Error('INVALID_OPERATION');
     const binding=current,started=generation;
@@ -39,7 +49,8 @@ export function teamClient(settings:TeamSettings){
     // Refuse the process-wide TLS bypass even when the server uses a private CA.
     if(origin.startsWith('https:')&&process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')throw Error('TLS_VERIFICATION_REQUIRED');
     const url=origin+'/v2/'+path;
-    const r=await fetch(url,{method:'POST',body,redirect:'error',signal:AbortSignal.timeout(5000),
+    const timeout=AbortSignal.timeout(5000);
+    const r=await fetch(url,{method:'POST',body,redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout,
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+token}});
     if(r.status===401){
       if(started===generation&&binding===current)clear(Error('UNAUTHENTICATED'));
@@ -51,12 +62,21 @@ export function teamClient(settings:TeamSettings){
     if(!reader)throw new Error('OUTCOME_UNKNOWN');
     const chunks:Uint8Array[]=[];
     let size=0;
-    for(;;){
-      const {done,value}=await reader.read();
-      if(done)break;
-      size+=value.length;
-      if(size>1048576){await reader.cancel();throw new Error('TOO_LARGE');}
-      chunks.push(value);
+    try{
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        size+=value.length;
+        if(size>1048576){await reader.cancel();throw new Error('TOO_LARGE');}
+        chunks.push(value);
+      }
+    }catch(error){
+      // Once headers arrived, a partial body could be an access failure or
+      // an intermediary response. A timeout here cannot establish an outage.
+      // Preserve a denial already fenced by the response status above.
+      if(path==='sync/open'&&r.status!==403&&started===generation&&binding===current)
+        observer.clear(Error('OUTCOME_UNKNOWN'));
+      throw error;
     }
     let msg;
     try{
@@ -72,7 +92,7 @@ export function teamClient(settings:TeamSettings){
     // Both success and interruption evidence need the same response
     // identity and content checks. Other requests cannot supply samples.
     const canonicalOpen=path==='sync/open'&&r.url===url&&!r.redirected&&
-      r.headers.get('content-type')?.split(';')[0].trim().toLowerCase()==='application/json'&&
+      /^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-?8|"utf-?8"))?$/i.test(r.headers.get('content-type')?.trim()??'')&&
       !r.headers.has('www-authenticate')&&!r.headers.has('proxy-authenticate')&&Object.keys(msg).length===4;
     if(!r.ok||msg.ok!==true||!msg.result){
       const code=msg.error?.code;
@@ -94,10 +114,11 @@ export function teamClient(settings:TeamSettings){
     }
     if(binding!==current)throw new Error('RESYNC_REQUIRED');
     if(path==='sync/open'){
+      signal?.throwIfAborted();
       if(![result.orgId,result.deviceId,result.principalId].every(uuid))throw new Error('INVALID_BINDING');
       // Do not count a noncanonical success or a contradictory envelope as
       // recovery evidence, even if the ordinary session fields are usable.
-      if(r.status!==200||!canonicalOpen||Object.hasOwn(msg,'error'))
+      if(r.status!==200||!canonicalOpen||Object.hasOwn(msg,'error')||!diagnosticBinding(result))
         observer.clear(Error('INVALID_BINDING'));
       // Check even the first open before publishing a binding or initializing the journal.
       const id=teamProfile(origin,result);
@@ -116,9 +137,10 @@ export function teamClient(settings:TeamSettings){
     if(path==='sync/open')observer.clear();
     return request(path,input,requestId);
   }
-  async function open(){
+  async function open(signal?:AbortSignal){
     const started=generation,binding=current;
-    const r=await observer.observe(()=>request('sync/open') as Promise<Binding>);
+    const r=await observer.observe(()=>request('sync/open',{},undefined,signal) as Promise<Binding>,signal);
+    signal?.throwIfAborted();
     if(started!==generation||binding!==current)throw Error('RESYNC_REQUIRED');
     const {orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion}=r;
     current={orgId,principalId,deviceId,incarnation,policyVersion,visibilityVersion};

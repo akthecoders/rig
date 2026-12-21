@@ -1,6 +1,7 @@
 import {decodeIntegerRecord,digest,fail,isRecord,only} from '../contracts.ts';
 import {prometheusQuery,type PrometheusTarget} from './prometheus.ts';
 import {relayBytes} from './relay.ts';
+import {preserveConnectorPause} from '../connector-pacing.ts';
 
 const categories = ['error','timeout','restart','rejected'] as const;
 export type LokiTarget = Omit<PrometheusTarget,'metric'> & {category:typeof categories[number]};
@@ -107,7 +108,8 @@ export async function readLoki(review:LokiQuery,abort?:AbortSignal):Promise<Loki
     signal.throwIfAborted();
     if(performance.now()>=deadline)return malformed();
     return reading;
-  }catch{
+  }catch(error){
+    preserveConnectorPause(error,signal);
     fail(503,'The local relay did not supply a complete, safe Loki count for the reviewed window.');
   }
 }

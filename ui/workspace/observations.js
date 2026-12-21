@@ -1,6 +1,7 @@
 import {esc} from './views.js';
 
 const labels=['service','environment','job','instance','region','namespace','cluster'];
+const optionalLabels=labels.slice(2);
 const categories=['error','timeout','restart','rejected'];
 const phrase=value=>String(value).replaceAll('_',' ');
 const stamp=time=>new Date(time).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'UTC',hour12:false});
@@ -328,8 +329,10 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
           '<label>Window<select name="range"><option value="300">5 minutes</option><option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option></select></label>'+
           '<label>View<select name="comparison"><option value="raw">Raw samples</option><option value="windows">Compare final values by half</option></select></label>':''}
       </div>
-      ${incident?`<details><summary>Additional labels</summary><div class="relayFields">
-        ${labels.slice(2).map(key=>field(key,key[0].toUpperCase()+key.slice(1),false)).join('')}</div></details>`:''}
+      ${incident?`<details><summary>Additional labels <span data-relay-label-summary></span></summary>
+        <p>Optional labels apply only to the selected observation. Metrics and log counts keep separate edits in this view.</p>
+        <div class="relayFields">
+        ${optionalLabels.map(key=>field(key,key[0].toUpperCase()+key.slice(1),false)).join('')}</div></details>`:''}
       <button class="ub" type="submit" data-action="relay-review">Review request</button>
     </form>
     <div role="status" data-relay-status></div>
@@ -339,6 +342,8 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
   const root=host.firstElementChild,form=root.querySelector('form'),status=root.querySelector('[data-relay-status]');
   const result=root.querySelector('[data-relay-comparison]'),read=root.querySelector('[data-action=relay-read]');
   const clear=root.querySelector('[data-action=relay-clear]'),submit=form.querySelector('button');
+  const labelSummary=form.querySelector('[data-relay-label-summary]');
+  const labelDrafts=new Map();
   let review,controller,expires,cleanup,last=0;
   const delivery=pull&&JSON.stringify(pull);
   const active=()=>root.isConnected&&root.open&&!root.closest('[hidden],[aria-hidden=true],details:not([open])')&&
@@ -365,24 +370,43 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
   const expired=()=>reset('The observation expired. Review a new request.');
   function fail(error,generation){
     if(last!==generation)return;
-    reset(root.dataset.relaySelection==='branch'?
+    const branch=root.dataset.relaySelection==='branch';
+    reset(error?.connectorPause?error.connectorPause+(branch?' Protection remains unknown.':''):branch?
       'Unable to compare the reviewed branch. Protection remains unknown. Recheck the selection and review again.':
       'Unable to verify this request. Recheck the selection and review again.');
     if(error?.accessLost)lost(error);
   }
   root.addEventListener('toggle',()=>{if(!root.open)reset()});
   clear.onclick=()=>{reset();submit.focus()};
+  function summarizeLabels(){
+    if(!labelSummary)return;
+    const mode=root.dataset.relaySelection;
+    const selected=optionalLabels.filter(key=>!form.elements[key].disabled&&form.elements[key].value);
+    // Use only the fixed label names in the collapsed view. The exact
+    // values can be inspected in the fields and in the reviewed selector.
+    labelSummary.textContent=mode==='pager'?'':'· '+(mode==='log'?'Loki':'Prometheus')+
+      (selected.length?' · Included · '+selected.join(', '):' · None selected');
+  }
   function select(mode){
+    const prior=root.dataset.relaySelection;
     root.dataset.relaySelection=mode;
     root.querySelector('[data-relay-hint]').textContent=hints[mode];
     if(incident){
-      form.querySelector('details').hidden=mode==='pager';
+      const options=form.querySelector('details');
+      if(prior!==mode){
+        if(prior!=='pager')labelDrafts.set(prior,Object.fromEntries(optionalLabels.map(key=>[key,form.elements[key].value])));
+        const draft=labelDrafts.get(mode);
+        for(const key of optionalLabels)form.elements[key].value=draft?.[key]??'';
+        if(draft&&optionalLabels.some(key=>draft[key]))options.open=true;
+      }
+      options.hidden=mode==='pager';
       for(const input of form.querySelectorAll('input,select')){
         if(input.name==='port'||input.name==='observation')continue;
         const enabled=['serviceId','incidentId','pagerInstance'].includes(input.name)?mode==='pager':
           ['metric','comparison'].includes(input.name)?mode==='metric':input.name==='category'?mode==='log':mode!=='pager';
         input.disabled=input.parentElement.hidden=!enabled;
       }
+      summarizeLabels();
     }
   }
   select(initial);
@@ -390,11 +414,13 @@ export function mountObservation(host,{basis,pull,logs=false,actions=false,branc
     reset();
     const mode=form.elements.observation?.value;
     if(mode!==root.dataset.relaySelection&&modes.includes(mode))select(mode);
+    else summarizeLabels();
   };
   form.onsubmit=async event=>{
     event.preventDefault();event.stopPropagation();
     if(!active()||controller)return;
     reset();
+    summarizeLabels();
     const generation=last,started=Date.now(),tick=performance.now(),data=inputs();
     const port=Number(data.port),mode=extra?data.observation:initial;
     if(mode!==root.dataset.relaySelection||!modes.includes(mode))return reset();

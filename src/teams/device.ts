@@ -121,9 +121,9 @@ export function openTeamDevice(settings:Settings){
     tail=result.then(()=>{},()=>{});
     return result;
   }
-  async function open(){
+  async function open(signal?:AbortSignal){
     let a:Session;
-    try{a=await client.open();}
+    try{a=await client.open(signal);}
     catch(error){
       if(error instanceof Error&&error.message==='PROFILE_MISMATCH'){
         wrongProfile=true;
@@ -131,6 +131,7 @@ export function openTeamDevice(settings:Settings){
       }
       throw error;
     }
+    signal?.throwIfAborted();
     must(!closed,'DEVICE_CLOSED');
     must(current(),'CONTINUITY');
     must([a.orgId,a.principalId,a.deviceId,a.incarnation].every(uuid)&&counter(a.visibilityVersion)&&counter(a.policyVersion),'INVALID_BINDING');
@@ -394,10 +395,14 @@ export function openTeamDevice(settings:Settings){
       finally{snapshotId='';}
     });
   }
-  const status=()=>serial(async()=>{
+  const status=(signal?:AbortSignal)=>serial(async()=>{
+    // A dismissed check may still have been waiting behind another team
+    // request. Do not start an open or disturb valid history in that case.
+    signal?.throwIfAborted();
     // An operator can restart this profile with a different token. Establish
     // the actor and device before handing even historical fields to a client.
-    const session=await open();
+    const session=await open(signal);
+    signal?.throwIfAborted();
     return {pending:pending(),historical:meta().scope===scope(session)?historical():[],
       ...(client.recovery&&{recovery:client.recovery(session)})};
   });

@@ -39,7 +39,7 @@ function objectiveSummary(objective,reports){
     <p>Target ${direction} ${esc(objective.limit)} · Maximum regression ${esc(objective.maxRegression)}</p>
     ${reports.map(report=>{
       const signal=report.signals.find(row=>row.name===objective.name);
-      return `<div><strong class="ad-wrap">${esc(report.observer)}</strong>
+      return `<div><strong class="ad-wrap">${esc(report.observer)} · ${esc(report.receiptId)}</strong>
         ${signal?`<small>${esc(words(signal.status))}</small>
           ${fields([['Candidate',reading(signal,'candidate')],['Baseline',reading(signal,'baseline')],['Control',reading(signal,'control')]])}`:
           `<small>No comparison · ${esc(words(report.status))}</small>`}
@@ -56,6 +56,7 @@ export function rolloutSummary(release){
   const {correlation,minimumSamples}=release;
   return `<section class="ad-stack" data-rollout-status="${esc(status)}">
     <div class="ad-row"><h4>Supplied staging reports</h4>${badge(status)}</div>
+    <p class="ad-wrap">Supplied labels · Declared stage ${esc(rollout.declaredStage)} · Release environment ${esc(correlation?.environment??'unbound')} · Service ${esc(correlation?.service??'unbound')}</p>
     <p>Reports with complete readings · ${complete} of ${reports.length}. At least ${esc(requiredObservers)} distinct observers required.</p>
     ${repeated.length?`<p class="ad-caution">Repeated evidence · ${esc(repeated.map(words).join(', '))}. Compare the original receipts and select separate reports.</p>`:''}
     <small>Coverage ${coverageComplete?'complete':'incomplete'}${minimumSamples!=null?` · Minimum ${esc(minimumSamples)} samples per cohort and objective`:''}</small>
@@ -68,7 +69,7 @@ export function rolloutSummary(release){
     ${reports.map(reportSummary).join('')}
     <h4>Objectives · ${objectives.length}</h4>
     ${objectives.map(objective=>objectiveSummary(objective,reports)).join('')}
-    <small>Each report stands alone. Observer names and stamps cannot establish independence or confirm a deployment. No rollout or rollback is authorized.</small>
+    <small>Each report stands alone. Complete readings can disagree. Labels and stamps cannot verify staging, observer independence or a deployment. No rollout or rollback is authorized.</small>
   </section>`;
 }
 
@@ -111,6 +112,8 @@ function usageSummary(report,limits){
 export function runtimeSummary(result){
   const report=result?.runtimeEvidence,block=result?.runtimeBlock;
   if(!report||report.status==='unreported'&&!block)return '';
+  const disputed=result.attemptHistory?.reasons?.includes('attempt_changed');
+  const legacyCommit=result.legacyCheckpoint&&result.observations?.some(row=>row.kind==='effectCommitted');
   const issues=[...new Set([...report.issues,...(block?.issues??[])])];
   const messages=[...new Set([block?.message,report.message])].filter(text=>text&&text!==result.next?.message);
   const times=[['Run ID',report.runId],['Requested',time(report.requestedAt)],['Started',time(report.startedAt)]];
@@ -119,12 +122,13 @@ export function runtimeSummary(result){
   return `<section class="ad-card" data-runtime-status="${esc(report.status)}">
     <div class="ad-row"><h4>Supplied runtime evidence</h4>${badge(report.status)}</div>
     ${block?'<strong class="ad-caution" data-runtime-block>Runtime review required · Do not retry</strong>':''}
+    ${disputed?'<p>Records disagree about the packet or request time. Inspect the individual receipts before comparing limits.</p>':''}
     ${messages.map(message=>`<p class="ad-wrap">${esc(message)}</p>`).join('')}
     ${issues.length?`<ul class="ad-plan">${issues.map(issue=>`<li>${esc(runtimeIssues.get(issue)??words(issue))}</li>`).join('')}</ul>`:''}
     ${report.runId?`<p>Reported stop · ${report.stopReason?esc(words(report.stopReason)):'unconfirmed'} · Cleanup ${report.cleanedAt?'reported':'unconfirmed'}</p>
-      ${usageSummary(report,result.recipe?.ceilings??result.policy??{})}
+      ${usageSummary(report,disputed?{}:result.recipe?.ceilings??result.policy??{})}
       <details><summary>Run and timestamps</summary>${fields(times)}</details>`:''}
-    ${report.status==='incomplete'?'<p>Recover the original receipts for this attempt. Supply any missing facts as additional observations with new receipt IDs.</p>':''}
+    ${report.status==='incomplete'&&!legacyCommit&&result.attemptHistory?.status==='consistent'?'<p>Recover the original receipts for this attempt. Supply any missing facts as additional observations with new receipt IDs.</p>':''}
     <small>Private receipt comparison only. A cancellation request alone cannot confirm a stop. Execution and limit enforcement remain unverified.</small>
   </section>`;
 }

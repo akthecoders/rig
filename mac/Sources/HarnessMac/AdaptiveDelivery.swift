@@ -14,6 +14,19 @@ private struct ReviewPatchDocument: FileDocument {
     }
 }
 
+func patchRehearsalSummary(_ preview: Record) -> String? {
+    let report = preview.obj("rehearsal"), hash = preview.str("sha256"), count = preview.rows("files").count
+    guard Set(report.keys) == ["version","scope","files","patchSha256","roundTrip"],
+          let version = report["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
+          report.str("scope") == "selected_private_snapshots",
+          let checked = report["roundTrip"] as? NSNumber, CFGetTypeID(checked) == CFBooleanGetTypeID(), checked.boolValue,
+          hash.range(of:#"^[0-9a-f]{64}\z"#,options:.regularExpression) != nil, report.str("patchSha256") == hash,
+          let files = report["files"] as? NSNumber, CFGetTypeID(files) != CFBooleanGetTypeID(),
+          (1...10).contains(count), files == NSNumber(value:count) else { return nil }
+    let noun = count == 1 ? "snapshot" : "snapshots"
+    return "Rig verified both patch directions in memory against \(count) selected private \(noun). This check left the checkout untouched."
+}
+
 private struct ReviewedPatchView: View {
     let c: AdaptiveClient
     let draft: Record
@@ -105,6 +118,9 @@ private struct ReviewedPatchView: View {
             if !preview.isEmpty {
                 Text(verbatim:preview.str("filename")).bold()
                 Text(verbatim:"SHA-256 · "+preview.str("sha256")).font(.caption).textSelection(.enabled)
+                if let summary = patchRehearsalSummary(preview) {
+                    Text(verbatim:summary).font(.callout).accessibilityIdentifier("rig.delivery.patchRehearsal")
+                }
                 Text(verbatim:preview.str("text")).font(.body.monospaced()).textSelection(.enabled)
                 let recover = preview["recovery"] as? Bool == true
                 if recover {
@@ -1486,9 +1502,6 @@ private struct SuppliedAttemptView: View {
         Text(verbatim:"Attempt history · \(status) · \(history.int("checkpointCount")) accessible checkpoints")
         if status != "consistent" {
             RunnerEvidenceBlock(reason:status)
-            ForEach(history["reasons"] as? [String] ?? [],id:\.self) { reason in
-                Text(verbatim:reason.replacingOccurrences(of:"_",with:" ").capitalized).font(.callout)
-            }
         }
         checkpointList(history.rows("checkpoints"), title:"Compare checkpoints for this attempt")
         AdaptiveRows(rows:result.obj("next").rows("pending")) { item in
@@ -1520,6 +1533,8 @@ private struct SuppliedAttemptView: View {
             Text("The checkpoint is unchanged. Add reports or observations to review a new checkpoint.")
         } else if result.int("resultVersion") == 2, !runnerSave.needsRefresh {
             Text("Keep the attempt, observations and report references in your private project Files. They are accessible to your other tasks.")
+            Text(verbatim:"If the save is interrupted, look for this digest in saved checkpoints · " + result.str("checkpointDigest"))
+                .font(.caption.monospaced()).textSelection(.enabled)
             if status == "conflict" {
                 Toggle("I understand that saving these conflicting records can invalidate private reviews. The conflict will remain unresolved.",
                        isOn:Binding(get:{ acknowledged == reviewed.id },set:{ acknowledged = $0 ? reviewed.id : nil }))
@@ -1533,13 +1548,19 @@ private struct SuppliedAttemptView: View {
     }
 
     private func guidance(_ reviewed:Review) -> String {
-        let result = reviewed.result, next = result.obj("next")
-        if result.obj("attemptHistory").str("status") != "consistent" {
-            return ["resolve_conflict","inspect_history"].contains(next.str("action")) ? next.str("message") : ""
-        }
         if runnerSave.needsRefresh { return "Refresh the delivery before reviewing this comparison." }
-        if reviewed.runtime.blocked && next.str("action") != "inspect_runtime" { return "" }
-        return next.str("message")
+        if reviewed.runtime.blocked { return reviewed.runtime.blockingGuidance }
+        return reviewed.result.obj("next").str("message")
+    }
+
+    private func checkpointWindowNote(_ row: Record) -> String? {
+        guard row["attemptWindow"] != nil else { return nil }
+        switch row.str("attemptWindow") {
+        case "within_window": return nil
+        case "expired": return "The seven-day window for this request has closed."
+        case "future": return "A request or observation is ahead of the clock. Check the timestamps."
+        default: return "The request window is unavailable."
+        }
     }
 
     @ViewBuilder private func checkpointList(_ rows: [Record], title: String) -> some View {
@@ -1547,17 +1568,28 @@ private struct SuppliedAttemptView: View {
             DisclosureGroup(title) {
                 AdaptiveRows(rows:rows) { row in
                     let id = row.str("fileId")
+                    let counts = row.obj("reportedReceipts"), note = checkpointWindowNote(row)
                     VStack(alignment:.leading, spacing:4) {
                         Text(verbatim:"\(row.str("attemptId")) · Epoch \(row.int("epoch")) · \(row.str("state"))")
                         Text(verbatim:"v\(row.int("version")) · \(row.int("observations")) observations · \(row.int("selectedReports")) reports")
-                        Text(verbatim:id).font(.caption.monospaced()).textSelection(.enabled)
-                        HStack {
-                            Button("Inspect saved record") { inspectCheckpoint(id) }
-                                .accessibilityIdentifier("rig.delivery.runnerHistory")
-                            Button("Select checkpoint") { reset(id) }
-                                .disabled(checkpoint == id || hasInput)
+                        if !counts.isEmpty {
+                            Text(verbatim:"Supplied receipts · \(counts.int("admissionDenied")) denials · \(counts.int("noEffectFinal")) final fences · \(counts.int("effectCommitted")) commitments · \(counts.int("runtime")) runtime observations")
                         }
-                        if let comparison, comparison.input.str("checkpointFileId") == id {
+                        if !row.str("checkpointDigest").isEmpty {
+                            Text(verbatim:"Checkpoint digest · \(row.str("checkpointDigest"))").font(.caption.monospaced())
+                        }
+                        Text(verbatim:id).font(.caption.monospaced()).textSelection(.enabled)
+                        if let note {
+                            Text(verbatim:"History only. \(note) Inspect the saved inputs in project Files.")
+                        } else {
+                            HStack {
+                                Button("Inspect saved record") { inspectCheckpoint(id) }
+                                    .accessibilityIdentifier("rig.delivery.runnerHistory")
+                                Button("Select checkpoint") { reset(id) }
+                                    .disabled(checkpoint == id || hasInput)
+                            }
+                        }
+                        if note == nil, let comparison, comparison.input.str("checkpointFileId") == id {
                             let message = guidance(comparison)
                             if !message.isEmpty { Text(verbatim:message) }
                             RunnerRuntimeDetails(runtime:comparison.runtime,

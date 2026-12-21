@@ -5,6 +5,7 @@ import {isGitObjectId} from '../delivery/git-index.ts';
 import type {PullBasis} from '../delivery/pull-observation.ts';
 import {directTarget} from './index.ts';
 import {relayBytes} from './relay.ts';
+import {preserveConnectorPause} from '../connector-pacing.ts';
 
 export type ActionsTarget = {
   provider:'github_actions'; port:number; project:string; runId:string; workflowId:string; attempt:number;
@@ -150,7 +151,8 @@ export async function readActionsObservation(target: ActionsTarget, basis: Actio
     const result = compareActionsObservation(basis, decodeIntegerRecord(raw));
     signal.throwIfAborted();
     return result;
-  } catch {
+  } catch (error) {
+    preserveConnectorPause(error,signal);
     fail(503, 'The local relay did not supply a complete GitHub Actions comparison for the reviewed run.');
   }
 }

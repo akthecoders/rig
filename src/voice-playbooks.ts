@@ -156,8 +156,12 @@ export async function voicePlaybooks(w:VoiceWork,lab:boolean,task:Data|undefined
   const state:Selection=w.state.playbookPage;
   const move=page&&!ready?(page[1]==='previous'?-1:1):0;
 
-  const review=(op:'playbook.start'|'playbook.stop'|'playbook.decide',label:string,details:string,input:Data,summary:string)=>
-    w.review(label,details,{op,basis,input,selection:state},async()=>{
+  const review=(op:'playbook.start'|'playbook.stop'|'playbook.decide',label:string,details:string,input:Data,summary:string)=>{
+    // A long review cannot extend the time to use a spoken number. Only
+    // the pages actually used by this action constrain its deadline.
+    const selectionExpires=op==='playbook.start'?state.templates!.expires:op==='playbook.decide'?
+      Math.min(state.steps!.expires,input.goalId?state.goals!.expires:Infinity):undefined;
+    return w.review(label,details,{op,basis,input,selection:state,selectionExpires},async()=>{
       delete w.state.playbookPage;
       if(op==='playbook.start')await w.call('playbook.start',input);
       else if(op==='playbook.stop')await w.call('playbook.stop',input);
@@ -166,6 +170,7 @@ export async function voicePlaybooks(w:VoiceWork,lab:boolean,task:Data|undefined
       // would discard its transient inspection or editing position.
       return {summary};
     });
+  };
 
   if(list||page?.[2]==='playbooks'){
     const rows=templates.map(t=>plain(t.definition.name,80)?t.definition.name+', revision '+t.revision:'Use the panel');

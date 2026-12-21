@@ -423,55 +423,81 @@ async function resourceAction(s,action,id,form,call){
 
 const directKinds=[
   ['github_issue','GitHub issue'],['github_pull','GitHub pull request'],
-  ['gitlab_issue','GitLab issue'],['jira_issue','Jira Cloud issue']
+  ['gitlab_issue','GitLab issue'],['jira_issue','Jira Cloud issue'],['confluence_page','Confluence page']
 ];
 
-export function directFields(form){
+// Keep validation feedback local. A failed relay or daemon call must never
+// populate the form with a provider's error message.
+export class DirectFormError extends Error {
+  constructor(field,message){
+    super(message);
+    this.field=field;
+  }
+}
+
+function matchesSource(source,form){
+  return source&&source.provider===form.get('provider')&&String(source.port)===form.get('port')&&
+    source.project===form.get('project')&&(source.tenant??null)===form.get('tenant')&&
+    (source.number===undefined||String(source.number)===form.get('number'));
+}
+
+export function directFields(form,sources){
   const {provider,tenant,project}=form.elements;
-  const jira=provider.value==='jira_issue',gitlab=provider.value==='gitlab_issue';
-  form.querySelector('[data-direct-tenant]').hidden=!jira;
-  tenant.disabled=!jira;
-  tenant.required=jira;
-  if(!jira)tenant.value='';
-  form.querySelector('[data-direct-project]').textContent=jira?'Project key':gitlab?'Numeric project ID':'Repository';
-  project.placeholder=jira?'OPS':gitlab?'42':'owner/repository';
-  form.querySelector('[data-direct-number]').textContent=jira?'Issue number without project key':
+  form.dataset.directProvider=provider.value;
+  const jira=provider.value==='jira_issue',gitlab=provider.value==='gitlab_issue',page=provider.value==='confluence_page';
+  const needsTenant=jira||page;
+  form.querySelector('[data-direct-tenant]').hidden=!needsTenant;
+  tenant.disabled=!needsTenant;
+  tenant.required=needsTenant;
+  if(!needsTenant)tenant.value='';
+  const picker=form.elements.recordSource;
+  if(picker?.value&&!matchesSource(sources?.find(row=>row.id===picker.value),new FormData(form)))picker.value='';
+  form.querySelector('[data-direct-project]').textContent=page?'Numeric space ID':jira?'Project key':gitlab?'Numeric project ID':'Repository';
+  project.placeholder=jira?'OPS':gitlab||page?'42':'owner/repository';
+  project.inputMode=page||gitlab?'numeric':'text';
+  form.querySelector('[data-direct-number]').textContent=page?'Page ID':jira?'Issue number without project key':
     gitlab?'Issue number in project (IID)':provider.value==='github_pull'?'Pull request number':'Issue number';
 }
 
 function directView(s,{btn,field,select,submit,esc}){
   if(s.research.canReadDirect!==true||s.shortlist?.preview)return '';
   const review=s.researchDirect,target=review?.target;
+  const page=target?.provider==='confluence_page';
   const properties='required autocomplete="off" spellcheck="false" autocapitalize="none"';
   const number=properties+' inputmode="numeric" pattern="[1-9][0-9]*"';
   const passages=review?.passages;
-  return `<form class="ad-card ad-fields" data-ad-form="research-direct-review" autocomplete="off">
-    <h4>Read one issue or pull request</h4>
-    <p>Use an approved local relay. Review the exact GET before reading the title, body and reported status. Your question stays on this device. Never enter credentials.</p>
+  return `<form class="ad-card ad-fields" data-ad-form="research-direct-review" autocomplete="off" novalidate>
+    <h4>Read one issue, pull request or page</h4>
+    <p>Use an approved local test relay. Review the exact GET before reading the title, body and reported status. Your question stays on this device. Never enter credentials.</p>
     ${s.research.directSources?.length?select('recordSource','Saved sources, ranked for this question',
       [['','Enter manually'],...s.research.directSources.map(row=>[row.id,row.id+' · '+directKinds.find(([key])=>key===row.provider)[1]+
-        ' · '+row.project+(row.number?' #'+row.number:'')+' · '+row.reason])]):''}
+        ' · '+(row.tenant?row.tenant+'/':'')+row.project+(row.number?' #'+row.number:'')+' · '+row.reason])],review?.recordSource):''}
     ${select('provider','Record type',directKinds,target?.provider)}
     ${field('port','Relay port on 127.0.0.1',target?.port??'',number+' maxlength="5" placeholder="1024–65535"')}
-    <div data-direct-tenant hidden>${field('tenant','Jira tenant before .atlassian.net',target?.tenant??'','disabled maxlength="63" placeholder="example" autocomplete="off" spellcheck="false" autocapitalize="none"')}</div>
+    <div data-direct-tenant hidden>${field('tenant','Tenant before .atlassian.net',target?.tenant??'','disabled maxlength="63" placeholder="example" autocomplete="off" spellcheck="false" autocapitalize="none"')}</div>
     <label><span data-direct-project>Repository</span><input name="project" value="${esc(target?.project??'')}" maxlength="140" ${properties}></label>
     <label><span data-direct-number>Issue number</span><input name="number" value="${esc(target?.number??'')}" maxlength="16" ${number}></label>
     <div class="ad-actions">${submit('Review local GET')}
       <span hidden data-direct-stop>${btn('research-direct-cancel','Cancel request')}</span></div>
     ${review?`<section data-research-direct class="ad-fields" tabindex="-1" aria-label="Local relay record">
-      <h4>${passages?'Unverified relay excerpts':'Review one local read'}</h4>
-      <p class="ad-wrap">${esc(directKinds.find(([key])=>key===target.provider)[1])} · ${esc(target.project)}${target.tenant?`-${target.number} · ${esc(target.tenant)}.atlassian.net`:` #${target.number}`}</p>
+      <h4>${review.blocked?'Record withheld':passages?'Unverified relay excerpts':'Review one local read'}</h4>
+      <p class="ad-wrap">${esc(directKinds.find(([key])=>key===target.provider)[1])} · ${page?
+        `Tenant ${esc(target.tenant)} · Space ${esc(target.project)} · Page ${target.number}`:
+        esc(target.project)+(target.tenant?`-${target.number} · ${esc(target.tenant)}.atlassian.net`:` #${target.number}`)}</p>
       <code class="ad-wrap">GET ${esc(review.endpoint)}</code>
       ${passages?`<small>Record ID ${esc(review.recordId)} · Reported update ${esc(review.updatedAt)} · Read ${esc(new Date(review.observedAt).toISOString())}</small>
         <p class="ad-wrap">Stamp · <code>${esc(review.stamp)}</code></p>
         <p>${esc(review.changeNote)}</p>
-        ${review.recordState?'<p>Reported state · '+esc(review.recordState.replaceAll('_',' '))+'. Verify the outcome separately.</p>':''}
-        <p>${review.status==='matched'?'Matching excerpts from the title and body.':review.status==='limited'?
+        ${page&&review.pageVersion?`<p>Relay reports page version ${review.pageVersion} · State “current”. Rig cannot verify freshness or access on Confluence.</p>`:
+          review.recordState?'<p>Reported state · '+esc(review.recordState.replaceAll('_',' '))+'. Verify the outcome separately.</p>':''}
+        ${review.blocked?'<p>Text and reported state are withheld. Verify the record independently.</p>':`<p>${review.status==='matched'?'Matching excerpts from the title and body.':review.status==='limited'?
           'No excerpts could be shown within the reading limits.':'No matching passage in the title or body.'}
-          ${review.limited?'Coverage is limited. Some text may be missing.':''}</p>
+          ${review.limited?'Coverage is limited. Some text may be missing.':''}</p>`}
+        ${page&&passages.length?'<small>Line 1 is the title. Page text starts at line 3. Only matching excerpts are shown.</small>':''}
         ${passages.map(row=>`<article><small>${row.endLine===row.line?'Line '+row.line:'Lines '+row.line+'–'+row.endLine}</small>
           <pre class="ad-wrap" dir="auto">${esc(row.text)}</pre></article>`).join('')}
         <p>Permission consumed. Excerpts stay out of Chat, saved work and follow-up questions.</p>`:
+        page?'<p>Allow one GET to your local test relay for a synthetic public page. The relay receives the tenant, space and page IDs and may log them. Rig sends no question or credentials. Rig searches the title and plain page text locally and shows the reported state and page version separately. Comments and attachments are excluded.</p>':
         '<p>Allow this request once. Rig sends no question or credentials. Rig searches the title and body only. The reported status is shown separately. Comments and attachments are excluded.</p>'}
       <small>Expires ${esc(new Date(review.expiresAt).toISOString())}</small>
       <div class="ad-actions">${btn('research-direct-dismiss','Dismiss')}${passages?'':btn('research-direct-read','Read record once',{primary:true})}</div>
@@ -479,29 +505,46 @@ function directView(s,{btn,field,select,submit,esc}){
   </form>`;
 }
 
-function directInput(form){
-  const invalid=()=>{throw Error('Enter a valid port, project and record number for this provider.')};
-  const integer=value=>{
-    if(!/^[1-9]\d{0,15}$/.test(value)||!Number.isSafeInteger(Number(value)))invalid();
+function directInput(form,sources){
+  const invalid=(field,message)=>{throw new DirectFormError(field,message)};
+  const integer=(field,message)=>{
+    const value=form.get(field);
+    if(typeof value!=='string'||!/^[1-9]\d{0,15}$/.test(value)||!Number.isSafeInteger(Number(value)))invalid(field,message);
     return Number(value);
   };
   const provider=form.get('provider'),project=form.get('project'),tenant=form.get('tenant');
-  const port=integer(form.get('port')),number=integer(form.get('number'));
-  if(port<1024||port>65535||!directKinds.some(([key])=>key===provider)||typeof project!=='string'||
-    (provider!=='jira_issue'&&tenant!==null))invalid();
+  if(!directKinds.some(([key])=>key===provider)||(!['jira_issue','confluence_page'].includes(provider)&&tenant!==null))
+    invalid('provider','Choose a supported record type and re-enter its target.');
+  const portMessage='Enter a local relay port from 1024 to 65535.';
+  const port=integer('port',portMessage);
+  if(port<1024||port>65535)invalid('port',portMessage);
+  const number=integer('number',provider==='confluence_page'?'Enter a positive numeric page ID without leading zeros.':
+    provider==='github_pull'?'Enter a positive pull request number without leading zeros.':
+    'Enter a positive issue number without a project key or leading zeros.');
+  const recordSource=form.get('recordSource')??'';
+  if(recordSource&&!matchesSource(sources?.find(row=>row.id===recordSource),form))
+    invalid('recordSource','The saved source and target differ. Choose the source again or enter the target manually.');
   let path;
-  if(provider==='jira_issue'){
-    if(!/^[A-Z][A-Z0-9]{1,31}$/.test(project)||!tenant||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(tenant))invalid();
+  if(['jira_issue','confluence_page'].includes(provider)&&
+      (typeof tenant!=='string'||tenant.startsWith('xn--')||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(tenant)))
+    invalid('tenant','Enter the lowercase tenant name before .atlassian.net, using letters, digits and interior hyphens.');
+  if(provider==='confluence_page'){
+    integer('project','Enter a positive numeric Confluence space ID without leading zeros.');
+    path='/rig/v1/confluence/'+tenant+'/spaces/'+project+'/pages/'+number;
+  }else if(provider==='jira_issue'){
+    if(typeof project!=='string'||!/^[A-Z][A-Z0-9]{1,31}$/.test(project))
+      invalid('project','Enter a Jira project key of 2–32 uppercase letters or digits, starting with a letter.');
     path='/rest/api/3/issue/'+project+'-'+number;
   }else if(provider==='gitlab_issue'){
-    integer(project);
+    integer('project','Enter a positive numeric GitLab project ID without leading zeros.');
     path='/api/v4/projects/'+project+'/issues/'+number;
   }else{
-    if(!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(project)||
-      project.includes('..')||project.endsWith('.'))invalid();
+    if(typeof project!=='string'||!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(project)||
+      project.includes('..')||project.endsWith('.'))
+      invalid('project','Enter a GitHub repository as owner/repository without a URL or trailing dot.');
     path='/repos/'+project+(provider==='github_pull'?'/pulls/':'/issues/')+number;
   }
-  return {target:{provider,port,project,number,...(tenant&&{tenant})},endpoint:'http://127.0.0.1:'+port+path};
+  return {recordSource,target:{provider,port,project,number,...(tenant&&{tenant})},endpoint:'http://127.0.0.1:'+port+path};
 }
 
 export const directRemaining=review=>review&&Date.now()>=review.started?
@@ -512,28 +555,35 @@ async function directAction(s,action,form,call){
   delete s.researchDirect;
   const stale=()=>{throw Error('This record review changed or expired. Review the local GET again.')};
   if(turn?.canReadDirect!==true||!turn.turnId||s.shortlist?.preview)stale();
-  const {target,endpoint}=directInput(form),{turnId}=turn;
+  const {target,endpoint,recordSource}=directInput(form,turn.directSources),{turnId}=turn;
   const started=read?review?.started:Date.now(),until=read?review?.until:performance.now()+60_000;
   const same=row=>row?.version===1&&row.turnId===turnId&&row.endpoint===endpoint&&
     sameResource(row.target,target,Object.keys(target))&&Object.keys(row.target).length===Object.keys(target).length&&
     Number.isSafeInteger(row.expiresAt)&&row.expiresAt<=Date.now()+60_000&&directRemaining({...row,started,until})>0;
   const validToken=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
-  if(read&&(!same(review)||!validToken(review.directToken)))stale();
+  if(read&&(!same(review)||recordSource!==review.recordSource||!validToken(review.directToken)))stale();
   const result=await call(read?'research.directRead':'research.directReview',read?{turnId,directToken:review.directToken}:{turnId,target});
   if(s.research!==turn||!same(result))stale();
-  const common={version:1,turnId,target,endpoint,started,until,expiresAt:result.expiresAt};
+  const common={version:1,turnId,target,endpoint,recordSource,started,until,expiresAt:result.expiresAt};
+  const page=target.provider==='confluence_page';
   if(!read){
-    if(!validToken(result.directToken)||result.passages!==undefined||result.recordState!==undefined||
-      JSON.stringify(result.fields)!=='["title","description","record_state"]')stale();
+    const fields=['title','description','record_state',...(page?['page_version']:[])];
+    if(!validToken(result.directToken)||result.passages!==undefined||result.recordState!==undefined||result.pageVersion!==undefined||
+      JSON.stringify(result.fields)!==JSON.stringify(fields))stale();
     s.researchDirect={...common,directToken:result.directToken};
     return;
   }
-  const {observedAt,recordId,updatedAt,stamp,status,limited,passages,drift,changeNote,recordState}=result;
+  const {observedAt,recordId,updatedAt,stamp,status,limited,passages,drift,changeNote,recordState,pageVersion}=result;
+  const blocked=['older','conflict','replaced'].includes(drift);
   const states={github_issue:['open','closed'],github_pull:['open','closed','merged'],gitlab_issue:['opened','closed'],
-    jira_issue:['to_do','in_progress','done']}[target.provider];
-  if(recordState!==undefined&&(!states.includes(recordState)||['older','conflict','replaced'].includes(drift)))stale();
+    jira_issue:['to_do','in_progress','done'],confluence_page:['current']}[target.provider];
+  if(recordState!==undefined&&(!states.includes(recordState)||blocked))stale();
+  if(page&&recordId!==String(target.number))stale();
+  if(page&&!blocked){
+    if(recordState!=='current'||!Number.isSafeInteger(pageVersion)||pageVersion<1)stale();
+  }else if(pageVersion!==undefined)stale();
   if(!['first','unchanged','updated','older','conflict','replaced'].includes(drift)||
-    !token(changeNote)||changeNote.length>160||['older','conflict','replaced'].includes(drift)&&status!=='limited')stale();
+    !token(changeNote)||changeNote.length>160||blocked&&status!=='limited')stale();
   if(result.expiresAt!==review.expiresAt||result.directToken!==undefined||
     !Number.isSafeInteger(observedAt)||observedAt<started||observedAt>Date.now()||observedAt>result.expiresAt||
     typeof recordId!=='string'||!/^[1-9]\d{0,15}$/.test(recordId)||!Number.isSafeInteger(Number(recordId))||
@@ -544,7 +594,7 @@ async function directAction(s,action,form,call){
     !Array.isArray(passages)||passages.length>5||(status==='matched')!==!!passages.length||
     passages.some(p=>!Number.isSafeInteger(p?.line)||p.line<1||!Number.isSafeInteger(p.endLine)||p.endLine<p.line||
       p.endLine>512||p.endLine-p.line>=10||!token(p.text)||p.text.length>320||p.text.split(/\r\n|\r|\n/).length!==1+p.endLine-p.line))stale();
-  s.researchDirect={...common,observedAt,recordId,updatedAt,stamp,status,limited,passages,changeNote,recordState};
+  s.researchDirect={...common,observedAt,recordId,updatedAt,stamp,status,limited,passages,changeNote,recordState,pageVersion,blocked};
 }
 
 function researchView(s,t){

@@ -7,9 +7,6 @@ import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {newRegistry} from '../src/registry.ts';
-import {shortlist} from '../src/retrieval/shortlist.ts';
-import {newWorkspace} from '../src/rpc.ts';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const panel=join(root,'fixtures/evaluation/workspace');
@@ -19,10 +16,28 @@ const candidate='4219a7b68d136eea55498a5c22fbc1a9747b04cc';
 const previous='4a4e9a5026622bd4c4418705d6539324c3502ae6';
 const previousHash='5c516b0520961bad5f46f224e67cc4bf7ccfd8e8b2287bcd8aa521ddd85dbbf9';
 const historical=process.argv[2]==='--historical';
-assert.ok(process.argv.length===2||historical&&process.argv.length===3,'Use --historical for the original two revisions.');
+const importsOnly=process.argv[2]==='--check-imports';
+assert.ok(process.argv.length===2||(historical||importsOnly)&&process.argv.length===3,'Use --historical or --check-imports.');
 const files=['research.ts','research-evidence.ts','research-answer.ts','retrieval/runtime-rank.ts',
   'local-search.ts','contracts.ts','evidence-comparison.ts','registry.ts','checkout.ts'];
-const liveFiles=[...files,'retrieval/quantity.ts','retrieval/responsibility.ts','retrieval/applicability.ts','retrieval/definition.ts'];
+const liveFiles=[...files,'retrieval/quantity.ts','retrieval/responsibility.ts','retrieval/applicability.ts','retrieval/definition.ts',
+  'retrieval/claim-support.ts','retrieval/structured-passage.ts','retrieval/duration-support.ts'];
+if(importsOnly){
+  // Exercise the live scratch copy in isolation. No historical revision,
+  // evaluation file, profile, workspace or model is needed.
+  const scratch=mkdtempSync(join(tmpdir(),'rig-research-imports-'));
+  try{
+    const {research}=await load(scratch,null);
+    assert.equal(typeof research,'function');
+    const parser='retrieval/selection.ts';
+    writeFileSync(join(scratch,parser),readFileSync(join(root,'src',parser)),{flag:'wx'});
+    assert.equal(typeof (await import(pathToFileURL(join(scratch,parser)).href)).parseSelection,'function');
+  }finally{rmSync(scratch,{recursive:true,force:true})}
+  process.exit(0);
+}
+const {newRegistry}=await import('../src/registry.ts');
+const {shortlist}=await import('../src/retrieval/shortlist.ts');
+const {newWorkspace}=await import('../src/rpc.ts');
 const policy={minimumSuccess:0.9,minGainPp:5,noMoreFalseAnswers:true,noFamilyRegression:true,rankP95Ms:150};
 const manifest=JSON.parse(readFileSync(join(panel,'manifest.json'),'utf8'));
 const read=name=>{

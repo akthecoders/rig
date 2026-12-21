@@ -5,18 +5,20 @@ import {spawn,spawnSync,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
 import {constants,copyFileSync,cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 assert.equal(process.platform,'darwin','Requires macOS. Window probes also require a logged-in desktop.');
+const layout=process.argv[2]==='--panel-layout';
 const combined=process.argv[2]==='--combined';
 const mixed=process.argv[2]==='--connected-panel';
 const bridge=process.argv[2]==='--delivery-bridge';
 const delivery=bridge||process.argv[2]==='--delivery-panel';
 const speech=mixed||process.argv[2]==='--speech-panel';
-assert([undefined,'--combined','--panel','--assistant','--loopback','--teaching','--speech-panel','--connected-panel','--delivery-panel','--delivery-bridge','--active-screen'].includes(process.argv[2]));
+assert([undefined,'--panel-layout','--combined','--panel','--assistant','--loopback','--teaching','--speech-panel','--connected-panel','--delivery-panel','--delivery-bridge','--active-screen'].includes(process.argv[2]));
 const assistant=combined||speech||['--assistant','--active-screen'].includes(process.argv[2]);
 const root=fileURLToPath(new URL('../',import.meta.url));
 const scratch=mkdtempSync('/private/tmp/rig-guide-'),home=join(scratch,'profile');
@@ -31,7 +33,26 @@ try{
   writeFileSync(entry,body.replace(/^@main$/m,''));
   cpSync(join(root,'mac/Tests/GuideProbe/GuideRunner.swift'),join(sources,'GuideRunner.swift'));
   if(delivery)cpSync(join(root,'mac/Tests/GuideProbe/DeliveryProbe.swift'),join(sources,'DeliveryProbe.swift'));
-  if(bridge){
+  function instrument(name,changes){
+    const path=join(sources,name+'.swift');
+    let code=readFileSync(path,'utf8');
+    for(const [match,replacement] of changes){
+      assert.equal(code.split(match).length,2,match);
+      code=code.replace(match,replacement);
+    }
+    writeFileSync(path,code);
+  }
+  if(layout){
+    cpSync(join(root,'mac/Tests/GuideProbe/PanelLayoutProbe.swift'),join(sources,'PanelLayoutProbe.swift'));
+    instrument('GuideRunner',[
+      ['app.setActivationPolicy(.accessory)','guard app.activationPolicy() == .prohibited || app.setActivationPolicy(.prohibited) else { exit(77) }'],
+      ['else { try await runPanel() }','else { try await runPanelLayout() }'],
+      ['print("Passed native guide"); exit(0)','print("Passed isolated panel layout"); exit(0)']]);
+    instrument('AdaptivePanelVoice',[['private struct PanelVoiceMarker:', 'struct PanelVoiceMarker:']]);
+    instrument('PrivatePlaybooks',[
+      ['private struct PlaybookSessionView:', 'struct PlaybookSessionView:'],
+      ['Text(verbatim:panelStatus(fact))','Text(verbatim:panelStatus(fact)).background(ProbeMarker(name:panelStatus(fact)).allowsHitTesting(false))']]);
+  }else if(bridge){
     // Use an async command-line entry instead of starting an AppKit event loop.
     for(const [name,from,to] of [['GuideRunner','@main enum GuideRunner','enum GuideRunner'],
       ['DeliveryProbe','enum DeliveryBridgeMain','@main enum DeliveryBridgeMain']]){
@@ -40,15 +61,7 @@ try{
       writeFileSync(path,code.replace(from,to));
     }
   }else if(delivery){
-    function instrument(name,changes){
-      const path=join(sources,name+'.swift');
-      let code=readFileSync(path,'utf8');
-      for(const [match,replacement] of changes){
-        assert.equal(code.split(match).length,2,match);
-        code=code.replace(match,replacement);
-      }
-      writeFileSync(path,code);
-    }
+
     const mark=(match,label)=>[match,match+'.background(ProbeMarker(name:'+label+').allowsHitTesting(false))'];
     instrument('GuideRunner',[['else { try await runPanel() }','else { try await runDelivery() }']]);
     instrument('AdaptiveDelivery',[mark('Button("Coordinate file changes") { coordinating = true }','"coordinate"')]);
@@ -161,6 +174,19 @@ try{
   mkdirSync(profile,{mode:0o700});
   const env={HOME:profile,HARNESS_HOME:profile,TMPDIR:profile,HARNESS_CLI:join(root,'src/cli.ts'),
     HARNESS_NODE:process.execPath,PATH:'/usr/bin:/bin'};
+  if(layout){
+    // No daemon, audio permission, real credentials, user input or foreground window.
+    const {panelGuide}=await import('../src/panel-guidance.ts');
+    const observationId=randomUUID();
+    const reply=panelGuide({page:'playbooks',intent:'details',controls:['stop'],observationId,
+      evidence:{state:'open',count:1,attention:1,positions:[1]}},true,true);
+    const probe=spawnSync(join(stage,'.build/debug/HarnessMac'),[mode],{cwd:profile,stdio:'inherit',timeout:15000,
+      env:{HOME:profile,CFFIXED_USER_HOME:profile,HARNESS_HOME:profile,TMPDIR:profile,PATH:'/usr/bin:/bin',
+        RIG_OBSERVATION:observationId,RIG_REPLY:JSON.stringify(reply)}});
+    if(probe.status===77){console.error('SKIP: native layout unavailable');process.exitCode=77}
+    else assert.equal(probe.status,0,'Isolated native layout failed.');
+    continue;
+  }
   const spoken=mode==='--speech-panel';
   if(spoken)env.RIG_MAC_VOICE='1';
   if(mixed){

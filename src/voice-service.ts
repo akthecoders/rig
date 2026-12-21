@@ -4,7 +4,8 @@ import {naturalReady,naturalSpeech,warmNaturalVoice,closeNaturalVoice} from '../
 import {audioReady,createVoice,coordinatedPrompt,coordinatedInstruction,regionInstruction,sourceReviewInstruction,candidateReviewInstruction,rewriteInstruction,speak,voiceReady} from '../scripts/voice.ts';
 import {decode,digest,only,textField} from './contracts.ts';
 import {sensitiveModelInput} from './source-checks.ts';
-import {replacement,replacementInstruction} from './model/replacement.ts';
+import {ConnectorRateLimit} from './connector-pacing.ts';
+import {comparisonFits,connectedComparison,replacement,replacementInstruction} from './model/replacement.ts';
 
 class RewriteShapeError extends Error {}
 
@@ -118,7 +119,7 @@ export function voiceService(enabled:boolean,audioOnly=false){
     const designDestination=current.chat&&assigned?(plan?.fallback?current.chatDestination:
       (assigned.provider==='builtin'?'On-device':current.chatDestination)+' · '+assigned.model):undefined;
     const pairDestination=current.code?designDestination:undefined;
-    return {...current,chatLocal,speakLocal,transcribeLocal,audioLocal,workCommandsLocal:audioLocal&&!current.talkLocal,workChat,workCode,...(pairDestination?{pairDestination}:{}),...(designDestination?{designDestination}:{})};
+    return {...current,...(pairDestination&&plan&&{connectedComparison}),chatLocal,speakLocal,transcribeLocal,audioLocal,workCommandsLocal:audioLocal&&!current.talkLocal,workChat,workCode,...(pairDestination?{pairDestination}:{}),...(designDestination?{designDestination}:{})};
   }
   const prompt=async(role:'chat'|'control'|'code',input:Data,local:()=>Promise<string>,signal:AbortSignal,
     recheck?:()=>void,validate?:(text:string)=>unknown)=>{
@@ -198,9 +199,12 @@ export function voiceService(enabled:boolean,audioOnly=false){
       if(q.critique!==undefined){
         if(q.pairVersion!==undefined||q.references!==undefined||!status().pairDestination||!isRecord(q.critique))throw Error();
         only(q.critique,'version candidate');
-        const candidate=textField(q.critique.candidate,6000);
-        if(q.critique.version!==1||!original.trim()||original===candidate||[text,original,candidate].some(sensitiveModelInput))throw Error();
-        const comparison=textField(JSON.stringify({original,candidate}),6000);
+        const extended=q.critique.version===connectedComparison.version;
+        if(extended?(!verify||!status().connectedComparison):q.critique.version!==1)throw Error();
+        const candidate=textField(q.critique.candidate,extended?connectedComparison.candidate:6000);
+        if(!original.trim()||original===candidate||[text,original,candidate].some(sensitiveModelInput))throw Error();
+        const comparison=JSON.stringify({original,candidate});
+        if(!comparisonFits(original,candidate,extended))throw Error();
         const review=await prompt('chat',{system:candidateReviewInstruction,text:JSON.stringify({request:text,original,candidate})},
           ()=>engine!.ask(text,[],comparison,false,'','critique',signal),signal,verify,value=>textField(value,1600));
         routes.check(q);
@@ -313,6 +317,8 @@ export function voiceService(enabled:boolean,audioOnly=false){
       const verify=sourceReview===undefined?undefined:bindSource!(sourceReview,route,String(version),payload);
       send(200,await processRequest(route,payload,abort.signal,bindCheckpoint,verify));
     }catch(error){
+      if(route==='discover'&&error instanceof ConnectorRateLimit)
+        return send(429,{error:error.message});
       if(route==='rewrite'&&error instanceof RewriteShapeError)
         return send(422,{error:'Expected one inline replacement.'});
       send(400,{error:audio?'No usable audio. Check the microphone and retry.':'Could not complete this provider request.'});

@@ -59,9 +59,9 @@ rig.playbook.get rig.playbook.history = playbook.get
 rig.playbook.preview = playbook.preview
 rig.playbook.save = playbook.save playbook.list
 rig.playbook.remove = playbook.remove playbook.list
-rig.playbook.start = playbook.start
-rig.playbook.decide = playbook.get playbook.decide
-rig.playbook.stop = playbook.get playbook.stop
+rig.playbook.start = playbook.start playbook.list
+rig.playbook.decide = playbook.decide playbook.list
+rig.playbook.stop = playbook.stop playbook.list
 rig.goal.saveChecks = goal.open goal.revise goal.list file.list goal.get
 rig.goal.findOptions rig.goal.compareMCPNames = goal.options
 rig.goal.intakeOpen = goal.open goal.list file.list goal.get
@@ -93,7 +93,8 @@ rig.delivery.applyRanges = delivery.changeOpen
 rig.delivery.reviewTypeRepair = delivery.changeOpen
 rig.delivery.reviewRepair = delivery.repairPreview
 rig.delivery.sendRepair = @provider delivery.repairSuggest
-rig.delivery.checkReview = delivery.review
+rig.delivery.checkReview = delivery.review delivery.list file.list delivery.get
+rig.delivery.patchRehearsal = @view
 rig.delivery.runner = delivery.runnerPacket
 rig.delivery.runnerHandoff = @form
 rig.task.addRelated = project.get task.create inbox.list session.open work.get flow.list document.list
@@ -133,19 +134,21 @@ rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.codeConsent = @workCode
 rig.voiceWork.panelConsent rig.voiceWork.panelInteraction = @form
 rig.panelVoice.destinations = assistant.panelGuide @view
-rig.panelVoice rig.panelVoice.describe rig.panelVoice.disclose rig.panelPreview.ask = @playback assistant.panelGuide playbook.get delivery.get
-rig.panelVoice.highlight = @playback assistant.panelGuide
+rig.panelVoice rig.panelVoice.finish rig.panelVoice.describe rig.panelPreview.ask = @playback assistant.panelGuide playbook.get delivery.get research.check
+rig.panelVoice.disclose = @playback assistant.panelGuide playbook.get delivery.get
+rig.panelVoice.highlight = @playback assistant.panelGuide research.check
 rig.delivery.changeDisclosure rig.playbook.promptDisclosure = @view
-rig.panelPreview.open rig.panelPreview.refresh = @view playbook.get delivery.get
+rig.panelPreview.open rig.panelPreview.refresh = @view playbook.get delivery.get research.check
 rig.panelPreview.close rig.panelPreview.row = @view
 rig.assistant.progressDetails rig.panelVoice.orientation rig.research.highlight rig.research.clearHighlight = @view
-rig.panelVoice.stop rig.panelVoice.finish = @playback
+rig.panelVoice.stop = @playback
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm assistant.endDrive project.get work.get inbox.list
 rig.voiceWork.end = @playback assistant.endDrive
 rig.voiceWork.openProposal = @playback assistant.endDrive project.get delivery.changeOpen delivery.changePreview
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize
 rig.fixture.replay.service.\(replacement.rawValue) = @form
-rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.incident.investigation rig.delivery.githubActions rig.imported.page = @view
+rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.incident.investigation rig.delivery.githubActions = @view
+rig.imported.page = @view work.get project.get guide.template.list
 rig.incident.metric.compare rig.incident.metric.target rig.incident.metric.confirm rig.delivery.pullPort = @form
 rig.incident.metric.windows rig.incident.metric.clear rig.incident.metric.samples rig.delivery.pullDismiss = @view
 rig.incident.log.target rig.incident.log.confirm rig.delivery.readbackKind rig.delivery.actionsPort rig.delivery.branchPort = @form
@@ -178,11 +181,11 @@ rig.imported.recheck = guide.template.list
 rig.imported.table.open = work.get project.get guide.template.list
 rig.imported.table.teach rig.imported.table.revise rig.imported.table.review rig.imported.correctStep = @form
 rig.imported.table.close = @view
-rig.imported.table.lookup = work.get project.get guide.template.list
+rig.imported.table.lookup rig.imported.checkSave = work.get project.get guide.template.list
 rig.imported.table.save = work.get project.get guide.template.list guide.template.save
-rig.imported.table.remove = work.get project.get guide.template.list guide.template.remove
+rig.imported.table.remove = work.get project.get guide.template.remove
 rig.imported.voice = @view
-rig.imported.voice.record rig.imported.voice.finish = @playback guide.template.list
+rig.imported.voice.record rig.imported.voice.finish = @playback work.get project.get guide.template.list
 rig.imported.voice.stop = @playback
 rig.workspace.askRig rig.workspace.switchReview rig.workspace.workByVoice rig.webGuide.route.\(route.rawValue) = @view
 `);
@@ -202,17 +205,19 @@ adaptive-goals = goal.list
 adaptive-playbooks = playbook.list
 adaptive-skills = skill.list
 all attach inbox = inbox.list
-brief triage ask-side send = assistant.route assistant.focus @provider
-clear workspace assistant harbor checks preview discuss back-doc body-mode checkpoint docs focus threads filter jump locate less more policy range theme panels recall replay scope guide-help voice-help private-command motion = @view
+brief triage send = assistant.route assistant.focus @provider
+ask-side = @view
+clear workspace assistant harbor checks discuss back-doc body-mode checkpoint docs focus threads filter jump locate less more policy range theme panels recall replay scope guide-help voice-help private-command motion = @view
+preview = work.get
 append apply = @form
-area = @view home.save
+area = @view work.get session.open session.resume project.add work.create task.create
 layout pin-panel = home.save
 choose = assistant.select
 select = task.create session.open session.resume
-attach-task jump-task open preview-open preview-attach session-new session-select = session.open session.resume
+attach-task jump-task open preview-open preview-attach session-new session-select = session.open session.resume work.get
 private-end = assistant.endDrive
 close cancel = @view assistant.endDrive
-private-run = assistant.command assistant.commandConfirm assistant.endDrive project.get work.get @provider
+private-run = assistant.command assistant.commandConfirm assistant.endDrive project.get work.get work.list session.open session.resume file.open document.get document.getDraft thread.list thread.get context.list goal.list delivery.list skill.list playbook.list @provider
 settings providers = @view @provider
 sync-status = sync.status @managed
 project = project.add
@@ -220,10 +225,11 @@ feature task incident design = project.add work.create task.create
 incident-refresh = work.get
 related-task = task.create project.list work.list session.open session.resume work.get
 directory = @managed
-launch-project project-open scope-set = project.list inbox.list home.save
+launch-project = home.save
+project-open scope-set = project.list inbox.list preference.list work.list
 relay = lab.seed
-journey = journey.get
-engineering engineering-new = assistant.prepare
+journey = journey.get file.list
+engineering engineering-new = assistant.prepare file.list finding.list
 engineering-card = assistant.card
 engineering-citation = file.open
 engineering-start start-reads = investigation.start
@@ -231,21 +237,22 @@ engineering-progress read-progress = investigation.get
 engineering-cancel cancel-reads = investigation.cancel
 engineering-save create-doc = document.create
 doc = document.get thread.list
-source = evidence.read
+source = @view
 seen = work.review
-inbound-open = session.resume
-inbound-review = goal.get journey.get
+inbound-open = session.resume work.get
+inbound-review = goal.get journey.get file.list
 inbound-plan = goal.get
-history = @view document.history
+history = @view
 sessions = work.get
 companion tab = @view
 metrics = @view
 preferences = preference.list @view
 knowledge = knowledge.search knowledge.local
-open-hit = document.get file.open
+open-hit = work.get session.open session.resume document.get document.getDraft thread.list thread.get
 mcp = work.get project.get @provider @device
 plan-reads = assistant.plan
-rfc prepare = assistant.preview
+rfc = assistant.preview document.create
+prepare = assistant.preview flow.saveDraft
 simulate = flow.saveDraft flow.simulate
 update-save = flow.saveDraft
 keep-checkpoint = work.saveDraft
@@ -255,12 +262,12 @@ document-draft = document.getDraft
 discard-checkpoint = work.discardDraft
 discard-document = document.discardDraft
 rebase-checkpoint = work.rebaseDraft
-discard = work.get
+discard = session.resume
 save = work.save
 save-doc = document.saveDraft document.save
 propose = suggestion.prepare
 rewrite = suggestion.prepare assistant.reviewSource @provider
-inspect = suggestion.get
+inspect = suggestion.get suggestion.decide
 private-compare = suggestion.get assistant.command assistant.commandConfirm @form
 comment-selected comment = thread.create
 reply = thread.reply
@@ -292,7 +299,7 @@ research-compare = research.compare
 research-compare-stop research-stop = research.stop
 research-widen = research.widen research.check
 research-team = research.check @managed
-research-open-hit = document.get file.open
+research-open-hit = work.get session.open session.resume document.get document.getDraft thread.list thread.get
 map-mode impact-open impact-close impact-path intake-open source-add scan-open remove-open = @view
 sources = @view context.list
 source-preview = context.preview
@@ -319,8 +326,9 @@ impact-run = impact.start
 impact-more = impact.get impact.preview
 impact-cancel = impact.cancel
 priority-clear = @view
-priority-review priority-send = @provider
-priority-preview = goal.preview
+priority-review = @provider
+priority-send = @provider goal.get
+priority-preview = @provider goal.get goal.preview
 goal-list = goal.list
 goal-open goal-refresh = goal.get
 goal-options goal-connectors = goal.options
@@ -331,7 +339,8 @@ goal-resource-save = goal.resourceSave goal.get
 goal-resource-forget = goal.resourceForget goal.get
 goal-brief-list = file.list
 goal-brief = goal.brief file.list
-goal-new goal-edit goal-edit-cancel goal-add-criterion goal-remove-criterion goal-decision-open goal-decision-close goal-stop-prompt goal-stop-cancel goal-report-close = @form
+goal-new goal-edit = @form file.list
+goal-edit-cancel goal-add-criterion goal-remove-criterion goal-decision-open goal-decision-close goal-stop-prompt goal-stop-cancel goal-report-close = @form
 goal-save = goal.open goal.revise
 goal-preview = goal.preview
 goal-start = goal.start
@@ -392,16 +401,16 @@ delivery-repair-edit delivery-repair-close = @form
 delivery-repair-save = delivery.repairSave delivery.get
 prep-mode = file.list delivery.runnerPacket @view
 prep-reversal-open = delivery.reversalPreview
-prep-reversal-review = delivery.reversalReview
-prep-reversal-apply = delivery.reversalApply
+prep-reversal-review = delivery.reversalReview delivery.reversalStatus
+prep-reversal-apply = delivery.reversalApply delivery.reversalStatus
 prep-reversal-status = delivery.reversalStatus
 prep-runner = delivery.runnerPacket
 prep-runner-reconcile prep-runner-resume prep-runner-pick prep-runner-inspect = delivery.runnerReconcile
 prep-runner-conflict = @form
-delivery-runner-assess = delivery.runnerReconcile delivery.manifest delivery.assessChecks file.list delivery.list
+delivery-runner-assess = delivery.runnerReconcile delivery.manifest delivery.assessChecks
 prep-runner-save = delivery.runnerSave delivery.get
 prep-correlate = delivery.correlate
-pane = @view
+pane = @view context.list goal.list goal.get skill.list delivery.list playbook.list
 `);
 group('settings.js',`
 answer route speak connect disable disconnect navigate = @provider @form
@@ -410,13 +419,12 @@ group('settings.html',`
 configuration save discover refresh refresh-observations = @provider
 add-provider timeout add-connector add-direct diagnostic-role diagnostic-text diagnostic-context diagnostic-file assist-text dismiss-suggestion apply-suggestion = @form
 intake-form = project.list feed.start feed.status @device
-intake-refresh = feed.status @device
-intake-stop = feed.stop feed.status @device
-intake-confirm = feed.start feed.status @device
-intake-cancel = @view
+intake-refresh = project.list feed.status @device
+intake-stop = project.list feed.stop feed.status @device
+intake-confirm = project.list feed.start feed.status @device
+intake-cancel = @view @device
 assist-form ask-assistant diagnostic-form run-diagnostic = @provider
 `);
-group('intake.js','start = feed.start @device');
 group('Document editor',`
 format insert title message comment cancel = @form
 post = thread.create thread.reattach
@@ -438,7 +446,7 @@ playbook-stop-confirm = playbook.get playbook.stop
 playbook-decide = playbook.get playbook.decide
 `);
 group('adaptive-knowledge.js','load = context.list graph.neighbors');
-group('adaptive.js','review_checks review_repair review_budget = @value');
+group('adaptive.js','review_checks review_repair review_budget within_window expired future = @value');
 group('adaptive-work.js',`
 load = goal.list goal.get delivery.list skill.list
 review_checks = @value
@@ -457,36 +465,37 @@ group('files.js',`
 cancel edit import replace = @form
 compare use-merge = @form file.diff
 open close-tab = file.open
-diff = file.diff
-discard = file.discardDraft
-save resolve = file.saveDraft
+diff = file.open file.diff
+discard = file.discardDraft file.list file.open
+save resolve = file.saveDraft file.list
 refresh = file.list file.open
-folder-allow = folder.grant
+folder-allow = folder.grant folder.list folder.revoke
 folder-prompt = folder.prompt
 folder-list = folder.list
-folder-preview = folder.preview
-folder-import = folder.import
+folder-preview = folder.preview file.list file.open
+folder-import = folder.import folder.revoke file.list file.open
 folder-close = folder.revoke
 model-feedback = @form work.get file.open
-model-start model-review model-revise model-critique = @form work.get file.open @provider
+model-back model-start model-review model-revise model-critique = @form work.get file.open @provider
 model-cancel = @form
 model-send = @provider work.get file.open assistant.reviewSource file.previewEdit
 model-check = @provider work.get file.open assistant.reviewSource
-model-back = @form
 model-apply = @form work.get file.open @provider
 `);
 group('journey.js',`
-reload = journey.get
+reload = journey.get file.list
 start restart = journey.start
 accept revise = journey.review
 submit = journey.submit
-prepare = assistant.prepare
+prepare = assistant.prepare file.list finding.list
 run-sample = @provider assistant.reviewSource
-sample settings dismiss-sample dismiss-suggestion apply-suggestion docs files close = @view
+sample = @provider @view
+settings dismiss-sample dismiss-suggestion apply-suggestion docs files close = @view
 `);
 group('Studio',`
 /absolute /rig = @value
-/help /quit /q /focus /clear /go /draft-view /close-panel /voice = @view
+/help /quit /q /focus /go /draft-view /close-panel /voice = @view
+/clear = @view assistant.clear research.stop
 /attention /home /unseen /build /page /work /review = inbox.list work.list
 /projects /project = project.list
 /new = work.create task.create
@@ -497,7 +506,7 @@ group('Studio',`
 /open /resume = session.open session.resume
 /brief = assistant.brief
 /ask = assistant.route
-/do = assistant.command assistant.commandConfirm assistant.endDrive project.get work.get context.list goal.list skill.list delivery.list
+/do = assistant.command assistant.commandConfirm assistant.endDrive project.get project.list inbox.list session.open session.resume work.get context.list goal.list skill.list delivery.list playbook.list
 /capabilities = assistant.capabilities
 /lab = lab.seed
 /fence = request.fenceLocal
@@ -526,10 +535,10 @@ group('Studio',`
 /start = investigation.start
 /progress = investigation.get
 /cancel = investigation.cancel
-/proposal = assistant.card
+/proposal = assistant.card preference.list preference.observe
 /save-proposal = document.create
 /journey = journey.get journey.start journey.review journey.submit
-/preferences = preference.list preference.configure preference.dismiss preference.forget
+/preferences = preference.list preference.configure preference.dismiss preference.forget assistant.keep
 /blank = document.create
 /doc = document.get
 /docs = document.list
@@ -561,28 +570,29 @@ group('Studio',`
 /proposal-files /files = file.list
 /file /file-text = file.open
 /file-compare = work.get file.open file.diff
-/file-edit /file-save = file.saveDraft
+/file-edit /file-save = work.get file.saveDraft file.open
 /file-rebase = work.get file.open file.saveDraft
 /file-model /file-model-correct = @form work.get file.open @provider
 /file-model-check = @form work.get file.open assistant.reviewSource @provider
 /file-model-send = @provider work.get file.open assistant.reviewSource file.previewEdit
 /file-model-keep = @provider work.get file.open file.saveDraft
 /file-model-cancel = @form
-/file-discard = file.discardDraft
-/file-diff = file.diff
-/file-import = file.import
-/file-remove = file.remove
-/file-replace = file.replace
-/folder = folder.prompt
-/folder-allow = folder.grant
+/file-discard = file.discardDraft file.open
+/file-diff = file.open file.diff
+/file-import = file.import file.open
+/file-remove = file.remove file.list
+/file-replace = file.replace file.open
+/folder = folder.prompt folder.revoke
+/folder-allow = folder.grant folder.list folder.revoke
 /folder-up /folder-list = folder.list
-/folder-open = folder.preview
-/folder-import /folder-replace = folder.import
+/folder-open = folder.list folder.preview file.list file.open
+/folder-import /folder-replace = folder.import folder.revoke file.open
 /folder-close = folder.revoke
 `);
 group('CLI',`
 rpc = @protocol
-get knowledge list projects synced = @legacyRead
+get knowledge list synced = @legacyRead
+projects = @legacyRead @legacyWrite @sharing
 add approve archive evidence-policy link observe relink resume share = @legacyWrite
 sync = @sharing
 sync-status = project.list sync.status @managed
@@ -596,12 +606,14 @@ runs/submit runs/claim runs/status runs/recover runs/cancel runs/list runs/resum
 reviews/get reviews/decide actions/begin actions/resolve actions/status actions/reserve actions/uncertain actions/receipt = @managed
 list = @managed
 intake/enroll intake/withdraw intake/deliver intake/status = @managed
+work/list work/pattern work/assign work/handoff work/propose work/promote work/withdraw = @managed
 project.archived project.registered sync/browse sync/fenceRegistration sync/lifecycle sync/pull sync/push sync/receipt sync/resolutions sync/snapshot sync/open withdraw = @managed
 catalog organization personal team fact oncall procedure runbook task duration_ms error_count queue_depth = @value
 `);
 group('Provider',`
 ask assist code configure discover media probe rewrite settings speak status transcribe warm /api/mcp /api/media /api/provider-status /api/speak /api/transcribe /api/warm = @provider
-/api/intake = feed.status feed.start feed.stop @device
+/api/intake = project.list feed.status feed.start feed.stop @device
+/api/settings /api/configure /api/probe /api/discover /api/assist /api/code /api/ask /api/rewrite = @provider
 /api/status /api/stop /report preview rank rate refresh observe cancel = @device
 start = feed.start @device
 stop = feed.stop @device
@@ -620,14 +632,14 @@ export function clientBinding(client:string,path:string,name:string){
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
   ['IncidentTrends.swift IncidentReview.swift','Inspect or refresh reported metric windows','current local intake and project revision','refresh the existing intake or reopen the selected item'],
-  ['DirectResearch.swift','Review a direct ticket or pull request read','private question and one approved loopback GET for the exact displayed record','clear the excerpt and review a new request'],
+  ['DirectResearch.swift','Review a ticket, pull request or Confluence page','private question and one approved loopback GET for the exact displayed record','clear the excerpt and review a new request'],
   ['ResearchResources.swift','Review configured connectors or read one selected resource','current private search and explicit one-use catalog and read permissions','discard the excerpt and review the current endpoints again'],
   ['SelectedCheckout.swift','Read the reviewed paths and required Git data once','private reviewed patch with current checkout and fresh consent','review paths and Git metadata again for each new comparison'],
   ['IncidentNotifications.swift incident-updates.js','Review unread incidents and source references without acknowledging them','current private project and unexpired evidence','close on scope change, expiry or loss of focus'],
   ['PagerRead.swift PrometheusRead.swift PullReadback.swift BranchReadback.swift observations.js studio-observations.ts','Review an exact query before one local relay observation','selected session, live evidence and one-use destination','open a new review after an error or expiry'],
   ['AdaptiveDelivery.swift RunnerRuntime.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift DeliveryCorrelation.swift RolloutDetails.swift evidence-summary.js','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
   ['AdaptiveMap.swift','Explore project sources and review bounded revision observations','authorized snapshots, local source grants, selected loopback bridge and reviewed Chat evidence','recheck source revisions and review excerpts before a new selection'],
-  ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],
+  ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and reviewed loopback Chat, discovery and single-use reads','repeat the scoped search or refresh the skill'],
   ['PrivatePlaybooks.swift playbooks.js studio-playbooks.ts','Set up and review a private playbook','current private project, task session, frozen steps and checked evidence','inspect the latest decisions and explicitly reopen stale steps'],
   ['AdaptiveWorkspace.swift GoalCriteriaEditor.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Review goals, selected MCP text, context sources, skills and deliveries','selected project, work session, reviewed local resource or provider input','reopen the selected item and reconcile its revision'],
   ['AssistantHome.swift PrivateCommands.swift WorkspaceShell.swift Desktop.swift RigWorkspace.swift Workbench.swift app.js views.js studio.ts','Select work, display evidence or review a scoped command','current device, profile and selected work','read the selected identity and reconcile the receipt before another change'],
@@ -641,7 +653,7 @@ const componentPolicies=[
   ['TeamConnection.swift','Describe the client observation window','one explicit authenticated team status request','close on loss of scope or foreground and check again deliberately'],
   ['ManagedTeamBoard.swift ManagedResearch.swift ResolutionPanel.swift board.js TransientMetric.swift','Read a leased projection or submit an authorized team operation','current tenant, member and source permissions','clear on access loss and reconcile against the service'],
   ['NativeSettings.swift settings.html settings.js adaptive-priority.js','Review provider settings or request a scoped model result','saved route and explicit sample or labels','inspect the active configuration and revision'],
-  ['settings.intake.js intake.js','Review a subscription or import supplied evidence','current local project and one reviewed request','inspect intake status and refresh the inbox'],
+  ['settings.intake.js','Review a subscription or import supplied evidence','current local project and one reviewed request','inspect intake status and refresh the inbox'],
   ['PersonalPresentation.swift preferences.js','Review local presentation and learning choices','current person and selected scope','reload preferences and revision'],
   ['ReviewScreen.swift review.js index.html','Navigate, edit or review a document and its discussions','current document, thread and session revisions','reopen draft or check the document and discussion history'],
   ['AdaptivePanelVoice.swift PanelEvidence.swift PanelSelection.swift PanelOrientation.swift PanelRegionPreview.swift','Describe visible Rig panel roles or acknowledge a local selection','single foreground sheet, current local audio route and explicit panel opt-in','end guidance and reopen from the active view'],

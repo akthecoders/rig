@@ -8,6 +8,19 @@ const keys=(row,names)=>row&&typeof row==='object'&&!Array.isArray(row)&&
 const labels=['proposed','base','different'];
 const reason=row=>row.reason===undefined||typeof row.reason==='string'&&/^[a-z_]{1,100}$/.test(row.reason);
 
+// The daemon checks the exact exported bytes. A recovery patch has its own
+// count and digest. Never borrow a claim from the full patch or Git readback.
+export function patchRehearsalSummary(patch){
+  const report=patch?.rehearsal;
+  if(!keys(report,'version scope files patchSha256 roundTrip')||report.version!==1||
+     report.scope!=='selected_private_snapshots'||report.roundTrip!==true||
+     !digest(patch.sha256)||report.patchSha256!==patch.sha256||!Array.isArray(patch.files)||
+     report.files!==patch.files.length||report.files<1||report.files>10||
+     patch.files.some(row=>!row||typeof row!=='object'||Array.isArray(row)))return;
+  return 'Rig verified both patch directions in memory against '+report.files+
+    ' selected private snapshot'+(report.files===1?'':'s')+'. This check left the checkout untouched.';
+}
+
 export function readbackMatches(result,record,expiresAt,prior){
   const {target,cleanliness:git,files,status}=result;
   const {bundle,reviewedChecks}=record;

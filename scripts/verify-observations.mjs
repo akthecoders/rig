@@ -48,13 +48,25 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
   const snapshot={schemaVersion:2,source:'github_actions',target,observedAt,currentRun:run,attempts:[
     {run,perPage:30,jobPages:[{page:1,response:{total_count:1,jobs:[unit]}}],testedBases:[{jobId:123,baseCommit:target.baseCommit}]}]};
   const history=await file('actions.json','ci',JSON.stringify(snapshot));
-  let metrics=0,pulls=0,logs=0,runs=0;
+  let metrics=0,pulls=0,logs=0,runs=0,branches=0;
+  const samples=now=>[
+    [[now-210,'2.45'],[now-110,'1.00'],[now,'7.125']],
+    [[now-250,'1'],[now-150,'1.00000000000000001'],[now-60,'1.25'],[now,'1.00000000000000002']],
+    [[now-149,'2'],[now,'3']],
+    [[now-245,'1'],[now-220,'2'],[now-75,'1'],[now,'2']]
+  ];
   const relay=createServer((req,res)=>{
     assert.equal(req.method,'GET');
     for(const key of ['cookie','referer','authorization','proxy-authorization'])assert.equal(req.headers[key],undefined);
     assert.doesNotMatch(JSON.stringify([req.url,req.headers]),/private|QUEUE-21|higher-limit|Raise|quota\.ts/i);
     const url=new URL(req.url,'http://127.0.0.1');
     res.writeHead(200,{'Content-Type':'application/json'});
+    if(req.url==='/repos/daylist/quota/branches/main/protection'){
+      branches++;
+      res.end(JSON.stringify({version:1,observedAt:Date.now(),repository:repo,branch:{name:base,commit:{sha:target.baseCommit}},
+        protection:{url:'https://api.github.com'+req.url,required_status_checks:{strict:true,
+          contexts:['unit'],checks:[{context:'unit',app_id:127}]}}}));return;
+    }
     if(req.url==='/repos/daylist/quota/pulls/15'){pulls++;res.end(JSON.stringify(result));return}
     if(req.url==='/repos/daylist/quota/actions/runs/21'){
       runs++;
@@ -74,7 +86,7 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
     const now=Number(url.searchParams.get('time'));
     metrics++;
     res.end(JSON.stringify({status:'success',data:{resultType:'matrix',result:[{
-      metric:{__name__:'queue_depth',environment:'test',service:'router'},values:[[now-210,'2.45'],[now-110,'1.00'],[now,'7.125']]}]}}));
+      metric:{__name__:'queue_depth',environment:'test',service:'router'},values:samples(now)[(metrics-1)%4]}]}}));
   });
   relay.listen(0,'127.0.0.1');await once(relay,'listening');
   const port=String(relay.address().port);
@@ -96,8 +108,42 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
     await action('review').click();await confirm.click();
     await chart.getByText('7.125',{exact:true}).waitFor();
     assert.equal(metrics,1);assert.equal(await confirm.isVisible(),false);
+    assert.equal(await chart.locator('[data-metric-windows]').count(),0);
+    for(const status of ['comparable','unknown','limited']){
+      await action('clear').click();
+      await chart.locator('[name=comparison]').selectOption('windows');
+      await action('review').click();
+      const receipt=page.waitForResponse(r=>r.url()===origin+'/api/workspace'&&r.request().postDataJSON().op==='incident.metricRead');
+      await confirm.click();
+      const {reading}=await (await receipt).json();
+      assert.equal(reading.windows.status,status);
+      const summary=chart.locator('[data-metric-windows="'+status+'"]');
+      await summary.waitFor();
+      if(status==='comparable'){
+        assert.equal(reading.windows.earlier.count,2);
+        assert.equal(reading.windows.later.count,2);
+        assert.equal(reading.windows.earlier.last.at,reading.windows.splitAt);
+        assert.equal(reading.windows.direction,'higher');
+        assert.ok((await summary.innerText()).includes('Later final value · higher'));
+        assert.ok((await summary.innerText()).includes('1.00000000000000002'));
+      }else{
+        assert.equal(reading.windows.direction,undefined);
+        assert.doesNotMatch(await summary.innerText(),/Later final value/);
+      }
+    }
+    assert.equal(metrics,4);
     await action('clear').click();
+    const labels=chart.locator('[data-relay-label-summary]');
+    const extra=chart.locator('form details');
+    await labels.click();
+    await extra.locator('[name=job]').fill('internal');
+    await extra.locator('[name=region]').fill('west');
+    await labels.click();
+    assert.match(await labels.innerText(),/Prometheus.*job, region/);
+    assert.doesNotMatch(await labels.innerText(),/internal|west/);
     await chart.locator('[name=observation]').selectOption('log');
+    assert.match(await labels.innerText(),/Loki.*None selected/);
+    assert.equal(await extra.locator('[name=job]').inputValue(),'');
     await chart.locator('[name=category]').selectOption('error');
     await chart.locator('[name=range]').selectOption('300');
     await action('review').click();await confirm.waitFor();
@@ -108,6 +154,9 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
     assert.equal(logs,1);
     await chart.locator('[name=observation]').selectOption('metric');
     assert.equal(await chart.locator('[data-log-count]').count(),0);
+    assert.ok(await extra.locator('[name=region]').isVisible());
+    assert.equal(await extra.locator('[name=job]').inputValue(),'internal');
+    assert.equal(await extra.locator('[name=region]').inputValue(),'west');
     await display(scope,sessionId,'plan');
     await page.locator('[data-act=adaptive-delivery]').first().click();
     await page.locator('[data-ad-action=delivery-open]').first().click();
@@ -129,6 +178,13 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
     await confirm.click();
     await comparison.getByText('Pull request · reported match',{exact:true}).waitFor();
     assert.equal(pulls,1);
+    await action('clear').click();
+    await comparison.locator('[name=observation]').selectOption('branch');
+    await action('review').click();await confirm.waitFor();
+    assert.equal(branches,0);
+    await confirm.click();
+    await comparison.locator('[data-branch-status=names_match]').waitFor();
+    assert.equal(branches,1);
     assert.doesNotMatch(await comparison.innerText(),/Private details/);
     await action('clear').click();
     await form.locator('[name=pipelineFileId]').selectOption(history);
@@ -155,17 +211,23 @@ export async function verifyObservations({env,origin,key,call,projectId,openBrow
     terminal.stdout.on('data',chunk=>output+=chunk);terminal.stderr.resume();
     const done=once(terminal,'close');
     terminal.stdin.end(['/work',open(intake),metric,'/incident timeline','/observe metric confirm',metric,'/observe metric confirm',
-      '/observe metric confirm',log,'/observe metric confirm',log,'/observe log confirm','/observe log confirm',
+      '/observe metric confirm',...Array.from({length:3},()=>[metric+' --compare','/observe metric confirm']).flat(),log,'/observe metric confirm',log,'/observe log confirm','/observe log confirm',
       '/work',open(scope),pull,'/observe pull confirm','/observe pull confirm',
+      ['/observe branch',port,deliveryId,decision,ci].join(' '),'/observe branch confirm',
       actions,'/observe cancel','/observe actions confirm',actions,'/observe actions confirm','/quit',''].join('\n'));
     const [code]=await done;
     assert.equal(code,0);
-    assert.equal(metrics,2);assert.equal(pulls,2);assert.equal(logs,2);assert.equal(runs,2);
+    assert.equal(metrics,8);assert.equal(pulls,2);assert.equal(logs,2);assert.equal(runs,2);assert.equal(branches,2);
+    assert.match(output,/Later final value · higher/);
+    assert.match(output,/Comparison unknown/);
+    assert.match(output,/Comparison limited/);
+    assert.ok(output.includes('1.00000000000000002'));
+    assert.match(output,/GitHub branch protection · local relay/);
     assert.match(output,/7\.125/);
     assert.match(output,/PR reported match/);
     assert.match(output,/Reported matching lines · 0/);
     assert.match(output,/Run comparison · rerun/);
-    assert.equal(output.match(/One read consumed/g)?.length,4);
+    assert.equal(output.match(/One read consumed/g)?.length,8);
     assert.doesNotMatch(output,/metricToken|logToken|pullToken|actionsToken|Private details/);
     console.log('Studio · interrupted review and replay denied, original incident and PR comparison available on explicit confirmation.');
   }finally{relay.closeAllConnections();relay.close()}

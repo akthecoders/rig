@@ -3,6 +3,28 @@ import Testing
 @testable import HarnessMac
 
 struct ObservationTests {
+    @Test func connectorPauseGuidanceAndOneSelectedPage() throws {
+        let prefix = "A local connector is rate limited. "
+        func reason(_ value:String) -> String? {
+            connectorPauseMessage(RequestError(code:"CONNECTOR_RATE_LIMIT",reason:value))
+        }
+        for duration in ["1 second","120 seconds","3599 seconds","1 hour"] {
+            let text = prefix + "Wait at least \(duration) before reviewing the source again."
+            #expect(reason(text + " (research.directRead)") == text)
+        }
+        let ready = prefix + "Review the source again when ready."
+        #expect(reason(ready) == ready)
+        #expect(reason(ready + "\nprivate") == reason("unknown"))
+        #expect(reason(ready + " (file.open)") == reason("unknown"))
+        #expect(connectorPauseMessage(RequestError(code:"ACCESS_DENIED",reason:ready)) == nil)
+        let target = try #require(DirectResearchTarget(provider:"confluence_page",port:"7812",project:"42",number:"317",tenant:"example"))
+        #expect(target.endpoint == "http://127.0.0.1:7812/rig/v1/confluence/example/spaces/42/pages/317")
+        #expect(target.fields.str("tenant") == "example")
+        for space in ["0","042","space","42/others"] {
+            #expect(DirectResearchTarget(provider:"confluence_page",port:"7812",project:space,number:"317",tenant:"example") == nil)
+        }
+    }
+
     @Test func exactMetricTargetsAndSamples() throws {
         let target = try #require(PrometheusTarget(port:"7812",metric:"queue_depth",rangeSeconds:300,
                                                   labels:["service":"route","environment":"test","instance":"n1:9100"]))
@@ -61,7 +83,8 @@ struct ObservationTests {
         let project = "mirage/writer", delivery = UUID().uuidString.lowercased(), proof = UUID().uuidString.lowercased()
         let digest = String(repeating:"c",count:64)
         let grant = ["grantId":"local","grantRevision":"8"]
-        let bundle:Record = ["taskRevision":"2","bundleDigest":digest,"format":"private-text-patch.v1","repository":project,
+        let baseDigest = String(repeating:"b",count:64), headDigest = String(repeating:"d",count:64)
+        let bundle:Record = ["baseDigest":baseDigest,"headDigest":headDigest,"taskRevision":"2","bundleDigest":digest,"format":"private-text-patch.v1","repository":project,
                              "files":[["source":grant]],"base":"main","head":"test"]
         let draft:Record = ["status":"reviewed","actionMode":"local_review_only","deliveryId":delivery,"revision":"2","bundle":bundle,
                             "proof":["type":"private_review","proofId":proof,"bundleDigest":digest,"current":true] as Record]
@@ -80,6 +103,46 @@ struct ObservationTests {
             "pipelineFileId":"j","expiresAt":time+60000,"citations":["policy":cite("p"),"pipeline":cite("j")],
             "target":["provider":"github_pull","port":7812,"project":project,"number":15] as Record,
             "endpoint":"http://127.0.0.1:7812/repos/mirage/writer/pulls/15"]
+        let branch = answer.plus(["target":["provider":"github_branch_protection","port":7812,"project":project,"branch":"main"] as Record,
+            "endpoint":"http://127.0.0.1:7812/repos/mirage/writer/branches/main/protection"])
+        let branchRequest = branch.plus(["branchToken":token])
+        let tips:Record = ["origin":"supplied_snapshot","source":"branch_ref","status":"reported_match",
+                           "baseObservedAt":time-4000,"headObservedAt":time-3000]
+        let target:Record = ["provider":"github","accountId":"1","repoId":"2","pullRequestId":"15","repository":project,
+            "base":"main","head":"test","baseDigest":baseDigest,"headDigest":headDigest,
+            "baseCommit":String(repeating:"c",count:40),"headCommit":String(repeating:"d",count:40)]
+        let unit = ["name":"unit","status":"reported_passed"]
+        let ci:Record = ["origin":"supplied_snapshot","coverageComplete":true,"status":"reported_pass","observedAt":time-5000,
+                         "checks":[unit],"target":target,"branchTips":tips]
+        let report:Record = ["schemaVersion":3,"verification":"supplied_snapshots_only","executionAllowed":false,
+            "applicationAllowed":false,"effects":[String](),"deliveryId":delivery,"revision":"2","bundleDigest":digest,
+            "citations":answer.obj("citations"),"ci":ci]
+        let checked = input.withBranchEvidence(report,draft:draft,now:now)
+        let valid = try BranchReadbackReview(branchRequest,input:checked,port:7812,now:now)
+        #expect(valid.readFields(checked,now:now)?.str("branchToken") == token)
+        #expect(valid.readFields(input,now:now) == nil)
+        #expect(valid.readFields(checked,now:now.addingTimeInterval(60)) == nil)
+        #expect(throws:BridgeError.self) { try BranchReadbackReview(branchRequest,input:input,port:7812,now:now) }
+        let ambiguous = [unit,["name":"UNIT","status":"reported_passed"]]
+        for change:Record in [["schemaVersion":2],["ci":ci.plus(["branchTips":Record()])],
+                              ["ci":ci.plus(["observedAt":time-1])],["ci":ci.plus(["checks":ambiguous])],
+                              ["ci":ci.plus(["branchTips":tips.plus(["headObservedAt":time+1])])]] {
+            let unsafe = input.withBranchEvidence(report.plus(change),draft:draft,now:now)
+            #expect(unsafe.branchEvidence == nil)
+        }
+        let observation:Record = ["version":1,"origin":"supplied_relay","reason":"Supplied","effects":[String](),
+            "status":"names_match","ciStatus":"reported_pass","reviewedCount":1,"observedAt":time-3000,"baseMoved":false,
+            "strict":true,"origins":"reported_apps","reportedCount":1,"missingCount":0,"additionalCount":0,
+            "protectionRevisionVerified":false,"originsVerified":false,"effectiveRulesVerified":false,
+            "submissionAllowed":false,"applicationAllowed":false,"executionAllowed":false,"retryAllowed":false]
+        func verifyBranch(_ values:Record) throws -> String {
+            try BranchReadbackResult(branch.plus(["observation":observation.plus(values)]),input:checked,review:valid,now:now).status
+        }
+        #expect(try verifyBranch([:]) == "names_match")
+        for change:Record in [["observedAt":time-3001],["reviewedCount":2,"reportedCount":2],
+                              ["ciStatus":"needs_review"],["baseMoved":true],["executionAllowed":true]] {
+            #expect(throws:BridgeError.self) { try verifyBranch(change) }
+        }
         let actions = answer.plus(["target":["provider":"github_actions","port":7812,"project":project,
             "runId":"12","workflowId":"34","attempt":1] as Record,"endpoint":"http://127.0.0.1:7812/repos/mirage/writer/actions/runs/12"])
         let permission = try ActionsReadbackReview(actions.plus(["actionsToken":token]),input:input,port:7812,now:now)

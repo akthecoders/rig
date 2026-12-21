@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {checkSource} from './source-checks.ts';
 import {rebasePreview} from './source-merge.ts';
+import {reviewDiff} from './review-diff.ts';
 import {type Data,digest,expected,fail,id,missing,stale,textField} from './contracts.ts';
 
 export const fileSchema=`CREATE TABLE source_entries (
@@ -107,7 +108,8 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
   // Only the reconciliation path can create this file kind. A saved
   // checkpoint must never show up as a CI check or test report.
   const saveRehearsal=(name:string,text:string)=>createFile(list(),{kind:'rehearsal',name,text});
-  function handle(op:string,a:Data):Data{
+  // Compact displays must never change a receipt or the portable patch encoding.
+  function handle(op:string,a:Data,display=false):Data{
     if(op==='file.list'){
       const files=list();
       return {files,manifestDigest:manifest(files)};
@@ -120,7 +122,8 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
     const row=open(fileId);
     if(op==='file.open')return row;
     if(op==='file.diff'){
-      const result={diff:unified(row.name,row.originalBase,row.text),manifestDigest:manifest(),conflict:row.conflict,
+      const result={diff:unified(row.name,row.originalBase,row.text),...(display&&{reviewDiff:reviewDiff(row.name,row.originalBase,row.text)}),
+        manifestDigest:manifest(),conflict:row.conflict,
         checks:checkSource(row.name,row.originalBase,row.text)};
       if(!row.conflict)return result;
       let proposal=rebasePreview(row.originalBase,row.base,row.text);
@@ -136,7 +139,8 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
       expected(a.expectedRevision,row.draftRevision);
       if(row.conflict)stale();
       const candidate=content(a.text);
-      return {diff:unified(row.name,row.text,candidate),fileId,baseDigest:row.baseDigest,draftRevision:row.draftRevision,
+      return {diff:unified(row.name,row.text,candidate),...(display&&{reviewDiff:reviewDiff(row.name,row.text,candidate)}),
+        fileId,baseDigest:row.baseDigest,draftRevision:row.draftRevision,
         checks:checkSource(row.name,row.text,candidate)};
     }
     if(op==='file.replace'||op==='file.remove'){

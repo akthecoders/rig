@@ -30,6 +30,22 @@ struct ImportedRecoveryTests {
         #expect(match.rows.filter { $0.state == .ambiguous }.count == 2)
     }
 
+    @Test func aTaughtTargetCannotMatchATruncatedPrefix() throws {
+        let old = try page("<button id='save'>Save</button>")
+        let anchor = WebGuideImportedAnchor(pageID:old.id,target:try #require(old.targets.first))
+        let changed = try page("<button id='save'>Save" + String(repeating:" ",count:170) + "<span>for later</span></button>")
+        let nested = try page("<button id='save'>Save<br/>for later</button>")
+        for copy in [changed,nested] {
+            #expect(anchor.resolve(in:[copy]) == nil)
+            #expect(copy.targets.first?.label == "Save for later")
+        }
+        // Tidy HTML can collapse ordinary whitespace before projection.
+        let long = try page("<button id='save'>Save" + String(repeating:"\u{00a0}",count:4097) +
+                            "<span>for later</span></button><button>Cancel</button>")
+        #expect(anchor.resolve(in:[long]) == nil)
+        #expect(long.targets.map(\.label) == ["Cancel"])
+    }
+
     @Test func changedLabelSuggestsOnlyAfterComparingTheOldControl() throws {
         let old = try page("<button id='orders'>Orders</button>")
         let original = try #require(old.targets.first)
@@ -104,6 +120,57 @@ extension ImportedRecoveryTests {
 }
 
 extension ImportedRecoveryTests {
+    @MainActor @Test func multiStepReplayBindsEachResultUntilTheFinalDisplayCheck() async throws {
+        let input = try page("<button id='count'>Count</button><button id='review'>Review</button>")
+        let report = try page("<h2 id='limit'>Capacity ready</h2><h2 id='total'>Count verified</h2>").named("state")
+        let pages = [input,report]
+        let first = WebGuideImportedAnchor(pageID:input.id,target:input.targets[0])
+        let last = WebGuideImportedAnchor(pageID:input.id,target:input.targets[1])
+        let sequence = [first,first,last]
+        let plan = try #require(ImportedLessonPlan(steps:sequence,pageMap:["orders":"orders"],pages:pages))
+        func result(_ step:Int,_ index:Int) throws -> ImportedLessonOutcome {
+            let target = report.targets[index]
+            let value = ImportedLessonOutcome.evaluate(plan:plan,pages:pages,step:step,pageID:report.id,
+                targetID:target.id,expected:target.label)
+            guard case .ready(let outcome) = value else { throw NSError(domain:"Preflight",code:step) }
+            return outcome
+        }
+        let start = try result(0,0), end = try result(2,1), repeated = try result(1,0)
+        let checks = try #require(ImportedLessonChecks(plan:plan,pages:pages,outcomes:[end,start]))
+        #expect(checks.uncovered == [1])
+        #expect(checks.visits.map(\.step.id) == [0,0,1,2,2])
+        #expect(checks.visits.compactMap(\.result) == [start,end])
+        #expect(ImportedLessonChecks(plan:plan,pages:pages,outcomes:[start,start]) == nil)
+        #expect(ImportedLessonChecks(plan:plan,pages:pages,outcomes:[start,repeated]) == nil)
+        let missing = try page("<h2 id='limit'>Capacity ready</h2>").named("state")
+        #expect(ImportedLessonChecks(plan:plan,pages:[input,missing],outcomes:[start,end]) == nil)
+        let visit = checks.visits[1]
+        let observed = WebGuideImportedObservation(page:report,target:report.targets[0])
+        for fault in ["none","review","hidden","replaced","after","scrolled","preview"] {
+            var visible:WebGuideImportedObservation? = observed
+            var order:[String] = []
+            let verified = await visit.recheckDisplay(observed,advancing:fault != "preview",current:{visible},recheck:{
+                order.append("review")
+                if fault == "hidden" { visible = nil }
+                if fault == "replaced" { visible = WebGuideImportedObservation(page:report,target:report.targets[0]) }
+                return fault != "review"
+            },inspect:{ strict in
+                order.append(strict ? "result":"highlight")
+                if fault == "after" { visible = nil }
+                return fault != "scrolled"
+            })
+            #expect(verified == (fault == "none" || fault == "preview"))
+            let ended = ["review","hidden","replaced"].contains(fault)
+            #expect(order == (ended ? ["review"]:["review",fault == "preview" ? "highlight":"result"]))
+        }
+        let renamed = try page("<button id='count'>Check totals</button><button id='review'>Review</button>")
+        let correction = WebGuideLessonReview(steps:sequence,pages:[renamed],previous:[input.id:input.targets])
+        let replacement = WebGuideImportedAnchor(pageID:renamed.id,target:renamed.targets[0])
+        #expect(correction.correcting(first,with:replacement,in:[renamed]) == [replacement,replacement,last])
+        #expect(correction.correcting(first,with:last,in:[renamed]) == nil)
+        #expect(correction.correcting(first,with:replacement,in:[input]) == nil)
+    }
+
     @Test func outcomeIsIndependentAndRequiresTheExactVisibleCopy() throws {
         let original = try page("<button>Inspect backlog</button>")
         let report = try page("<h2>Queue healthy</h2>").named("state")

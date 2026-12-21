@@ -1,10 +1,13 @@
 import {request} from 'node:http';
+import {assertConnectorReady,pauseConnector} from '../connector-pacing.ts';
 import {isBranchPolicyPath} from './branch-policy.ts';
 
 // Callers reconstruct these paths from reviewed typed selectors. Independently
 // constrain the transport to the supported paths and literal loopback address.
 function route(path:string){
   if(path.length>2200||path.includes('..')||/[^\x21-\x7e]/.test(path))return false;
+  const page=path.match(/^\/rig\/v1\/confluence\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/spaces\/([1-9]\d{0,15})\/pages\/([1-9]\d{0,15})$/);
+  if(page)return !page[1].startsWith('xn--')&&Number.isSafeInteger(Number(page[2]))&&Number.isSafeInteger(Number(page[3]));
   if(isBranchPolicyPath(path)||/^\/incidents\/[A-Z0-9]{1,32}$/.test(path)||
     /^\/repos\/[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}\/(?:issues|pulls|actions\/runs)\/[1-9]\d{0,15}$/.test(path)||
     /^\/api\/v4\/projects\/[1-9]\d{0,15}\/issues\/[1-9]\d{0,15}$/.test(path)||
@@ -30,12 +33,18 @@ export function relayBytes(port:number,path:string,signal:AbortSignal){
   if(!Number.isSafeInteger(port)||port<1024||port>65535||!route(path))throw Error('Invalid reviewed relay request.');
   signal.throwIfAborted();
   return new Promise<Buffer>((resolve, reject) => {
+    assertConnectorReady('direct',port);
     const outgoing = request({host:'127.0.0.1', port, method:'GET', path,
       agent:false, signal, maxHeaderSize:8192, headers:{Accept:'application/json'}}, response => {
       const refuse = () => { reject(new Error()); response.destroy(); };
       response.on('error', refuse);
       response.on('aborted', refuse);
       const headers = response.headersDistinct;
+      if(response.statusCode===429){
+        reject(pauseConnector('direct',port,headers['retry-after']));
+        response.destroy();
+        return;
+      }
       const type = headers['content-type'], encoding = headers['content-encoding'];
       const length = headers['content-length'], transfer = headers['transfer-encoding'];
       if (response.statusCode !== 200 || headers.location || headers['content-range'] || headers.trailer ||

@@ -81,6 +81,49 @@ struct CodeDraftBasis: Identifiable {
     }
 }
 
+// This negotiation covers only the original and proposed file sent for a
+// separate Chat critique. It cannot increase Code or reference input limits.
+enum SourceComparisonPolicy: Equatable {
+    case compact, connected, unavailable
+
+    init(status: Record) {
+        func flag(_ key: String) -> Bool? {
+            guard let n = status[key] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+            return n.boolValue
+        }
+        guard !status.str("pairDestination").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              status["chat"] == nil || flag("chat") == true else {
+            self = .unavailable
+            return
+        }
+        guard let advertised = status["connectedComparison"] else {
+            self = .compact
+            return
+        }
+        guard flag("chat") == true, flag("chatLocal") == false,
+              let limits = advertised as? Record, Set(limits.keys) == ["version", "candidate", "combined"],
+              ["version": 2, "candidate": 12000, "combined": 24000].allSatisfy({ key, value in
+                  guard let n = limits[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return false }
+                  return n == NSNumber(value: value)
+              }) else {
+            self = .unavailable
+            return
+        }
+        self = .connected
+    }
+
+    func version(original: String, candidate: String) -> Int? {
+        guard self != .unavailable, candidate.utf16.count <= 12000 else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let data = try? encoder.encode(["original": original, "candidate": candidate]),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        let size = json.utf16.count
+        if size <= 6000 { return 1 }
+        return self == .connected && size <= 24000 ? 2 : nil
+    }
+}
+
 struct SourceCodeDraftView: View {
     let model: RigState
     let state: SourceFileState
@@ -103,6 +146,7 @@ struct SourceCodeDraftView: View {
     private struct Provider: Equatable {
         let revision, destination: String
         let pairDestination: String?
+        let comparison: SourceComparisonPolicy
 
         static func current() async throws -> Provider {
             let data = try await Bridge.transport(Data("{}".utf8), voice: "status")
@@ -116,12 +160,13 @@ struct SourceCodeDraftView: View {
             }
             let pairDestination = reply.str("pairDestination")
             return Provider(revision: revision, destination: destination,
-                            pairDestination: pairDestination.isEmpty ? nil : pairDestination)
+                            pairDestination: pairDestination.isEmpty ? nil : pairDestination,
+                            comparison: SourceComparisonPolicy(status: reply))
         }
     }
     private struct DraftRequest: Encodable {
         struct Candidate: Encodable {
-            let version = 1
+            let version: Int
             let candidate: String
         }
 
@@ -172,9 +217,6 @@ struct SourceCodeDraftView: View {
         let kind, observations: String
         let usedFallback: Bool?
         let model: String?
-    }
-    private struct CritiqueComparison: Encodable {
-        let original, candidate: String
     }
     private enum FollowUp {
         case critique(Provider)
@@ -231,8 +273,13 @@ struct SourceCodeDraftView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack {
-                    if provider?.pairDestination != nil, canCritique(proposal) {
-                        Button("Review with Chat…") { prepareCritique(of: proposal) }.disabled(busy || !active)
+                    if let provider, provider.pairDestination != nil {
+                        if comparisonVersion(proposal, with: provider) != nil {
+                            Button("Review with Chat…") { prepareCritique(of: proposal) }.disabled(busy || !active)
+                        } else {
+                            Text(provider.comparison == .unavailable ? "Chat review limits could not be verified." :
+                                "The files exceed the Chat review limit.").font(.callout).foregroundStyle(.secondary)
+                        }
                     }
                     if proposal.text.utf16.count <= 5400 {
                         Button("Request a correction…") { feedback = ""; references = []; followUp = .enterCorrection }.disabled(busy || !active)
@@ -442,6 +489,8 @@ struct SourceCodeDraftView: View {
             // Pins for the original references invalidate a stale proposal.
             // Their contents are never included in this Chat request.
             guard case .critique(let shown)? = followUp, shown == reviewed, let candidate,
+                  comparisonVersion(candidate, with: reviewed) == critique.version,
+                  fields.text.utf8.elementsEqual(candidate.instruction.utf8),
                   candidate.text.utf8.elementsEqual(critique.candidate.utf8),
                   fields.context.utf8.elementsEqual(basis.snapshot.text.utf8) else { throw CancellationError() }
         } else {
@@ -513,8 +562,8 @@ struct SourceCodeDraftView: View {
         references = []
     }
 
-    private func canCritique(_ candidate: Proposal) -> Bool {
-        fitsJSONBudget(CritiqueComparison(original: basis.snapshot.text, candidate: candidate.text))
+    private func comparisonVersion(_ candidate: Proposal, with provider: Provider) -> Int? {
+        provider.comparison.version(original: basis.snapshot.text, candidate: candidate.text)
     }
 
     private func fitsJSONBudget(_ value: some Encodable) -> Bool {
@@ -578,7 +627,7 @@ struct SourceCodeDraftView: View {
     }
 
     private func prepareCritique(of candidate: Proposal) {
-        guard canCritique(candidate) else { return }
+        guard let current = provider, comparisonVersion(candidate, with: current) != nil else { return }
         run { id in
             try await basis.verify(model, state)
             let reviewed = try await Provider.current()
@@ -588,14 +637,17 @@ struct SourceCodeDraftView: View {
             guard reviewed.pairDestination != nil else {
                 throw RequestError(code: "CODE_DRAFT", reason: "Enable the Chat route in Rig Settings to review a proposal.")
             }
+            guard comparisonVersion(candidate, with: reviewed) != nil else {
+                throw RequestError(code: "CODE_DRAFT", reason: "The current Chat route cannot review this proposal.")
+            }
             followUp = .critique(reviewed)
         }
     }
 
     private func critique(_ candidate: Proposal, with reviewed: Provider) {
-        guard reviewed.pairDestination != nil, canCritique(candidate) else { return }
+        guard reviewed.pairDestination != nil, let version = comparisonVersion(candidate, with: reviewed) else { return }
         let fields = DraftRequest(revision: reviewed.revision, text: candidate.instruction, context: basis.snapshot.text,
-                                  critique: .init(candidate: candidate.text))
+                                  critique: .init(version: version, candidate: candidate.text))
         run { id in
             try await verifyFollowUp(candidate, with: reviewed, id: id)
             let data = try await send(fields, to: reviewed, id: id, references: candidate.references, candidate: candidate)

@@ -5,7 +5,7 @@ import type {Data} from './contracts.ts';
 import {describe,type Block} from './documents/model.ts';
 import {adaptiveFields} from './adaptive-operations.ts';
 import {diagnosticInput} from './service-recovery.ts';
-import {studioObservations,observationHelp} from './studio-observations.ts';
+import {studioObservations,observationHelp,studioConnectorPause} from './studio-observations.ts';
 import {adaptiveCapability,adaptiveHelp,isAdaptiveCommand,studioAdaptive} from './studio-adaptive.ts';
 import {studioJourney} from './studio-journey.ts';
 import {trendRows,trendDetail,trendShape} from './incident-trends.ts';
@@ -484,7 +484,18 @@ export async function studio(){
     print('Duplicate prevention unverified. No repository changes.','muted');
     print('❯ /check   '+s.summary,'accent');
   }
-  const commandStream=randomUUID();
+  let commandStream=randomUUID(),playbookSelection=false;
+  let commandReview:{id:string;until:number}|undefined;
+  // Returning to the same view after an intervening terminal command must
+  // not revive a displayed challenge or its numbered playbook choices.
+  function abandonSelection(){
+    if(!commandReview&&!playbookSelection)return;
+    const stream=commandStream;
+    commandStream=randomUUID();
+    commandReview=undefined;
+    playbookSelection=false;
+    void ask('assistant.endDrive',{stream}).catch(()=>{});
+  }
   let commandPanel='checkpoint',lastChart:Data|undefined;
   function terminalPanels(){
     return ['checkpoint',...(task?.kind==='incident'&&(relay()||privateProjectFor()&&checkpoint.incoming?.sessionId===sessionId)?['signals']:[]),'documents',...(fileCapability()?['files']:[]),
@@ -525,8 +536,29 @@ export async function studio(){
           ...(view.panel==='signals'&&lastChart?['incidentChart']:[])])],
         ...(view.panel==='signals'&&lastChart?{chart:lastChart}:{})};
     }
+    const prior=commandReview,started=performance.now();
+    if(/\bplay\s*books?\b/iu.test(text.normalize('NFKC')))playbookSelection=true;
     let answer=await ask('assistant.command',{...view,text},p);
-    if(answer.permit)answer=await ask('assistant.commandConfirm',{...view,permit:answer.permit},p);
+    if(answer.permit){
+      const {version,proposalId,phase,automaticRetry,remainingMs}=answer.action??{};
+      if(!prior||version!==1||prior.id!==proposalId||phase!=='permitted'||automaticRetry!==false||
+        !Number.isSafeInteger(remainingMs)||remainingMs<=0||remainingMs>5000||
+        performance.now()>=Math.min(prior.until,started+remainingMs)){
+        abandonSelection();
+        throw Error('Private review changed or expired. Review the action again.');
+      }
+      commandReview=undefined;
+      answer=await ask('assistant.commandConfirm',{...view,permit:answer.permit},p);
+      if(answer.action?.operation?.startsWith('playbook.'))playbookSelection=false;
+    }
+    commandReview=undefined;
+    if(answer.review){
+      const {version,phase,proposalId,remainingMs,automaticRetry}=answer.action??{};
+      if(version!==1||phase!=='proposed'||typeof proposalId!=='string'||!proposalId||automaticRetry!==false||
+        !Number.isSafeInteger(remainingMs)||remainingMs<=0||remainingMs>300000||performance.now()>=started+remainingMs)
+        throw Error('Private review unavailable or expired. Review the action again.');
+      commandReview={id:proposalId,until:started+remainingMs};
+    }
     // Only a pending review retains its originating screen for the next
     // command. An ordinary response replaces the terminal's previous output.
     if(!answer.review){
@@ -536,7 +568,7 @@ export async function studio(){
     if(answer.recovered){say('Previous action recorded. Refresh before continuing.');return}
     say(answer.summary);
     if(answer.detail&&answer.detail!==answer.summary)for(const line of answer.detail.split('\n'))say(line);
-    if(answer.review)say('Review only. Use /do',answer.review,'or /do dismiss review.');
+    if(answer.review)say('Review only. Use /do',answer.review,'or /do dismiss review. Other commands outside /do close this review.');
     if(answer.display?.kind==='adaptive'){
       const {page}=answer.display;
       if(answer.action?.phase!=='display_requested'||answer.action?.automaticRetry!==false||answer.review||
@@ -552,6 +584,7 @@ export async function studio(){
       }
       if(view.focus)await scoped('work.get');
       await ask('assistant.endDrive',{stream:commandStream});
+      playbookSelection=false;
       if(page==='research'){
         if(!adaptiveEnabled('research.v1'))throw Error('Private Research is unavailable.');
         say('Private Research · /research QUESTION searches private projects. Use /research project QUESTION for the selected project.');
@@ -1000,8 +1033,13 @@ export async function studio(){
       if(!discovery)throw Error('Select an authorized manifest with /mcp discover first.');
       if(arg==='unwatch'){discovery.unwatch();say('Automatic discovery refresh stopped.');return}
       if(arg==='watch'){
-        discovery.watch(result=>{
-          if(!result){discoveryVersion='';say('Discovery stopped. Reopen the catalog to check current access.');return}
+        discovery.watch((result,pause)=>{
+          if(!result){
+            discoveryVersion='';
+            say(pause?'Discovery stopped. '+pause+' Reopen the catalog with /mcp configured or /mcp discover.':
+              'Discovery stopped. Reopen the catalog to check current access.');
+            return;
+          }
           const delta=result.drift;
           if(delta&&(delta.added||delta.changed||delta.removed)){
             discoveryVersion='';
@@ -1547,12 +1585,14 @@ export async function studio(){
   }
   async function run(line:string){
     if(!/^\/observe(?:\s|$)/.test(line))observations.reset();
+    if(!/^\/do\s+\S/.test(line))abandonSelection();
     if(!line)return;
     if(line!=='/delivery change-send confirm'&&line!=='/delivery repair-send confirm')adaptive.cancelModel();
     if(adaptive.researchAction()==='confirm'||adaptive.researchAction()==='answer-confirm'||!/^\/focus(?:\s|$)/.test(line))lines.length=0;
     if(!/^\/(?:do|focus|accept|reject|rebase|file-rebase)(?:\s|$)/.test(line))hideScreenOutput();
     try{await command(line)}
     catch(e){
+      if(/^\/do(?:\s|$)/.test(line))abandonSelection();
       hideScreenOutput();
       if(rich)lines.length=0;
       if(['NOT_AVAILABLE','ACCESS_DENIED','INVALID_CONTEXT'].includes((e as Data)?.code)){
@@ -1560,11 +1600,15 @@ export async function studio(){
         visits.clear();positions.clear();shownReminders.clear();shownSuggestions.clear();reset();
         adaptive.reset(true);
       }
-      say('!',e instanceof Error?e.message:'Command failed.');
+      const pause=studioConnectorPause(e);
+      if(pause&&line.startsWith('/mcp ')){
+        discoveryVersion='';
+        say('!',pause,'Reopen the catalog with /mcp configured or /mcp discover.');
+      }else say('!',pause??(e instanceof Error?e.message:'Command failed.'));
     }
   }
   await home();
-  if(rich)try{return await terminal(view,run,observations.reset)}finally{modelSession.abort();files?.cancelModel();await closePanel()}
+  if(rich)try{return await terminal(view,run,()=>{observations.reset();abandonSelection()})}finally{modelSession.abort();files?.cancelModel();await closePanel()}
   const rl=createInterface({input:process.stdin,output:process.stdout,terminal:!!process.stdin.isTTY,historySize:0,crlfDelay:Infinity});
   rl.once('SIGINT',()=>{modelSession.abort();files?.cancelModel();rl.close()});
   try{

@@ -57,6 +57,20 @@ function setup(t:TestContext){
     scan:()=>readdirSync(base).map(file=>readFileSync(join(base,file)).toString('utf8')).join('')};
 }
 
+test('a dismissed connection report never opens after waiting in the device queue',async t=>{
+  const {client,device}=setup(t),open=client.open;
+  const started=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+  let calls=0;
+  client.open=async()=>{calls++;started.resolve();await release.promise;return open()};
+  const entered=device().status();
+  await started.promise;
+  const dismiss=new AbortController(),queued=device().status(dismiss.signal);
+  const denial=assert.rejects(queued,{name:'AbortError'});
+  dismiss.abort();release.resolve();
+  await entered;await denial;
+  assert.equal(calls,1);
+});
+
 test('share preview checks context, revision, expiry and destination before sending',async t=>{
   const x=setup(t),d=x.device();
   await assert.rejects(x.preview('bad/name'),/INVALID_SYNC_DATA/);

@@ -17,17 +17,18 @@ const input=name=>json(folder+name+'.json');
 const pins=input('pins'),manifest=input('manifest');
 const historical=process.argv.length===3&&process.argv[2]==='--historical';
 assert(process.argv.length===2||historical,'Usage: node scripts/check-codex-evidence.mjs [--historical]');
-// Only the private research caller has changed since this comparison. Never
-// import or run historical source. The ranking implementation used below and
-// the other pinned dependencies must still match the bytes under test.
+// Historical results belong to the exact caller, response parser and
+// contracts of the source preview. Check their frozen bytes as data only.
+// Do not execute archived code or substitute the current caller. The ranking
+// function used below and all remaining sources must still match in place.
 const preview='d10c11ca29aa33d8fc0d55b01e5a3c852f546f13';
 for(const [path,expected] of Object.entries(pins.sources)){
-  const archived=historical&&path==='src/research.ts';
-  const bytes=archived?execFileSync('git',['cat-file','blob',preview+':src/research.ts'],
+  const archived=historical&&['src/research.ts','src/contracts.ts','src/retrieval/selection.ts'].includes(path);
+  const bytes=archived?execFileSync('git',['cat-file','blob',preview+':'+path],
     {cwd:new URL('../',import.meta.url),maxBuffer:1024*1024}):read(path);
   assert.equal(hash(bytes),expected,path+' changed since the comparison. Previous scores do not qualify this build.');
 }
-if(historical)console.log('Historical comparison only · research caller at '+preview.slice(0,7)+' · current research remains unqualified');
+if(historical)console.log('Historical comparison only · caller, response parser and contracts at '+preview.slice(0,7)+' · current research remains unqualified');
 for(const [file,expected] of Object.entries(manifest))assert.equal(hash(read(folder+file+'.json')),expected,file);
 const totals=['n','correct','abstentions','correctAbstentions','unsupported','invalid'];
 for(const kind of ['evidence','decisions']){

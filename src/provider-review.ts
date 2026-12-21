@@ -4,6 +4,7 @@ import {documents} from './documents.ts';
 import {journey} from './journey.ts';
 import {sourceWorkspace} from './source-files.ts';
 import {sensitiveModelInput} from './source-checks.ts';
+import {comparisonFits,connectedComparison} from './model/replacement.ts';
 
 function guardText(text:unknown,max:number,empty=false){
   const value=textField(text,max,empty);
@@ -81,7 +82,15 @@ export function providerBasis(db:DatabaseSync,ctx:Data,route:string,selection:Da
   if(!Array.isArray(refs)||refs.length>4)stale();
   const values=refs.map(read);
   if(!request.critique&&digest(values)!==digest(request.references??[]))stale();
-  if(request.critique)guardText(request.critique.candidate,6000);
+  if(request.critique){
+    const critique=request.critique;
+    if(!isRecord(critique)||![1,connectedComparison.version].includes(critique.version))stale();
+    only(critique,'version candidate');
+    const extended=critique.version===connectedComparison.version;
+    const candidate=guardText(critique.candidate,extended?connectedComparison.candidate:6000);
+    if(candidate===original||request.pairVersion!==undefined||request.references!==undefined||
+      !comparisonFits(original,candidate,extended))stale();
+  }
   for(const ref of values)guardText(ref.text,6000);
   return {stamp:digest([...common,target,values]),paragraph:false};
 }

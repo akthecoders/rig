@@ -123,6 +123,35 @@ struct AdaptiveResearchView: View {
         return "\(label) · \(fact.count) " + (fact.count == 1 ? "excerpt" : "excerpts") + " to inspect"
     }
 
+    // The project can stay open while a contributing source is withdrawn.
+    // Bind the existing local basis check to this header and turn, including
+    // a no-match result. It neither renews the lease nor repeats the search.
+    private var checkPanel:@MainActor (AdaptiveClient) async throws -> Bool {
+        let turn = result.str("turnId"), entity = panelEvidenceKey
+        return { client in
+            @MainActor func current() -> Bool {
+                !Task.isCancelled && client === c && client.current && !client.busy &&
+                    client.page == .research && !client.orientation.blocked &&
+                    panelEvidenceKey == entity && result.str("turnId") == turn &&
+                    (evidenceExpiry.map { ContinuousClock.now < $0 } ?? result.rows("results").isEmpty)
+            }
+            guard UUID(uuidString:turn) != nil, current() else { return false }
+            let reply:Record
+            do { reply = try await client.call("research.check",["turnId":turn]) }
+            catch {
+                if current() { purgeResearch("Private evidence could not be verified. Search again.") }
+                throw error
+            }
+            guard current() else { return false }
+            guard reply.count == 1, let valid = reply["current"] as? NSNumber,
+                  CFGetTypeID(valid) == CFBooleanGetTypeID(), valid.boolValue else {
+                purgeResearch("Private evidence changed or expired. Search again.")
+                return false
+            }
+            return true
+        }
+    }
+
     private func mayHighlight(_ number:Int,entity:UUID,clearing:Bool) -> Bool {
         guard c.current, c.page == .research, !c.busy, !c.orientation.blocked, c.message.isEmpty,
               panelEvidenceKey == entity, !result.str("turnId").isEmpty, question.isEmpty,
@@ -511,7 +540,7 @@ struct AdaptiveResearchView: View {
             Panel {
                 let fact = panelEvidence
                 Text(verbatim:panelStatus(fact)).font(.callout.bold())
-                    .panelVoiceEvidence(fact,entity:panelEvidenceKey,expiry:evidenceExpiry)
+                    .panelVoiceEvidence(fact,entity:panelEvidenceKey,expiry:evidenceExpiry,recheck:checkPanel)
                 Text(verbatim:lastQuestion).font(.headline)
                 Text(verbatim:result.str("status").capitalized+" · "+result.str("reason"))
                 Text(verbatim:(result["checked"] as? [String] ?? []).joined(separator:" · ")).font(.caption)
@@ -596,12 +625,12 @@ private struct RevisionObservationView: View {
     var body: some View {
         VStack(alignment:.leading,spacing:4) {
             if item.str("service").isEmpty {
-                Text(verbatim:"Branch · "+item.str("ref")).bold()
+                Text(verbatim:"Reported ref · "+item.str("ref","unknown")).bold()
             } else {
                 Text(verbatim:item.str("service")+" · "+item.str("environment")+" · "+item.str("deploymentId")).bold()
                 Text(verbatim:item.str("artifact")).font(.caption.monospaced())
             }
-            Text(verbatim:"Commit · "+item.str("commit")).font(.caption.monospaced())
+            Text(verbatim:"Commit · "+item.str("commit","unknown")).font(.caption.monospaced())
             Text(verbatim:"Observed · "+revisionDate(item.int("observedAt"))).font(.caption)
         }.textSelection(.enabled)
     }
@@ -749,7 +778,7 @@ private struct RevisionSourceView: View {
     var body: some View {
         Panel {
             Text("Branch and deployment revisions").font(.headline)
-            Text("The bridge supplies observations. Rig compares commits locally without changing your checkout or verifying a deployment.")
+            Text("Rig compares supplied commit IDs and branch names separately. This read leaves your checkout unchanged and cannot verify a deployment.")
                 .font(.callout).foregroundStyle(.secondary)
             if let review {
                 confirmation(review)
@@ -757,9 +786,13 @@ private struct RevisionSourceView: View {
                 AdaptiveRows(rows:comparisons) { comparison in
                     RevisionObservationView(item:comparison.obj("reported"))
                     let local = comparison.obj("local")
-                    Text(verbatim:"Compared with checkout · "+comparison.str("status")).bold()
+                    Text(verbatim:"Checkout commit · "+comparison.str("status","unknown")).bold()
+                    if comparison.str("kind") == "remote_ref" {
+                        Text(verbatim:"Branch name · "+comparison.str("branchStatus","unknown")).bold()
+                    }
                     if !local.str("commit").isEmpty {
-                        Text(verbatim:local.str("branch")+" · "+local.str("commit")).font(.caption.monospaced()).textSelection(.enabled)
+                        let branch = local["branch"] is NSNull ? "Detached HEAD" : local.str("branch","Branch unknown")
+                        Text(verbatim:branch+" · "+local.str("commit")).font(.caption.monospaced()).textSelection(.enabled)
                     }
                     Divider()
                 }

@@ -1,8 +1,8 @@
 // Private, synthetic evaluation inputs. A digest from the reviewer commits to
 // bytes. It cannot authenticate the reviewer or establish blind authorship.
 import {createHash} from 'node:crypto';
-import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,readSync,realpathSync,writeFileSync} from 'node:fs';
-import {isAbsolute,join,sep} from 'node:path';
+import {closeSync,constants,fstatSync,fsyncSync,lstatSync,openSync,readFileSync,readSync,realpathSync,writeFileSync,type BigIntStats} from 'node:fs';
+import {isAbsolute,join,resolve,sep} from 'node:path';
 import {z} from 'zod';
 import {decodeIntegerRecord,digest,only,type Data} from '../src/contracts.ts';
 import {sensitive} from '../src/retrieval/runtime-rank.ts';
@@ -43,34 +43,83 @@ export function panelSampleDigest(samples:PanelSample[],results:Result[]){
   return digest(results.map(({requestId,outputDigest},i)=>({requestId,outputDigest,...samples[i]})));
 }
 export function verifyPanelCompletion(pin:PanelPin,review:string,report:{caseLedgerDigest:string},results:Result[]){
-  const row=completion.parse(read(realpathSync(pin.directory),finished,undefined));
+  const panel=privatePanel(pin.directory);
+  panel.read(receipt,receiptDigest(review));
+  const row=completion.parse(panel.read(finished,undefined));
   check(row.review===review&&row.reportDigest===digest(report));
   check(panelSampleDigest(row.samples,results)===report.caseLedgerDigest);
   return row.samples;
 }
 
-function read(dir:string,file:string,pin:string|undefined){
-  const fd=openSync(join(dir,file+'.json'),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-  try{
-    const stat=fstatSync(fd);
-    check(stat.isFile()&&stat.size>0&&stat.size<=1024*1024);
-    if(file===receipt||file===finished)check(stat.nlink===1&&stat.uid===process.getuid?.()&&!(stat.mode&0o077));
-    const bytes=Buffer.alloc(stat.size+1);
-    let size=0;
-    while(size<bytes.length){
-      const n=readSync(fd,bytes,size,bytes.length-size,null);
-      if(!n)break;
-      size+=n;
-    }
-    const content=bytes.subarray(0,size);
-    check(size===stat.size&&(pin===undefined?file===finished:hash(content)===pin));
-    const raw=new TextDecoder('utf-8',{fatal:true}).decode(content);
-    // The shared decoder rejects duplicate keys and malformed Unicode.
-    const wrapped=decodeIntegerRecord('{"rows":'+raw+'}');
-    only(wrapped,'rows');
-    if(file===finished)check(content.equals(Buffer.from(JSON.stringify(completion.parse(wrapped.rows)))));
-    return wrapped.rows as unknown;
-  }finally{closeSync(fd)}
+const receiptDigest=(review:string)=>hash(Buffer.from(JSON.stringify({version:1,review:sha.parse(review)})));
+function privatePanel(directory:string){
+  check(isAbsolute(directory));
+  const path=resolve(directory),dir=realpathSync(directory);
+  const checkout=realpathSync(new URL('../',import.meta.url));
+  check(dir!==checkout&&!dir.startsWith(checkout+sep));
+  const uid=BigInt(process.getuid?.()??-1);
+  const privateOwner=(stat:BigIntStats)=>stat.uid===uid&&!(stat.mode&0o077n);
+  function identify(){
+    // Allow system aliases above the directory (such as /var on macOS),
+    // but never follow a substituted panel or a link at its own name.
+    const stat=lstatSync(path,{bigint:true});
+    check(stat.isDirectory()&&privateOwner(stat)&&realpathSync(path)===dir&&realpathSync(dir)===dir);
+    return digest([stat.dev.toString(),stat.ino.toString()]);
+  }
+  const directoryDigest=identify();
+  const entries=new Map<string,BigIntStats>();
+  const filePath=(file:string)=>join(dir,file+'.json');
+  function sameFile(stat:BigIntStats,before:BigIntStats){
+    return stat.isFile()&&privateOwner(stat)&&stat.nlink===1n&&stat.dev===before.dev&&
+      stat.ino===before.ino&&stat.ctimeNs===before.ctimeNs&&stat.size===before.size;
+  }
+  function verify(){
+    check(identify()===directoryDigest);
+    for(const [file,before] of entries)check(sameFile(lstatSync(filePath(file),{bigint:true}),before));
+  }
+  function read(file:string,pin:string|undefined){
+    verify();
+    const fd=openSync(filePath(file),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+    try{
+      const stat=fstatSync(fd,{bigint:true});
+      check(sameFile(stat,entries.get(file)??stat)&&stat.size>0n&&stat.size<=1048576n);
+      entries.set(file,stat);
+      const data=readEntry(fd,Number(stat.size),file,pin);
+      verify();
+      return data;
+    }finally{closeSync(fd)}
+  }
+  function unused(){
+    verify();
+    for(const file of [receipt,finished])check(!lstatSync(filePath(file),{throwIfNoEntry:false}));
+  }
+  function record(file:string,value:unknown){
+    verify();
+    const bytes=Buffer.from(JSON.stringify(value));
+    writeFileSync(filePath(file),bytes,{flag:'wx',mode:0o600,flush:true});
+    const fd=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+    try{fsyncSync(fd)}finally{closeSync(fd)}
+    read(file,hash(bytes));
+  }
+  return {directoryDigest,read,unused,record};
+}
+
+function readEntry(fd:number,expectedSize:number,file:string,pin:string|undefined){
+  const bytes=Buffer.alloc(expectedSize+1);
+  let size=0;
+  while(size<bytes.length){
+    const n=readSync(fd,bytes,size,bytes.length-size,null);
+    if(!n)break;
+    size+=n;
+  }
+  const content=bytes.subarray(0,size);
+  check(size===expectedSize&&(pin===undefined?file===finished:hash(content)===pin));
+  const raw=new TextDecoder('utf-8',{fatal:true}).decode(content);
+  // The shared decoder rejects duplicate keys and malformed Unicode.
+  const wrapped=decodeIntegerRecord('{"rows":'+raw+'}');
+  only(wrapped,'rows');
+  if(file===finished)check(content.equals(Buffer.from(JSON.stringify(completion.parse(wrapped.rows)))));
+  return wrapped.rows as unknown;
 }
 
 function previousQuestions(){
@@ -87,24 +136,15 @@ function previousQuestions(){
 export type PanelPin={directory:string;manifest:string};
 
 export function loadPanel(pin:PanelPin,completedReview?:string){
-  check(isAbsolute(pin.directory));
-  const dir=realpathSync(pin.directory);
-  const checkout=realpathSync(new URL('../',import.meta.url));
-  check(dir!==checkout&&!dir.startsWith(checkout+sep));
-  const identify=()=>{
-    const stat=lstatSync(dir,{bigint:true});
-    check(stat.isDirectory()&&realpathSync(dir)===dir);
-    return digest([stat.dev.toString(),stat.ino.toString()]);
-  };
-  const directoryDigest=identify();
-  if(completedReview){
-    read(dir,receipt,hash(Buffer.from(JSON.stringify({version:1,review:completedReview}))));
-  }else for(const file of [receipt,finished])check(!lstatSync(join(dir,file+'.json'),{throwIfNoEntry:false}));
-  const manifest=manifestSchema.parse(read(dir,'manifest',sha.parse(pin.manifest)));
+  const {directoryDigest,read,unused,record}=privatePanel(pin.directory);
+  let consumed=completedReview;
+  if(consumed!==undefined)read(receipt,receiptDigest(consumed));
+  else unused();
+  const manifest=manifestSchema.parse(read('manifest',sha.parse(pin.manifest)));
   check(manifest.authorDigest!==manifest.reviewerDigest);
-  const passages=passagesSchema.parse(read(dir,'passages',manifest.passages));
-  const questions=questionsSchema.parse(read(dir,'questions',manifest.questions));
-  const requests=requestsSchema.parse(read(dir,'requests',manifest.requests));
+  const passages=passagesSchema.parse(read('passages',manifest.passages));
+  const questions=questionsSchema.parse(read('questions',manifest.questions));
+  const requests=requestsSchema.parse(read('requests',manifest.requests));
   const seen=previousQuestions(),archiveDigest=digest([...seen].sort());
   const ids=new Set<string>();
   for(const row of [...passages,...questions,...requests]){
@@ -123,8 +163,9 @@ export function loadPanel(pin:PanelPin,completedReview?:string){
   // Validate the complete key before any spending. Keep labels out of
   // prompt construction and reread their exact bytes only for scoring.
   function answers(){
-    const evidence=answersSchema.parse(read(dir,'answers',manifest.answers));
-    const decisions=labelsSchema.parse(read(dir,'labels',manifest.labels));
+    if(consumed!==undefined)read(receipt,receiptDigest(consumed));
+    const evidence=answersSchema.parse(read('answers',manifest.answers));
+    const decisions=labelsSchema.parse(read('labels',manifest.labels));
     check(Object.keys(evidence).length===questions.length&&Object.keys(decisions).length===requests.length);
     for(const q of questions){
       check(Object.hasOwn(evidence,q.id));
@@ -132,6 +173,10 @@ export function loadPanel(pin:PanelPin,completedReview?:string){
       selectionPrompt(q.text,visible);
       const {ids}=evidence[q.id];
       check(new Set(ids).size===ids.length&&ids.every(id=>visible.some(p=>p.id===id)));
+      // The prompt exposes aliases and text only. A required alias must
+      // not be indistinguishable from an equally visible, uncredited alias.
+      const required=new Set(visible.filter(p=>ids.includes(p.id)).map(p=>p.text));
+      check(visible.every(p=>!required.has(p.text)||ids.includes(p.id)));
     }
     check(new Set(Object.values(evidence).map(x=>x.family)).size>=2);
     const negative=Object.values(evidence).filter(x=>!x.ids.length).length;
@@ -144,16 +189,20 @@ export function loadPanel(pin:PanelPin,completedReview?:string){
     return {evidence,decisions};
   }
   answers();
-  function record(file:string,value:unknown){
-    check(identify()===directoryDigest);
-    writeFileSync(join(dir,file+'.json'),JSON.stringify(value),{flag:'wx',mode:0o600,flush:true});
-  }
   return {questions,passages,requests,answers,archiveDigest,directoryDigest,
     // Exclusive and persistent, including after interruptions. Limited to
     // this private directory. Copies and semantic reuse need outside review.
-    complete:(review:string,report:unknown,samples:PanelSample[])=>record(finished,
-      completion.parse({version:2,review,reportDigest:digest(report),samples})),
-    consume:(review:string)=>record(receipt,{version:1,review})};
+    complete(review:string,report:unknown,samples:PanelSample[]){
+      check(completedReview===undefined&&consumed===review);
+      read(receipt,receiptDigest(review));
+      record(finished,completion.parse({version:2,review,reportDigest:digest(report),samples}));
+    },
+    consume(review:string){
+      check(consumed===undefined);
+      unused();
+      record(receipt,{version:1,review:sha.parse(review)});
+      consumed=review;
+    }};
 }
 
 export const comparisonPolicy={minimumPercent:90,minimumGainPoints:5,p95Ms:{evidence:150,decisions:1500},

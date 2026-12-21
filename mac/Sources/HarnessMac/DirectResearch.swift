@@ -1,11 +1,33 @@
 import SwiftUI
 
+// Only display the daemon's bounded wait guidance. RequestError appends the
+// operation name locally. Never show a relay header, response or unknown text.
+func connectorPauseMessage(_ error: Error) -> String? {
+    guard let failure = error as? RequestError, failure.code == "CONNECTOR_RATE_LIMIT" else { return nil }
+    let fallback = "A local connector is rate limited. Wait before starting a fresh review."
+    var reason = failure.reason
+    guard reason.utf8.count <= 180 else { return fallback }
+    if let suffix = reason.range(of: " (",options: .backwards) {
+        let reads = ["research.resources","research.resourceRead","research.directRead",
+                     "incident.metricRead","incident.logRead","incident.pagerRead",
+                     "delivery.pullRead","delivery.actionsRead","delivery.branchRead"]
+        guard reads.contains(where: { reason.hasSuffix(" (\($0))") }) else { return fallback }
+        reason.removeSubrange(suffix.lowerBound...)
+    }
+    let format = #"\AA local connector is rate limited\. (?:Review the source again when ready|Wait at least (?:1 hour|1 second|(?:[2-9]|[1-9][0-9]{1,2}|[12][0-9]{3}|3[0-5][0-9]{2}) seconds) before reviewing the source again)\.\z"#
+    guard reason.range(of:format,options:.regularExpression) != nil else { return fallback }
+    return reason
+}
+
 // This is a selector, never a free-form URL. The daemon enforces the
 // provider-specific policy and does the single reviewed read.
 struct DirectResearchTarget: Equatable {
     enum Provider:String, CaseIterable {
         case githubIssue = "github_issue", githubPull = "github_pull"
         case gitlabIssue = "gitlab_issue", jiraIssue = "jira_issue"
+        case confluencePage = "confluence_page"
+
+        var requiresTenant:Bool { self == .jiraIssue || self == .confluencePage }
 
         var label:String {
             switch self {
@@ -13,6 +35,7 @@ struct DirectResearchTarget: Equatable {
             case .githubPull: "GitHub pull request"
             case .gitlabIssue: "GitLab issue"
             case .jiraIssue: "Jira issue"
+            case .confluencePage: "Confluence page"
             }
         }
         var projectLabel:String {
@@ -20,6 +43,7 @@ struct DirectResearchTarget: Equatable {
             case .githubIssue,.githubPull: "Owner/repository"
             case .gitlabIssue: "Numeric project ID"
             case .jiraIssue: "Uppercase project key"
+            case .confluencePage: "Numeric space ID"
             }
         }
     }
@@ -38,25 +62,27 @@ struct DirectResearchTarget: Equatable {
     init?(provider:String,port:String,project:String,number:String,tenant:String = "") {
         guard let source = Provider(rawValue:provider), let local = Self.identifier(port),
               (1024...65535).contains(local), let n = Self.identifier(number),
-              project.utf8.count <= 140, tenant.utf8.count <= 63, source == .jiraIssue || tenant.isEmpty
+              project.utf8.count <= 140, tenant.utf8.count <= 63, source.requiresTenant || tenant.isEmpty
         else { return nil }
+        if source.requiresTenant {
+            guard tenant.range(of:#"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z"#,options:.regularExpression) != nil,
+                  !tenant.hasPrefix("xn--") else { return nil }
+        }
         switch source {
         case .githubIssue,.githubPull:
             let pattern = #"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z"#
             guard project.range(of:pattern,options:.regularExpression) != nil,
                   !project.contains(".."), !project.hasSuffix(".") else { return nil }
-        case .gitlabIssue:
+        case .gitlabIssue,.confluencePage:
             guard Self.identifier(project) != nil else { return nil }
         case .jiraIssue:
-            guard project.range(of:#"^[A-Z][A-Z0-9]{1,31}\z"#,options:.regularExpression) != nil,
-                  tenant.range(of:#"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z"#,options:.regularExpression) != nil,
-                  !tenant.hasPrefix("xn--") else { return nil }
+            guard project.range(of:#"^[A-Z][A-Z0-9]{1,31}\z"#,options:.regularExpression) != nil else { return nil }
         }
         self.provider = source
         self.port = local
         self.project = project
         self.number = n
-        self.tenant = source == .jiraIssue ? tenant : nil
+        self.tenant = source.requiresTenant ? tenant : nil
     }
 
     var endpoint:String {
@@ -66,6 +92,7 @@ struct DirectResearchTarget: Equatable {
         case .githubPull: return host + "/repos/\(project)/pulls/\(number)"
         case .gitlabIssue: return host + "/api/v4/projects/\(project)/issues/\(number)"
         case .jiraIssue: return host + "/rest/api/3/issue/\(project)-\(number)"
+        case .confluencePage: return host + "/rig/v1/confluence/\(tenant ?? "")/spaces/\(project)/pages/\(number)"
         }
     }
 
@@ -110,7 +137,8 @@ struct DirectResearchSuggestion:Identifiable {
         provider = checked.provider
     }
     var label:String {
-        id+" · "+provider.label+" · "+project+(number.isEmpty ? "" : " #"+number)
+        let scope = tenant.isEmpty ? project : tenant+"/"+project
+        return id+" · "+provider.label+" · "+scope+(number.isEmpty ? "" : " #"+number)
     }
 }
 
@@ -122,9 +150,10 @@ struct DirectResearchReview {
     init(_ reply:Record, turn:String, target:DirectResearchTarget, now:Date = .now) throws {
         expiry = try ResearchResourceList.date(reply,"expiresAt")
         token = reply.str("directToken")
+        let fields = ["title","description","record_state"] + (target.provider == .confluencePage ? ["page_version"] : [])
         guard reply.int("version") == 1, !turn.isEmpty, reply.str("turnId") == turn,
               target.matches(reply), UUID(uuidString:token) != nil, expiry > now,
-              reply["fields"] as? [String] == ["title","description","record_state"], reply["recordState"] == nil,
+              reply["fields"] as? [String] == fields, reply["recordState"] == nil, reply["pageVersion"] == nil,
               expiry.timeIntervalSince(now) <= 60, reply["passages"] == nil else { throw BridgeError.failed }
         self.turn = turn
         self.target = target
@@ -140,7 +169,8 @@ struct DirectResearchExcerpt {
     let target:DirectResearchTarget
     let recordID, updatedAt, stamp, status, changeNote, recordState:String
     let observed, expiry:Date
-    let limited:Bool
+    let limited, blocked:Bool
+    let pageVersion:Int?
     let passages:[ResearchResourceExcerpt.Passage]
 
     private static func validUpdate(_ value:String, observed:Date) -> Bool {
@@ -164,20 +194,33 @@ struct DirectResearchExcerpt {
         recordID = reply.str("recordId")
         changeNote = reply.str("changeNote")
         let drift = reply.str("drift")
+        blocked = ["older","conflict","replaced"].contains(drift)
         recordState = reply.str("recordState")
         let states = switch target.provider {
         case .githubIssue: ["open","closed"]
         case .githubPull: ["open","closed","merged"]
         case .gitlabIssue: ["opened","closed"]
         case .jiraIssue: ["to_do","in_progress","done"]
+        case .confluencePage: ["current"]
         }
         if reply["recordState"] != nil {
             guard states.contains(recordState), ["first","updated","unchanged"].contains(drift) else { throw BridgeError.failed }
         }
-        guard (reply["drift"] == nil && reply["changeNote"] == nil) ||
+        let page = target.provider == .confluencePage
+        if page && recordID != String(target.number) { throw BridgeError.failed }
+        if page && !blocked {
+            guard recordState == "current", let version = reply["pageVersion"] as? Int,
+                  let value = reply["pageVersion"] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+                  (1...9_007_199_254_740_991).contains(version) else { throw BridgeError.failed }
+            pageVersion = version
+        } else {
+            guard reply["pageVersion"] == nil else { throw BridgeError.failed }
+            pageVersion = nil
+        }
+        guard (!page && reply["drift"] == nil && reply["changeNote"] == nil) ||
                 (["first","unchanged","updated","older","conflict","replaced"].contains(drift) &&
                  !changeNote.isEmpty && changeNote.utf8.count <= 160 &&
-                 (!["older","conflict","replaced"].contains(drift) || status == "limited"))
+                 (!blocked || status == "limited"))
         else { throw BridgeError.failed }
         updatedAt = reply.str("updatedAt")
         guard reply.int("version") == 1, review.turn == reply.str("turnId"), target.matches(reply),
@@ -294,8 +337,8 @@ struct DirectResearch: View {
                 message = ""
             } catch {
                 guard active() else { return }
-                clear(permission == nil ? "Could not verify this target. Check the record details and search scope." :
-                    "Could not verify a matching record from the relay. Any new read requires a fresh review.")
+                clear(connectorPauseMessage(error) ?? (permission == nil ? "Could not verify this target. Check the record details and search scope." :
+                    "Could not verify a matching record from the relay. Any new read requires a fresh review."))
                 if let denial = error as? RequestError,
                    ["INVALID_CONTEXT","ACCESS_DENIED","DENIED","UNAUTHORIZED"].contains(denial.code) {
                     c.invalid = true
@@ -305,9 +348,9 @@ struct DirectResearch: View {
     }
 
     var body:some View {
-        DisclosureGroup("Check one issue or pull request",isExpanded:$expanded) {
+        DisclosureGroup("Check one issue, pull request or page",isExpanded:$expanded) {
             VStack(alignment:.leading,spacing:10) {
-                Text("Search a record from your own loopback relay. Rig matches your question locally against the title and description. Excerpts stay in this view and are excluded from Chat and saved evidence.")
+                Text("Use a local test relay you control. Rig matches your question on this device against the title and body. Excerpts stay in this view and are excluded from Chat and saved evidence.")
                     .font(.callout).foregroundStyle(.secondary)
                 if !message.isEmpty { Text(verbatim:message).font(.callout).accessibilityAddTraits(.updatesFrequently) }
                 if request != nil {
@@ -345,7 +388,11 @@ struct DirectResearch: View {
                 ForEach(choices) { item in
                     Button {
                         form = Form(provider:item.provider,port:item.port,project:item.project,number:item.number,tenant:item.tenant)
-                        message = item.number.isEmpty ? "Enter the record number to review." : "Verify the suggested number before review."
+                        if item.provider == .confluencePage {
+                            message = item.number.isEmpty ? "Enter the page ID to review." : "Verify the suggested page ID before review."
+                        } else {
+                            message = item.number.isEmpty ? "Enter the record number to review." : "Verify the suggested number before review."
+                        }
                     } label: {
                         VStack(alignment:.leading) {
                             Text(verbatim:item.label)
@@ -364,14 +411,19 @@ struct DirectResearch: View {
             LabeledContent("Relay port") {
                 TextField("1024–65535 on 127.0.0.1",text:$form.port).accessibilityLabel("Local relay port")
             }
-            if form.provider == .jiraIssue {
-                LabeledContent("Jira tenant") {
-                    TextField("Name without .atlassian.net",text:$form.tenant).accessibilityLabel("Jira tenant name")
+            if form.provider.requiresTenant {
+                LabeledContent(form.provider == .confluencePage ? "Confluence tenant" : "Jira tenant") {
+                    TextField("Name without .atlassian.net",text:$form.tenant).accessibilityLabel("Tenant name")
                 }
             }
-            LabeledContent("Project") { TextField(form.provider.projectLabel,text:$form.project) }
-            LabeledContent(form.provider == .githubPull ? "Pull request" : "Issue") {
-                TextField("Record number",text:$form.number)
+            if form.provider == .confluencePage {
+                LabeledContent("Space ID") { TextField(form.provider.projectLabel,text:$form.project) }
+                LabeledContent("Page ID") { TextField("Numeric page ID",text:$form.number) }
+            } else {
+                LabeledContent("Project") { TextField(form.provider.projectLabel,text:$form.project) }
+                LabeledContent(form.provider == .githubPull ? "Pull request" : "Issue") {
+                    TextField("Record number",text:$form.number)
+                }
             }
             Text("Use the exact identifiers without URLs, credentials, spaces or number signs.").font(.caption)
             Button("Review record request") { start() }
@@ -380,9 +432,13 @@ struct DirectResearch: View {
     }
 
     @ViewBuilder private func destination(_ target:DirectResearchTarget) -> some View {
-        Text(verbatim:target.provider.label+" · "+target.project+" · #\(target.number)").bold()
-        if let tenant = target.tenant {
-            Text(verbatim:"Expected Jira tenant · "+tenant+".atlassian.net · checked locally")
+        if target.provider == .confluencePage {
+            Text(verbatim:"Confluence page · Tenant \(target.tenant ?? "") · Space \(target.project) · Page \(target.number)").bold()
+        } else {
+            Text(verbatim:target.provider.label+" · "+target.project+" · #\(target.number)").bold()
+            if let tenant = target.tenant {
+                Text(verbatim:"Expected Jira tenant · "+tenant+".atlassian.net · checked locally")
+            }
         }
         Text(verbatim:"GET "+target.endpoint).font(.callout.monospaced()).textSelection(.enabled)
             .fixedSize(horizontal:false,vertical:true)
@@ -390,7 +446,11 @@ struct DirectResearch: View {
 
     @ViewBuilder private func confirm(_ approval:DirectResearchReview) -> some View {
         destination(approval.target)
-        Text("Rig searches the title and description and shows the reported status separately.")
+        if approval.target.provider == .confluencePage {
+            Text("Use a synthetic public page. The local relay receives the tenant, space and page IDs. Rig searches only the title and plain page text, and shows the reported version and state separately. Comments and attachments are excluded.")
+        } else {
+            Text("Rig searches the title and description and shows the reported status separately.")
+        }
         Text("The relay receives the path shown here and may log it. Rig sends no question, credentials or project files. Only this GET is allowed. Rig follows no redirects and performs no automatic retries.")
         Toggle("I control this approved local test relay and authorize one read of this record.",isOn:$confirmed)
         Button("Read this record once") { start(approval) }
@@ -398,22 +458,28 @@ struct DirectResearch: View {
     }
 
     @ViewBuilder private func passages(_ result:DirectResearchExcerpt) -> some View {
-        Label("Untrusted record excerpts",systemImage:"exclamationmark.shield").font(.headline)
+        Label(result.blocked ? "Record withheld" : "Untrusted record excerpts",systemImage:"exclamationmark.shield").font(.headline)
         destination(result.target)
         Text(verbatim:"Record ID "+result.recordID+" · Reported update "+result.updatedAt).textSelection(.enabled)
         Text("Observed \(result.observed.formatted(date:.abbreviated,time:.standard))").font(.caption)
         Text(verbatim:"Stamp · "+result.stamp).font(.caption.monospaced()).textSelection(.enabled)
         if !result.changeNote.isEmpty { Text(verbatim:result.changeNote).font(.callout) }
-        if !result.recordState.isEmpty {
+        if let version = result.pageVersion {
+            Text(verbatim:"Relay reports page version \(version) · State “current”. Rig cannot verify freshness or access on Confluence.")
+        } else if !result.recordState.isEmpty {
             Text(verbatim:"Reported state · "+result.recordState.replacingOccurrences(of:"_",with:" ")+". Verify the outcome separately.")
         }
-        if result.limited {
+        if result.limited && !result.blocked {
             Text("Coverage was limited. Some text could not be checked or displayed.").foregroundStyle(.orange)
         }
-        if result.passages.isEmpty {
+        if result.blocked {
+            Text("Text and reported state are withheld. Verify the record independently.").foregroundStyle(.orange)
+        } else if result.passages.isEmpty {
             Text("No matching passage is available. This does not establish absence.")
         } else {
-            Text("Up to five matches. Line 1 is the title. The description starts at line 3. Comments and attachments are excluded.")
+            Text(result.target.provider == .confluencePage ?
+                 "Up to five matches. Line 1 is the title. Page text starts at line 3. Comments and attachments are excluded." :
+                 "Up to five matches. Line 1 is the title. The description starts at line 3. Comments and attachments are excluded.")
                 .font(.callout).foregroundStyle(.secondary)
             ForEach(result.passages.indices,id:\.self) { index in
                 let passage = result.passages[index]

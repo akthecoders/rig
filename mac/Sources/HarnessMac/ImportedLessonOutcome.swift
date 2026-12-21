@@ -66,6 +66,20 @@ struct ImportedLessonChecks: Equatable {
         let result:Check?
         var pageID:String { result?.pageID ?? step.pageID }
         var presentation:UUID { result?.presentation ?? step.presentation }
+
+        // A scroll during the asynchronous authority check need not replace
+        // the observation. Inspect the actual display again before advancing.
+        @MainActor func recheckDisplay(_ seen:WebGuideImportedObservation, advancing:Bool,
+                                       current:@MainActor () -> WebGuideImportedObservation?,
+                                       recheck:@MainActor () async -> Bool,
+                                       inspect:@MainActor (Bool) async -> Bool) async -> Bool {
+            guard seen.pageID == pageID, seen.presentation == presentation,
+                  seen.target == (result?.target ?? step.target),
+                  !Task.isCancelled, current() == seen,
+                  await recheck(), !Task.isCancelled, current() == seen,
+                  await inspect(advancing && result != nil) else { return false }
+            return !Task.isCancelled && current() == seen
+        }
     }
 
     let plan:Plan

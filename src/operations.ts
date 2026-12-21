@@ -1,8 +1,9 @@
 import {adaptiveChanges,adaptiveFields} from './adaptive-operations.ts';
 // The client and daemon must agree which long-running reads are safe to
 // interrupt on disconnect. Write receipts keep their own recovery protocol.
-export function cancellableTimeout(operation:string){
+export function cancellableTimeout(operation:string,input?:{report?:unknown}){
   switch(operation){
+    case 'sync.status':return input?.report==='recovery'?8500:undefined;
     case 'incident.updates':return 4600;
     case 'incident.metricReview':case 'incident.metricRead':case 'delivery.pullReview':case 'delivery.pullRead':
     case 'delivery.branchReview':case 'delivery.branchRead':

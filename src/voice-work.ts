@@ -408,6 +408,9 @@ export async function drive(env:Environment):Promise<VoiceResult>{
   }
   const s=sessionWork;
   const epoch=env.readEpoch();
+  // Numbered playbook choices describe a page in one foreground view.
+  // Returning to a previous view does not restore its old positions.
+  if(s.playbookView!==view){delete s.state.playbookPage;s.playbookView=view}
   if(s.lastView!==view||s.lastEpoch!==epoch){delete s.last;delete s.lastView;delete s.lastEpoch}
   let repeatable=true;
   const live=()=>{
@@ -500,6 +503,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       if(!allowed.some(([,panel])=>panel===page))
         return {summary:page==='context'?'Select a private project first.':'Open a private task first.'};
       live();
+      delete state.playbookPage;
       return {summary:'Opening the '+command.slice(5)+'.',display:{kind:'adaptive',page}};
     }
     if(!confirming&&/^(?:repeat|repeat that|say that again)$/.test(command))
@@ -580,17 +584,22 @@ export async function drive(env:Environment):Promise<VoiceResult>{
         live();
         const proof=digest([label,details,fingerprint,view]);
         const codeRequest=isRecord(fingerprint)&&fingerprint.op==='voice.coordinated';
+        const playbookRequest=isRecord(fingerprint)&&['playbook.start','playbook.decide','playbook.stop'].includes(fingerprint.op);
         if(!confirming&&!approvingCode){
           const parts=reviewText(details,fingerprint).match(/[\s\S]{1,290}(?:\s|$)|[\s\S]{1,290}/gu)??[''];
           if(parts.length>12||label.length>240)return {summary:'This review is too large for a spoken decision. Review it in the editor.',detail:details};
           const repairExpiresAt=codeRequest?fingerprint.repairExpiresAt:undefined;
-          const lifetime=Math.min(270000,60000+parts.length*30000,repairExpiresAt===undefined?Infinity:repairExpiresAt-Date.now());
+          const now=performance.now();
+          const lifetime=Math.min(270000,60000+parts.length*30000,repairExpiresAt===undefined?Infinity:repairExpiresAt-Date.now(),
+            playbookRequest&&fingerprint.selectionExpires!==undefined?fingerprint.selectionExpires-now:Infinity);
+          if(playbookRequest&&lifetime<=0)return {summary:'The numbered playbook choices expired. List them again before reviewing a change.'};
           if(lifetime<=0)return {summary:expiredCorrection};
-          const pending={proposalId:randomUUID(),codeRequest,repairExpiresAt,epoch:env.readEpoch(),label,details,parts,page:0,proof,text,view,words:challenge(),expires:performance.now()+lifetime};
+          const pending={proposalId:randomUUID(),codeRequest,repairExpiresAt,epoch:env.readEpoch(),label,details,parts,page:0,proof,text,view,words:challenge(),expires:now+lifetime};
           s.pending=pending;
           return reviewResult(pending,models.deterministic);
         }
         if(approvingCode!==codeRequest||proof!==prior.proof||applying||performance.now()>=prior.expires)stale();
+        if(playbookRequest&&env.readEpoch()!==prior.epoch)stale();
         if(codeRequest)reviewedRequest=digest(fingerprint.request);
         applying=true;
         try{return await apply()}finally{applying=false}
@@ -692,6 +701,8 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       return answer;
     }
     const result={...answer,summary:bounded(answer.summary,1450)};
+    if(result.tab||result.display||result.selectTask||result.selectProject||result.home||result.workspace||
+       result.focusMode!==undefined)delete state.playbookPage;
     if(repeatable&&!result.observedTrend&&!result.selectTask&&!result.selectProject&&env.readEpoch()===epoch){
       s.lastEpoch=epoch;
       s.last={summary:result.summary,detail:result.detail};

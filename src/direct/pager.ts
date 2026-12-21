@@ -1,10 +1,12 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {decodeIntegerRecord,digest,fail,isRecord,missing,only,stale,type Data} from '../contracts.ts';
 import {incidentInstant,millisecondsToNs} from '../incident-time.ts';
+import {consistentPagerIdentity} from '../provider-intake.ts';
 import {inspectIncident} from '../investigation-intake.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
 import {relayBytes} from './relay.ts';
+import {preserveConnectorPause} from '../connector-pacing.ts';
 
 export type PagerTarget={port:number;serviceId:string;incidentId:string;instance?:string};
 export type PagerStatus='triggered'|'acknowledged'|'resolved';
@@ -94,11 +96,13 @@ export function comparePagerObservation(basis:PagerBasis,input:unknown,now=Date.
   only(input,'version observedAt instance incident');
   const {observedAt,incident}=input;
   const {target,firstReportedAt,reportedAt,reportedStatus,receivedAt}=basis;
-  const api='https://api.pagerduty.com';
+  // Readback requires both self links. Intake and readback share the
+  // same exact API origin and resource-path checks.
   if(input.version!==1||!clock(observedAt)||input.instance!==target.instance||!isRecord(incident)||
-    incident.id!==target.incidentId||incident.type!=='incident'||incident.self!==api+path(target)||
+    incident.id!==target.incidentId||incident.type!=='incident'||typeof incident.self!=='string'||
     !state(incident.status)||!isRecord(incident.service)||incident.service.type!=='service_reference'||
-    incident.service.id!==target.serviceId||incident.service.self!==api+'/services/'+target.serviceId||
+    incident.service.id!==target.serviceId||typeof incident.service.self!=='string'||
+    !consistentPagerIdentity(incident)||
     incident.urgency!==undefined&&incident.urgency!=='high'&&incident.urgency!=='low'||
     ['error','errors','incidents','incident','incident_id','services','service_id','status_id'].some(k=>k in incident))
     return malformed();
@@ -123,7 +127,7 @@ export function comparePagerObservation(basis:PagerBasis,input:unknown,now=Date.
   if(providerStatus!==reportedStatus)return {...comparison,status:'conflict' as const,
     reason:'The relay and retained report disagree at the same instant.'};
   return {...comparison,status:'reported_match' as const,
-    reason:'The reported state and transition time match. Service impact and recovery remain unverified.'};
+    reason:'The reported state and transition time match. The original region, service impact and recovery remain unverified.'};
 }
 export type PagerObservation=ReturnType<typeof comparePagerObservation>;
 
@@ -146,7 +150,8 @@ export async function readPagerObservation(input:PagerTarget,basis:PagerBasis,ab
     if(Date.now()<start||performance.now()>=deadline)return malformed();
     signal.throwIfAborted();
     return result;
-  }catch{
+  }catch(error){
+    preserveConnectorPause(error,signal);
     fail(503,'The local relay did not supply a complete PagerDuty observation for this incident.');
   }
 }

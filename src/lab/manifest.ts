@@ -8,6 +8,7 @@ import {isAbsolute} from 'node:path'
 import {SkillsClient} from '@modelcontextprotocol/client/ext/skills'
 import {z} from 'zod'
 import {decode,isRecord,type Data} from '../contracts.ts'
+import {assertConnectorReady,ConnectorRateLimit,pauseConnector} from '../connector-pacing.ts'
 import {sensitiveModelInput} from '../source-checks.ts'
 import {sensitive} from '../local-search.ts'
 import {invoke} from '../client.ts'
@@ -73,6 +74,7 @@ const limit=256*1024
 // redirects, cookie jar, ambient headers or unbounded event streams.
 function loopback(endpoint:string):Wire{
   const url=new URL(endpoint)
+  const port=Number(url.port)
   const localFetch:Wire['localFetch']=async(target,init)=>{
     const input=new Request(target,init)
     const body=Buffer.from(await input.arrayBuffer())
@@ -82,8 +84,15 @@ function loopback(endpoint:string):Wire{
       if(value)headers[key]=value
     }
     return new Promise<Response>((resolve,reject)=>{
-      const req=request({hostname:'127.0.0.1',port:Number(url.port),path:'/mcp',agent:false,
+      input.signal.throwIfAborted()
+      assertConnectorReady('mcp',port)
+      const req=request({hostname:'127.0.0.1',port,path:'/mcp',agent:false,
         method:'POST',headers,signal:input.signal,maxHeaderSize:8192},res=>{
+        if(res.statusCode===429){
+          reject(pauseConnector('mcp',port,res.headersDistinct['retry-after']))
+          res.destroy()
+          return
+        }
         if(!res.statusCode||res.statusCode<200||res.statusCode>=300){res.destroy();reject(Error());return}
         let length=0
         const chunks:Buffer[]=[]
@@ -105,6 +114,7 @@ function loopback(endpoint:string):Wire{
           }catch{reject(Error())}
         })
       })
+      req.maxHeadersCount=0
       req.on('error',reject)
       req.end(body)
     })
@@ -112,7 +122,8 @@ function loopback(endpoint:string):Wire{
   return {url,localFetch,close:async()=>{}}
 }
 
-type Budget={deadline:number,remaining:number,bytes:number,signal:AbortSignal;check:(signal?:AbortSignal)=>Promise<void>}
+type Budget={deadline:number,remaining:number,bytes:number,signal:AbortSignal;check:(signal?:AbortSignal)=>Promise<void>;
+  limited?:ConnectorRateLimit}
 type ReviewedRead={stamp:string;uri?:string;consumed?:boolean;text?:string}
 function acceptCursor(cursors:Set<string>,cursor:unknown):cursor is string{
   if(typeof cursor!=='string'||cursors.has(cursor)||cursors.size>=31||cursor.length>1024)return false
@@ -160,6 +171,7 @@ function skillPages(){
 }
 function restricted(wire:Wire,budget:Budget,pages:ReturnType<typeof skillPages>,read?:ReviewedRead):Wire{
   return {...wire,async localFetch(target,init){
+    if(budget.limited)throw budget.limited
     const input=new Request(target,init)
     if(input.url!==wire.url.href)return fail()
     if(input.method!=='POST')return new Response(null,{status:405})
@@ -176,7 +188,13 @@ function restricted(wire:Wire,budget:Budget,pages:ReturnType<typeof skillPages>,
     const signal=AbortSignal.any([input.signal,budget.signal,AbortSignal.timeout(duration)])
     await budget.check(signal)
     signal.throwIfAborted()
-    const response=await wire.localFetch(input,{signal})
+    // Remember the transport outcome before the SDK can replace it with a
+    // protocol error or negotiate again, even for a zero-second pause.
+    if(budget.limited)throw budget.limited
+    const response=await wire.localFetch(input,{signal}).catch(error=>{
+      if(error instanceof ConnectorRateLimit)budget.limited=error
+      throw error
+    })
     const bytes=Number((await response.clone().arrayBuffer()).byteLength)
     if(!response.ok||bytes>limit||(budget.bytes+=bytes)>2*1024*1024)return fail()
     return response
@@ -273,19 +291,27 @@ async function enumerate(entry:Endpoint,budget:Budget,read?:ReviewedRead){
         if(selected.mimeType==='application/json')decode(value.text)
         read.text=value.text
       }
+      if(budget.limited)throw budget.limited
       return items
     }finally{await client.close()}
+  }catch(error){
+    if(budget.limited){
+      await budget.check()
+      throw budget.limited
+    }
+    throw error
   }finally{await wire.close()}
 }
 
 // Only the daemon can supply a stamped descriptor issued by its own
 // complete goal discovery. Never accept a client-supplied endpoint or URI.
 export async function readGoalResource(source:Endpoint,stamp:string,check:()=>void,cancel?:AbortSignal){
-  if(!('url' in source))return fail()
+  if(!('url' in source)||!endpoint.safeParse(source).success)return fail()
   const signal=AbortSignal.any([AbortSignal.timeout(10000),...(cancel?[cancel]:[])])
   const valid=async(request=signal)=>{request.throwIfAborted();signal.throwIfAborted();check()}
   const read:ReviewedRead={stamp}
   await valid()
+  assertConnectorReady('mcp',Number(new URL(source.url).port))
   await enumerate(source,{deadline:performance.now()+10000,remaining:64,bytes:0,signal,check:valid},read)
   await valid()
   if(!read.consumed||!read.text)return fail()
@@ -460,6 +486,10 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
     }
     try{
       await current()
+      // Validate the entire approved set before contacting even the first
+      // source. The transport checks again for pauses between pages.
+      for(const source of manifest.sources)if('url' in source)
+        assertConnectorReady('mcp',Number(new URL(source.url).port))
       // Never serve a cached capability. Atomic failure prevents ranking a
       // partial list, applying a stale vote, or silently dropping a provider.
       const budget:Budget={deadline,remaining:128,bytes:0,signal,check:current}
@@ -499,9 +529,11 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
       return {version,sources:manifest.sources.length,drift,entries:ranked.map(({source,protocol,kind,name,match,helpful,usefulness,reasons},i)=>({
         index:i+1,source,protocol,kind,name,match,reasons,helpful,usefulness
       }))}
-    }catch{
+    }catch(error){
+      const limited=error instanceof ConnectorRateLimit&&scope===epoch&&!signal.aborted
       if(scope===epoch&&(accessLost||!background||!cancel?.aborted)){clear();lastFailure=scope}
       if(accessLost)throw accessLost
+      if(limited)throw error
       return fail()
     }
     finally{busy=false;controller=undefined}
@@ -515,7 +547,7 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
   }
   // Studio drives this only for the active task. Browser polling belongs to
   // the visible dialog, so a closed tab cannot leave a server-side poller.
-  function watch(notify:(result:DiscoveryResult|null)=>void){
+  function watch(notify:(result:DiscoveryResult|null,pause?:string)=>void){
     if(!approved||!version)throw Error('Discover the current capabilities first.')
     unwatch()
     const generation=watchEpoch,scope=epoch
@@ -528,10 +560,13 @@ function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalIt
           try{
             const result=await observe(version,current.signal)
             if(generation===watchEpoch)notify(result)
-          }catch{
+          }catch(error){
             // run clears the session on failure. Never revive it or display
             // old metadata after the user changed tasks or stopped watching.
-            if(lastFailure===scope&&watchEpoch===generation+1&&!approved)notify(null)
+            if(lastFailure===scope&&watchEpoch===generation+1&&!approved){
+              if(error instanceof ConnectorRateLimit)notify(null,error.message)
+              else notify(null)
+            }
             return
           }finally{if(watchCancel===current)watchCancel=undefined}
         }

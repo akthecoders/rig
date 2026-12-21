@@ -1,11 +1,12 @@
 import {fail,id,textField,type Data} from '../contracts.ts';
+import {isGitObjectId} from '../delivery/git-index.ts';
 import {numberField,record,type Binding,type RemoteRef,type DeploymentRevision} from './model.ts';
 
 const recent = 7*86400_000;
 
 function commit(value:unknown) {
   const oid=textField(value,64);
-  if(!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid)||/^0+$/.test(oid))fail(400,'Provide an exact Git commit identifier.');
+  if(!isGitObjectId(oid))fail(400,'Provide an exact Git commit identifier.');
   return oid;
 }
 
@@ -32,9 +33,32 @@ export function deploymentObservation(value:unknown):DeploymentRevision|null {
     observedAt:numberField(row.observedAt,1,Number.MAX_SAFE_INTEGER)};
 }
 
+// Local observations use the short name from refs/heads/. A supplied
+// ref may instead be a tag, remote-tracking ref or opaque revision label.
+// Do not strip a remote name or resolve a symbolic ref by commit equality.
+function branchName(value:unknown):value is string {
+  if(typeof value!=='string'||value.length>240||value==='HEAD')return false;
+  const parts=value.split('/');
+  return parts.length<=20&&parts.every(part=>/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$/.test(part)&&
+    !part.includes('..')&&!part.endsWith('.')&&!part.endsWith('.lock'));
+}
+
+function compareBranch(local:unknown,ref:unknown){
+  if(typeof ref!=='string')return 'unknown';
+  const prefix='refs/heads/';
+  const qualified=ref.startsWith(prefix);
+  if(!qualified&&(/^(?:refs|remotes|tags|heads|origin)\//.test(ref)||/_HEAD$/.test(ref)||/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(ref)))
+    return 'unknown';
+  const reported=qualified?ref.slice(prefix.length):ref;
+  if(!branchName(reported))return 'unknown';
+  if(local===null)return 'detached';
+  if(!branchName(local))return 'unknown';
+  return local===reported?'matches':'different';
+}
+
 export function revisionComparisons(bindings:Binding[],now=Date.now()):Data[] {
   const repositories=new Map(bindings.filter(row=>row.kind==='repo').map(row=>[row.id,row]));
-  const current=(time:number|null)=>time!==null&&time<=now&&time>=now-recent;
+  const current=(time:number|null)=>time!==null&&Number.isSafeInteger(time)&&time>0&&time<=now&&time>=now-recent;
   const live=(binding:Binding)=>binding.expiresAt===null||binding.expiresAt>now;
   return bindings.flatMap(binding=>{
     const observations=[
@@ -46,9 +70,15 @@ export function revisionComparisons(bindings:Binding[],now=Date.now()):Data[] {
       if(!repository||!live(binding)||!live(repository))return [];
       const checkout=repository.checkout;
       const fresh=current(repository.checkedAt)&&current(entry.observedAt);
-      const status=!checkout||checkout.commit.length!==entry.commit.length?'unknown':!fresh?'stale':
+      const status=!checkout||!isGitObjectId(checkout.commit)||!isGitObjectId(entry.commit)||
+        checkout.commit.length!==entry.commit.length?'unknown':!fresh?'stale':
         checkout.commit===entry.commit?'matches':'different';
+      // Keep status commit-only for existing clients. Deployments do not
+      // report a branch. Never promote stale observations to a name match.
+      const branchStatus=status==='unknown'||status==='stale'?status:
+        compareBranch(checkout?.branch,'ref' in entry?entry.ref:undefined);
       return [{kind,status,repositorySourceId:repository.id,observationSourceId:binding.id,verification:'supplied_observation',
+        ...(kind==='remote_ref'&&{branchStatus}),
         local:checkout&&{commit:checkout.commit,branch:checkout.branch,checkedAt:repository.checkedAt},
         reported:entry}];
     });

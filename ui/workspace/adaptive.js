@@ -2,7 +2,7 @@ import {esc} from './views.js';
 import {rolloutSummary,runtimeSummary} from './evidence-summary.js';
 import {mountObservation} from './observations.js';
 import {ic} from './art.js';
-import {knowledgeView,knowledgeAction,directFields,directRemaining} from './adaptive-knowledge.js';
+import {knowledgeView,knowledgeAction,directFields,directRemaining,DirectFormError} from './adaptive-knowledge.js';
 import {workView,workAction,gitView} from './adaptive-work.js';
 import {playbookView,playbookAction,bindPlaybooks} from './playbooks.js';
 
@@ -42,12 +42,15 @@ function revisionView(s){
   const names=new Map(sources.map(source=>[source.id,source.name]));
   return `<details class="ad-section ad-card" open><summary>Source revisions</summary>
     ${repositories.map(({name,checkout})=>`<p class="ad-wrap"><strong>${esc(name)}</strong>
-      · local HEAD · ${esc(checkout.branch??'Detached')} · <code>${esc(checkout.commit)}</code></p>`).join('')}
+      · local HEAD · ${esc(checkout.branch===null?'Detached':checkout.branch||'Branch unknown')} · <code>${esc(checkout.commit??'Commit unknown')}</code></p>`).join('')}
     ${comparisons.map(row=>`<div class="ad-card">
-      <div class="ad-row"><strong>${esc(names.get(row.repositorySourceId))} · ${row.kind==='deployment'?'Reported deployment':'Reported remote ref'}</strong>
-        <span class="ad-status">${esc(phrase(row.status))}</span></div>
-      <p class="ad-wrap">${esc(row.reported.service??row.reported.ref)}${row.reported.environment?' · '+esc(row.reported.environment):''} ·
-        <code>${esc(row.reported.commit)}</code></p>
+      <strong>${esc(names.get(row.repositorySourceId))} · ${row.kind==='deployment'?'Reported deployment':'Reported remote ref'}</strong>
+      <div class="ad-row">
+        <span class="ad-status">Commit · ${esc(phrase(row.status??'unknown'))}</span>
+        ${row.kind==='remote_ref'?`<span class="ad-status">Branch name · ${esc(phrase(row.branchStatus??'unknown'))}</span>`:''}
+      </div>
+      <p class="ad-wrap">${esc(row.reported.service??row.reported.ref??'Unknown ref')}${row.reported.environment?' · '+esc(row.reported.environment):''} ·
+        <code>${esc(row.reported.commit??'Commit unknown')}</code></p>
       ${row.reported.artifact?`<small class="ad-wrap">${esc(row.reported.deploymentId)} · ${esc(row.reported.artifact)}</small>`:''}
     </div>`).join('')}</details>`;
 }
@@ -56,6 +59,37 @@ function evidenceInput(form){
   const {branchPolicyFileId,pipelineFileId,releaseFileId,forgeFileId,forgeLedgerFileId}=Object.fromEntries(form);
   return {branchPolicyFileId,pipelineFileId,releaseFileId:releaseFileId||undefined,
     forgeFileId:forgeFileId||undefined,forgeLedgerFileId:forgeLedgerFileId||undefined,metricFileIds:form.getAll('metricFileIds')};
+}
+
+// File IDs survive a replacement. Match the citations to the picker snapshot,
+// including a draft create/discard cycle, before showing any comparison.
+function matchesEvidence(record,files,options,result){
+  const {bundle}=record,anchor=bundle.files?.[0],grant=anchor?.source;
+  const parts=grant?.evidenceId?.split(':');
+  const citations=result?.citations;
+  if(!citations||![2,3].includes(result.schemaVersion)||result.verification!=='supplied_snapshots_only'||
+    result.executionAllowed!==false||result.applicationAllowed!==false||!Array.isArray(result.effects)||result.effects.length||
+    result.forge?.submissionAllowed!==false||result.forge.retryAllowed!==undefined&&result.forge.retryAllowed!==false||
+    result.deliveryId!==record.deliveryId||result.revision!==record.revision||!bundle.bundleDigest||result.bundleDigest!==bundle.bundleDigest||
+    grant?.routeId!=='snapshot.v1'||!grant.grantId||!grant.grantRevision||parts?.length!==5||
+    parts[0]!=='snapshot-v1'||parts[1]!==anchor.fileId||!parts[2]||parts[4]!==anchor.draftRevision)return false;
+  const matches=(id,kind,citation)=>{
+    if(!id)return citation===undefined;
+    const file=files.find(row=>row.fileId===id),source=citation?.source;
+    return file?.kind===kind&&!file.hasDraft&&!file.conflict&&!file.changed&&citation?.fileId===id&&
+      source?.routeId===grant.routeId&&source.grantId===grant.grantId&&source.grantRevision===grant.grantRevision&&
+      source.revision===file.revision&&source.evidenceId===['snapshot-v1',id,parts[2],file.baseDigest,file.draftRevision].join(':');
+  };
+  const ids=options.metricFileIds,rollout=result.release?.rollout;
+  if(rollout!==undefined&&(!options.releaseFileId||!ids.length||rollout?.version!==1||
+    rollout.declaredStage!=='staging'||rollout.independentVerification!==false||rollout.deploymentAllowed!==false||
+    rollout.rollbackAllowed!==false||!Array.isArray(rollout.effects)||rollout.effects.length||
+    result.release.ciStatus!==result.ci?.status||!Array.isArray(rollout.reports)||rollout.reports.length!==ids.length||
+    rollout.reports.some((report,index)=>report?.fileId!==ids[index])))return false;
+  return matches(options.branchPolicyFileId,'decision',citations.policy)&&matches(options.pipelineFileId,'ci',citations.pipeline)&&
+    matches(options.releaseFileId,'release',citations.release)&&matches(options.forgeFileId,'decision',citations.provider)&&
+    matches(options.forgeLedgerFileId,'decision',citations.ledger)&&Array.isArray(citations.metrics)&&
+    citations.metrics.length===ids.length&&ids.every((id,index)=>matches(id,'metrics',citations.metrics[index]));
 }
 
 function branchReadbackView(output){
@@ -119,6 +153,22 @@ function evidenceForm(s){
     </article>`).join('')}<div data-pull-window></div></div>`:''}`;
 }
 
+function checkpointWindowNote(row){
+  switch(row.attemptWindow){
+    case undefined: case 'within_window': return '';
+    case 'expired': return 'History only. The seven-day window for this request has closed.';
+    case 'future': return 'History only. A request or observation is ahead of the clock. Check the timestamps.';
+    default: return 'History only. The request window is unavailable.';
+  }
+}
+
+function checkpointReceipts(row){
+  const counts=row.reportedReceipts,note=checkpointWindowNote(row);
+  return `${counts?`<p>Supplied receipts · ${esc(counts.admissionDenied)} denials · ${esc(counts.noEffectFinal)} final fences · ${esc(counts.effectCommitted)} commitments · ${esc(counts.runtime)} runtime observations</p>`:''}
+    ${row.checkpointDigest?`<small class="ad-wrap">Checkpoint digest · <code>${esc(row.checkpointDigest)}</code></small>`:''}
+    ${note?`<p>${esc(note)} Inspect the saved inputs in project Files.</p>`:''}`;
+}
+
 function runnerHistoryView(s){
   const {btn}=tool,items=s.prepCheckpoints??[];
   if(!items.length)return '';
@@ -128,7 +178,8 @@ function runnerHistoryView(s){
       <strong class="ad-wrap">Attempt ${esc(row.attemptId)} · epoch ${esc(row.epoch)}</strong>
       <small>Requested ${esc(new Date(row.requestedAt).toLocaleString())} · ${esc(phrase(row.state))} · v${esc(row.version)}</small>
       <p>${esc(row.observations)} observations · ${esc(row.selectedReports)} reports</p>
-      ${btn('prep-runner-pick','Resume '+row.fileId.slice(0,8),{id:row.fileId})}</li>`).join('')}</ol></details>`;
+      ${checkpointReceipts(row)}
+      ${checkpointWindowNote(row)?'':btn('prep-runner-pick','Resume '+row.fileId.slice(0,8),{id:row.fileId})}</li>`).join('')}</ol></details>`;
 }
 
 function runnerResultView(s){
@@ -139,7 +190,7 @@ function runnerResultView(s){
   const consistent=history?.status==='consistent'&&!conflictDigest&&!['history_unavailable','conflict'].includes(resultStatus);
   const reviewing=conflict&&s.prepConflict===conflictDigest;
   const record={attempt:result.attempt,observations:result.observations,evidenceFileIds:result.evidenceFileIds,packetDigest:result.packetDigest};
-  const actionable=consistent&&resultStatus==='matched'&&
+  const actionable=consistent&&resultStatus==='matched'&&!result.runtimeBlock&&
     (next.action==='review_checks'&&next.review?.checkReview?.runner||next.action==='review_repair'&&next.repairs?.length);
   return `<div data-runner-result tabindex="-1"><h4>Supplied rehearsal · ${esc(phrase(resultStatus))}</h4>
     <p role="status">${esc(next.message)}</p>
@@ -155,10 +206,12 @@ function runnerResultView(s){
       checkpointUnchanged||s.prepSaved?'These records are already saved.':legacyCheckpoint?'':
       conflict&&!reviewing?btn('prep-runner-conflict','Review conflicting records'):
       `<p>Saving keeps these supplied records in your private project Files, accessible to your other tasks. No tests run.</p>
+      <p class="ad-wrap">If the save is interrupted, look for this digest in saved checkpoints · <code>${esc(result.checkpointDigest)}</code></p>
       ${reviewing?`<article class="ad-card"><h4>Keep this unresolved conflict?</h4>
         <p>Conflicting records block reviews and repairs using this evidence. Saving preserves both accounts and leaves the conflict open.</p>
-        ${history.checkpoints.map(row=>`<div class="ad-wrap">${btn('prep-runner-inspect','Inspect '+row.fileId.slice(0,8),{id:row.fileId})}
+        ${history.checkpoints.map(row=>`<div class="ad-wrap">${checkpointWindowNote(row)?esc(row.fileId):btn('prep-runner-inspect','Inspect '+row.fileId.slice(0,8),{id:row.fileId})}
           · ${esc(row.observations)} observations · ${esc(row.selectedReports)} reports
+          ${checkpointReceipts(row)}
           ${s.prepSibling?.fileId===row.fileId&&s.prepSibling.digest===conflictDigest?
             `<pre tabindex="0" data-runner-sibling>${esc(json(s.prepSibling.record))}</pre>`:''}</div>`).join('')}
         <div class="ad-actions">${btn('prep-runner-save','Save conflicting checkpoint')}${btn('prep-runner-conflict','Cancel')}</div></article>`:
@@ -204,7 +257,7 @@ function preparationView(s){
           </details>
           <p>Supply an attempt and its observations, or resume from a private checkpoint ID. New observations can be added to a checkpoint.</p>
           ${area('observations','Supplied records as JSON',s.prepRunnerObservation??'','required maxlength="24000" placeholder=\'{"checkpointFileId":"…"}\'')}
-          ${packet.legacyCheckpoint?'<p>A legacy commitment needs a separate comparison for new results.</p>':`
+          ${packet.legacyCheckpoint&&packet.observations?.some(row=>row.kind==='effectCommitted')?'<p>A legacy commitment needs a separate comparison for new results.</p>':`
             ${area('handoff','Result handoff (optional)',s.prepHandoff??'','maxlength="4096" placeholder="Paste the complete output of ./rig producer-result --handoff"')}
             <small>Use the same attempt or checkpoint. Rig compares the supplied result with your selected reports. A match does not verify who ran a check.</small>`}
           <div class="ad-actions">${submit('Reconcile supplied observations')}</div>
@@ -346,14 +399,18 @@ async function preparationAction(s,action,id,form,call,binding){
       s.checkDeliveries=s.checkIds=s.previousCheckDelivery=s.manifestDraft=s.repair=s.change=s.tap=undefined;
     s.deliveryReview=s.deliveryEdit=s.deliveryRehearsal=false;
     const saved=await call('delivery.runnerSave',{...input,checkpointDigest:reviewed.checkpointDigest,conflictDigest});
-    if(saved.status!=='saved'||saved.deliveryId!==deliveryId||saved.checkpointDigest!==reviewed.checkpointDigest||!saved.fileId)
+    if(saved?.version!==1||saved.status!=='saved'||saved.deliveryId!==deliveryId||saved.checkpointDigest!==reviewed.checkpointDigest||
+      typeof saved.fileId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(saved.fileId))
       throw Error('Save outcome unknown. Check project Files before trying another save.');
     const fresh=await call('delivery.get',{deliveryId}).catch(error=>{
-      if(error?.accessLost)throw error;
-      throw Error('Checkpoint saved. Reopen this delivery to check its current evidence.');
+      if(error?.accessLost||!binding.current())throw error;
+      // The write was acknowledged. Keep just its ID in this task's panel,
+      // without restoring any previous delivery details or actions.
+      s.prepSaved=saved.fileId;
+      throw Error('Could not refresh the delivery. Reopen it to check the current evidence.');
     });
-    if(fresh.deliveryId!==deliveryId||fresh.revision!==revision||!fresh.bundle)
-      throw Error('Checkpoint saved. The delivery changed. Open it again to check the latest review.');
+    if(fresh?.deliveryId!==deliveryId||fresh.revision!==revision||!fresh.bundle)
+      throw Error('The delivery changed or is unavailable. Check project Files before trying another save.');
     s.delivery=fresh;
     s.prepMode='runner';
     s.prepSaved=saved.fileId;
@@ -363,11 +420,16 @@ async function preparationAction(s,action,id,form,call,binding){
   }
   if(action==='prep-correlate'){
     const options=s.prepEvidenceInput=evidenceInput(form);
+    const files=s.prepFiles;
     if(!options.branchPolicyFileId||!options.pipelineFileId)throw Error('Choose the branch policy and CI inventory snapshots.');
     if(options.metricFileIds.length>3)throw Error('Choose up to three metrics snapshots.');
+    if(options.metricFileIds.length&&!options.releaseFileId)throw Error('Choose the release record for the selected metrics.');
     try{
       const result=await call('delivery.correlate',{...base,...options});
-      if(s.prepEvidenceInput===options)s.prepCorrelation=result;
+      if(s.prepEvidenceInput!==options||s.prepFiles!==files||s.delivery!==record)return;
+      if(!matchesEvidence(record,files,options,result))
+        throw Error('The delivery or selected evidence changed. Reopen the evidence list and review the current snapshots.');
+      s.prepCorrelation=result;
     }catch(error){if(error.accessLost||s.prepEvidenceInput===options)throw error}
     return;
   }
@@ -410,6 +472,7 @@ export class AdaptiveWorkspace {
   #resourceController;
   #directExpiry;
   #directController;
+  #directTurn;
   #gitExpiry;
   #gitTrigger;
   #goalExpiry;
@@ -474,16 +537,20 @@ export class AdaptiveWorkspace {
       if(this.#pane!=='research')return;
       const form=event.target.closest('form'),action=form?.dataset.adForm;
       if(action==='research-direct-review'){
-        this.#clearDirect();
-        const picker=form.elements.recordSource;
-        if(picker&&event.target===picker){
-          const choice=this.#state.research.directSources?.find(row=>row.id===picker.value);
-          // Clearing or switching the alias never carries over a previous
-          // record number or tenant. No review is issued by a selection.
-          form.elements.provider.value=choice?.provider??'github_issue';
-          for(const key of ['port','project','number','tenant'])form.elements[key].value=choice?.[key]??'';
-        }else if(picker&&event.target.name!=='number')picker.value='';
-        directFields(form);
+        const picker=form.elements.recordSource,provider=form.elements.provider.value;
+        const choosing=event.target===picker;
+        const switched=event.target===form.elements.provider&&form.dataset.directProvider!==provider;
+        const choice=choosing&&this.#state.research.directSources?.find(row=>row.id===picker.value);
+        // Remove the previous target, including its form reset defaults.
+        // Only an explicit alias selection can prefill a different route.
+        this.#clearDirect(choosing||switched);
+        if(choice){
+          picker.value=choice.id;
+          form.elements.provider.value=choice.provider;
+          for(const key of ['port','project','number','tenant'])form.elements[key].value=choice[key]??'';
+        }else if(switched)form.elements.provider.value=provider;
+        directFields(form,this.#state.research.directSources);
+        this.#directTurn=this.#state.research.turnId;
         this.#message=undefined;this.#banner();
       }else if(action==='research-ask'||action==='research-compare')this.#clearDirect(true);
     };
@@ -540,6 +607,7 @@ export class AdaptiveWorkspace {
     this.#clearGit();
     this.#clearResource();
     this.#clearDirect();
+    this.#directTurn=undefined;
     this.#cancelResearchLease();
     clearTimeout(this.#goalExpiry);
     clearTimeout(this.#skillExpiry);
@@ -602,10 +670,11 @@ export class AdaptiveWorkspace {
     if(direct){
       // Keep an unsubmitted relay form in the view when the separate MCP
       // panel repaints. A reviewed request always uses its pinned fields.
-      if(previous&&!state.researchDirect){
-        for(const key of ['provider','port','project','number','tenant'])direct.elements[key].value=previous.elements[key].value;
+      if(previous&&!state.researchDirect&&this.#directTurn===state.research.turnId){
+        for(const key of ['recordSource','provider','port','project','number','tenant'])
+          if(direct.elements[key]&&previous.elements[key])direct.elements[key].value=previous.elements[key].value;
       }
-      directFields(direct);
+      directFields(direct,state.research.directSources);
       if(state.researchDirect){
         clearTimeout(this.#directExpiry);
         const review=state.researchDirect;
@@ -614,6 +683,7 @@ export class AdaptiveWorkspace {
         },Math.max(0,directRemaining(review)));
       }
     }
+    this.#directTurn=direct?state.research.turnId:undefined;
     if(pane==='research'&&state.researchResource){
       clearTimeout(this.#resourceExpiry);
       const review=state.researchResource;
@@ -769,13 +839,18 @@ export class AdaptiveWorkspace {
       this.#banner();
     }
     if(this.#state)delete this.#state.researchDirect;
+    if(reset)this.#directTurn=undefined;
     const form=this.#dialog?.querySelector('[data-ad-form="research-direct-review"]');
     if(!form)return;
+    form.querySelector('[aria-invalid]')?.removeAttribute('aria-invalid');
     const panel=form.querySelector('[data-research-direct]');
     if(panel?.contains(document.activeElement)&&document.hasFocus())form.elements.provider.focus({preventScroll:true});
     panel?.remove();
     if(reset){
-      if(form.elements.recordSource)form.elements.recordSource.value='';
+      if(form.elements.recordSource){
+        for(const option of form.elements.recordSource.options)option.defaultSelected=false;
+        form.elements.recordSource.value='';
+      }
       for(const option of form.elements.provider.options)option.defaultSelected=false;
       form.elements.provider.selectedIndex=0;
       for(const key of ['port','project','number','tenant'])form.elements[key].defaultValue=form.elements[key].value='';
@@ -1008,8 +1083,15 @@ export class AdaptiveWorkspace {
         this.#directController=undefined;
         this.#clearDirect();
         if(!this.#state.research)return;
-        this.#message=action==='research-direct-review'?'Could not review the target. Check the port, provider, project and record number.':
-          'Could not verify this record. The relay may have received the GET. Review again to retry.';
+        if(error instanceof DirectFormError){
+          this.#message=error.message;
+          const input=form.elements[error.field];
+          input?.setAttribute('aria-invalid','true');
+          input?.focus();
+          return;
+        }
+        this.#message=error.connectorPause||(action==='research-direct-review'?'Could not review the target. Check the port, provider, project and record number.':
+          'Could not verify this record. The relay may have received the GET. Review again to retry.');
         return;
       }
       if(pane==='research'){

@@ -7,6 +7,7 @@ import {newWorkspace} from '../src/rpc.ts';
 import type {Data} from '../src/contracts.ts';
 import type {LocalCode} from '../src/voice-work.ts';
 import {createVoice} from '../scripts/voice.ts';
+import {studioPlaybooks} from '../src/studio-playbooks.ts';
 
 async function fixture(t:TestContext,localCode?:LocalCode,commandsOnly=false,holdChat?:(signal:AbortSignal)=>Promise<string>){
   const store=newRegistry(':memory:'),dir=mkdtempSync('/tmp/rig-voice-work-');
@@ -49,6 +50,111 @@ async function fixture(t:TestContext,localCode?:LocalCode,commandsOnly=false,hol
   }
   return {calls,challenge,confirm,create,view,rpc,say,dir};
 }
+
+function procedure(){
+  const note=(id:string,after:string[]=[],required=true)=>({id,label:'Review '+id,
+    after,required,evidence:'note',prompt:'What supports this decision?'});
+  return {version:1,name:'Warehouse handoff',steps:[
+    note('dispatch',['stock','route']),note('packaging',[],false),note('route'),note('stock')]};
+}
+
+test('project playbooks follow dependencies across unrelated work and preserve stopped evidence after template removal',async t=>{
+  const {rpc,view,create,calls}=await fixture(t);
+  await create();
+  const first={...view.focus,expectedTaskRevision:'1'};
+  const {workItemId}=await rpc('work.create',{kind:'local',title:'Book a venue'});
+  const {taskId}=await rpc('task.create',{workItemId,objective:'Compare venues',target:'checkout',expectedRevision:'1'});
+  const {sessionId}=await rpc('session.open',{workItemId,taskId});
+  const second={workItemId,taskId,sessionId,expectedTaskRevision:'1'};
+  const {definition}=await rpc('playbook.preview',{...view.focus,definition:JSON.stringify(procedure())});
+  const {templateId,revision}=await rpc('playbook.save',{...first,definition});
+  const template={templateId,expectedRevision:revision};
+  const decide=(task:Data,run:Data,stepId:string,decision='record')=>rpc('playbook.decide',{...task,
+    runId:run.runId,expectedRevision:run.revision,reviewToken:run.reviewToken,stepId,decision,reason:'An independent local observation'});
+  const states=(run:Data)=>run.progress.map((s:Data)=>s.state);
+  const a=await rpc('playbook.start',{...first,...template});
+  const b=await rpc('playbook.start',{...second,...template});
+  assert.notEqual(a.runId,b.runId);
+  await assert.rejects(rpc('playbook.get',{...view.focus,runId:b.runId}),{status:404});
+  assert.deepEqual(states(a),['blocked','ready','ready','ready']);
+  await assert.rejects(decide(first,a,'dispatch'),{status:409});
+  await assert.rejects(decide(first,a,'stock','skip'),{status:409});
+  const a1=await decide(first,a,'stock');
+  const b1=await decide(second,b,'route');
+  assert.deepEqual(states(a1),['blocked','ready','ready','recorded']);
+  assert.deepEqual(states(b1),['blocked','ready','recorded','ready']);
+  const a2=await decide(first,await decide(first,a1,'packaging','skip'),'route');
+  const b2=await decide(second,b1,'stock');
+  const a3=await decide(first,a2,'dispatch'),b3=await decide(second,b2,'dispatch');
+  assert.equal(a3.status,'complete');assert.equal(b3.status,'complete');
+  assert.deepEqual(states(a3),['recorded','skipped','recorded','recorded']);
+  const b4=await decide(second,b3,'route','reopen');
+  assert.deepEqual(states(b4),['blocked','ready','ready','recorded']);
+  await assert.rejects(decide(second,b3,'packaging','skip'),{code:'STALE_REVISION'});
+  const draft=await rpc('work.saveDraft',{...view.focus,expectedRevision:'0',baseRevision:'0',patch:{nextStep:'Review updated order'}});
+  await rpc('work.save',{...view.focus,expectedRevision:'0',draftId:draft.draftId,draftRevision:draft.revision});
+  const changed=(await rpc('playbook.list',view.focus)).run;
+  // A checkpoint alone does not invalidate private decisions based on the same task.
+  assert.equal(changed.reviewToken,a3.reviewToken);
+  assert.equal(changed.status,'complete');
+  await rpc('playbook.remove',{...second,...template});
+  await assert.rejects(rpc('playbook.save',{...second,...template,definition}),{code:'STALE_REVISION'});
+  const stop=await rpc('playbook.stop',{...second,runId:b4.runId,expectedRevision:b4.revision,reviewToken:b4.reviewToken});
+  assert.equal(stop.status,'stopped');
+  const target={workItemId,taskId,sessionId};
+  const listing=await rpc('playbook.list',target);
+  assert.equal(listing.templates.length,0);assert.equal(listing.history.length,1);assert.equal(listing.run,null);
+  assert.deepEqual((await rpc('playbook.get',{...target,runId:b4.runId})).definition,definition);
+  await assert.rejects(decide(second,stop,'route'),{status:409});
+  await assert.rejects(rpc('playbook.start',{...second,...template}),{code:'STALE_REVISION'});
+  assert.deepEqual(calls,[]);
+});
+
+test('spoken playbook numbers and reviews expire in the original view, including after a return',async t=>{
+  const {rpc,view,say,challenge,confirm,create,calls}=await fixture(t);
+  await create();
+  let now=performance.now();
+  t.mock.method(performance,'now',()=>now);
+  await rpc('playbook.save',{...view.focus,expectedTaskRevision:'1',definition:procedure()});
+  const list=async()=>assert.match((await say('List playbooks')).summary,/Warehouse handoff/);
+  const start=()=>say('Start playbook one');
+  await list();
+  view.panel='documents';await say('What is on my screen?');view.panel='overview';
+  assert.equal((await start()).review,undefined);
+  await list();
+  now+=299000;
+  const review=await start();
+  assert.ok(review.review,review.summary);
+  assert.equal(review.action.remainingMs,1000);
+  const words=await challenge(review);
+  now+=1001;
+  assert.equal((await say(words)).permit,undefined);
+  assert.equal((await rpc('playbook.list',view.focus)).run,null);
+  await list();
+  const approval=await say(await challenge(await start()));
+  assert.ok(approval.permit);
+  await rpc('work.saveDraft',{...view.focus,expectedRevision:'0',baseRevision:'0',patch:{nextStep:'Changed context'}});
+  await assert.rejects(rpc('assistant.voiceConfirm',{...view,permit:approval.permit}));
+  assert.equal((await rpc('playbook.list',view.focus)).run,null);
+  await list();await confirm(await start());
+  const stopped=await say('Stop the playbook');
+  await confirm(stopped);
+  assert.equal((await rpc('playbook.list',view.focus)).history.length,1);
+  assert.deepEqual(calls,[]);
+});
+
+test('Studio cannot restore a private playbook approval after an interrupted preview',async()=>{
+  const started=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+  const sent:string[]=[],shown:string[]=[];
+  const studio=studioPlaybooks(async op=>{
+    sent.push(op);started.resolve();await resume.promise;return {definition:procedure()};
+  },(...parts)=>shown.push(parts.join(' ')),()=>'same-project',async()=>'1');
+  const pending=studio.command('/playbook','import '+JSON.stringify(procedure()));
+  await started.promise;studio.reset();resume.resolve();
+  await assert.rejects(pending,/review this task/);
+  await assert.rejects(studio.command('/playbook','confirm'),/immediately/);
+  assert.deepEqual(shown,[]);assert.deepEqual(sent,['playbook.preview']);
+});
 
 test('voice research keeps the complete grounded passage and abstains on a mismatched measure',async t=>{
   const {rpc,say,create,calls}=await fixture(t);

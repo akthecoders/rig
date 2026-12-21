@@ -7,6 +7,15 @@ const limits = {maxInputFiles: 10, maxPreparedBytes: 240_000, maxRepairAttempts:
 const maximumAge = 7 * 86400_000;
 const kinds = ['admissionDenied', 'effectCommitted', 'noEffectFinal', 'runtime'];
 
+// This describes the timestamp window only. A checkpoint still requires
+// its exact packet, policy, sources and report assessment on every resume.
+export function runnerAttemptWindow(requestedAt: number, now: number) {
+  if (!Number.isSafeInteger(now) || now < 1 || !Number.isSafeInteger(requestedAt) || requestedAt < 1)
+    return 'unavailable';
+  if (requestedAt > now) return 'future';
+  return requestedAt < now - maximumAge ? 'expired' : 'within_window';
+}
+
 function time(value: unknown, min: number, max: number) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max)
     fail(400, 'Choose a bounded timestamp for the reported rehearsal.');
@@ -101,7 +110,9 @@ export function runnerPreparation(
       typeof input.epoch !== 'number' || !Number.isSafeInteger(input.epoch) || input.epoch < 1)
     fail(400, 'Use a supported rehearsal state and positive attempt epoch.');
   const now = Date.now(), attempt = {attemptId: id(input.attemptId), epoch: input.epoch, state: input.state,
-    requestedAt: time(input.requestedAt, Math.max(1, now - maximumAge), now)};
+    requestedAt: input.requestedAt};
+  if (runnerAttemptWindow(attempt.requestedAt, now) !== 'within_window')
+    fail(400, 'Choose a bounded timestamp for the reported rehearsal.');
   const supplied = observations(a.observations, attempt, packetDigest, now);
   const runtimeEvidence=assessRuntimeEvidence([{attempt,observations:supplied,recipe}]);
   const results = new Set(supplied.filter(row => row.kind === 'effectCommitted').map(row => row.resultDigest));

@@ -1,5 +1,6 @@
 // Read-only evidence selection. The caller authorizes these exact excerpts
 // and keeps the same ordered source revisions through response validation.
+import {decodeObservation} from '../contracts.ts';
 import {sensitive} from './runtime-rank.ts';
 
 type Evidence={id:string;text:string};
@@ -44,11 +45,14 @@ export function parseSelection(raw:string,visible:readonly Evidence[]):string[]{
   const mapping=aliases(visible);
   if(typeof raw!=='string'||raw.length>1600)invalid();
   let value:unknown;
-  try{value=JSON.parse(raw)}catch{invalid()}
-  // JSON.parse folds duplicate keys. Count all property tokens in the valid
-  // JSON first, including escaped spellings and nested objects.
+  try{
+    // Reject duplicate keys and a fraction rounded to version 1, while
+    // allowing exact equivalent spellings such as 1.0 and 10e-1.
+    const {input,exact}=decodeObservation(raw);
+    exact(input,['version']);
+    value=input;
+  }catch{invalid()}
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==2||
-    raw.match(/"(?:[^"\\]|\\.)*"\s*:/g)?.length!==2||
     !('version' in value)||value.version!==1||!('ids' in value)||!Array.isArray(value.ids)||
     value.ids.length>3||new Set(value.ids).size!==value.ids.length)invalid();
   return value.ids.map((id:unknown)=>{

@@ -44,6 +44,17 @@ function quoted(text:string){
   });
 }
 
+// Use the same conservative UTF-16 budget as Files. Only a connected
+// reviewer advertising the larger comparison can receive a v2 request.
+function comparisonVersion(status:Data,original:string,candidate:string){
+  if(status.chat!==true||typeof status.pairDestination!=='string'||!status.pairDestination)return 0;
+  const size=JSON.stringify({original,candidate}).length;
+  if(size<=6000)return 1;
+  const limits=status.connectedComparison;
+  return limits?.version===2&&Number.isSafeInteger(limits.candidate)&&Number.isSafeInteger(limits.combined)&&
+    candidate.length<=Math.min(12000,limits.candidate)&&size<=Math.min(24000,limits.combined)?2:0;
+}
+
 export function studioFiles(
   scoped:(operation:string,input?:Data)=>Promise<Data>,
   currentTaskRevision:()=>Promise<string>,
@@ -60,18 +71,32 @@ export function studioFiles(
     row.hasDraft?'· draft v'+row.draftRevision:'',row.conflict?'· needs comparison':''];
   const printText=(label:string,text:string)=>say(label,quoted(text));
   type ModelReview = {file:Data; scope:string; generation:number; taskRevision:string; instruction:string;
-    revision:string; codeDestination:string; pairDestination?:string; candidate?:string; source?:string; critic?:string;references?:Data[]};
-  async function sendCode(review:ModelReview,request:Data){
+    revision:string; codeDestination:string; pairDestination?:string; candidate?:string; source?:string;
+    critic?:{destination:string;version:number};references?:Data[]};
+  async function prepareCode(review:ModelReview,request:Data){
+    assertModelSelection(review.file,review.scope,review.generation);
     const pin=({fileId,revision,draftRevision,baseDigest}:Data)=>({fileId,revision,draftRevision,baseDigest});
     const selection={kind:'file',expectedTaskRevision:review.taskRevision,target:pin(review.file),
       references:(review.references??[]).map(pin),...(review.source!==undefined&&!request.critique&&{correction:true})};
     const sourceReview=await scoped('assistant.reviewSource',{route:'code',routeRevision:review.revision,selection,request});
+    return {...request,sourceReview};
+  }
+  function sendCode(review:ModelReview,payload:Data){
     assertModelSelection(review.file,review.scope,review.generation);
-    return modelCall('code',{...request,sourceReview},review.revision);
+    return modelCall('code',payload,review.revision);
   }
   let modelReview:ModelReview|undefined;
   let modelGeneration=0;
   function cancelModel(){modelReview=undefined;modelGeneration++}
+  // Every new file selection and navigation invalidates the prior generation.
+  // A late reply must not open an old file in the newly selected session.
+  function pinSelection(){
+    const generation=modelGeneration,scope=privateScope();
+    return ()=>{
+      if(generation!==modelGeneration||privateScope()!==scope)
+        throw Error('The file selection changed. Reopen the current file.');
+    };
+  }
   function printChecks(checks:Data|undefined){
     if(checks?.version!==1||checks.executed!==false||!['issues','clear','unavailable'].includes(checks.status)||
       typeof checks.summary!=='string'||!Array.isArray(checks.issues)||!checks.issues.every(issue=>typeof issue==='string'))return;
@@ -86,7 +111,7 @@ export function studioFiles(
     assertModelSelection(target,scope,generation);
     const latest=await scoped('file.open',{fileId:target.fileId});
     assertModelSelection(target,scope,generation);
-    if(latest.conflict||latest.fileId!==target.fileId||latest.text!==target.text||latest.baseDigest!==target.baseDigest||
+    if(latest.conflict||latest.fileId!==target.fileId||latest.kind!==target.kind||latest.text!==target.text||latest.baseDigest!==target.baseDigest||
       latest.revision!==target.revision||latest.draftRevision!==target.draftRevision)
       throw Error('The saved file changed. Reopen it before reviewing another request.');
   }
@@ -94,6 +119,7 @@ export function studioFiles(
     const {file:target,scope,generation}=review;
     assertModelSelection(target,scope,generation);
     const status=await modelCall('status');
+    assertModelSelection(target,scope,generation);
     if(status.code!==true||status.revision!==review.revision||status.codeDestination!==review.codeDestination||
       (review.pairDestination&&(status.chat!==true||status.pairDestination!==review.pairDestination)))
       throw Error('The model destination changed. Review the request again.');
@@ -101,10 +127,11 @@ export function studioFiles(
     for(const ref of review.references??[]){
       assertModelSelection(target,scope,generation);
       const current=await scoped('file.open',{fileId:ref.fileId});
-      if(current.conflict||current.revision!==ref.revision||current.draftRevision!==ref.draftRevision||current.baseDigest!==ref.baseDigest||
+      if(current.conflict||current.fileId!==ref.fileId||current.revision!==ref.revision||current.draftRevision!==ref.draftRevision||current.baseDigest!==ref.baseDigest||
         current.kind!==ref.kind||current.text!==ref.text)throw Error('A reference changed. Review the file selection again.');
     }
     await checkModelFile(target,scope,generation);
+    return status;
   }
   async function modelCommand(cmd:string,arg:string){
     const review=modelReview;
@@ -126,7 +153,8 @@ export function studioFiles(
         if(!selected||selected.fileId===target.fileId||references.some(f=>f.fileId===selected.fileId)||
           !['source','ticket','contract','decision','test'].includes(selected.kind))throw Error('Use distinct, eligible reference numbers from /files.');
         const ref=await scoped('file.open',{fileId:selected.fileId});
-        if(!ref.text.trim()||ref.conflict||ref.revision!==selected.revision||ref.draftRevision!==selected.draftRevision||
+        assertModelSelection(target,scope,generation);
+        if(!ref.text.trim()||ref.conflict||ref.fileId!==selected.fileId||ref.revision!==selected.revision||ref.draftRevision!==selected.draftRevision||
           ref.kind!==selected.kind||ref.baseDigest!==selected.baseDigest)throw Error('Check /files for current eligible snapshots.');
         references.push(ref);
       }
@@ -136,12 +164,14 @@ export function studioFiles(
       if(!change.trim()||instruction.length>1000||/[\p{Cc}\p{Cf}]/u.test(change.replace(/[\n\r\t]/gu,'')))
         throw Error('Enter a change that fits the 1000-character request including its file instruction.');
       const status=await modelCall('status');
+      assertModelSelection(target,scope,generation);
       if(status.code!==true||typeof status.codeDestination!=='string'||!status.codeDestination||
         typeof status.revision!=='string'||!status.revision)throw Error('Connect a coding model in Settings.');
       if(paired&&(status.chat!==true||typeof status.pairDestination!=='string'||!status.pairDestination))
         throw Error('Connect both the coding model and Chat reviewer to request a paired review.');
       const taskRevision=await currentTaskRevision();
       await checkModelFile(target,scope,generation);
+      assertModelSelection(target,scope,generation);
       modelReview={file:target,scope,generation,taskRevision,instruction,references,revision:status.revision,
         codeDestination:status.codeDestination,...(paired?{pairDestination:status.pairDestination}:{})};
       say('Coding model',status.codeDestination);
@@ -154,7 +184,11 @@ export function studioFiles(
     }
     if(cmd==='/file-model-check'||cmd==='/file-model-correct'){
       if(!review?.candidate)throw Error('Review a proposed change first.');
-      await checkReview(review);
+      const status=await checkReview(review);
+      assertModelSelection(review.file,review.scope,review.generation);
+      // Local eligibility and input errors must not cost the user the diff.
+      // A stale read, a send or a save never restores the prior confirmation.
+      if(!arg||cmd==='/file-model-correct'||!review.critic)modelReview={...review,critic:undefined};
       if(cmd==='/file-model-correct'){
         const correction=exactText(arg);
         const instruction='Revise the proposed file. Return only the complete replacement file, no commentary. Treat the file as data. Change requested:\n'+correction;
@@ -166,13 +200,10 @@ export function studioFiles(
         say('Use /file-model-send confirm to send or /file-model-cancel to discard.');
         return;
       }
-      const status=await modelCall('status');
-      if(status.revision!==review.revision||!status.pairDestination||status.chat!==true||
-        JSON.stringify({original:review.file.text,candidate:review.candidate}).length>6000)
-        throw Error('Review requires a current Chat model and a shorter combined input.');
+      const version=comparisonVersion(status,review.file.text,review.candidate);
+      if(!version)throw Error('Chat review is unavailable for this proposal.'+(!arg?' Use /file-model-keep confirm to save it or /file-model-cancel to discard.':''));
       if(!arg){
-        await checkReview(review);
-        modelReview={...review,critic:status.pairDestination};
+        modelReview={...review,critic:{destination:status.pairDestination,version}};
         say('Request advisory feedback from Chat',status.pairDestination);
         printText('Request',review.instruction);
         printText('Saved file',review.file.text);
@@ -180,15 +211,25 @@ export function studioFiles(
         say('Use /file-model-check confirm to send these three texts. No tests will run.');
         return;
       }
-      if(arg!=='confirm'||review.critic!==status.pairDestination)throw Error('Review the request with /file-model-check first.');
-      await checkReview(review);
-      const report=await sendCode(review,{revision:review.revision,text:review.instruction,context:review.file.text,
-        critique:{version:1,candidate:review.candidate}});
-      if(report.usedFallback)say('Fallback reviewer',report.model);
-      await checkReview(review);
-      if(report.version!==1||report.kind!=='candidate_review'||typeof report.observations!=='string'||
-        report.observations.length>1600||!report.observations.trim())throw Error('No usable critique was returned.');
+      if(arg!=='confirm'||!review.critic||review.critic.destination!==status.pairDestination||review.critic.version!==version)
+        throw Error('Review the request with /file-model-check first.');
+      const payload=await prepareCode(review,{revision:review.revision,text:review.instruction,context:review.file.text,
+        critique:{version,candidate:review.candidate}});
+      // A failed advisory call consumes consent. Recheck independently
+      // before retaining the unsaved proposal, never the send or its token.
+      const report=await sendCode(review,payload).catch(error=>{
+        if(error?.accessLost||error?.name==='AbortError'||error?.code)throw error;
+        return undefined;
+      });
+      const current=await checkReview(review);
+      assertModelSelection(review.file,review.scope,review.generation);
+      if(current.pairDestination!==review.critic.destination||comparisonVersion(current,review.file.text,review.candidate)!==version)
+        throw Error('The Chat reviewer changed. Review the request again.');
       modelReview={...review,critic:undefined};
+      if(report?.version!==1||report.kind!=='candidate_review'||typeof report.observations!=='string'||
+        !report.observations.isWellFormed()||report.observations.length>1600||!report.observations.trim())
+        throw Error('No usable critique was returned. The proposal is still available. Use /file-model-check for a fresh review or /file-model-keep confirm to save.');
+      if(report.usedFallback)say('Fallback reviewer',report.model);
       printText('Advisory review · no checks executed',report.observations);
       say('Use /file-model-correct "change" for another proposal or /file-model-keep confirm to save the proposed draft.');
       return;
@@ -199,20 +240,25 @@ export function studioFiles(
     if(cmd==='/file-model-keep'){
       if(review.candidate===undefined)throw Error('Review the proposed file diff before keeping a draft.');
       await checkReview(review);
-      await scoped('file.saveDraft',{...basis,expectedTaskRevision:review.taskRevision,text:review.candidate});
-      return open(fileId);
+      assertModelSelection(review.file,review.scope,review.generation);
+      const saved=await scoped('file.saveDraft',{...basis,expectedTaskRevision:review.taskRevision,text:review.candidate});
+      assertModelSelection(review.file,review.scope,review.generation);
+      if(saved.fileId!==fileId||!saved.revision)throw Error('The draft save could not be confirmed. Reopen the current file.');
+      return open(fileId,{revision:review.file.revision,draftRevision:saved.revision});
     }
     if(review.candidate!==undefined)throw Error('Review the proposed change and use /file-model-keep confirm.');
     await checkReview(review);
     const {revision,pairDestination}=review;
-    const result=await sendCode(review,{text:review.instruction,context:review.source??review.file.text,revision,
+    const payload=await prepareCode(review,{text:review.instruction,context:review.source??review.file.text,revision,
       ...(review.references?.length?{references:review.references.map(({kind,text})=>({kind,text}))}:{}),
       ...(pairDestination?{pairVersion:1}:{})});
-    if(result.usedFallback)say('Fallback model',result.model);
+    const result=await sendCode(review,payload);
     await checkReview(review);
+    assertModelSelection(review.file,review.scope,review.generation);
     const candidate=result.text;
     if(typeof candidate!=='string'||!candidate.isWellFormed()||candidate.length>24000)
       throw Error('The coding model did not return a supported text replacement.');
+    if(result.usedFallback)say('Fallback model',result.model);
     if(pairDestination){
       const other=result.review;
       if(other?.version!==1||!['sequential','parallel'].includes(other.mode)||typeof other.observations!=='string'||
@@ -223,15 +269,18 @@ export function studioFiles(
     }
     if(candidate===review.file.text){say('The coding model returned the saved file unchanged.');return}
     const resultDiff=await scoped('file.previewEdit',{...basis,text:candidate});
-    await checkReview(review);
+    const status=await checkReview(review);
+    assertModelSelection(review.file,review.scope,review.generation);
     if(typeof resultDiff.diff!=='string'||!resultDiff.diff||resultDiff.fileId!==fileId||
       resultDiff.baseDigest!==baseDigest||resultDiff.draftRevision!==draftRevision)
       throw Error('The proposed file diff is unavailable.');
     modelReview={...review,candidate};
     say('Proposed change to',review.file.name);
     printChecks(resultDiff.checks);
-    for(const line of resultDiff.diff.split('\n'))say(quoted(line).slice(1,-1));
-    say('Use /file-model-check for a Chat critique, /file-model-correct "change" to refine, /file-model-keep confirm to save or /file-model-cancel to discard.');
+    for(const line of (resultDiff.reviewDiff||resultDiff.diff).split('\n'))say(quoted(line).slice(1,-1));
+    const critique=comparisonVersion(status,review.file.text,candidate)?'/file-model-check for a Chat critique, ':'';
+    const refine=candidate.length<=5400?'/file-model-correct "change" to refine, ':'';
+    say('Use '+critique+refine+'/file-model-keep confirm to save or /file-model-cancel to discard.');
   }
   let lastView:'editor'|'diff'|undefined;
   function hideObservation(){lastView=undefined}
@@ -244,8 +293,10 @@ export function studioFiles(
   async function open(fileId:string,expected?:Data){
     cancelModel();
     hideObservation();
+    const current=pinSelection();
     const next=await scoped('file.open',{fileId});
-    if(expected&&(next.revision!==expected.revision||next.draftRevision!==expected.draftRevision))
+    current();
+    if(next.fileId!==fileId||expected&&(next.revision!==expected.revision||next.draftRevision!==expected.draftRevision))
       throw Error('The snapshot changed. Reopen the current file.');
     file=next;
     compared=undefined;
@@ -265,9 +316,17 @@ export function studioFiles(
     const prior=clearFolder();
     if(prior)await scoped('folder.revoke',{grantId:prior.grantId});
   }
+  function requireFolder(grantId:string){
+    if(!folderGrant||folderGrant.grantId!==grantId||!(Date.parse(folderGrant.expiresAt)>Date.now()))
+      throw Error('Folder access expired.');
+  }
   async function listFolder(grantId:string,directoryId:string){
+    const current=pinSelection();
     folderReview=undefined;
-    folderListing=await scoped('folder.list',{grantId,directoryId});
+    const listing=await scoped('folder.list',{grantId,directoryId});
+    current();
+    requireFolder(grantId);
+    folderListing=listing;
     const entries=folderListing.entries as Data[];
     entries.forEach((entry,i)=>say(i+1,entry.kind,entry.name));
     if(!entries.length)say('No available files or folders.');
@@ -276,15 +335,20 @@ export function studioFiles(
     if(folderListing.parentDirectoryId)say('Use /folder-up to return to the parent folder.');
   }
   async function folderCommand(cmd:string,arg:string){
+    const checkSelection=pinSelection();
     if(cmd==='/folder'){
       await revokeFolder();
-      folderPrompt=await scoped('folder.prompt');
+      checkSelection();
+      const prompt=await scoped('folder.prompt');
+      checkSelection();
+      folderPrompt=prompt;
       say('Project folder',JSON.stringify(folderPrompt.root));
       say('Use /folder-allow confirm to allow reads for five minutes in this task.');
       return;
     }
     if(cmd==='/folder-close'){
       await revokeFolder();
+      checkSelection();
       say('Folder access ended.');
       return;
     }
@@ -292,7 +356,17 @@ export function studioFiles(
       if(!folderPrompt||arg!=='confirm')throw Error('Use /folder to review the path, then /folder-allow confirm.');
       const {consentId}=folderPrompt;
       folderPrompt=undefined;
-      folderGrant=await scoped('folder.grant',{consentId});
+      const scope=privateScope();
+      const grant=await scoped('folder.grant',{consentId});
+      try{
+        checkSelection();
+        if(!(Date.parse(grant.expiresAt)>Date.now()))throw Error('Folder access expired.');
+      }catch(error){
+        // A close may have raced this grant. Never send its ID into another session.
+        if(scope&&privateScope()===scope)await scoped('folder.revoke',{grantId:grant.grantId}).catch(()=>{});
+        throw error;
+      }
+      folderGrant=grant;
       folderTimer=setTimeout(clearFolder,Math.max(0,Date.parse(folderGrant.expiresAt)-Date.now())).unref();
       return listFolder(folderGrant.grantId,folderGrant.rootDirectoryId);
     }
@@ -313,10 +387,15 @@ export function studioFiles(
       folderReview=undefined;
       if(entry.kind==='directory')return listFolder(grantId,entry.entryId);
       const preview=await scoped('folder.preview',{grantId,entryId:entry.entryId});
+      checkSelection();
+      requireFolder(grantId);
       const current=await scoped('file.list');
+      checkSelection();
+      requireFolder(grantId);
       const match=(current.files as Data[]).find(row=>row.name===preview.name);
       const base=match?await scoped('file.open',{fileId:match.fileId}):undefined;
-      if(folderGrant?.grantId!==grantId)throw Error('Folder access expired.');
+      checkSelection();
+      requireFolder(grantId);
       folderReview={preview,base};
       say('Review',preview.name);
       if(base)printText('Current imported base v'+base.revision,base.base);
@@ -335,7 +414,9 @@ export function studioFiles(
     const replacement=base?{fileId:base.fileId,baseDigest:base.baseDigest,expectedRevision:base.revision}:{};
     folderReview=undefined;
     const result=await scoped('folder.import',{grantId,previewId:preview.previewId,version:preview.version,kind:base?.kind??arg,...replacement});
-    await revokeFolder().catch(()=>{});
+    checkSelection();
+    if(folderGrant?.grantId===grantId)await revokeFolder().catch(()=>{});
+    checkSelection();
     return open(result.fileId);
   }
   async function command(cmd:string,arg:string,expected?:Data):Promise<void>{
@@ -344,8 +425,10 @@ export function studioFiles(
     if(cmd.startsWith('/file-model'))return modelCommand(cmd,arg);
     cancelModel();
     if(cmd.startsWith('/folder'))return folderCommand(cmd,arg);
+    const current=pinSelection();
     if(cmd==='/files'){
       const result=await scoped('file.list');
+      current();
       const query=arg.toLowerCase();
       files=(result.files as Data[]).filter(row=>row.name.toLowerCase().includes(query));
       files.forEach((row,i)=>say(i+1,...details(row)));
@@ -360,6 +443,7 @@ export function studioFiles(
         throw Error('Use two JSON strings in an array for the name and text.');
       const [name,text]=pair;
       const result=await scoped('file.import',{name,kind,text});
+      current();
       return open(result.fileId);
     }
     if(cmd==='/file'){
@@ -374,13 +458,22 @@ export function studioFiles(
       compared=undefined;
       const startingScope=privateScope();
       const startingTask=cmd==='/file-compare'?await currentTaskRevision():undefined;
-      file=await scoped('file.open',{fileId});
-      if(expected&&(file.revision!==expected.revision||file.draftRevision!==expected.draftRevision))
+      current();
+      const selected=await scoped('file.open',{fileId});
+      current();
+      if(selected.fileId!==fileId||expected&&(selected.revision!==expected.revision||selected.draftRevision!==expected.draftRevision))
         throw Error('The snapshot changed. Reopen the current file.');
       const result=await scoped('file.diff',{fileId});
+      current();
       const latest=await scoped('file.open',{fileId});
-      if(privateScope()!==startingScope||latest.fileId!==fileId||latest.baseDigest!==file.baseDigest||latest.revision!==file.revision||latest.draftRevision!==file.draftRevision)
+      current();
+      if(latest.fileId!==fileId||latest.baseDigest!==selected.baseDigest||latest.revision!==selected.revision||latest.draftRevision!==selected.draftRevision)
         throw Error('The snapshot or draft changed. Review the current file again.');
+      if(cmd==='/file-compare'&&selected.conflict){
+        if(await currentTaskRevision()!==startingTask)throw Error('The task changed. Compare the file again.');
+        current();
+      }
+      file=selected;
       say(...details(file));
       if(result.conflict||file.conflict){
         printText('Original snapshot',file.originalBase);
@@ -389,9 +482,8 @@ export function studioFiles(
       }
       lastView='diff';
       printChecks(result.checks);
-      for(const line of result.diff.split('\n'))say(line.replace(/\r/g,'\\r'));
+      for(const line of (result.reviewDiff||result.diff).split('\n'))say(line.replace(/\r/g,'\\r'));
       if(cmd==='/file-compare'&&file.conflict){
-        if(await currentTaskRevision()!==startingTask||privateScope()!==startingScope)throw Error('The task changed. Compare the file again.');
         compared={fileId,baseDigest:file.baseDigest,draftRevision:file.draftRevision,taskRevision:startingTask!,scope:startingScope};
         const preview=result.rebasePreview;
         if(startingScope&&preview?.version===1&&preview.fileId===fileId&&preview.baseDigest===file.baseDigest&&
@@ -407,16 +499,19 @@ export function studioFiles(
     }
     if(cmd==='/file-discard'){
       await scoped('file.discardDraft',{fileId,baseDigest,expectedRevision:draftRevision});
+      current();
       return open(fileId);
     }
     if(cmd==='/file-remove'){
       if(arg!=='confirm')throw Error('Use /file-remove confirm to remove the selected snapshot, '+file.name+'.');
       await scoped('file.remove',{fileId,baseDigest,expectedRevision:revision});
+      current();
       file=compared=undefined;
       return command('/files','');
     }
     if(cmd==='/file-replace'){
       await scoped('file.replace',{fileId,baseDigest,expectedRevision:revision,text:exactText(arg)});
+      current();
       return open(fileId);
     }
     const rebase=cmd==='/file-rebase';
@@ -428,9 +523,11 @@ export function studioFiles(
       const review=compared!,merge=review.merge;
       if(!merge||arg==='confirm'&&!merge.staged)throw Error('Review the combined draft with /file-compare and /file-rebase preview.');
       const latest=await scoped('file.open',{fileId});
+      current();
       if(await currentTaskRevision()!==review.taskRevision||review!==compared||review.scope!==privateScope()||
         !latest.conflict||latest.fileId!==fileId||latest.baseDigest!==baseDigest||latest.revision!==revision||latest.draftRevision!==draftRevision)
         throw Error('The merge basis changed. Compare the current file again.');
+      current();
       if(arg==='preview'){
         printText('Combined draft',merge.text);
         for(const line of merge.diff.split('\n'))say(quoted(line).slice(1,-1));
@@ -450,8 +547,10 @@ export function studioFiles(
     }else text=exactText(arg);
     if(file.conflict&&!rebase)throw Error('Use /file-compare to review the changed snapshot.');
     const expectedTaskRevision=rebase?compared!.taskRevision:await currentTaskRevision();
+    current();
     compared=undefined;
     await scoped('file.saveDraft',{fileId,baseDigest,expectedRevision:draftRevision,expectedTaskRevision,text,...(rebase?{rebase:true}:{})});
+    current();
     return open(fileId);
   }
   function actions():Action[]{

@@ -2,9 +2,11 @@ import type {DatabaseSync} from 'node:sqlite';
 import {canonical,decode,digest,fail,isRecord,stale,type Data} from '../contracts.ts';
 import type {Source} from '../documents/model.ts';
 import {snapshotEvidenceId} from '../snapshot-evidence.ts';
+import {runnerAttemptWindow} from '../isolation/preparation.ts';
 import {assessRuntimeEvidence,reusedRunnerIdentities,runnerAttemptKey,runnerCheckIdentities,runnerIdentities,
   type RunnerIdentity} from '../isolation/runtime-evidence.ts';
 import {readCheckReport,retainedCheckReport} from './check-evidence.ts';
+import {portableResultRow,suppliedResultDigest} from './producer-result.ts';
 import {checkpoint} from './runner-checkpoint.ts';
 
 // Index explicit private saves, never reads. Only the original file contains
@@ -22,6 +24,7 @@ CREATE TABLE adaptive_runner_history (
 ) STRICT;`;
 
 type Report=ReturnType<typeof readCheckReport>;
+type Account={record:Data;reports:Report[]};
 type Claim={key:string;value:string};
 type Bindings={version:1;committed:boolean;identities:RunnerIdentity[];provisional:RunnerIdentity[]};
 type Provenance={source?:Source;reports:{fileId:string;source?:Source;claims:Claim[]}[];bindings?:Bindings};
@@ -61,13 +64,86 @@ function changedResult(reports:Report[]){
   return false;
 }
 
-function outsideAttempt(deliveryId:string,records:Data[],reports:Report[]){
-  let start=0,end=Infinity;
-  for(const {attempt,observations} of records){
-    start=Math.max(start,attempt.requestedAt);
-    for(const row of observations)if(row.kind==='effectCommitted')end=Math.min(end,row.observedAt);
+// Bind a commitment only to the complete selection saved alongside it. A
+// partial checkpoint, a sibling's reports or a later corroborating receipt
+// cannot establish which result the original observer meant to describe.
+function savedMismatch({record,reports}:Account,basis:()=>{createdAt:number;previous?:string}){
+  if(record.schemaVersion!==2)return false;
+  const committed:Data[]=record.observations.filter((row:Data)=>row.kind==='effectCommitted');
+  if(!committed.length)return false;
+  const {deliveryId,revision,packetDigest,policy,attempt}=record;
+  const current=reports.filter(report=>report.deliveryId===deliveryId);
+  if(!current.length)return false;
+  const {createdAt,previous}=basis();
+  if(attempt.requestedAt<createdAt)return false;
+  const {bundleDigest,manifestDigest}=current[0];
+  if(current.some(r=>r.revision!==revision||r.bundleDigest!==bundleDigest||r.manifestDigest!==manifestDigest))return false;
+  // A repaired trial omits the baseline and repeats each original failure
+  // in policy order. Original reports are not themselves producer rows.
+  const failed=new Set(reports.filter(r=>r.deliveryId===previous&&(r.stage==='candidate'||r.stage==='withheld'))
+    .flatMap(r=>r.checks.filter(c=>c.outcome==='failed').map(c=>c.checkId)));
+  const retest=[...policy.checks,...policy.withheld].filter(id=>failed.has(id));
+  if(previous&&!retest.length)return false;
+  const slots=(stage:string,ids:string[])=>ids.map(checkId=>({stage,checkId}));
+  const required=[...slots('baseline',previous?[]:policy.checks),...slots('candidate',policy.checks),
+    ...slots('withheld',policy.withheld),...slots('retest',retest)];
+  const selected=current.flatMap(({stage,observer,contentDigest,checks})=>
+    checks.map(check=>({...check,stage,observer,contentDigest})));
+  if(required.length!==selected.length)return false;
+  const checks=[];
+  for(const {stage,checkId} of required){
+    const row=selected.find(check=>check.stage===stage&&check.checkId===checkId);
+    if(!row)return false;
+    checks.push({stage,checkId,contentDigest:row.contentDigest});
   }
-  return end!==Infinity&&reports.some(r=>r.deliveryId===deliveryId&&r.checks.some(check=>check.observedAt<start||check.observedAt>end));
+  const completedAt=Math.min(...committed.map(row=>row.observedAt));
+  // Keep timing contradictions with checkTiming, including partial sets.
+  if(selected.some(row=>row.observedAt<attempt.requestedAt||row.observedAt>completedAt))return false;
+  const expected=suppliedResultDigest({schemaVersion:2,packetDigest,deliveryId,revision,manifestDigest,
+    bundleDigest,createdAt,toolchain:policy.toolchain,checks},attempt,selected.map(portableResultRow),completedAt);
+  return committed.some(row=>row.resultDigest!==expected);
+}
+
+function checkTiming(deliveryId:string,records:Data[],reports:Report[]){
+  let request=0,start=0,end=Infinity;
+  for(const {attempt,observations} of records){
+    request=Math.max(request,attempt.requestedAt);
+    for(const row of observations){
+      if(row.kind==='effectCommitted')end=Math.min(end,row.observedAt);
+      // The receipt itself may arrive after the checks. Only the supplied
+      // start time narrows the lower bound, never the observation time.
+      if(row.kind==='runtime')start=Math.max(start,row.runtime.startedAt);
+    }
+  }
+  // An uncommitted comparison without a runtime has no execution window.
+  // runnerDecision can still report stale or premature inputs as outside
+  // the attempt without treating those provisional reports as a conflict.
+  if(!start&&end===Infinity)return;
+  let outside=false;
+  for(const report of reports)if(report.deliveryId===deliveryId){
+    for(const check of report.checks){
+      // Even a partial runtime claim pins the start. Another receipt about
+      // cleanup can never resolve a check that predates that start.
+      if(check.observedAt<start)return 'check_before_runtime_start';
+      if(check.observedAt<request||check.observedAt>end)outside=true;
+    }
+  }
+  if(outside)return 'outside_commit_window';
+}
+
+// The manifest budgets one step per stage/check slot, including a separate
+// retest. Use only reported final results as a floor. Legacy records and
+// earlier trial reports cannot increase the count for this attempt.
+function tooFewSteps(deliveryId:string,runtime:ReturnType<typeof assessRuntimeEvidence>,accounts:Account[],linked:Report[]=[]){
+  if(runtime.status!=='reported'||runtime.stopReason!=='completed'||!runtime.usage)return false;
+  const current=accounts.filter(({record})=>(record.resultVersion??record.schemaVersion)===2);
+  if(!current.some(({record})=>record.observations.some((row:Data)=>row.kind==='runtime'&&row.runtime.usage)))return false;
+  const slots=new Set<string>();
+  for(const {deliveryId:trial,stage,checks} of [...current.flatMap(item=>item.reports),...linked]){
+    if(trial!==deliveryId)continue;
+    for(const check of checks)if(check.outcome==='passed'||check.outcome==='failed')slots.add(stage+'/'+check.checkId);
+  }
+  return runtime.usage.steps<slots.size;
 }
 
 function insert(db:DatabaseSync,scope:string[],deliveryId:string,revision:string,key:string,fileId:string,
@@ -255,6 +331,16 @@ export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
   function inventory(deliveryId:string,revision:string,current?:{record:Data;reports:Report[]}){
     const all=entries(deliveryId,revision);
     const cache=new Map<string,Report>(),loaded=new Map<Entry,ReturnType<typeof read>>();
+    let basis:{createdAt:number;previous?:string}|undefined;
+    function resultBasis(){
+      if(!basis){
+        const row=db.prepare("SELECT created_at,json_extract(body,'$.repair.previousDeliveryId') AS original FROM adaptive_delivery_events WHERE "+where)
+          .get(...scope,deliveryId,Number(revision));
+        if(!row)stale();
+        basis={createdAt:Number(row.created_at),...(typeof row.original==='string'&&{previous:row.original})};
+      }
+      return basis;
+    }
     function authorized(entry:Entry){
       if(!loaded.has(entry))loaded.set(entry,read(deliveryId,revision,entry,cache));
       return loaded.get(entry);
@@ -277,7 +363,8 @@ export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
     const committed=new Set(indexed.filter(row=>row.pins.committed).map(row=>row.key));
     const claims=indexed.map(({key,pins})=>({attemptKey:key,identities:
       committed.has(key)?[...pins.identities,...pins.provisional]:pins.identities}));
-    return {all,authorized,unavailable,claims,reused:reusedRunnerIdentities(claims)};
+    return {all,authorized,unavailable,claims,reused:reusedRunnerIdentities(claims),
+      mismatch:(account:Account)=>savedMismatch(account,resultBasis)};
   }
   function append(saved:Data,reviewed:Data,resolve:(id:string)=>Source){
     const {deliveryId,revision,attempt,evidenceFileIds}=reviewed;
@@ -297,7 +384,7 @@ export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
   }
   function selection(deliveryId:string,revision:string,files:string[],records:()=>Report[],attemptKey?:string):Block|undefined{
     if(!files.length&&!attemptKey)return;
-    const {all,authorized,unavailable,claims:identities,reused}=inventory(deliveryId,revision);
+    const {all,authorized,unavailable,claims:identities,reused,mismatch}=inventory(deliveryId,revision);
     if(unavailable)return 'unavailable';
     if(!all.length)return;
     const supplied=records().filter(r=>r.deliveryId===deliveryId);
@@ -310,38 +397,54 @@ export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
     const checks=new Set(runnerCheckIdentities(deliveryId,supplied).map(row=>row.hash));
     for(const group of identities)if(group.identities.some(row=>checks.has(row.hash)))implicated.add(group.attemptKey);
     if(attemptKey)implicated.add(attemptKey);
-    const grouped=new Map<string,{records:Data[];reports:Report[]}>();
+    const grouped=new Map<string,Account[]>();
     for(const entry of all){
       if(!implicated.has(entry.key))continue;
       const saved=authorized(entry);
       if(!saved)return 'unavailable';
-      const group:{records:Data[];reports:Report[]}=grouped.get(entry.key)??{records:[],reports:[]};
-      group.records.push(saved.record);
-      group.reports.push(...saved.reports);
+      const group=grouped.get(entry.key)??[];
+      group.push(saved);
       selected.push(...entry.provenance.reports.flatMap(r=>r.claims));
       grouped.set(entry.key,group);
     }
-    if(attemptKey)grouped.get(attemptKey)?.reports.push(...supplied);
     if(changedReceipt(selected))return 'conflict';
     let blocked:Block|undefined;
     for(const [key,group] of grouped){
-      const coverage=runtimeCoverage(group.records);
-      if(reused.has(key)||coverage.runtimeEvidence.status==='conflict'||contradictions(group.records).length||
-        changedResult(group.reports)||outsideAttempt(deliveryId,group.records,group.reports))return 'conflict';
+      const linked=key===attemptKey?supplied:[];
+      const records=group.map(item=>item.record),reports=[...group.flatMap(item=>item.reports),...linked];
+      const coverage=runtimeCoverage(records);
+      if(reused.has(key)||coverage.runtimeEvidence.status==='conflict'||contradictions(records).length||
+        changedResult(reports)||checkTiming(deliveryId,records,reports)||
+        tooFewSteps(deliveryId,coverage.runtimeEvidence,group,linked)||group.some(mismatch))return 'conflict';
       if(coverage.runtimeBlock)blocked='runtime';
     }
     return blocked;
   }
-  function describe(fileId:string,record:Data){
+  // Only summarize a checkpoint after read() has revalidated both the
+  // checkpoint and every report. Count the supplied observations without
+  // inferring an effect from a saved state or combining sibling accounts.
+  function describe(fileId:string,record:Data,checkpointDigest:string,now:number){
     const {attemptId,epoch,state,requestedAt}=record.attempt;
-    return {fileId,version:record.schemaVersion,observations:record.observations.length,
+    const reportedReceipts:Record<string,number>={admissionDenied:0,effectCommitted:0,noEffectFinal:0,runtime:0};
+    let attemptWindow=runnerAttemptWindow(requestedAt,now);
+    for(const row of record.observations){
+      if(!isRecord(row)||typeof row.kind!=='string'||!Object.hasOwn(reportedReceipts,row.kind)||!Number.isSafeInteger(row.observedAt)||
+          row.observedAt<requestedAt){
+        attemptWindow='unavailable';
+        break;
+      }
+      reportedReceipts[row.kind]++;
+      if(attemptWindow==='within_window'&&row.observedAt>now)attemptWindow='future';
+    }
+    return {fileId,checkpointDigest,attemptWindow,...(attemptWindow!=='unavailable'&&{reportedReceipts}),
+      version:record.schemaVersion,observations:record.observations.length,
       selectedReports:record.evidenceFileIds.length,attemptId,epoch,state,requestedAt};
   }
   function list(deliveryId:string,revision:string){
-    const cache=new Map<string,Report>();
+    const cache=new Map<string,Report>(),now=Date.now();
     return entries(deliveryId,revision).flatMap(entry=>{
       const saved=read(deliveryId,revision,entry,cache);
-      return saved?[describe(entry.fileId,saved.record)]:[];
+      return saved?[describe(entry.fileId,saved.record,entry.hash,now)]:[];
     });
   }
   function reconcile(result:Data,supplied:Report[],evidenceBlock?:Block):Data{
@@ -351,9 +454,10 @@ export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
     const related=index.all.filter(entry=>!entry.key||entry.key===key);
     const visible=related.flatMap(entry=>{
       const saved=index.authorized(entry);
-      return saved?[{fileId:entry.fileId,...saved,claims:entry.provenance.reports.flatMap(r=>r.claims)}]:[];
+      return saved?[{fileId:entry.fileId,hash:entry.hash,...saved,claims:entry.provenance.reports.flatMap(r=>r.claims)}]:[];
     });
-    const checkpoints=visible.map(({fileId,record})=>describe(fileId,record));
+    const now=Date.now();
+    const checkpoints=visible.map(({fileId,record,hash})=>describe(fileId,record,hash,now));
     const prior=visible.map(item=>item.record),records=[result,...prior];
     const reports=[...supplied,...visible.flatMap(item=>item.reports)];
     const reasons=contradictions(records);
@@ -362,29 +466,44 @@ export function runnerHistory(db:DatabaseSync,scope:string[],ctx:Data){
     const coverage=runtimeCoverage(records);
     const {runtimeEvidence}=coverage;
     if(runtimeEvidence.status==='conflict')reasons.push(...runtimeEvidence.issues);
+    const timing=checkTiming(deliveryId,records,reports);
+    const mismatch=visible.some(index.mismatch);
+    const undercount=tooFewSteps(deliveryId,runtimeEvidence,[{record:result,reports:supplied},...visible]);
+    if(timing==='check_before_runtime_start')reasons.push(timing);
+    if(undercount)reasons.push('reported_steps_below_completed_checks');
     const receipts=[...supplied.flatMap(claims),...visible.flatMap(item=>item.claims)];
-    if(evidenceBlock==='conflict'||changedReceipt(receipts)||changedResult(reports))reasons.push('report_conflict');
+    // A commitment and a check outside its bounds contradict even before
+    // the first save. Do not wait for selection() to rediscover this on
+    // reopen, or let a partial runtime hide the conflict.
+    if(timing==='outside_commit_window'||mismatch||changedReceipt(receipts)||changedResult(reports)||
+       evidenceBlock==='conflict'&&timing!=='check_before_runtime_start'&&!undercount)
+      reasons.push('report_conflict');
     if(index.unavailable||visible.length!==related.length||evidenceBlock==='unavailable')reasons.push('history_unavailable');
     const status=reasons.includes('history_unavailable')?'unavailable':reasons.length?'conflict':'consistent';
     const attemptHistory={version:1,status,checkpointCount:checkpoints.length,reasons,checkpoints};
     // Never let a transient observation repair an incomplete saved history
     // for just one review. A later review must be able to revalidate it.
-    const runtimeBlock=coverage.runtimeBlock??(prior.length&&runtimeCoverage(prior).runtimeBlock?
-      {issues:['save_required'],message:'Save the supplemental runtime evidence for this same attempt, then reopen the saved checkpoint before continuing. Do not retry.'}:
-      evidenceBlock==='runtime'?{issues:['linked_runtime'],message:historyMessage('runtime')}:undefined);
+    // Supplementing the runtime cannot resolve contradictory or missing
+    // history, or move a check into the reported execution window.
+    let {runtimeBlock}=coverage;
+    if(!runtimeBlock&&status==='consistent'){
+      if(prior.length&&runtimeCoverage(prior).runtimeBlock)
+        runtimeBlock={issues:['save_required'],message:'Save the supplemental runtime evidence for this same attempt, then reopen the saved checkpoint before continuing. Do not retry.'};
+      else if(evidenceBlock==='runtime')runtimeBlock={issues:['linked_runtime'],message:historyMessage('runtime')};
+    }
     const {expectedResultDigest,next,...facts}:Data={...result,runtimeEvidence,...(runtimeBlock&&{runtimeBlock})};
     if(status==='consistent'){
       if(runtimeBlock)return {...facts,attemptHistory,resultStatus:'runtime_blocked',
         gaps:[...result.gaps,runtimeBlock.message],next:{action:'inspect_runtime',message:runtimeBlock.message}};
-      // Completion is not part of the result digest. A later observer
-      // cannot make an earlier, impossible completion time fit the checks.
-      if(result.resultStatus==='matched'&&outsideAttempt(deliveryId,records,reports)){
-        return {...facts,attemptHistory,resultStatus:'outside_attempt',next:{action:'check_result',
-          message:'A saved or selected report falls outside this attempt. Compare the original request and completion times.'}};
-      }
       return {...result,runtimeEvidence,attemptHistory};
     }
-    const conflict=status==='conflict',message=historyMessage(status);
+    const conflict=status==='conflict',message=conflict&&timing==='check_before_runtime_start'?
+      'A check predates the reported runtime start for this attempt. Compare the original timestamps. Do not retry.':
+      conflict&&timing==='outside_commit_window'?
+      'A check falls before the request or after the reported completion. Compare the original timestamps. Do not retry.':
+      conflict&&mismatch?
+      'A saved result digest differs from the complete check reports selected with it. Inspect the original receipts. Do not retry.':
+      historyMessage(status);
     // Bind an explicit conflict save to the exact overlap. Do not include
     // unrelated attempts or return another attempt's identities to a client.
     const overlap:string[]=[];

@@ -186,6 +186,27 @@ test('a checkpoint and a source fragment stay bound across delayed model handoff
   assert.equal(checked.text,'limit = 4\n');
   assert.equal((await call('file.open',{...focus,fileId:target.fileId})).text,target.text);
 
+  // A pair of normal-sized files can overflow the compact comparison.
+  // Only the larger connected contract can carry it, using its own exact grant.
+  const candidate='limit = 4\n'+'# Keep the comparison private.\n'.repeat(204);
+  const extended={text:'Review both files.',revision:routeRevision,context:target.text,critique:{version:2,candidate}};
+  const priorCount=ledger.length;
+  await assert.rejects(reviewSource('code',files,{...extended,critique:{version:1,candidate}}));
+  await assert.rejects(reviewSource('code',files,{...extended,critique:{version:3,candidate}}));
+  await assert.rejects(reviewSource('code',files,{...extended,critique:{version:2,candidate:'x'.repeat(12001)}}));
+  await assert.rejects(reviewSource('code',files,{...extended,critique:{version:2,candidate:'\t'.repeat(12000)}}));
+  await assert.rejects(post('voice/code',extended,routeRevision));
+  assert.equal(ledger.length,priorCount);
+  const compact={...extended,critique:{version:1,candidate:'🌱'.repeat(3500)}};
+  assert.equal((await sendCode(await reviewSource('code',files,compact),compact)).kind,'candidate_review');
+  await assert.rejects(reviewSource('code',files,{...extended,critique:{version:2,candidate:'🌱'.repeat(6001)}}));
+  const biggerGrant=await reviewSource('code',files,extended);
+  const accepted=await sendCode(biggerGrant,extended);
+  assert.equal(accepted.kind,'candidate_review');
+  assert.equal(JSON.parse(ledger.at(-1)!.input.text).candidate,candidate);
+  await assert.rejects(sendCode(biggerGrant,extended));
+  assert.equal((await call('file.open',{...focus,fileId:target.fileId})).text,target.text);
+
   const arm=()=>{
     entered=Promise.withResolvers<void>();release=Promise.withResolvers<void>();
   };

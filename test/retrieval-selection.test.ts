@@ -29,7 +29,8 @@ test('only aliases and approved excerpts enter the prompt, only local IDs leave 
   assert.deepEqual(JSON.parse(selectionPrompt(question,shown).text),{question,passages:[
     {id:'p1',text:shown[0].text},{id:'p2',text:shown[1].text}]});
   assert.deepEqual(parseSelection('{"version":1,"ids":["p2","p1"]}',shown),['private-91','private-90']);
-  assert.deepEqual(parseSelection('{"ids":[],"version":1}',shown),[]);
+  for(const version of ['1','1.0','1e0','10e-1'])
+    assert.deepEqual(parseSelection('{"ids":[],"version":'+version+'}',shown),[]);
 });
 
 test('unsafe or oversized requests and ambiguous or excessive source lists are refused',()=>{
@@ -47,6 +48,7 @@ test('unsafe or oversized requests and ambiguous or excessive source lists are r
 test('invalid model output never becomes an abstention or a usable selection',()=>{
   const four=[...shown,row('more','additional data'),row('last','final data')];
   for(const raw of ['', '[]','null','{"version":2,"ids":[]}', '{"version":1,"ids":[],"tool":"send"}',
+    '{"version":1.00000000000000001,"ids":[]}', '{"version":0.99999999999999999,"ids":[]}',
     '{"version":1,"ids":["p2"],"\\u0069ds":[]}', '{"version":1,"ids":["p1","p1"]}',
     '{"version":1,"ids":["private-90"]}', '{"version":1,"ids":["p5"]}', '{"version":1,"ids":[1]}',
     '{"version":1,"ids":["p1","p2","p3","p4"]}', ' '.repeat(1600)+'{"version":1,"ids":[]}'])

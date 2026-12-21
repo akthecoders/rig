@@ -6,6 +6,73 @@ private func branchNumber(_ row:Record,_ key:String,in range:ClosedRange<Int>) -
     return n
 }
 
+// Keep the comparison tied to the exact private delivery and both selected
+// citations. No job names or provider response text enter the read permission.
+struct BranchReadbackEvidence:Equatable {
+    let reviewedCount:Int
+    let ciStatus:String
+    let evidenceAt, expiresAt:Date
+    private let identity:[String]
+
+    init?(_ report:Record, draft:Record, input:PullReadbackInput, now:Date = .now) {
+        let patch = input.patch, bundle = draft.obj("bundle"), citations = report.obj("citations")
+        let ci = report.obj("ci"), target = ci.obj("target"), tips = ci.obj("branchTips")
+        let status = ci.str("status"), checks = ci.rows("checks")
+        func flag(_ row:Record,_ key:String,_ expected:Bool) -> Bool {
+            guard let n = row[key] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }
+            return n.boolValue == expected
+        }
+        guard let active = SelectedCheckoutPatch(draft,taskRevision:patch.taskRevision,generation:patch.generation),
+              active.identity == patch.identity, report.int("schemaVersion") == 3,
+              report.str("verification") == "supplied_snapshots_only", flag(report,"executionAllowed",false),
+              flag(report,"applicationAllowed",false), (report["effects"] as? [Any])?.isEmpty == true,
+              report.str("deliveryId") == patch.id, report.str("revision") == patch.revision,
+              report.str("bundleDigest") == patch.digest, let grant = patch.files.first?.obj("source"),
+              input.policy.matches(citations.obj("policy"),session:input.session,grant:grant),
+              input.pipeline.matches(citations.obj("pipeline"),session:input.session,grant:grant),
+              ci.str("origin") == "supplied_snapshot", flag(ci,"coverageComplete",true),
+              target.str("provider") == "github", target.str("repository") == patch.repository,
+              target.str("base") == patch.base, target.str("head") == patch.head,
+              ["baseDigest","headDigest"].allSatisfy({ key in
+                  let value = bundle.str(key)
+                  return value.range(of:#"^[a-f0-9]{64}\z"#,options:.regularExpression) != nil && target.str(key) == value
+              }), ["accountId","repoId","pullRequestId"].allSatisfy({ DirectResearchTarget.identifier(target.str($0)) != nil })
+        else { return nil }
+        let commits = [target.str("baseCommit"),target.str("headCommit")]
+        guard commits[0] != commits[1], commits[0].count == commits[1].count,
+              commits.allSatisfy({ value in
+                  value.range(of:#"^(?:[a-f0-9]{40}|[a-f0-9]{64})\z"#,options:.regularExpression) != nil &&
+                      value.contains { $0 != "0" }
+              }), tips.str("origin") == "supplied_snapshot", tips.str("source") == "branch_ref",
+              tips.str("status") == "reported_match", let inventory = try? ResearchResourceList.date(ci,"observedAt"),
+              let base = try? ResearchResourceList.date(tips,"baseObservedAt"),
+              let head = try? ResearchResourceList.date(tips,"headObservedAt"),
+              min(base,head) >= inventory, max(base,head) <= now, now.timeIntervalSince(inventory) < 86_400,
+              (1...32).contains(checks.count), ["reported_pass","reported_fail","needs_review"].contains(status),
+              (status == "reported_fail") == checks.contains(where:{ $0.str("status") == "reported_failed" }),
+              status != "reported_pass" || checks.allSatisfy({ $0.str("status") == "reported_passed" }) else { return nil }
+        var names = Set<String>()
+        for check in checks {
+            let name = check.str("name")
+            let key = name.precomposedStringWithCompatibilityMapping.lowercased()
+                .split(whereSeparator:\.isWhitespace).joined(separator:" ")
+            guard !key.isEmpty, name == name.trimmingCharacters(in:.whitespacesAndNewlines),
+                  name.unicodeScalars.count <= 120, name.range(of:#"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"#,options:.regularExpression) == nil,
+                  names.insert(key).inserted, ["reported_passed","reported_failed","reported_rerun"].contains(check.str("status"))
+            else { return nil }
+        }
+        identity = input.identity
+        reviewedCount = checks.count
+        ciStatus = status == "reported_pass" && draft.obj("ci").str("status") == "reported_fail" ? "needs_review" : status
+        evidenceAt = max(base,head)
+        expiresAt = inventory.addingTimeInterval(86_400)
+    }
+
+    func current(_ input:PullReadbackInput,now:Date = .now) -> Bool {
+        input.identity == identity && now >= evidenceAt && now < expiresAt
+    }
+}
+
 struct BranchReadbackTarget:Equatable {
     let project,branch:String
     let port:Int
@@ -43,20 +110,21 @@ struct BranchReadbackReview {
     let target:BranchReadbackTarget
     let token:String
     let expiry:Date
-    private let identity:[String]
+    let evidence:BranchReadbackEvidence
 
     init(_ reply:Record,input:PullReadbackInput,port:Int,now:Date = .now) throws {
+        guard let basis = input.branchEvidence, basis.current(input,now:now) else { throw BridgeError.failed }
+        evidence = basis
         target = try BranchReadbackTarget(reply,input:input,port:port,field:"branchToken")
         token = reply.str("branchToken")
         expiry = try ResearchResourceList.date(reply,"expiresAt")
-        identity = input.identity
         guard UUID(uuidString:token)?.uuidString.lowercased() == token,
               expiry > now, expiry.timeIntervalSince(now) <= 60,
               input.patch.reviewExpiry.map({ $0 > now }) ?? true else { throw BridgeError.failed }
     }
 
     func readFields(_ input:PullReadbackInput,now:Date = .now) -> Record? {
-        guard identity == input.identity, now < expiry,
+        guard input.branchEvidence == evidence, evidence.current(input,now:now), now < expiry,
               input.patch.reviewExpiry.map({ $0 > now }) ?? true else { return nil }
         return input.fields.plus(["branchToken":token])
     }
@@ -104,8 +172,9 @@ struct BranchReadbackResult {
               branchNumber(row,"version",in:1...1) == 1, row.str("origin") == "supplied_relay",
               denied.allSatisfy({ flag($0) == false }), (row["effects"] as? [Any])?.isEmpty == true,
               (1...512).contains(row.str("reason").utf8.count),
-              ["reported_pass","reported_fail","needs_review"].contains(ciStatus),
-              let expected = branchNumber(row,"reviewedCount",in:1...32) else { throw BridgeError.failed }
+              ciStatus == review.evidence.ciStatus,
+              let expected = branchNumber(row,"reviewedCount",in:1...32), expected == review.evidence.reviewedCount
+        else { throw BridgeError.failed }
         reviewedCount = expected
         var time:Date?
         var moved:Bool?
@@ -114,7 +183,7 @@ struct BranchReadbackResult {
         var inventory:Counts?
         if row["observedAt"] != nil {
             let observedAt = try ResearchResourceList.date(row,"observedAt")
-            guard observedAt <= now, now.timeIntervalSince(observedAt) <= 60,
+            guard observedAt >= review.evidence.evidenceAt, observedAt <= now, now.timeIntervalSince(observedAt) <= 60,
                   let changed = flag("baseMoved") else { throw BridgeError.failed }
             time = observedAt
             moved = changed

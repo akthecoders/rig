@@ -55,6 +55,56 @@ test('monitoring import selects one observation, strips private fields and fails
   }
 });
 
+test('sample projection never rounds a timestamp, duration or version into eligibility',()=>{
+  const original=JSON.parse(raw),row=original.prometheus.response.data.result[0];
+  const token=String(row.value[0]);
+  const input=JSON.stringify(original);
+  assert.equal(input.split(token).length,2);
+  const positive=input.replace(token,token+'.0010');
+  const projected=incidentEnvelope(positive);
+  assert.match(projected.data.inputs[1].text,/\.001Z/);
+  assert.deepEqual(incidentEnvelope(input.replace(token,token+'001e-3')),projected);
+  for(const other of [input.replace(token,token+'.00100000001'),input.replace('"version":1','"version":1.0000000000000001'),
+    input.replace('"maxAgeSeconds":300','"maxAgeSeconds":300.00000000000001')])
+    assert.throws(()=>incidentEnvelope(other),/precision/);
+  for(const key of ['values','histogram','histograms'])assert.throws(()=>parse(b=>{
+    b.prometheus.response.data.result[0][key]=[];
+  }));
+});
+
+test('labeled incident evidence requires consistent event references and exact selected numbers',async()=>{
+  const {enrolledProviderObservations}=await import('../src/provider-intake.ts');
+  const {decodeObservation}=await import('../src/contracts.ts');
+  const at='2026-12-20T08:00:00.123Z',source='urn:rig:pagerduty:PSVC001',occurrence='QINC001';
+  const event={id:'EV01',event_type:'incident.triggered',resource_type:'incident',occurred_at:at,
+    data:{id:occurrence,type:'incident',status:'triggered',service:{id:'PSVC001',type:'service_reference'}}};
+  const common={at,source,occurrence,windowSeconds:60};
+  const metric={...common,kind:'metrics',metric:'queue_depth',id:'depth',value:6,samples:10,
+    baseline:{at:'2026-12-20T07:55:00Z',windowSeconds:60,value:0,samples:4}};
+  const log={...common,kind:'logs',id:'errors',count:0,pattern:'error'};
+  const value={version:2,instance:'west',webhook:{event},evidence:[metric,log]};
+  const text=JSON.stringify(value);
+  const read=(raw:string)=>{
+    const {input,exact}=decodeObservation(raw);
+    return enrolledProviderObservations('pagerduty-v3',input,{purpose:'incident',source,instance:'west',
+      type:'incident.triggered',evidence:['metrics','logs']},exact);
+  };
+  assert.equal(read(text).observations.length,3);
+  const linked=structuredClone<Data>(value);
+  linked.webhook.event.data.self='https://api.pagerduty.com/incidents/'+occurrence;
+  assert.deepEqual(read(JSON.stringify(linked)),read(text));
+  for(const [valid,bad] of [['"version":2','"version":2.00000000000000001'],['"samples":10','"samples":10.00000000000000001'],
+    ['"value":0','"value":1e-500'],['"count":0','"count":1e-500'],['"windowSeconds":60','"windowSeconds":60.000000000000001']]){
+    assert.throws(()=>read(text.replace(valid,bad)),/precision/);
+  }
+  for(const field of ['service_id','incident_id','resource_id']){
+    const copy=structuredClone<Data>(value);
+    copy.webhook.event[field]='OTHER';
+    assert.throws(()=>read(JSON.stringify(copy)));
+  }
+  assert.throws(()=>read(JSON.stringify(linked).replace('api.pagerduty.com','api.eu.pagerduty.com')));
+});
+
 test('real CLI output reaches only an enrolled loopback incident, with one diagnosis for duplicate delivery',async t=>{
   const run=cli(raw);
   assert.equal(run.status,0,run.stderr);

@@ -111,7 +111,8 @@ test('Rig entry points · terminal, stdin Mac transport, abrupt restart and rece
     const local=run('open Dispatch carrier','/open 1','/help','/docs','/read','/design');
     assert.match(local,/Only one notification/);
     assert.match(local,/needs the matching fictional Relay task/);
-    assert.doesNotMatch(local,/\/try exponential|\/design|\/update|\/plan|\/who|\/catalog|\/read/);
+    assert.match(local,/\/updates\s+Unread incidents/);
+    assert.doesNotMatch(local,/\/(?:try exponential|design|update|plan|who|catalog|read)\b/);
     const change=run('open Dispatch carrier','/open 1','/preferences learn on',
       '/file-import ticket ["spec/brief","Accept up to 6 MB"]',
       '/file-import contract ["spec/current","Maximum upload 2 MiB"]',

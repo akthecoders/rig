@@ -1,4 +1,5 @@
 import {relayBytes} from './relay.ts';
+import {preserveConnectorPause} from '../connector-pacing.ts';
 import {decodeProvider, digest, fail, isRecord, only} from '../contracts.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
@@ -232,7 +233,8 @@ export function comparePrometheus(review:PrometheusQuery, input:unknown, now=Dat
 
 export async function readPrometheus(review:PrometheusQuery, abort?:AbortSignal):Promise<PrometheusReading> {
   const start = Date.now(), query = verified(review,start);
-  const timeout = AbortSignal.timeout(Math.min(4000,query.to+lifetime-start));
+  const budget = Math.min(4000,query.to+lifetime-start), deadline = performance.now()+budget;
+  const timeout = AbortSignal.timeout(budget);
   const signal = abort ? AbortSignal.any([abort,timeout]) : timeout;
   try {
     signal.throwIfAborted();
@@ -249,8 +251,10 @@ export async function readPrometheus(review:PrometheusQuery, abort?:AbortSignal)
     if (now < start) malformed();
     const reading = comparePrometheus(query,input,now);
     signal.throwIfAborted();
+    if (performance.now()>=deadline) malformed();
     return reading;
-  } catch {
+  } catch (error) {
+    preserveConnectorPause(error,signal);
     fail(503,'The local relay did not supply a complete, safe Prometheus reading for the reviewed window.');
   }
 }

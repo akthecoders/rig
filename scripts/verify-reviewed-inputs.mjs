@@ -57,6 +57,25 @@ export async function verifyInputs({assignment,origin,key,project,openBrowser,ca
     await file('model-critique');await file('model-check');
     await page.locator('[data-file-model]').getByText(/Chat review ·/).waitFor();
     assert.equal(sent.length,3);
+    // An unavailable destination cannot silently reuse the previous
+    // recipient or leave a stale proposal on screen.
+    const statusUrl=origin+'/api/provider-status';
+    let refused=0;
+    const refuse=route=>{refused++;return route.fulfill({status:503,json:{error:'Review service unavailable.'}})};
+    await page.route(statusUrl,refuse);
+    await file('model-revise');
+    await page.locator('[data-file-act="model-start"]').first().waitFor();
+    assert.equal(await page.locator('[data-file-review]').count(),0);
+    assert.equal(refused,1);
+    const initialStatus=page.waitForResponse(response=>response.url()===statusUrl&&response.status()===503);
+    await file('model-start');await initialStatus;
+    await page.locator('[data-file-act="model-start"]:enabled').first().waitFor();
+    assert.equal(await page.locator('[data-model-instruction]').count(),0);
+    assert.equal(refused,2);
+    await page.unroute(statusUrl,refuse);
+    assert.equal(sent.length,3);
+    await file('model-start');
+    await page.locator('[data-model-instruction]').waitFor();
     await file('model-cancel');
     assert.equal((await call('file.open',{...scope,fileId})).text,original);
 

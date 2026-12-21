@@ -104,13 +104,29 @@ struct PagerReview {
         guard baseline.receivedAt <= now, now < expiresAt, expiresAt - now <= 60_000 else { return nil }
         return ["basis":basis,"pagerToken":token]
     }
-    func matches(_ snapshot:IncidentInvestigationSnapshot) -> Bool {
+    func matches(_ snapshot:IncidentInvestigationSnapshot, history:[Record] = []) -> Bool {
         let pages = snapshot.timeline.filter { $0.kind == "pager" }
-        return snapshot.basis == basis && expiresAt <= (snapshot.validUntil ?? Int.max) &&
-            pages.allSatisfy { !$0.conflict && $0.state != .excluded && $0.state != .received } &&
-            pages.first?.state == .latest && pages.first?.reportedAt == baseline.reportedAt &&
-            pages.last?.reportedAt == baseline.firstReportedAt &&
-            pages.map(\.receivedAt).max() == baseline.receivedAt
+        guard snapshot.basis == basis, expiresAt <= (snapshot.validUntil ?? Int.max),
+              pages.first?.reportedAt == baseline.reportedAt, pages.last?.reportedAt == baseline.firstReportedAt,
+              pages.map(\.receivedAt).max() == baseline.receivedAt else { return false }
+        var prior:PagerInstant?
+        for page in pages {
+            guard !page.conflict, page.state == (prior == nil ? .latest : .superseded),
+                  page.freshness == "recent" || page.freshness == "historical",
+                  let at = page.reportedAt, let time = try? PagerInstant(at), time.by(page.receivedAt)
+            else { return false }
+            if let prior, time >= prior { return false }
+            prior = time
+        }
+        // History is receipt-ordered and capped. Check any retained endpoint
+        // transitions by identity, without assuming the newest arrival is latest.
+        return history.allSatisfy { row in
+            let at = row.str("reportedAt"), transition = row.str("transition")
+            guard pages.contains(where:{ $0.reportedAt == at && $0.fileIds.contains(row.str("fileId")) })
+            else { return false }
+            return (at != baseline.firstReportedAt || transition == "incident.triggered") &&
+                (at != baseline.reportedAt || transition == "incident." + baseline.reportedStatus)
+        }
     }
 }
 
@@ -239,6 +255,10 @@ struct PagerRead:View {
               model.work.str("reference").hasPrefix("PD-") else { return nil }
         return IncidentReadScope(model,snapshot,kind:.pager)
     }
+    private func matches(_ review:PagerReview) -> Bool {
+        let history = model.checkpoint.obj("incoming").obj("providerHistory").rows("observations")
+        return review.matches(snapshot,history:history)
+    }
 
     private func start(_ permission:PagerReview? = nil) {
         guard selection == .pager, let pinned = scope, pinned == state.scope, state.pending == nil,
@@ -246,7 +266,7 @@ struct PagerRead:View {
         let fields:Record
         if let permission {
             guard state.confirmed, state.review?.token == permission.token, state.window?.current == true,
-                  permission.target == target, permission.basis == pinned.basis, permission.matches(snapshot),
+                  permission.target == target, permission.basis == pinned.basis, matches(permission),
                   let request = permission.readFields(now:metricTime()) else { state.invalidate(); return }
             fields = request
         } else {
@@ -260,7 +280,8 @@ struct PagerRead:View {
         state.pending = Task { @MainActor in
             @MainActor func current() -> Bool {
                 !Task.isCancelled && state.generation == generation && scope == pinned && state.scope == pinned &&
-                    selection == .pager && state.target == target && state.window?.current != false
+                    selection == .pager && state.target == target && state.window?.current != false &&
+                    (permission.map { matches($0) } ?? true)
             }
             defer {
                 if state.generation == generation {
@@ -279,16 +300,16 @@ struct PagerRead:View {
                     guard current() else { return }
                     let now = metricTime()
                     let review = try PagerReview(reply,target:target,basis:pinned.basis,now:now)
-                    guard review.matches(snapshot) else { throw BridgeError.failed }
+                    guard matches(review) else { throw BridgeError.failed }
                     state.window = PagerWindow(review,now:now)
                     state.review = review
                 }
             } catch {
                 guard current() else { return }
                 state.invalidate()
-                state.note = permission == nil ?
+                state.note = connectorPauseMessage(error) ?? (permission == nil ?
                     "Check the enrolled relay and original PagerDuty trigger. Refresh the incident before another review." :
-                    "The GET may have reached the relay. No comparison is available. Review again for another read."
+                    "The GET may have reached the relay. No comparison is available. Review again for another read.")
             }
         }
     }

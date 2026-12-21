@@ -283,6 +283,7 @@ struct DeliveryCorrelationView: View {
            fields != nil, let policy = selection.policy, let pipeline = selection.pipeline {
             let scope = authority, pin = token, choice = selection, versions = observedFiles, ids = relevantIDs
             let input = PullReadbackInput(patch:patch,policy:policy,pipeline:pipeline,session:c.model.session)
+                .withBranchEvidence(comparison?.choice == choice ? comparison?.report : nil,draft:draft)
             Divider()
             PullReadbackView(c:c,input:input) {
                 let now = observedFiles

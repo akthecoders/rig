@@ -49,7 +49,15 @@ function namedControls(client,path,source){
   }
   if(client==='Web')names.push(...select(source,/\b(?:action|cmd|act)\s*===\s*['"]([a-z][\w.-]*)['"]/g),
     ...select(source,/\b(?:command|cmd)\(['"]([a-z][\w.-]*)['"]/g));
-  if(client==='Managed')names.push(...select(source,/['"]((?:intake|actions|runs|reviews)\/[a-z]+)['"]/g));
+  if(client==='Web')names.push(...select(source,/data-ad-(?:action|form)=["']([a-z][\w.-]*)["']/g));
+  if(client==='Rig for Mac'){
+    // Include each literal branch of a ternary identifier, including
+    // multiline nested choices. Keep interpolated identifiers named too.
+    for(const site of source.matchAll(/\.accessibilityIdentifier\(([^()]*\?[^()]*)\)/g))
+      names.push(...select(site[1],/"(rig\.[\w.-]+)"/g));
+  }
+  if(path==='scripts/web.ts')names.push(...select(source,/['"](\/api\/[a-z-]+)['"]/g));
+  if(client==='Managed')names.push(...select(source,/['"]((?:intake|actions|runs|reviews|work)\/[a-z]+)['"]/g));
   return names;
 }
 for(const [client,files] of Object.entries(contexts)){
@@ -64,6 +72,17 @@ for(const [client,files] of Object.entries(contexts)){
       client==='CLI'?select(text,/(?:case |q.op===|op===)'([a-z][\w.-]+)'/g):
       client==='Document editor'?[]:
       select(text,/(?:case |action===|route===|operation===|url===|kind===|path===)'([/\w.-]+)'/g);
+    if(path==='ui/workspace/playbooks.js'){
+      // Numbered decisions use a shared button renderer. Enumerate its
+      // reviewed table, so a new decision requires its own classification.
+      const definition=text.match(/const decisions=\{([^}]+)\}/)?.[1];
+      assert(definition&&text.includes("t.btn('playbook-'+mode,decisions[mode]"));
+      const verbs=definition.split(',').map(pair=>pair.match(/^([a-z]+):'/)?.[1]);
+      assert.deepEqual(verbs,['record','skip','reopen']);
+      const prefix=extracted.indexOf('playbook-');
+      assert(prefix!==-1);
+      extracted.splice(prefix,1,...verbs.map(verb=>'playbook-'+verb));
+    }
     const controls=unique([...extracted,...namedControls(client,path,text)]);
     const classified=controls.map(name=>clientBinding(client,path,name));
     for(const binding of classified)for(const op of binding.operations)
@@ -73,7 +92,7 @@ for(const [client,files] of Object.entries(contexts)){
     const lines=text.split('\n');
     const relevant=s=>client==='Rig for Mac'?
       /\b(?:Button|Picker|Toggle|TextField|TextEditor|Slider|Menu|Link|SecureField|Stepper|CommandMenu|CommandGroup|KeyboardShortcut)\b|\.on(?:Tap|Submit|Change|KeyPress|Receive)|\.keyboardShortcut/.test(s):
-      /data-(?:action|act|file-act|board|adaptive)|addEventListener\(|\bon(?:click|submit|input|keydown)|<(?:button|input|textarea|select)\b|(?:action|cmd|command|operation|route|op)\s*===|\bcase ['"]/.test(s);
+      /data-(?:action|act|file-act|board|adaptive|ad-action|ad-form)|addEventListener\(|\bon(?:click|submit|input|keydown)|<(?:button|input|textarea|select)\b|(?:action|cmd|command|operation|route|op)\s*===|\bcase ['"]/.test(s);
     const handlerSites=lines.flatMap((line,i)=>relevant(line)?[i+1]:[]);
     const handlers=handlerSites.map(i=>lines[i-1]);
     if(!controls.length&&!handlers.length)return [];

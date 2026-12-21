@@ -3,6 +3,28 @@ import Testing
 @testable import HarnessMac
 
 @MainActor struct PanelVoiceTests {
+    @Test func scopedPanelChoicesInvalidateOnResizeAndSelectionChanges() throws {
+        let window = NSObject(), editor = NSObject(), other = NSObject()
+        let value = PanelEvidence(state:.results,count:2,attention:2)
+        let entity = UUID(), stamps = (0...2).map { _ in UUID() }
+        func map(_ width:Int,_ active:NSObject,_ rows:Int = 2,revision:String = "one") throws -> PanelRegion {
+            let items = (0...rows).map { position in
+                PanelRegion.Item(id:stamps[position],entity:entity,position:position,value:value,
+                                 frame:CGRect(x:0.1,y:Double(position)*0.2,width:0.5,height:0.15))
+            }
+            return try #require(PanelRegion(page:"research",window:ObjectIdentifier(window),
+                bounds:CGRect(x:0,y:0,width:width,height:850),editor:ObjectIdentifier(active),access:[revision],items:items))
+        }
+        let first = try map(1300,editor,1)
+        let chosen = try #require(first.choice([1]))
+        #expect(try map(1300,editor).contains(chosen))
+        #expect(try !map(800,editor).contains(chosen))
+        #expect(try !map(1300,other).contains(chosen))
+        #expect(try !map(1300,editor,0).contains(chosen))
+        #expect(try !map(1300,editor,revision:"two").contains(chosen))
+        #expect(first.choice([2]) == nil)
+    }
+
     @Test func phrasesNeverTranslateToWork() {
         #expect(PanelVoiceIntent.parse("What's visible?") == .controls)
         #expect(PanelVoiceIntent.parse("repeat",previous:.location) == .location)

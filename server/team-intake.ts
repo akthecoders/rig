@@ -10,7 +10,7 @@ export type IntakeReading={artifactId:string;releaseArtifactId:string;metric:'du
   value:number;limit:number;observedAt:number;releaseObservedAt?:number};
 type Citation={kind:'release'|'metric';id:string;revision:string};
 type Attempt={id:string;worker:string;startedAt:number;expiresAt:number};
-type Investigation={version:1;incarnation:string;revision:string;status:'queued'|'running'|'complete'|'blocked';attempts:number;
+type Investigation={version:1|2;incarnation:string;revision:string;evidencePin?:string;status:'queued'|'running'|'complete'|'blocked';attempts:number;
   attempt?:Attempt;publishedAt?:number;citations?:Citation[];reason?:'evidence_unavailable'|'evidence_stale'|'attempts_exhausted'|'authorization_ended'};
 type Event={eventId:string;sourceId:string;sequence:number;hash:string;receivedAt:number;leaseId:string;reading?:IntakeReading;
   investigation?:Investigation;gap:boolean};
@@ -22,15 +22,23 @@ export type IntakeState={subscriptions:Record<string,Lease>;events:Event[];water
   investigationReceipts?:Record<string,string>;reportReceipts?:ReportReceipts;
   assignmentRefs?:Record<string,IntakeAssignmentRef>};
 export type InvestigationRef={orgId:string;projectId:string;sourceId:string;eventId:string;evidenceRevision:string};
-export type InvestigationClaim=InvestigationRef&{attemptId:string;receivedAt:number};
+export type InvestigationClaim=InvestigationRef&{attemptId:string;receivedAt:number;evidencePin:string};
+type EvidencePin=(ref:InvestigationRef)=>string|undefined;
+type Observed={reading:IntakeReading;citations:Citation[]};
+
+// The delivery knows the revision but cannot supply this pin. Include
+// both citation IDs and all projected fields in the commitment.
+export function investigationPin({orgId,projectId,sourceId,eventId,evidenceRevision}:InvestigationRef,observed:Observed){
+  return digest(['fixture-investigation.v2',orgId,projectId,sourceId,eventId,evidenceRevision,observed]);
+}
 const fresh=():IntakeState=>({subscriptions:{},events:[],watermarks:{}});
 const hour=3_600_000;
-const attemptMs=15_000, maxAttempts=3, maxInvestigationReceipts=1024;
+const freshnessMs=300_000, attemptMs=15_000, maxAttempts=3, maxInvestigationReceipts=1024;
 export const investigationRevision=(value:unknown):value is string=>typeof value==='string'&&/^[1-9]\d{0,17}$/.test(value);
 const integer=(v:unknown,min:number,max:number):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
 export const intakeTime=(v:unknown):v is number=>integer(v,1,8_640_000_000_000_000);
 const freshAt=(observed:unknown,at:number):observed is number=>
-  intakeTime(at)&&intakeTime(observed)&&observed<=at&&at-observed<=300_000;
+  intakeTime(at)&&intakeTime(observed)&&observed<=at&&at-observed<=freshnessMs;
 const isAdmin=(a:Identity,p:Project)=>!a.serviceKind&&(a.principalId===p.admin||role(a,p.projectId,'admin'));
 
 function validActor(actors:Identity[],org:string,key:string,now:number){
@@ -83,6 +91,7 @@ function forget(i:IntakeState,sourceId:string){
       delete event.investigation.attempt;
       delete event.investigation.publishedAt;
       delete event.investigation.citations;
+      delete event.investigation.evidencePin;
     }
   }
 }
@@ -90,8 +99,37 @@ function eventKey({sourceId,eventId,leaseId}:Pick<Event,'sourceId'|'eventId'|'le
   return [sourceId,eventId,leaseId].join('/');
 }
 const receiptKey=(sourceId:string,eventId:string)=>digest([sourceId,eventId]);
+function blockInvestigation(e:Event,job:Investigation,reason:NonNullable<Investigation['reason']>){
+  job.status='blocked';
+  job.reason=reason;
+  delete job.attempt;
+  delete job.citations;
+  delete job.publishedAt;
+  delete e.reading;
+  return 'blocked' as const;
+}
+function settlePending(e:Event,job:Investigation,now:number){
+  if(job.status!=='queued'&&job.status!=='running')return;
+  if(job.status==='running'&&job.attempt&&job.attempt.expiresAt>now)return;
+  // An expired attempt loses its fence even when no local worker can take
+  // over. Never reconstruct a missing commitment from this replica's input.
+  if(job.version!==2||typeof job.evidencePin!=='string'||!/^[a-f0-9]{64}$/.test(job.evidencePin)||
+    !integer(job.attempts,job.status==='running'?1:0,maxAttempts)||
+    (job.status==='running'?!intakeTime(job.attempt?.expiresAt):job.attempt!==undefined))
+    return blockInvestigation(e,job,'evidence_unavailable');
+  if(job.attempts>=maxAttempts)return blockInvestigation(e,job,'attempts_exhausted');
+  // Both receipt and publication must be fresh against the same metric.
+  // Even an observation at the exact receipt time is too old beyond this.
+  if(now-e.receivedAt>freshnessMs)return blockInvestigation(e,job,'evidence_stale');
+  if(job.status==='running'){
+    delete job.attempt;
+    job.status='queued';
+  }
+  return 'queued' as const;
+}
 export function sweepIntake(s:State,now:number,actors:Identity[]){
-  if(!intakeTime(now))return;
+  if(!intakeTime(now))return false;
+  let blocked=false;
   for(const [key,receipt] of Object.entries(s.receipts)){
     if(receipt.value.sourceClass==='fixture-intake'&&receipt.at<=now-hour)delete s.receipts[key];
   }
@@ -106,6 +144,7 @@ export function sweepIntake(s:State,now:number,actors:Identity[]){
     const reports:ReportReceipts=intake.reportReceipts??{};
     for(const [key,receipt] of Object.entries(reports))if(receipt.expiresAt<=now)delete reports[key];
     for(const e of intake.events){
+      if(e.investigation&&settlePending(e,e.investigation,now)==='blocked')blocked=true;
       const expiresAt=e.receivedAt+2*hour;
       if(!e.investigation&&e.receivedAt<=now-hour&&expiresAt>now){
         reports[receiptKey(e.sourceId,e.eventId)]={hash:e.hash,expiresAt};
@@ -125,6 +164,7 @@ export function sweepIntake(s:State,now:number,actors:Identity[]){
       if(!intake.subscriptions[source]&&!intake.events.some(e=>e.sourceId===source))delete intake.watermarks[source];
     }
   }
+  return blocked;
 }
 
 function canReadIntake(a:Identity,p:Project){
@@ -134,7 +174,17 @@ function eventAccess(s:State,p:Project,a:Identity,i:IntakeState,e:Event,actors:I
   const l=i.subscriptions[e.sourceId];
   if(!l||l.leaseId!==e.leaseId||!intakeTime(now)||!integer(e.receivedAt,1,now)||now>=e.receivedAt+hour||
     (e.investigation?e.investigation.incarnation!==s.incarnation:!e.reading))return;
-  const published=e.investigation?.publishedAt;
+  const job=e.investigation,published=job?.publishedAt;
+  // Historical results are checked against the evidence retained at
+  // publication, never a newly configured fixture with the same IDs.
+  if(job&&job.version!==1){
+    if(job.version!==2)return;
+    if(job.status==='complete'){
+      if(!e.reading||!job.citations||!job.evidencePin||job.evidencePin!==investigationPin({
+        orgId:s.orgId,projectId:p.projectId,sourceId:e.sourceId,eventId:e.eventId,evidenceRevision:job.revision
+      },{reading:e.reading,citations:job.citations}))return;
+    }
+  }
   // A board can show dated reports until the lease ends. Validate the
   // original evidence window, including after a restart or clock rollback.
   if(e.reading){
@@ -184,6 +234,7 @@ export function intakeProjection(s:State,p:Project,a:Identity,actors:Identity[],
       const status=investigation.status==='running'&&attemptExpiry!==undefined&&attemptExpiry<=now?
         investigation.attempts<maxAttempts?'queued':'blocked':investigation.status;
       if(status==='running'&&attemptExpiry!==undefined)expiresAt=Math.min(expiresAt,attemptExpiry);
+      if(status==='queued')expiresAt=Math.min(expiresAt,e.receivedAt+freshnessMs+1);
       investigations.push({eventId:e.eventId,sourceId:e.sourceId,status,
         ...(status==='blocked'?{reason:investigation.reason??'attempts_exhausted'}:{})});
       if(investigation.status!=='complete'||!investigation.citations)continue;
@@ -207,7 +258,7 @@ function reading(input:unknown,now:number):IntakeReading{
   return {artifactId,releaseArtifactId,observedAt,metric,value,limit};
 }
 export function serviceIntake(s:State,a:Identity,projectId:string,op:string,input:Data,now:number,actors:Identity[],
-  investigationEnabled=false):Data{
+  investigationEnabled=false,pinFor?:EvidencePin):Data{
   requireThat(intakeTime(now),'NOT_AVAILABLE',503);
   const p=currentProject(s,projectId),sourceId=input.sourceId;
   requireThat(validId(sourceId));
@@ -297,7 +348,11 @@ export function serviceIntake(s:State,a:Identity,projectId:string,op:string,inpu
     const receipts=i.investigationReceipts??={};
     requireThat(Object.keys(receipts).length<maxInvestigationReceipts,'TOO_LARGE',413);
     receipts[key]=hash;
-    event.investigation={version:1,incarnation:s.incarnation,revision:evidenceRevision,status:'queued',attempts:0};
+    // No fixture observation is returned to the delivering service. A
+    // missing commitment cannot be supplied retroactively on a restart.
+    const evidencePin=pinFor?.({orgId:s.orgId,projectId,sourceId,eventId,evidenceRevision});
+    event.investigation={version:2,incarnation:s.incarnation,revision:evidenceRevision,status:'queued',attempts:0,
+      ...(evidencePin&&{evidencePin})};
   }else event.reading=reading(input.reading,now);
   i.events.push(event);
   i.watermarks[sourceId]=sequence;
@@ -306,13 +361,13 @@ export function serviceIntake(s:State,a:Identity,projectId:string,op:string,inpu
 
 function authorizedJob(s:State,p:Project,i:IntakeState,e:Event,actors:Identity[],now:number){
   const lease=i.subscriptions[e.sourceId],job=e.investigation;
-  if(!lease?.investigator||lease.leaseId!==e.leaseId||!job||job.version!==1||
+  if(!lease?.investigator||lease.leaseId!==e.leaseId||!job||
     job.incarnation!==s.incarnation||!intakeTime(now)||!integer(e.receivedAt,1,now)||now>=e.receivedAt+hour)return;
   const expiresAt=validLease(s,p,lease,actors,now);
   if(expiresAt)return {job,expiresAt:Math.min(expiresAt,e.receivedAt+hour)};
 }
 
-export function claimInvestigation(s:State,worker:string,actors:Identity[],now:number):InvestigationClaim|undefined{
+export function claimInvestigation(s:State,worker:string,actors:Identity[],now:number,pinFor:EvidencePin):InvestigationClaim|undefined{
   for(const [projectId,board] of Object.entries(s.boards??{})){
     const p=s.projects[projectId],i=board.intake;
     if(!p||!i)continue;
@@ -320,14 +375,16 @@ export function claimInvestigation(s:State,worker:string,actors:Identity[],now:n
       const candidate=authorizedJob(s,p,i,event,actors,now);
       if(!candidate)continue;
       const {job,expiresAt}=candidate;
-      if(job.status!=='queued'&&(job.status!=='running'||!job.attempt||job.attempt.expiresAt>now))continue;
-      if(job.attempts>=maxAttempts){job.status='blocked';job.reason='attempts_exhausted';delete job.attempt;continue}
+      if(settlePending(event,job,now)!=='queued'||!job.evidencePin)continue;
+      const ref={orgId:s.orgId,projectId,sourceId:event.sourceId,eventId:event.eventId,evidenceRevision:job.revision};
+      // A missing or different local fixture says nothing about peers. Skip
+      // this row without taking an attempt or delaying later matching work.
+      if(pinFor(ref)!==job.evidencePin)continue;
       const attempt={id:randomUUID(),worker,startedAt:now,expiresAt:Math.min(expiresAt,now+attemptMs)};
       job.attempts++;
       job.status='running';
       job.attempt=attempt;
-      return {orgId:s.orgId,projectId,sourceId:event.sourceId,eventId:event.eventId,
-        evidenceRevision:job.revision,attemptId:attempt.id,receivedAt:event.receivedAt};
+      return {...ref,evidencePin:job.evidencePin,attemptId:attempt.id,receivedAt:event.receivedAt};
     }
   }
 }
@@ -339,7 +396,8 @@ function currentAttempt(s:State,claim:InvestigationClaim,worker:string,actors:Id
   const event=i.events.find(e=>e.sourceId===claim.sourceId&&e.eventId===claim.eventId);
   if(!event||event.receivedAt!==claim.receivedAt)return;
   const context=authorizedJob(s,p,i,event,actors,now),job=context?.job,attempt=job?.attempt;
-  if(!job||!attempt||job.status!=='running'||job.revision!==claim.evidenceRevision||attempt.id!==claim.attemptId||
+  if(!job||!attempt||job.version!==2||!job.evidencePin||job.evidencePin!==claim.evidencePin||
+     job.status!=='running'||job.revision!==claim.evidenceRevision||attempt.id!==claim.attemptId||
      attempt.worker!==worker||!integer(attempt.startedAt,event.receivedAt,now)||
      !integer(attempt.expiresAt,now+1,attempt.startedAt+attemptMs))return;
   return {event,job};
@@ -349,20 +407,18 @@ export function checkInvestigation(s:State,claim:InvestigationClaim,worker:strin
   return !!currentAttempt(s,claim,worker,actors,now);
 }
 
-export function finishInvestigation(s:State,claim:InvestigationClaim,worker:string,actors:Identity[],now:number,
-  evidence?:{reading:IntakeReading;citations:Citation[]}){
+export function finishInvestigation(s:State,claim:InvestigationClaim,worker:string,actors:Identity[],now:number,evidence?:Observed){
   const attempt=currentAttempt(s,claim,worker,actors,now);
   if(!attempt)return 'stale';
   const {event,job}=attempt;
-  delete job.attempt;
+  if(!evidence||investigationPin(claim,evidence)!==claim.evidencePin)return blockInvestigation(event,job,'evidence_unavailable');
   // A queued notice or replacement attempt cannot refresh an old metric.
   // The earlier release is historical context, never a second live signal.
-  if(!evidence||!freshAt(evidence.reading.observedAt,event.receivedAt)||!freshAt(evidence.reading.observedAt,now)||
+  if(!freshAt(evidence.reading.observedAt,event.receivedAt)||!freshAt(evidence.reading.observedAt,now)||
     !integer(evidence.reading.releaseObservedAt,1,evidence.reading.observedAt)){
-    job.status='blocked';
-    job.reason=evidence?'evidence_stale':'evidence_unavailable';
-    return 'blocked';
+    return blockInvestigation(event,job,'evidence_stale');
   }
+  delete job.attempt;
   event.reading=evidence.reading;
   job.publishedAt=now;
   job.citations=evidence.citations;

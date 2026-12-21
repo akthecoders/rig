@@ -307,15 +307,22 @@ struct WebGuideImportedPage: Identifiable {
                     .flatMap { label($0) }
             }
             var text = ""
+            var remaining = 4096
             func gather(_ node: XMLNode, depth: Int) {
-                guard depth <= 24, text.utf16.count <= 160 else { return }
-                if node.kind == .text { text += node.stringValue ?? "" }
+                // An incomplete prefix must never match a taught label or result.
+                guard depth <= 24, remaining >= 0 else { remaining = -1; return }
+                if node.kind == .text {
+                    let fragment = node.stringValue ?? ""
+                    remaining -= fragment.utf16.count
+                    if remaining >= 0 { text += fragment }
+                }
                 else if let child = node as? XMLElement, !skipped(child) {
+                    if child.name?.lowercased() == "br" { remaining -= 1; text += " "; return }
                     for node in child.children ?? [] { gather(node, depth: depth + 1) }
                 }
             }
             gather(element, depth: 0)
-            return clean(text)
+            return remaining >= 0 ? clean(text) : nil
         }
 
         private static func clean(_ value: String) -> String? {

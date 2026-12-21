@@ -203,7 +203,7 @@ struct ResearchResources: View {
                 message = ""
             } catch {
                 guard generation == id, !Task.isCancelled else { return }
-                clear("Could not verify this connector request. Check the configuration and start a fresh review.")
+                clear(connectorPauseMessage(error) ?? "Could not verify this connector request. Check the configuration and start a fresh review.")
                 if let failure = error as? RequestError,
                    ["INVALID_CONTEXT","ACCESS_DENIED","DENIED","UNAUTHORIZED"].contains(failure.code) {
                     c.invalid = true

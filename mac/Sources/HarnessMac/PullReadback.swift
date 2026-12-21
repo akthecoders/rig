@@ -6,6 +6,13 @@ struct PullReadbackInput {
     let patch:SelectedCheckoutPatch
     let policy,pipeline:DeliveryCorrelationSource
     let session:String
+    var branchEvidence:BranchReadbackEvidence? = nil
+
+    func withBranchEvidence(_ report:Record?,draft:Record,now:Date = .now) -> Self {
+        var copy = self
+        copy.branchEvidence = report.flatMap { BranchReadbackEvidence($0,draft:draft,input:self,now:now) }
+        return copy
+    }
 
     var fields:Record {
         ["deliveryId":patch.id,"expectedRevision":patch.revision,"proofId":patch.proof,
@@ -197,8 +204,10 @@ struct PullReadbackView:View {
 
     private var kinds:[ReadbackKind] { ReadbackKind.allCases.filter { c.model.capabilities.contains($0.capability) } }
     private var kind:ReadbackKind { kinds.contains(choice) ? choice : kinds.first ?? .pull }
+    private var branchReady:Bool { input.branchEvidence?.current(input) == true }
     private var active:Bool {
         phase == .active && expanded && !c.busy && current() && kinds.contains(kind) &&
+            (kind != .branch || branchReady) &&
             (input.patch.reviewExpiry.map { $0 > Date.now } ?? true)
     }
     private var withinLease:Bool {
@@ -283,7 +292,8 @@ struct PullReadbackView:View {
                         guard valid() else { return }
                         selected = .branch(try BranchReadbackReview(reply,input:input,port:local))
                     }
-                    let until = min(input.patch.reviewExpiry ?? selected.expiry,selected.expiry)
+                    var until = min(input.patch.reviewExpiry ?? selected.expiry,selected.expiry)
+                    if case .branch(let branch) = selected { until = min(until,branch.evidence.expiresAt) }
                     expiry = until
                     deadline = ContinuousClock.now.advanced(by:.seconds(max(0,until.timeIntervalSinceNow)))
                     review = selected
@@ -293,8 +303,8 @@ struct PullReadbackView:View {
                 guard valid() else { return }
                 let hint = run == .actions ? "Check the saved policy, branch tips and complete version 2 Actions history. Refresh the delivery before reviewing again." :
                     "Check the saved policy, branch tips and CI inventory. Refresh the delivery before reviewing again."
-                clear(permission == nil ? hint :
-                    "The read could not be confirmed. A new read requires a fresh review.")
+                clear(connectorPauseMessage(error) ?? (permission == nil ? hint :
+                    "The read could not be confirmed. A new read requires a fresh review."))
                 if let denial = error as? RequestError,
                    ["INVALID_CONTEXT","ACCESS_DENIED","NOT_AVAILABLE","DENIED","UNAUTHORIZED"].contains(denial.code) {
                     c.invalid = true
@@ -322,8 +332,13 @@ struct PullReadbackView:View {
                     Text("Use a version 3 policy with independent branch tips and a complete CI inventory. The controlled relay must supply version 1 observations for the pull request, branch tips and protection.")
                         .foregroundStyle(.secondary)
                 case .branch:
-                    Text("Compare up to 32 required names from a version 3 policy with up to 128 reported checks. Use independent branch tips and a complete CI inventory. The relay must supply a version 1 observation with repository identity, base commit and protection.")
-                        .foregroundStyle(.secondary)
+                    if branchReady {
+                        Text("Compare the saved required names with up to 128 reported checks. The relay must supply a version 1 observation with repository identity, base commit and protection.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Choose a version 3 GitHub policy and complete CI inventory, then select Compare evidence above. Check that both branch tips match and were observed after the inventory. Refresh stale snapshots before comparing again.")
+                            .foregroundStyle(.orange)
+                    }
                 }
                 if !message.isEmpty { Text(verbatim:message).accessibilityAddTraits(.updatesFrequently) }
                 if request != nil { ProgressView().controlSize(.small) }
@@ -338,7 +353,7 @@ struct PullReadbackView:View {
                         case .branch(let report): if kind == .branch { BranchReadbackDetails(report:report) }
                         }
                     }
-                } else if expiry == nil {
+                } else if expiry == nil, kind != .branch || branchReady {
                     LabeledContent("Relay port") {
                         TextField("1024–65535",text:$port).frame(maxWidth:140)
                             .accessibilityLabel("Local relay port")
@@ -361,6 +376,7 @@ struct PullReadbackView:View {
         .onDisappear { clear() }
         .onChange(of:active) { _,valid in if !valid { clear() } }
         .onChange(of:input.identity) { _,_ in clear() }
+        .onChange(of:input.branchEvidence) { _,_ in if kind == .branch { clear() } }
         .onChange(of:kinds) { _,_ in clear(); choice = .pull }
         .task(id:deadline) {
             guard let until = deadline else { return }
@@ -387,6 +403,8 @@ struct PullReadbackView:View {
             case .branch(let selected):
                 Text(verbatim:"Base branch · " + selected.target.branch)
                 Text(verbatim:input.policy.label + " · " + input.pipeline.label)
+                LabeledContent("Required names in saved policy",value:String(selected.evidence.reviewedCount))
+                LabeledContent("Supplied CI",value:selected.evidence.ciStatus.replacingOccurrences(of:"_",with:" "))
                 Text("One GET sends only the repository and base branch to this relay. The comparison covers check names and reported app restrictions. It cannot verify effective rules. No credentials, file contents, submission or automatic retry.")
                 Button("Read branch protection once") { start(permission) }
                     .accessibilityIdentifier("rig.delivery.branchRead")

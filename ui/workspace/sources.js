@@ -65,9 +65,10 @@ export async function showCatalog({read,popup,current=()=>true}){
     try{
       const data=await read(request,signal);
       if(data&&open()&&!signal.aborted)render(data);
-    }catch{
+    }catch(error){
       if(open()&&!signal.aborted){
-        status.textContent='The catalog changed or access is unavailable. Close and reopen discovery.';
+        status.textContent=error?.connectorPause?error.connectorPause+' Close and reopen discovery.':
+          'The catalog changed or access is unavailable. Close and reopen discovery.';
         form.hidden=true;watch.parentElement.hidden=true;list.replaceChildren();leave();
       }
     }finally{busy=false;observing=false;requestController=undefined;form.inert=false;list.inert=false;schedule()}

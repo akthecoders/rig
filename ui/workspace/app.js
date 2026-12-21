@@ -38,6 +38,12 @@ function note(message){
   timer=setTimeout(()=>box.hidden=true,7000);
 }
 const error=e=>note(e.message||'The action failed. Refresh to inspect the saved state.');
+// Relay headers and server diagnostics are never a source of display text.
+function connectorPause(message){
+  const safe=/^A local connector is rate limited\. (?:Review the source again when ready|Wait at least (?:1 hour|1 second|(?:[2-9]|[1-9][0-9]{1,2}|[12][0-9]{3}|3[0-5][0-9]{2}) seconds) before reviewing the source again)\.$/;
+  return typeof message==='string'&&safe.test(message)?message:
+    'A local connector is rate limited. Wait before starting a fresh review.';
+}
 async function api(path,body={},reviewedRevision,signal){
   const audio=path==='transcribe';
   const afterChange=path==='workspace'?watchTaskChange(body):undefined;
@@ -51,6 +57,10 @@ async function api(path,body={},reviewedRevision,signal){
     // settings read succeeds. A fresh send always needs a new user action.
     void settingsChanged().catch(error);
     note('Settings changed. Review the current providers before sending again.');
+  }
+  if((path==='workspace'||path==='mcp')&&r.status===429&&result?.code==='CONNECTOR_RATE_LIMIT'){
+    const pause=connectorPause(result.error);
+    throw Object.assign(Error(pause),{connectorPause:pause});
   }
   if(!r.ok)throw Object.assign(Error(result.error),{accessLost:result.code==='ACCESS_LOST'});
   afterChange?.(result);
@@ -141,7 +151,7 @@ function cancelQuestion(){
   if(!query)dictation=undefined;
   thinking=false;
 }
-const rpc=(op,data={},projectId)=>api('workspace',{op,input:op==='project.list'?{}:{contextId:account.contextId,...data},projectId});
+const rpc=(op,data={},projectId,signal)=>api('workspace',{op,input:op==='project.list'?{}:{contextId:account.contextId,...data},projectId},undefined,signal);
 const scoped=(op,data={})=>rpc(op,{taskId:task.taskId,workItemId:task.workItemId,sessionId,...data},project.id);
 async function pages(op,field,args={},scope=false,projectId=project?.id){
   const all=[];
@@ -292,6 +302,11 @@ function resetChat(){
   endConversation(false);cancelQuestion();chat=[];result=undefined;query='';attach=false;speech.cancel();visual.voice=false;
 }
 function lockWorkspace(reason){
+  // Shortcuts and delayed responses must not be able to revive the prior
+  // screen or a pending private approval after access has been withdrawn.
+  mode.ready=false;
+  stopTeamCheck();
+  void resetCommands()?.catch(()=>{});
   leaveJourney(true);
   sheet.close();sheet.replaceChildren();board.close();adaptive.close(false);clearTask();files.clear();engineeringJobs.clear();
   scope=project=personal=undefined;rows=[];account={};inbox=[];recent=[];requests=[];searchItems=[];
@@ -1442,8 +1457,25 @@ function reviewDestination(route){
 }
 
 const comparisons=new WeakMap();
-let commandStream=crypto.randomUUID(),commandActive=false;
+let commandStream=crypto.randomUUID(),commandActive=false,commandReview;
+const commandExpired='Private review expired or changed. Request a fresh review.';
+function clearCommandReview(){
+  clearTimeout(commandReview?.timer);
+  commandReview=undefined;
+}
+function commandRemaining(ticket){
+  return Math.min(ticket.deadline-performance.now(),ticket.expires-Date.now());
+}
+function commandTicket(action,phase,started){
+  const {version,proposalId,remainingMs,automaticRetry}=action??{};
+  if(!started||version!==1||action.phase!==phase||automaticRetry!==false||
+     typeof proposalId!=='string'||!proposalId||!Number.isSafeInteger(remainingMs)||remainingMs<=0||
+     remainingMs>(phase==='permitted'?5000:300000))return;
+  const ticket={proposalId,deadline:started.tick+remainingMs,expires:started.wall+remainingMs};
+  if(commandRemaining(ticket)>0)return ticket;
+}
 function resetCommands(){
+  clearCommandReview();
   const previous=commandStream,active=commandActive;
   commandStream=crypto.randomUUID();commandActive=false;
   if(active)return rpc('assistant.endDrive',{stream:previous});
@@ -1504,20 +1536,36 @@ function commandScreen(panel,comparison){
   }else if(comparison)throw Error('Reopen the saved document.');
   return {...detail,client:'web',panels,focused:focus};
 }
-function privatePrompt(reply,comparison){
+function privatePrompt(reply,comparison,started){
   if(!foreground())throw Error('Return to this Rig window first.');
+  clearCommandReview();
+  const review=reply?.review&&commandTicket(reply.action,'proposed',started);
+  if(reply?.review&&!review)reply={summary:commandExpired};
   commandActive=true;
   const current=screen==='workspace'?task?.title||project?.name:displayProject()?.name;
   popup('Private commands',`<div class="stack">
     <small>${esc(current||'All private projects')} · On this device · No model required</small>
     ${comparison?beforeAfter(comparison)+'<small>Type “review accepting this suggestion” or “review rejecting this suggestion”. A separate confirmation is required.</small>':''}
+    ${review?'<div class="stack" data-command-review>':''}
     ${reply?`<p role="status">${esc(reply.summary)}</p>${reply.detail?`<pre class="code">${esc(reply.detail)}</pre>`:''}`:
       '<p>Try “list projects”, “open research panel”, “which panels can I open” or “help”. You can review changes before saving them.</p>'}
-    ${reply?.review?`<strong>${esc(reply.review)} · or type dismiss review</strong>`:''}
+    ${review?`<strong>${esc(reply.review)} · or type dismiss review</strong></div>`:''}
     <label>Command<input id="private-command" autocomplete="off" maxlength="1000" autofocus></label>
     <div class="actions">${btn('private-run','Continue','primary')}${btn('private-end','End session')}</div>
   </div>`);
   const field=$('#private-command');
+  if(review){
+    const block=sheet.querySelector('[data-command-review]');
+    commandReview=review;
+    review.field=field;
+    review.timer=setTimeout(()=>{
+      if(commandReview!==review)return;
+      clearCommandReview();
+      if(!field.isConnected||!block.isConnected)return;
+      block.setAttribute('role','status');
+      block.textContent=commandExpired;
+    },Math.max(0,commandRemaining(review)));
+  }
   if(comparison)comparisons.set(field,comparison);
   field.focus();
   field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();sheet.querySelector('[data-act=private-run]').click()}};
@@ -1526,7 +1574,7 @@ async function privateRun(){
   const input=$('#private-command');
   if(!foreground()||!input||!commandActive)throw Error('Reopen private commands in this window.');
   const text=input.value.trim(),comparison=comparisons.get(input);
-  if(!text)return privatePrompt(undefined,comparison);
+  if(!text)return;
   const p=screen==='workspace'?project?.id:scope;
   const target=screen==='workspace'&&task&&sessionId;
   const panel=tab==='docs'?'documents':tab;
@@ -1544,9 +1592,14 @@ async function privateRun(){
        (target&&JSON.stringify(commandScreen(panel,comparison))!==JSON.stringify(binding.screen)))
       throw Error('Workspace changed. Start a new command.');
   };
+  const prior=commandReview,started={tick:performance.now(),wall:Date.now()};
   let result=await rpc('assistant.command',{...binding,text},p);
   ensureCurrent();
+  const current=prior&&commandReview===prior&&prior.field===input&&commandRemaining(prior)>0;
+  clearCommandReview();
   if(result.permit){
+    const permit=commandTicket(result.action,'permitted',started);
+    if(!current||!permit||permit.proposalId!==prior.proposalId)return privatePrompt({summary:commandExpired},comparison);
     result=await rpc('assistant.commandConfirm',{...binding,permit:result.permit},p);
     // A settings receipt invalidates consent even if the window changed
     // while we were waiting for confirmation or recovering a lost reply.
@@ -1639,7 +1692,7 @@ async function privateRun(){
     }
     if(result.workspace||display){note(result.summary);return}
   }else if(result.workspace)return navigate('workspace');
-  return privatePrompt(result,comparison);
+  return privatePrompt(result,comparison,started);
 }
 function menu(){
   popup('Rig',`<div class="dialoglist">
@@ -2007,20 +2060,36 @@ async function action(id,i){
         if(!target||!foreground())return;
         if(limit&&(!/^[1-9]\d{0,5}$/.test(limit)||Number(limit)>300000))
           throw Error('Choose a comparison interval from 1 to 300000 ms.');
+        // The deadline includes the request and any failure notice. A retry
+        // replaces only this form's previous check. Abort and release the
+        // modal even if the transport never resolves.
+        stopTeamCheck();
         const until=performance.now()+30000;
+        const controller=new AbortController(),{signal}=controller;
+        const stopped=new Promise(resolve=>signal.addEventListener('abort',()=>resolve(null),{once:true}));
+        const check={target,controller,timer:setTimeout(()=>{
+          if(teamCheck!==check)return;
+          if(check.target.isConnected)clearTeamReport();
+          else stopTeamCheck();
+        },30000)};
+        teamCheck=check;
+        const current=()=>teamCheck===check&&target.isConnected&&foreground()&&performance.now()<until;
         let report;
-        try{report=await rpc('sync.status',{report:'recovery',...(limit&&{limitMs:Number(limit)})})}
+        try{
+          report=await Promise.race([
+            rpc('sync.status',{report:'recovery',...(limit&&{limitMs:Number(limit)})},undefined,signal),stopped
+          ]);
+        }
         catch(e){
           if(e.accessLost)throw e;
-          if(!target.isConnected||!foreground())return;
+          if(!current())return;
           throw Error('Connection report unavailable. Verify access and try again.');
         }
-        if(!target.isConnected||!foreground()||performance.now()>=until)return;
+        if(!current())return;
         popup('Team connection',`<div data-team-report><h3>${esc(report.heading)}</h3>
           ${report.lines.map(line=>`<p>${esc(line)}</p>`).join('')}</div>
           <div class="actions">${btn('sync-status','New check')}${btn('settings','Back to menu')}</div>`);
-        const reading=sheet.querySelector('[data-team-report]');
-        setTimeout(()=>{if(reading?.isConnected)clearTeamReport()},Math.max(0,until-performance.now()));
+        check.target=sheet.querySelector('[data-team-report]');
       });
       return;
     }
@@ -2334,6 +2403,11 @@ async function handle(b){
   if(conversation)return;
   if(thinking&&!['silence','clear','ask-side'].includes(b.dataset.act)){note('Wait for the answer or clear the chat.');return}
   const id=b.dataset.act;
+  if(id==='private-run'&&!$('#private-command')?.value.trim()){
+    // Keep the current challenge visible and retain its original deadline.
+    $('#private-command')?.focus();
+    return;
+  }
   if(id==='incident-refresh')return refreshIncident(b);
   const replacesQuestion=['private-command','private-run','open-hit','workspace','project','task','related-task','incident','design','feature','relay','scope-set',
     'open','jump-task','choose','recall','clear','project-open','preview-open','session-select','session-new'];
@@ -2582,7 +2656,16 @@ function adaptivePanel(pane,initialGoalId){
       await refresh();await readPaper(documentId);tab='docs';bodyMode='edit';filter='open';workspace();
     })});
 }
+let teamCheck;
+function stopTeamCheck(){
+  if(!teamCheck)return;
+  const {controller,timer}=teamCheck;
+  teamCheck=undefined;
+  clearTimeout(timer);
+  controller.abort();
+}
 function clearTeamReport(){
+  stopTeamCheck();
   if(!sheet.querySelector('[data-team-report]'))return;
   if(sheet.open)sheet.close();
   sheet.replaceChildren();

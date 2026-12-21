@@ -7,14 +7,14 @@ import {sensitiveModelInput} from '../source-checks.ts';
 import {directTarget,type DirectTarget} from './index.ts';
 
 export type DirectSource={id:string;port:number;project:string}&(
-  {provider:'jira_issue';tenant:string}|
+  {provider:'jira_issue'|'confluence_page';tenant:string}|
   {provider:'github_issue'|'github_pull'|'gitlab_issue';tenant?:never}
 );
 export type DirectSuggestion=DirectSource&{
   match:'reference'|'alias'|'project'|'provider'|'configured';reason:string;number?:number;
 };
 function invalid():never{
-  fail(400,'Choose up to eight distinct local issue or pull request sources with unique, nonsecret aliases.');
+  fail(400,'Choose up to eight distinct local issue, pull request or page sources with unique, nonsecret aliases.');
 }
 
 export function directSources(input:unknown,connectors:readonly unknown[]=[]):DirectSource[]{
@@ -35,7 +35,8 @@ export function directSources(input:unknown,connectors:readonly unknown[]=[]):Di
     const {number,...target}=directTarget({...route,number:1});
     // Jira uses tenant to verify the reply, but its local relay path contains
     // only the project key. Two tenants cannot share that exact route.
-    const key=JSON.stringify([target.provider,target.port,target.project.toLowerCase()]);
+    const key=JSON.stringify([target.provider,target.port,target.project.toLowerCase(),
+      target.provider==='confluence_page'?target.tenant:null]);
     if(routes.has(key))invalid();
     routes.add(key);
     aliases.add(id);
@@ -83,32 +84,48 @@ function references(words:string[],aliases:Set<string>){
 }
 
 function matches(source:DirectSource,ref:Reference,tenants:Set<string>){
-  if(tenants.size&&(source.provider!=='jira_issue'||!tenants.has(source.tenant)))return false;
+  if(tenants.size&&(!source.tenant||!tenants.has(source.tenant)))return false;
   if(ref.jira)return source.provider==='jira_issue'&&source.project.toLowerCase()===ref.name;
   return source.id===ref.name||source.provider!=='jira_issue'&&source.project.toLowerCase()===ref.name;
+}
+
+function directQuestion(catalog:readonly DirectSource[],question:string){
+  if(typeof question!=='string'||question.length>600||[...question].length>300||sensitive(question)||sensitiveModelInput(question))return;
+  const words=question.split(/[\s()[\]{}"'“”‘’`]+/u).filter(Boolean).map(word=>
+    word.replace(/[.,?!;:]+$/,'').replace(/[A-Z]/g,c=>c.toLowerCase()));
+  const {refs,tenants,ambiguous}=references(words,new Set(catalog.map(source=>source.id))),tokens=new Set(words);
+  const families=['github','gitlab','jira','confluence'].filter(name=>tokens.has(name));
+  const pull=tokens.has('pr')||words.some((word,i)=>word==='pull'&&words[i+1]==='request');
+  const issue=tokens.has('issue'),page=tokens.has('page');
+  const hits=catalog.filter(source=>refs.some(ref=>matches(source,ref,tenants)));
+  return {words,refs,tenants,ambiguous,tokens,families,pull,issue,page,hits};
 }
 
 // Match complete ASCII identifiers. No fuzzy search, path suffix matching,
 // word substitution or inference from a previous question or model output.
 export function rankDirectSources(sources:readonly DirectSource[],question:string):DirectSuggestion[]{
   const catalog=directSources(sources);
-  if(typeof question!=='string'||question.length>600||[...question].length>300||sensitive(question)||sensitiveModelInput(question))return [];
-  const words=question.split(/[\s()[\]{}"'“”‘’`]+/u).filter(Boolean).map(word=>
-    word.replace(/[.,?!;:]+$/,'').replace(/[A-Z]/g,c=>c.toLowerCase()));
-  const {refs,tenants,ambiguous}=references(words,new Set(catalog.map(source=>source.id))),tokens=new Set(words);
-  const families=['github','gitlab','jira'].filter(name=>tokens.has(name));
-  const pull=tokens.has('pr')||words.some((word,i)=>word==='pull'&&words[i+1]==='request');
-  const issue=tokens.has('issue');
-  const hits=catalog.filter(source=>refs.some(ref=>matches(source,ref,tenants)));
+  const parsed=directQuestion(catalog,question);
+  return parsed?rank(catalog,parsed):[];
+}
+
+function rank(catalog:readonly DirectSource[],parsed:NonNullable<ReturnType<typeof directQuestion>>){
+  const {words,refs,tenants,ambiguous,tokens,families,pull,issue,page,hits}=parsed;
   const rows=catalog.map(source=>{
     const family=source.provider.split('_')[0],provider=families.includes(family);
     const exact=hits.includes(source),alias=tokens.has(source.id);
-    const tenant=source.provider==='jira_issue'&&tenants.size===1&&tenants.has(source.tenant);
+    const tenant=!!source.tenant&&tenants.size===1&&tenants.has(source.tenant);
     const qualified=!tenants.size||tenant;
     const project=qualified&&tokens.has(source.project.toLowerCase());
-    const typeHint=pull&&source.provider==='github_pull'||issue&&source.provider!=='github_pull';
+    const isPage=source.provider==='confluence_page',isIssue=!isPage&&source.provider!=='github_pull';
+    const typeHint=pull&&source.provider==='github_pull'||issue&&isIssue||page&&isPage;
     const compatible=(!families.length||families.length===1&&provider)&&
-      (!pull||source.provider==='github_pull')&&(!issue||source.provider!=='github_pull');
+      (!pull||source.provider==='github_pull')&&(!issue||isIssue)&&(!page||isPage)&&
+      // A bare numeric space ID could also be a project on another
+      // system. Require the alias or a named provider for a page hint.
+      (!isPage||(provider||refs[0]?.name===source.id)&&!words.some((word,i)=>
+        /^\d/.test(word)&&!word.includes('#')&&
+        !(words[i-1]==='space'&&word===source.project)&&!(words[i-1]==='page'&&word===String(refs[0]?.number))));
     const select=exact&&!ambiguous&&hits.length===1&&compatible;
     const match:DirectSuggestion['match']=exact?'reference':alias&&qualified?'alias':
       project||tenant&&!refs.length?'project':provider&&qualified?'provider':'configured';
@@ -117,7 +134,8 @@ export function rankDirectSources(sources:readonly DirectSource[],question:strin
     const reason=match==='reference'?(select?'Exact configured reference. Review the source and number.':
       'Reference needs clarification. Choose the source and enter the number.'):
       match==='alias'?'Exact source alias in the question.':
-      match==='project'?(project?'Exact configured project in the question.':'Exact Jira tenant in the question.'):
+      match==='project'?(project?(isPage?'Exact configured space in the question.':'Exact configured project in the question.'):
+        isPage?'Exact Confluence tenant in the question.':'Exact Jira tenant in the question.'):
       match==='provider'?'Provider named in the question.':'Configured local source.';
     const score=({reference:40,alias:30,project:20,provider:10,configured:0})[match]+
       (provider?2:0)+(typeHint&&match!=='configured'?1:0);
@@ -128,14 +146,40 @@ export function rankDirectSources(sources:readonly DirectSource[],question:strin
     .map(row=>row.suggestion);
 }
 
-export type DirectRevision={recordId:string;updatedAt:string;stamp:string;projectPin:string};
+// Only after a successful, identity-checked read. A Jira record has an
+// independently verified key. An alias has meaning only via this turn's
+// unambiguous saved association, including the exact reviewed route.
+export function reviewedRecordReference(catalog:readonly DirectSource[],question:string,target:DirectTarget){
+  const parsed=directQuestion(catalog,question);
+  if(!parsed||parsed.ambiguous)return;
+  const {refs:[ref],hits,tenants,families,pull,page}=parsed;
+  if(ref.number!==target.number)return;
+  if(hits.length){
+    const selected=rank(catalog,parsed).find(row=>row.number===target.number);
+    if(!selected||selected.provider!==target.provider||selected.port!==target.port||
+       selected.project!==target.project||selected.tenant!==target.tenant)return;
+    if(!ref.jira)return selected.id===ref.name?selected.id:undefined;
+  }
+  if(ref.jira&&target.provider==='jira_issue'&&target.project.toLowerCase()===ref.name&&
+     (!tenants.size||tenants.has(target.tenant))&&!pull&&!page&&families.every(name=>name==='jira'))
+    return ref.name+'-'+ref.number;
+}
+
+export type DirectRevision={recordId:string;updatedAt:string;stamp:string;projectPin:string;pageVersion?:number};
 export type DirectDrift='first'|'replaced'|'unchanged'|'conflict'|'updated'|'older';
-// The caller keys receipts by exact target within one approved turn. These
+// The caller keys receipts by record identity within one approved turn. These
 // comparisons need no retained text and confer no authority to read again.
 export function directDrift(previous:DirectRevision|undefined,current:DirectRevision):DirectDrift{
   if(!previous)return 'first';
   if(previous.recordId!==current.recordId||previous.projectPin!==current.projectPin)return 'replaced';
   const before=incidentInstant(previous.updatedAt),after=incidentInstant(current.updatedAt);
+  if(previous.pageVersion!==undefined||current.pageVersion!==undefined){
+    if(previous.pageVersion===undefined||current.pageVersion===undefined)return 'replaced';
+    if(previous.pageVersion===current.pageVersion)
+      return before.ns===after.ns&&previous.stamp===current.stamp?'unchanged':'conflict';
+    if(before.ns===after.ns||previous.stamp===current.stamp||
+       (before.ns<after.ns)!==(previous.pageVersion<current.pageVersion))return 'conflict';
+  }
   if(previous.stamp===current.stamp)return before.ns===after.ns?'unchanged':'conflict';
   if(before.ns===after.ns)return 'conflict';
   return before.ns<after.ns?'updated':'older';

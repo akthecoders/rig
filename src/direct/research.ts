@@ -1,9 +1,11 @@
 import {digest,fail,id,missing,stale,type Data} from '../contracts.ts';
+import {ConnectorRateLimit} from '../connector-pacing.ts';
+import {incidentInstant} from '../incident-time.ts';
 import type {ResearchTurn} from '../research.ts';
 import {canReadResearchResources,researchResourcePassages} from '../research-resources.ts';
-import {directEndpoint,directTarget,readDirect,type DirectTarget} from './index.ts';
+import {directEndpoint,directReviewFields,directTarget,readDirect,recordIdentity,type DirectTarget} from './index.ts';
 
-import {directDrift,directSources,rankDirectSources,type DirectRevision} from './catalog.ts';
+import {directDrift,directSources,rankDirectSources,reviewedRecordReference,type DirectRevision} from './catalog.ts';
 
 type Access={
   settings:()=>{revision:string;connectors:unknown[];directSources?:unknown[]}|undefined;
@@ -13,9 +15,8 @@ type Access={
   verify:(turn:ResearchTurn,ctx:string,project?:string)=>void;
 };
 type Review={target:DirectTarget;pin:string;token:string;started:number;deadline:number};
-type SeenRevision=DirectRevision&{conflicted?:true};
+type SeenRevision=DirectRevision&{conflict?:{at:bigint;version?:number}};
 const lifetime=60_000;
-const fields=['title','description','record_state'] as const;
 const driftNotes={
   first:'First observation of this record in this search.',
   unchanged:'This version matches the previous observation in this search.',
@@ -24,6 +25,23 @@ const driftNotes={
   conflict:'Conflicting reports for this revision. Excerpts and state are withheld until a newer revision of the same record is reported.',
   replaced:'The project or record identity changed or could not be confirmed. Excerpts and state are withheld.'
 };
+
+function compareRevision(previous:SeenRevision|undefined,current:DirectRevision){
+  const drift=directDrift(previous,current);
+  if(!previous?.conflict||drift!=='updated'&&drift!=='unchanged')return drift;
+  // Advancing only one of two disputed clocks cannot clear a conflict.
+  if(incidentInstant(current.updatedAt).ns<=previous.conflict.at||
+     previous.conflict.version!==undefined&&(!current.pageVersion||current.pageVersion<=previous.conflict.version))
+    return 'conflict';
+  return drift;
+}
+
+function quarantine(previous:SeenRevision,current:DirectRevision){
+  const before=previous.conflict?.at??incidentInstant(previous.updatedAt).ns;
+  const after=incidentInstant(current.updatedAt).ns;
+  const version=Math.max(previous.conflict?.version??previous.pageVersion??0,current.pageVersion??0);
+  previous.conflict={at:before>after?before:after,...(version>0&&{version})};
+}
 
 // Direct reads have their own short, one-use scope. No authority is derived
 // from discovery, a model route, a goal or another connector's review.
@@ -45,7 +63,10 @@ export function directResearch({settings,resolve,issue,drop,verify}:Access){
   }
   function current(turn:ResearchTurn){
     const state=catalogs.get(turn);
-    if(state&&state.basis!==configured().basis)stale();
+    if(!state)return [];
+    const {basis,sources}=configured();
+    if(state.basis!==basis)stale();
+    return sources;
   }
   const offered=new WeakMap<ResearchTurn,Review>();
   const active=new Map<string,{turn:ResearchTurn;stop:AbortController}>();
@@ -71,20 +92,22 @@ export function directResearch({settings,resolve,issue,drop,verify}:Access){
       signal?.throwIfAborted();
       resolve(contextId,'context','');
       if(resolve(turnId,'research',contextId)!==turn)stale();
-      current(turn);
+      const sources=current(turn);
       verify(turn,contextId,p);
+      return sources;
     };
     check();
     if(!read){
       const target=directTarget(input.target),endpoint=directEndpoint(target);
       end(turnId,turn);
-      if(state.seen.size>=24&&!state.seen.has(digest(target)))
+      if(state.seen.size>=24&&!state.seen.has(digest(recordIdentity(target))))
         fail(409,'Begin another search to review more records.');
       const started=Date.now(),deadline=performance.now()+lifetime;
+      const fields=directReviewFields(target);
       const pin=digest(['direct.review.v2',turnId,p??null,target,endpoint,state.basis,fields]);
       const token=issue('direct-record',contextId,{pin},lifetime);
       offered.set(turn,{target,pin,token,started,deadline});
-      return {version:1,turnId,target:{...target},endpoint,fields:[...fields],expiresAt:started+lifetime,directToken:token};
+      return {version:1,turnId,target:{...target},endpoint,fields,expiresAt:started+lifetime,directToken:token};
     }
     const token=id(input.directToken),review=offered.get(turn);
     if(!review||review.token!==token||resolve(token,'direct-record',contextId).pin!==review.pin)stale();
@@ -99,22 +122,28 @@ export function directResearch({settings,resolve,issue,drop,verify}:Access){
       ...(signal?[signal]:[])]);
     active.set(turnId,flight);
     try{
-      const {text,recordId,updatedAt,stamp,recordState,projectPin}=await readDirect(target,abort);
+      const {text,recordId,updatedAt,stamp,recordState,projectPin,pageVersion}=await readDirect(target,abort);
       abort.throwIfAborted();
-      check();
-      const key=digest(target),revision={recordId,updatedAt,stamp,projectPin};
+      const sources=check();
+      const key=digest(recordIdentity(target)),revision={recordId,updatedAt,stamp,projectPin,pageVersion};
       const previous=state.seen.get(key);
-      const comparison=directDrift(previous,revision);
-      // Repeating the first version cannot resolve contradictory evidence.
-      // Only a strictly later update to that identity can replace the pin.
-      const drift=previous?.conflicted&&comparison==='unchanged'?'conflict':comparison;
+      const drift=compareRevision(previous,revision);
       const blocked=drift==='older'||drift==='conflict'||drift==='replaced';
-      const result=blocked?{status:'limited',limited:true,passages:[]}:researchResourcePassages(turn,text);
+      const result=blocked?{status:'limited',limited:true,passages:[]}:
+        researchResourcePassages(turn,text,reviewedRecordReference(sources,turn.question,target));
       if(active.get(turnId)!==flight||!withinLease())stale();
       if(!blocked)state.seen.set(key,revision);
-      else if(previous&&drift==='conflict')previous.conflicted=true;
+      else if(previous&&drift==='conflict')quarantine(previous,revision);
       return {version:1,turnId,target,endpoint,expiresAt,observedAt:Date.now(),recordId,updatedAt,stamp,
-        ...(!blocked&&recordState!==undefined&&{recordState}),drift,changeNote:driftNotes[drift],...result};
+        ...(!blocked&&recordState!==undefined&&{recordState}),...(!blocked&&pageVersion!==undefined&&{pageVersion}),
+        drift,changeNote:driftNotes[drift],...result};
+    }catch(error){
+      if(error instanceof ConnectorRateLimit){
+        abort.throwIfAborted();
+        check();
+        if(active.get(turnId)!==flight||!withinLease())stale();
+      }
+      throw error;
     }finally{
       if(active.get(turnId)===flight)active.delete(turnId);
     }

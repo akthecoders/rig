@@ -1,7 +1,7 @@
 import {test,type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync,symlinkSync,unlinkSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync,symlinkSync,unlinkSync,chmodSync,linkSync,renameSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
@@ -10,7 +10,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {decodeIntegerRecord,digest,type Data} from '../src/contracts.ts';
 import {interactivePlan,interactiveComparison} from '../scripts/compare-interactive.ts';
 import {reconcileInteractive} from '../scripts/reconcile-interactive.ts';
-import {assessPanel} from '../scripts/interactive-panel.ts';
+import {assessPanel,loadPanel} from '../scripts/interactive-panel.ts';
 
 const config={version:1,endpoint:'http://127.0.0.1:5500/measure',timeoutSeconds:5,maxCostPerRequestMicroUsd:7,
   baseline:{model:'base',deploymentRevision:'left-v1'},candidate:{model:'next',deploymentRevision:'right-v2'}};
@@ -31,7 +31,7 @@ function fixture(t:TestContext){
   const labels=Object.fromEntries(requests.map(({id},i)=>[id,i%4?'A':'D']));
   const files={passages,questions,requests,answers,labels};
   function write(name:string,raw:string){
-    writeFileSync(join(directory,name+'.json'),raw);
+    writeFileSync(join(directory,name+'.json'),raw,{mode:0o600});
     return sha(raw);
   }
   function save(overrides:Data={}){
@@ -81,6 +81,40 @@ test('review commits to bounded, distinct, scoped prompts, labels and deployment
   files.requests.pop();
   assert.throws(()=>interactivePlan(config,save()));
   assert.equal(existsSync(join(directory,'.rig-panel-consumed.json')),false);
+});
+
+test('the private panel rejects aliases and same-byte replacements before use and scoring',t=>{
+  const {directory,save,files}=fixture(t);
+  const pin=save(),review=sha('mechanical review');
+  const original=join(directory,'answers.json'),receipt=join(directory,'.rig-panel-consumed.json');
+  chmodSync(directory,0o755);
+  assert.throws(()=>loadPanel(pin));
+  chmodSync(directory,0o700);
+  chmodSync(original,0o644);
+  assert.throws(()=>loadPanel(pin));
+  chmodSync(original,0o600);
+  linkSync(original,original+'.second');
+  assert.throws(()=>loadPanel(pin));
+  unlinkSync(original+'.second');
+  const ready=loadPanel(pin);
+  const substitute=(name:string)=>{
+    const next=name+'.swap';
+    writeFileSync(next,readFileSync(name),{mode:0o600,flag:'wx'});
+    renameSync(next,name);
+  };
+  substitute(original);
+  assert.throws(()=>ready.consume(review));
+  assert(!existsSync(receipt));
+  files.passages.push({...files.passages[0],id:'duplicate-positive'});
+  assert.throws(()=>loadPanel(save()));
+  files.passages.pop();
+  const same=loadPanel(save());
+  same.consume(review);
+  assert.throws(()=>same.consume(review));
+  assert.throws(()=>loadPanel(pin));
+  substitute(receipt);
+  assert.throws(()=>same.answers());
+  assert.throws(()=>same.complete(review,{},[]));
 });
 
 test('independent track thresholds include exact boundaries, safety, group regressions and valid rollback',()=>{

@@ -1,5 +1,7 @@
 import {request} from 'node:http';
 import {socketPath} from './config.ts';
+import {connectorPauseText} from './connector-pacing.ts';
+import {Fault} from './registry.ts';
 import {verifyLocalSocket} from './client.ts';
 
 const actions=['status','warm','transcribe','ask','speak','rewrite','settings','configure','discover','probe','assist','media','code'];
@@ -24,6 +26,11 @@ export function localVoice(action:string,body:Buffer,revision?:string,cancel?:Ab
         else chunks.push(part);
       });
       res.on('end',()=>{
+        if(action==='discover'&&res.statusCode===429&&res.headers['content-type']==='application/json'){
+          let reason:unknown;
+          try{reason=JSON.parse(Buffer.concat(chunks).toString()).error}catch{}
+          return reject(new Fault(429,connectorPauseText(reason),'CONNECTOR_RATE_LIMIT'));
+        }
         if(action==='rewrite'&&res.statusCode===422&&res.headers['content-type']==='application/json')
           return reject(new RewriteFormatError());
         if(res.statusCode!==200||res.headers['content-type']!==(audio?'audio/wav':'application/json'))

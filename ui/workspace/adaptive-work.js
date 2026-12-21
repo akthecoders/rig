@@ -1,7 +1,7 @@
 import {changeView,changeAction,tapView,tapAction,testReportFormats} from './adaptive-change.js';
 import {updateBytes} from './files.js';
 import {priorityView,priorityAction} from './adaptive-priority.js';
-import {readbackMatches,readbackTitle,comparisonLine} from './checkout-readback.js';
+import {readbackMatches,readbackTitle,comparisonLine,patchRehearsalSummary} from './checkout-readback.js';
 
 const criterionTypes=[['research','Research question'],['human','Engineer decision'],['contains','Exact text present'],['absent','Exact text absent']];
 const checkStatus=value=>({reported_passed:'Passed',reported_failed:'Failed',reported_pending:'Pending',reported_cancelled:'Cancelled'})[value]??pretty(value);
@@ -504,13 +504,19 @@ export function gitView(s,{esc,btn}){
 function deliveryDetail(s,t){
   if(s.repair)return repairView(s,t);
   const {esc,btn,lineList}=t,record=s.delivery;
-  if(!record.bundle)return `<div class="ad-section"><h3>Delivery bundle unavailable</h3><p>Confirm source access before reopening the bundle.</p>${btn('delivery-list','All delivery reviews')}</div>`;
+  const saved=s.prepSaved&&(!record.bundle||record.status==='stale')?
+    `<div data-saved-result><p class="ad-wrap" data-runner-saved>Saved checkpoint · ${esc(s.prepSaved)}</p></div>`:'';
+  if(!record.bundle)return `<div class="ad-section"><h3>Delivery bundle unavailable</h3>${saved}<p>Confirm source access before reopening the bundle.</p>${btn('delivery-list','All delivery reviews')}</div>`;
   const {bundle,plan,critique,pr,ci,release,proof}=record;
+  const rehearsal=patchRehearsalSummary(s.portable);
   return `<section class="ad-section"><div class="ad-actions">${btn('delivery-list','All delivery reviews')}${btn('delivery-refresh','Refresh')}</div>
     <article class="ad-card ad-accent"><div class="ad-row"><h3>${esc(pr.title)}</h3><span class="ad-status">${esc(pretty(record.status))}</span></div>
       <p>${esc(bundle.repository)} · ${esc(bundle.base)} ← ${esc(bundle.head)}</p>
       <small>${bundle.files.length} changed ${bundle.files.length===1?'file':'files'} · Revision ${esc(record.revision)}</small>
-      ${record.evidenceBlock?`<p>${record.evidenceBlock==='conflict'?'Saved runner records conflict.':'The saved runner history is unavailable.'} The affected review is stale.</p>`:''}
+      ${saved}
+      ${record.evidenceBlock?`<p>${record.evidenceBlock==='conflict'?'Saved runner records conflict.':record.evidenceBlock==='runtime'?
+        'Saved runtime or cleanup evidence is unresolved. Inspect the original receipts before continuing. Do not retry the attempt.':
+        'The saved runner history is unavailable.'} The affected review is stale.</p>`:''}
       ${record.status==='stale'&&!record.reversal?.receipt?'<p>'+(record.canReviseEvidence?'Update evidence in Edit review. Saving a revision requires a fresh review.':'Prepare a new bundle from current drafts.')+'</p>':''}
       <div class="ad-actions">${record.canReviseEvidence?btn('delivery-edit','Edit review'):''}${record.status!=='stale'&&!record.repair?btn('delivery-manifest-open','Check evidence and rehearsal'):''}
       ${record.repair&&record.status!=='stale'?btn('delivery-retest','Compare with failed delivery'):''}
@@ -532,8 +538,9 @@ function deliveryDetail(s,t){
         <p>Different means other edits are present. Git history, file modes and unselected files were outside this check.</p>
         ${btn('delivery-compare-close','Dismiss comparison')}`:''}
       ${s.portable?`<h4>${s.portable.direction==='reverse'?'Reverse change':'Proposed change'} · ${esc(s.portable.repository)}</h4>
-        <p>${s.portable.files.length} files · ${s.portable.byteLength} bytes</p>
+        <p>${s.portable.files.length} ${s.portable.files.length===1?'file':'files'} · ${s.portable.byteLength} bytes</p>
         <small class="ad-wrap">SHA-256 · ${esc(s.portable.sha256)}</small>
+        ${rehearsal?`<p data-patch-rehearsal>${esc(rehearsal)}</p>`:''}
         <pre class="ad-patch" tabindex="0">${esc(s.portable.text)}</pre>
         ${s.portable.recovery?`<p>Before downloading this partial patch, allow Rig to recheck all reviewed files once within a minute. A changed file cancels the export.</p>
           <p class="ad-wrap">${esc(s.portable.root)}</p>${lineList(s.portable.paths)}`:''}
@@ -1164,11 +1171,12 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       const opened=s.prepReconciled,input=s.prepRunnerInput,base=target();
       s.prepReconciled=s.prepRunnerInput=s.prepConflict=s.checkedPin=s.checkReport=undefined;
       if(!input||!opened||input.deliveryId!==base.deliveryId||input.expectedRevision!==base.expectedRevision||
-         opened.resultStatus!=='matched'||opened.attemptHistory?.status!=='consistent')
+         opened.resultStatus!=='matched'||opened.attemptHistory?.status!=='consistent'||opened.runtimeBlock)
         throw Error('Reconcile this attempt again before inspecting its checks.');
       const result=await call('delivery.runnerReconcile',input);
       if(result.checkpointDigest!==opened.checkpointDigest||result.assessmentDigest!==opened.assessmentDigest||
          result.resultStatus!=='matched'||result.attemptHistory?.status!=='consistent'||result.executionAllowed!==false||
+         result.runtimeBlock||JSON.stringify(result.runtimeEvidence)!==JSON.stringify(opened.runtimeEvidence)||
          result.applicationAllowed!==false||result.retryAllowed!==false||result.next?.action!==opened.next.action)
         throw Error(result.next?.message??'The attempt changed. Reconcile the supplied observations again.');
       const {policy,evidenceFileIds,previousDeliveryId,next,attempt}=result;

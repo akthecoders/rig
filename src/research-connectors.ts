@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {digest,fail,missing,stale,type Data} from './contracts.ts';
+import {preserveConnectorPause} from './connector-pacing.ts';
 import {connectorManifest,discoverGoalNames,readGoalResource} from './lab/manifest.ts';
 import {goalResourceFilter} from './goals/options.ts';
 import {canReadResearchResources,rankedResearchResources,researchResourcePassages} from './research-resources.ts';
@@ -82,7 +83,7 @@ export function privateConnectors({settings,resolve,issue,drop,verify}:Deps){
     if(initial)return {...common,sources,connectorToken:grant('research-discovery')};
     if(!reading){
       const discovery=await discoverGoalNames(endpoints,async request=>{request.throwIfAborted();check()},signal)
-        .catch(()=>{check();fail(503,'Resource discovery was incomplete. Review the endpoints again.')});
+        .catch(error=>{check();preserveConnectorPause(error);fail(503,'Resource discovery was incomplete. Review the endpoints again.')});
       check();
       const candidates=rankedResearchResources(turn,discovery.entries,filter);
       const resources=candidates.slice(0,32).map(({name,mimeType,source,stamp})=>{
@@ -97,7 +98,7 @@ export function privateConnectors({settings,resolve,issue,drop,verify}:Deps){
     const endpoint=endpoints.find(row=>row.id===descriptor.source&&row.url===descriptor.endpoint);
     if(!endpoint)stale();
     const text=await readGoalResource(endpoint,stamp,check,signal)
-      .catch(()=>{check();fail(503,'The reviewed text resource is no longer available. List the sources again.')});
+      .catch(error=>{check();preserveConnectorPause(error);fail(503,'The reviewed text resource is no longer available. List the sources again.')});
     const result=researchResourcePassages(turn,text);
     check();
     return {...common,...descriptor,...result,observedAt:Date.now(),stamp};

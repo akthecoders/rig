@@ -1,10 +1,8 @@
-import {createHash} from 'node:crypto';
 import {digest,fail,stale} from '../contracts.ts';
 import {unified} from '../source-files.ts';
 import {checkSource,sensitiveModelInput} from '../source-checks.ts';
 import {checkoutPaths,verifyPatch,type PatchTarget} from './patch.ts';
-
-const sha256=(text:string)=>createHash('sha256').update(text,'utf8').digest('hex');
+import {rehearsePatch} from './patch-rehearsal.ts';
 
 // Git's quoted pathnames use octal bytes, not JS or Unicode escape sequences.
 // checkoutPaths has already rejected control characters, quotes and backslashes.
@@ -21,7 +19,6 @@ export function portablePatch(exact:PatchTarget,scope:string[],deliveryId:string
   if(direction!=='forward'&&direction!=='reverse')fail(400,'Choose a forward or reverse patch.');
   verifyPatch(exact,scope);
   checkoutPaths(exact.files);
-  const files=[];
   let text='';
   for(const file of exact.files){
     const {name,before,after}=file;
@@ -34,13 +31,13 @@ export function portablePatch(exact:PatchTarget,scope:string[],deliveryId:string
     if(!diff.startsWith(header+'@@ ')||file.diff!==unified(name,before,after))stale();
     const from=gitPath('a',name),to=gitPath('b',name);
     text+='diff --git '+from+' '+to+'\n--- '+from+'\n+++ '+to+'\n'+diff.slice(header.length);
-    files.push({name,fromSha256:sha256(left),toSha256:sha256(right)});
   }
-  const hash=sha256(text);
+  const {files,rehearsal}=rehearsePatch(text,exact.files,direction);
+  const hash=rehearsal.patchSha256;
   const pin=digest(['delivery.portable.v1',scope,deliveryId,revision,proofId,exact.bundleDigest,direction,hash,files]);
   if(previewDigest!==undefined&&previewDigest!==pin)stale();
   return {version:1,deliveryId,revision,proofId,bundleDigest:exact.bundleDigest,repository:exact.repository,
-    direction,files,previewDigest:pin,sha256:hash,byteLength:Buffer.byteLength(text),text,
+    direction,files,previewDigest:pin,sha256:hash,byteLength:Buffer.byteLength(text),text,rehearsal,
     filename:'rig-'+deliveryId.slice(0,8)+'-'+direction+'-'+hash.slice(0,12)+'.patch',
     applicationAllowed:false,executionAllowed:false,effects:[]};
 }

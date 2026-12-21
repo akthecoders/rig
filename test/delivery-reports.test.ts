@@ -160,6 +160,13 @@ test('Go receipt revalidates raw bytes and observer before saving and opens one 
   const reconcile='runner-reconcile '+JSON.stringify({attempt,observations:[]});
   await assert.rejects(command(reconcile.replace('"epoch":1','"epoch":1.00000000000000001')));
   await command(reconcile);
+  await assert.rejects(command('runner-reconcile {"observations":'));
+  await assert.rejects(command('runner-save confirm'),/Inspect/);
+  await command(reconcile);
+  await assert.rejects(command('runner-resume '+randomUUID()));
+  await assert.rejects(command('runner-save confirm'),/Inspect/);
+  await command('runner '+JSON.stringify({...policy,evidenceFileIds:[privateReport]}));
+  await command(reconcile);
   studio.cancelResearchReview();
   await assert.rejects(command('runner-save confirm'),/Inspect/);
   await command(reconcile);

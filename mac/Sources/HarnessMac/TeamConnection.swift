@@ -39,23 +39,53 @@ struct TeamConnectionReport {
         let count = #"(?:[0-9]|[1-5][0-9]|6[0-4])"#
         let totals = #"^\#(count) successful opens and \#(count) interrupted in \#(count) recent samples\.$"#
         guard rows[0].range(of:totals,options:.regularExpression) != nil else { return nil }
+        let counts = rows[0].split(separator:" ").compactMap { Int($0) }
+        guard counts.count == 3, counts[0] + counts[1] == counts[2] else { return nil }
+        let successes = counts[0], failures = counts[1], samples = counts[2]
         var details = rows.dropFirst(2).dropLast()
-        if let limit = request.limitMs {
-            let prefix = "Selected interval \(limit) ms. "
-            guard let comparison = details.popLast(),
-                  ["No confirmed interval to compare.","The observed interval fits this limit.",
-                   "The observed interval exceeds this limit."].contains(where:{ prefix + $0 == comparison }) else { return nil }
-        }
-        @discardableResult func consume(_ pattern:String) -> Bool {
-            guard let line = details.first, line.range(of:pattern,options:.regularExpression) != nil else { return false }
+        func number(_ pattern:String) -> Int? {
+            guard let line = details.first, line.range(of:pattern,options:.regularExpression) != nil else { return nil }
             details.removeFirst()
-            return true
+            return line.split(separator:" ").compactMap { Int($0) }.first
         }
-        consume(#"^Most recent request took [0-9]{1,5} ms\.$"#)
-        if details.first == "Only the latest 64 samples are included." { details.removeFirst() }
-        if consume(#"^The interruption included [0-9]{1,2} failed requests?\.$"#),
-           consume(#"^First successful open after [0-9]{1,6} ms\.$"#) {
-            consume(#"^Second successful open after [0-9]{1,6} ms\.$"#)
+        if samples > 0 {
+            guard let latency = number(#"^Most recent request took (?:0|[1-9][0-9]{0,4}) ms\.$"#),
+                  latency < 60_000 else { return nil }
+        }
+        if details.first == "Only the latest 64 samples are included." {
+            guard samples == 64 else { return nil }
+            details.removeFirst()
+        }
+        let episode = number(#"^The interruption included (?:1 failed request|(?:[2-9]|[1-5][0-9]|6[0-4]) failed requests)\.$"#)
+        let first = number(#"^First successful open after (?:0|[1-9][0-9]{0,5}) ms\.$"#)
+        let second = number(#"^Second successful open after (?:0|[1-9][0-9]{0,5}) ms\.$"#)
+        if let episode {
+            guard episode <= failures, successes > 0 else { return nil }
+        }
+        if let first {
+            guard episode != nil, successes >= 2, first < 300_000 else { return nil }
+        }
+        if let second {
+            guard let first, successes >= 3, first <= second, second < 300_000 else { return nil }
+        }
+        switch title {
+        case "An interruption was observed":
+            guard failures > 0, first == nil else { return nil }
+        case "One successful open since the interruption":
+            guard first != nil, second == nil else { return nil }
+        case "Two successful opens since the interruption":
+            guard second != nil else { return nil }
+        case "Authenticated open succeeded":
+            guard successes > 0, episode == nil else { return nil }
+        case "Another check is running":
+            guard episode == nil else { return nil }
+        default:
+            guard samples == 0 else { return nil }
+        }
+        if let limit = request.limitMs {
+            let verdict = second.map { $0 <= limit ? "The observed interval fits this limit." :
+                "The observed interval exceeds this limit." } ?? "No confirmed interval to compare."
+            guard details.popFirst() == "Selected interval \(limit) ms. " + verdict else { return nil }
         }
         guard details.isEmpty else { return nil }
         heading = title
@@ -76,8 +106,41 @@ struct TeamConnectionScope: Identifiable {
               m.guide.grant == nil, m.guide.pending == nil, m.webGuide.attachmentID == nil,
               [m.voice,m.workVoice,m.guide.voice].allSatisfy({ $0.idle && !$0.microphoneOn && !$0.conversing })
         else { return nil }
-        return [m.profileID,m.context,m.activeProject,m.source,m.work.str("workItemId"),
-                m.work.str("taskId"),m.taskRevision,m.session,m.taskTab]
+        var keys = [m.profileID,m.context,m.activeProject,m.source,m.work.str("workItemId"),
+                    m.work.str("taskId"),m.taskRevision,m.session,m.taskTab]
+        for id in [m.activeProject,m.source] where !id.isEmpty {
+            let project = m.projects.first { $0.str("id") == id } ?? [:]
+            keys += [project.str("id"),project.str("authority"),project.str("localRevision"),
+                     project.str("grantRevision"),project.str("checkoutGeneration"),
+                     project["available"] as? Bool == true ? "available" : "unavailable"]
+        }
+        return keys
+    }
+}
+
+// Keep the visibility decision and the accepted reply together. Nothing
+// arriving after dismissal, deadline, or a different request may re-open it.
+struct TeamConnectionDisplay {
+    private(set) var deadline:ContinuousClock.Instant?
+    private(set) var report:TeamConnectionReport?
+
+    mutating func begin(now:ContinuousClock.Instant = .now) -> ContinuousClock.Instant {
+        let until = now + .seconds(30)
+        deadline = until
+        report = nil
+        return until
+    }
+
+    mutating func clear() {
+        deadline = nil
+        report = nil
+    }
+
+    mutating func receive(_ reply:Record, request:TeamConnectionRequest, until:ContinuousClock.Instant,
+                          foreground:Bool, now:ContinuousClock.Instant = .now) {
+        guard deadline == until else { return }
+        guard foreground, now < until else { clear(); return }
+        report = TeamConnectionReport(reply,request:request)
     }
 }
 
@@ -90,8 +153,8 @@ struct TeamConnection: View {
     @State private var host = AdaptiveWindowReference()
     @State private var compare = false
     @State private var interval = ""
-    @State private var report:TeamConnectionReport?
-    @State private var deadline:ContinuousClock.Instant?
+    @State private var display = TeamConnectionDisplay()
+    private var deadline:ContinuousClock.Instant? { display.deadline }
     @State private var closed = false
     @State private var pending:Task<Void,Never>?
 
@@ -109,10 +172,9 @@ struct TeamConnection: View {
         closed = true
         pending?.cancel()
         pending = nil
-        report = nil
+        display.clear()
         interval = ""
         compare = false
-        deadline = nil
     }
     private func finish() {
         guard !closed else { return }
@@ -121,14 +183,15 @@ struct TeamConnection: View {
     }
     private func observe() {
         guard foreground, deadline == nil, let request else { return }
-        let until = ContinuousClock.now + .seconds(30)
-        deadline = until
+        let until = display.begin()
         pending = Task { @MainActor in
             defer { pending = nil }
             guard !Task.isCancelled, foreground, deadline == until, ContinuousClock.now < until else { return }
             let reply = try? await model.rpc("sync.status",request.input)
-            guard !Task.isCancelled, foreground, deadline == until, ContinuousClock.now < until, let reply else { return }
-            report = TeamConnectionReport(reply,request:request)
+            guard !Task.isCancelled, deadline == until else { return }
+            guard foreground, ContinuousClock.now < until else { finish(); return }
+            guard let reply else { return }
+            display.receive(reply,request:request,until:until,foreground:foreground)
         }
     }
 
@@ -142,7 +205,7 @@ struct TeamConnection: View {
             }
             if current {
                 if let deadline {
-                    if ContinuousClock.now < deadline, let report {
+                    if ContinuousClock.now < deadline, let report = display.report {
                         Text(verbatim:report.heading).font(.headline)
                         ScrollView {
                             VStack(alignment:.leading,spacing:10) {
@@ -183,6 +246,13 @@ struct TeamConnection: View {
             guard let until = deadline else { return }
             do { try await ContinuousClock().sleep(until:until,tolerance:.zero) } catch { return }
             if !Task.isCancelled, deadline == until { finish() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didMiniaturizeNotification)) { note in
+            if let window = note.object as? NSWindow, window === host.window { finish() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didChangeOcclusionStateNotification)) { note in
+            if let window = note.object as? NSWindow, window === host.window,
+               !window.occlusionState.contains(.visible) { finish() }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in finish() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.screensDidSleepNotification)) { _ in finish() }

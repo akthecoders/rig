@@ -1,9 +1,10 @@
-import {readbackMatches,readbackTitle,comparisonLine} from '../ui/workspace/checkout-readback.js';
+import {readbackMatches,readbackTitle,comparisonLine,patchRehearsalSummary} from '../ui/workspace/checkout-readback.js';
 import {adaptiveFields} from './adaptive-operations.ts';
 import {studioPlaybooks} from './studio-playbooks.ts';
 import {pinLabel} from './model/identity.ts';
 import {directSourceTarget,type DirectSuggestion} from './direct/catalog.ts';
-import {directEndpoint,directTarget,type DirectTarget} from './direct/index.ts';
+import {directEndpoint,directReviewFields,directTarget,type DirectTarget} from './direct/index.ts';
+import {incidentInstant,millisecondsToNs} from './incident-time.ts';
 import {decode,decodeIntegerRecord,digest,isRecord,only,type Data} from './contracts.ts';
 
 const capabilities:Record<string,string>={
@@ -33,6 +34,7 @@ export const adaptiveHelp=[
   'Map          /graph   /graph N   /graph next   /impact [1–3] [incoming|outgoing|both]',
   'Research     /research QUESTION   /research project QUESTION   /research private QUESTION   /research follow QUESTION',
   'Direct       /research direct PROVIDER PORT PROJECT NUMBER [TENANT]   /research direct confirm',
+  'Page         /research direct confluence_page PORT SPACE_ID PAGE_ID TENANT   (synthetic Rig relay)',
   'Connected    /research sources [FILTER]   /research discover confirm   /research resource N confirm   /research dismiss',
   'Chat         /research answer   /research answer confirm   /research review   /research select confirm',
   'Rehearsal    /deliveries   /delivery N   /delivery manifest POLICY_JSON   /delivery reversal   /delivery simulate RECEIPTS_JSON',
@@ -378,13 +380,16 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say(i+1,source.kind,source.name,'·',source.mode,source.revision??'',source.checkedAt?'· checked '+new Date(source.checkedAt).toLocaleString():'',
         '·',source.id);
       if(source.tracking)say('Auto-refresh',source.tracking.status,'·',source.tracking.fileCount,'files · /context-map stop-tracking '+(i+1)+' confirm');
-      if(source.checkout)say('Local HEAD',source.checkout.branch??'detached','·',source.checkout.commit);
+      if(source.checkout)say('Local HEAD',source.checkout.branch===null?'detached':source.checkout.branch||'branch unknown',
+        '·',source.checkout.commit??'commit unknown');
       for(const gap of source.gaps??[])say('Coverage',gap);
     }
     const names=new Map(sources.map(source=>[source.id,source.name]));
     for(const row of result.revisionComparisons??[]){
-      say(names.get(row.repositorySourceId),row.kind==='deployment'?'· reported deployment':'· reported remote ref',
-        '·',row.reported.environment??row.reported.ref,'·',row.reported.commit,'·',row.status);
+      const ref=row.kind==='remote_ref';
+      say(names.get(row.repositorySourceId),ref?'· reported remote ref':'· reported deployment',
+        '·',row.reported.environment??row.reported.ref??'unknown','·',row.reported.commit??'unknown',
+        '· commit',row.status??'unknown',...(ref?['· branch name',row.branchStatus??'unknown']:[]));
       if(row.reported.artifact)say('Artifact',row.reported.artifact,'· deployment',row.reported.deploymentId);
     }
     if(!sources.length)say('Use /context-map add KIND NAME to review a binding.');
@@ -737,8 +742,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }else{
       const args=rest.trim().split(/\s+/);
       const [provider,port,project,number,tenant]=args;
-      if(args.length!==(provider==='jira_issue'?5:4)||!/^\d{4,5}$/.test(port)||!(/^[1-9]\d{0,15}$/.test(number)))
-        throw Error('Use /research direct PROVIDER PORT PROJECT NUMBER [TENANT]. Choose github_issue or github_pull with owner/repo, gitlab_issue with project ID, or jira_issue with project key and tenant slug.');
+      if(args.length!==(['jira_issue','confluence_page'].includes(provider)?5:4)||!/^\d{4,5}$/.test(port)||!(/^[1-9]\d{0,15}$/.test(number)))
+        throw Error('Use /research direct PROVIDER PORT PROJECT NUMBER [TENANT]. Choose github_issue or github_pull with owner/repo, gitlab_issue with project ID, jira_issue with project key and tenant slug, or confluence_page with numeric space and page IDs and tenant slug.');
       target=directTarget({provider,port:Number(port),project,number:Number(number),...(tenant&&{tenant})});
     }
     const endpoint=directEndpoint(target),controller=resourceRequest=new AbortController();
@@ -753,25 +758,35 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       result.endpoint!==endpoint||digest(directTarget(result.target))!==digest(target)||
       confirm&&expiresAt!==prior!.expiresAt)
       throw Error('The selected question, relay or permission changed. Review the record again.');
+    const page=target.provider==='confluence_page';
     if(!confirm){
       if(typeof directToken!=='string'||!/^[a-f0-9-]{36}$/.test(directToken)||result.recordState!==undefined||
-        JSON.stringify(result.fields)!=='["title","description","record_state"]')throw Error('Cannot verify this review.');
+        result.pageVersion!==undefined||result.passages!==undefined||
+        JSON.stringify(result.fields)!==JSON.stringify(directReviewFields(target)))throw Error('Cannot verify this review.');
       directReview={turn,project:at,target,expiresAt,token:directToken};
-      say('One local relay request · GET',endpoint,...(target.tenant?['· Jira tenant',target.tenant]:[]));
-      say('Only confirm a relay you control and a record you may read. Rig searches the title and description, and shows the reported status separately.');
+      say('One local relay request · GET',endpoint,...(target.tenant?[page?'· Confluence tenant':'· Jira tenant',target.tenant]:[]));
+      if(page){
+        say('Synthetic Rig relay only · space',target.project,'· page',target.number);
+        say('Confirm only a public sample page you may read. Rig searches its title and plain text and shows the supplied page status and version.');
+      }else say('Only confirm a relay you control and a record you may read. Rig searches the title and description, and shows the reported status separately.');
       say('Your question stays local. No credentials, search, follow-up calls or writes. Terminal scrollback may retain printed passages.');
       say('/research direct confirm ·',validUntil(expiresAt),'· Any other command cancels.');
       return;
     }
     const states={github_issue:['open','closed'],github_pull:['open','closed','merged'],gitlab_issue:['opened','closed'],
-      jira_issue:['to_do','in_progress','done']}[target.provider];
-    if(result.recordState!==undefined&&(!states.includes(result.recordState)||['older','conflict','replaced'].includes(result.drift))||
+      jira_issue:['to_do','in_progress','done'],confluence_page:['current']}[target.provider];
+    const blocked=['older','conflict','replaced'].includes(result.drift);
+    if(result.recordState!==undefined&&(!states.includes(result.recordState)||blocked)||
+      page&&recordId!==String(target.number)||
+      (page&&!blocked?result.recordState!=='current'||!Number.isSafeInteger(result.pageVersion)||result.pageVersion<1:
+        result.pageVersion!==undefined)||
       !['first','unchanged','updated','older','conflict','replaced'].includes(result.drift)||
       typeof result.changeNote!=='string'||!result.changeNote||result.changeNote.length>160||
-      ['older','conflict','replaced'].includes(result.drift)&&status!=='limited'||
+      blocked&&status!=='limited'||
       directToken!==undefined||typeof updatedAt!=='string'||!Number.isFinite(Date.parse(updatedAt))||
       typeof recordId!=='string'||!/^[1-9]\d{0,15}$/.test(recordId)||typeof stamp!=='string'||!/^[0-9a-f]{64}$/.test(stamp)||
       !Number.isSafeInteger(observedAt)||observedAt<expiresAt-60_000||observedAt>=expiresAt||
+      page&&(!updatedAt.endsWith('Z')||!(Date.parse(updatedAt)>0)||incidentInstant(updatedAt).ns>millisecondsToNs(observedAt))||
       !Array.isArray(passages)||passages.length>5||typeof limited!=='boolean'||
       status!==(passages.length?'matched':limited?'limited':'no_match')||
       passages.some(p=>!Number.isSafeInteger(p?.line)||p.line<1||!Number.isSafeInteger(p.endLine)||p.endLine<p.line||
@@ -780,7 +795,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     say('Supplied by a local relay ·',endpoint,'· record',recordId,'· reported update',visible(updatedAt));
     say('Retrieved',new Date(observedAt).toISOString(),'· stamp',stamp);
     say(visible(result.changeNote));
-    if(result.recordState)say('Reported state ·',result.recordState.replaceAll('_',' '),'· Verify the outcome separately.');
+    if(page&&!blocked)say('Synthetic page · reported version',result.pageVersion,'· reported status current · freshness unverified.');
+    else if(result.recordState)say('Reported state ·',result.recordState.replaceAll('_',' '),'· Verify the outcome separately.');
     say('Unverified excerpts · Rig does not save them or send them to Chat.');
     if(status==='no_match')say('No matching passage in this record.');
     if(limited)say('Limited coverage. Some text was withheld.');
@@ -841,7 +857,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
           '·',visible(row.reason),...(row.number?['Try /research direct use',visible(row.id),row.number]:[]));
       }
     }
-    if(researchTurn.canReadDirect)say('Optional · /research direct PROVIDER PORT PROJECT NUMBER [TENANT] reviews one ticket or pull request through a local relay.');
+    if(researchTurn.canReadDirect)say('Optional · /research direct PROVIDER PORT PROJECT NUMBER [TENANT] reviews one ticket, pull request or synthetic Confluence page through a local relay.');
     if(researchTurn.canBrowseResources)say('Optional · /research sources [FILTER] reviews configured endpoints before listing names.');
     if(researchTurn.reviewBasis)say('Optional · /research review previews a request for the local Chat model to suggest relevant passages.');
     say(result.canWiden?'Use /research follow QUESTION or /research widen.':'Use /research follow QUESTION or /research stop.');
@@ -1180,9 +1196,19 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   }
   function printAttempts(rows:Data[]=[]){
     if(!rows.length)return;
-    say('Saved private runner checkpoints · /delivery runner-resume FILE_ID');
-    for(const entry of rows)say(entry.fileId,'·',visible(entry.attemptId),'epoch',entry.epoch,'·',entry.state,
-      '·',entry.observations,'observations ·',entry.selectedReports,'reports ·',new Date(entry.requestedAt).toLocaleString());
+    const inWindow=(row:Data)=>row.attemptWindow===undefined||row.attemptWindow==='within_window';
+    say(rows.some(inWindow)?'Saved private runner checkpoints · /delivery runner-resume FILE_ID':'Saved private runner checkpoints');
+    for(const entry of rows){
+      say(entry.fileId,'·',visible(entry.attemptId),'epoch',entry.epoch,'·',entry.state,
+        '·',entry.observations,'observations ·',entry.selectedReports,'reports ·',new Date(entry.requestedAt).toLocaleString());
+      const counts=entry.reportedReceipts;
+      if(counts)say('  Supplied receipts ·',counts.admissionDenied,'denials ·',counts.noEffectFinal,'final fences ·',
+        counts.effectCommitted,'commitments ·',counts.runtime,'runtime observations');
+      if(entry.checkpointDigest)say('  Checkpoint digest ·',visible(entry.checkpointDigest));
+      if(!inWindow(entry))say('  History only.',entry.attemptWindow==='expired'?'The seven-day window for this request has closed.':
+        entry.attemptWindow==='future'?'A request or observation is ahead of the clock. Check the timestamps.':
+          'The request window is unavailable.','Inspect the saved inputs in project Files.');
+    }
   }
   async function gitCheckout(record:Data,arg:string,review?:GitReview){
     const projectId=project(),epoch=reviewEpoch,{bundle,proof,deliveryId,revision}=record;
@@ -1409,6 +1435,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         return;
       }
       say(result.filename,'·',result.byteLength,'bytes · SHA-256',result.sha256);
+      const rehearsal=patchRehearsalSummary(result);
+      if(rehearsal)say(rehearsal);
       for(const line of result.text.split('\n'))say(visible(line));
       if(result.recovery){
         say('Confirming within one minute authorizes a fresh read of all these files under',visible(result.root));
@@ -1436,8 +1464,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Refreshed delivery ·',visible(fresh.status),'· Reopen the checkpoint to inspect the updated evidence.');
       return;
     }
-    if(action==='runner'&&body){
+    if(action==='runner'){
       runner=pendingRunner=checkReview=failureBasis=repair=undefined;
+      if(!body)throw Error('Supply the verification policy with /delivery runner POLICY_JSON.');
       const {evidenceFileIds,...policy}=decodeIntegerRecord(body);
       runner={...await call('delivery.runnerPacket',{...base,policy,evidenceFileIds}),policy};
       say('Runner packet',runner.packetDigest,'·',runner.admission.reason);
@@ -1454,12 +1483,21 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Review supplied observations with /delivery runner-reconcile JSON.');
       return;
     }
-    if((action==='runner-reconcile'||action==='runner-resume'||action==='runner-handoff')&&body){
+    if(action==='runner-reconcile'||action==='runner-resume'||action==='runner-handoff'){
       pendingRunner=checkReview=failureBasis=repair=undefined;
-      const resume=action==='runner-resume';
-      if(!runner&&!resume)throw Error('Prepare the exact packet with /delivery runner POLICY_JSON.');
-      const supplied=action==='runner-handoff';
-      if(supplied&&(!runner?.attempt||runner.deliveryId!==base.deliveryId||runner.revision!==base.expectedRevision))
+      const resume=action==='runner-resume',supplied=action==='runner-handoff',prior=runner;
+      // Never leave an earlier recommendation selectable if the replacement
+      // input fails to parse or its checkpoint cannot be reopened.
+      runner=undefined;
+      if(!resume){
+        if(!prior||prior.deliveryId!==base.deliveryId||prior.revision!==base.expectedRevision)
+          throw Error('Prepare the exact packet with /delivery runner POLICY_JSON.');
+        const {deliveryId,revision,policy,packetDigest,evidenceFileIds,checkpointFileId}=prior;
+        runner={deliveryId,revision,policy,packetDigest,evidenceFileIds,checkpointFileId,
+          ...(supplied&&{attempt:prior.attempt,observations:prior.observations})};
+      }
+      if(!body)throw Error('Supply the checkpoint ID, observations or handoff to inspect.');
+      if(supplied&&!runner?.attempt)
         throw Error('Select an attempt or resume its private checkpoint first.');
       const input:Data=resume?{checkpointFileId:body}:supplied?
         {attempt:runner!.attempt,observations:runner!.observations,handoffText:body}:decodeIntegerRecord(body);
@@ -1472,14 +1510,18 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Attempt',result.attempt.attemptId,'· epoch',result.attempt.epoch,'·',result.observations.length,'observations.');
       for(const key of ['policy','packetDigest','attempt','evidenceFileIds','observations'])
         say(key,visible(JSON.stringify(result[key])));
-      if(!result.legacyCheckpoint)say('Paste a supplied result with /delivery runner-handoff JSON. A match cannot establish who ran a check.');
-      if(result.legacyCheckpoint)say('Legacy checkpoint · read-only. Use a new packet for a new commitment.');
+      const legacyCommit=result.legacyCheckpoint&&result.observations.some((row:Data)=>row.kind==='effectCommitted');
+      if(!legacyCommit)say('Paste a supplied result with /delivery runner-handoff JSON. A match cannot establish who ran a check.');
+      if(result.legacyCheckpoint)say(legacyCommit?'Legacy commitment · read-only. Use a separate comparison for new evidence.':
+        'Legacy checkpoint · read-only. Additional observations or a handoff create a separate v2 comparison.');
       if(result.checkpointUnchanged)say('The supplied records are already saved.');
       const history=result.attemptHistory;
       printAttempts(history?.checkpoints);
       if(history&&history.status!=='consistent')
         say('Attempt history',history.status,'·',history.reasons.map((r:string)=>r.replaceAll('_',' ')).join(', '));
-      if(result.checkpointDigest&&!result.checkpointUnchanged&&history?.status!=='unavailable'){
+      if(result.resultVersion===2&&!result.legacyCheckpoint&&result.checkpointDigest&&!result.checkpointUnchanged&&
+         history?.status===(result.conflictDigest?'conflict':'consistent')){
+        say('If the save is interrupted, look for this digest in saved checkpoints ·',visible(result.checkpointDigest));
         if(result.conflictDigest)say('Use /delivery runner-save conflict confirm only to preserve this contradiction. It cannot authorize review, repair or retry.');
         else say('Use /delivery runner-save confirm to keep these supplied records in private project Files. No worker will run.');
         pendingRunner={...fields,checkpointDigest:result.checkpointDigest,...(result.conflictDigest&&{conflictDigest:result.conflictDigest})};
@@ -1494,7 +1536,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         if(runtime.runId)say('Run',visible(runtime.runId),'·',visible(runtime.stopReason??'no stop reported'),
           '· cleanup',runtime.cleanedAt?new Date(runtime.cleanedAt).toISOString():'unknown');
         if(runtime.elapsedMs!==undefined)say('Elapsed',runtime.elapsedMs,'ms');
-        if(runtime.usage)say('Usage',visible(JSON.stringify(runtime.usage)),'· ceilings',visible(JSON.stringify(result.recipe?.ceilings??{})));
+        if(runtime.cancelRequestedAt!==undefined)say('Cancellation requested',new Date(runtime.cancelRequestedAt).toISOString());
+        if(history?.reasons?.includes('attempt_changed')){
+          say('Records disagree about the packet or request time. Check each original record before comparing limits.');
+          if(runtime.usage)say('Usage',visible(JSON.stringify(runtime.usage)));
+        }else if(runtime.usage)say('Usage',visible(JSON.stringify(runtime.usage)),'· ceilings',visible(JSON.stringify(result.recipe?.ceilings??{})));
         if(result.runtimeBlock)say('Runtime review required. No retry.',visible(result.runtimeBlock.message));
       }
       if(result.next?.message)say('Evidence',result.resultStatus,'·',visible(result.next.message));
@@ -1521,7 +1567,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(result.release.signalStatus)say('Release signals',result.release.signalStatus,'· CI',result.release.ciStatus);
       const rollout=result.release.rollout;
       if(rollout){
-        say('Declared staging ·',visible(rollout.status),'· required observers',rollout.requiredObservers);
+        const {correlation,minimumSamples}=result.release;
+        say('Supplied labels · declared stage',visible(rollout.declaredStage),'· release environment',
+          correlation?visible(correlation.environment):'unbound','· service',correlation?visible(correlation.service):'unbound');
+        say('Staging comparison ·',visible(rollout.status),'· required observers',rollout.requiredObservers,
+          '· reading coverage',rollout.coverageComplete?'complete':'incomplete');
+        if(minimumSamples!=null)say('Minimum samples per cohort and objective',minimumSamples);
+        say(visible(rollout.reason));
         for(const row of rollout.reports){
           say('Report',visible(row.observer),'·',visible(row.receiptId),'·',new Date(row.observedAt).toISOString(),'·',visible(row.status));
           say(' ',visible(row.reason),'· file',row.fileId);
@@ -1536,7 +1588,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         }
         for(const objective of rollout.objectives)say('Objective',visible(objective.name),objective.direction,objective.limit,
           '· regression limit',objective.maxRegression,'·',visible(objective.status));
-        say('Supplied reports only. Rig cannot verify staging, deploy or roll back.');
+        say('Supplied reports only. Rig cannot verify staging or observer independence, deploy or roll back.');
       }
       const tips=result.ci.branchTips;
       if(tips){
@@ -1561,14 +1613,27 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     if(action==='runner-assess'&&!body){
       checkReview=failureBasis=repair=undefined;
-      const next=runner?.next;
-      if(!runner||(!next?.review&&!next?.repairs?.length))throw Error('Inspect a matched runner reconciliation first.');
-      const {policy,evidenceFileIds,previousDeliveryId}=runner;
+      const opened=runner;
+      if(!opened||opened.deliveryId!==base.deliveryId||opened.revision!==base.expectedRevision||
+         opened.resultStatus!=='matched'||(!opened.next?.review&&!opened.next?.repairs?.length))
+        throw Error('Inspect a matched runner reconciliation first.');
+      runner=undefined;
+      // Looking up only the selected reports misses new, disjoint receipts
+      // about this attempt, including cancellation or conflicting effects.
+      const {policy,evidenceFileIds,previousDeliveryId,packetDigest,attempt,observations,checkpointFileId}=opened;
+      const current=await call('delivery.runnerReconcile',{...base,policy,evidenceFileIds,packetDigest,attempt,observations,checkpointFileId});
+      if(current.resultStatus!=='matched'||current.attemptHistory?.status!=='consistent'||current.runtimeBlock||
+         current.checkpointDigest!==opened.checkpointDigest||current.assessmentDigest!==opened.assessmentDigest||
+         current.executionAllowed!==false||current.applicationAllowed!==false||current.retryAllowed!==false||
+         digest(current.next)!==digest(opened.next)||digest(current.runtimeEvidence)!==digest(opened.runtimeEvidence))
+        throw Error('Runner evidence changed. Reconcile the supplied records again.');
+      const next=current.next;
       const report=await call('delivery.assessChecks',{...base,policy,evidenceFileIds,previousDeliveryId});
       say('Supplied checks · no execution or checkout approval');
       for(const row of report.observations)say(row.trial,row.stage,row.checkId,row.outcome,visible(row.observer??''),visible(row.receiptId??''));
       for(const gap of report.gaps)say(visible(gap));
-      if(report.evidenceBlock)throw Error('Runner evidence changed. Inspect the attempt history again.');
+      if(report.evidenceBlock||report.assessmentDigest!==current.assessmentDigest)
+        throw Error('Runner evidence changed. Inspect the attempt history again.');
       for(const file of delivery.bundle.files)say(visible(file.diff));
       if(next.review){
         if(!report.checkReview||delivery.reviewDigest!==next.review.reviewDigest)throw Error('The delivery changed. Reopen it before reviewing.');
@@ -1580,6 +1645,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         for(const row of next.repairs)say('Failed receipt',visible(row.receiptId));
         say('Use /delivery repair {"receiptId":"failed-receipt","text":"complete replacement"} or /delivery repair-model RECEIPT_ID.');
       }
+      runner=opened;
       return;
     }
     if(action==='assess'&&body){

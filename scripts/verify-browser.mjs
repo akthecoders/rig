@@ -190,6 +190,35 @@ async function run(browser,{origin,key}){
     ensure((await send('previous tab')).tab==='signals');
     await visible(page.locator('.uchart'));
     passed();
+    phase='changed layout, nested dialog and loss of private screen access';
+    await page.setViewportSize(phone);
+    await visible(page.locator('.uchart'));
+    const narrow=await send('describe this screen');
+    ensure(narrow.summary.includes('2400 milliseconds'));
+    await visible(modal.getByText(/Fictional p95 latency/).first());
+    await page.keyboard.press('Escape');
+    await modal.waitFor({state:'hidden'});
+    await page.setViewportSize(desktop);
+    await action('settings').click();
+    await visible(modal.locator('[data-act=private-command]'));
+    await page.keyboard.press('Control+Shift+L');
+    ensure(!await page.locator('#private-command').isVisible());
+    await modal.locator('[data-act=private-command]').click();
+    await visible(page.locator('#private-command'));
+    const endpoint=origin+'/api/workspace';
+    await page.route(endpoint,async route=>{
+      if(route.request().postDataJSON()?.op!=='assistant.command')return route.fallback();
+      syntheticRejections.add(route.request());
+      return route.fulfill({status:403,json:{code:'ACCESS_LOST',error:'Access changed.'}});
+    });
+    await page.locator('#private-command').fill('read chart');
+    await action('private-run').click();
+    await visible(page.getByRole('heading',{name:'Access changed',exact:true}));
+    await page.keyboard.press('Control+Shift+L');
+    ensure(!await page.locator('#private-command').isVisible());
+    ensure(!await page.locator('.uchart').count()&&!await modal.isVisible());
+    ensure(!/2400 milliseconds|INC-42/.test(await page.locator('body').innerText()));
+    passed();
     return;
   }
 

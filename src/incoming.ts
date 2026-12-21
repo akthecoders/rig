@@ -100,6 +100,52 @@ function openIncoming(db:DatabaseSync,p:string,actor:string,e:Data,kind:string){
   return {workItemId,taskId,sessionId};
 }
 
+// A relink retires the old snapshots, even when the project ID is unchanged.
+// Keep the original source/ID semantics inside the device owner's checkout.
+// Confirmation-key rotation alone does not replace a checkout or its inputs.
+function privateIntakeKey(db:DatabaseSync,p:string,actor:string,legacy:string,hash:string,inputs:Data[]){
+  const owner=db.prepare(`SELECT s.profile_id,s.device_id,r.generation FROM store_identity s
+    JOIN root_identity r ON r.project_id=? WHERE s.principal_id=?`).get(p,actor);
+  if(!owner||typeof owner.generation!=='number'||!Number.isSafeInteger(owner.generation)||owner.generation<1)
+    fail(403,'Private intake scope is unavailable.');
+  const key=digest(['private-intake.v2',p,actor,owner,legacy]);
+  const prior=db.prepare(`SELECT r.event_key,r.body_hash,r.work_item_id,r.task_id,s.principal_id,t.target
+    FROM incoming_receipts r
+    LEFT JOIN sessions s USING(project_id,work_item_id,task_id,session_id)
+    LEFT JOIN tasks t USING(project_id,work_item_id,task_id)
+    WHERE r.project_id=? AND r.event_key IN (?,?) ORDER BY r.event_key=? DESC LIMIT 1`).get(p,key,legacy,key);
+  if(!prior)return key;
+  if(prior.principal_id!==actor||prior.target!=='checkout'||typeof prior.body_hash!=='string'||
+     !/^[a-f0-9]{64}$/.test(prior.body_hash))stale();
+  if(prior.event_key===legacy){
+    // Legacy receipts carry no generation. Infer it only from one intact,
+    // non-provider intake, without opening the retired files or their drafts.
+    const task=[p,prior.work_item_id,prior.task_id];
+    if(db.prepare(`SELECT 1 FROM incoming_receipts r LEFT JOIN provider_incident_observations o USING(project_id,event_key)
+        WHERE r.project_id=? AND r.work_item_id=? AND r.task_id=? AND (r.event_key<>? OR o.event_key IS NOT NULL)`)
+      .get(...task,legacy))stale();
+    const files=db.prepare(`SELECT i.file_id,f.principal_id,f.name,f.kind,f.generation,f.revision,f.base_digest
+      FROM incoming_inputs i LEFT JOIN source_entries f USING(project_id,file_id)
+      WHERE i.project_id=? AND i.work_item_id=? AND i.task_id=? LIMIT 11`).all(...task);
+    const generation=files[0]?.generation;
+    const same=prior.body_hash===hash;
+    if(typeof generation!=='number'||!Number.isSafeInteger(generation)||generation<1||generation>owner.generation||
+       files.length>10||same&&files.length!==inputs.length)stale();
+    const prefix='Inbox/'+legacy.slice(0,20)+'/';
+    for(let index=0;index<files.length;index++){
+      const file=files.find(row=>row.name===prefix+(index+1)+'-'+row.kind+'.txt');
+      if(!file||file.principal_id!==actor||file.generation!==generation||typeof file.kind!=='string'||
+         !/^[a-z]+$/.test(file.kind)||typeof file.revision!=='number'||file.revision<1||
+         typeof file.base_digest!=='string'||!/^[a-f0-9]{64}$/.test(file.base_digest))stale();
+      if(same&&(file.kind!==inputs[index].kind||file.revision===1&&
+         file.base_digest!==digest([file.file_id,1,inputs[index].text])))stale();
+    }
+    if(generation<owner.generation)return key;
+  }
+  if(prior.body_hash!==hash)stale();
+  return;
+}
+
 function initialAnalysis(db:DatabaseSync,p:string,e:Data,kind:string,primary:string|undefined,records:Data[],ctx:Data,
   enrollment?:InboundAdmission){
   const {sessionId}=ctx;
@@ -150,7 +196,7 @@ export function deliver(db:DatabaseSync,p:string,actor:string,event:Data,origin:
   // never in caller-controlled CloudEvent data. Bind across reviewed event
   // types only within the same device, project generation and loopback bridge.
   const provider=enrollment?.provider;
-  let caseKey:string|undefined, key:string;
+  let caseKey:string|undefined, key:string, hash:string;
   if(provider){
     const identity=db.prepare(`SELECT s.profile_id,s.device_id,s.generation AS profile_generation,r.generation AS checkout_generation
       FROM store_identity s JOIN root_identity r ON r.project_id=? WHERE s.principal_id=?`).get(p,actor);
@@ -165,13 +211,17 @@ export function deliver(db:DatabaseSync,p:string,actor:string,event:Data,origin:
         !db.prepare(`SELECT 1 FROM provider_incident_observations WHERE project_id=? AND event_key=? AND case_key=? AND transition=?`)
           .get(p,parentKey,caseKey,envelope.type))fail(403,'The incident and its evidence subscription must match the retained page.');
     }
+    hash=provider.signal?digest(['native-evidence-receipt.v1',caseKey,provider.reportedAt,provider.signal.kind,e.inputs]):
+      digest([caseKey,provider.reportedAt,envelope]);
+    const saved=db.prepare('SELECT body_hash FROM incoming_receipts WHERE project_id=? AND event_key=?').get(p,key);
+    if(saved){if(saved.body_hash!==hash)stale();return false}
   }else{
-    key=digest(generic?['cloudevents.v1',origin,envelope.source,envelope.id]:[origin,envelope.id]);
+    const legacy=digest(generic?['cloudevents.v1',origin,envelope.source,envelope.id]:[origin,envelope.id]);
+    hash=digest(envelope);
+    const fresh=privateIntakeKey(db,p,actor,legacy,hash,e.inputs);
+    if(!fresh)return false;
+    key=fresh;
   }
-  const hash=provider?.signal?digest(['native-evidence-receipt.v1',caseKey,provider.reportedAt,provider.signal.kind,e.inputs]):
-    provider?digest([caseKey,provider.reportedAt,envelope]):digest(envelope);
-  const saved=db.prepare('SELECT body_hash FROM incoming_receipts WHERE project_id=? AND event_key=?').get(p,key);
-  if(saved){if(saved.body_hash!==hash)stale();return false}
   const kind=generic?enrollment?.purpose==='incident'||enrollment?.purpose==='feature'?enrollment.purpose:'local':
     e.type==='incident.triggered'?'incident':'feature';
   const primary=kind==='incident'?'pager':kind==='feature'?'ticket':undefined;

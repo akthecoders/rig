@@ -1,4 +1,4 @@
-import {decode, digest, fail, isRecord, only, textField, type Data} from '../contracts.ts';
+import {decodeObservation, digest, fail, isRecord, only, textField, type Data} from '../contracts.ts';
 import {digestText} from './patch.ts';
 
 const day = 86400_000;
@@ -26,8 +26,11 @@ function timestamp(value: unknown) {
 }
 
 export function readForgeSnapshot(text: string) {
-  const input = decode(text);
+  const {input, exact} = decodeObservation(text);
   only(input, 'schemaVersion source targetDigest requestDigest operationKey observedAt complete receipts fence');
+  // A fractional timestamp rounded by JSON.parse must not change which
+  // receipt was already visible to a complete inventory.
+  exact(input, ['schemaVersion', 'observedAt']);
   const {source, targetDigest, requestDigest, operationKey, complete} = input;
   if (input.schemaVersion !== 2 || source !== 'provider' && source !== 'independent_ledger' ||
       !digestText(targetDigest) || !digestText(requestDigest) || !digestText(operationKey) || typeof complete !== 'boolean' ||
@@ -35,6 +38,7 @@ export function readForgeSnapshot(text: string) {
   const receipts = input.receipts.map((row: unknown) => {
     if (!isRecord(row)) fail(400, 'Provide a forge receipt.');
     only(row, 'receiptId pullRequestId responseDigest observedAt');
+    exact(row, ['observedAt']);
     if (!digestText(row.responseDigest)) fail(400, 'Provide an exact forge response digest.');
     return {receiptId: opaque(row.receiptId), pullRequestId: opaque(row.pullRequestId),
       responseDigest: row.responseDigest, observedAt: timestamp(row.observedAt)};
@@ -43,6 +47,7 @@ export function readForgeSnapshot(text: string) {
   if (input.fence !== undefined) {
     if (source !== 'independent_ledger' || !isRecord(input.fence)) fail(400, 'A final fence requires an independent ledger snapshot.');
     only(input.fence, 'receiptId observedAt');
+    exact(input.fence, ['observedAt']);
     fence = {receiptId: opaque(input.fence.receiptId), observedAt: timestamp(input.fence.observedAt)};
   }
   return {source, targetDigest, requestDigest, operationKey, complete, receipts, fence, observedAt: timestamp(input.observedAt)};
@@ -59,7 +64,7 @@ export function reconcileForge(intent: ForgeIntent, pullRequestId: string, now: 
       sources.some(row => digestFields.some(field => row[field] !== intent[field]))) {
     return {...common, status: 'mismatch', reason: 'The witness does not identify this exact review request and destination.'};
   }
-  if (sources.some(row => row.observedAt > now || row.observedAt < now-day ||
+  if (!Number.isSafeInteger(now) || now <= 0 || sources.some(row => row.observedAt > now || row.observedAt < now-day ||
       row.receipts.some(receipt => receipt.observedAt > row.observedAt || receipt.observedAt < row.observedAt-7*day) ||
       row.fence && (row.fence.observedAt > row.observedAt || row.fence.observedAt < row.observedAt-7*day))) {
     return {...common, status: 'needs_reconciliation', reason: 'Current bounded forge observations are required.'};
@@ -74,9 +79,18 @@ export function reconcileForge(intent: ForgeIntent, pullRequestId: string, now: 
       receipts.set(receipt.receiptId, receipt);
     }
   }
-  if (receipts.size > 1 || receipts.size && ledger?.fence ||
-      provider?.complete && ledger?.complete && provider.receipts.length > 0 && ledger.receipts.length === 0) {
+  if (receipts.size > 1 || receipts.size && ledger?.fence) {
     return {...common, status: 'conflict', reason: 'The supplied records assert multiple or inconsistent effects.'};
+  }
+  // A complete empty inventory speaks only through its observation time.
+  // An affirmative receipt still counts even in a partial inventory. Check
+  // each observation before deduplication can obscure an earlier sighting.
+  for (const empty of sources) {
+    if (empty.complete && !empty.receipts.length &&
+        sources.some(row => row.receipts.some(receipt => receipt.observedAt <= empty.observedAt))) {
+      return {...common, status: 'conflict',
+        reason: 'One source reports a receipt missing from a complete inventory observed at the same time or later.'};
+    }
   }
   if (ledger?.complete && ledger.receipts.length) {
     const {receiptId, responseDigest, observedAt} = ledger.receipts[0];

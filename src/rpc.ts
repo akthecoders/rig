@@ -20,6 +20,7 @@ import {typeCheck,typeRepair} from './delivery/typecheck.ts';
 import {skills,reviewedLessons} from './skills/index.ts';
 import {canDiscover,goalResourceFilter,optionChecks,rankGoalResources} from './goals/options.ts';
 import {connectorManifest,discoverGoalNames,readGoalResource} from './lab/manifest.ts';
+import {ConnectorRateLimit} from './connector-pacing.ts';
 import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
 import {privateConnectors} from './research-connectors.ts';
@@ -121,14 +122,14 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   }
   const linked=(p:string)=>!!device&&!!db.prepare('SELECT 1 FROM sync_links WHERE id=?').get(p);
   const bound=(p:string)=>!!device&&(device.isBound(p)||linked(p));
-  async function sync(op:string,p:string|undefined,a:Data){
+  async function sync(op:string,p:string|undefined,a:Data,requestSignal?:AbortSignal){
     if(!device)fail(409,'Team fixture unavailable.');
     try{
       if(op==='sync.status'){
         if(a.report===undefined&&a.limitMs===undefined)return await device.status();
         if(a.report!=='recovery'||a.limitMs!==undefined&&(!Number.isSafeInteger(a.limitMs)||a.limitMs<1||a.limitMs>300_000))
           fail(400,'Choose a comparison interval from 1 to 300000 ms.');
-        const {recovery}=await device.status();
+        const {recovery}=await device.status(requestSignal);
         if(!recovery)missing();
         return recoveryReport(recovery,a.limitMs);
       }
@@ -528,8 +529,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const comparison=await discoverGoalNames(connectors,async request=>{
       request.throwIfAborted();
       check();
-    },signal).catch(()=>{
+    },signal).catch(error=>{
       check();
+      if(error instanceof ConnectorRateLimit)throw error;
       fail(503,'Connector discovery was incomplete. Review the sources again.');
     });
     check();
@@ -575,8 +577,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const {descriptor,identity,stamp}=permit;
     const endpoint=check().connectors.find(row=>row.id===descriptor.source);
     if(!endpoint||!('url' in endpoint)||endpoint.url!==descriptor.endpoint)stale();
-    const text=await readGoalResource(endpoint,stamp,check,signal).catch(()=>{
+    const text=await readGoalResource(endpoint,stamp,check,signal).catch(error=>{
       check();
+      if(error instanceof ConnectorRateLimit)throw error;
       fail(503,'The listed resource could not be verified. Review the connector again.');
     });
     check();
@@ -1154,7 +1157,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(op.startsWith('file.')){
       if(!canUseFiles(p))missing();
-      return sourceWorkspace(db,p,ctx).handle(op,a);
+      return sourceWorkspace(db,p,ctx).handle(op,a,true);
     }
     if(op==='session.resume'){
       // A single consistent read of an existing authorized session. Never
@@ -1479,7 +1482,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const linking=op==='sync.link';
     if(op.startsWith('sync.')&&!linking&&op!=='sync.unlink'){
       if(!!p!==['sync.preview','sync.share'].includes(op))missing();
-      const result=await sync(op,p,a);
+      const result=await sync(op,p,a,requestSignal);
       if(p&&op==='sync.share'&&shared(p))transaction(db,()=>clearTracking(p));
       resolve(a.contextId,'context','');
       return result;

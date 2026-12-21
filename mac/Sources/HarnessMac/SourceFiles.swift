@@ -58,7 +58,8 @@ struct SourceFileComparison {
 
     init?(_ row: Record) {
         guard let patch = row["diff"] as? String else { return nil }
-        self.patch = patch
+        let compact = row.str("reviewDiff")
+        self.patch = patch.isEmpty || compact.isEmpty ? patch : compact
         checks = Checks(row.obj("checks"))
     }
 }

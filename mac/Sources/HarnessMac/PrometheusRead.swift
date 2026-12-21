@@ -431,7 +431,10 @@ private struct MetricWindow<Target: IncidentSeriesTarget>: Equatable {
 
 func metricTime() -> Int { Int(Date.now.timeIntervalSince1970 * 1000) }
 func metricUTC(_ milliseconds:Int) -> String {
-    Date(timeIntervalSince1970:Double(milliseconds)/1000).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds:true))
+    // Keep the supplied millisecond digits exact even when a fractional
+    // second would round down during the conversion to Date.
+    let whole = Date(timeIntervalSince1970:Double(milliseconds / 1000)).formatted(.iso8601)
+    return String(whole.dropLast()) + String(format:".%03dZ",milliseconds % 1000)
 }
 
 private enum SeriesReading {
@@ -581,8 +584,8 @@ private struct SeriesRead<Target: IncidentSeriesTarget>: View {
             } catch {
                 guard current() else { return }
                 state.invalidate()
-                state.note = permission == nil ? "The request could not be verified. Check the selector and refresh incident evidence." :
-                    "No verified response. The relay may have received the GET. Review again for another read."
+                state.note = connectorPauseMessage(error) ?? (permission == nil ? "The request could not be verified. Check the selector and refresh incident evidence." :
+                    "No verified response. The relay may have received the GET. Review again for another read.")
             }
         }
     }

@@ -14,8 +14,27 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     data:{id:occurrence,type:'incident',status:'triggered',service:{id:'PSVC001',type:'service_reference'}}}};
   const evidence=[metric('start',340,6),metric('first',830,4),metric('second',910,3),metric('last',780,2),
     metric('large',850,3,180)];
+  let sample='newer',reads=0;
   const bridge=createServer((req,res)=>{
-    assert.equal(req.url,'/rig/v1/events');assert.equal(req.headers.cookie,undefined);
+    assert.equal(req.headers.cookie,undefined);
+    assert.equal(req.headers.authorization,undefined);
+    if(req.url==='/incidents/'+occurrence){
+      reads++;
+      assert.equal(req.method,'GET');
+      assert.doesNotMatch(JSON.stringify(req.headers),/PSVC001|Keep this|latency_p95_ms/);
+      const change=sample==='conflict'?at(7):at(2);
+      const incident={id:occurrence,self:'https://api.pagerduty.com/incidents/'+occurrence,type:'incident',
+        status:'acknowledged',created_at:at(7),last_status_change_at:change,title:'Never project title or investigator details',
+        service:{id:'PSVC001',type:'service_reference',self:'https://api.pagerduty.com/services/PSVC001'}};
+      if(sample==='moved')incident.service.id='PSVC002';
+      if(sample==='alias')incident.service.service_id='PSVC002';
+      if(sample==='region')incident.self=incident.self.replace('api.pagerduty.com','api.eu.pagerduty.com');
+      if(sample==='no-link')delete incident.service.self;
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+        version:1,observedAt:Date.now()-(sample==='expired'?61000:0),instance:'local',incident
+      }));return;
+    }
+    assert.equal(req.url,'/rig/v1/events');
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({version:2,instance:'local',webhook,evidence}));
   });
   bridge.listen(0,'127.0.0.1');await once(bridge,'listening');
@@ -35,6 +54,27 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     assert.equal(incoming.investigation.total,6);
     const trends=incoming.providerHistory.assessment.telemetry.trends;
     assert.deepEqual(trends.map(row=>row.points.length),[4,1]);
+    const pagerTarget={port:bridge.address().port,serviceId:'PSVC001',incidentId:occurrence,instance:'local'};
+    const scope={workItemId,taskId,sessionId,basis:incoming.investigation.basis};
+    const preview=async(target=pagerTarget)=>call('incident.pagerReview',{...scope,target});
+    const read=pagerToken=>call('incident.pagerRead',{...scope,pagerToken});
+    await assert.rejects(preview({...pagerTarget,instance:'other'}));
+    await assert.rejects(preview({...pagerTarget,serviceId:'PSVC002'}));
+    assert.equal(reads,0);
+    for(sample of ['alias','moved','region','no-link','expired','conflict']){
+      const prompt=await preview();
+      if(sample==='expired'||sample==='conflict'){
+        const result=await read(prompt.pagerToken);
+        assert.equal(result.observation.status,sample==='expired'?'unknown':'conflict');
+        assert.deepEqual(result.observation.effects,[]);
+        assert.equal(result.observation.acknowledgementAllowed,false);
+        assert.equal(result.observation.resolutionAllowed,false);
+        assert.doesNotMatch(JSON.stringify(result),/Never project|investigator details/);
+      }else await assert.rejects(read(prompt.pagerToken));
+      await assert.rejects(read(prompt.pagerToken));
+    }
+    assert.equal(reads,6);
+    sample='newer';
     const {page,errors}=await openBrowser();
     await page.goto(origin+'/#key='+key);
     await page.locator('[data-act=workspace]').first().waitFor();
@@ -85,6 +125,27 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     assert.equal(await page.locator('#unote').inputValue(),'Keep this unsent note.');
     assert.equal(await review.locator('details[open]').count(),1);
     assert.match(await details.innerText(),/910/);
+    const relay=page.locator('[data-relay=metric]');
+    await relay.locator('summary').first().click();
+    await relay.locator('[name=observation]').selectOption('pager');
+    const field=name=>relay.locator('[name='+name+']');
+    for(const [name,value] of Object.entries({port:bridge.address().port,serviceId:'PSVC001',incidentId:occurrence,pagerInstance:'local'}))
+      await field(name).fill(String(value));
+    const inspect=relay.locator('[data-action=relay-review]'),confirm=relay.locator('[data-action=relay-read]');
+    await inspect.click();
+    await confirm.waitFor();
+    assert.equal(reads,6);
+    await field('incidentId').fill('ANOTHER');
+    assert.equal(await confirm.isVisible(),false);
+    assert.equal(reads,6);
+    await field('incidentId').fill(occurrence);
+    await inspect.click();await confirm.click();
+    await relay.locator('[data-pager-status=newer]').waitFor();
+    assert.equal(reads,7);
+    assert.match(await relay.innerText(),/Relay state · acknowledged/);
+    assert.doesNotMatch(await relay.innerText(),/Never project|investigator details/);
+    assert.equal(await page.locator('#unote').inputValue(),'Keep this unsent note.');
+    assert.equal((await call('work.get',{workItemId,taskId})).incoming.investigation.basis,scope.basis);
     if(process.env.RIG_TREND_SCREENSHOT==='1'){
       await page.locator('[data-incident-trend]').screenshot({path:'build/rig-trends.png'});
     }
@@ -93,7 +154,7 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     const terminal=spawn('./rig',['studio'],{env,timeout:15000,cwd:new URL('../',import.meta.url)});
     let output='';
     terminal.stdout.on('data',chunk=>output+=chunk);terminal.stderr.resume();
-    terminal.stdin.end('/work\n/work '+(index+1)+'\n/updates\n/incident timeline\n/do what changed in this incident\n/signals latency 60\n/do read this chart\n/quit\n');
+    terminal.stdin.end('/work\n/work '+(index+1)+'\n/updates\n/incident timeline\n/do what changed in this incident\n/signals latency 60\n/do read this chart\n/observe pager '+bridge.address().port+' PSVC001 TESTINC local\n/observe pager confirm\n/observe pager confirm\n/quit\n');
     const [code]=await once(terminal,'close');
     assert.equal(code,0);
     assert.match(output,/2 verified unread incidents/);
@@ -102,6 +163,9 @@ export async function verifyIncidentTrends({env,projectId,origin,key,call,settin
     assert.match(output,/910 from 450 samples/);
     assert.match(output,/Reported 780 from 450 samples/);
     assert.match(output,/baseline 240/);
+    assert.match(output,/PagerDuty comparison · newer/);
+    assert.doesNotMatch(output,/Never project|investigator details|pagerToken/);
+    assert.equal(reads,8);
     console.log('Chrome and Studio · scoped monitoring import, two durations, keyboard selection, preserved note, same newest measurement and supplied baseline.');
   }finally{await feeds('stop').catch(()=>{});bridge.closeAllConnections();bridge.close()}
 }

@@ -13,6 +13,8 @@ struct PanelRegion:Equatable {
     struct Choice:Equatable {
         fileprivate let page:String
         fileprivate let window:ObjectIdentifier
+        fileprivate let bounds:CGRect
+        fileprivate let editor:ObjectIdentifier?
         fileprivate let access:[String]
         fileprivate let entity:UUID
         fileprivate let markers:[Int:UUID]
@@ -55,7 +57,9 @@ struct PanelRegion:Equatable {
         var evidence = items[0].value
         evidence.positions = included.sorted()
         let markers = items.filter { $0.position == 0 || included.contains($0.position) }
-        return Choice(page:page,window:window,access:access,entity:items[0].entity,
+        // The microphone bar can change the internal layout. The window
+        // and active editor must still match the deliberate preview.
+        return Choice(page:page,window:window,bounds:bounds,editor:editor,access:access,entity:items[0].entity,
                       markers:Dictionary(uniqueKeysWithValues:markers.map { ($0.position,$0.id) }),evidence:evidence)
     }
 
@@ -217,6 +221,9 @@ struct PanelRegionPreview:View {
             .background(.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
             .task(id:refresh) { await review(refresh) }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) {
+                if client.owns($0.object as? NSWindow) { clear() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:NSWindow.willStartLiveResizeNotification)) {
                 if client.owns($0.object as? NSWindow) { clear() }
             }
             .onChange(of:client.busy) { _,busy in if busy { clear() } }

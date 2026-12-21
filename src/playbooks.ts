@@ -273,7 +273,10 @@ export function playbook(db:DatabaseSync,ctx:Data,op:string,a:Data,lookup:Playbo
     }
     const templateId=id(a.templateId),keys=[...project,templateId],where=owner+' AND template_id=?';
     const row=db.prepare('SELECT * FROM private_playbook_templates WHERE '+where).get(...keys);
-    if(!row)missing();
+    // The caller already has access to this task and project. A deleted
+    // selection is a stale edit, not a reason to lock the workspace. Keep
+    // IDs from outside this owner's library indistinguishable from deletion.
+    if(!row)stale();
     const draft=template(row);
     expected(a.expectedRevision,draft.revision);
     if(op==='playbook.remove'){

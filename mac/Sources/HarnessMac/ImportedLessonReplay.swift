@@ -340,19 +340,32 @@ struct ImportedLessonReplay: View {
                 @MainActor func matches(_ seen:WebGuideImportedObservation) -> Bool {
                     result?.matches(plan:run.plan,pages:pages,observation:seen) ?? visit.step.matches(seen,on:page)
                 }
+                let seen:WebGuideImportedObservation
                 if let expected {
+                    // Keep the result mutation observer armed through the
+                    // task and template checks. Strict verification consumes it.
                     guard matches(expected), expected.matches(canvas.observation,on:page),
-                          await canvas.verify(expected,on:page,strictResult:result != nil,permitted:permitted), permitted(),
-                          await recheck(), permitted(), expected.matches(canvas.observation,on:page) else {
+                          await canvas.verify(expected,on:page,permitted:permitted) else {
                         if generation == id { end("The reviewed display changed or is no longer visible. Replay stopped.") }
                         return
                     }
+                    seen = expected
                 } else {
                     guard await canvas.highlight(result?.target ?? visit.step.target,on:page,strictResult:result != nil,permitted:permitted),
-                          permitted(), let seen = canvas.observation, matches(seen) else {
+                          permitted(), let shown = canvas.observation, matches(shown) else {
                         if generation == id { end("The displayed target could not be verified. Replay stopped.") }
                         return
                     }
+                    seen = shown
+                }
+                guard await visit.recheckDisplay(seen,advancing:expected != nil,
+                    current:{ permitted() ? canvas.observation : nil },recheck:recheck,
+                    inspect:{ strict in await canvas.verify(seen,on:page,strictResult:strict,permitted:permitted) }),
+                    permitted(), seen.matches(canvas.observation,on:page) else {
+                    if generation == id { end("The procedure, task or displayed target changed. Replay stopped.") }
+                    return
+                }
+                if expected == nil {
                     highlighted = seen
                     return
                 }

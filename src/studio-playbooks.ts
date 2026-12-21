@@ -17,10 +17,12 @@ function part(line:string):[string,string]{
 // version on prepare and use a single expiring confirmation on the next line.
 export function studioPlaybooks(call:Call,say:Say,project:()=>string|undefined,revision?:()=>Promise<string>){
   let last:Data|undefined,scope:string|undefined,proposal:Proposal|undefined;
+  let turn=0;
   function reset(){
+    turn++;
     last=scope=proposal=undefined;
   }
-  function cancel(){proposal=undefined}
+  function cancel(){turn++;proposal=undefined}
   function showDefinition(definition:Data){
     say(definition.name,'·',definition.steps.length,'steps');
     for(const step of definition.steps){
@@ -34,21 +36,27 @@ export function studioPlaybooks(call:Call,say:Say,project:()=>string|undefined,r
     for(const step of run.definition.steps){
       const row=run.progress.find((p:Data)=>p.stepId===step.id);
       if(!row)throw Error('Incomplete progress. '+usage);
-      say(' ',row.state,'·',step.id,'·',step.label,'·',step.required?'required':'optional','·',step.stage??step.evidence);
+      say(' ',row.state,'·',step.id,'·',step.label,'·',step.required?'required':'optional','·',step.stage??step.evidence,
+        step.after.length?'after '+step.after.join(', '):'');
       say('   ',JSON.stringify(step.prompt));
       say('   ',row.detail);
+      if(row.goalId){
+        const i=run.goals.findIndex((goal:Data)=>goal.goalId===row.goalId);
+        if(i<0)throw Error('The linked goal is unavailable. '+usage);
+        say('    Linked goal',i+1,'· revision',run.goals[i].revision);
+      }
       if(row.reason)say('    Your reason',JSON.stringify(row.reason));
     }
     for(const [index,goal] of (run.goals??[]).entries())say('    Goal',index+1,JSON.stringify(goal.outcome),'· revision',goal.revision);
     say('Progress here never grants permission to use a tool or approve another review.');
   }
-  async function current(at:string){
+  async function current(check:()=>void){
     const list=await call('playbook.list');
-    if(!Array.isArray(list.templates)||!(list.run===null||list.run?.runId)||project()!==at)throw Error(usage);
+    check();
+    if(!Array.isArray(list.templates)||!(list.run===null||list.run?.runId))throw Error(usage);
     return list;
   }
-  async function display(at:string){
-    const list=await current(at);
+  function display(at:string,list:Data){
     last=list;
     scope=at;
     say('Project playbooks ·',list.templates.length);
@@ -78,34 +86,47 @@ export function studioPlaybooks(call:Call,say:Say,project:()=>string|undefined,r
     const at=project();
     if(!at||!revision)throw Error('Open a private task first.');
     if(scope!==at)reset();
-    if(cmd==='/playbooks'||!arg||verb==='list')return display(at);
+    // A workspace reset can select another session in the same project.
+    // A delayed read must never restore its list or open a new approval.
+    const selected=turn;
+    const check=()=>{if(turn!==selected||project()!==at)throw Error(usage)};
+    if(cmd==='/playbooks'||!arg||verb==='list'){
+      const list=await current(check);
+      check();
+      return display(at,list);
+    }
     if(arg==='confirm'){
       if(!prior||prior.at!==at||performance.now()>=prior.expires)throw Error('Review a change immediately before confirming.');
-      reset();
+      last=scope=undefined;
       const saved=await call(prior.operation,prior.input);
+      check();
       if(saved.recovered){say('An earlier request was recorded. Check /playbooks before doing anything else.');return}
       say('Private playbook change recorded. Use /playbooks to check current progress.');
       return;
     }
     const expectedTaskRevision=await revision();
+    check();
     const propose=(operation:string,input:Data)=>{
-      if(project()!==at)throw Error(usage);
+      check();
       scope=at;
       proposal={operation,input:{expectedTaskRevision,...input},expires:performance.now()+60_000,at};
       say('Review only · use /playbook confirm next within one minute or another command to cancel.');
     };
     if(verb==='import'){
       const {definition}=await call('playbook.preview',{definition:text});
+      check();
       showDefinition(definition);
       say('Create this private project template.');
       return propose('playbook.save',{definition});
     }
     if(!last||scope!==at)throw Error(usage);
-    const fresh=await current(at);
+    const fresh=await current(check);
+    check();
     if(verb==='history'){
       const seen=number(text,last.history??[]),entry=number(text,fresh.history??[]);
       if(entry.runId!==seen.runId||entry.revision!==seen.revision)throw Error('The history changed. '+usage);
       const previous=await call('playbook.get',{runId:entry.runId});
+      check();
       if(previous.runId!==seen.runId||previous.status!=='stopped'||previous.revision!==seen.revision)throw Error(usage);
       showRun(previous);
       return;
@@ -121,6 +142,7 @@ export function studioPlaybooks(call:Call,say:Say,project:()=>string|undefined,r
       if(verb==='show')return;
       if(verb==='edit'){
         const {definition}=await call('playbook.preview',{definition:raw});
+        check();
         say('New definition for future runs only');
         showDefinition(definition);
         return propose('playbook.save',{...selection,definition});
@@ -156,7 +178,15 @@ export function studioPlaybooks(call:Call,say:Say,project:()=>string|undefined,r
     }
     if(!reason)throw Error('Give a reason. '+usage);
     say(verb,step.id,'·',step.label,'·',step.stage??step.evidence,'·',JSON.stringify(reason));
-    if(verb==='reopen')say('This also clears decisions on dependent steps.');
+    if(verb==='reopen'){
+      const affected=new Set([stepId]);
+      for(let size=0;size!==affected.size;){
+        size=affected.size;
+        for(const item of run.definition.steps)if(item.after.some((id:string)=>affected.has(id)))affected.add(item.id);
+      }
+      const cleared=run.progress.filter((item:Data)=>item.stepId!==stepId&&affected.has(item.stepId)&&(item.canReopen||item.reason));
+      if(cleared.length)say('Also clears dependent decisions and reasons on steps',cleared.map((item:Data)=>item.stepId).join(', '));
+    }
     return propose('playbook.decide',{...fields,reason});
   }
   return {cancel,command,reset};

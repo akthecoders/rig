@@ -1,10 +1,14 @@
-import {isRecord, only, textField, type Data} from '../contracts.ts';
+import {decodeIntegerRecord, isRecord, only, textField, type Data} from '../contracts.ts';
 import {incidentInstant, millisecondsToNs} from '../incident-time.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
 import type {DirectTarget} from './index.ts';
 
-export type RecordState = 'open'|'closed'|'merged'|'opened'|'to_do'|'in_progress'|'done';
+export type RecordState = 'open'|'closed'|'merged'|'opened'|'to_do'|'in_progress'|'done'|'current';
+type ProjectedRecord = {
+  recordId:string; projectId:string|null; updatedAt:string; text:string; recordState?:RecordState;
+  pageCreatedAt?:string; pageVersion?:number;
+};
 
 function invalid(): never {
   throw new Error('Unusable direct record.');
@@ -133,7 +137,7 @@ function gitlab(target: DirectTarget, record: Data) {
     recordState:lifecycle(record,updatedAt,'gitlab_issue')};
 }
 
-// Accept only plain Jira Cloud document paragraphs. Never flatten links,
+// Accept only plain Atlassian document paragraphs. Never flatten links,
 // mentions, strikethrough, media or unknown marks into apparently plain text.
 function description(value: unknown) {
   if (value === null) return null;
@@ -180,9 +184,37 @@ function jira(target: DirectTarget, record: Data) {
     text:page(fields.summary, description(fields.description)), recordState:jiraState(fields.status)};
 }
 
+// A Rig relay envelope for synthetic Confluence-shaped pages, not a raw
+// Cloud response. Public visibility and "current" are supplier declarations.
+// The tenant link is compared as text and is never a transport destination.
+function confluence(target: DirectTarget, envelope: Data) {
+  only(envelope,'version tenant visibility page');
+  const doc=envelope.page;
+  if(envelope.version!==1||envelope.tenant!==target.tenant||envelope.visibility!=='public'||!isRecord(doc))invalid();
+  only(doc,'id spaceId status title createdAt version body _links');
+  const {version,body,_links}=doc;
+  if(doc.id!==String(target.number)||doc.spaceId!==target.project||doc.status!=='current'||
+     !isRecord(version)||!isRecord(body)||!isRecord(_links))invalid();
+  only(_links,'base');
+  only(version,'number createdAt');
+  only(body,'atlas_doc_format');
+  const pageVersion=version.number,adf=body.atlas_doc_format;
+  if(_links.base!=='https://'+target.tenant+'.atlassian.net/wiki'||
+     typeof pageVersion!=='number'||!Number.isSafeInteger(pageVersion)||pageVersion<1||!isRecord(adf))invalid();
+  only(adf,'representation value');
+  if(adf.representation!=='atlas_doc_format'||typeof adf.value!=='string')invalid();
+  const pageCreatedAt=revision(doc.createdAt,undefined),updatedAt=revision(version.createdAt,pageCreatedAt);
+  // The nested JSON gets the same duplicate-key, depth and numeric checks
+  // as the outer record. Reject a missing or blank document in its entirety.
+  const text=description(decodeIntegerRecord(adf.value));
+  if(!text?.trim())invalid();
+  return {recordId:String(target.number),projectId:target.project,pageCreatedAt,pageVersion,updatedAt,
+    text:page(doc.title,text),recordState:'current' as const};
+}
+
 // Explicit field projections. No raw reply, account, comment, attachment,
 // HTML alternative or unreviewed metadata leaves the provider adapter.
-export function projectRecord(target: DirectTarget, record: Data) {
+export function projectRecord(target: DirectTarget, record: Data): ProjectedRecord {
   if ((record.confidential !== undefined && record.confidential !== false) ||
       (record.private !== undefined && record.private !== false) || 'error' in record || 'errors' in record) invalid();
   switch (target.provider) {
@@ -190,5 +222,6 @@ export function projectRecord(target: DirectTarget, record: Data) {
     case 'github_issue': return github(target, record);
     case 'gitlab_issue': return gitlab(target, record);
     case 'jira_issue': return jira(target, record);
+    case 'confluence_page': return confluence(target, record);
   }
 }

@@ -203,6 +203,16 @@ The [intake transaction](../src/incoming.ts) binds the source and event ID to a 
 
 Use **Edit review** for versioned policy, CI, release and metric snapshots. The [integration example](../test/goal-integration.test.ts) shows the required fields and how artifact identity, windows, objectives and control samples affect the result. A changed draft makes prior review stale. Studio supports `/deliveries` and `/delivery N`. All publication and runtime actions remain disabled.
 
+## Learn from action order
+
+In an ordinary private project, open **Personal preferences** and enable next-step suggestions. In Studio use `/preferences next on`. The setting starts off. Rig starts with an empty history and keeps the choice separate from evidence presentation and workflow counts.
+
+Open a task and look at its checkpoint or ask **“What do I usually do next?”** by text or voice. The answer is separate from the next step you saved. Suppose you regularly attach a source, define a goal and create a document. On another task, after attaching a source and defining a goal, Rig can suggest a document. Someone with different habits can see a different suggestion or none. You decide whether to use it. Rig never creates the document or approves anything from a pattern.
+
+The [daemon](../src/next-step.ts) recognizes a limited vocabulary of successful private actions and learns the order from your work. It checks the last one to three categories against other work items in this project. Each other work item has one vote, even with multiple sessions. A matching item with no observed follow-up contributes to the comparison without supporting a suggestion. At least three must support the same action with 75% agreement. The thresholds are initial engineering choices. An action can be common even when it is ineffective. Corrections such as stopping a goal or discarding a draft clear the affected session’s sequence.
+
+Use **Dismiss this pattern** or `/preferences next dismiss` to hide the transition for 30 days. **Forget learning history** clears observations and dismissals. `/preferences next off` disables this feature and clears its records. The active history is limited to 768 events per project and principal over 30 days. The local store retains category, time, task and session references and checkout generation. The learner does not store titles, file paths, work text, audio or transcripts. Expiry is enforced on reads. Startup and periodic checks on daemon activity remove aged records. Restoring a backup clears consent and observations. No personal sequence is uploaded or used to train a model.
+
 ## Who learns what
 
 The owner’s rule is that personal data stays with the individual. One engineer’s activity cannot set a team default. A team proposal needs a pattern across several people. The wider proposal needs independent team support. In this build **global means authorized viewers of the same shared project within one organization**. There is no implicit access across projects, customers or employers.

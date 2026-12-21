@@ -1,6 +1,7 @@
 import {posix} from 'node:path';
 import {citation,compare,mapId,type Citation,type Edge,type EntityKind,type MapGraph,type MappedFile,type Node,type Relation,type Snapshot} from './model.ts';
 import {matchingPathCandidates,moduleCandidates,type StaticFacts,type StaticModule,type StaticReference} from './static.ts';
+import type {ProtoSchema,Rpc} from './protobuf.ts';
 
 const maxNodes=5000,maxEdges=8000,maxProposals=32000;
 const serviceKinds=new Set(['calls','depends','imports','uses','implements','publishes','subscribes','event']);
@@ -15,6 +16,9 @@ function index<K,V>(map:Map<K,Set<V>>,key:K,value:V){
   set.add(value);
   map.set(key,set);
 }
+function registerUnique<T>(map:Map<string,T|null>,key:string,value:T){
+  map.set(key,map.has(key)?null:value);
+}
 function mergeCitations(a:Citation[],b:Citation[]){
   return [...new Map([...a,...b].map(c=>[c.id,c])).values()].slice(0,20);
 }
@@ -25,10 +29,14 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
   const packageNames=new Map<string,Set<string>>();
   const httpRoutes:{node:Node;method:string;path:string}[]=[];
   const endpointIndex=new Map<string,Set<string>>();
+  const protoFiles=new Map<string,Node|null>(),protoServices=new Map<string,Node|null>();
+  const messages=new Map<string,Map<string,Node|null>>();
+  const grpcRoutes=new Map<string,{endpoint:Node;service:Node;rpc:Rpc}|null>();
+  const rpcTypes=new Map<string,{endpoint:Node;rpc:Rpc}[]>();
   const scopes:Scoped[]=[],ownership:Ownership[]=[];
   let unresolved=0,proposals=0,truncated=false;
 
-  function addNode(node:Node,scope?:Scoped):Node|null{
+  function addNode(node:Node,scope?:Scoped,named=true):Node|null{
     const old=nodes.get(node.id);
     if(old){
       old.sourceIds=[...new Set([...old.sourceIds,...node.sourceIds])];
@@ -41,7 +49,7 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     const target=old??node;
     if(scope)index(scope.keys,node.key,node.id);
     index(keys,node.key,node.id);
-    if(node.kind!=='file'){
+    if(named&&node.kind!=='file'){
       for(const alias of [node.name,...node.aliases])index(aliases,alias,node.id);
     }
     return target;
@@ -98,6 +106,43 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
   const base=(id:string,key:string,name:string,kind:EntityKind,sourceId:string,citations:Citation[]):Node=>
     ({id,key,name,kind,sourceIds:[sourceId],citations,aliases:[],serviceIds:[],environment:null,version:null});
 
+  function addProto(scope:Scoped,file:MappedFile,source:Node,proto:ProtoSchema){
+    const binding=scope.snapshot.binding.id;
+    const types=new Map<string,Node|null>(),methods:{endpoint:Node;rpc:Rpc}[]=[];
+    messages.set(source.id,types);
+    rpcTypes.set(source.id,methods);
+    const occurrences=new Map<string,number>();
+    function declare(key:string,name:string,kind:'schema'|'endpoint',lines:(number|undefined)[]){
+      const occurrence=occurrences.get(key)??0;
+      occurrences.set(key,occurrence+1);
+      const id=mapId(project,principal,binding,'protobuf',file.path,key,occurrence);
+      const evidence=[...new Set(lines)].flatMap(line=>line?[citation(binding,file.path,line,null,file.blobId)]:[]);
+      // Protocol names are not generic aliases. A fetch path or a package
+      // with the same spelling is not evidence of a gRPC dependency.
+      const node=addNode(base(id,key,name,kind,binding,evidence),scope,false);
+      if(node){
+        ownership.push({node,scope,service:file.service,environment:null,path:file.path});
+        addEdge(source,node,contains,evidence);
+      }
+      return node;
+    }
+    for(const {kind,name,line,rpcs} of proto.declarations){
+      const schema=declare('proto-'+kind+':'+name,name,'schema',[line,proto.packageLine]);
+      if(!schema)continue;
+      if(kind==='message')registerUnique(types,name,schema);
+      else types.set(name,null);
+      if(kind!=='service')continue;
+      registerUnique(protoServices,name,schema);
+      for(const rpc of rpcs){
+        const endpoint=declare('grpc-route:'+rpc.path,rpc.path,'endpoint',[rpc.line,line,proto.packageLine,rpc.input.line,rpc.output.line]);
+        if(!endpoint)continue;
+        addEdge(schema,endpoint,contains,endpoint.citations);
+        registerUnique(grpcRoutes,rpc.path,{endpoint,service:schema,rpc});
+        methods.push({endpoint,rpc});
+      }
+    }
+  }
+
   for(const snapshot of snapshots){
     const {binding}=snapshot;
     const id=mapId(project,principal,binding.id,'source');
@@ -145,6 +190,9 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
       scope.files.set(file.path,node);
       ownership.push({node,scope,service:file.service,environment:null,path:file.path});
       addEdge(anchor,node,contains,node.citations);
+      if(file.path.endsWith('.proto'))registerUnique(protoFiles,file.path,node);
+      const proto=(file.facts as StaticFacts).proto;
+      if(proto)addProto(scope,file,node,proto);
       const registrations=new Map<string,number>();
       for(const route of (file.facts as StaticFacts).routes??[]){
         const name=route.method+' '+route.path;
@@ -232,6 +280,13 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
   }
   function resolveStatic(scope:Scoped,from:string,ref:StaticReference):Node|null{
     const {target,ecosystem}=ref;
+    // Exact projected paths only. No guessed include roots or suffixes.
+    if(ref.protoImport)return nodes.size<maxNodes&&from!==target?protoFiles.get(target)??null:null;
+    if(ref.grpc){
+      const route=grpcRoutes.get(target);
+      if(nodes.size>=maxNodes||!route||protoServices.get(route.service.name)!==route.service)return null;
+      return ref.grpc==='any'||ref.grpc===route.rpc.shape?route.endpoint:null;
+    }
     if(target.startsWith('./')||target.startsWith('../')||ecosystem==='python'&&target.startsWith('.')){
       const relative=matchingPathCandidates(from,target,ecosystem);
       const candidates=[...new Set(relative.map(path=>scope.files.get(path)).filter((n):n is Node=>!!n))];
@@ -284,6 +339,44 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     }
     return null;
   }
+  function linkRpcTypes(from:Node,proto:ProtoSchema,imports:Map<string,Citation>){
+    const methods=rpcTypes.get(from.id);
+    if(!methods?.length||nodes.size>=maxNodes)return;
+    const visible=new Map<string,{node:Node;basis:Citation[]}|null>();
+    for(const id of [from.id,...imports.keys()]){
+      for(const [name,node] of messages.get(id)??[]){
+        if(!node)visible.set(name,null);
+        else registerUnique(visible,name,{node,basis:id===from.id?[]:[imports.get(id)!]});
+      }
+    }
+    function lookup(name:string){
+      if(name.startsWith('.'))return visible.get(name.slice(1));
+      if(!proto.packageName)return visible.get(name);
+      if(!name.includes('.'))return visible.get(proto.packageName+'.'+name);
+      // A relative qualified name can denote a nested package. Refuse
+      // multiple interpretations instead of preferring a global match.
+      let candidate=visible.get(name),prefix=proto.packageName;
+      while(prefix){
+        const found=visible.get(prefix+'.'+name);
+        if(found!==undefined){
+          if(candidate!==undefined)return null;
+          candidate=found;
+        }
+        prefix=prefix.slice(0,Math.max(0,prefix.lastIndexOf('.')));
+      }
+      return candidate;
+    }
+    for(const {endpoint,rpc} of methods){
+      for(const type of [rpc.input,rpc.output]){
+        if(++proposals>maxProposals){truncated=true;return}
+        const target=lookup(type.name);
+        if(!target){unresolved++;continue}
+        // The file import already accounts for any service transition.
+        addEdge(endpoint,target.node,{...inferredContains,kind:'uses'},
+          mergeCitations(endpoint.citations,[...target.basis,...target.node.citations]));
+      }
+    }
+  }
   for(const scope of scopes){
     const {snapshot}=scope,{binding}=snapshot;
     const artifacts=new Map(snapshot.files.map(file=>[file.path,file.blobId]));
@@ -297,17 +390,21 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
       const from=scope.files.get(file.path);
       if(!from)continue;
       if(file.facts.partial)truncated=true;
-      for(const ref of (file.facts as StaticFacts).references){
+      const {references,proto}=file.facts as StaticFacts;
+      const imports=new Map<string,Citation>();
+      for(const ref of references){
         if(++proposals>maxProposals){truncated=true;break}
         const to=resolveStatic(scope,file.path,ref);
         if(!to){unresolved++;continue}
         const origins=[citation(binding.id,file.path,ref.line,null,file.blobId)];
+        if(ref.protoImport)imports.set(to.id,origins[0]);
         if(ref.constructionLine&&ref.constructionLine!==ref.line)
           origins.push(citation(binding.id,file.path,ref.constructionLine,null,file.blobId));
         connect(from,to,{kind:ref.dependency?'depends':ref.kind,certainty:'inferred',environment:null,propagation:'unknown',
           ...(ref.kind==='calls'&&/^https?:\/\//i.test(ref.target)&&{httpMatch:to.kind==='endpoint'?'route':'host_only'})},
-          to.kind==='package'||to.kind==='endpoint'||to.kind==='service'?mergeCitations(origins,to.citations):origins);
+          ref.protoImport||to.kind==='package'||to.kind==='endpoint'||to.kind==='service'?mergeCitations(origins,to.citations):origins);
       }
+      if(proto)linkRpcTypes(from,proto,imports);
     }
   }
 

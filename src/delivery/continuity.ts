@@ -38,7 +38,7 @@ export function reviewedPredecessors(db:DatabaseSync,scope:string[],current:Curr
 // Resolve only explicit links within the same private work item. The caller
 // gets review identifiers, never another task's files, notes or attachments.
 export function priorReview(db:DatabaseSync,scope:string[],repository:string|undefined,deliveryId:string,
-  current:CurrentReview):PriorReview {
+  current:CurrentReview,onVerified?:(review:PriorReview)=>void):PriorReview {
   const [project,work,task,,principal]=scope;
   const tasks=new Set([task]),repositories=new Set(repository===undefined?[]:[repository.toLowerCase()]);
   const read=db.prepare(`SELECT e.task_id,e.session_id,CAST(t.revision AS TEXT) AS task_revision,
@@ -66,8 +66,10 @@ export function priorReview(db:DatabaseSync,scope:string[],repository:string|und
       fail(409,'Refresh and review the earlier delivery in its own task.','STALE_REVISION');
     const parent=exact.after&&resolve(exact.after.deliveryId);
     if(parent&&digest(parent)!==digest(exact.after))stale();
-    return {deliveryId:key,taskId,repository:exact.repository,revision,bundleDigest:exact.bundleDigest,
+    const verified={deliveryId:key,taskId,repository:exact.repository,revision,bundleDigest:exact.bundleDigest,
       proofId:proof.proofId,order:[...parent?.order??[],key]};
+    onVerified?.(verified);
+    return verified;
   }
   return resolve(deliveryId);
 }

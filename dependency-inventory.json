@@ -7,11 +7,11 @@
   "locks": [
     {
       "path": "package-lock.json",
-      "bytes": 44823,
-      "sha256": "520ceb399a7a6551cb423261ee3bcc0ae943d52682c610da99742bf0b99607e3",
+      "bytes": 44804,
+      "sha256": "f5bf4ea710ca91510a2c3c88cf5748104c832b21058ce996f8e15646d9c1d106",
       "total": 100,
-      "runtime": 69,
-      "dev": 31,
+      "runtime": 70,
+      "dev": 30,
       "optional": 27
     },
     {
@@ -2135,7 +2135,7 @@
       "declaredLicense": "Apache-2.0",
       "resolved": "https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
       "integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==",
-      "scope": "dev",
+      "scope": "runtime",
       "direct": true,
       "optional": false,
       "macInstall": "included",

@@ -3,13 +3,15 @@ import {rustHttpFacts} from './rust-http.ts';
 import {goHttpFacts} from './go-http.ts';
 import {springHttpFacts} from './spring-http.ts';
 import {httpFacts,type RouteFact} from './http.ts';
+import {grpcCalls,protobufFacts,type ProtoSchema,type Rpc} from './protobuf.ts';
 import type {Facts,Reference} from './model.ts';
 
 export type Ecosystem='npm'|'go'|'python';
 export type StaticModule={ecosystem:Ecosystem;name:string;line:number;version?:string;requires?:Record<string,string>;
   replaced?:string[];replacementsIncomplete?:boolean};
-export type StaticReference=Reference&{ecosystem?:Ecosystem;dependency?:boolean;method?:string;constructionLine?:number};
-export type StaticFacts=Omit<Facts,'references'>&{references:StaticReference[];modules?:StaticModule[];routes?:RouteFact[]};
+export type StaticReference=Reference&{ecosystem?:Ecosystem;dependency?:boolean;method?:string;constructionLine?:number;
+  grpc?:Rpc['shape']|'any';protoImport?:true};
+export type StaticFacts=Omit<Facts,'references'>&{references:StaticReference[];modules?:StaticModule[];routes?:RouteFact[];proto?:ProtoSchema};
 
 const limit=80;
 const npmName=/^(?:@[a-z\d][\w.-]*\/)?[a-z\d][\w.-]*$/i;
@@ -100,11 +102,12 @@ function pythonManifest(lines:string[],file:string):StaticFacts{
 // extension case so a cached file and a cold parse select the same grammar.
 export function staticFactRole(path:string){
   const name=posix.basename(path);
-  return /^(?:go\.mod|package\.json|pyproject\.toml|setup\.cfg)$/i.test(name)?name:path.match(/\.(go|rs|java|kt|pyi?|[cm]?[jt]sx?)$/i)?.[1]??'';
+  return /^(?:go\.mod|package\.json|pyproject\.toml|setup\.cfg)$/i.test(name)?name:path.match(/\.(proto|go|rs|java|kt|pyi?|[cm]?[jt]sx?)$/i)?.[1]??'';
 }
 
 export function extractFacts(text:string,path=''):StaticFacts{
   const lines=text.split(/\r\n|\n|\r/),role=staticFactRole(path);
+  if(role==='proto')return protobufFacts(lines.join('\n'),limit);
   if(role==='rs'){
     const {routes,calls,partial}=rustHttpFacts(text,limit);
     return {routes,references:calls,partial};
@@ -116,11 +119,12 @@ export function extractFacts(text:string,path=''):StaticFacts{
   const patterns=[['imports',moduleReference],['calls',callReference],['uses',fieldReference]] as const;
   const go=role==='go',python=role==='py'||role==='pyi';
   const http=python||/^[cm]?[jt]sx?$/.test(role)?httpFacts(lines,python?'python':'js',limit):null;
+  const grpc=http?grpcCalls(lines,http.positions,python,limit):null;
   const spring=role==='java'||role==='kt';
   const protocol=go?goHttpFacts(lines,limit):spring?springHttpFacts(lines.join('\n'),role==='kt',limit):http;
   const routes=protocol?.routes;
   const typedCalls=new Map<number,StaticReference[]>();
-  for(const call of protocol?.calls??[]){
+  for(const call of [...(protocol?.calls??[]),...(grpc?.calls??[])]){
     const group=typedCalls.get(call.line)??[];
     group.push(call);
     typedCalls.set(call.line,group);
@@ -150,13 +154,16 @@ export function extractFacts(text:string,path=''):StaticFacts{
       for(const match of line.matchAll(pattern)){
         if(http&&!http.positions[index][match.index])continue;
         if(kind==='calls'&&calls.some(call=>call.target===match[1]))continue;
+        // An incomplete or concatenated RPC path must not become a generic
+        // service lookup just because its first string is a known name.
+        if(http&&kind==='calls'&&match[0].startsWith('grpcClient')&&match[1].startsWith('/'))continue;
         targets.push({target:match[1],line:index+1,kind,...(kind==='imports'&&{ecosystem:'npm' as const})});
       }
     }
     if(references.length+targets.length>limit)return {routes,references:references.concat(targets.slice(0,limit-references.length)),partial:true};
     references.push(...targets);
   }
-  return {routes,references,partial:protocol?.partial??false};
+  return {routes,references,partial:!!(protocol?.partial||grpc?.partial)};
 }
 
 export function moduleCandidates(ecosystem:Ecosystem,target:string):string[]{

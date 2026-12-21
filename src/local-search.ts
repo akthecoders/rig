@@ -135,6 +135,9 @@ function searchRows(projectId:string,rows:VisibleHead[],truncated:boolean,terms:
     if(text.some(sensitive))continue;
     if(policy&&(policy.facet||policy.subjects||reader)){
       const evidence=focusedPassage(row.title+' '+reference,body.join('\n'),new Set(terms),anchors,focus,policy,reader);
+      // A newline inserted between separate checkpoint fields or document
+      // blocks is not part of a verbatim source passage.
+      if(evidence&&/[\r\n]/.test(evidence.excerpt)&&!body.some(part=>part.includes(evidence.excerpt)))continue;
       if(evidence)hits.push({score:40+evidence.terms,hit:{kind,workItemId:row.work_item_id,taskId:row.task_id,
         ...(kind==='document'?{documentId:row.document_id}:{}),title:clip(compact(row.title),120),revision:row.revision,
         excerpt:evidence.excerpt,match:'terms',...('canQuote' in evidence&&{canQuote:evidence.canQuote,competingPassages:evidence.competingPassages})}});

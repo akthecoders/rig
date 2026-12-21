@@ -58,6 +58,28 @@ struct AdaptiveCoordinatedChangeView: View {
     }
 
     private struct Preview: Decodable {
+        struct TypeCheck: Decodable {
+            struct Finding: Decodable {
+                enum Status: String, Decodable { case added, remaining, resolved }
+                let name, message: String
+                let line, column, code: Int
+                let status: Status
+            }
+
+            struct Repair: Decodable, Equatable {
+                let key: String
+                let request: ModelRequest
+            }
+
+            enum Status: String, Decodable { case clear, errors, incomplete, unavailable }
+            let version, baselineCount, candidateCount: Int
+            let compiler, summary: String
+            let status: Status
+            let findings: [Finding]
+            let truncated: Bool
+            let repair: Repair?
+        }
+
         struct File: Decodable, Identifiable {
             struct Checks: Decodable {
                 enum Status: String, Decodable { case issues, clear, unavailable }
@@ -79,6 +101,7 @@ struct AdaptiveCoordinatedChangeView: View {
         let version: Int
         let basis, previewDigest: String
         let files: [File]
+        let typeCheck: TypeCheck?
     }
 
     private struct ReviewedChange {
@@ -104,6 +127,7 @@ struct AdaptiveCoordinatedChangeView: View {
         let basis: String
         let request: ModelRequest
         let route: CodeRoute
+        let repair: Preview.TypeCheck.Repair?
     }
 
     private struct ModelReply: Decodable { let text: String }
@@ -120,6 +144,7 @@ struct AdaptiveCoordinatedChangeView: View {
     @State private var focusedFile = ""
     @State private var reviewed: ReviewedChange?
     @State private var modelReview: ModelReview?
+    @State private var repairSent = false
     @State private var receipt = ""
     @State private var saveUnconfirmed = false
     @State private var exitIntent: ExitIntent?
@@ -234,6 +259,9 @@ struct AdaptiveCoordinatedChangeView: View {
                 DisclosureGroup(requirement.name) { readable(requirement.text) }
             }
             if !selection.instruction.isEmpty { Text(verbatim: selection.instruction).textSelection(.enabled) }
+            if let check = review.preview.typeCheck {
+                typeCheckView(check, opened: opened)
+            }
             ForEach(review.preview.files) { file in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(verbatim: file.name).font(.headline)
@@ -254,9 +282,43 @@ struct AdaptiveCoordinatedChangeView: View {
         }
     }
 
+    private func typeCheckView(_ check: Preview.TypeCheck, opened: Opened) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: "Type check · \(check.status.rawValue.capitalized)").font(.headline)
+            if check.status != .unavailable {
+                Text(verbatim: "\(check.compiler) · \(check.baselineCount) errors before · \(check.candidateCount) proposed")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text(verbatim: check.summary)
+            Text("Static comparison of selected snapshots only. No tests ran and no checkout changed.")
+                .font(.callout).foregroundStyle(.secondary)
+            ForEach(check.findings.indices, id: \.self) { index in
+                let finding = check.findings[index]
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "\(finding.status.rawValue.capitalized) · \(finding.name):\(finding.line):\(finding.column) · TS\(finding.code)")
+                        .font(.system(.caption, design: .monospaced))
+                    Text(verbatim: finding.message).font(.callout)
+                }.textSelection(.enabled)
+            }
+            if check.truncated { Text("Only part of the diagnostics list is shown.").foregroundStyle(.orange) }
+            if check.candidateCount > 0 {
+                Text("You can edit the proposed contents or keep a private draft once file checks allow saving.")
+                    .font(.callout)
+            }
+            if !repairSent, let repair = check.repair {
+                Button("Review type repair") { prepareModelReview(opened, repair: repair) }
+                    .accessibilityIdentifier("rig.delivery.reviewTypeRepair")
+                    .disabled(!canUseSavedFiles)
+            }
+        }
+    }
+
     private func modelReviewView(_ review: ModelReview) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Review what Code will receive").font(.headline)
+            if review.repair != nil {
+                Text("This one-time request includes the proposed contents, error codes and locations. Review the new diff before saving.")
+            }
             Text(verbatim: review.route.destination).font(.callout)
             LabeledContent("Response format", value: review.request.format ?? "")
             Text("Code receives the exact request and context below. You’ll review its proposed changes before saving any drafts.")
@@ -266,9 +328,11 @@ struct AdaptiveCoordinatedChangeView: View {
             Text("Exact context").font(.headline)
             readable(review.request.context)
             HStack {
-                Button("Back to proposed contents") { modelReview = nil }
+                Button(review.repair == nil ? "Back to proposed contents" : "Back to combined diff") { modelReview = nil }
                 Spacer()
                 Button("Send reviewed request") { sendModel(review) }.buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("rig.delivery.sendChange")
+                    .disabled(!canUseSavedFiles)
             }
         }
     }
@@ -288,8 +352,10 @@ struct AdaptiveCoordinatedChangeView: View {
         value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    private func open(_ selection: Selection) async throws -> Opened {
-        let result = try await c.call("delivery.changeOpen", selection.fields(revision: c.revision), task: true)
+    private func open(_ selection: Selection, repairKey: String? = nil) async throws -> Opened {
+        var fields = selection.fields(revision: c.revision)
+        if let repairKey { fields["repairKey"] = repairKey }
+        let result = try await c.call("delivery.changeOpen", fields, task: true)
         let opened = try decode(result, as: Opened.self)
         guard opened.version == 1, validDigest(opened.basis), opened.files.map(\.id).sorted() == selection.fileIDs,
               opened.files.allSatisfy({ Self.kinds.contains($0.kind) && !$0.revision.isEmpty && !$0.draftRevision.isEmpty }),
@@ -320,6 +386,7 @@ struct AdaptiveCoordinatedChangeView: View {
         let result = try await c.call("delivery.changePreview", fields, task: true)
         let preview = try decode(result, as: Preview.self)
         guard preview.version == 1, preview.basis == opened.basis, validDigest(preview.previewDigest),
+              preview.typeCheck.map({ $0.version == 1 && $0.baselineCount >= 0 && $0.candidateCount >= 0 }) ?? true,
               preview.files.map(\.id).sorted() == selected.fileIDs, preview.files.contains(where: { !$0.diff.isEmpty }),
               preview.files.allSatisfy({ file in
                   guard file.checks.valid, let original = opened.files.first(where: { $0.id == file.id }) else { return false }
@@ -341,8 +408,19 @@ struct AdaptiveCoordinatedChangeView: View {
         }
     }
 
-    private func prepareModelReview(_ opened: Opened) {
-        guard canUseSavedFiles, let input = opened.modelRequest, !opened.files.contains(where: isChanged) else { return }
+    private func matchesInput(_ opened: Opened, repair: Preview.TypeCheck.Repair?) -> Bool {
+        guard canUseSavedFiles, self.opened?.basis == opened.basis else { return false }
+        if let repair {
+            return UUID(uuidString: repair.key)?.uuidString.lowercased() == repair.key &&
+                reviewed?.preview.basis == opened.basis && reviewed?.preview.typeCheck?.repair == repair &&
+                reviewed?.edits == edits(opened)
+        }
+        return reviewed == nil && !opened.files.contains(where: isChanged)
+    }
+
+    private func prepareModelReview(_ opened: Opened, repair: Preview.TypeCheck.Repair? = nil) {
+        guard matchesInput(opened, repair: repair), repair == nil || !repairSent,
+              let input = repair?.request ?? opened.modelRequest else { return }
         c.perform {
             guard input.isSupported else {
                 throw RequestError(code: "COORDINATED_CHANGE", reason: "Rig cannot send this coding request format. You can still edit the selected files.")
@@ -350,35 +428,43 @@ struct AdaptiveCoordinatedChangeView: View {
             guard !input.text.isEmpty, input.text.utf16.count <= 1000, !input.context.isEmpty,
                   input.context.utf16.count <= 6000 else { throw BridgeError.failed }
             let route = try await CodeRoute.current()
-            guard c.current, !Task.isCancelled, self.opened?.basis == opened.basis else { throw CancellationError() }
-            modelReview = ModelReview(basis: opened.basis, request: input, route: route)
+            guard !Task.isCancelled, matchesInput(opened, repair: repair) else { throw CancellationError() }
+            modelReview = ModelReview(basis: opened.basis, request: input, route: route, repair: repair)
+        }
+    }
+
+    private func verifyRequest(_ review: ModelReview, opened: Opened, selected: Selection) async throws {
+        let live = try await open(selected, repairKey: review.repair?.key)
+        guard live.basis == review.basis, live.modelRequest == review.request else {
+            throw RequestError(code: "STALE_REVISION", reason: "The reviewed inputs changed. Reopen the current snapshots.")
+        }
+        let route = try await CodeRoute.current()
+        guard !Task.isCancelled, selection == selected, matchesInput(opened, repair: review.repair) else { throw CancellationError() }
+        guard route == review.route else {
+            throw RequestError(code: "COORDINATED_CHANGE", reason: "The coding route changed. Review the current destination.")
         }
     }
 
     private func sendModel(_ review: ModelReview) {
-        guard canUseSavedFiles, let format = review.request.format, review.request.isSupported,
-              let opened, opened.basis == review.basis, !opened.files.contains(where: isChanged) else { return }
+        guard let format = review.request.format, review.request.isSupported, review.repair == nil || !repairSent,
+              let opened, opened.basis == review.basis, matchesInput(opened, repair: review.repair) else { return }
         let selected = selection
         c.perform {
-            let live = try await open(selected)
-            guard live.basis == review.basis, live.modelRequest == review.request else {
-                modelReview = nil
-                throw RequestError(code: "STALE_REVISION", reason: "The reviewed inputs changed. Reopen the current snapshots.")
-            }
-            let route = try await CodeRoute.current()
-            guard canUseSavedFiles, !Task.isCancelled, self.opened?.basis == review.basis, selection == selected else { throw CancellationError() }
-            guard route == review.route else {
-                modelReview = nil
-                throw RequestError(code: "COORDINATED_CHANGE", reason: "The coding route changed. Review the current destination.")
-            }
             modelReview = nil
-            let fields = ["revision": route.revision, "text": review.request.text, "context": review.request.context, "format": format]
-            let data = try await Bridge.transport(JSONEncoder().encode(fields), voice: "code", revision: route.revision)
-            guard c.current, !Task.isCancelled else { throw CancellationError() }
+            try await verifyRequest(review, opened: opened, selected: selected)
+            // Spend the one repair attempt before transport, even if the reply
+            // is lost. The original preview stays available for manual edits.
+            if review.repair != nil { repairSent = true }
+            let fields = ["revision": review.route.revision, "text": review.request.text, "context": review.request.context, "format": format]
+            let data = try await Bridge.transport(JSONEncoder().encode(fields), voice: "code", revision: review.route.revision)
+            try await verifyRequest(review, opened: opened, selected: selected)
             let proposal = try JSONDecoder().decode(ModelReply.self, from: data).text
             guard !proposal.isEmpty, proposal.utf16.count <= 12000 else { throw BridgeError.failed }
-            let value = try await preview(opened, selected: selected, payload: ["proposal": proposal])
-            guard self.opened?.basis == review.basis, selection == selected else { throw CancellationError() }
+            var payload: Record = ["proposal": proposal]
+            if let repair = review.repair { payload["repairKey"] = repair.key }
+            let value = try await preview(opened, selected: selected, payload: payload)
+            guard selection == selected, matchesInput(opened, repair: review.repair) else { throw CancellationError() }
+            guard review.repair == nil || value.typeCheck != nil else { throw BridgeError.failed }
             let replacements = value.files.map { Edit(fileId: $0.id, text: $0.text) }
             text = Dictionary(uniqueKeysWithValues: replacements.map { ($0.fileId, $0.text) })
             reviewed = ReviewedChange(preview: value, edits: replacements.sorted { $0.fileId < $1.fileId })
@@ -433,6 +519,6 @@ struct AdaptiveCoordinatedChangeView: View {
 
     private func reset() {
         selected = []; requirementID = ""; instruction = ""; opened = nil; text = [:]; focusedFile = ""
-        reviewed = nil; modelReview = nil; receipt = ""; saveUnconfirmed = false
+        reviewed = nil; modelReview = nil; repairSent = false; receipt = ""; saveUnconfirmed = false
     }
 }

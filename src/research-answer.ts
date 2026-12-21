@@ -3,6 +3,7 @@ import {prepareQuantity} from './retrieval/quantity.ts';
 import {prepareResponsibility} from './retrieval/responsibility.ts';
 import {prepareApplicability} from './retrieval/applicability.ts';
 import {prepareDefinition} from './retrieval/definition.ts';
+import {structuredPassage,type EvidenceMatch} from './retrieval/structured-passage.ts';
 import {normalizeResearch,prepareSubject,researchAnchorMatches,researchAnchors,sensitive,type ResearchAnchor} from './retrieval/runtime-rank.ts';
 import {absenceQuestion,followUpFocus,relatedPassage,researchPassage,researchWords,supportsContext,supportsTopic,topicalTerms} from './research-evidence.ts';
 
@@ -125,7 +126,6 @@ function readLine(reader:Reader,line:string,anchors:ResearchAnchor[]){
   if(report)return unsafe?{report:line,claim:'ambiguous' as const}:{report,claim:'supported' as const};
 }
 
-type EvidenceMatch={line:number;excerpt:string;terms:number;canQuote?:boolean;competingPassages?:boolean};
 export function focusedPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[],focus:string[],policy:Focus,reader?:Reader):EvidenceMatch|undefined{
   if(policy.subjects?.length===0||sensitive(name))return;
   const {facet}=policy;
@@ -161,7 +161,9 @@ export function focusedPassage(name:string,text:string,lookup:Set<string>,anchor
       !researchAnchorMatches({type:'quote',text:reader.subject},hit.excerpt))return;
     return hit;
   };
-  if(!facet&&!reader)return fallback();
+  const contextualize=(hit?:EvidenceMatch)=>structuredPassage(text,lines,lookup,anchors,focus,
+    {ownership:facet==='owner',describesSubject,uncertain},hit);
+  if(!facet&&!reader)return contextualize(fallback());
   const topics=focus.filter(word=>word!=='owner');
   const identity=anchors.filter(a=>a.type==='reference'||a.type==='quote');
   const needsIdentity=!topics.some(word=>!opposedStates.has(word));
@@ -203,8 +205,8 @@ export function focusedPassage(name:string,text:string,lookup:Set<string>,anchor
     const terms=[...lookup].filter(term=>body.has(term)).length;
     if(!best||terms>best.terms)best={excerpt:report,terms,line:i+1};
   }
-  if(best)return {...best,canQuote:!competing,competingPassages:competing};
-  return qualified??fallback();
+  if(best)return contextualize({...best,canQuote:!competing,competingPassages:competing});
+  return contextualize(qualified??fallback());
 }
 const reported={
   owner:/\b(?:owner|maintainer|responsible team)\s*(?:is\s+|was\s+|[:=]\s*)[\p{L}@]|\b(?:(?:owned|maintained) by|belongs to|responsible for)\s+[\p{L}@]|\b[\p{L}@][\p{L}\p{N}_.-]*\s+(?:owns|maintains)\s+\S/iu,
@@ -228,7 +230,9 @@ export function candidatePassage(facet:Facet,text:string){
 export function differentAccounts(results:Data[]){
   // Matching a query can ignore case. Cited quantities and identifiers cannot
   // (for example, 32 MB and 32 Mb are different reports).
-  return new Set(results.filter(r=>r.canQuote).map(r=>r.excerpt.trim())).size>1;
+  // A structured row is reviewable evidence even when it cannot be quoted
+  // as a direct answer. Do not resolve a disagreement by ignoring that row.
+  return new Set(results.filter(r=>r.canQuote||/[\r\n]/.test(r.excerpt)).map(r=>r.excerpt.trim())).size>1;
 }
 
 const countNouns=new Set(['retries','attempts','requests','items','entries','events','messages','records','errors','connections','jobs','files','rows']);

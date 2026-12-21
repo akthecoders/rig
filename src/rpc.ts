@@ -5,6 +5,7 @@ import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
 import {goalReport} from './goals/report.ts';
 import {goals} from './goals/index.ts';
 import {delivery} from './delivery/index.ts';
+import {typeCheck,typeRepair} from './delivery/typecheck.ts';
 import {skills,reviewedLessons} from './skills/index.ts';
 import {canDiscover,optionChecks} from './goals/options.ts';
 import {connectorManifest,discoverGoalNames} from './lab/manifest.ts';
@@ -56,7 +57,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   const handles=new Map<string,Data>();
   function issue(type:string,ctx:string,value:Data,ttl=60_000){
     const key=randomUUID();
-    if(type==='turn'){
+    if(type==='turn'||type==='type-repair'){
       const history=[...handles].filter(([,h])=>h.ctx===ctx&&h.type===type);
       if(history.length>=10)handles.delete(history[0][0]);
     }
@@ -1044,6 +1045,35 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const prior=existing();
     if(prior)return prior;
     if(op==='goal.options')return goalOptions(p!,a,rid,requestSignal);
+    if(op==='delivery.changePreview'||op==='delivery.changeOpen'&&a.repairKey!==undefined){
+      // Never hold a database transaction across the compiler. Re-read the
+      // exact selected bytes, project generation and task after it returns.
+      if(voiceReceipt)missing();
+      const generation=adaptiveProject(p!).checkoutGeneration;
+      const read=()=>{
+        requestSignal?.throwIfAborted();
+        resolve(contextId,'context','');
+        if(adaptiveProject(p!).checkoutGeneration!==generation||existing())stale();
+        return adaptive('delivery.changeOpen',p!,a,rid);
+      };
+      const opened=read();
+      const binding=digest([p,generation,opened.basis]);
+      const repair=a.repairKey===undefined?undefined:resolve(a.repairKey,'type-repair',contextId);
+      if(repair&&repair.binding!==binding)stale();
+      if(op==='delivery.changeOpen')return {...opened,modelRequest:repair!.request};
+      if(repair){
+        if(!a.proposal||a.edits!==undefined)stale();
+        handles.delete(a.repairKey);
+      }
+      const preview=adaptive(op,p!,a,rid);
+      if(repair&&preview.previewDigest===repair.previewDigest)fail(409,'The repair repeated the previous change. Edit the selected files.');
+      const check=await typeCheck(opened,preview,requestSignal);
+      if(read().basis!==opened.basis)stale();
+      if(!check)return preview;
+      const request=!repair&&typeRepair(opened,preview,check);
+      const key=request&&issue('type-repair',contextId,{binding,request,previewDigest:preview.previewDigest},180_000);
+      return {...preview,typeCheck:{...check,...(key&&{repair:{key,request}})}};
+    }
     let finishGoal:(()=>Data)|undefined;
     if(op==='goal.start'){
       const generation=adaptiveProject(p!).checkoutGeneration,ctx=checkSession(p!,a,rid);

@@ -499,7 +499,8 @@
       "referencedBy": [
         "Rig for Mac",
         "Web",
-        "Studio"
+        "Studio",
+        "CLI"
       ]
     },
     {
@@ -3281,25 +3282,47 @@
       "bindings": [
         {
           "path": "mac/Sources/HarnessMac/AdaptiveCoordinatedChange.swift",
-          "controls": [],
-          "classified": [],
+          "controls": [
+            "rig.delivery.reviewTypeRepair",
+            "rig.delivery.sendChange"
+          ],
+          "classified": [
+            {
+              "name": "rig.delivery.reviewTypeRepair",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "rig.delivery.reviewTypeRepair · change the displayed selection or panel",
+              "reconciliation": "inspect the current selection or return to its parent"
+            },
+            {
+              "name": "rig.delivery.sendChange",
+              "operations": [
+                "delivery.changeOpen",
+                "delivery.changePreview"
+              ],
+              "boundary": "explicit provider route and current authority for each operation",
+              "effect": "rig.delivery.sendChange · request the selected model or change its settings; delivery.changeOpen; delivery.changePreview",
+              "reconciliation": "check the selected route and its current status before resubmission; check the classified postcondition and recovery path for each operation"
+            }
+          ],
           "handlerSites": [
-            138,
-            142,
-            165,
-            179,
-            184,
+            163,
+            167,
             190,
-            192,
-            202,
-            210,
-            218,
-            221,
-            223,
-            249,
-            251,
-            269,
-            271
+            204,
+            209,
+            215,
+            217,
+            227,
+            235,
+            243,
+            246,
+            248,
+            277,
+            279,
+            309,
+            331,
+            333
           ],
           "component": {
             "intent": "Review a private patch and reconcile supplied delivery observations",
@@ -3307,9 +3330,9 @@
             "recovery": "check the delivery revision or reconciliation status",
             "automaticReplay": false
           },
-          "handlerLines": 16,
-          "handlerDigest": "a05d2f56f07368032a90d54c2ca018d6b2b587f4925a11f23419b6470e5d4523",
-          "reviewedSourceDigest": "c5210d43a29c22283962a46cf7ad64625cba52079a4825d3f54f81b3cbc221c8"
+          "handlerLines": 17,
+          "handlerDigest": "6137554f2c5741916f7ec82d0069a4b040564b1117b37e77d6613b821cc10f03",
+          "reviewedSourceDigest": "998f8770dbcb29e96a19dd506a52f0583437242c4c3457dbaf7841d5f512a8c2"
         },
         {
           "path": "mac/Sources/HarnessMac/AdaptiveDelivery.swift",
@@ -4794,6 +4817,7 @@
         {
           "path": "ui/workspace/adaptive-change.js",
           "controls": [
+            "change-cancel-request",
             "change-close",
             "change-edit",
             "change-model",
@@ -4802,12 +4826,20 @@
             "change-save",
             "change-send",
             "change-start",
+            "change-type-repair",
             "tap-close",
             "tap-preview",
             "tap-save",
             "tap-start"
           ],
           "classified": [
+            {
+              "name": "change-cancel-request",
+              "operations": [],
+              "boundary": "current client window",
+              "effect": "change-cancel-request · edit or review pending input",
+              "reconciliation": "cancel the form or inspect the unsent values"
+            },
             {
               "name": "change-close",
               "operations": [],
@@ -4877,6 +4909,13 @@
               "reconciliation": "check the classified postcondition and recovery path for each operation"
             },
             {
+              "name": "change-type-repair",
+              "operations": [],
+              "boundary": "explicit provider route",
+              "effect": "change-type-repair · request the selected model or change its settings",
+              "reconciliation": "check the selected route and its current status before resubmission"
+            },
+            {
               "name": "tap-close",
               "operations": [],
               "boundary": "current client window",
@@ -4912,20 +4951,23 @@
             }
           ],
           "handlerSites": [
-            15,
-            41,
-            51,
-            53,
+            27,
             54,
-            60,
-            61,
-            68,
-            71,
-            96,
-            141,
-            142,
-            143,
-            153
+            64,
+            66,
+            67,
+            73,
+            74,
+            75,
+            76,
+            77,
+            85,
+            88,
+            115,
+            160,
+            161,
+            162,
+            172
           ],
           "component": {
             "intent": "Choose a goal, context source, skill or delivery and review transitions",
@@ -4933,9 +4975,9 @@
             "recovery": "reopen the selected item and reconcile its revision",
             "automaticReplay": false
           },
-          "handlerLines": 14,
-          "handlerDigest": "1facfe6e232fdda9bcea8fed3239003f9d115590086cb35c8bbaa953fbd92e78",
-          "reviewedSourceDigest": "9d92a1ae9d884f2a5e4286460f51c761f96a8530e78d8465889736ed53efa338"
+          "handlerLines": 17,
+          "handlerDigest": "4984530693f1a04e2cb6f544dc8e223fb29f2ac8e13f984f965f6bde848cf102",
+          "reviewedSourceDigest": "10c0ce805db53dd352329c35b452237a2b53a617af487981fee88f869165b014"
         },
         {
           "path": "ui/workspace/adaptive-knowledge.js",
@@ -10486,46 +10528,48 @@
             477,
             478,
             480,
-            530,
-            580,
-            581,
-            605,
-            639,
-            672,
-            705,
-            706,
-            712,
-            717,
+            540,
+            547,
+            548,
+            594,
+            595,
+            619,
+            654,
+            687,
+            720,
+            721,
             727,
-            734,
-            744,
-            753,
-            772,
-            785,
-            802,
-            811,
-            827,
-            832,
-            840,
-            845,
-            846,
-            857,
-            863,
-            871,
-            891,
-            893,
-            894,
-            895,
-            896,
-            907,
-            929,
-            930,
-            933,
-            935,
-            936,
-            937,
-            938,
-            939
+            732,
+            742,
+            749,
+            759,
+            768,
+            787,
+            800,
+            817,
+            826,
+            842,
+            847,
+            855,
+            860,
+            861,
+            872,
+            878,
+            886,
+            906,
+            908,
+            909,
+            910,
+            911,
+            922,
+            944,
+            945,
+            948,
+            950,
+            951,
+            952,
+            953,
+            954
           ],
           "component": {
             "intent": "Choose a goal, context source, skill or delivery and review transitions",
@@ -10533,9 +10577,9 @@
             "recovery": "reopen the selected item and reconcile its revision",
             "automaticReplay": false
           },
-          "handlerLines": 71,
-          "handlerDigest": "d01ab5c832d09ffcc5767cd2327546fec47d4ded3e38d2bc0dc86c50834dc41f",
-          "reviewedSourceDigest": "2c38290fce05055fe6c4f40815d7f289d68709b884d9a86c3f810f4d425684c3"
+          "handlerLines": 73,
+          "handlerDigest": "5b93b5066e3454b6ba83f5c3d1e2c496132e86da2b68f85de732488c3e0c6611",
+          "reviewedSourceDigest": "a9cfa3e5786d5f43d9220b498a783550d4f7ed0d629a0da05cee28b8ef4329fd"
         },
         {
           "path": "src/studio-files.ts",
@@ -12220,6 +12264,7 @@
       "client": "CLI",
       "literalOperations": [
         "assistant.drive",
+        "delivery.changePreview",
         "goal.options",
         "research.answer",
         "research.select"
@@ -12593,7 +12638,7 @@
           },
           "handlerLines": 15,
           "handlerDigest": "3d0ea6437b18c6cc842053c3e038c3ea93ada24780ea8f239f29080194214dd5",
-          "reviewedSourceDigest": "72ab0f43ed97067658eddd5f193a0df38ce2fd07871449b4dae4d81141b39109"
+          "reviewedSourceDigest": "adf792dfcaf885e50bc3520ff24038647505e17b35f89cbb7361eda97599fd19"
         }
       ]
     },

@@ -121,7 +121,7 @@ export function selectedSource(c:Criterion,s:Source,automatic=false){
   if(c.sourceIds&&!c.sourceIds.includes(s.id))return false;
   if(!c.sourceKind||c.sourceKind===s.kind)return true;
   return automatic&&c.type==='research'&&c.sourceKind==='source'&&s.kind==='file'&&
-    /\.(?:[cm]?[jt]sx?|pyi?|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|rb|php|scala|sh)$/i.test(s.name);
+    /\.(?:[cm]?[jt]sx?|pyi?|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|rb|php|scala|proto|sh)$/i.test(s.name);
 }
 
 export function observe(c:Criterion,s:Omit<Source,'read'>,body:string,now:number):Observation{

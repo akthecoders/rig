@@ -712,6 +712,89 @@ async function evidenceExercise(){
   }finally{provider.closeAllConnections();provider.close()}
 }
 
+// Issue real compiler diagnostics. The local response supplies inert source
+// text only. Nothing from the proposal is loaded as an executable module.
+async function typeExercise(){
+  ({contextId}=await call('project.list'));
+  ({id:projectId}=await call('project.add',{name:'Inventory'}));
+  const {workItemId}=await call('work.create',{kind:'feature',title:'Raise the stock count'});
+  const {taskId}=await call('task.create',{workItemId,expectedRevision:'1',target:'checkout',objective:'Raise the default count'});
+  const {sessionId}=await call('session.open',{workItemId,taskId});
+  const scope={workItemId,taskId,sessionId};
+  const before='export const count = 0;',broken='export const count = "3";',fixed='export const count = 3;';
+  const reader='import {count} from "./inventory";\nexport const current:number = count;';
+  const save=async(name,text)=>(await call('file.import',{...scope,name,kind:'source',text})).fileId;
+  const fileIds=[await save('inventory.ts',before),await save('reader.ts',reader)];
+  await save('ignored.ts','export const unrelated = "excluded";');
+  const instruction='Raise the default count to three.';
+  const requests=[];
+  const provider=createServer(async(req,res)=>{
+    const data=[];
+    for await(const chunk of req)data.push(chunk);
+    const request=JSON.parse(Buffer.concat(data).toString());
+    requests.push(request);
+    const content=JSON.stringify({edits:[{slot:1,text:fixed},{slot:2,text:reader}]});
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}]}));
+  });
+  provider.listen(0,'127.0.0.1');await once(provider,'listening');
+  try{
+    const url='http://127.0.0.1:'+provider.address().port+'/v1';
+    await localCodeRoute({kind:'compatible',model:'writer',url});
+    const client=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:25000});
+    let output='';
+    client.stdout.on('data',chunk=>output+=chunk);
+    client.stderr.resume();
+    const edits=fileIds.map((fileId,i)=>({fileId,text:i?reader:broken}));
+    client.stdin.end(['/work','/work 1','/delivery change-open '+JSON.stringify({fileIds,instruction}),
+      '/delivery change-preview '+JSON.stringify({edits}),'/delivery change-repair','/delivery change-send confirm',
+      '/delivery cancel-preview','/quit',''].join('\n'));
+    const [exit]=await once(client,'close');
+    assert.equal(exit,0);
+    assert.match(output,/added TS2322/);
+    assert.match(output,/No TypeScript errors in the proposed selection/);
+    assert.equal(requests.length,1);
+    assert.equal((await call('file.open',{...scope,fileId:fileIds[0]})).hasDraft,false);
+    const {page,errors}=await openBrowser();
+    await page.goto(origin+'/#key='+key);
+    await page.locator('[data-act=workspace]').first().waitFor();
+    await page.goto(origin+'/#workspace/'+[projectId,workItemId,taskId,sessionId].join('/')+'?tab=plan');
+    await page.locator('[data-act=adaptive-delivery]').first().click();
+    const act=name=>page.locator('[data-ad-action="'+name+'"]').first().click();
+    const form=name=>page.locator('[data-ad-form="'+name+'"]');
+    await act('change-start');
+    for(const id of fileIds)await form('change-open').locator('[value="'+id+'"]').check();
+    await form('change-open').locator('[name=instruction]').fill(instruction);
+    await form('change-open').locator('[type=submit]').click();
+    const source=form('change-preview').locator('[name=slot0]');
+    assert.equal(await source.inputValue(),before);
+    await source.fill(broken);
+    await form('change-preview').locator('[type=submit]').click();
+    const report=page.locator('[data-change-types]');
+    assert.match(await report.innerText(),/added · TS2322/);
+    assert.match(await report.innerText(),/reader\.ts/);
+    await act('change-type-repair');
+    await page.getByText('Send these contents to '+url+' · writer?',{exact:true}).waitFor();
+    await act('change-cancel-request');
+    await report.waitFor();
+    assert.equal(requests.length,1);
+    await act('change-type-repair');
+    await act('change-send');
+    await report.filter({hasText:'No TypeScript errors'}).waitFor({timeout:12500});
+    assert.equal(requests.length,2);
+    for(const request of requests){
+      assert.match(JSON.stringify(request),/TS2322/);
+      assert.doesNotMatch(JSON.stringify(request),/excluded|ignored\.ts|reader\.ts/);
+    }
+    await act('change-save');
+    await form('delivery-save').waitFor();
+    const saved=await call('file.open',{...scope,fileId:fileIds[0]});
+    assert.equal(saved.text,fixed);
+    assert.equal(saved.base,before);
+    assert.deepEqual(errors,[]);
+    console.log('Inventory · Chrome and Studio found TS2322 in a dependent file and rechecked a reviewed correction. Only Chrome saved a draft.');
+  }finally{provider.closeAllConnections();provider.close()}
+}
+
 async function linkExercise(){
   ({contextId}=await call('project.list'));
   ({id:projectId}=await call('project.add',{name:'Daylist'}));
@@ -956,16 +1039,17 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--learning'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--learning'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --learning, --links, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --learning, --links, --types, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
   else if(modes[0]==='--studio')await studioExercise();
   else if(modes[0]==='--research')await evidenceExercise();
+  else if(modes[0]==='--types')await typeExercise();
   else if(modes[0]==='--links')await linkExercise();
   else if(modes[0]==='--learning')await learningExercise();
   else if(modes[0]==='--continuity')await continuityExercise();

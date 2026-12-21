@@ -99,6 +99,12 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
   await assert.rejects(speak(question,'0'.repeat(64)));
   const ask=(text:string)=>speak(text,status.workChat.approval);
   assert.match((await ask('List tasks')).summary,/webhook|latency/i);
+  for(const text of ['What is the repository order for project Orion?', 'Which checks are pending for project Orion?',
+    'What is delivery status for project Orion?']){
+    const result=await ask(text);
+    assert.match(result.summary,/current task|private delivery/i);
+    assert.equal(result.workChatAnswer,undefined);
+  }
   assert.equal(ledger.length,0);
   const reply=await ask(question);
   assert.equal(reply.workChatAnswer,true);

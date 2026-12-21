@@ -110,6 +110,10 @@ export function relatedPassage(text:string,terms:string[]){
   }
 }
 
+export function ownershipTerms(text:string){
+  return text.replace(/\b(?:owners?|owns|owned|ownership|maintainer|maintains|maintain)\b/gi,'owner');
+}
+
 export function researchPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[]=[],focus:string[]=[],ownership=false){
   if(sensitive(name))return;
   const explicit=new Set(anchors.flatMap(a=>[...researchWords(a.text)]));
@@ -124,7 +128,7 @@ export function researchPassage(name:string,text:string,lookup:Set<string>,ancho
   if(!first)return;
   const labels=[name];
   function eligible(excerpt:string){
-    return supportsContext(anchors,excerpt,labels)&&(contentTerms.size?supportsTopic(ownership?excerpt.replace(/\b(?:owners?|owns|owned|ownership|maintainer|maintains|maintain)\b/gi,'owner'):excerpt,contentTerms):
+    return supportsContext(anchors,excerpt,labels)&&(contentTerms.size?supportsTopic(ownership?ownershipTerms(excerpt):excerpt,contentTerms):
       anchors.some(anchor=>researchAnchorMatches(anchor,excerpt)));
   }
   if(eligible(first.excerpt))return first;

@@ -2,7 +2,7 @@
 // dynamically constructed dispatch. Updating generated evidence never updates
 // these pins. Review changed source and its named bindings before changing one.
 export const reviewedClientSources:Readonly<Record<string,string>>={
-  'mac/Sources/HarnessMac/AdaptiveCoordinatedChange.swift':'c5210d43a29c22283962a46cf7ad64625cba52079a4825d3f54f81b3cbc221c8',
+  'mac/Sources/HarnessMac/AdaptiveCoordinatedChange.swift':'998f8770dbcb29e96a19dd506a52f0583437242c4c3457dbaf7841d5f512a8c2',
   'mac/Sources/HarnessMac/AdaptiveDelivery.swift':'1b7f17b189ade4c04be524c728af69dc3e2dfa1968742234a4b2b0dc390e0e85',
   'mac/Sources/HarnessMac/AdaptiveMap.swift':'9d6d839a30a308ae4ff905e0ce8fc0e62fbce3fe120970bdada13fb0f7affc9a',
   'mac/Sources/HarnessMac/AdaptiveSkills.swift':'c71fd3e3115b614e2855fe4b27d9e2bfa99f0e1ddbf038f01bb48253e664701b',
@@ -61,8 +61,8 @@ export const reviewedClientSources:Readonly<Record<string,string>>={
   'server/team-work.ts':'d03327d1c3452ef45e26e78436d61943a54f75a10f79500716c0f569c12145e9',
   'server/teams.ts':'aea7792542cea599ac2240f7d214fac20ecde770173095dd8211350a6141bec0',
   'src/cli.ts':'260904d1778310bd2f36d9b1871e8dc8b30715c299e3c0838368f4e91d85fde3',
-  'src/daemon.ts':'72ab0f43ed97067658eddd5f193a0df38ce2fd07871449b4dae4d81141b39109',
-  'src/studio-adaptive.ts':'2c38290fce05055fe6c4f40815d7f289d68709b884d9a86c3f810f4d425684c3',
+  'src/daemon.ts':'adf792dfcaf885e50bc3520ff24038647505e17b35f89cbb7361eda97599fd19',
+  'src/studio-adaptive.ts':'a9cfa3e5786d5f43d9220b498a783550d4f7ed0d629a0da05cee28b8ef4329fd',
   'src/studio-files.ts':'3119848615230cdb6c090b83bc80c0236c06fb87861822fb160ce373a4ef9f9c',
   'src/studio-journey.ts':'526ccc4eddc4787b3ea5975acd159793862f13d29bd8043bfd72aa8a3d02f75f',
   'src/studio-terminal.ts':'cc889813845b7a2100923feb15746a28b0c21b4c3e8be17946343acc864ef745',
@@ -71,7 +71,7 @@ export const reviewedClientSources:Readonly<Record<string,string>>={
   'src/voice-service.ts':'93aff433786934fb1a811cccabdef4c6ed934acf8cf8a83adce62f9ae9254ffd',
   'ui/documents/index.html':'0369fa00644db256dd663df24d3cf23b0e6e27d1f5f74cd1ae7bc7d085517040',
   'ui/documents/review.js':'6bde10e6c782a47c6458dec87deb5855d148747f0e3814a4f11339a1c45ea369',
-  'ui/workspace/adaptive-change.js':'9d92a1ae9d884f2a5e4286460f51c761f96a8530e78d8465889736ed53efa338',
+  'ui/workspace/adaptive-change.js':'10c0ce805db53dd352329c35b452237a2b53a617af487981fee88f869165b014',
   'ui/workspace/adaptive-knowledge.js':'b222e8891e2a5f06dcd10bc0ae8c40d659f043dc5c9c771369e2518a8fa04e71',
   'ui/workspace/adaptive-priority.js':'8e5dd1ffdf693562b8aab67742ec8b4df25f0615b6284e6894db12200dccd57d',
   'ui/workspace/adaptive-work.js':'b6f8b0a761fabf34ec9a8a8e52f2949a4979f5ab7f6b6925dd9978fd0574cdf3',

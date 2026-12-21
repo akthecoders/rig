@@ -44,7 +44,7 @@ function references(lines:EvidenceLine[],taskText:string){
     for(const match of text.matchAll(routes)){
       const verb=match[1]?.toUpperCase(),path=routePath(match[2]??match.groups!.path);
       // File path references and date-like paths lack an API method.
-      if(!verb&&/\.(?:[cm]?[jt]sx?|go|py|rs|java|swift|ya?ml|json|md|toml)$/i.test(path))continue;
+      if(!verb&&/\.(?:[cm]?[jt]sx?|go|py|rs|java|swift|proto|ya?ml|json|md|toml)$/i.test(path))continue;
       endpoints.set((verb??'')+' '+path,{path,verb});
     }
     for(const name of [...text.matchAll(callPattern)].map(m=>m[1]).concat(codeNames(text),codeSpans(text),qualifiedNames(text))){

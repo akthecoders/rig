@@ -23,7 +23,7 @@ export const adaptiveFields:Record<string,string>={
   'skill.correct':edit+'skillId expectedRevision lesson reason','skill.review':edit+'skillId expectedRevision reviewDigest cases',
   'skill.use':edit+'skillId revision input','skill.withdraw':edit+'skillId expectedRevision',
   'delivery.list':scope,'delivery.get':scope+'deliveryId',
-  'delivery.changeOpen':change,'delivery.changePreview':change+' basis edits proposal',
+  'delivery.changeOpen':change+' repairKey','delivery.changePreview':change+' basis edits proposal repairKey',
   'delivery.changeSave':change+' basis edits previewDigest',
   'delivery.tapPreview':tap,'delivery.tapSave':tap+' previewDigest',
   'delivery.prepare':edit+'fileIds repository base head plan critique pr',

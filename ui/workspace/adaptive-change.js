@@ -1,5 +1,17 @@
 import {updateBytes} from './files.js';
 
+function typeFindings(check,{esc,btn}){
+  if(!check)return '';
+  return `<article class="ad-card" data-change-types><h4>${esc(check.compiler)} · ${esc(check.status)}</h4>
+    <p>${esc(check.summary)}</p>
+    ${check.status!=='unavailable'?`<p>Errors before ${esc(check.baselineCount)} · Proposed ${esc(check.candidateCount)}</p>`:''}
+    <small>Selected files and ES2022 types only. Project settings and dependencies are excluded. No code or tests ran.</small>
+    ${check.findings.length?`<ol>${check.findings.map(f=>`<li><strong>${esc(f.status)} · TS${esc(f.code)}</strong>
+      <p class="ad-wrap">${esc(f.name)} · ${esc(f.line)}:${esc(f.column)} · ${esc(f.message)}</p></li>`).join('')}</ol>`:''}
+    ${check.truncated?'<small>Only the first 24 findings are shown.</small>':''}
+    ${check.repair?btn('change-type-repair','Review type repair'):''}</article>`;
+}
+
 export function changeView(s,t){
   const {esc,btn,field,select,area,submit,lineList}=t;
   const {opened,edits,route,preview,uncertain}=s.change;
@@ -20,8 +32,8 @@ export function changeView(s,t){
   }
   if(route)return `<article class="ad-card ad-fields"><h3>Send these contents to ${esc(route.destination)}?</h3>
     <p>The Code model receives the following instruction and selected text. Review for private data.</p>
-    <pre class="ad-patch">${esc(opened.modelRequest.text)}</pre><pre class="ad-patch">${esc(opened.modelRequest.context)}</pre>
-    <div class="ad-actions">${btn('change-send','Send to Code model',{primary:true})}${btn('change-edit','Return to files')}</div></article>`;
+    <pre class="ad-patch">${esc(route.request.text)}</pre><pre class="ad-patch">${esc(route.request.context)}</pre>
+    <div class="ad-actions">${btn('change-send','Send to Code model',{primary:true})}${btn('change-cancel-request',route.repairKey?'Return to review':'Return to files')}</div></article>`;
   if(preview){
     const blocked=preview.files.some(f=>f.diff&&f.checks.issues.length);
     return `<section class="ad-section"><h3>Review coordinated change</h3>
@@ -31,6 +43,7 @@ export function changeView(s,t){
       ${preview.files.map(f=>`<article class="ad-card"><h4>${esc(f.name)}</h4>
         <pre class="ad-patch" tabindex="0">${esc(f.diff||'Unchanged')}</pre>
         ${f.diff?`<p>${esc(f.checks.summary)}</p>${lineList(f.checks.issues)}`:''}</article>`).join('')}
+      ${!uncertain?typeFindings(preview.typeCheck,t):''}
       ${uncertain?'<p>Check the saved drafts in Files before starting another change. The save was not retried.</p>':''}
       <div class="ad-actions">${uncertain?'':(blocked?'':btn('change-save','Save private drafts',{primary:true}))+btn('change-edit','Edit again')}${cancel}</div></section>`;
   }
@@ -58,29 +71,35 @@ export async function changeAction(s,action,form,call,binding){
       s.change={input,opened,edits:opened.files.map(({fileId,text})=>({fileId,text}))};return;
     }
     case 'change-edit':change.preview=change.route=undefined;return;
-    case 'change-model':{
-      if(change.opened.modelRequest?.format!=='coordinated-v1'||change.edits.some((e,i)=>updateBytes(e.text,form.get('slot'+i))!==change.opened.files[i].text))
+    case 'change-cancel-request':change.route=undefined;return;
+    case 'change-type-repair':case 'change-model':{
+      const repair=action==='change-type-repair'?change.preview?.typeCheck?.repair:undefined;
+      if(action==='change-type-repair'&&(!repair?.key||change.uncertain))throw Error('Review this change again first.');
+      const request=repair?.request??change.opened.modelRequest;
+      if(request?.format!=='coordinated-v1'||!repair&&change.edits.some((e,i)=>updateBytes(e.text,form.get('slot'+i))!==change.opened.files[i].text))
         throw Error('Review your manual edits first or restore the opened files before requesting a suggestion.');
       const status=await binding.providerCall('provider-status');
       if(!status.code||!status.codeDestination||!status.revision)throw Error('Connect a Code model in Settings first.');
-      change.route={revision:status.revision,destination:status.codeDestination};return;
+      change.route={revision:status.revision,destination:status.codeDestination,request,repairKey:repair?.key};return;
     }
     case 'change-preview':case 'change-send':{
       const {input,opened,edits,route}=change;
       const request={...input,basis:opened.basis};
       if(action==='change-send'){
         change.route=undefined;
+        if(route?.repairKey)request.repairKey=route.repairKey;
         const active=()=>route&&!document.hidden&&document.hasFocus()&&binding.current();
         const guard=async()=>{
           if(!active())throw Error('Review a fresh request.');
           const state=await binding.providerCall('provider-status');
-          const current=await call('delivery.changeOpen',input);
+          const current=await call('delivery.changeOpen',{...input,repairKey:route.repairKey});
           if(!active()||!state.code||state.codeDestination!==route.destination||state.revision!==route.revision||
-             current.basis!==opened.basis||JSON.stringify(current.modelRequest)!==JSON.stringify(opened.modelRequest))
+             current.basis!==opened.basis||JSON.stringify(current.modelRequest)!==JSON.stringify(route.request))
             throw Error('Files or Code route changed. Reopen and review the request.');
         };
         await guard();
-        const result=await binding.providerCall('code',{revision:route.revision,...opened.modelRequest},route.revision);
+        if(route.repairKey)delete change.preview.typeCheck.repair;
+        const result=await binding.providerCall('code',{revision:route.revision,...route.request},route.revision);
         await guard();
         if(!result?.text)throw Error('No proposal returned.');
         request.proposal=result.text;

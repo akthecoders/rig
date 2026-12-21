@@ -1880,3 +1880,125 @@ test('linked repository reviews invalidate descendants and reverse private draft
   assert.equal((await call('file.open',{...scope,fileId:parent.draft.fileId})).text,'let label=false;');
   assert.equal((await call('file.open',{...childScope,fileId:child.draft.fileId})).text,'let label=false;');
 });
+
+test('a coordinated TypeScript edit checks its consumers and a single reviewed repair on the exact draft',async t=>{
+  const {call,edit,file,scope}=await pilot(t);
+  const source=await file('src/inventory.ts','export const size = 0;');
+  const usage='import {size} from "./inventory";\nexport const count:number = size;';
+  const client=await file('src/reader.ts',usage);
+  const input={...edit,fileIds:[source,client],instruction:'Update the inventory count.'};
+  const {basis}=await call('delivery.changeOpen',input);
+  const preview=(text:string)=>call('delivery.changePreview',{...input,basis,
+    edits:[{fileId:source,text},{fileId:client,text:usage}]});
+  const bad=await preview('export const size = "two";');
+  const check=bad.typeCheck;
+  assert.equal(check.status,'errors',JSON.stringify(check));
+  assert.equal(check.baselineCount,0);
+  assert.equal(check.candidateCount,1);
+  assert.equal(check.findings[0].code,2322);
+  assert.equal(check.findings[0].name,'src/reader.ts');
+  assert.equal(check.findings[0].line,2);
+  assert.equal(check.findings[0].status,'added');
+  assert.match(check.repair.request.text,/slot 2 line 2.*TS2322/);
+  assert.doesNotMatch(JSON.stringify(check.repair.request),/src\/reader|src\/inventory/);
+  const repairKey=check.repair.key;
+  const reopened=await call('delivery.changeOpen',{...input,repairKey});
+  assert.equal(reopened.basis,basis);
+  assert.deepEqual(reopened.modelRequest,check.repair.request);
+  await assert.rejects(call('delivery.changeOpen',{...input,instruction:'Different request',repairKey}),{status:409});
+  const proposal=JSON.stringify({edits:[{slot:1,text:'export const size = 2;'},{slot:2,text:usage}]});
+  const follow={...input,basis,proposal,repairKey};
+  const fixed=await call('delivery.changePreview',follow);
+  assert.equal(fixed.typeCheck.status,'clear');
+  assert.equal(fixed.typeCheck.candidateCount,0);
+  assert.equal(fixed.typeCheck.repair,undefined);
+  await assert.rejects(call('delivery.changePreview',follow),{status:409});
+  assert.equal((await call('file.open',{...scope,fileId:source})).hasDraft,false);
+  const saved=await call('delivery.changeSave',{...input,basis,edits:fixed.files.map(({fileId,text}:Data)=>({fileId,text})),previewDigest:fixed.previewDigest});
+  assert.equal(saved.files.length,1);
+  assert.equal((await call('file.open',{...scope,fileId:source})).text,'export const size = 2;');
+  assert.equal((await call('file.open',{...scope,fileId:source})).base,'export const size = 0;');
+});
+
+test('the TypeScript analyzer cannot load a host dependency and revalidates pending edits',async t=>{
+  const {call,file,edit,scope}=await pilot(t);
+  const fileId=await file('broken.ts','export const n:number = "broken";');
+  const input={...edit,fileIds:[fileId],instruction:'Make the constant a number.'};
+  const {basis}=await call('delivery.changeOpen',input);
+  const preview=(text:string)=>call('delivery.changePreview',{...input,basis,edits:[{fileId,text}]});
+  const fixed=await preview('export const n:number = 42;');
+  assert.equal(fixed.typeCheck.findings[0].status,'resolved');
+  const missing=await preview('import {z} from "zod"; export const n = z.number();');
+  assert.equal(missing.typeCheck.status,'incomplete');
+  assert.equal(missing.typeCheck.repair,undefined);
+  const dependency=await preview('import "./missing-setup"; export const n = 2;');
+  assert.equal(dependency.typeCheck.status,'incomplete');
+  assert.equal(dependency.typeCheck.repair,undefined);
+  const same=await preview('export const n:number = "broken"; // keep old value');
+  assert.equal(same.typeCheck.findings[0].status,'remaining');
+  assert.equal(same.typeCheck.repair,undefined);
+  const skipped=await preview('// @ts-nocheck\nexport const n:number = false;');
+  assert.equal(skipped.typeCheck.status,'unavailable');
+  const {baseDigest}=await call('file.open',{...scope,fileId});
+  const pending=preview('export const n:number = 1;');
+  await call('file.saveDraft',{...edit,fileId,baseDigest,expectedRevision:'0',text:'export const n = 14;'});
+  await assert.rejects(pending,{status:409});
+});
+
+test('gRPC calls follow an exact RPC through three private services and a changed declaration',async t=>{
+  const {bind,call}=await pilot(t);
+  const add=async(name:string,path:string,text:string)=>call('context.refresh',{...await bind(name),revision:'1',files:[{path,text}]});
+  await add('edge','edge.ts',"await fetch('http://cart/items');");
+  await add('cart','cart.ts',"import express from 'express';\nconst app = express();\napp.get('/items', handler);\nclient.makeUnaryRequest('/shop.v1.Orders/Read', encode, decode, request, callback);");
+  await add('monitor','watch.py',"channel.unary_stream('/shop.v1.Orders/Watch', response_deserializer=parse)");
+  await add('observer','calls.py',"channel.unary_unary(\n  '/shop.v1.Orders/Read', response_deserializer=parse)");
+  await add('mismatch','wrong.py',"channel.unary_stream('/shop.v1.Orders/Read', response_deserializer=parse)\n# channel.unary_unary('/shop.v1.Orders/Read')");
+  await add('types','common/types.proto','syntax = "proto3";\npackage common;\nmessage Request {}');
+  const path='orders.proto';
+  const text='syntax = "proto3";\npackage shop.v1;\nimport "common/types.proto";\nmessage Reply {}\nservice Orders {\n rpc Read (.common.Request) returns (Reply);\n rpc Watch (Reply) returns (stream Reply);\n}';
+  const last=await add('orders',path,text);
+  const find=async(name:string)=>(await call('graph.neighbors',{kind:'endpoint'})).nodes.find((n:Data)=>n.name==='/shop.v1.Orders/'+name);
+  const incoming=async(nodeId:string)=>(await call('impact.preview',{nodeId,direction:'incoming',depth:3})).paths.map((p:Data)=>p.service.name+':'+p.hops).sort();
+  const read=await find('Read');
+  assert.ok(read);
+  assert.deepEqual(await incoming(read.id),['cart:1','edge:2','observer:1']);
+  assert.deepEqual(await incoming((await find('Watch')).id),['monitor:1']);
+  const linked=await call('graph.neighbors',{nodeId:read.id});
+  assert.ok(linked.nodes.some((n:Data)=>n.name==='common.Request'));
+  const updated=await call('context.refresh',{sourceId:last.source.id,version:last.source.version,generation:last.generation,
+    revision:'2',files:[{path,text:text.replace('rpc Read ','rpc List ')}]});
+  assert.equal(updated.stats.parsed,1);
+  assert.equal(await find('Read'),undefined);
+  assert.deepEqual(await incoming((await find('List')).id),[]);
+  await add('duplicate','copy.proto',text);
+  assert.deepEqual(await incoming((await find('Read')).id),[]);
+});
+
+test('structured evidence preserves rows and heading context for reviewed Chat, with no unsupported automatic claim',async t=>{
+  const {call,bind}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),research:{
+    route:()=>({revision:'1',destination:'https://primary.invalid/api',model:'first'}),
+    select:async()=>assert.fail(),answer:async()=>assert.fail()}});
+  const cases=[
+    ['Who owns Redwood?','## Redwood\r\n\r\nOwner: Sable',true],
+    ['Who owns Walnut?','Service: Walnut\nOwner: Cedar',true],
+    ['What is the timeout for Birch?','| Service | Timeout |\n| --- | ---: |\n| Larch | 5 s |\n| Birch | 8 s |',true],
+    ['Who owns Willow?','## Willow\nOwner: Green\nOwner: Violet',false],
+    ['Who owns Poplar?','## Poplar\nOwner: Rust',false],
+    ['Who owns Poplar?','## Poplar\nOwner: Lime',false],
+    ['Who owns Beech?','## Draft\n### Beech\nOwner: Violet',false],
+    ['Who owns Elm?','## Elm\nPassword: private\nOwner: Violet',false],
+    ['Who owns Hazel?','~~~\n## Hazel\nOwner: Gray\n~~~',false]
+  ] as const;
+  await call('context.refresh',{...await bind('Guide'),revision:'one',
+    files:cases.map(([,text],i)=>({path:'notes-'+i+'.md',text}))});
+  for(const [question,text,eligible] of cases){
+    const result=await call('research.open',{question,mode:'context'});
+    assert.equal(result.answer.kind,'abstain',question);
+    assert.equal(!!result.canAnswer,eligible,question+' '+JSON.stringify(result.results));
+    if(eligible){
+      const preview=await call('research.review',{turnId:result.turnId,purpose:'answer'});
+      assert.equal(result.results[0].line,1);
+      assert.equal(preview.passages[0].text,text);
+    }
+  }
+});

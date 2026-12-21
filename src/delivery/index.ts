@@ -186,14 +186,19 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const {requirement,after}=exact;
     const requirementCurrent=!requirement||ctx.sourceAllowed(requirement.source,true);
     let priorCurrent=true;
+    const order:Pick<PriorReview,'deliveryId'|'repository'|'revision'|'proofId'>[]=[];
     if(after){
-      try{priorCurrent=digest(after)===digest(reviewedParent(exact.repository,after.deliveryId))}
+      try{
+        const checked=priorReview(db,scope,exact.repository,after.deliveryId,currentParent,
+          ({deliveryId,repository,revision,proofId})=>order.push({deliveryId,repository,revision,proofId}));
+        priorCurrent=digest(after)===digest(checked);
+      }
       catch(error){
         if(!(error instanceof Fault)||![404,409].includes(error.status))throw error;
         priorCurrent=false;
       }
     }
-    return {current:requirementCurrent&&priorCurrent,findings:[
+    return {current:requirementCurrent&&priorCurrent,requirementCurrent,priorCurrent,order,findings:[
       ...(requirement?[requirementCurrent?'Requirement snapshot '+requirement.fileId+' · revision '+requirement.source.revision+'.':
         'The selected requirement changed or became unavailable. Compare it before preparing a new bundle.']:[]),
       ...(after?[priorCurrent?'Follows the private review of '+after.repository+' · delivery '+after.deliveryId+'. No application was verified.':
@@ -223,6 +228,9 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const isCurrent=current&&evidence.current;
     return {
       ...common,...(draft.repair&&{repair:draft.repair}),
+      links:{requirementCurrent:links.requirementCurrent,priorCurrent:links.priorCurrent,
+        ...(exact.requirement&&links.requirementCurrent&&{requirementName:workspace.open(exact.requirement.fileId).name}),
+        order:isCurrent?links.order:[]},
       status:!isCurrent?'stale':proof?proof.assessmentDigest===assessmentDigest?'reviewed':'stale':'draft',
       // Only fresh patch inputs permit replacing outdated attachments. This
       // never carries a review over to the new assessment.

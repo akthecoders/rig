@@ -3,6 +3,7 @@ import {readMetrics} from './delivery/evidence.ts';
 import {researchCriteria} from './goals/planner.ts';
 import {sensitive} from './local-search.ts';
 import {Fault} from './registry.ts';
+import {deliveryBlock,deliveryFacts,deliveryInquiry,deliveryReadiness,privateDeliveryQuestion} from './voice-delivery.ts';
 import type {VoiceWork,VoiceResult} from './voice-work.ts';
 
 const rows=(value:unknown):Data[]=>Array.isArray(value)?value:[];
@@ -374,6 +375,7 @@ async function deliverySelection(w:VoiceWork,index?:string,list=false):Promise<{
   if(!items.length)return index||list||w.state.analysisDeliveryId||w.state.analysisOrder?.deliveryId?noDelivery:undefined;
   const item=list?undefined:choose(w,items,index,'deliveryId',w.state.analysisDeliveryId);
   if(!item){
+    delete w.state.analysisDeliveryId;
     const listed=items.slice(0,10);
     remember(w,'deliveryId',listed);
     return {
@@ -386,8 +388,8 @@ async function deliverySelection(w:VoiceWork,index?:string,list=false):Promise<{
   if(draft.deliveryId!==item.deliveryId||draft.revision!==item.revision)
     return {summary:'That delivery changed. Say “list deliveries” to refresh the list.'};
   w.state.analysisDeliveryId=item.deliveryId;
-  if(!draft.bundle||!['draft','reviewed'].includes(draft.status))
-    return {summary:'This delivery is stale or unavailable. Refresh the evidence first.'};
+  const blocked=deliveryBlock(draft);
+  if(blocked)return blocked;
   if(!w.state.analysisOrder?.deliveryId)remember(w,'deliveryId',items);
   return {draft,number:w.state.analysisOrder.deliveryId.indexOf(digest(item))+1};
 }
@@ -399,23 +401,35 @@ async function deliveryReview(w:VoiceWork,index:string|undefined,record:boolean)
   const {draft,number}=selection;
   const {bundle,plan,critique,pr}=draft;
   const files=rows(bundle.files).map(({name,diff})=>({name,diff}));
+  const {sequence,requirement,checksSummary,checkLines,boundary}=deliveryFacts(draft);
+  // Keep the full source and proofs in the confirmation fingerprint. Speak
+  // short references in the daemon findings without relaxing the credential
+  // filter for any supplied text, including file names and the diff.
+  const findings=critique.assessment.map((line:string)=>{
+    for(const id of [bundle.requirement?.fileId,bundle.after?.deliveryId])
+      if(id)line=line.replace(id,id.slice(0,8));
+    return line;
+  });
   const summary=[
     'Private review only. No execution, checkout change or submission.',
     bundle.repository+' from '+bundle.base+' to '+bundle.head+', revision '+draft.revision+'.',
+    sequence,requirement,
     'Plan. '+plan.summary,...plan.risks.map((s:string)=>'Risk. '+s),...plan.checks.map((s:string)=>'Proposed check. '+s),
-    ...critique.findings,...critique.openQuestions,...critique.assessment,
+    ...critique.findings,...critique.openQuestions,...findings,
     'Proposed pull request. '+pr.title+'. '+pr.body,'Rollback. '+pr.rollback,
     draft.repair?'This is a repair. Review the separate retest evidence.':'',
-    assessment('CI',draft.ci),assessment('Release',draft.release)
+    boundary,checksSummary,...checkLines.slice(3),assessment('Release',draft.release)
   ].filter(Boolean).join('\n');
   const details=summary+'\n'+files.map(f=>f.diff).join('\n');
-  if(!files.length||details.length>3400||sensitive(details))
+  if(!files.length||details.length>3400||sensitive(details)||rows(draft.links.order).some(step=>sensitive(step.repository))||
+     draft.links.requirementName&&sensitive(draft.links.requirementName)||rows(draft.ci.checks).some(check=>sensitive(check.name)))
     return {summary:'Open Delivery review to inspect this larger or sensitive change. No review was recorded.'};
-  if(!record)return {summary:(number?'Delivery '+number:'The selected delivery')+' changes '+files.length+' files. '+display(pr.title),
+  if(!record)return {summary:(number?'Delivery '+number:'The selected delivery')+' changes '+files.length+' files. '+display(pr.title)+'. '+sequence+' '+requirement,
     detail:details};
   if(!draft.reviewDigest)return {summary:'This private review was already recorded.'};
   const input={deliveryId:draft.deliveryId,expectedTaskRevision:bundle.taskRevision,expectedRevision:draft.revision,reviewDigest:draft.reviewDigest};
-  return w.review('Record private delivery review',details,{op:'delivery.review',summary,files,input},async()=>{
+  const basis=digest([bundle.bundleDigest,bundle.requirement,bundle.after,draft.links,draft.ci,draft.release,draft.repair]);
+  return w.review('Record private delivery review',details,{op:'delivery.review',summary,files,input,basis},async()=>{
     const changed=await w.call('delivery.review',input);
     return {summary:changed.proof?.current?'Private review recorded. No code ran or left Rig.':'Check the delivery receipt before proceeding.',refresh:true};
   });
@@ -429,14 +443,14 @@ async function reviewEvidence(w:VoiceWork,kind:'delivery'|'test'|'ci'|'release'|
     // Only delivery.get has checked freshness and correlated the observations
     // with the exact change. Project files can describe unrelated tasks.
     const {draft}=selection;
+    if(kind==='delivery')return deliveryReadiness(draft,'readiness');
     const release=kind==='release'||kind==='monitoring';
     const ci=assessment('Saved CI evidence',draft.ci);
     const deployment=assessment('Saved release evidence',draft.release);
     return {
-      summary:release?deployment+' Live monitoring is unavailable.':kind==='delivery'?'The private delivery bundle is '+words(draft.status)+'.':ci,
+      summary:release?deployment+' Live monitoring is unavailable.':ci+' Rig ran no tests. Simulation cannot verify execution.',
       detail:lines([
         'Delivery '+draft.deliveryId.slice(0,8)+' · revision '+draft.revision,
-        ...(kind==='delivery'?[ci,deployment]:[]),
         ...(release?rows(draft.release?.objectives).slice(0,5).map(row=>
           (display(row.objective?.name)||'Objective')+(Number.isSafeInteger(row.values?.candidate?.value)?
             ' recorded '+row.values.candidate.value:' has no candidate measurement')+'. '+words(row.status)+'.'):[]),
@@ -658,11 +672,20 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
     const listing=await deliverySelection(w,undefined,true);
     return listing&&'summary' in listing?listing:noDelivery;
   }
+  const inquiry=deliveryInquiry(cmd);
+  if(inquiry){
+    if(!w.focus.taskId)return needsTask;
+    const selection=await deliverySelection(w,inquiry.index);
+    if(!selection||'summary' in selection)return selection??noDelivery;
+    return deliveryReadiness(selection.draft,inquiry.topic);
+  }
   const inspectDelivery=/^(?:show|review|read) (?:the )?(?:delivery|patch) diff(?: (?:for delivery )?(\w+))?$/u.exec(cmd);
   const recordDelivery=/^(?:record|save) (?:a |the )?(?:private )?review for delivery(?: (\w+))?$/u.exec(cmd);
   if(inspectDelivery||recordDelivery)return deliveryReview(w,(inspectDelivery??recordDelivery)?.[1],!!recordDelivery);
   const delivery=/^(?:show|review|check) (?:the )?delivery(?: (?:draft|status))?(?: (\w+))?$/u.exec(cmd);
   if(delivery)return reviewEvidence(w,'delivery',delivery[1]);
+  if(privateDeliveryQuestion(cmd))
+    return {summary:'Use the current task and a saved delivery. Say “list deliveries” or “show delivery order for delivery one”.'};
   const callers=/^(?:who calls|what calls|which services call|what depends on|which services depend on|(?:show|list) (?:the )?(?:callers|dependents) (?:of|for)) (.+)$/u.exec(cmd);
   if(callers)return impact(w,callers[1],'incoming');
   const dependencies=/^(?:what does (.+) (?:call|depend on)|(?:show|list) (?:the )?dependencies (?:of|for) (.+))$/u.exec(cmd);

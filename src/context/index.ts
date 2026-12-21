@@ -243,6 +243,7 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       const found=cachedNodes.get(id);
       return found&&(!effectiveEnvironment||!found.environment||found.environment===effectiveEnvironment)?found:null;
     };
+    const isRoute=!!selected.httpRoute||selected.kind==='endpoint'&&selected.key.startsWith('grpc-route:/');
     const origins=(selected.kind==='service'?[selected.id]:selected.serviceIds).map(node).filter((n):n is Node=>n!==null);
     const adjacency=new Map<string,Edge[]>();
     let remainingRows=800, adjacencyLimited=false;
@@ -250,7 +251,7 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       edges(id,direction,limit){
         // For a route's callers the first leg must actually use that route.
         // Later legs follow the callers' service dependencies as usual.
-        const endpoint=selected.httpRoute&&
+        const endpoint=isRoute&&
           direction==='incoming'&&selected.serviceIds.includes(id)?selected.id:null;
         const key=direction+':'+id;
         const saved=adjacency.get(key);
@@ -277,15 +278,15 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     const sourceGaps=[...sources.values()].flatMap(source=>source.gaps.slice(0,3).map(gap=>({sourceId:source.id,gap}))).slice(0,20);
     const referenceSources=[...sources.values()].filter(b=>b.mode==='reference').map(b=>b.id);
     const paths=impactResult.paths.slice(offset,offset+limit).map(({path,classification})=>{
-      const ownerLevel=!!selected.httpRoute&&path.direction==='outgoing';
+      const ownerLevel=isRoute&&path.direction==='outgoing';
       const verdict=ownerLevel&&classification!=='unknown'?'potential impact':classification;
       const result=impactPath(path,verdict,cite=>evidenceFor(cite,sources,false,now));
-      if(!selected.httpRoute)return result;
+      if(!isRoute)return result;
       return {...result,originBasis:ownerLevel?'owning_service':'matched_route_caller'};
     });
     let reason='Reachability is limited to relationships found in these snapshots.';
     if(!origins.length)reason='No permitted service ownership was established for this entity.';
-    else if(selected.httpRoute){
+    else if(isRoute){
       const descriptions=[];
       if(direction!=='outgoing')descriptions.push('Incoming paths start with callers matched to this route.');
       if(direction!=='incoming')descriptions.push('Outgoing paths show dependencies of the owning service. Linking them to this handler requires further evidence.');
@@ -294,7 +295,7 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     if(paths.some(path=>path.transitions.some(step=>step.edge.httpMatch==='host_only')))
       reason+=' At least one HTTP call matches only the service host. Verify its method and path against the current routes.';
     return {generation,node:nodeSummary(selected),change,baseline,candidate,depth,direction,environment:effectiveEnvironment,paths,
-      ...(selected.httpRoute&&{originServices:origins.slice(0,20).map(nodeSummary)}),
+      ...(isRoute&&{originServices:origins.slice(0,20).map(nodeSummary)}),
       coverage:{basis:'authorized local snapshots',serviceCount:impactResult.services,relationshipsChecked:impactResult.relationships,
         unresolved:Number(head?.unresolved??0),sourceGaps,staleSources,referenceSources,
         truncated:origins.length>20||impactResult.truncated||adjacencyLimited||head?.truncated===1,

@@ -341,3 +341,44 @@ test('spoken and typed goal options explain the current checks without generatin
   assert.equal((await rpc('goal.get',{...view.focus,goalId:goal.goalId})).revision,goal.revision);
   assert.deepEqual(calls,[]);
 });
+
+test('delivery voice reviews describe the linked repositories and invalidate when a requirement changes',async t=>{
+  const {rpc,create,say,view,calls,confirm}=await fixture(t);
+  await create('Create a task named Inventory');
+  const root=view.focus;
+  const {workItemId}=root;
+  const {fileId:ticket}=await rpc('file.import',{...root,kind:'ticket',name:'Default.md',text:'Raise the default count.'});
+  const prepare=async(focus:Data,name:string,plan:Data)=>{
+    const {fileId}=await rpc('file.import',{...focus,name:name+'.ts',kind:'source',text:'export const n=0;'});
+    const {baseDigest}=await rpc('file.open',{...focus,fileId});
+    const edit={...focus,expectedTaskRevision:'1'};
+    await rpc('file.saveDraft',{...edit,fileId,baseDigest,expectedRevision:'0',text:'export const n=3;'});
+    return rpc('delivery.prepare',{...edit,repository:'inventory/'+name,base:'main',head:'update',fileIds:[fileId],
+      plan:{summary:'Use three',risks:[],checks:['Check count'],...plan},
+      critique:{findings:[],openQuestions:[]},pr:{title:'Default',body:'New count',rollback:'Original count'}});
+  };
+  const earlier=await prepare(root,'writer',{});
+  const reviewed=await rpc('delivery.review',{...root,deliveryId:earlier.deliveryId,expectedTaskRevision:'1',
+    expectedRevision:earlier.revision,reviewDigest:earlier.reviewDigest});
+  const {taskId}=await rpc('task.create',{workItemId,expectedRevision:'2',target:'checkout',objective:'Review count'});
+  const {sessionId}=await rpc('session.open',{workItemId,taskId});
+  view.focus={workItemId,taskId,sessionId};
+  const child=await prepare(view.focus,'reader',{requirementFileId:ticket,afterDeliveryId:earlier.deliveryId,afterProofId:reviewed.proof.proofId});
+  const order=await say('Show delivery order');
+  assert.match(order.summary,/inventory\/writer.*inventory\/reader/);
+  assert.ok(!JSON.stringify(order).includes(reviewed.proof.proofId));
+  assert.match((await say('Show requirement proof')).summary,/Default.md.*revision 1/);
+  assert.match((await say('Show pending checks')).summary,/Rig ran no tests.*Check count/);
+  assert.match((await say('What is next for this delivery?')).summary,/CI|policy/);
+  const proposal=await say('Record private review for delivery one');
+  assert.match(proposal.detail,/inventory\/writer/);
+  await confirm(proposal);
+  const get=()=>rpc('delivery.get',{...view.focus,deliveryId:child.deliveryId});
+  assert.equal((await get()).status,'reviewed');
+  const file=await rpc('file.open',{...view.focus,fileId:ticket});
+  await rpc('file.replace',{...view.focus,fileId:ticket,baseDigest:file.baseDigest,expectedRevision:file.revision,text:'Raise to ten.'});
+  assert.deepEqual((await get()).links.order,[]);
+  assert.match((await say('Show delivery order')).summary,/stale.*requirement/i);
+  assert.equal((await say('Record private review for delivery one')).review,undefined);
+  assert.deepEqual(calls,[]);
+});

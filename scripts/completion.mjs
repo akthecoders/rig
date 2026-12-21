@@ -53,7 +53,8 @@ const rows=[...board.values()];
 const open=rows.filter(row=>row.state!=='Verified');
 console.log('Recorded verification decisions · '+(board.size-open.length)+'/'+board.size+' verified · '+open.length+' remaining');
 console.log('Source: docs/COMPLETION.md and matching verdicts in docs/ACCEPTANCE.md. These are evidence decisions, not a measure of code completion.');
-console.log('Run node scripts/completion.mjs --operations to inspect the current source registry independently.');
+console.log('Development work and current changes · node scripts/progress.mjs --pending');
+console.log('Current registry · node scripts/completion.mjs --operations');
 for(const scope of scopes){
   const group=rows.filter(row=>row.scope===scope);
   const gaps=group.filter(row=>row.state!=='Verified');

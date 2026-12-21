@@ -142,6 +142,7 @@ export async function studio(){
   function showPreferences(project:Data,state:Data){
     heading('Personal preferences · '+projectLabel(project.id,project.name));
     say('Saved evidence style',state.style,state.expiresAt?'· until '+expiry(state.expiresAt):'');
+    say(state.nextStepLearning?'Next-step suggestions are on. Action order stays on this device for up to 30 days. /preferences next off clears it.':'Next-step suggestions are off. /preferences next on remembers completed action categories in this project for 30 days.');
     say(state.patternLearning?'Private workflow counts are on. Only patterns across three tasks are shown.':'Private workflow counts are off.');
     for(const row of state.patterns??[])say(row.patternId,'·',row.tasks,'distinct tasks');
     say(state.learning?'Learning from explicit evidence choices is on.':'Learning from explicit evidence choices is off.');
@@ -170,6 +171,15 @@ export async function studio(){
       if(value==='off')shownSuggestions.delete(project.id);
     }else if(action==='patterns'&&['on','off'].includes(value)&&words.length===2){
       state=await ask('preference.configure',{expectedRevision,patternLearning:value==='on'},project.id);
+    }else if(action==='next'&&['on','off'].includes(value)&&words.length===2){
+      state=await ask('preference.configure',{expectedRevision,nextStepLearning:value==='on'},project.id);
+    }else if(action==='next'&&value==='dismiss'&&words.length===2){
+      const hint=checkpoint.nextStepSuggestion;
+      if(!task||task.projectId!==project.id||!state.nextStepLearning||hint?.version!==1||hint.sessionId!==sessionId||
+         hint.taskRevision!==task.taskRevision||hint.preferenceRevision!==expectedRevision||hint.expiresAt<=Date.now()||!hint.nextStepId)
+        throw Error('Refresh the task to review its current next-step suggestion.');
+      state=await ask('preference.dismiss',{expectedRevision,nextStepId:hint.nextStepId},project.id);
+      delete checkpoint.nextStepSuggestion;
     }else if(action==='schedule'){
       let schedule:null|{hour:number;quietStart:number;quietEnd:number;onCall:boolean}=null;
       if(!(words.length===2&&value==='off')){
@@ -316,6 +326,11 @@ export async function studio(){
     }
     if(available.length&&!draft)showDraftList('checkpoint',scope,checkpoint.checkpointRevision,available);
     else if(available.length>1)say('Use /checkpoint-drafts to choose among drafts in this session.');
+    if(checkpoint.nextStepSuggestion){
+      const hint=checkpoint.nextStepSuggestion;
+      if(hint.version===1&&hint.expiresAt>Date.now()&&hint.taskRevision===checkpoint.taskRevision&&hint.sessionId===sessionId)
+        say('Private suggestion',hint.suggestion,hint.reason,'· /preferences next dismiss');
+    }
     if(checkpoint.evidenceSuggestion){
       const hint=checkpoint.evidenceSuggestion;
       if(hint.expiresAt>Date.now()&&hint.taskRevision===checkpoint.taskRevision)say('Private suggestion',hint.suggestion,hint.reason);
@@ -575,6 +590,7 @@ export async function studio(){
       }
       if(preferenceCapability()){
         say('Preferences  /preferences   /preferences learn on|off   /preferences patterns on|off   /preferences keep [compact|expanded]');
+        say('Next steps   /preferences next on|off|dismiss   · Remember action order privately for 30 days. Off clears history.');
         say('Briefings    /preferences schedule HOUR QUIET_START QUIET_END on|off   /preferences schedule off');
         say('Review       /preferences dismiss   /preferences forget setting|history|all');
       }
@@ -1312,6 +1328,9 @@ export async function studio(){
       add('/adaptive','List and run adaptive operations');
     if(preferenceProject()){
       all([['/preferences','Review private project preferences'],
+        ['/preferences next on','Remember action order privately for 30 days'],
+        ['/preferences next off','Disable next-step suggestions and clear action history'],
+        ['/preferences next dismiss','Hide this next-step suggestion'],
         ['/preferences patterns on','Count reviewed workflows privately'],
         ['/preferences patterns off','Clear private workflow counts'],
         ['/preferences learn on','Opt in to learning from explicit choices'],

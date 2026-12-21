@@ -218,7 +218,7 @@ export function rotateRestoredStore(db:DatabaseSync,dir:string){
     try{
       db.exec('DELETE FROM evidence_policy');
       // A restored copy has no ongoing permission to read folders or poll a bridge.
-      for(const table of ['adaptive_map_tracking','private_monitoring_lease','private_evidence_reviews'])
+      for(const table of ['adaptive_map_tracking','private_monitoring_lease','private_evidence_reviews','private_step_events','private_step_hidden','private_step_consent'])
         if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table))db.exec('DELETE FROM '+table);
       if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='private_preferences'").get()){
         if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='pattern_consent'").get())

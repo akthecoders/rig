@@ -220,6 +220,21 @@ async function exercise(){
   await record(revised,fileIds[0],'repair','retest',0);
   const result=await call('delivery.assessChecks',revised);
   assert.equal(result.status,'reported_repair_for_review',JSON.stringify(result.gaps));
+  // Keep all observations and receipts intact while exchanging roles on the
+  // repair. Trial-by-trial checks alone would accept these same two observers.
+  const switched=[];
+  for(const [index,fileId] of revised.evidenceFileIds.entries()){
+    if(index<3){switched.push(fileId);continue}
+    const snapshot=await call('file.open',{...scope,fileId});
+    const report=JSON.parse(snapshot.text);
+    report.observer=report.stage==='candidate'?'Fixture-Independent':'Fixture-Visible';
+    const altered=await call('file.import',{...scope,kind:'ci',name:'role-swap-'+index+'.json',text:JSON.stringify(report)});
+    switched.push(altered.fileId);
+  }
+  const biased=await call('delivery.assessChecks',{...revised,evidenceFileIds:switched});
+  assert.equal(biased.status,'blocked');
+  assert.match(biased.gaps.join(' '),/separate reported observer/);
+  assert.match(biased.gaps.join(' '),/withheld retest/);
   assert.equal(result.executionAllowed,false);
   assert.equal(result.applicationAllowed,false);
   console.log('Rig · '+result.status+' · '+result.observations.length+' observations, no checkout execution or application.');
@@ -366,6 +381,74 @@ async function openBrowser(){
 }
 // Exercise only the private daemon and the installed Studio/web clients.
 // The source strings are read as data. No checkout, provider or test worker.
+async function learningExercise(){
+  ({contextId}=await call('project.list'));
+  ({id:projectId}=await call('project.add',{name:'Workshop'}));
+  async function newSession(n){
+    const {workItemId}=await call('work.create',{kind:'local',title:'Venue shortlist '+n});
+    const {taskId}=await call('task.create',{workItemId,expectedRevision:'1',target:'checkout',objective:'Compare workshop venues'});
+    const {sessionId}=await call('session.open',{workItemId,taskId});
+    return {workItemId,taskId,sessionId};
+  }
+  const target=await newSession(4);
+  const {page,errors}=await openBrowser();
+  const route=origin+'/#workspace/'+[projectId,target.workItemId,target.taskId,target.sessionId].join('/')+'?tab=checkpoint';
+  await page.goto(origin+'/#key='+key);
+  await page.locator('[data-act=workspace]').first().waitFor();
+  await page.goto(route);
+  const click=name=>page.locator('[data-act="'+name+'"]').first().click();
+  await page.locator('.uhead').waitFor();
+  await click('settings');
+  await click('preferences');
+  await click('preference-configure');
+  const toggle=page.locator('[name=nextStepLearning]');
+  assert.equal(await toggle.isChecked(),false);
+  await toggle.check();
+  await page.getByRole('button',{name:'Save preferences',exact:true}).click();
+  await toggle.waitFor({state:'detached'});
+  const state=await call('preference.list');
+  assert.equal(state.nextStepLearning,true);
+  assert.equal(state.learning,false);
+  const begin=scope=>call('goal.open',{...scope,outcome:'Check venue availability',expectedTaskRevision:'1'});
+  for(let i=1;i<=3;i++){
+    const session=await newSession(i);
+    await begin(session);
+    await call('document.create',{...session,title:'Venue notes',expectedRevision:'0'});
+  }
+  await page.keyboard.press('Escape');
+  await page.locator('[data-act=tab][data-i=plan]').first().click();
+  await click('adaptive-goals');
+  await page.locator('[data-ad-action=goal-new]').first().click();
+  const form=page.locator('[data-ad-form=goal-save]');
+  await form.locator('[name=outcome]').fill('Check venue availability');
+  await form.locator('[type=submit]').click();
+  await form.waitFor({state:'detached'});
+  await page.keyboard.press('Escape');
+  const hint=page.locator('[data-task-next-step]');
+  assert.match(await hint.innerText(),/create a document next.*3 of 3/);
+  const tasks=(await call('inbox.list',{state:'all'})).items;
+  const index=tasks.findIndex(item=>item.taskId===target.taskId);
+  assert.ok(index>=0);
+  const client=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
+  let output='';
+  client.stdout.on('data',chunk=>output+=chunk);
+  client.stderr.resume();
+  client.stdin.end('/work\n/work '+(index+1)+'\n/preferences\nWhat do I usually do next?\n/quit\n');
+  const [exit]=await once(client,'close');
+  assert.equal(exit,0);
+  assert.match(output,/create a document next.*3 of 3/);
+  assert.match(output,/Next-step suggestions are on/);
+  assert.match(output,/Private suggestion\. You could create a document next/);
+  await page.reload();
+  assert.match(await hint.innerText(),/create a document next.*3 of 3/);
+  await click('preference-dismiss-next-step');
+  await hint.waitFor({state:'detached'});
+  assert.equal((await call('session.resume',target)).checkpoint.nextStepSuggestion,undefined);
+  assert.equal((await call('document.list',target)).documents.length,0);
+  assert.deepEqual(errors,[]);
+  console.log('Workshop · Opt-in, observed next step across three work items, Studio and Chrome agreement, dismissal and no automatic document verified.');
+}
+
 async function continuityExercise(){
   const {scope,edit,fileIds,documentId}=await assignment();
   const file={...scope,fileId:fileIds[0]};
@@ -692,16 +775,17 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--learning'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --learning, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
   if(proposal)await reviewProposal(proposal);
   else if(modes[0]==='--studio')await studioExercise();
   else if(modes[0]==='--research')await evidenceExercise();
+  else if(modes[0]==='--learning')await learningExercise();
   else if(modes[0]==='--continuity')await continuityExercise();
   else if(modes.length)await browserExercise(route);
   else await exercise();

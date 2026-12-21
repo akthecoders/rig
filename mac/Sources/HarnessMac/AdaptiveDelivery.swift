@@ -132,11 +132,16 @@ struct AdaptiveDeliveryView: View {
                     }
                     ForEach(draft.obj("critique")["assessment"] as? [String] ?? [],id:\.self) { Text(verbatim:$0).foregroundStyle(.secondary) }
                 }
-                if !["stale","unavailable"].contains(draft.str("status")) {
-                    HStack {
+                if draft.str("status") == "stale" {
+                    Text(draft["canReviseEvidence"] as? Bool == true
+                         ? "Review the updated evidence below. Saving a new revision requires a fresh review."
+                         : "The patch or task changed. Prepare a new bundle from current drafts.")
+                }
+                HStack {
+                    if draft["canReviseEvidence"] as? Bool == true {
                         Button("Edit plan and PR text") { editing = true }
-                        if !draft.str("reviewDigest").isEmpty { Button("Review bundle") { review = true } }
                     }
+                    if !draft.str("reviewDigest").isEmpty { Button("Review bundle") { review = true } }
                 }
             }
             if !["stale","unavailable"].contains(draft.str("status")) {
@@ -144,6 +149,8 @@ struct AdaptiveDeliveryView: View {
                     try await load()
                     choose(try await c.call("delivery.get",["deliveryId":deliveryId],task:true))
                 }.id(draft.str("deliveryId")+"/"+draft.str("revision"))
+            }
+            if draft["canReviseEvidence"] as? Bool == true {
                 Panel {
                     Text("Supplied CI and release evidence").font(.headline)
                     ForEach(["ci","release"],id:\.self) { key in

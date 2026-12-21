@@ -400,3 +400,112 @@ test('independent service reads yield scoped, auditable records without snapshot
   await call('lab.access',{expectedRevision:'1',enabled:false});
   await assert.rejects(call('assistant.card',{...scope,investigationId:card.cardId}));
 });
+
+test('next-step learning transfers an observed sequence to unfamiliar private work without copying its content',async t=>{
+  const {call,store,one,two,restart,projectId}=await setup(t);
+  let serial=0;
+  const fresh=async(kind='local')=>{
+    const {workItemId}=await call('work.create',{kind,title:'Synthetic capacity workshop '+(++serial)});
+    const {taskId}=await call('task.create',{workItemId,target:'checkout',objective:'Set the attendance cap',expectedRevision:'1'});
+    const {sessionId}=await call('session.open',{workItemId,taskId});
+    return {workItemId,taskId,sessionId};
+  };
+  const count=()=>store.db.prepare('SELECT count(*) n FROM private_step_events').get()?.n;
+  const hint=async(scope:Data)=>(await call('work.get',scope)).nextStepSuggestion;
+  const start=async(scope:Data)=>{
+    const rid=randomUUID(),input={...scope,kind:'decision',name:'seats-'+(++serial)+'.md',text:'Never copy this guest list'};
+    const {fileId}=await call('file.import',input,rid);
+    assert.equal((await call('file.import',input,rid)).recovered,true);
+    const {goalId,revision}=await call('goal.open',{...scope,expectedTaskRevision:'1',outcome:'Check seats in venue '+serial});
+    return {goalId,revision,fileId};
+  };
+  const finish=(scope:Data)=>call('document.create',{...scope,title:'Never copy these invitations',expectedRevision:'0'});
+  await start(one);
+  assert.equal(count(),0);
+  let pref=await call('preference.configure',{expectedRevision:'0',nextStepLearning:true});
+  assert.equal(pref.learning,false);
+  assert.ok(pref.nextStepLearning);
+  await start(one);await finish(one);
+  await start(two);await finish(two);
+  assert.equal(count(),6);
+  const second=await fresh('design');
+  await start(second);await finish(second);
+  const target=await fresh();
+  await start(target);
+  assert.equal(await hint(target),undefined,'two sessions in one item count once');
+  const third=await fresh('incident');
+  const goal=await start(third);await finish(third);
+  const found=await hint(target);
+  assert.equal(found.support,3);
+  assert.match(found.suggestion,/create a document/);
+  assert.match(found.reason,/add a source.*set a goal.*3 of 3/);
+  assert.doesNotMatch(JSON.stringify(found),/guest|seats|venue|invitation/i);
+  assert.doesNotMatch(JSON.stringify(store.db.prepare('SELECT * FROM private_step_events').all()),/guest|seats|venue|invitation/i);
+  const unrelated={...target,sessionId:(await call('session.open',{taskId:target.taskId,workItemId:target.workItemId})).sessionId};
+  assert.equal(await hint(unrelated),undefined);
+  assert.equal((await call('document.list',target)).documents.length,0);
+  await restart();
+  assert.deepEqual((await call('session.resume',target)).checkpoint.nextStepSuggestion,found);
+  await call('goal.stop',{...third,goalId:goal.goalId,expectedRevision:goal.revision});
+  assert.equal(await hint(target),undefined);
+  await assert.rejects(call('preference.dismiss',{nextStepId:found.nextStepId,expectedRevision:pref.revision}),{status:409});
+  const fourth=await fresh();
+  await start(fourth);await finish(fourth);
+  const next=await hint(target);
+  assert.equal(next.support,3);
+  pref=await call('preference.dismiss',{nextStepId:next.nextStepId,expectedRevision:pref.revision});
+  assert.equal(await hint(target),undefined);
+  assert.equal(pref.nextStepLearning,true);
+  pref=await call('preference.forget',{what:'history',expectedRevision:pref.revision});
+  assert.equal(count(),0);
+  assert.equal(pref.nextStepLearning,true);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM private_step_hidden').get()?.n,0);
+  const focus={projectId,...target};
+  const ask=()=>call('assistant.route',{focus,text:'What do I usually do next?'});
+  assert.match((await ask()).summary,/no current private/i);
+  // Replay the same setup on the same task after clearing choices. The
+  // alternative is a previously unseen order, with a different next action.
+  for(let i=0;i<3;i++){
+    const prior=await fresh();
+    const {fileId}=await start(prior);
+    const {baseDigest}=await call('file.open',{...prior,fileId});
+    await call('file.saveDraft',{...prior,fileId,baseDigest,expectedRevision:'0',expectedTaskRevision:'1',text:'New summary'});
+  }
+  await start(target);
+  const revised=await ask();
+  assert.equal(revised.chat,'never');
+  assert.match(revised.summary,/draft a file change next/);
+  assert.doesNotMatch(revised.summary,/document|seats|guest/i);
+  assert.match((await call('assistant.route',{text:'What do I usually do next?'})).summary,/Open a private task/);
+  await call('preference.configure',{expectedRevision:pref.revision,nextStepLearning:false});
+  assert.equal(count(),0);
+  assert.ok(!(await call('preference.list')).nextStepLearning);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM private_step_consent WHERE project_id=?').get(projectId)?.n,0);
+});
+
+test('next-step learning respects counterexamples, expiry and distinct sessions',async t=>{
+  const {call,store,one,restart}=await setup(t);
+  await call('preference.configure',{expectedRevision:'0',nextStepLearning:true});
+  const begin=(scope:Data)=>call('goal.open',{...scope,expectedTaskRevision:'1',outcome:'Compare supplier lead times'});
+  const suggest=async()=>(await call('work.get',one)).nextStepSuggestion;
+  await begin(one);
+  for(let i=0;i<5;i++){
+    const {workItemId}=await call('work.create',{kind:'local',title:'Vendor '+i});
+    const {taskId}=await call('task.create',{workItemId,target:'checkout',objective:'Review the quote',expectedRevision:'1'});
+    const {sessionId}=await call('session.open',{workItemId,taskId});
+    const scope={workItemId,taskId,sessionId};
+    await begin(scope);
+    if(i<3)await call('document.create',{...scope,title:'Quote',expectedRevision:'0'});
+    else await call('file.import',{...scope,kind:'contract',text:'Terms',name:'terms'+i+'.md'});
+    if(i===3)assert.equal((await suggest()).compared,4);
+  }
+  assert.equal(await suggest(),undefined);
+  store.db.prepare("UPDATE private_step_events SET observed=0 WHERE action='add a source'").run();
+  assert.equal(await suggest(),undefined,'a session that ends here still counts');
+  store.db.prepare('UPDATE private_step_events SET observed=0 WHERE task_id IN (SELECT task_id FROM private_step_events WHERE observed=0)').run();
+  assert.equal((await suggest()).support,3);
+  store.db.prepare('UPDATE private_step_events SET observed=?').run(Date.now()+3600000);
+  assert.equal(await suggest(),undefined);
+  await restart();
+  assert.equal(store.db.prepare('SELECT count(*) n FROM private_step_events').get()?.n,0);
+});

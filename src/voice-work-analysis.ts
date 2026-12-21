@@ -1,4 +1,4 @@
-import type {Data} from './contracts.ts';
+import {digest,type Data} from './contracts.ts';
 import {readMetrics} from './delivery/evidence.ts';
 import {researchCriteria} from './goals/planner.ts';
 import {sensitive} from './local-search.ts';
@@ -29,10 +29,20 @@ function utterance(w:VoiceWork,part:string){
   return index<0?part:original.slice(index,index+part.length);
 }
 
-function choose(items:Data[],value:string|undefined,key:string,selected?:string){
-  if(!value)return items.find(item=>item[key]===selected)??(items.length===1?items[0]:undefined);
-  const number=/^[1-9]\d?$/u.test(value)?Number(value):ordinals.indexOf(value)+1;
-  return number>0?items[number-1]:undefined;
+type ChoiceKey='goalId'|'deliveryId'|'fileId';
+const ordinal=(value:string)=>/^[1-9]\d?$/u.test(value)?Number(value)-1:ordinals.indexOf(value);
+// A task-scoped list retains only fingerprints. Inserts or changes in another
+// client must never redirect a number to a different row or revision.
+function remember(w:VoiceWork,key:ChoiceKey,items:Data[]){
+  const order=w.state.analysisOrder ??= {};
+  order[key]=items.map(digest);
+}
+function choose(w:VoiceWork,items:Data[],value:string|undefined,key:ChoiceKey,selected?:string){
+  if(!value)return selected?items.find(item=>item[key]===selected):items.length===1?items[0]:undefined;
+  // A direct numbered read can be the first command. Retain that order too.
+  if(!w.state.analysisOrder?.[key])remember(w,key,items);
+  const proof=w.state.analysisOrder[key][ordinal(value)];
+  return proof?items.find(item=>digest(item)===proof):undefined;
 }
 
 async function availableList(w:VoiceWork,op:string,key:string):Promise<Data[]|undefined>{
@@ -43,7 +53,9 @@ async function availableList(w:VoiceWork,op:string,key:string):Promise<Data[]|un
   }
 }
 
-function goalStatus(result:Data):VoiceResult{
+const checkBasis=(goal:Data)=>digest([goal.goalId,goal.revision,goal.reviewToken,rows(goal.results).map(r=>r.criterionId)]);
+function goalStatus(w:VoiceWork,result:Data):VoiceResult{
+  w.state.analysisChecks=checkBasis(result);
   const outcome=label(result,'outcome','Goal');
   const reason=display(result.reason);
   const results=rows(result.results);
@@ -77,7 +89,7 @@ async function createGoal(w:VoiceWork,part:string,crossCheck=false):Promise<Voic
     [w.projectId,w.focus,'goal.open',input,task.checkpointRevision],async()=>{
       const result=await w.call('goal.open',input);
       w.state.analysisGoalId=result.goalId;
-      return {...goalStatus(result),refresh:true};
+      return {...goalStatus(w,result),refresh:true};
     });
 }
 
@@ -108,32 +120,39 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
   if(!items)return action==='plan'?journeyStatus(w):{summary:'Private goals are unavailable for this task.'};
   if(!items.length)return action==='plan'?journeyStatus(w):
     {summary:'This task has no goals. Say “create a goal to” followed by what you want to investigate.'};
-  const selected=action==='list'?undefined:choose(items,index,'goalId',w.state.analysisGoalId);
-  if(!selected)return {
-    summary:index?'There is no goal at that number.':items.length+' goals in this task. Say “show goal one” to choose by number.',
-    detail:lines(items.slice(0,10).map((item,i)=>(i+1)+'. '+label(item,'outcome','Goal')+' is '+words(item.status)+'.'))
-  };
+  const selected=action==='list'?undefined:choose(w,items,index,'goalId',w.state.analysisGoalId);
+  if(!selected){
+    const listed=items.slice(0,10);
+    remember(w,'goalId',listed);
+    return {
+      summary:index?'That goal number is unavailable or changed. Choose again from the refreshed list.':
+        items.length+' goals in this task. Say “show goal one” to choose by number.',
+      detail:lines(listed.map((item,i)=>(i+1)+'. '+label(item,'outcome','Goal')+' is '+words(item.status)+'.'))
+    };
+  }
   const goalId=selected.goalId;
   const current=await w.call('goal.get',{goalId});
+  if(current.goalId!==goalId||current.revision!==selected.revision)return {summary:'That goal changed. Say “show goals” to refresh the list.'};
   w.state.analysisGoalId=goalId;
-  if(action==='show'||action==='plan')return goalStatus(current);
+  if(action==='show'||action==='plan')return goalStatus(w,current);
   const input={goalId,expectedRevision:current.revision};
   if(action==='decide'){
     const choice=/^mark (?:goal )?check (\w+) (?:as )?(satisfied|disproved) because (.+)$/u.exec(w.command);
     if(!choice)return {summary:'Name the check number, verdict and a short reason.'};
-    const row=choose(current.results,choice[1],'criterionId'),reason=utterance(w,choice[3]);
+    if(w.state.analysisChecks!==checkBasis(current))return {summary:'Say “show my plan” to review the current checks before marking one.'};
+    const position=ordinal(choice[1]);
+    const row=current.results[position],reason=utterance(w,choice[3]);
     if(!row||row.waiting||['cancelled','paused'].includes(current.status))return {summary:'Choose a ready check in an active goal.'};
-    const ordinal=current.results.indexOf(row);
-    const criterion=current.criteria[ordinal];
+    const criterion=current.criteria[position];
     if(!['human','research'].includes(criterion.type))return {summary:'An exact text check is decided from snapshot evidence.'};
     if(!reason||reason.length>400||sensitive(reason)||sensitive(criterion.query)||sensitive(current.outcome))
       return {summary:'Use Work plan for this decision or give a short reason without credentials or paths.'};
     const payload={...input,criterionId:row.criterionId,verdict:choice[2],reason,reviewToken:current.reviewToken};
     const evidence=rows(row.evidence).map(e=>label(e,'name','Private snapshot')+(e.line?' at line '+e.line:' without a match'));
-    return w.review('Mark check '+(ordinal+1)+' '+choice[2],
+    return w.review('Mark check '+(position+1)+' '+choice[2],
       [current.outcome,criterion.query,display(row.reason,500),...evidence,'Your reason: '+reason,
         'This records your private judgment on this evidence. It does not approve execution or publication.'].join('\n'),
-      [w.projectId,w.focus,'goal.decide',payload],async()=>({...goalStatus(await w.call('goal.decide',payload)),refresh:true}));
+      [w.projectId,w.focus,'goal.decide',payload],async()=>({...goalStatus(w,await w.call('goal.decide',payload)),refresh:true}));
   }
   if(action==='revise'){
     const outcome=utterance(w,w.command.replace(/^(?:revise|change|update) (?:the )?(?:goal|plan) to /,''));
@@ -150,7 +169,7 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
       (policy.sourceIds?' Keep the same '+policy.sourceIds.length+' selected sources.':'')+
       (policy.sourceKind?' Keep the source type '+policy.sourceKind+'.':'')+
       (policy.maxAgeSeconds?' Keep the freshness limit of '+policy.maxAgeSeconds+' seconds.':''),[current.reviewToken,next],
-      async()=>({...goalStatus(await w.call('goal.revise',next)),refresh:true}));
+      async()=>({...goalStatus(w,await w.call('goal.revise',next)),refresh:true}));
   }
   if(['report','saveReport','design','saveDesign'].includes(action)){
     const design=action==='design'||action==='saveDesign';
@@ -165,14 +184,14 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
       });
   }
   if(action==='preview'){
-    if(current.previewId)return goalStatus(current);
+    if(current.previewId)return goalStatus(w,current);
     const next=rows(current.nodes);
-    if(!next.length)return goalStatus(current);
+    if(!next.length)return goalStatus(w,current);
     return w.review('Save a preview of local goal reads',
       next.map(node=>'Propose reading '+label(node,'name','a saved source',220)+'. '+display(node.reason)).join('\n'),
       [w.projectId,w.focus,'goal.preview',input,current.reviewToken,next],async()=>{
         const preview=await w.call('goal.preview',input);
-        const status=goalStatus(preview);
+        const status=goalStatus(w,preview);
         return {...status,detail:lines([status.detail??'',preview.previewId?'Say “run goal investigation” to review these exact reads.':'']),refresh:true};
       });
   }
@@ -184,17 +203,17 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
       next.map(node=>'Read '+label(node,'name','a saved source',220)+'. '+display(node.reason)).join('\n'),
       [w.projectId,w.focus,'goal.start',payload,current.reviewToken,next],async()=>{
         const result=await w.call('goal.start',payload);
-        return {...goalStatus(result),refresh:true};
+        return {...goalStatus(w,result),refresh:true};
       });
   }
-  if(current.status==='cancelled')return goalStatus(current);
-  if((action==='pause'&&current.status==='paused')||(action==='resume'&&current.status!=='paused'))return goalStatus(current);
+  if(current.status==='cancelled')return goalStatus(w,current);
+  if((action==='pause'&&current.status==='paused')||(action==='resume'&&current.status!=='paused'))return goalStatus(w,current);
   const operation=action==='stop'?'goal.stop':action==='pause'?'goal.pause':'goal.resume';
   return w.review(action==='stop'?'Permanently stop the private goal':action==='pause'?'Pause the private goal':'Resume the private goal',
     label(current,'outcome','Goal')+'. This clears any pending preview of proposed reads.',
     [w.projectId,w.focus,operation,input,current.reviewToken],async()=>{
       const result=await w.call(operation,input);
-      return {...goalStatus(result),refresh:true};
+      return {...goalStatus(w,result),refresh:true};
     });
 }
 
@@ -256,11 +275,23 @@ async function research(w:VoiceWork,action:string,part?:string):Promise<VoiceRes
 
 const incidentKinds=new Set(['ticket','pager','metrics','logs','release','ci','decision']);
 
-async function investigation(w:VoiceWork,action:string,incident:boolean):Promise<VoiceResult>{
+type Purpose='incident'|'review';
+async function investigation(w:VoiceWork,action:'prepare'|'run'|'status',purpose?:Purpose):Promise<VoiceResult>{
   if(!w.focus.taskId)return needsTask;
-  if(action==='status'){
-    const investigationId=w.state.analysisInvestigationId;
-    if(investigationId){
+  if(action==='prepare'){
+    // A failed replacement must not leave an earlier plan runnable.
+    delete w.state.analysisPlan;
+    delete w.state.analysisInvestigation;
+  }
+  const saved=w.state.analysisPlan;
+  const active=w.state.analysisInvestigation;
+  const incident=(purpose??saved?.purpose??active?.purpose)==='incident';
+  const again=incident?'Say “investigate this incident” for a fresh plan.':
+    'Say “prepare local investigation” for a fresh plan.';
+  if(action==='status'&&!saved){
+    if(!active||purpose&&purpose!==active.purpose)return {summary:'There is no matching voice investigation in this task. '+again};
+    const {investigationId}=active;
+    try{
       const result=await w.call('investigation.get',{investigationId});
       if(result.status==='complete'||result.status==='partial'){
         const card=await w.call('assistant.card',{investigationId});
@@ -269,10 +300,14 @@ async function investigation(w:VoiceWork,action:string,incident:boolean):Promise
             ...rows(card.citations).slice(0,4).map(cite=>'Evidence from '+label(cite,'name','a saved source')+'.')])};
       }
       return {summary:'The local investigation is '+words(result.status)+'.'};
+    }catch(error){
+      if(!(error instanceof Fault&&error.code==='NOT_AVAILABLE'))throw error;
+      delete w.state.analysisInvestigation;
+      return {summary:'This investigation expired or is unavailable. '+again};
     }
-    if(w.state.analysisPlan?.expires>Date.now())return {summary:'A local read plan is ready for review. Say “run prepared investigation”.'};
-    return {summary:'There is no active voice investigation in this task. Say “prepare local investigation” to preview saved evidence.'};
   }
+  if(action!=='prepare'&&(!saved||purpose&&purpose!==saved.purpose))
+    return {summary:'There is no matching prepared investigation. '+again};
   const task=await w.call('work.get');
   const evidence=await w.call('file.list');
   const files=rows(evidence.files);
@@ -285,49 +320,71 @@ async function investigation(w:VoiceWork,action:string,incident:boolean):Promise
   if(action==='prepare'){
     const candidates=files.filter(file=>!file.conflict&&(!incident||incidentKinds.has(file.kind)));
     if(!candidates.length)return {summary:'This task has no available '+(incident?'incident ':'')+'snapshots for a local investigation.'};
+    const started=performance.now();
     const plan=await w.call('assistant.prepare',{
-      expectedTaskRevision:task.taskRevision,purpose:incident?'incident':'review',transport:'local',
+      expectedTaskRevision:task.taskRevision,purpose,transport:'local',
       ...(incident?{fileIds:candidates.slice(0,10).map(file=>file.fileId)}:{})
     });
     const steps=rows(plan.steps);
     if(!steps.length)return {summary:'Rig found no applicable saved evidence for this investigation.'};
-    w.state.analysisPlan={plan,basis,expires:Date.now()+plan.expiresInMs};
+    if(plan.manifestDigest!==evidence.manifestDigest)return {summary:'The snapshots changed. '+again};
+    w.state.analysisPlan={plan,basis,purpose,expires:started+plan.expiresInMs};
     return {
       summary:'The local investigation proposes '+steps.length+' saved snapshot '+(steps.length===1?'read.':'reads.')+
         ' Say “run prepared investigation” to review them.',
       detail:lines(steps.map(describe))
     };
   }
-  const saved=w.state.analysisPlan;
-  if(!saved||saved.expires<=Date.now()||saved.basis.some((value:unknown,i:number)=>value!==basis[i]))
-    return {summary:'Say “prepare local investigation” to get a current snapshot read plan.'};
+  if(saved.expires<=performance.now()||saved.basis.some((value:unknown,i:number)=>value!==basis[i])){
+    delete w.state.analysisPlan;
+    return {summary:'The read plan expired or its evidence changed. '+again};
+  }
+  if(action==='status')return {summary:(incident?'An incident':'A local')+' read plan is ready for review. Say “run prepared investigation”.'};
   const input={planId:saved.plan.planId,planDigest:saved.plan.planDigest};
-  return w.review('Run the prepared local investigation',
+  return w.review('Run the prepared '+(incident?'incident':'local')+' investigation',
     rows(saved.plan.steps).map(describe).join('\n'),
-    [w.projectId,w.focus,'investigation.start',basis,input],async()=>{
-      const result=await w.call('investigation.start',input);
+    [w.projectId,w.focus,'investigation.start',saved.purpose,basis,input],async()=>{
       delete w.state.analysisPlan;
-      w.state.analysisInvestigationId=result.investigationId;
+      const result=await w.call('investigation.start',input);
+      w.state.analysisInvestigation={investigationId:result.investigationId,purpose:saved.purpose};
       return {summary:'The local investigation is '+words(result.status)+'. Say “show investigation status” to check the findings.'};
     });
 }
-
-const deliveryKinds:Record<string,string[]>={
-  test:['test','ci'],ci:['ci'],release:['release','metrics'],delivery:['test','ci','release','metrics']
-};
 
 function assessment(name:string,value:Data|undefined){
   return value?name+' is '+words(value.status)+'. '+display(value.reason):'';
 }
 
-async function deliveryReview(w:VoiceWork,index:string|undefined,record:boolean):Promise<VoiceResult>{
-  if(!w.focus.taskId)return needsTask;
-  const items=await availableList(w,'delivery.list','items')??[];
-  const item=choose(items,index,'deliveryId',w.state.analysisDeliveryId);
-  if(!item)return {summary:items.length?'Name one delivery by number.':'There are no saved deliveries in this task session.'};
+const noDelivery={summary:'There are no saved deliveries in this task session.'};
+async function deliverySelection(w:VoiceWork,index?:string,list=false):Promise<{draft:Data;number:number}|VoiceResult|undefined>{
+  const items=await availableList(w,'delivery.list','items');
+  if(!items)return {summary:'Delivery evidence is unavailable for this task.'};
+  if(!items.length)return index||list||w.state.analysisDeliveryId||w.state.analysisOrder?.deliveryId?noDelivery:undefined;
+  const item=list?undefined:choose(w,items,index,'deliveryId',w.state.analysisDeliveryId);
+  if(!item){
+    const listed=items.slice(0,10);
+    remember(w,'deliveryId',listed);
+    return {
+      summary:index?'That delivery number is unavailable or changed. Choose again from the refreshed list.':
+        items.length+' private delivery bundles. Say “review delivery one” to choose by number.',
+      detail:lines(listed.map((row,i)=>(i+1)+'. Delivery '+row.deliveryId.slice(0,8)+' · revision '+row.revision+' · '+words(row.lastAction)))
+    };
+  }
   const draft=await w.call('delivery.get',{deliveryId:item.deliveryId});
+  if(draft.deliveryId!==item.deliveryId||draft.revision!==item.revision)
+    return {summary:'That delivery changed. Say “list deliveries” to refresh the list.'};
+  w.state.analysisDeliveryId=item.deliveryId;
   if(!draft.bundle||!['draft','reviewed'].includes(draft.status))
     return {summary:'This delivery is stale or unavailable. Refresh the evidence first.'};
+  if(!w.state.analysisOrder?.deliveryId)remember(w,'deliveryId',items);
+  return {draft,number:w.state.analysisOrder.deliveryId.indexOf(digest(item))+1};
+}
+
+async function deliveryReview(w:VoiceWork,index:string|undefined,record:boolean):Promise<VoiceResult>{
+  if(!w.focus.taskId)return needsTask;
+  const selection=await deliverySelection(w,index);
+  if(!selection||'summary' in selection)return selection??noDelivery;
+  const {draft,number}=selection;
   const {bundle,plan,critique,pr}=draft;
   const files=rows(bundle.files).map(({name,diff})=>({name,diff}));
   const summary=[
@@ -342,77 +399,84 @@ async function deliveryReview(w:VoiceWork,index:string|undefined,record:boolean)
   const details=summary+'\n'+files.map(f=>f.diff).join('\n');
   if(!files.length||details.length>3400||sensitive(details))
     return {summary:'Open Delivery review to inspect this larger or sensitive change. No review was recorded.'};
-  w.state.analysisDeliveryId=item.deliveryId;
-  if(!record)return {summary:'Delivery '+(items.indexOf(item)+1)+' changes '+files.length+' files. '+display(pr.title),
+  if(!record)return {summary:(number?'Delivery '+number:'The selected delivery')+' changes '+files.length+' files. '+display(pr.title),
     detail:details};
   if(!draft.reviewDigest)return {summary:'This private review was already recorded.'};
-  const input={deliveryId:item.deliveryId,expectedTaskRevision:bundle.taskRevision,expectedRevision:draft.revision,reviewDigest:draft.reviewDigest};
+  const input={deliveryId:draft.deliveryId,expectedTaskRevision:bundle.taskRevision,expectedRevision:draft.revision,reviewDigest:draft.reviewDigest};
   return w.review('Record private delivery review',details,{op:'delivery.review',summary,files,input},async()=>{
     const changed=await w.call('delivery.review',input);
     return {summary:changed.proof?.current?'Private review recorded. No code ran or left Rig.':'Check the delivery receipt before proceeding.',refresh:true};
   });
 }
 
-async function reviewEvidence(w:VoiceWork,kind:string,index?:string):Promise<VoiceResult>{
+async function reviewEvidence(w:VoiceWork,kind:'delivery'|'test'|'ci'|'release'|'monitoring',index?:string):Promise<VoiceResult>{
   if(!w.focus.taskId)return needsTask;
-  const files=rows((await w.call('file.list')).files).filter(file=>(deliveryKinds[kind]??[]).includes(file.kind));
-  const items=await availableList(w,'delivery.list','items')??[];
-  const chosen=choose(items,index,'deliveryId',w.state.analysisDeliveryId);
-  if(index&&!chosen)return {summary:'There is no delivery draft at that number.'};
-  if(chosen)w.state.analysisDeliveryId=chosen.deliveryId;
-  const result=chosen?await w.call('delivery.get',{deliveryId:chosen.deliveryId}):undefined;
-  const count=files.length+' saved '+(kind==='delivery'?'delivery evidence':kind==='release'?'release or metrics':kind)+' '+(files.length===1?'snapshot.':'snapshots.');
-  const multiple=!result&&items.length>1;
-  const current=result&&['draft','reviewed'].includes(result.status)?result:undefined;
+  const selection=await deliverySelection(w,index);
+  if(selection){
+    if('summary' in selection)return selection;
+    // Only delivery.get has checked freshness and correlated the observations
+    // with the exact change. Project files can describe unrelated tasks.
+    const {draft}=selection;
+    const release=kind==='release'||kind==='monitoring';
+    const ci=assessment('Saved CI evidence',draft.ci);
+    const deployment=assessment('Saved release evidence',draft.release);
+    return {
+      summary:release?deployment+' Live monitoring is unavailable.':kind==='delivery'?'The private delivery bundle is '+words(draft.status)+'.':ci,
+      detail:lines([
+        'Delivery '+draft.deliveryId.slice(0,8)+' · revision '+draft.revision,
+        ...(kind==='delivery'?[ci,deployment]:[]),
+        ...(release?rows(draft.release?.objectives).slice(0,5).map(row=>
+          (display(row.objective?.name)||'Objective')+(Number.isSafeInteger(row.values?.candidate?.value)?
+            ' recorded '+row.values.candidate.value:' has no candidate measurement')+'. '+words(row.status)+'.'):[]),
+        ...((kind==='ci'||kind==='test')?rows(draft.ci?.checks).slice(0,6).map(check=>
+          label(check,'name','Check')+' reports '+words(check.status)+'.'):[])
+      ])
+    };
+  }
+  if(kind==='delivery')return noDelivery;
+  if(kind==='monitoring')return metrics(w);
+  const kinds=kind==='release'?['release','metrics']:kind==='test'?['test','ci']:['ci'];
+  const files=rows((await w.call('file.list')).files).filter(file=>kinds.includes(file.kind));
+  const count=files.length+' saved '+(kind==='release'?'release or metrics':kind)+' '+(files.length===1?'snapshot.':'snapshots.');
   const ci=files.filter(file=>file.kind==='ci'&&!file.conflict);
   let observation='';
   if((kind==='test'||kind==='ci')&&ci.length===1){
     const data=await w.call('file.open',{fileId:ci[0].fileId});
-    if(!data.conflict&&data.revision===ci[0].revision&&data.baseDigest===ci[0].baseDigest){
+    if(!data.conflict&&data.fileId===ci[0].fileId&&data.revision===ci[0].revision&&
+       data.baseDigest===ci[0].baseDigest&&!/^\s*(?:\{|\[)/.test(data.base)){
       const excerpt=String(data.base).split(/\r?\n/).find(line=>/\b(?:failed|failures?|error|passed|skipped|success)\b/i.test(line));
       if(excerpt&&display(excerpt))observation=' Saved CI record, '+display(ci[0].name)+'. '+display(excerpt,220);
     }
   }
-  const evidenceStatus=current?(kind==='release'?assessment('Saved release evidence',current.release):
-    kind==='delivery'?'The private delivery bundle is '+words(current.status)+'.':assessment('Saved CI evidence',current.ci)):'';
   return {
-    summary:evidenceStatus||(result?'The private delivery bundle is '+words(result.status)+'. ':multiple?
-      items.length+' private delivery bundles. Say “review delivery one” to choose by number. ':'')+
-      (kind==='release'?'Live monitoring is unavailable. ':'')+count+observation,
-    detail:lines([
-      evidenceStatus?count:'',observation,
-      current&&kind==='delivery'?assessment('Saved CI evidence',current.ci):'',
-      current&&kind==='delivery'?assessment('Saved release evidence',current.release):'',
-      current&&kind==='release'?'The assessment is based on saved observations. Live monitoring is unavailable.':'',
-      ...(current&&kind==='release'?rows(current.release?.objectives).slice(0,5).map(row=>
-        (display(row.objective?.name)||'Objective')+(Number.isSafeInteger(row.values?.candidate?.value)?
-          ' recorded '+row.values.candidate.value:' has no candidate measurement')+'. '+words(row.status)+'.'):[]),
-      ...files.slice(0,8).map((file,i)=>(i+1)+'. '+label(file,'name','Saved snapshot')+'.'),
-      ...((kind==='ci'||kind==='test')&&current?rows(current.ci?.checks).slice(0,6).map(check=>
-        label(check,'name','Check')+' reports '+words(check.status??check.result)+'.'):[])
-    ])
+    summary:'Project snapshots only. No delivery is linked. '+(kind==='release'?'Live monitoring is unavailable. ':'')+count+observation,
+    detail:lines([observation,...files.slice(0,8).map(file=>label(file,'name','Saved snapshot')+'.')])
   };
 }
 
 async function metrics(w:VoiceWork,index?:string):Promise<VoiceResult>{
   if(!w.focus.taskId)return needsTask;
   const files=rows((await w.call('file.list')).files).filter(file=>file.kind==='metrics'&&!file.conflict);
-  if(!files.length)return {summary:'There are no saved metrics snapshots in this task. Live monitoring is unavailable.'};
-  const chosen=choose(files,index,'fileId');
-  if(!chosen)return {
-    summary:index?'There is no saved metrics snapshot at that number.':
-      files.length+' saved metrics snapshots. Say “show metrics snapshot one” to choose by number.',
-    detail:lines(files.slice(0,10).map((file,i)=>(i+1)+'. '+label(file,'name','Saved metrics snapshot')+'.'))
-  };
+  if(!files.length)return {summary:'There are no saved metrics snapshots in this project view. Live monitoring is unavailable.'};
+  const chosen=choose(w,files,index,'fileId');
+  if(!chosen){
+    const listed=files.slice(0,10);
+    remember(w,'fileId',listed);
+    return {
+      summary:index?'That metrics number is unavailable or changed. Choose again from the refreshed list.':
+        files.length+' saved project metrics snapshots. Say “show metrics snapshot one” to choose by number. Live monitoring is unavailable.',
+      detail:lines(listed.map((file,i)=>(i+1)+'. '+label(file,'name','Saved metrics snapshot')+'.'))
+    };
+  }
   const opened=await w.call('file.open',{fileId:chosen.fileId});
-  if(opened.conflict||opened.revision!==chosen.revision||opened.baseDigest!==chosen.baseDigest)
+  if(opened.fileId!==chosen.fileId||opened.conflict||opened.revision!==chosen.revision||opened.baseDigest!==chosen.baseDigest)
     return {summary:'The metrics snapshot changed. Ask for it again to review the saved revision.'};
   try{
     const observed=readMetrics(opened.base);
     const readings=observed.measurements.slice(0,8).map(row=>(display(row.name)||'Measurement')+
       ' recorded '+row.value+' across '+row.samples+' samples.');
     return {
-      summary:'Saved '+observed.cohort+' measurements for '+(display(observed.service)||'the selected service')+
+      summary:'Project snapshot '+label(chosen,'name','of saved metrics')+'. Saved '+observed.cohort+' measurements for '+(display(observed.service)||'the selected service')+
         '. '+readings.slice(0,2).join(' ')+' Live monitoring is unavailable.',
       detail:lines([
         'Observed '+new Date(observed.start).toISOString()+' to '+new Date(observed.end).toISOString()+'.',
@@ -558,11 +622,12 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   const open=/^(?:research|look up in (?:my |the )?saved work) (.+)$/u.exec(cmd);
   if(open)return research(w,'open',open[1]);
   if(/^(?:show|review) (?:(?:the |my |this )?incident investigation|investigation status)$/u.test(cmd))
-    return investigation(w,'status',false);
+    return investigation(w,'status',cmd.includes('incident')?'incident':undefined);
   if(/^(?:investigate (?:this|the) incident|prepare (?:an? |the )?incident investigation)$/u.test(cmd))
-    return investigation(w,'prepare',true);
-  if(/^prepare (?:a |the )?local investigation$/u.test(cmd))return investigation(w,'prepare',false);
-  if(/^run (?:the )?(?:prepared|local|incident) investigation$/u.test(cmd))return investigation(w,'run',false);
+    return investigation(w,'prepare','incident');
+  if(/^prepare (?:a |the )?local investigation$/u.test(cmd))return investigation(w,'prepare','review');
+  const run=/^run (?:the )?(prepared|local|incident) investigation$/u.exec(cmd);
+  if(run)return investigation(w,'run',run[1]==='prepared'?undefined:run[1]==='incident'?'incident':'review');
   if(/^run (?:the )?tests$/u.test(cmd)){
     const result=await reviewEvidence(w,'test');
     return {...result,summary:'Test execution is unavailable in Work by voice. '+result.summary};
@@ -570,17 +635,16 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(/^(?:show|review|check) (?:the )?(?:test (?:evidence|results|status)|ci and test (?:evidence|results))$/u.test(cmd))
     return reviewEvidence(w,'test');
   if(/^(?:show|review|check) (?:the )?ci(?: status| evidence)?$/u.test(cmd))return reviewEvidence(w,'ci');
-  if(inspectTelemetry){
-    if(w.focus.taskId){
-      const available=rows((await w.call('file.list')).files).filter(f=>f.kind==='metrics'&&!f.conflict);
-      if(available.length===1)return metrics(w);
-    }
-    return reviewEvidence(w,'release');
-  }
+  if(inspectTelemetry)return reviewEvidence(w,'monitoring');
   if(/^(?:show|review|check) (?:the )?(?:release status|release evidence|deployment status)$/u.test(cmd))
     return reviewEvidence(w,'release');
   const metric=/^(?:show|review) (?:the )?(?:saved )?metrics(?: snapshot(?: (\w+))?)?$/u.exec(cmd);
   if(metric)return metrics(w,metric[1]);
+  if(/^(?:show|list) (?:the |my )?deliveries$/u.test(cmd)){
+    if(!w.focus.taskId)return needsTask;
+    const listing=await deliverySelection(w,undefined,true);
+    return listing&&'summary' in listing?listing:noDelivery;
+  }
   const inspectDelivery=/^(?:show|review|read) (?:the )?(?:delivery|patch) diff(?: (?:for delivery )?(\w+))?$/u.exec(cmd);
   const recordDelivery=/^(?:record|save) (?:a |the )?(?:private )?review for delivery(?: (\w+))?$/u.exec(cmd);
   if(inspectDelivery||recordDelivery)return deliveryReview(w,(inspectDelivery??recordDelivery)?.[1],!!recordDelivery);

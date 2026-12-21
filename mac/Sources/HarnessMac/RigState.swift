@@ -245,6 +245,10 @@ final class RigState {
             guard result["managedView"] == nil else {
                 throw RequestError(code:"NOT_AVAILABLE", reason:"This result requires a protected view.")
             }
+            if selected, fields.str("sessionId") == session, wire.str("projectId") == source,
+               result["privateHintsChanged"] as? Bool == true || result["recovered"] as? Bool == true || operation == "journey.review" {
+                sourceFiles.presentation.invalidateSuggestions(self)
+            }
             return result
         }
         throw RequestError(code:data.obj("error").str("code"),reason:data.obj("error").str("message","Local request failed.") + " (\(operation))")

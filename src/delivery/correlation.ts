@@ -141,6 +141,27 @@ function correlateBranchTips(policy: BranchPolicy, pipeline: Pipeline, now: numb
   return {...evidence, status: 'reported_match'};
 }
 
+function jobHistory(pipeline: Pipeline, name: string) {
+  const attempts = pipeline.attempts.filter(row => row.name === name).sort((a,b) => a.attempt-b.attempt);
+  const jobId = attempts[0]?.jobId;
+  const ambiguous = pipeline.inventory.some(row => row.jobId === jobId && row.name !== name) ||
+    attempts.some((row, index) => row.jobId !== jobId || row.attempt !== index+1 ||
+      index>0 && row.observedAt<attempts[index-1].observedAt);
+  return {attempts, ambiguous};
+}
+
+// A build can come from an optional job. Its receipt must identify that
+// job's latest attempt, even when it is absent from the required checks.
+function confirmsBuild(policy: BranchPolicy, pipeline: Pipeline, now: number) {
+  const {build} = pipeline;
+  if (!build) return false;
+  const pinned = pipeline.attempts.find(row => row.receipt === build.receipt);
+  if (!pinned || pinned.runId !== build.id || pinned.result !== 'passed' || pinned.observedAt < now - day) return false;
+  const {attempts, ambiguous} = jobHistory(pipeline, pinned.name);
+  return !ambiguous && attempts.at(-1) === pinned &&
+    (!policy.branchTips || attempts.every(row => row.baseCommit === policy.target.baseCommit));
+}
+
 function correlateCI(exact: PatchTarget, policy: BranchPolicy, pipeline: Pipeline, now: number): Data {
   const current = policy.target;
   if (current.repository !== exact.repository || current.base !== exact.base || current.head !== exact.head ||
@@ -174,12 +195,9 @@ function correlateCI(exact: PatchTarget, policy: BranchPolicy, pipeline: Pipelin
     return {...common, status: 'incomplete', reason: 'Attempt coverage is missing, contradictory or for a different commit.'};
   }
   const checks = policy.requiredChecks.map(name => {
-    const matching = pipeline.attempts.filter(row => row.name === name).sort((a,b) => a.attempt-b.attempt);
-    const jobId = matching[0]?.jobId;
+    const {attempts: matching, ambiguous} = jobHistory(pipeline, name);
     if (!matching.length) return {name, status: 'missing', attempts: matching};
-    if (pipeline.inventory.some(row => row.jobId === jobId && row.name !== name) ||
-        matching.some((row, index) => row.jobId !== jobId || row.attempt !== index+1 ||
-          index>0 && row.observedAt<matching[index-1].observedAt)) return {name, status: 'ambiguous', attempts: matching};
+    if (ambiguous) return {name, status: 'ambiguous', attempts: matching};
     const latest = matching.at(-1)!;
     const incomplete = matching.some(row => row.result === 'pending' || row.result === 'cancelled');
     const status = latest.observedAt < now - day ? 'stale' : latest.result === 'failed' ? 'reported_failed' :
@@ -203,9 +221,8 @@ export function correlateDelivery(exact: PatchTarget, policy: BranchPolicy, pipe
     if (release.repository !== exact.repository || release.head !== exact.head || release.headDigest !== exact.headDigest ||
         release.commit !== target.headCommit || build && (release.build !== build.id || release.candidate.artifact !== build.artifact)) {
       result = {origin, status: 'unrelated', reason: 'The release does not identify this repository, commit and build artifact.'};
-    } else if (!build || !ci.coverageComplete ||
-        !pipeline.attempts.some(row => row.runId === build.id && row.receipt === build.receipt && row.result === 'passed')) {
-      result = {origin, status: 'unknown', reason: 'Complete CI coverage and a successful exact-build receipt are required for lineage.'};
+    } else if (!build || !ci.coverageComplete || !confirmsBuild(policy, pipeline, now)) {
+      result = {origin, status: 'unknown', reason: 'Supply complete CI and build history with a current passing receipt for the latest build attempt.'};
     } else {
       const minimumSamples = 3;
       const eligible = metrics.map(cohort => ({...cohort, measurements:cohort.measurements.filter(row => row.samples >= minimumSamples)}));

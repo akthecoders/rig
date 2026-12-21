@@ -26,7 +26,20 @@ export function providerUpdateAt(db:DatabaseSync,p:string,workItemId:string,task
 
 type Report={fileId:string;transition:string;reportedAt:string;receivedAt:number};
 
-function assessReports(reports:Report[]){
+function assessReports(receipts:Report[],now:number){
+  // Keep every receipt visible, but never let a clock-skewed page override
+  // a valid transition, even after the local clock catches up to its date.
+  const reports:Report[]=[];
+  let future:Report|undefined;
+  for(const row of receipts){
+    if(Date.parse(row.reportedAt)<=Math.min(row.receivedAt,now))reports.push(row);
+    else future??=row;
+  }
+  const gaps=['Current service impact, cause and recovery still require telemetry.'];
+  if(future)gaps.push('A provider report dated '+future.reportedAt+' was ahead of receipt or the local clock. Verify its timestamp.');
+  if(!reports.length)return {version:1,summary:'All provider reports are future-dated. The current incident state is unknown.',
+    lateArrival:false,conflictingLatest:false,gaps,handoff:'Verify the provider clock and request a current incident report.',
+    evidenceFileIds:[receipts[0].fileId]};
   // The adapters normalize to UTC and remove trailing fractional zeros. Drop
   // the final Z so an exact second sorts before its nanosecond fractions.
   const time=(row:Report)=>row.reportedAt.slice(0,-1);
@@ -39,14 +52,13 @@ function assessReports(reports:Report[]){
     return types;
   }
   const byType=at(newest.reportedAt);
-  const conflictingLatest=byType.size>1,lateArrival=time(reports[0])<time(newest);
+  const conflictingLatest=byType.size>1,lateArrival=receipts[0]===reports[0]&&time(reports[0])<time(newest);
   const previous=reports.reduce<Report|undefined>((prior,row)=>{
     if(time(row)>=time(newest)||prior&&time(prior)>=time(row))return prior;
     return row;
   },undefined);
   const summary=conflictingLatest?'Provider reports disagree at '+newest.reportedAt+' ('+[...byType.keys()].join(', ')+').':
     'The provider reported '+newest.transition+' at '+newest.reportedAt+'.';
-  const gaps=['Current service impact, cause and recovery still require telemetry.'];
   if(lateArrival)gaps.push('The newest receipt describes an earlier event at '+reports[0].reportedAt+'.');
   const handoff=conflictingLatest?'Compare the conflicting reports and confirm the incident state with fresh telemetry.':
     newest.transition.endsWith('.resolved')?'Check current symptoms and recovery telemetry before closing the incident.':
@@ -56,7 +68,8 @@ function assessReports(reports:Report[]){
   const priorSummary=!previous?'':earlier.size>1?' Earlier reports disagreed at '+previous.reportedAt+' ('+[...earlier.keys()].join(', ')+').':
     ' An earlier report recorded '+previous.transition+' at '+previous.reportedAt+'.';
   const evidence=[reports[0],...byType.values(),...earlier.values()];
-  return {version:1,summary:summary+priorSummary,
+  if(future)evidence.push(future);
+  return {version:1,summary:summary+priorSummary+(future?' Future-dated reports were excluded from the sequence.':''),
     latestReportedAt:newest.reportedAt,lateArrival,conflictingLatest,gaps,handoff,
     evidenceFileIds:[...new Set(evidence.map(row=>row.fileId))]};
 }
@@ -70,7 +83,7 @@ export function providerHistory(db:DatabaseSync,p:string,ctx:Data){
   const signals=db.prepare(`SELECT o.file_id AS fileId,o.transition,o.reported_at AS reportedAt,r.created AS receivedAt,f.content AS body
     ${observedSources} AND r.session_id=? AND f.kind IN ('metrics','logs','release') AND o.transition=('evidence.'||f.kind)
     ORDER BY o.rowid DESC`).all(p,ctx.workItemId,ctx.taskId,ctx.principalId,ctx.sessionId) as (Report&{body:string})[];
-  const assessment=assessReports(reports),telemetry=assessSignals(signals,Date.now(),assessment.latestReportedAt);
+  const now=Date.now(),assessment=assessReports(reports,now),telemetry=assessSignals(signals,now,assessment.latestReportedAt);
   return {total:reports.length,observations:reports.slice(0,12),assessment:telemetry?{...assessment,telemetry,
     summary:assessment.summary+' '+telemetry.summary,
     gaps:[...assessment.gaps.filter(gap=>gap!=='Current service impact, cause and recovery still require telemetry.'),

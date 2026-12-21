@@ -11,6 +11,7 @@ import {homeSchema} from './home.ts';
 import {installDocuments} from './documents.ts';
 import {repoTrackingSchema} from './context/tracking-schema.ts';
 import {incidentLeaseSchema} from './incident-lease.ts';
+import {nextStepSchema} from './next-step.ts';
 import {goalSchema} from './goals/index.ts';
 import {contextSchema as mapSchema} from './context/index.ts';
 import {skillSchema} from './skills/index.ts';
@@ -80,7 +81,8 @@ CREATE INDEX provider_incident_case ON provider_incident_observations(project_id
 CREATE INDEX incoming_receipt_task ON incoming_receipts(project_id,work_item_id,task_id,session_id);`,
 repoTrackingSchema,
 incidentLeaseSchema,
-evidenceChoiceSchema
+evidenceChoiceSchema,
+nextStepSchema
 ];
 export const workspaceSchemaVersion=migrations.length;
 export function transaction<T>(db:DatabaseSync,fn:()=>T):T{

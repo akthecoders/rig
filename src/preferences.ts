@@ -1,4 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite';
+import {clearSteps,dismissStep} from './next-step.ts';
 import {expected,fail,missing,only,type Data} from './contracts.ts';
 export {evidenceChoiceSchema,rememberAcceptedEvidence,privateEvidenceSuggestion} from './evidence-interests.ts';
 
@@ -37,6 +38,7 @@ export function preference(db:DatabaseSync,p:string,actor:string,op:string,a:Dat
     const learning=row?.learning===1,expiresAt=Number(row?.expires??0);
     const schedule=row?.schedule?JSON.parse(String(row.schedule)):null;
     const result:Data={revision:String(row?.revision??0),learning,schedule,style:'default'};
+    if(db.prepare('SELECT 1 FROM private_step_consent WHERE '+where).get(...key))result.nextStepLearning=true;
     if(db.prepare('SELECT 1 FROM pattern_consent WHERE '+where).get(...key)){
       result.patternLearning=true;
       result.patterns=db.prepare('SELECT pattern AS patternId,count(*) AS tasks FROM private_patterns WHERE '+where+
@@ -100,8 +102,11 @@ export function preference(db:DatabaseSync,p:string,actor:string,op:string,a:Dat
     if(a.what==='all'){learning=false;schedule=null}
     erase();dismissed=null;
   }else if(op==='preference.dismiss'){
-    if(!snapshot().suggestion)missing();
-    dismissed=now+horizon;
+    if(a.nextStepId!==undefined)dismissStep(db,p,actor,a.nextStepId,now);
+    else{
+      if(!snapshot().suggestion)missing();
+      dismissed=now+horizon;
+    }
   }else if(op==='preference.observe'||op==='assistant.keep'){
     if(!ctx||!['compact','expanded'].includes(a.style))fail(400,'Choose a presentation.');
     expected(a.expectedTaskRevision,ctx.taskRevision);
@@ -118,6 +123,13 @@ export function preference(db:DatabaseSync,p:string,actor:string,op:string,a:Dat
     ON CONFLICT DO UPDATE SET revision=revision+1,learning=excluded.learning,style=excluded.style,
     expires=excluded.expires,dismissed=excluded.dismissed,schedule=excluded.schedule`)
     .run(...key,Number(learning),style,expires,dismissed,schedule);
+  if(op==='preference.configure'&&a.nextStepLearning!==undefined){
+    if(typeof a.nextStepLearning!=='boolean')fail(400,'Choose whether to learn action order.');
+    if(a.nextStepLearning)db.prepare('INSERT OR IGNORE INTO private_step_consent VALUES(?,?)').run(...key);
+    else db.prepare('DELETE FROM private_step_consent WHERE '+where).run(...key);
+  }
+  if(op==='preference.forget'&&a.what==='history')clearSteps(db,p,actor);
+  if(op==='preference.forget'&&a.what==='all')db.prepare('DELETE FROM private_step_consent WHERE '+where).run(...key);
   if(op==='preference.configure'&&a.patternLearning!==undefined){
     if(typeof a.patternLearning!=='boolean')fail(400,'Choose whether to remember reviewed workflows.');
     if(a.patternLearning)db.prepare('INSERT OR IGNORE INTO pattern_consent VALUES(?,?)').run(...key);

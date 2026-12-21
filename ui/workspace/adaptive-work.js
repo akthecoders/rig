@@ -298,7 +298,8 @@ function deliveryDetail(s,t){
     <article class="ad-card ad-accent"><div class="ad-row"><h3>${esc(pr.title)}</h3><span class="ad-status">${esc(pretty(record.status))}</span></div>
       <p>${esc(bundle.repository)} · ${esc(bundle.base)} ← ${esc(bundle.head)}</p>
       <small>${bundle.files.length} changed ${bundle.files.length===1?'file':'files'} · Revision ${esc(record.revision)}</small>
-      <div class="ad-actions">${btn('delivery-edit','Edit review')}${record.status!=='stale'&&!record.repair?btn('delivery-manifest-open','Check evidence and rehearsal'):''}
+      ${record.status==='stale'?'<p>'+(record.canReviseEvidence?'Update evidence in Edit review. Saving a revision requires a fresh review.':'Prepare a new bundle from current drafts.')+'</p>':''}
+      <div class="ad-actions">${record.canReviseEvidence?btn('delivery-edit','Edit review'):''}${record.status!=='stale'&&!record.repair?btn('delivery-manifest-open','Check evidence and rehearsal'):''}
       ${record.repair&&record.status!=='stale'?btn('delivery-retest','Compare with failed delivery'):''}
       ${record.reviewDigest?btn('delivery-review-open','Record review',{primary:true}):''}</div></article>
     ${record.repair?`<p>Repair for ${esc(record.repair.checkId)} at line ${record.repair.line} · Original delivery ${esc(record.repair.previousDeliveryId)}. Review the new bundle and check the retest evidence.</p>`:''}

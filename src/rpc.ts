@@ -34,6 +34,7 @@ import {allowed,changes,localOnly,receipt} from './operations.ts';
 import {digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
 import {createWork,session,transaction,upgrade,work,workList} from './workspace.ts';
 import {documents} from './documents.ts';
+import {expireSteps,rememberStep,nextStepSuggestion} from './next-step.ts';
 import {preference,rememberPattern,privateEvidenceSuggestion,rememberAcceptedEvidence} from './preferences.ts';
 import {listFindings} from './findings.ts';
 import {prepareWork} from './engineering.ts';
@@ -47,6 +48,8 @@ import {localSearch} from './local-search.ts';
 
 export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:string,team?:TeamSettings,onIncoming?:()=>void,workModels?:WorkModels){
   const db=registry.db, owner=upgrade(db), actor=owner.principalId;
+  let lastStepSweep=Date.now();
+  expireSteps(db,lastStepSweep);
   const plans=investigations(db),folders=createFolderGrants(),reader=mapReader();
   const handles=new Map<string,Data>();
   function issue(type:string,ctx:string,value:Data,ttl=60_000){
@@ -203,6 +206,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(!info.lab&&!info.detached&&info.available&&info.authority==='local'){
       const suggestion=privateEvidenceSuggestion(db,p,actor,a.workItemId,a.taskId);
       if(suggestion)result.evidenceSuggestion=suggestion;
+      const nextStep=nextStepSuggestion(db,p,actor,a);
+      if(nextStep)result.nextStepSuggestion=nextStep;
     }
     const row=db.prepare('SELECT session_id FROM incoming_receipts WHERE project_id=? AND work_item_id=? AND task_id=? ORDER BY rowid LIMIT 1').get(p,a.workItemId,a.taskId);
     if(!row)return result;
@@ -757,6 +762,13 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(q.version!==2||!isRecord(q.input))fail(400,'Expected a v2 request.');
     const rid=id(q.requestId),op=textField(q.operation,80),a:Data={...q.input};
     const p=q.projectId===undefined?undefined:id(q.projectId);
+    // Reclaim old history on active daemons as well as at startup. Reads
+    // always enforce expiry even between sweeps. No timer or idle writer.
+    const clock=Date.now();
+    if(clock<lastStepSweep||clock-lastStepSweep>=3600000){
+      expireSteps(db,clock);
+      lastStepSweep=clock;
+    }
     const doc=classify(op);
     if(!doc){
       if(!Object.hasOwn(allowed,op))fail(400,'Unknown operation.');
@@ -1014,7 +1026,13 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         tracking.record(p!,sourceId,captured.trackingGrant);
       }
       voiceReceipt?.check();
-      const result=report??finishGoal?.()??internal(op,p!,a,rid);
+      let result=report??finishGoal?.()??internal(op,p!,a,rid);
+      // Clients invalidate just the hint. No client needs to know which
+      // combination of operations the learner recognized, or the history.
+      if(mutation&&p&&rememberStep(db,p,actor,a,op,()=>{
+        const info=project(p);
+        return !info.lab&&!info.detached&&info.available&&info.authority==='local';
+      }))result={...result,privateHintsChanged:true};
       if(p&&['project.archive','project.relink','project.delete','sync.link'].includes(op))tracking.clear(p);
       if(Buffer.byteLength(JSON.stringify({version:2,requestId:rid,ok:true,result}))>1048576)
         fail(413,'Result exceeds the maximum size.','RESULT_TOO_LARGE');

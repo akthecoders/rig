@@ -113,18 +113,21 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
   }
   const base=collect(previous??current,'baseline',policy.checks);
   if(!base.some(r=>r.outcome==='failed'))gaps.push('Supply a baseline check that reproduces the defect.');
+  // The two check catalogs are disjoint. Include visible retests as well as
+  // both candidates so swapping roles across the repair cannot confer independence.
+  const visible=[...cells.values()].filter(row=>policy.checks.includes(row.checkId));
+  const authors=new Set(visible.map(row=>row.observer?.toLowerCase()));
+  const visibleDefinitions=new Set(visible.map(row=>row.checkDigest));
+  function independent(row:Cell,name:string){
+    if(row.observer&&authors.has(row.observer.toLowerCase()))
+      gaps.push('Choose a separate reported observer for '+name+'.');
+    if(row.checkDigest&&visibleDefinitions.has(row.checkDigest))
+      gaps.push('Supply an independent case for '+name+'.');
+  }
   const priorFailures:Cell[]=[];
   for(const trial of trials){
     const candidates=collect(trial,'candidate',policy.checks),withheld=collect(trial,'withheld',policy.withheld);
-    const visible=[...base,...candidates];
-    const authors=new Set(visible.map(r=>r.observer?.toLowerCase()));
-    const visibleDefinitions=new Set(visible.map(r=>r.checkDigest));
-    for(const row of withheld){
-      if(row.observer&&authors.has(row.observer.toLowerCase()))
-        gaps.push('Choose a separate reported observer for '+row.trial+' withheld '+row.checkId+'.');
-      if(row.checkDigest&&visibleDefinitions.has(row.checkDigest))
-        gaps.push('Supply an independent case for '+row.trial+' withheld '+row.checkId+'.');
-    }
+    for(const row of withheld)independent(row,row.trial+' withheld '+row.checkId);
     if(trial===previous)priorFailures.push(...[...candidates,...withheld].filter(r=>r.outcome==='failed'));
   }
   if(previous){
@@ -138,9 +141,7 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
       const failure=priorFailures[index];
       if(retest.observedAt!==undefined&&failure.observedAt!==undefined&&retest.observedAt<=failure.observedAt)
         gaps.push('Supply a retest recorded after the original failure for '+retest.checkId+'.');
-      if(failure.stage==='withheld'&&retest.observer&&rows.some(r=>(r.stage==='baseline'||r.trial==='current'&&r.stage==='candidate')&&
-        r.observer?.toLowerCase()===retest.observer?.toLowerCase()))
-        gaps.push('Choose a separate reported observer for the withheld retest '+retest.checkId+'.');
+      if(failure.stage==='withheld')independent(retest,'the withheld retest '+retest.checkId);
     }
   }
   return {version:1,mode:'supplied_check_evidence',executionAllowed:false,applicationAllowed:false,effects:[],

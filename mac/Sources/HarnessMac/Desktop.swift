@@ -219,44 +219,76 @@ private struct IncidentIntake: View {
     }
 }
 
-private struct TaskEvidenceSuggestion: View {
-    let model: RigState
-    let scope: PersonalPresentationScope
-    let preferenceRevision, suggestion, reason: String
-    let expiry: Date
+struct TaskSuggestionSnapshot: Equatable {
+    struct Hint: Equatable {
+        let revision, suggestion, reason, nextStepId: String
+        let expiry: Date
 
-    @MainActor init?(_ model: RigState) {
-        let suggestion = model.checkpoint.obj("evidenceSuggestion")
-        guard let scope = PersonalPresentationScope(model),
-              model.checkpoint.str("workItemId") == model.work.str("workItemId"), model.checkpoint.str("taskId") == scope.task,
-              suggestion.int("version") == 1, suggestion.str("taskRevision") == scope.taskRevision,
-              !suggestion.str("preferenceRevision").isEmpty, !suggestion.str("suggestion").isEmpty, !suggestion.str("reason").isEmpty,
-              let milliseconds = suggestion["expiresAt"] as? Double, milliseconds.isFinite else { return nil }
-        let expiry = Date(timeIntervalSince1970: milliseconds / 1000)
-        guard expiry > .now else { return nil }
-        self.model = model
-        self.scope = scope
-        self.expiry = expiry
-        preferenceRevision = suggestion.str("preferenceRevision")
-        self.suggestion = suggestion.str("suggestion")
-        reason = suggestion.str("reason")
+        init?(_ data: Record, scope: PersonalPresentationScope, now: Date) {
+            guard data.int("version") == 1, data.str("taskRevision") == scope.taskRevision,
+                  !data.str("preferenceRevision").isEmpty, !data.str("suggestion").isEmpty, !data.str("reason").isEmpty,
+                  let milliseconds = data["expiresAt"] as? Double, milliseconds.isFinite else { return nil }
+            expiry = Date(timeIntervalSince1970: milliseconds / 1000)
+            guard expiry > now else { return nil }
+            revision = data.str("preferenceRevision")
+            suggestion = data.str("suggestion")
+            reason = data.str("reason")
+            nextStepId = data.str("nextStepId")
+        }
     }
 
+    let scope: PersonalPresentationScope
+    let evidence, nextStep: Hint?
+    let expirations: [Date]
+
+    @MainActor init?(_ model: RigState, now: Date = .now) {
+        let checkpoint = model.checkpoint
+        guard let scope = PersonalPresentationScope(model), !scope.workItem.isEmpty, !scope.task.isEmpty, !scope.taskRevision.isEmpty,
+              checkpoint.str("workItemId") == scope.workItem, checkpoint.str("taskId") == scope.task,
+              checkpoint.str("taskRevision") == scope.taskRevision else { return nil }
+        self.scope = scope
+        evidence = Hint(checkpoint.obj("evidenceSuggestion"),scope:scope,now:now)
+        let next = checkpoint.obj("nextStepSuggestion")
+        nextStep = next.str("sessionId") == scope.session ? Hint(next,scope:scope,now:now) : nil
+        expirations = [evidence?.expiry,nextStep?.expiry].compactMap { $0 }.sorted()
+        guard !expirations.isEmpty else { return nil }
+    }
+}
+
+private struct TaskSuggestions: View {
+    let model: RigState
+    let hints: TaskSuggestionSnapshot
+
     var body: some View {
-        TimelineView(.explicit([Date.now, expiry])) { timeline in
-            if timeline.date < expiry, let preference = model.sourceFiles.presentation.current(model),
-               preference.learning, preference.revision == preferenceRevision {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Private evidence suggestion").font(.headline).accessibilityAddTraits(.isHeader)
-                    Text(verbatim: suggestion)
-                    Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
-                }.privacySensitive().accessibilityIdentifier("rig.checkpoint.evidenceSuggestion")
+        TimelineView(.explicit([Date.now] + hints.expirations)) { timeline in
+            if PersonalPresentationScope(model) == hints.scope, let preference = model.sourceFiles.presentation.current(model) {
+                VStack(alignment:.leading,spacing:12) {
+                    if let hint = hints.evidence, preference.learning, preference.revision == hint.revision, timeline.date < hint.expiry {
+                        description("Private evidence suggestion",hint)
+                            .accessibilityIdentifier("rig.checkpoint.evidenceSuggestion")
+                    }
+                    if let hint = hints.nextStep, preference.nextStepLearning, preference.revision == hint.revision, timeline.date < hint.expiry {
+                        description("Suggested next step",hint)
+                            .accessibilityIdentifier("rig.checkpoint.nextStepSuggestion")
+                        if !hint.nextStepId.isEmpty {
+                            Button("Dismiss this suggestion for 30 days") {
+                                model.run {
+                                    try await model.sourceFiles.presentation.dismissNextStep(model,scope:hints.scope,hint:hint)
+                                }
+                            }.help("Hide this next-step pattern in this private project.")
+                                .disabled(model.runningAction).accessibilityIdentifier("rig.checkpoint.dismissNextStep")
+                        }
+                    }
+                }.privacySensitive()
             }
-        }.task(id: scope) {
-            while !Task.isCancelled && PersonalPresentationScope(model) == scope && Date.now < expiry {
-                await model.sourceFiles.presentation.refresh(model)
-                do { try await Task.sleep(for: .seconds(45)) } catch { return }
-            }
+        }
+    }
+
+    private func description(_ title: String,_ hint: TaskSuggestionSnapshot.Hint) -> some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(verbatim:hint.suggestion)
+            Text(verbatim:hint.reason).font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -352,15 +384,22 @@ struct WorkScreen: View {
             },verify:{ tab == id })
     }
     @ViewBuilder private var checkpoint: some View {
+        let presentation = m.sourceFiles.presentation
+        let request = presentation.checkpointRequest(m)
         if let intake = IncidentIntake(m) {
             intake
             Divider()
         }
-        if let suggestion = TaskEvidenceSuggestion(m) { suggestion }
+        if let hints = TaskSuggestionSnapshot(m) { TaskSuggestions(model:m,hints:hints) }
         HStack {
             Label("Checkpoint \(m.checkpoint.str("checkpointRevision","0"))",systemImage:"bookmark").font(.headline)
             Spacer()
             Text(m.dirtyNote ? "Unsaved changes" : m.draft.isEmpty ? "Private" : "Draft saved locally").foregroundStyle(.secondary)
+        }.task(id:request) {
+            guard let request else { return }
+            while await presentation.refreshCheckpoint(m,request:request) {
+                do { try await Task.sleep(for:.seconds(45)) } catch { return }
+            }
         }
         if m.noteChoices.isEmpty { CheckpointEditor(m:m) }
         else { chooseNote }

@@ -189,6 +189,9 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     return {
       ...common,...(draft.repair&&{repair:draft.repair}),
       status:!isCurrent?'stale':proof?proof.assessmentDigest===assessmentDigest?'reviewed':'stale':'draft',
+      // Only fresh patch inputs permit replacing outdated attachments. This
+      // never carries a review over to the new assessment.
+      canReviseEvidence:current&&Number(revision)<32,
       bundle:exact,plan:draft.plan,critique:{...draft.critique,assessment:findings},pr:draft.pr,
       sourceChecks:evidence.sourceChecks,ci:evidence.ci,release:evidence.release,verification:'supplied_snapshots_only',
       ...(proof?{proof:{...proof,current:isCurrent&&proof.assessmentDigest===assessmentDigest}}:isCurrent?{reviewDigest}:{}),
@@ -382,6 +385,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     }
     const revision=String(Number(prior.revision)+1);
     if(op==='delivery.update'){
+      currentPatch();
       const attachments={
         policy:replace(a.policyFileId,prior.attachments.policy,'decision',readPolicy),
         ci:replace(a.ciFileId,prior.attachments.ci,'ci',readCI),

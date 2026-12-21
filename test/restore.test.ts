@@ -237,9 +237,10 @@ test('rotation keeps private source bytes but cannot restore learning consent, o
   const text='// private change\r\n// preserved e\u0301';
   await call('file.saveDraft',{...file,baseDigest,expectedRevision:'0',expectedTaskRevision:'1',text});
   const schedule={hour:9,quietStart:20,quietEnd:7,onCall:true};
-  const settings=await call('preference.configure',{learning:true,patternLearning:true,schedule,expectedRevision:'0'});
+  const settings=await call('preference.configure',{learning:true,patternLearning:true,nextStepLearning:true,schedule,expectedRevision:'0'});
   await call('guide.template.save',{...scope,expectedTaskRevision:'1',name:'Find errors',
     steps:[{target:'attached.logs',parameter:'service',service:'media',level:'error',expectedOutcome:'logs.matches.v1'}]});
+  assert.equal(registry.db.prepare('SELECT count(*) n FROM private_step_events').get()?.n,1);
   assert.equal(registry.db.prepare('SELECT count(*) n FROM private_patterns').get()?.n,1);
   await call('preference.observe',{...scope,style:'compact',expectedRevision:settings.revision,expectedTaskRevision:'1'});
   assert.equal(registry.db.prepare('SELECT count(*) n FROM private_choices').get()?.n,1);
@@ -255,6 +256,9 @@ test('rotation keeps private source bytes but cannot restore learning consent, o
   assert.equal(prefs.learning,false);
   assert.equal(prefs.schedule,null);
   assert.ok(!prefs.patternLearning);
+  assert.ok(!prefs.nextStepLearning);
+  for(const table of ['private_step_events','private_step_hidden','private_step_consent'])
+    assert.equal(next.db.prepare('SELECT count(*) n FROM '+table).get()?.n,0);
   assert.equal(next.db.prepare('SELECT count(*) n FROM private_patterns').get()?.n,0);
   assert.equal(next.db.prepare('SELECT count(*) n FROM pattern_consent').get()?.n,0);
   assert.equal(next.db.prepare('SELECT count(*) n FROM private_choices').get()?.n,0);

@@ -7,7 +7,7 @@ import {planFields,previewPlan,progressView,cardView} from './engineering.js';
 import {openJourney} from './journey.js';
 import {TeamBoard} from './board.js';
 import {AdaptiveWorkspace} from './adaptive.js';
-import {preferencePanel,preferenceFields,preferenceNotice,evidenceControls,taskEvidenceNotice} from './preferences.js';
+import {preferencePanel,preferenceFields,preferenceNotice,evidenceControls,taskEvidenceNotice,taskNextStepNotice} from './preferences.js';
 
 const $=selector=>document.querySelector(selector);
 const view=$('#view'), sheet=$('#sheet');
@@ -38,11 +38,13 @@ function note(message){
 const error=e=>note(e.message||'The action failed. Refresh to inspect the saved state.');
 async function api(path,body={},reviewedRevision,signal){
   const audio=path==='transcribe';
+  const afterChange=path==='workspace'?watchTaskChange(body):undefined;
   const r=await fetch('/api/'+path,{method:'POST',headers:{'content-type':audio?'audio/wav':'application/json','x-rig-session':key,...((reviewedRevision||mode.revision)?{'x-rig-revision':reviewedRevision||mode.revision}:{})},
     body:audio?body:JSON.stringify(body),signal});
   if(r.ok&&path==='speak')return r.blob();
   const result=await r.json();
   if(!r.ok)throw Object.assign(Error(result.error),{accessLost:result.code==='ACCESS_LOST'});
+  afterChange?.(result);
   return result;
 }
 let conversation,audioEpoch=0,interruptions=false;
@@ -227,6 +229,7 @@ function lockWorkspace(reason){
   error(reason);
 }
 function clearTask(){
+  cancelStepRead();
   adaptive.close(false);
   resetChat();hits=[];investigation=undefined;task=sessionId=paper=checkpoint=checkpointDraft=documentDraft=flow=policy=check=lab=series=undefined;
   askPanel=false;editorTarget=undefined;filesAvailable=false;fileId=fileLine=fileBasis=undefined;files.hide();
@@ -266,6 +269,7 @@ function setCheckpointDraft(next){
   checkpointDraft=own.find(d=>d.draftId===checkpointDraft?.draftId)||(own.length===1?own[0]:undefined);
 }
 async function refresh(){
+  const stepRead=cancelStepRead();
   const snapshot=await scoped('session.resume');
   const {checkpoint:next,listing,flows}=snapshot;
   filesAvailable=!!snapshot.files;
@@ -278,6 +282,7 @@ async function refresh(){
   }
   if(paper)await readPaper(paper.documentId);
   setCheckpointDraft(next);
+  if(stepRead!==stepEpoch)next.nextStepSuggestion=checkpoint?.nextStepSuggestion;
   checkpoint=next;task={...task,taskRevision:snapshot.taskRevision,checkpointRevision:snapshot.checkpointRevision};
   const latest=flows.drafts.find(f=>f.sessionId===sessionId&&!f.stale);
   if(flow?.draftId!==latest?.draftId||flow?.revision!==latest?.revision){
@@ -669,17 +674,69 @@ function availableTabs(){
   if(tab==='review')tabs.push(['review','Review','review']);
   return tabs;
 }
-let evidenceExpiry;
+let evidenceExpiry,stepTimer,stepEpoch=0;
+function cancelStepRead(){
+  clearTimeout(stepTimer);
+  return ++stepEpoch;
+}
+function learningSteps(){
+  return screen==='workspace'&&supportsPreferences(project)&&!project.detached&&task?.projectId===project.id&&
+    personal?.projectId===project.id&&personal.state.nextStepLearning===true&&!!sessionId&&!!checkpoint;
+}
+function activeNextStep(){
+  if(!learningSteps())return '';
+  return taskNextStepNotice(personal.state,checkpoint?.nextStepSuggestion,task.taskRevision,sessionId);
+}
+function watchTaskChange({op,projectId,input}){
+  if(!learningSteps()||projectId!==project.id||input?.contextId!==account.contextId)return;
+  // The daemon signals changes without exposing which pattern it saw.
+  const command=op==='assistant.commandConfirm',ids=command?input.focus:input;
+  if(ids?.sessionId!==sessionId||ids.taskId!==task.taskId||ids.workItemId!==task.workItemId)return;
+  const key=jobKey(),context=account.contextId,revision=task.taskRevision,preference=personal.state.revision;
+  const current=()=>learningSteps()&&context===account.contextId&&key===jobKey()&&
+    revision===task.taskRevision&&preference===personal.state.revision;
+  return result=>{
+    if(!current()||!(result.privateHintsChanged===true||result.recovered||command&&result.action?.phase==='committed'))return;
+    const epoch=cancelStepRead();
+    if(checkpoint.nextStepSuggestion){
+      delete checkpoint.nextStepSuggestion;
+      displayTaskEvidence();
+    }
+    // Never treat a recovered receipt as a new snapshot or replay the write.
+    stepTimer=setTimeout(async()=>{
+      if(epoch!==stepEpoch||!current())return;
+      try{
+        const fresh=await scoped('work.get');
+        if(epoch!==stepEpoch||!current()||fresh.taskId!==task.taskId||fresh.workItemId!==task.workItemId||
+          fresh.taskRevision!==revision||!taskNextStepNotice(personal.state,fresh.nextStepSuggestion,revision,sessionId))return;
+        checkpoint.nextStepSuggestion=fresh.nextStepSuggestion;
+        displayTaskEvidence();
+      }catch(e){
+        if(e.accessLost&&epoch===stepEpoch&&current())lockWorkspace(e);
+      }
+    },100);
+  };
+}
 function displayTaskEvidence(){
   clearTimeout(evidenceExpiry);
   view.querySelector('[data-task-evidence]')?.remove();
+  view.querySelector('[data-task-next-step]')?.remove();
   const head=view.querySelector('.uhead'),hint=checkpoint?.evidenceSuggestion;
+  if(!head)return;
   const prefs=personal?.projectId===project?.id?personal?.state:undefined;
   const message=taskEvidenceNotice(prefs,hint,task?.taskRevision);
-  if(!head||!message)return;
-  const detail=document.createElement('p');
-  detail.className='hint';detail.dataset.taskEvidence='';detail.textContent=message;head.append(detail);
-  evidenceExpiry=setTimeout(displayTaskEvidence,Math.min(2147483647,Math.max(1,hint.expiresAt-Date.now())));
+  const next=activeNextStep(),step=checkpoint?.nextStepSuggestion;
+  if(!message&&!next)return;
+  if(message){
+    const detail=document.createElement('p');
+    detail.className='hint';detail.dataset.taskEvidence='';detail.textContent=message;head.append(detail);
+  }
+  if(next){
+    head.insertAdjacentHTML('beforeend',`<p class="hint" data-task-next-step><strong>Suggested next step</strong> · ${esc(next)}
+      ${button('preference-dismiss-next-step','Dismiss this pattern','ubare','step:'+step.nextStepId)}</p>`);
+  }
+  const expires=Math.min(message?hint.expiresAt:Infinity,next?step.expiresAt:Infinity);
+  evidenceExpiry=setTimeout(displayTaskEvidence,Math.min(2147483647,Math.max(1,expires-Date.now())));
 }
 function workspace(){
   setScreen('workspace');editing=false;editorTarget=undefined;tempSelection=undefined;selected=-1;
@@ -1355,19 +1412,23 @@ function preferences(target,state){
   popup('Personal preferences',preferencePanel(target,state,task?.projectId===target.id&&!!sessionId));
 }
 async function preferenceAction(id,value){
-  const target=displayProject()||project;
+  const dismissStep=id==='preference-dismiss-next-step';
+  const target=dismissStep?project:displayProject()||project;
+  const hint=dismissStep?checkpoint?.nextStepSuggestion:undefined;
+  const original=dismissStep?jobKey():undefined;
   const state=await readPreferences(target);
   if(!state)throw Error('Open a local project to manage personal preferences.');
   const update=async(op,payload)=>{
     const next=await rpc(op,{expectedRevision:state.revision,...payload},target.id);
-    personal={projectId:target.id,state:next.revision?next:await readPreferences(target)};
+    personal={projectId:target.id,state:next.revision&&!next.recovered?next:await readPreferences(target)};
     displayTaskEvidence();return personal.state;
   };
   if(id==='preference-configure'){
     modal('Learning and briefings',preferenceFields(state),'Save preferences',async input=>{
       const learning=input.learning==='on';
       const schedule=input.scheduled==='on'?{hour:Number(input.hour),quietStart:Number(input.quietStart),quietEnd:Number(input.quietEnd),onCall:input.onCall==='on'}:null;
-      const next=await update('preference.configure',{learning,schedule,patternLearning:input.patternLearning==='on'});
+      const next=await update('preference.configure',{learning,schedule,patternLearning:input.patternLearning==='on',
+        nextStepLearning:input.nextStepLearning==='on'});
       sheet.close();preferences(target,next);
     });
     sheet.querySelector('[name=scheduled]').onchange=e=>{$('#preference-schedule').disabled=!e.target.checked};
@@ -1375,14 +1436,36 @@ async function preferenceAction(id,value){
   }
   if(id==='preference-forget'){
     if(!['history','setting','all'].includes(value))return;
-    if(!confirm(value==='all'?'Reset the private preferences for this project?':value==='history'?'Forget the private evidence choice history?':'Forget the saved project evidence style and clear its choice history?'))return preferences(target,state);
+    if(!confirm(value==='all'?'Reset the private preferences for this project?':value==='history'?'Forget private evidence choices, reviewed patterns and next-step history?':'Forget the saved project evidence style and clear its choice history?'))return preferences(target,state);
     return preferences(target,await update('preference.forget',{what:value}));
+  }
+  if(dismissStep){
+    if(!activeNextStep()||original!==jobKey()||hint!==checkpoint.nextStepSuggestion||value!=='step:'+hint.nextStepId)
+      return note('This suggestion changed. Reopen the task.');
+    const preserveEvidence=taskEvidenceNotice(state,checkpoint.evidenceSuggestion,task.taskRevision);
+    await update('preference.dismiss',{nextStepId:hint.nextStepId});
+    // The preference revision advanced. Fetch the independent evidence hint
+    // at that revision without replacing the checkpoint or any live editor.
+    if(preserveEvidence&&original===jobKey()){
+      try{
+        const current=await scoped('work.get');
+        if(original===jobKey()){
+          checkpoint={...checkpoint,evidenceSuggestion:current.evidenceSuggestion};
+          displayTaskEvidence();
+        }
+      }catch(e){
+        if(e.accessLost)throw e;
+        return note('Pattern dismissed. Reopen the task to refresh evidence suggestions.');
+      }
+    }
+    return note('Next-step pattern dismissed.');
   }
   if(id==='preference-dismiss')return preferences(target,await update('preference.dismiss',{}));
   if(id==='preference-apply'){
     if(!['compact','expanded'].includes(value)||!task||task.projectId!==target.id)throw Error('Open a task in this project before saving an evidence style.');
     const next=await scoped('assistant.keep',{expectedTaskRevision:task.taskRevision,expectedRevision:state.revision,style:value});
-    personal={projectId:target.id,state:next.revision?next:await readPreferences(target)};
+    personal={projectId:target.id,state:next.revision&&!next.recovered?next:await readPreferences(target)};
+    displayTaskEvidence();
     return preferences(target,personal.state);
   }
   return preferences(target,state);
@@ -1700,7 +1783,7 @@ async function action(id,i){
       };
       return openHit();
     }
-    case 'preferences':case 'preference-configure':case 'preference-forget':case 'preference-dismiss':case 'preference-apply':
+    case 'preferences':case 'preference-configure':case 'preference-forget':case 'preference-dismiss':case 'preference-dismiss-next-step':case 'preference-apply':
       return preferenceAction(id,i);
     case 'evidence-style':case 'evidence-keep':case 'evidence-forget':
     case 'engineering':case 'engineering-new':case 'engineering-start':case 'engineering-progress':case 'engineering-cancel':
@@ -1866,8 +1949,8 @@ async function handle(b){
     if(id==='send')return;
   }
   if(editing&&['comment','comment-selected'].includes(id)){note('Save the current revision before commenting.');return}
-  const keepFile=files.dirty&&!['focus','ask-side','record','send','silence','listen','clear','brief','triage','close','cancel'].includes(id);
-  const keepBefore=editing&&!['save','save-doc','discard','update-save','keep-checkpoint','keep-document','focus','ask-side',
+  const keepFile=files.dirty&&id!=='preference-dismiss-next-step'&&!['focus','ask-side','record','send','silence','listen','clear','brief','triage','close','cancel'].includes(id);
+  const keepBefore=editing&&id!=='preference-dismiss-next-step'&&!['save','save-doc','discard','update-save','keep-checkpoint','keep-document','focus','ask-side',
     'record','send','silence','listen','clear','brief','triage','conversation','close','cancel'].includes(id);
   if(editing&&((id==='update-save'&&$('#update')?.readOnly)||(id==='save'&&$('#unote')?.readOnly))){
     note('Save the field you were editing first.');return;

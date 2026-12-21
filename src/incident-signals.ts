@@ -67,7 +67,7 @@ function describe(s:Data){
   if(s.kind==='logs')return s.count+' '+s.pattern+' log events in '+s.windowSeconds+' s.';
   return 'Deployment '+s.deployment+' reported '+String(s.phase).replaceAll('_',' ')+'.';
 }
-export function assessSignals(rows:SignalReceipt[],now:number,pageAt:string){
+export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
   if(!rows.length)return;
   const key=(r:Data)=>r.at.slice(0,-1);
   const entries=rows.map(row=>{
@@ -89,15 +89,16 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt:string){
   const metric=reliable.find(e=>e.s.kind==='metrics');
   // The latest unambiguous metric can still describe only the period before
   // an acknowledgement or resolution, even inside the 15-minute local window.
-  const needsLaterMetric=metric!==undefined&&key(metric.s)<=pageAt.slice(0,-1);
+  const transition=pageAt?.slice(0,-1);
+  const needsLaterMetric=metric!==undefined&&transition!==undefined&&key(metric.s)<=transition;
   const logs=reliable.find(e=>e.s.kind==='logs');
   const release=reliable.find(e=>e.s.kind==='release');
   const notes:string[]=[];
   if(metric)notes.push(describe(metric.s));
   if(logs)notes.push(describe(logs.s));
   if(release)notes.push(describe(release.s));
-  if(metric){
-    const relation=key(metric.s)===pageAt.slice(0,-1)?'at the same time as':key(metric.s)<pageAt.slice(0,-1)?'before':'after';
+  if(metric&&transition!==undefined){
+    const relation=key(metric.s)===transition?'at the same time as':key(metric.s)<transition?'before':'after';
     notes.push('The measured window ended '+relation+' the latest provider transition.');
   }
   if(metric&&release){

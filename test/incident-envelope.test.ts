@@ -261,6 +261,28 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.equal((await observe(metric('conflict',1,2))).processed,1);
   assert.equal((await inspect()).providerHistory.assessment.telemetry.status,'conflict');
   assert.equal((await tasks()).length,5);
+  const known=new Set((await tasks()).map((row:Data)=>row.workItemId));
+  const skew=record('event05','resolved','10');
+  skew.event.occurred_at=ago(-60);
+  assert.equal((await deliver(skew,false,'north',metric('newer',1))).processed,2);
+  const north=(await tasks()).find((row:Data)=>!known.has(row.workItemId));
+  const readNorth=async()=>(await call('work.get',{workItemId:north.workItemId,taskId:north.taskId})).incoming.providerHistory;
+  const future=await readNorth();
+  assert.equal(future.assessment.latestReportedAt,undefined);
+  assert.match(future.assessment.handoff,/clock/);
+  assert.doesNotMatch(JSON.stringify(future.assessment),/latest provider transition|before closing/);
+  assert.equal(future.assessment.telemetry.timeline.length,1);
+  const reopen=record('event06','triggered','12');
+  reopen.event.occurred_at=ago(2);
+  assert.equal((await deliver(reopen,false,'north')).processed,1);
+  const current=await readNorth();
+  assert.equal(current.total,2);
+  assert.equal(Date.parse(current.assessment.latestReportedAt),Date.parse(reopen.event.occurred_at));
+  assert.equal(current.assessment.lateArrival,false);
+  assert.match(current.assessment.summary,/after the latest provider transition/);
+  assert.ok(current.assessment.evidenceFileIds.includes(future.observations[0].fileId));
+  assert.equal((await deliver(skew,false,'north',metric('newer',1))).enrollment.duplicates,2);
+  assert.equal((await readNorth()).total,2);
 });
 
 test('a single bounded lifecycle lease receives all reviewed types and stops automatically',{timeout:24000},async t=>{

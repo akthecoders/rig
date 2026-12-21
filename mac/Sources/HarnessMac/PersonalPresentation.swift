@@ -15,13 +15,14 @@ func privatePresentationProject(_ projects:[Record], id:String) -> Record? {
 }
 
 struct PersonalPresentationScope: Equatable {
-    let context, project, task, session, taskRevision: String
+    let context, project, workItem, task, session, taskRevision: String
 
     @MainActor init?(_ model:RigState) {
         guard model.selected, !model.context.isEmpty, model.capabilities.contains("preference.v1"),
               privatePresentationProject(model.projects,id:model.source) != nil else { return nil }
         context = model.context
         self.project = model.source
+        workItem = model.work.str("workItemId")
         task = model.work.str("taskId")
         session = model.session
         taskRevision = model.taskRevision
@@ -56,6 +57,7 @@ struct PersonalPresentationSnapshot {
     let revision: String
     let learning: Bool
     let patternLearning: Bool
+    let nextStepLearning: Bool
     let patterns: [String]
     let style: EvidencePresentation?
     let expiry: Date?
@@ -68,6 +70,7 @@ struct PersonalPresentationSnapshot {
         guard !revision.isEmpty, let learning = data["learning"] as? Bool else { throw BridgeError.failed }
         self.learning = learning
         patternLearning = data["patternLearning"] as? Bool == true
+        nextStepLearning = data["nextStepLearning"] as? Bool == true
         patterns = data.rows("patterns").compactMap { row in
             guard let kind = TeamPatternID(rawValue: row.str("patternId")) else { return nil }
             return "\(kind.label) · \(row.int("tasks")) tasks"
@@ -101,10 +104,15 @@ struct PersonalPresentationSnapshot {
 
 @MainActor @Observable
 final class PersonalPresentationState {
+    struct CheckpointRequest: Equatable {
+        let scope: PersonalPresentationScope
+        let generation: UUID
+    }
     private(set) var snapshot: PersonalPresentationSnapshot?
     private(set) var notice = ""
     private var scope: PersonalPresentationScope?
     private var generation = UUID()
+    private var checkpointGeneration = UUID()
     private var writing = false
 
     func clear() {
@@ -115,6 +123,52 @@ final class PersonalPresentationState {
     func current(_ model:RigState) -> PersonalPresentationSnapshot? {
         guard let scope, scope == PersonalPresentationScope(model) else { return nil }
         return snapshot
+    }
+
+    func checkpointRequest(_ model:RigState) -> CheckpointRequest? {
+        guard let target = PersonalPresentationScope(model), !target.workItem.isEmpty, !target.task.isEmpty,
+              !target.taskRevision.isEmpty, !model.checkpoint.str("checkpointRevision").isEmpty,
+              model.checkpoint.str("workItemId") == target.workItem, model.checkpoint.str("taskId") == target.task,
+              model.checkpoint.str("taskRevision") == target.taskRevision else { return nil }
+        return CheckpointRequest(scope:target,generation:checkpointGeneration)
+    }
+
+    func invalidateSuggestions(_ model:RigState) {
+        if model.checkpoint["nextStepSuggestion"] != nil { model.checkpoint["nextStepSuggestion"] = nil }
+        checkpointGeneration = UUID()
+    }
+
+    // Run only while the checkpoint is visible. A missing suggestion still
+    // needs a first read after work in Files, Documents or another session.
+    func refreshCheckpoint(_ model:RigState, request:CheckpointRequest) async -> Bool {
+        func active() -> Bool { !Task.isCancelled && checkpointRequest(model) == request && !writing }
+        guard active() else { return false }
+        await refresh(model)
+        guard active() else { return false }
+        guard let settings = current(model), settings.nextStepLearning || settings.learning else {
+            if model.checkpoint["nextStepSuggestion"] != nil { model.checkpoint["nextStepSuggestion"] = nil }
+            if model.checkpoint["evidenceSuggestion"] != nil { model.checkpoint["evidenceSuggestion"] = nil }
+            return false
+        }
+        let target = request.scope, base = model.checkpoint.str("checkpointRevision"), token = generation
+        let fresh = try? await model.rpc("work.get",scoped:true)
+        guard active(), generation == token, current(model)?.revision == settings.revision else { return false }
+        guard model.checkpoint.str("checkpointRevision") == base else { return true }
+        // Do not replace the user's checkpoint, notes or draft base on a hint refresh.
+        let matches = fresh?.str("workItemId") == target.workItem && fresh?.str("taskId") == target.task &&
+            fresh?.str("taskRevision") == target.taskRevision && fresh?.str("checkpointRevision") == base
+        for field in ["evidenceSuggestion","nextStepSuggestion"] {
+            let next = field == "nextStepSuggestion"
+            let data = fresh?.obj(field) ?? [:]
+            let enabled = next ? settings.nextStepLearning && data.str("sessionId") == target.session : settings.learning
+            let hint = TaskSuggestionSnapshot.Hint(data,scope:target,now:.now)
+            if matches && enabled && hint?.revision == settings.revision {
+                if hint != TaskSuggestionSnapshot.Hint(model.checkpoint.obj(field),scope:target,now:.now) {
+                    model.checkpoint[field] = data
+                }
+            } else if model.checkpoint[field] != nil { model.checkpoint[field] = nil }
+        }
+        return settings.nextStepLearning || model.checkpoint["evidenceSuggestion"] != nil
     }
 
     func refresh(_ model:RigState) async {
@@ -151,6 +205,7 @@ final class PersonalPresentationState {
         } catch {
             if generation == token && PersonalPresentationScope(model) == target {
                 writing = false
+                invalidateSuggestions(model)
                 await refresh(model)
             }
             if (error as? RequestError)?.code == "NOT_AVAILABLE" {
@@ -160,6 +215,7 @@ final class PersonalPresentationState {
         }
         guard generation == token, PersonalPresentationScope(model) == target else { throw CancellationError() }
         writing = false
+        invalidateSuggestions(model)
         if response["learning"] is Bool {
             snapshot = try PersonalPresentationSnapshot(response)
             notice = ""
@@ -169,17 +225,35 @@ final class PersonalPresentationState {
         }
     }
 
-    func configure(_ model:RigState,revision:String,learning:Bool,patternLearning:Bool,schedule:PresentationSchedule?) async throws {
-        let scheduleValue: Any
-        if let schedule { scheduleValue = schedule.record }
-        else { scheduleValue = NSNull() }
-        try await change("preference.configure",model:model,payload:["learning":learning,"patternLearning":patternLearning,"schedule":scheduleValue],revision:revision)
+    func configure(_ model:RigState,revision:String,learning:Bool,patternLearning:Bool,nextStepLearning:Bool,schedule:PresentationSchedule?) async throws {
+        guard let settings = current(model), settings.revision == revision else {
+            throw RequestError(code:"STALE_REVISION",reason:"Preferences changed. Refresh and review the current settings.")
+        }
+        // Send only the edited choices. Disabling a learning option erases its history.
+        var changes: Record = [:]
+        if settings.learning != learning { changes["learning"] = learning }
+        if settings.patternLearning != patternLearning { changes["patternLearning"] = patternLearning }
+        if settings.nextStepLearning != nextStepLearning { changes["nextStepLearning"] = nextStepLearning }
+        if settings.schedule != schedule {
+            if let schedule { changes["schedule"] = schedule.record }
+            else { changes["schedule"] = NSNull() }
+        }
+        guard !changes.isEmpty else { return }
+        try await change("preference.configure",model:model,payload:changes,revision:revision)
     }
     func forget(_ model:RigState,what:String,revision:String) async throws {
         try await change("preference.forget",model:model,payload:["what":what],revision:revision)
     }
     func dismiss(_ model:RigState,revision:String) async throws {
         try await change("preference.dismiss",model:model,payload:[:],revision:revision)
+    }
+    func dismissNextStep(_ model:RigState,scope target:PersonalPresentationScope,hint:TaskSuggestionSnapshot.Hint) async throws {
+        // A pending draft save may finish between the click and this action.
+        guard let latest = TaskSuggestionSnapshot(model), latest.scope == target, latest.nextStep == hint,
+              !hint.nextStepId.isEmpty, current(model)?.nextStepLearning == true else {
+            throw CancellationError()
+        }
+        try await change("preference.dismiss",model:model,payload:["nextStepId":hint.nextStepId],revision:hint.revision)
     }
     func keep(_ style:EvidencePresentation,model:RigState,revision:String) async throws {
         try await change("assistant.keep",model:model,payload:["style":style.rawValue],revision:revision,taskScoped:true)
@@ -209,6 +283,7 @@ struct PersonalPresentationView: View {
     @State private var editRevision = ""
     @State private var learning = false
     @State private var patternLearning = false
+    @State private var nextStepLearning = false
     @State private var scheduled = false
     @State private var schedule = PresentationSchedule()
     @State private var forgetting: Forget?
@@ -237,6 +312,12 @@ struct PersonalPresentationView: View {
                         Divider()
                         Text("Learning and briefings").font(.headline)
                         Toggle("Learn from my explicit evidence choices",isOn:$learning).toggleStyle(.checkbox)
+                        VStack(alignment:.leading,spacing:4) {
+                            Toggle("Suggest next steps from my completed actions",isOn:$nextStepLearning)
+                                .toggleStyle(.checkbox).accessibilityIdentifier("rig.preferences.nextStepLearning")
+                            Text("Rig remembers only completed action categories and their order in this private project, on this device for up to 30 days. Turning this off and saving clears that history.")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        }
                         Toggle("Count reviewed workflows privately for 30 days",isOn:$patternLearning).toggleStyle(.checkbox)
                         if patternLearning {
                             Text("Shown after three distinct tasks. Sharing a pattern on a team board is a separate decision.").font(.caption)
@@ -254,12 +335,15 @@ struct PersonalPresentationView: View {
                         if editRevision == settings.revision {
                             Button("Save preferences") {
                                 let revision = editRevision, learning = learning, patternLearning = patternLearning, schedule = editedSchedule
+                                let nextStepLearning = nextStepLearning
                                 model.run {
-                                    try await state.configure(model,revision:revision,learning:learning,patternLearning:patternLearning,schedule:schedule)
+                                    try await state.configure(model,revision:revision,learning:learning,patternLearning:patternLearning,
+                                                              nextStepLearning:nextStepLearning,schedule:schedule)
                                     if let latest = state.current(model) { adopt(latest) }
                                 }
                             }.buttonStyle(.borderedProminent)
-                                .disabled(learning == settings.learning && patternLearning == settings.patternLearning && editedSchedule == settings.schedule)
+                                .disabled(learning == settings.learning && patternLearning == settings.patternLearning &&
+                                          nextStepLearning == settings.nextStepLearning && editedSchedule == settings.schedule)
                         } else {
                             Button("Load current settings") { adopt(settings) }
                         }
@@ -280,6 +364,7 @@ struct PersonalPresentationView: View {
             }
         }.padding(24).frame(width:580,height:525)
             .disabled(model.runningAction).interactiveDismissDisabled(model.runningAction)
+            .onChange(of:PersonalPresentationScope(model)) { _,_ in close() }
             .confirmationDialog(forgetting?.label ?? "Forget preferences",isPresented:Binding(
                 get:{ forgetting != nil },set:{ if !$0 { forgetting = nil } }),titleVisibility:.visible,presenting:forgetting) { choice in
                     Button("Forget",role:.destructive) {
@@ -296,6 +381,7 @@ struct PersonalPresentationView: View {
         editRevision = settings.revision
         learning = settings.learning
         patternLearning = settings.patternLearning
+        nextStepLearning = settings.nextStepLearning
         scheduled = settings.schedule != nil
         schedule = settings.schedule ?? PresentationSchedule()
     }

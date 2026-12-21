@@ -256,3 +256,49 @@ func privateSourceRecovery() async throws {
         try #require(try FileManager.default.contentsOfDirectory(atPath:checkout) == ["boundary.ts"])
     }
 }
+
+@MainActor
+@Test(.enabled(if:ProcessInfo.processInfo.environment["RIG_MAC_TEST"]=="1"))
+func learnsNextStepFromPrivateActions() async throws {
+    try await withTimingProfile { model in
+        let dir = URL(fileURLWithPath:"/private/tmp/rig-workshop-\(UUID().uuidString)",isDirectory:true)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let project = try await model.rpc("project.add",["name":"Workshop","root":dir.path]).str("id")
+        try await model.refresh()
+        let personal = model.sourceFiles.presentation
+        for i in 1...4 {
+            try await model.create("Venue \(i)", "Check availability", "local", project)
+            try #require(model.selected && model.source == project)
+            if i == 1 {
+                await personal.refresh(model)
+                let initial = try #require(personal.current(model))
+                #expect(!initial.nextStepLearning)
+                try await personal.configure(model,revision:initial.revision,learning:false,patternLearning:false,
+                                             nextStepLearning:true,schedule:nil)
+            }
+            let before = try #require(personal.checkpointRequest(model))
+            try await model.rpc("goal.open",["expectedTaskRevision":model.taskRevision,"outcome":"Review room capacity"],scoped:true)
+            let after = try #require(personal.checkpointRequest(model))
+            #expect(after != before)
+            if i < 4 {
+                try await model.rpc("document.create",["title":"Venue notes","expectedRevision":"0"],scoped:true)
+            } else {
+                model.next = "Preserve this private edit"
+                model.dirtyNote = true
+                let active = await personal.refreshCheckpoint(model,request:after)
+                #expect(active)
+                let hints = try #require(TaskSuggestionSnapshot(model))
+                let hint = try #require(hints.nextStep)
+                #expect(hint.suggestion.contains("create a document"))
+                #expect(hint.reason.contains("3 of 3"))
+                #expect(TaskSuggestionSnapshot(model,now:hint.expiry) == nil)
+                try await personal.dismissNextStep(model,scope:hints.scope,hint:hint)
+                #expect(TaskSuggestionSnapshot(model) == nil)
+                #expect(model.dirtyNote && model.next == "Preserve this private edit")
+                let listing = try await model.rpc("document.list",scoped:true)
+                #expect(listing.rows("documents").isEmpty)
+            }
+        }
+    }
+}

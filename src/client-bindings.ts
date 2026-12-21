@@ -40,7 +40,10 @@ function group(scope:string, specification:string){
   }
 }
 group('Rig for Mac',String.raw`
-rig.checkpoint.evidenceSuggestion = @view preference.list
+rig.checkpoint.evidenceSuggestion = @view preference.list work.get
+rig.checkpoint.nextStepSuggestion = @view preference.list work.get
+rig.checkpoint.dismissNextStep = preference.dismiss preference.list work.get
+rig.preferences.nextStepLearning = @form preference.configure
 rig.voiceWork.connectedConsent = @workChat
 rig.voiceWork.start = @playback @provider assistant.drive assistant.voiceConfirm
 rig.voiceWork.end = @playback assistant.endDrive
@@ -122,6 +125,7 @@ evidence-style = preference.observe
 evidence-keep preference-apply = assistant.keep
 preference-configure = preference.configure
 preference-dismiss = preference.dismiss
+preference-dismiss-next-step = preference.list preference.dismiss work.get
 research-review = research.review research.check
 research-select = @provider research.select research.check
 research-cancel = @form

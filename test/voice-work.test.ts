@@ -216,6 +216,13 @@ test('incident, monitoring, planning and testing use attached evidence and repor
   assert.match(investigate.detail??investigate.summary,/latency|ci\.log/i);
   await confirm(await say('Run prepared investigation'));
   assert.match((await say('Show investigation status')).summary,/investigation|evidence|local|completed|running/i);
+  await say('Prepare local investigation');
+  assert.match((await say('Show investigation status')).summary,/local read plan is ready/i);
+  const mismatch=await say('Run incident investigation');
+  assert.ok(!mismatch.review);
+  assert.match(mismatch.summary,/no matching prepared/i);
+  await rpc('file.import',{...view.focus,name:'later.md',kind:'decision',text:'Recheck the estimates.'});
+  assert.match((await say('Show investigation status')).summary,/expired|changed/i);
 });
 
 test('spoken reviews spell out code, page over long changes and reject changed drafts and replay',async t=>{
@@ -257,4 +264,65 @@ test('native focus requests are bound to a rendered task and cannot carry an ear
   assert.match((await say('describe the screen')).summary,/Focus mode is on/);
   view.workspace=false;
   await assert.rejects(say('enter focus mode'));
+});
+
+test('spoken next-step hints use only this session and never invoke a model or create the suggested document',async t=>{
+  const {rpc,say,create,view,calls}=await fixture(t);
+  await create('Create a task named Plan the workshop');
+  assert.match((await say('What do I usually do next?')).summary,/no current private/i);
+  await rpc('preference.configure',{expectedRevision:'0',nextStepLearning:true});
+  const open=(scope:Data)=>rpc('goal.open',{...scope,expectedTaskRevision:'1',outcome:'Check availability'});
+  for(let i=0;i<3;i++){
+    const {workItemId}=await rpc('work.create',{title:'Seminar '+i,kind:'local'});
+    const {taskId}=await rpc('task.create',{workItemId,objective:'Compare rooms',target:'checkout',expectedRevision:'1'});
+    const {sessionId}=await rpc('session.open',{taskId,workItemId});
+    const scope={workItemId,taskId,sessionId};
+    await open(scope);
+    await rpc('document.create',{...scope,title:'Summary',expectedRevision:'0'});
+  }
+  await open(view.focus);
+  const hint=await say('What do I usually do next?');
+  assert.match(hint.summary,/create a document.*3 of 3/i);
+  assert.ok(!hint.review);
+  assert.equal((await rpc('document.list',view.focus)).documents.length,0);
+  await rpc('preference.configure',{expectedRevision:'1',nextStepLearning:false});
+  assert.match((await say('Read me my suggested next step')).summary,/no current private/i);
+  assert.deepEqual(calls,[]);
+});
+
+test('spoken ordinals follow the offered goal through reordering and fail closed on a changed revision',async t=>{
+  const {rpc,say,view,create}=await fixture(t);
+  await create('Create a task named Workshop');
+  const open=(outcome:string)=>rpc('goal.open',{...view.focus,expectedTaskRevision:'1',outcome});
+  const first=await open('Plan the morning');
+  assert.match((await say('Show goals')).detail,/Plan the morning/);
+  await open('Plan the evening');
+  assert.match((await say('Show goal one')).summary,/Plan the morning/);
+  await rpc('goal.revise',{...view.focus,goalId:first.goalId,expectedRevision:first.revision,outcome:'Changed in another client'});
+  const refresh=await say('Show goal one');
+  assert.match(refresh.summary,/changed/);
+  assert.ok(!refresh.review);
+  assert.match((await say('Show goal one')).summary,/Plan the evening/);
+});
+
+test('voice delivery evidence excludes unrelated green logs and unrelated project metrics',async t=>{
+  const {rpc,create,say,view}=await fixture(t);
+  await create('Create a task named Review');
+  const save=(name:string,kind:string,text:string)=>rpc('file.import',{...view.focus,name,kind,text});
+  const {fileId}=await save('prices.js','source','export const cost=1;');
+  const {baseDigest}=await rpc('file.open',{...view.focus,fileId});
+  const edit={...view.focus,expectedTaskRevision:'1'};
+  const change=(expectedRevision:string,text:string)=>rpc('file.saveDraft',{...edit,fileId,baseDigest,expectedRevision,text});
+  await change('0','export const cost=2;');
+  await save('success.log','ci','23415 tests passed');
+  await save('other.json','metrics','{"p95":9831,"unit":"ms"}');
+  await rpc('delivery.prepare',{...edit,repository:'fictional/pricing',base:'main',head:'price-adjust',fileIds:[fileId],
+    plan:{summary:'Update the price.',risks:['Rounding'],checks:['Check cents']},
+    critique:{findings:[],openQuestions:['Price ranges?']},pr:{title:'Price update',body:'Check units',rollback:'Revert the amount'}});
+  await change('1','export const cost=3;');
+  for(const command of ['Show test evidence','Show monitoring status']){
+    const result=await say(command);
+    assert.doesNotMatch(JSON.stringify(result),/23415|9831/);
+    assert.match(result.summary+' '+result.detail,/stale|missing|unavailable/i);
+  }
 });

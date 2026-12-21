@@ -1,5 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {isRecord, type Data} from './contracts.ts';
+import {nextStepSuggestion} from './next-step.ts';
 import {sensitive} from './local-search.ts';
 
 type Question = 'status'|'next'|'blocker'|'objective'|'tried'|'open'|'checkpoint';
@@ -189,6 +190,11 @@ export function navigationRequest(input:string,surface?:'web'|'mac'){
   return targets.get(match[1]);
 }
 
+export function asksForSuggestion(command:string){
+  return /^what do i (?:usually|normally|typically) do next(?: here| in this (?:task|project))?$/.test(command)||
+    /^(?:what(?:'s| is)|(?:show|read|tell|give)(?: me)?) (?:my |the )?(?:private |personal |learned )?(?:next[ -]step suggestion|suggested next step|usual next step)$/.test(command);
+}
+
 export function contextualRoute(input:string,scope:Scope){
   const prompt=normalize(input);
   const text=prompt.replace(/^(?:(?:can|could|would) you )?(?:tell me|show me) (?:please )?(?=(?:what|where|why|who|which|how|if) )/,'')
@@ -204,6 +210,13 @@ export function contextualRoute(input:string,scope:Scope){
   if(/^(?:where (?:is|are)|how (?:do|can) i (?:open|use)|can you (?:control|see)) (?:the |my )?(?:screen|browser|desktop|offline browser|built.in browser|guide(?: and act)?|screen control)$/.test(text))
     return reply('In Rig for Mac, open a local task in Workspace. Guide & Act can highlight a control or request one navigation step. The offline browser is for practice pages only.');
   const focused=scope.focus?scope.rows.find(row=>sameTask(row,scope.focus!)):undefined;
+  if(asksForSuggestion(text)){
+    const focus=scope.focus;
+    if(!focused||!focus||!scope.privateAccess(focus.projectId))return reply('Open a private task to check for a next-step suggestion.');
+    const hint=nextStepSuggestion(scope.db,focus.projectId,scope.actor,focus);
+    return reply(hint?'Private suggestion. '+hint.suggestion+' '+hint.reason:
+      'There is no current private next-step suggestion for this task session.');
+  }
   if(/^(?:what (?:can|do) you see(?: here| on (?:my|the) screen)?|what (?:am i looking at|is (?:on (?:my|the) screen|open|this screen))|which (?:tab|panel) (?:is open|am i in))$/.test(text)){
     if(!focused)return reply('I can see the work available in Rig. Open a task to give me its context.');
     return reply('You have '+title(focused)+' open in '+projectName(focused.projectName)+

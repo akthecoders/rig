@@ -3,7 +3,7 @@ import {digest,fail,id,isRecord,only,stale,textField,type Data} from './contract
 import {reads as readOps,reviewed as writeOps} from './action-registry.ts';
 import {routeCommand} from './route-command.ts';
 import {changes} from './operations.ts';
-import {navigationRequest,switchRequest} from './assistant-context.ts';
+import {asksForSuggestion,navigationRequest,switchRequest} from './assistant-context.ts';
 import {observation,inspectScreen,selectionCommand,panelNames} from './observed-screen.ts';
 import {artifacts} from './voice-work-artifacts.ts';
 import {analysis} from './voice-work-analysis.ts';
@@ -62,7 +62,7 @@ const spokenName=(name:string)=>normalize(name).replace(/[-–—.,_·]/g,' ').r
 const nativePanels=new Set(['overview','checkpoint','documents','sources','files','activity']);
 const help=[
   'Workspace · Enter focus mode, exit focus mode, list projects, create project named Cedar, open project Cedar, list tasks, resume DEV 284, next tab, what is on screen?',
-  'Work · Create a feature called retry policy, create incident named slow delivery, set next step to check the logs, what is blocking me?',
+  'Work · Create a feature called retry policy, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
   'Analysis · Plan how to verify retries, show my plan, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show test evidence, review delivery, show delivery diff, record private review for delivery one.',
   'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
@@ -173,6 +173,19 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
     if(list.length>1)return present(list,state);
     if(index>=0)return {summary:'I need a current task list. Say list tasks.'};
   }
+}
+
+async function nextStepHint(w:VoiceWork,task?:Data):Promise<VoiceResult>{
+  if(!task)return {summary:'Open a private task to check for a next-step suggestion.'};
+  // The scoped read computes a hint only while private learning is enabled.
+  const snapshot=await w.call('work.get');
+  const hint=snapshot.nextStepSuggestion;
+  if(snapshot.taskId!==task.taskId||snapshot.workItemId!==task.workItemId||snapshot.taskRevision!==task.taskRevision||
+     !isRecord(hint)||hint.version!==1||hint.sessionId!==w.focus.sessionId||!hint.taskRevision||hint.taskRevision!==snapshot.taskRevision||
+     !Number.isSafeInteger(hint.expiresAt)||hint.expiresAt<=Date.now()||
+     ![hint.nextStepId,hint.suggestion,hint.reason].every(value=>typeof value==='string'&&value.trim()))
+    return {summary:'There is no current private next-step suggestion for this task session.'};
+  return {summary:'Private suggestion. '+hint.suggestion+' '+hint.reason};
 }
 
 async function notes(w:VoiceWork):Promise<VoiceResult|undefined>{
@@ -376,6 +389,11 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       }
     };
     const handle=async(work:VoiceWork)=>{
+      if(asksForSuggestion(work.command)){
+        // Keep learned actions out of replay and subsequent model context.
+        repeatable=false;
+        return nextStepHint(work,task);
+      }
       const route=await routeCommand(work,models.settings);
       if(route)return route;
       const navigation=await selectionCommand(work)??await navigate(work,env,task);

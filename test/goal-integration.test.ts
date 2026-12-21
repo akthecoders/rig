@@ -574,8 +574,21 @@ test('draft to reversal rehearsal, supplied CI and release evidence, no worker o
   assert.equal(observed.release.status,'reported_degraded');
   const reviewed=await call('delivery.review',{...key,expectedRevision:observed.revision,reviewDigest:observed.reviewDigest});
   assert.deepEqual(reviewed.proof.effects,[]);
+  const receipt=await call('file.open',{...scope,fileId:ciFileId});
+  await call('file.replace',{...scope,fileId:ciFileId,expectedRevision:receipt.revision,baseDigest:receipt.baseDigest,text:receipt.base+' '});
+  const obsolete=await call('delivery.get',{...scope,deliveryId:d.deliveryId});
+  assert.equal(obsolete.status,'stale');
+  assert.equal(obsolete.canReviseEvidence,true);
+  assert.equal(obsolete.reviewDigest,undefined);
+  const amended=await call('delivery.update',{...key,expectedRevision:reviewed.revision,ciFileId});
+  assert.equal(amended.status,'draft');
+  assert.equal(amended.proof,undefined);
+  assert.ok(amended.reviewDigest);
   await call('file.saveDraft',{...draft,expectedRevision:'1',text:'let budget=6;'});
-  assert.equal((await call('delivery.get',{...scope,deliveryId:d.deliveryId})).status,'stale');
+  const outdated=await call('delivery.get',{...scope,deliveryId:d.deliveryId});
+  assert.equal(outdated.status,'stale');
+  assert.equal(outdated.canReviseEvidence,false);
+  await assert.rejects(call('delivery.update',{...key,expectedRevision:amended.revision,ciFileId}),{status:409});
   await assert.rejects(call('delivery.manifest',{...key,expectedRevision:reviewed.revision,policy}));
 });
 
@@ -872,6 +885,29 @@ test('controlled review ledger explains a missing response and a conflicting rep
   assert.equal(match.ci.status,'reported_pass');
   assert.equal(match.ci.branchTips.status,'reported_match');
   assert.equal(match.forge.submissionAllowed,false);
+  const artifact='sha256:'+digest('package-22');
+  const releaseFileId=await write('package-release',{schemaVersion:1,repository,head,headDigest:d.bundle.headDigest,
+    service:'queue',environment:'preview',start:observedAt-60000,end:observedAt,artifact,deployment:'d2',
+    control:{artifact:'v1',deployment:'d1'},baseline:{artifact:'v1',deployment:'d0',start:observedAt-120000,end:observedAt-60000},
+    commit:target.headCommit,build:'pkg2',objectives:[{name:'duration',direction:'atMost',limit:90,maxRegression:10}]},'release');
+  const buildAttempt=(attempt:number,result='passed')=>({name:'package',jobId:'producer',attempt,runId:'pkg'+attempt,result,
+    receipt:'receipt-'+attempt,headCommit:target.headCommit,observedAt});
+  const lineage=async(name:string,extra:ReturnType<typeof buildAttempt>[])=>{
+    const inventory=[job,...extra.map(({name,jobId,attempt})=>({name,jobId,attempt}))];
+    const pipelineFileId=await write(name,{...pipeline,inventory,attempts:[...pipeline.attempts,...extra],
+      build:{id:'pkg2',artifact,receipt:'receipt-2'}},'ci');
+    const result=await check({pipelineFileId,releaseFileId});
+    assert.equal(result.ci.status,'reported_pass');
+    return result.release;
+  };
+  const pair=[buildAttempt(1,'failed'),buildAttempt(2)];
+  assert.equal((await lineage('successful-package',pair)).lineage.artifact,artifact);
+  for(const [name,extra] of [['gap',[pair[1]]],['superseded',[...pair,buildAttempt(3,'failed')]],
+    ['different-identity',[{...pair[0],jobId:'other'},pair[1]]]] as const){
+    const release=await lineage('package-'+name,[...extra]);
+    assert.equal(release.status,'unknown');
+    assert.equal(release.lineage,undefined);
+  }
   const unbound=await withRefs('head-only',branchTips,3,pipelineFileId);
   assert.equal(unbound.ci.status,'incomplete');
   const advancedBase={...target,baseCommit:'f'.repeat(40)};

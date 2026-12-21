@@ -13,6 +13,9 @@ test('offline worker review commits to the installed bundle and independent repo
   const inventory=workerManifest();
   assert.equal(inventory.executionAllowed,false);
   assert.equal(inventory.trustInstalled,false);
+  assert.equal(inventory.rootStatus,'no-compiled-roots');
+  assert.equal(inventory.checkoutPackage,process.platform!=='linux'?'linux-required':
+    inventory.build.native.checkoutBrokerSha256?'present':'broker-missing');
   assert.match(inventory.build.buildDigest,/^[a-f0-9]{64}$/);
   assert.doesNotMatch(JSON.stringify(inventory),/\/Users\/|node_modules|\/home\/|credential/);
   const key=()=>{
@@ -28,6 +31,8 @@ test('offline worker review commits to the installed bundle and independent repo
   const identified=inspectWorker(setup) as Data;
   assert.equal(identified.subjectDigest,digest(identified.subject));
   assert.equal(identified.executionAllowed,false);
+  assert.equal(identified.rootStatus,inventory.rootStatus);
+  assert.throws(()=>inspectWorker({...setup,rootStatus:'public-pins-match'}));
   const observedAt=Date.now();
   const reports={observedAt,checks:inventory.controls.map(control=>{
     const bytes=Buffer.from('Fictional shape only. No measurement. '+control);
@@ -49,7 +54,8 @@ test('offline worker review commits to the installed bundle and independent repo
     env:{},input:JSON.stringify(input),encoding:'utf8',timeout:15000});
   assert.equal(response.status,0,response.stderr);
   assert.ok(!response.stdout.includes(first.reportBase64));
-  const {signingBytes,statement,reviewEvidence,executionAllowed}=JSON.parse(response.stdout);
+  const {signingBytes,statement,reviewEvidence,executionAllowed,rootStatus}=JSON.parse(response.stdout);
+  assert.equal(rootStatus,inventory.rootStatus);
   assert.equal(executionAllowed,false);
   assert.deepEqual(reviewEvidence,manifest);
   assert.equal(statement.reviewEvidenceDigest,reviewCommitment(manifest,identified.subject,1,observedAt));
@@ -58,6 +64,7 @@ test('offline worker review commits to the installed bundle and independent repo
     ownerSignature:owner.sign(signingBytes.owner),independentSignature:reviewer.sign(signingBytes.independent)};
   const query={...input,action:'verify',signatures};
   const checked=inspectWorker(query) as Data;
+  assert.equal(checked.rootStatus,inventory.rootStatus);
   assert.equal(checked.signaturesMatch,true);assert.equal(checked.trustInstalled,false);assert.equal(checked.executionAllowed,false);
   assert.throws(()=>inspectWorker({...query,signatures:{...signatures,ownerSpki:operator.public,
     ownerSignature:operator.sign(signingBytes.owner)}}));

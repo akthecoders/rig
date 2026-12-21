@@ -5,7 +5,7 @@ import {constants,closeSync,fstatSync,openSync,readSync} from 'node:fs';
 import {z} from 'zod';
 import {canonical,decodeIntegerRecord,digest,only,type Data} from '../src/contracts.ts';
 import {evidencePath,gateStatus} from '../src/isolation.ts';
-import {fixedJobSigningBytes,fixedJobSubject,reviewCommitment,reviewControls} from '../src/isolation/installation.ts';
+import {fixedJobSigningBytes,fixedJobSubject,reviewCommitment,reviewControls,reviewRoot} from '../src/isolation/installation.ts';
 import {reviewBuild} from '../src/isolation/review-build.ts';
 import {ensure,sha,supervisorDigest} from '../src/isolation/supervisor-policy.ts';
 import {privatePipe} from './private-pipe.ts';
@@ -37,7 +37,10 @@ function gateRecord(){
 export function workerManifest(){
   const build=reviewBuild(),gate=gateStatus();
   const measured=gate.state==='passed'?gateRecord():undefined;
-  return {...denied,build,supervisorDigest:supervisorDigest(),gate:gate.state,controls:reviewControls,
+  return {...denied,build,rootStatus:reviewRoot(),
+    checkoutPackage:build.platform!=='linux'?'linux-required':
+      build.native.checkoutBrokerSha256?'present':'broker-missing',
+    supervisorDigest:supervisorDigest(),gate:gate.state,controls:reviewControls,
     ...(measured&&hash.safeParse(measured.runtimeDigest).success&&
       {recorded:{runtimeDigest:measured.runtimeDigest,mode:measured.requestedMode,endpoint:measured.guest.endpoint}})};
 }
@@ -57,7 +60,7 @@ export function inspectWorker(input:Data){
   const subject=fixedJobSubject(actor,anchor);
   ensure(subject.buildDigest===buildDigest&&subject.supervisorDigest===supervisor&&operatorSpki!==reviewerSpki);
   const subjectDigest=digest(subject);
-  if(action==='identify')return {...denied,subject,subjectDigest,controls:reviewControls};
+  if(action==='identify')return {...denied,rootStatus:reviewRoot(target.installationId),subject,subjectDigest,controls:reviewControls};
   const {epoch,issuedAt,expiresAt}=input;
   const gate=gateRecord();
   ensure(gateStatus().state==='passed'&&gate.requestedMode==='tasks'&&gate.runtimeDigest===target.runtimeDigest&&
@@ -76,7 +79,7 @@ export function inspectWorker(input:Data){
   const statement={...subject,epoch,issuedAt,expiresAt,reviewEvidenceDigest};
   const owner=fixedJobSigningBytes(statement,'owner'),independent=fixedJobSigningBytes(statement,'independent');
   ensure(supervisorDigest()===supervisor&&Date.now()<expiresAt);
-  if(action==='prepare')return {...denied,statement,reviewEvidence,
+  if(action==='prepare')return {...denied,rootStatus:reviewRoot(target.installationId,epoch),statement,reviewEvidence,
     signingBytes:{owner:owner.toString('base64'),independent:independent.toString('base64')}};
   const {ownerSpki,independentSpki,ownerSignature,independentSignature}=input.signatures;
   only(input.signatures,'ownerSpki independentSpki ownerSignature independentSignature');
@@ -88,7 +91,7 @@ export function inspectWorker(input:Data){
   }
   const declaration={statement,ownerSignature,independentSignature};
   // A match to supplied public keys cannot install trust in the application.
-  return {...denied,signaturesMatch:true,signers:[sha(Buffer.from(ownerSpki,'base64')),sha(Buffer.from(independentSpki,'base64'))],
+  return {...denied,rootStatus:reviewRoot(target.installationId,epoch,{ownerSpki,independentSpki}),signaturesMatch:true,signers:[sha(Buffer.from(ownerSpki,'base64')),sha(Buffer.from(independentSpki,'base64'))],
     declaration:canonical(declaration),declarationDigest:digest(declaration),reviewEvidence};
 }
 

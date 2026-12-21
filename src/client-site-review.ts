@@ -92,7 +92,7 @@ export const reviewedClientSources:Readonly<Record<string,string>>={
   'scripts/private-pipe.ts':'d29ec695e0378edaa95c1c251695c42e05766097c515ac1f40f7229be07bd212',
   'scripts/provider-relay.ts':'d56feb883305a7d23f0ba8825a64ad748e647541cbdb873d6dc8d8a6533f0f76',
   'scripts/web.ts':'2bcf7ee4b6e47f8f1293bb8e47e14a864f5512958a5c6b06328378c4a41a3e0e',
-  'scripts/worker-review.ts':'943defe7c5222e157eb10c35bd61aa0b49128522bfa8ce005561138f5c31378f',
+  'scripts/worker-review.ts':'1de760f0fae4b57b2299ba2e73d940f51e777b505fb817c386ec62222bf2eabf',
   'server/failover-authority.ts':'0b4ee69b26af4e1eb46c5ed1fd0a20ce489e928c5d2b6c8825c4bac897007c18',
   'server/failover-operator.ts':'bae51b23447a255ec5ca319f359e70e65dfbe1b0b61cc214fad8454a9df99b34',
   'server/failover-session.ts':'1490def8952e7d9315ca66c4ce1105a25b7a5bcd1837bcefad69575d29da787a',

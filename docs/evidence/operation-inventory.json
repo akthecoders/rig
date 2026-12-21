@@ -21731,9 +21731,9 @@
             }
           ],
           "handlerSites": [
-            54,
-            60,
-            79
+            57,
+            63,
+            82
           ],
           "component": {
             "intent": "Prepare or inspect an inert installation",
@@ -21742,8 +21742,8 @@
             "automaticReplay": false
           },
           "handlerLines": 3,
-          "handlerDigest": "51ed6f5aa9d70741227409d9fa534ca82175f591428679c5217af1b5d690ff62",
-          "reviewedSourceDigest": "943defe7c5222e157eb10c35bd61aa0b49128522bfa8ce005561138f5c31378f"
+          "handlerDigest": "cb386f981ae70d8f7e8f424c1fe2a7447132c4a1b3cd75cdc334b058ab753f19",
+          "reviewedSourceDigest": "1de760f0fae4b57b2299ba2e73d940f51e777b505fb817c386ec62222bf2eabf"
         },
         {
           "path": "scripts/delivery-operator.ts",

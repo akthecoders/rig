@@ -11,6 +11,23 @@ import {ensure,sha,supervisorDigest} from './supervisor-policy.ts';
 
 type Root=Readonly<{installationId:string;epoch:number;ownerSpki:string;independentSpki:string}>;
 const roots:readonly Root[]=Object.freeze([]);
+// Read-only packaging diagnostics. Matching public pins does not attest a
+// declaration, inspect the journal, or prove the current host boundary.
+function uniqueRoot(id:string){
+  const matches=roots.filter(r=>r.installationId===id);
+  return matches.length===1?matches[0]:undefined;
+}
+export function reviewRoot(id?:string,epoch?:number,signers?:Pick<Root,'ownerSpki'|'independentSpki'>){
+  if(!roots.length)return 'no-compiled-roots';
+  if(id===undefined)return 'installation-required';
+  const root=uniqueRoot(id);
+  if(!root)return 'installation-unmatched';
+  if(epoch===undefined)return 'installation-listed';
+  if(root.epoch!==epoch)return 'epoch-unmatched';
+  if(!signers)return 'signatures-required';
+  return root.ownerSpki===signers.ownerSpki&&root.independentSpki===signers.independentSpki?
+    'public-pins-match':'signers-unmatched';
+}
 export const fixedEngineApi='/v1.49';
 
 // The two signers attest an external review of this *specific* execution
@@ -69,7 +86,7 @@ export function installationPolicy(config:Installation,anchor:string){
   // A policy is never supplied to the supervisor by a caller. The signed
   // grant store constructs its own against its witnessed identity.
   const {declaration,declarationCurrent}=config;
-  const root=roots.find(r=>r.installationId===config.installationId);
+  const root=uniqueRoot(config.installationId);
   if(!root||typeof declaration!=='string'||typeof declarationCurrent!=='function')return;
   try{
     ensure(declaration.length<=8192);

@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='4f8ffcd86dd90bb2c0b6017358e88cad889fc0be';
+export const revision='d567380647661e8b399bb7402fbf6caf18805f85';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -68,10 +68,10 @@ export const register=[
     'Reuse lessons on the training site and on reviewed offline copies. Map alternate pages and verify each highlight plus an optional independent visible result.',
     'A checked label on an offline copy only confirms what was displayed. Live website actions belong to F27.',
     'src/guide-templates.ts src/skills/ mac/Sources/HarnessMac/WebGuide.swift mac/Sources/HarnessMac/WebGuideImportedTeaching.swift mac/Sources/HarnessMac/ImportedLessonReplay.swift mac/Sources/HarnessMac/ImportedLessonOutcome.swift mac/Sources/HarnessMac/WebGuideImportedCanvas.swift mac/Sources/HarnessMac/WebGuideImportedPage.swift mac/Sources/HarnessMac/GuidePageReadReview.swift'),
-  row('F16',reason,'Knowledge and private learning','partial',
-    'Search private evidence, consult one approved connector, ask connected Chat about reviewed local passages and promote patterns under team policies.',
-    'Support a continuous question across permission boundaries and recheck stale evidence without sharing restricted sources.',
-    'src/research.ts src/research-connectors.ts src/research-resources.ts src/research-answer.ts src/research-evidence.ts src/skills/ src/preferences.ts server/team-patterns.ts src/controlled-research.ts'),
+  row('F16',reason,'Knowledge and private learning','built',
+    'Review private passages with Chat and learn local patterns. Carry a question through explicitly chosen team, organization and fictional service scopes on Web and Mac. Recheck earlier coverage and withdraw stale results.',
+    'Questions stay local. Earlier scopes contribute counts and warnings only. The final comparison uses fictional services. Live source coverage belongs to F28.',
+    'src/research.ts src/context/research-stages.ts ui/workspace/board.js mac/Sources/HarnessMac/ManagedResearch.swift src/research-connectors.ts src/research-resources.ts src/research-answer.ts src/research-evidence.ts src/skills/ src/preferences.ts server/team-patterns.ts src/controlled-research.ts'),
   row('F17',ops,'Proactive investigation','partial',
     'Diagnose a private event at intake and reconstruct late, superseded and conflicting evidence from enrolled reports. Inspect changes and suggested checks across clients.',
     'Extend continuing investigations beyond the initial diagnosis and on-demand reassessment of incoming reports.',

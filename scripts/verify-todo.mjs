@@ -2,10 +2,10 @@
 // credential or provider. Only the fixed, reviewed fixture cases below can run.
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
-import {mkdtempSync,readFileSync,realpathSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -203,19 +203,56 @@ async function record(target,fileId,revision,stage,expectedFailures){
   console.log('Node · '+revision+' / '+stage+' · '+preview.summary.passed+'/'+total+' passed, '+expectedFailures+' failed.');
 }
 
+// Checkpoint the same inert attempt before the independent fixture runs.
+// Only local check receipts are supplied to Rig. No worker is activated.
+async function beginRehearsal(target){
+  const {previousDeliveryId,...input}=target;
+  const packet=await call('delivery.runnerPacket',input);
+  assert.equal(packet.executionAllowed,false);
+  assert.equal(packet.previousDeliveryId,previousDeliveryId);
+  assert.equal(packet.withinBudget,true);
+  const {packetDigest}=packet;
+  const attempt={attemptId:randomUUID(),epoch:1,state:'unknown',requestedAt:Date.now()};
+  const request={...input,packetDigest,attempt,observations:[]};
+  const missing=await call('delivery.runnerReconcile',request);
+  assert.equal(missing.next.action,'reconcile_attempt');
+  const saved=await call('delivery.runnerSave',{...request,checkpointDigest:missing.checkpointDigest});
+  const {policy,...base}=input;
+  return async(expected)=>{
+    const resume={...base,checkpointFileId:saved.fileId};
+    const waiting=await call('delivery.runnerReconcile',resume);
+    assert.equal(waiting.retryAllowed,false);
+    assert.equal(waiting.resultStatus,'unreported');
+    assert.match(waiting.expectedResultDigest,/^[a-f0-9]{64}$/);
+    const observation={attemptId:attempt.attemptId,epoch:1,packetDigest,receiptId:'observed-1',observerId:'fixture',
+      observedAt:Date.now(),kind:'effectCommitted',resultDigest:waiting.expectedResultDigest};
+    const compare=row=>call('delivery.runnerReconcile',{...resume,observations:[row]});
+    assert.equal((await compare({...observation,resultDigest:'b'.repeat(64)})).resultStatus,'mismatch');
+    const matched=await compare(observation);
+    assert.equal(matched.resultStatus,'matched');
+    assert.equal(matched.next.action,expected,JSON.stringify(matched.gaps));
+    assert.equal(matched.executionAllowed,false);
+    console.log('Rig · Recovered supplied attempt · '+matched.next.action+' · no worker.');
+    return matched.next;
+  };
+}
+
 async function exercise(){
   const assignmentData=await assignment();
   const {scope,fileIds}=assignmentData;
   await studioReview(assignmentData);
   const target=await review(assignmentData);
   await checkBundle(scope,fileIds,target.deliveryId,first);
+  const compareFailure=await beginRehearsal(target);
   await record(target,fileIds[0],'baseline','baseline',2);
   await record(target,fileIds[0],'candidate','candidate',0);
   await record(target,fileIds[0],'candidate','withheld',2);
   const failed=await call('delivery.assessChecks',target);
   assert.equal(failed.status,'blocked');
   assert.ok(failed.observations.some(row=>row.stage==='withheld'&&row.outcome==='failed'&&row.diagnostic?.fileId===fileIds[0]));
-  const repair={...target,assessmentDigest:failed.assessmentDigest,receiptId:'candidate-withheld',text:fixed[0]};
+  const decision=await compareFailure('review_repair');
+  assert.equal(decision.repairs[0].receiptId,'candidate-withheld');
+  const repair={...scope,...decision.repairs[0],text:fixed[0]};
   const preview=await call('delivery.repairPreview',repair);
   assert.ok(!preview.modelRequest,'Withheld failure details must stay out of the Code model request.');
   const successor=await call('delivery.repairSave',{...repair,previewDigest:preview.previewDigest});
@@ -223,14 +260,18 @@ async function exercise(){
   await checkBundle(scope,fileIds,successor.deliveryId,fixed);
   const revised={...target,deliveryId:successor.deliveryId,expectedRevision:successor.revision,previousDeliveryId:target.deliveryId,
     evidenceFileIds:[...target.evidenceFileIds]};
+  const compareRepair=await beginRehearsal(revised);
   console.log('Rig · Blocked first fix. Saved a reviewed successor that also preserves pins.');
   await record(revised,fileIds[0],'repair','candidate',0);
   await record(revised,fileIds[0],'repair','withheld',0);
   const pending=await call('delivery.assessChecks',revised);
   assert.equal(pending.status,'blocked');
+  await compareRepair('collect_reports');
   await record(revised,fileIds[0],'repair','retest',0);
   const result=await call('delivery.assessChecks',revised);
   assert.equal(result.status,'reported_repair_for_review',JSON.stringify(result.gaps));
+  const finalDecision=await compareRepair('review_checks');
+  assert.equal(finalDecision.review.deliveryId,successor.deliveryId);
   // Keep all observations and receipts intact while exchanging roles on the
   // repair. Trial-by-trial checks alone would accept these same two observers.
   const switched=[];
@@ -248,6 +289,11 @@ async function exercise(){
   assert.match(biased.gaps.join(' '),/withheld retest/);
   assert.equal(result.executionAllowed,false);
   assert.equal(result.applicationAllowed,false);
+  const approved=await call('delivery.review',{...scope,...finalDecision.review});
+  assert.equal(approved.proof.current,true);
+  const readBack=await call('delivery.get',{...scope,deliveryId:successor.deliveryId});
+  assert.equal(readBack.reviewedChecks.observations.length,6);
+  assert.equal(readBack.proof.proofId,approved.proof.proofId);
   console.log('Rig · '+result.status+' · '+result.observations.length+' observations, no checkout execution or application.');
 
 }
@@ -671,6 +717,7 @@ async function evidenceExercise(){
     const synthesis=await page.locator('[data-research-answer]').innerText();
     assert.match(synthesis,/Fallback.*reader-backup/);
     assert.match(synthesis,/six nights/);
+    assert.equal(await page.locator('[data-cited-span] q').innerText(),text);
     assert.equal(await page.locator('[data-research-cited]').count(),1);
     assert.deepEqual(errors,[]);
     const terminal=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:15000});
@@ -888,7 +935,8 @@ async function typeExercise(){
 
 async function linkExercise(){
   ({contextId}=await call('project.list'));
-  ({id:projectId}=await call('project.add',{name:'Daylist'}));
+  const root=mkdtempSync(join(home,'review-'));
+  ({id:projectId}=await call('project.add',{name:'Daylist',root}));
   const {workItemId}=await call('work.create',{kind:'feature',title:'Share list labels'});
   async function changes(name,expectedRevision){
     const {taskId}=await call('task.create',{workItemId,expectedRevision,target:'checkout',objective:name+' labels'});
@@ -907,6 +955,13 @@ async function linkExercise(){
   const reviewed=await call('delivery.review',{...writer.scope,expectedTaskRevision:'1',deliveryId:first.deliveryId,
     expectedRevision:first.revision,reviewDigest:first.reviewDigest});
   const {scope,fileId}=await changes('read','2');
+  const {fileId:second}=await call('file.import',{...scope,name:'style.js',kind:'source',text:'const styled=false;'});
+  const {baseDigest}=await call('file.open',{...scope,fileId:second});
+  await call('file.saveDraft',{...scope,fileId:second,baseDigest,expectedTaskRevision:'1',expectedRevision:'0',text:'const styled=true;'});
+  // An independent change already matches one whole file. Only the fixture
+  // writes to this disposable folder. Both clients must export the other file.
+  writeFileSync(join(root,'read.js'),'const labels=true;');
+  writeFileSync(join(root,'style.js'),'const styled=false;');
   const {page,errors}=await openBrowser();
   const route=origin+'/#workspace/'+[projectId,workItemId,scope.taskId,scope.sessionId].join('/')+'?tab=plan';
   await page.goto(origin+'/#key='+key);
@@ -916,7 +971,7 @@ async function linkExercise(){
   await page.locator('[data-ad-action=delivery-new]').click();
   const form=page.locator('[data-ad-form=delivery-save]');
   const field=name=>form.locator('[name="'+name+'"]');
-  await form.locator('[value="'+fileId+'"]').check();
+  for(const id of [fileId,second])await form.locator('[value="'+id+'"]').check();
   await field('requirementFileId').selectOption(ticket);
   await field('afterDeliveryId').selectOption(first.deliveryId);
   for(const [name,value] of Object.entries({repository:'daylist/read',base:'main',head:'feat/labels',summary:'Read labels',
@@ -953,6 +1008,18 @@ async function linkExercise(){
   await act('delivery-compare-files');
   await panel.getByText(/Read these files once/).waitFor();
   await act('delivery-compare-close');
+  await act('delivery-compare-files');
+  await act('delivery-compare-confirm');
+  await act('delivery-reverse-partial');
+  await panel.locator('pre').filter({hasText:'-const labels=true;'}).waitFor();
+  assert.doesNotMatch(await panel.locator('pre').innerText(),/style\.js/);
+  await act('delivery-finish-partial');
+  await panel.locator('pre').filter({hasText:'+const styled=true;'}).waitFor();
+  const remainder=page.waitForEvent('download');
+  await act('delivery-patch-download');
+  const partial=readFileSync(await (await remainder).path());
+  assert.match(partial.toString(),/^diff --git a\/style.js b\/style.js\n/);
+  assert.doesNotMatch(partial.toString(),/read\.js/);
   const tasks=(await call('inbox.list',{state:'all'})).items;
   const index=tasks.findIndex(t=>t.taskId===scope.taskId);
   assert.ok(index>=0);
@@ -960,10 +1027,13 @@ async function linkExercise(){
   let output='';
   terminal.stdout.on('data',chunk=>output+=chunk);
   terminal.stderr.resume();
-  terminal.stdin.end('/work\n/work '+(index+1)+'\n/deliveries\n/delivery 1\n/delivery patch\n/delivery patch bytes confirm\n/quit\n');
+  terminal.stdin.end('/work\n/work '+(index+1)+'\n/deliveries\n/delivery 1\n/delivery patch\n/delivery patch bytes confirm\n/delivery compare\n/delivery compare confirm\n/delivery patch remaining\n/delivery patch bytes confirm\n/quit\n');
   const [exit]=await once(terminal,'close');
   assert.equal(exit,0);
   assert.ok(output.includes(patch.toString('base64')),'Studio patch bytes differ from the Chrome download.');
+  assert.ok(output.includes(partial.toString('base64')),'Studio partial patch differs from Chrome.');
+  assert.equal(readFileSync(join(root,'read.js'),'utf8'),'const labels=true;');
+  assert.equal(readFileSync(join(root,'style.js'),'utf8'),'const styled=false;');
   for(const detail of [ticket,first.deliveryId,reviewed.proof.proofId])assert.ok(output.includes(detail),detail);
   assert.match(output,/Follows "daylist\/write" · private review order/);
   // Inspect the destination review with only the assigned backup active.
@@ -991,7 +1061,7 @@ async function linkExercise(){
     assert.equal(contacts,0);
   }finally{server.closeAllConnections();server.close()}
   assert.deepEqual(errors,[]);
-  console.log('Daylist · Linked reviews and identical Git patch bytes in Chrome and Studio, reverse preview, canceled comparison and backup-only journey preview verified.');
+  console.log('Daylist · Linked reviews and identical complete and partial Git patch bytes in Chrome and Studio, reverse preview, canceled comparison and backup-only journey preview verified.');
 }
 
 async function browserExercise(route){
@@ -1085,6 +1155,27 @@ async function browserExercise(route){
       summary:'Limit clearing to one list',title:'Protect other lists',body:'Scope cleared tasks',rollback:'Restore previous version'}))
       await field('delivery-save',fieldName).fill(value);
     await submit('delivery-save');
+    await act('prep-mode');
+    await submit('prep-runner');
+    const supplied=field('prep-runner-reconcile','observations');
+    const attempt={attemptId:randomUUID(),epoch:1,requestedAt:Date.now(),state:'unknown'};
+    await supplied.fill(JSON.stringify({attempt,observations:[]}));
+    await submit('prep-runner-reconcile');
+    const saveCheckpoint=page.locator('[data-ad-action="prep-runner-save"]');
+    await saveCheckpoint.waitFor();
+    await supplied.fill('{}');
+    assert.equal(await saveCheckpoint.count(),0);
+    await supplied.fill(JSON.stringify({attempt,observations:[]}));
+    await submit('prep-runner-reconcile');
+    await saveCheckpoint.click();
+    const checkpointFileId=(await page.locator('[data-runner-saved]').innerText()).split(' · ').at(-1);
+    const saved=await call('file.open',{...scope,fileId:checkpointFileId});
+    assert.equal(JSON.parse(saved.text).attempt.attemptId,attempt.attemptId);
+    await field('prep-runner-resume','checkpointFileId').fill(checkpointFileId);
+    await submit('prep-runner-resume');
+    await page.locator('[data-runner-result]').filter({hasText:'already saved'}).waitFor();
+    assert.equal(await saveCheckpoint.count(),0);
+    console.log('Chrome · Interrupted attempt saved, reopened and read back from project Files.');
     await act('delivery-manifest-open');
     for(const value of ['unit','negative-case'])await form('delivery-manifest').locator('[value="'+value+'"]').check();
     await submit('delivery-manifest');

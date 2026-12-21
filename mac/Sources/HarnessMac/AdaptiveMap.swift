@@ -47,6 +47,7 @@ struct AdaptiveResearchView: View {
     private struct ChatAnswer: Decodable {
         let version: Int
         let text, model: String
+        let quotes: [String]
         let ordinals: [Int]
         let usedFallback: Bool?
     }
@@ -166,7 +167,12 @@ struct AdaptiveResearchView: View {
                 if purpose == .answer {
                     let answer = try JSONDecoder().decode(ChatAnswer.self, from: data)
                     let model = answer.usedFallback == true ? preview.fallback?.model : preview.model
-                    guard let model, answer.model.utf8.elementsEqual(model.utf8),
+                    let quoted = zip(answer.ordinals, answer.quotes).allSatisfy { ordinal, quote in
+                        !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                            preview.passages[ordinal - 1].text.range(of:quote, options:.literal) != nil
+                    }
+                    guard answer.quotes.count == answer.ordinals.count, quoted,
+                          let model, answer.model.utf8.elementsEqual(model.utf8),
                           ordinals.isEmpty ? answer.text.isEmpty : !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     else { throw BridgeError.failed }
                     review = .answered(answer)
@@ -247,6 +253,9 @@ struct AdaptiveResearchView: View {
             } else {
                 Text("Model synthesis · No actions taken").font(.headline)
                 Text(verbatim: answer.text).textSelection(.enabled).accessibilityIdentifier("rig.research.synthesis")
+                ForEach(answer.quotes.indices, id:\.self) { index in
+                    Text(verbatim: "Evidence \(answer.ordinals[index]) · “\(answer.quotes[index])”").font(.callout).textSelection(.enabled)
+                }
                 Text(verbatim: "Verify against saved excerpts " + answer.ordinals.map { String($0) }.joined(separator: ", ") + ".")
                     .font(.callout)
             }

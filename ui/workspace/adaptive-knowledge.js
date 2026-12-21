@@ -169,6 +169,7 @@ function shortlistView(s,{btn,esc}){
   if(answer)return `<section class="ad-card ad-accent" role="status" data-research-answer>
     <h4>Chat synthesis · ${answer.usedFallback?'Fallback assignment · ':'Chat assignment · '}<bdi>${esc(answer.model)}</bdi></h4>
     ${ordinals.length?`<blockquote class="ad-wrap">${esc(answer.text)}</blockquote>
+      ${answer.quotes.map((quote,i)=>`<p class="ad-wrap" data-cited-span><strong>Evidence ${esc(ordinals[i])}</strong> · <q>${esc(quote)}</q></p>`).join('')}
       <p>Check evidence ${esc(ordinals.join(', '))} and the cited revisions before relying on this answer.</p>`:
       '<p>Chat could not support an answer from these passages.</p>'}
     <small>No actions were taken.</small></section>`;
@@ -231,11 +232,14 @@ async function shortlistAction(s,action,call){
       throw Error('Chat returned invalid citations.');
     const {ordinals}=result;
     if(answering){
-      const {model,text,usedFallback}=result;
+      const {model,text,usedFallback,quotes}=result;
+      if(!Array.isArray(quotes)||quotes.length!==ordinals.length||
+        quotes.some((quote,i)=>typeof quote!=='string'||!quote.trim()||!passages[ordinals[i]-1].text.includes(quote)))
+        throw Error('The cited text differs from the reviewed passages.');
       if((usedFallback!==undefined&&typeof usedFallback!=='boolean')||typeof model!=='string'||
         model!==(usedFallback?preview.fallback?.model:preview.model)||typeof text!=='string'||
         (ordinals.length?!text.trim():text!==''))throw Error('Chat returned an invalid answer.');
-      s.shortlist={ordinals,answer:{model,text,usedFallback}};
+      s.shortlist={ordinals,answer:{model,text,usedFallback,quotes}};
     }else s.shortlist={ordinals};
     return;
   }

@@ -343,7 +343,11 @@ export function createFolderGrants() {
   // import tokens. The same entry stamps and content filters apply.
   function selected(scope:FolderScope,a:{grantId:string;entryId:string}){
     const {grantId,grant}=authorized(scope,a.grantId);
-    return read(grantId,grant,choose(grant,a.entryId,false));
+    const entry=choose(grant,a.entryId,false);
+    const result=read(grantId,grant,entry);
+    // Internal only. A new one-shot grant rotates the public version even
+    // when the underlying file is identical. Never export the file stamp.
+    return {...result,observation:digest([entry.path,entry.stamp,result.text])};
   }
   return {grant, list, preview, selected, prepareImport, revoke, revokeProject, close};
 }

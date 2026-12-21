@@ -1,5 +1,7 @@
 import {digest, fail, isRecord, only, type Data} from './contracts.ts';
 import {checkSignalScope,projectSignal,type SignalLink,type SignalScope} from './incident-signals.ts';
+import {incidentInstant} from './incident-time.ts';
+export {incidentInstant};
 
 export type ProviderFormat = 'pagerduty-v3' | 'alertmanager-v4';
 type Scope = SignalScope & {source:string; type?:string; types?:string[]; instance?:string; purpose:string};
@@ -38,22 +40,6 @@ export function providerFeedFormat(format:unknown, scope?:Scope): ProviderFormat
 
 export function matchesEventType(eventType:string,scope:{type?:string;types?:string[]}){
   return scope.types===undefined?scope.type===eventType:scope.types.includes(eventType);
-}
-
-// Alertmanager uses RFC3339 timestamps and can include nanoseconds.
-export function incidentInstant(value: unknown) {
-  if (typeof value !== 'string') invalidWebhook();
-  const match = /^(\d{4}-\d\d-\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
-  if (!match || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4]) > 59) invalidWebhook();
-  const zone = match[6];
-  if (zone!=='Z' && (Number(zone.slice(1,3)) > 23 || Number(zone.slice(4,6)) > 59)) invalidWebhook();
-  const day = new Date(match[1]+'T00:00:00Z');
-  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0,10) !== match[1]) invalidWebhook();
-  const millis = Date.parse(match[1]+'T'+match[2]+':'+match[3]+':'+match[4]+zone);
-  if (!Number.isSafeInteger(millis) || millis < 0 || millis > 253402300799999) invalidWebhook();
-  const fraction = (match[5] ?? '').padEnd(9,'0');
-  return {ns:BigInt(millis)*1_000_000n + BigInt(fraction),
-    text:new Date(millis).toISOString().slice(0,19)+(fraction==='000000000'?'':'.'+fraction.replace(/0+$/,''))+'Z'};
 }
 
 export type ProviderObservation = {event:Data;occurrence:string;reportedAt:string;signal?:SignalLink};

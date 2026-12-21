@@ -2,7 +2,7 @@ import type {Data} from './contracts.ts';
 import {sensitive} from './local-search.ts';
 import type {VoiceResult} from './voice-work.ts';
 
-type Topic='order'|'requirement'|'checks'|'readiness';
+type Topic='order'|'requirement'|'checks'|'readiness'|'risks'|'retest';
 
 export function deliveryInquiry(command:string):{topic:Topic;index?:string}|undefined{
   const question=command.replace(/^what's /,'what is ');
@@ -11,6 +11,11 @@ export function deliveryInquiry(command:string):{topic:Topic;index?:string}|unde
     / (?:number )?(one|two|three|four|five|six|seven|eight|nine|ten|\d+)$/u.exec(ask);
   const topic=suffix?ask.slice(0,suffix.index):ask;
   const index=suffix?.[1];
+  if(/^(?:(?:delivery|review|change) (?:risks?|open questions)|what could go wrong with (?:this|the) delivery)$/u.test(topic)||
+     suffix?.[0].includes('delivery')&&/^(?:risks?|open questions|review findings|risks and open questions)$/u.test(topic))
+    return {topic:'risks',index};
+  if(/^(?:(?:delivery |repair )?retests?(?: evidence| status| results)?|what (?:needs retesting|needs to be retested|should (?:i|we) retest)|did (?:the |this )?repair pass(?: its retests?)?)$/u.test(topic))
+    return {topic:'retest',index};
   if(/^(?:(?:delivery|repository|repo|review) order|delivery (?:dependencies|links|chain|predecessors)|linked (?:deliveries|changes|repositories))$/u.test(topic)||
      suffix&&suffix[0].includes('delivery')&&/^(?:dependencies|order)$/u.test(topic)||
      /^(?:what does (?:this|the) delivery depend on|which (?:repo|repository) (?:goes|comes) first)$/u.test(question))
@@ -29,6 +34,7 @@ export function deliveryInquiry(command:string):{topic:Topic;index?:string}|unde
 // An unrecognized qualifier (for example another task or project) must
 // never turn a private delivery question into a general Chat request.
 export function privateDeliveryQuestion(command:string){
+  if(/\b(?:retests?|retesting|retested|repair (?:evidence|status|results)|delivery risks?|review risks?|risks? for delivery|delivery open questions)\b/u.test(command))return true;
   return /\b(?:delivery (?:order|links?|chain|predecessors?|dependencies|readiness|(?:pending )?checks|review|diff|blockers|status|next steps?|draft)|linked (?:deliveries|repositories|requirement|changes)|requirement (?:proof|link|revision|snapshot|current|is linked)|(?:pending|remaining|required) (?:delivery )?(?:checks|tests)|(?:checks|tests) are (?:still )?pending|(?:repository|repo|review) order|(?:repo|repository) (?:goes|comes) first|(?:this|my|the|for|of|on) delivery)\b/u.test(command);
 }
 
@@ -57,6 +63,46 @@ export function deliveryBlock(draft:Data):VoiceResult|undefined{
 }
 
 const boundary='Only supplied snapshots count here. Simulation cannot verify execution. Rig ran no tests.';
+
+function decision(draft:Data,topic:'risks'|'retest'):VoiceResult{
+  const heading='Delivery '+short(draft.deliveryId)+' · revision '+draft.revision;
+  const lines:string[]=[];
+  if(topic==='risks'){
+    const describe=(label:string,value:string)=>lines.push(label+'. '+name(value,'Inspect this item in Delivery review.'));
+    for(const file of draft.sourceChecks)if(file.status==='issues')describe('Static findings',file.name+' · '+file.summary);
+    if(draft.ci.status!=='reported_pass')lines.push('CI evidence is '+status(draft.ci.status)+'.');
+    if(draft.release.status==='reported_degraded')lines.push('Supplied release evidence reports a regression.');
+    for(const question of draft.critique.openQuestions)describe('Open question',question);
+    for(const risk of draft.plan.risks)describe('Planned risk',risk);
+    for(const finding of draft.critique.findings)describe('Review finding',finding);
+    if(!lines.length)lines.push('No open questions, recorded risks or findings here. Other risks may remain.');
+  }else{
+    const repair=draft.repair;
+    if(repair){
+      const check=name(repair.checkId,'the selected check');
+      lines.push('Repair for a reported '+repair.stage+' failure in '+check+'.');
+      const reports:Data[]=draft.proof?.current?draft.reviewedChecks?.observations??[]:[];
+      const failures=reports.filter(row=>row.trial==='original'&&['candidate','withheld'].includes(row.stage)&&row.outcome==='failed');
+      if(!failures.length){
+        lines.push('No current reviewed retest evidence. Supply the original failure, the repaired candidate and independent withheld results, and a later retest of each original failure.');
+      }
+      for(const failure of failures){
+        const retest=reports.find(row=>row.trial==='current'&&row.stage==='retest'&&row.checkId===failure.checkId&&
+          row.observedAt>failure.observedAt);
+        lines.push(name(failure.checkId,'Selected check')+' · original '+failure.stage+' failed. '+
+          (retest?'The supplied retest reports '+status(retest.outcome)+'.':'A later retest is missing.'));
+      }
+    }else{
+      lines.push('This delivery has no linked repair. Review a failed candidate before comparing retests.');
+      for(const check of draft.ci.checks??[])if(check.status==='reported_failed')
+        lines.push('Reported CI failure · '+name(check.name,'Unnamed check')+'.');
+    }
+    for(const check of draft.plan.checks)lines.push('Proposed check only · '+name(check,'Private check')+'.');
+  }
+  const brief=lines.join(' ');
+  return {summary:heading+'. '+boundary+' '+(brief.length>530?brief.slice(0,500).toWellFormed()+'… See details.':brief),
+    detail:[heading,boundary,...lines].join('\n')};
+}
 
 export function deliveryFacts(draft:Data){
   const {bundle,links,ci,plan,proof,sourceChecks,critique,release}=draft;
@@ -98,6 +144,7 @@ export function deliveryFacts(draft:Data){
 }
 
 export function deliveryReadiness(draft:Data,topic:Topic):VoiceResult{
+  if(topic==='risks'||topic==='retest')return decision(draft,topic);
   const {sequence,requirement,checksSummary,next,boundary,checkLines}=deliveryFacts(draft);
   const proposed:string[]=draft.plan.checks.map((check:string)=>name(check,'Private check'));
   const planned=proposed.length?'Proposed only. '+proposed.join('. '):'No checks are proposed in the plan.';

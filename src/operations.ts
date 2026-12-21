@@ -75,6 +75,12 @@ export const allowed:Record<string,string>={...adaptiveFields,
   'events.read':'after limit','request.status':'originalRequestId','request.fenceLocal':'originalRequestId originalOperation generation deviceId'
 };
 export function receipt(result:Record<string,any>,operation?:string){
+  if(operation==='delivery.runnerSave'&&result.version===1&&result.status==='saved'&&
+      typeof result.fileId==='string'&&typeof result.deliveryId==='string'&&
+      typeof result.checkpointDigest==='string'&&/^[0-9a-f]{64}$/.test(result.checkpointDigest)){
+    const {fileId,deliveryId,checkpointDigest}=result;
+    return {version:1,status:'saved',fileId,deliveryId,checkpointDigest};
+  }
   if(operation==='delivery.changeSave'&&result.version===1&&result.status==='saved'&&
       Array.isArray(result.files)&&result.files.length>0&&result.files.length<=6)
     return {version:1,status:'saved',files:result.files.map(({fileId,revision})=>({fileId,revision}))};

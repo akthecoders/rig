@@ -1,5 +1,5 @@
 import {capabilities,classify} from './action-registry.ts';
-import {compareFiles} from './delivery/compare-files.ts';
+import {compareFiles,recoveryPatch} from './delivery/compare-files.ts';
 import {checkoutBasis} from './delivery/basis.ts';
 import {drive,type WorkModels} from './voice-work.ts';
 import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
@@ -36,7 +36,7 @@ import {mkdtempSync,realpathSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import type {newRegistry} from './registry.ts';
 import {allowed,changes,localOnly,receipt} from './operations.ts';
-import {digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
+import {decodeIntegerRecord,digest,expected,fail,id,isRecord,missing,only,stale,textField,type Data} from './contracts.ts';
 import {createWork,session,transaction,upgrade,work,workList} from './workspace.ts';
 import {documents} from './documents.ts';
 import {expireSteps,rememberStep,nextStepSuggestion} from './next-step.ts';
@@ -59,7 +59,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
   const handles=new Map<string,Data>();
   function issue(type:string,ctx:string,value:Data,ttl=60_000){
     const key=randomUUID();
-    if(type==='turn'||type==='type-repair'||type==='code-review'){
+    if(type==='turn'||type==='type-repair'||type==='code-review'||type==='patch-comparison'||type==='patch-recheck'){
       const history=[...handles].filter(([,h])=>h.ctx===ctx&&h.type===type);
       if(history.length>=10)handles.delete(history[0][0]);
     }
@@ -494,21 +494,44 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(op.startsWith('goal.'))return goals(db,p,ctx,()=>mapped(p,contextId)).handle(op,a);
     if(op.startsWith('skill.'))return skills(db,p,ctx).handle(op,a);
-    if(op==='delivery.compareFiles'){
+    if(op==='delivery.compareFiles'||op==='delivery.recoveryPatch'){
       if(!canUseFiles(p)||ctx.target!=='checkout')missing();
       const root=db.prepare('SELECT identity,generation FROM root_identity WHERE project_id=?').get(p);
       const local=registry.get(p);
       if(!root||!local.available||local.root.startsWith('detached:'))missing();
       const scope={projectId:p,contextId,workItemId:a.workItemId,taskId:a.taskId,sessionId:ctx.sessionId,
         principalId:actor,root:local.root,rootIdentity:String(root.identity),checkoutGeneration:String(root.generation)};
-      const patch=delivery(db,p,ctx).handle('delivery.patch',{...a,direction:'forward'});
+      const current=delivery(db,p,ctx);
+      const patchFor=(direction:unknown)=>current.handle('delivery.patch',{...a,direction,previewDigest:undefined}) as Parameters<typeof compareFiles>[1];
+      const patch=patchFor('forward');
       const pin=digest([scope,patch.previewDigest]);
+      if(op==='delivery.recoveryPatch'){
+        const compared=resolve(a.comparisonId,'patch-comparison',contextId);
+        if(compared.pin!==pin)stale();
+        const preview=recoveryPatch(a.direction==='forward'?patch:patchFor(a.direction),compared.report,compared.observation);
+        const approval=digest([pin,a.comparisonId,preview.previewDigest]);
+        if(a.confirmId===undefined){
+          if(a.previewDigest!==undefined)stale();
+          return {...preview,root:scope.root,paths:patch.files.map(file=>file.name),
+            confirmId:issue('patch-recheck',contextId,{approval},60_000)};
+        }
+        const confirm=resolve(a.confirmId,'patch-recheck',contextId);
+        handles.delete(a.confirmId);
+        if(confirm.approval!==approval||a.previewDigest!==preview.previewDigest)stale();
+        // A separate, explicit second read covers even paths omitted from
+        // the selected patch. A lost response must start with a new comparison.
+        handles.delete(a.comparisonId);
+        const latest=compareFiles(scope,patch);
+        if(latest.observation!==compared.observation)stale();
+        return preview;
+      }
       if(a.consentId===undefined)return {version:1,root:scope.root,paths:patch.files.map((f:Data)=>f.name),
         consentId:issue('compare-files',contextId,{pin},60000)};
       const consent=resolve(a.consentId,'compare-files',contextId);
       handles.delete(a.consentId);
       if(consent.pin!==pin)stale();
-      return compareFiles(scope,patch as Parameters<typeof compareFiles>[1]);
+      const {observation,report}=compareFiles(scope,patch);
+      return report.status==='partial'?{...report,comparisonId:issue('patch-comparison',contextId,{pin,observation,report},180_000)}:report;
     }
     if(op==='delivery.checkoutPreview'||op==='delivery.checkoutVerify'){
       if(!canUseFiles(p)||ctx.target!=='checkout')missing();
@@ -519,6 +542,13 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       ctx.checkoutBasis=checkoutBasis({projectId:p,contextId,workItemId:a.workItemId,taskId:a.taskId,sessionId:ctx.sessionId,
         principalId:actor,root:local.root,rootIdentity:String(root.identity),checkoutGeneration:String(root.generation)},
         {fd:gitHandle,identity:String(git.identity)},folders);
+    }
+    if((op==='delivery.runnerReconcile'||op==='delivery.runnerSave')&&a.record!==undefined){
+      const {record,...base}=a;
+      const supplied=decodeIntegerRecord(textField(record,24000));
+      only(supplied,'attempt observations checkpointFileId');
+      if(['attempt','observations','checkpointFileId'].some(k=>Object.hasOwn(base,k)))fail(400,'Use one source for the attempt and observations.');
+      return delivery(db,p,ctx).handle(op,{...base,...supplied});
     }
     if(op.startsWith('delivery.'))return delivery(db,p,ctx).handle(op,a);
     return missing();

@@ -216,7 +216,7 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
     assert.ok(review.detail.includes(url));
     assert.match(review.detail,/No fallback/);
     const declined=await phrase(review);
-    await say('Dismiss review');
+    await say("Don't send it");
     assert.match((await say(declined)).summary,/No approval/);
     assert.equal(ledger.length,4);
     const only=await say(await phrase(await say(draft)));
@@ -242,6 +242,10 @@ for(const mode of ['--voice','--audio-only'])test(mode+' sends only explicitly a
     const fixed=await say(await phrase(repair));
     assert.equal(fixed.workCodeAnswer,true);
     assert.match(fixed.summary,/No TypeScript errors/);
+    const heldPhrase=await phrase(await say('Save coordinated draft'));
+    await say('Hold off on saving');
+    assert.match((await say(heldPhrase)).summary,/No approval/);
+    assert.equal((await say('Resume my coordinated draft')).workCodeAnswer,true);
     assert.deepEqual(ledger.slice(5).map(r=>r.model),['writer','backup','writer','backup']);
     assert.deepEqual(ledger[5].input,ledger[6].input);
     assert.deepEqual(ledger[7].input,ledger[8].input);

@@ -66,14 +66,20 @@ function observations(value: unknown, attempt: Data, packetDigest: string, now: 
 
 export function runnerPreparation(
   a: Data, manifest: Data, exact: PatchTarget, scope: string[], deliveryId: string, revision: string, reconcile: boolean,
+  repair?: {previousDeliveryId:string; previousRevision:string; assessmentDigest:string; retest:string[]},
 ): Data {
   const runtime = assurance();
   const files = exact.files.map(({fileId, name, revision, draftRevision, beforeDigest, afterDigest}) =>
     ({fileId, path: name, revision, draftRevision, beforeDigest, afterDigest}));
   const policy = manifest.policy;
   const recipe = {toolchain: policy.toolchain, runtimeQualification: 'unqualified',
-    stages: ['baseline', 'candidate', 'withheld'],
-    checks: {baseline: policy.checks, candidate: policy.checks, withheld: policy.withheld},
+    // The successor keeps the original baseline. Its last stage repeats
+    // each failed check against the new bytes under the same definition.
+    stages: repair ? ['candidate', 'withheld', 'retest'] : ['baseline', 'candidate', 'withheld'],
+    checks: {candidate: policy.checks, withheld: policy.withheld,
+      ...(repair ? {retest: repair.retest} : {baseline: policy.checks})},
+    ...(repair && {repair: {previousDeliveryId: repair.previousDeliveryId, previousRevision: repair.previousRevision,
+      assessmentDigest: repair.assessmentDigest, remainingAttempts: 0}}),
     ceilings: {...limits, maxSteps: policy.maxSteps, maxSeconds: policy.maxSeconds, maxOutputBytes: policy.maxOutputBytes,
       maxMemoryBytes: WORKER_SPEC.memoryBytes, maxProcesses: WORKER_SPEC.pidsLimit, maxCpus: WORKER_SPEC.cpus},
     inputPolicy: 'exact read-only hash-pinned private text snapshots',
@@ -101,6 +107,6 @@ export function runnerPreparation(
   const conflict = results.size > 1 || fences.size > 1 || !!(results.size && (fences.size || denied || attempt.state === 'denied'));
   const reportedStatus = conflict ? 'conflict' : results.size ? 'reported_committed' :
     fences.size || denied && attempt.state === 'denied' ? 'reported_no_effect' : 'needs_reconciliation';
-  return {...common, verification: 'supplied_rehearsal_only', attempt, observations: supplied, reportedStatus,
+  return {...common, runtime, recipe, verification: 'supplied_rehearsal_only', attempt, observations: supplied, reportedStatus,
     realResolution: 'none', retryAllowed: false};
 }

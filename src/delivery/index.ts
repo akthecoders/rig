@@ -2,7 +2,8 @@ import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {digest, expected, fail, id, isRecord, missing, only, stale, textField, type Data} from '../contracts.ts';
 import type {Source} from '../documents/model.ts';
-import {runnerPreparation} from '../isolation/preparation.ts';
+import {runnerDecision} from './runner-decision.ts';
+import {resumeRunnerCheckpoint,runnerCheckpoint,saveRunnerCheckpoint} from './runner-checkpoint.ts';
 import {snapshotEvidenceId} from '../snapshot-evidence.ts';
 import {sourceWorkspace, unified} from '../source-files.ts';
 import {checkSource,sensitiveModelInput} from '../source-checks.ts';
@@ -343,8 +344,16 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(reversal)return snapshotReversal(db,op,a,exact,ctx,scope,deliveryId,prior.revision,workspace,currentPatch);
     if(String(ctx.taskRevision)!==exact.taskRevision||exact.files.some(file=>!ctx.sourceAllowed(file.source,true))||
        !linkStatus(exact).current)stale();
+    if(op==='delivery.runnerSave'){
+      const reviewed=handle('delivery.runnerReconcile',a);
+      return saveRunnerCheckpoint(workspace,scope,reviewed,a.checkpointDigest);
+    }
+    if(op==='delivery.runnerReconcile'&&a.checkpointFileId!==undefined){
+      return resumeRunnerCheckpoint(workspace,scope,a,fields=>handle('delivery.runnerReconcile',fields));
+    }
     const tap=op==='delivery.tapPreview'||op==='delivery.tapSave';
-    if(op==='delivery.assessChecks'||op==='delivery.repairPreview'||op==='delivery.repairSave'||tap){
+    const runner=op==='delivery.runnerPacket'||op==='delivery.runnerReconcile';
+    if(op==='delivery.assessChecks'||op==='delivery.repairPreview'||op==='delivery.repairSave'||tap||runner){
       currentPatch();
       const trial=(key:string,file:Bundle,revision:string)=>{
         const created=db.prepare('SELECT revision,created_at,rowid FROM adaptive_delivery_events WHERE '+where+
@@ -354,7 +363,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
           createdAt:Number(created.at(-1)!.created_at),preparedAt:Number(created[0].created_at),sequence:Number(created[0].rowid)};
       };
       const origin=prior.repair;
-      const previousDeliveryId=tap&&a.previousDeliveryId===undefined?origin?.previousDeliveryId:a.previousDeliveryId;
+      const previousDeliveryId=(tap||runner)&&a.previousDeliveryId===undefined?origin?.previousDeliveryId:a.previousDeliveryId;
       if(origin&&previousDeliveryId!==origin.previousDeliveryId)
         fail(409,'Compare this repair with its original failed delivery.','REPAIR_BASIS');
       let previous;
@@ -366,7 +375,10 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
         previous=trial(key,file,draft.revision);
       }
       // Up to nine original receipts and twelve for the successor, one per file.
-      const evidenceFileIds=fileIds(tap&&a.evidenceFileIds===undefined?[]:a.evidenceFileIds,0,previous?21:12);
+      const selectedIds=fileIds((tap||runner)&&a.evidenceFileIds===undefined?[]:a.evidenceFileIds,0,previous?21:12);
+      // A runner packet for a saved repair must recover its original proof
+      // after restart, even when only the successor reports are selected.
+      const evidenceFileIds=runner?fileIds([...new Set([...(origin?.evidenceFileIds??[]),...selectedIds])].sort(),0,previous?21:12):selectedIds;
       const reports=evidenceFileIds.map(fileId=>attachment(fileId,'ci',readCheckReport));
       const current=trial(deliveryId,exact,prior.revision);
       const now=Date.now();
@@ -388,10 +400,17 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       }
       const report=assessCheckEvidence(current,previous,reports,now);
       const assessmentDigest=digest(['delivery.failure.v1',scope,current.manifest.manifestDigest,report]);
-      if(op==='delivery.assessChecks'){
-        const reviewDigest=!report.gaps.length&&view(deliveryId,prior,exact).reviewDigest;
+      if(op==='delivery.assessChecks'||runner){
+        const reviewDigest=!report.gaps.length&&op!=='delivery.runnerPacket'&&view(deliveryId,prior,exact).reviewDigest;
         const checkReview=reviewDigest?{version:1,policy:current.manifest.policy,evidenceFileIds,previousDeliveryId,
           pin:digest(['delivery.check-review.v1',scope,reviewDigest,assessmentDigest])}:undefined;
+        if(runner){
+          const response=runnerDecision(a,op==='delivery.runnerReconcile',scope,current,report,evidenceFileIds,
+            assessmentDigest,origin,checkReview&&{reviewDigest,checkReview});
+          if(op==='delivery.runnerPacket')return response;
+          const result={...response,policy:current.manifest.policy};
+          return {...result,checkpointDigest:runnerCheckpoint(scope,result).checkpointDigest};
+        }
         return {...report,assessmentDigest,...(checkReview&&{checkReview})};
       }
       if(tap){
@@ -467,11 +486,6 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(op==='delivery.checkoutPreview'||op==='delivery.checkoutVerify'){
       currentPatch();
       return checkoutPreview(a,exact,scope,deliveryId,prior.revision,op==='delivery.checkoutVerify',ctx.checkoutBasis);
-    }
-    if(op==='delivery.runnerPacket'||op==='delivery.runnerReconcile'){
-      currentPatch();
-      const manifest=deliveryManifest(a,exact,scope,deliveryId,prior.revision,false);
-      return runnerPreparation(a,manifest,exact,scope,deliveryId,prior.revision,op==='delivery.runnerReconcile');
     }
     if(op==='delivery.correlate'){
       currentPatch();

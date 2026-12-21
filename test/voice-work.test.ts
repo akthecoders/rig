@@ -375,6 +375,8 @@ test('delivery voice reviews describe the linked repositories and invalidate whe
   assert.match((await say('Show requirement proof')).summary,/Default.md.*revision 1/);
   assert.match((await say('Show pending checks')).summary,/Rig ran no tests.*Check count/);
   assert.match((await say('What is next for this delivery?')).summary,/CI|policy/);
+  assert.match((await say('What needs retesting for delivery one?')).summary,/no linked repair/i);
+  assert.match((await say('What are the risks for delivery one?')).summary,/CI evidence/i);
   const proposal=await say('Record private review for delivery one');
   assert.match(proposal.detail,/inventory\/writer/);
   await confirm(proposal);

@@ -78,19 +78,25 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
     const saved=db.prepare('SELECT original,content FROM source_drafts WHERE '+where+' AND file_id=?').get(...scope,fileId);
     return {...file,base:String(source.content),text:String(saved?.content??source.content),originalBase:String(saved?.content!=null?saved.original:source.content)};
   }
+  function createFile(files:Data[],a:Data):Data{
+    if(files.length>=128)fail(413,'Snapshot limit reached.','SNAPSHOT_LIMIT');
+    const name=relativeName(a.name),text=content(a.text),fileId=randomUUID();
+    const k=name.toLowerCase();
+    if(!Object.hasOwn(ctx,'inbound')&&(k==='inbox'||k.startsWith('inbox/')))fail(400,'Choose a name outside the incoming folder.');
+    if(files.some(f=>{const n=f.name.toLowerCase();return n===k||n.startsWith(k+'/')||k.startsWith(n+'/')}))
+      fail(409,'Name already exists. Review the current snapshot.');
+    db.prepare('INSERT INTO source_entries VALUES(?,?,?,?,?,?,1,?,?)').run(p,fileId,ctx.principalId,generation,name,a.kind,text,digest([fileId,1,text]));
+    return {fileId,revision:'1'};
+  }
+  // Only the reconciliation path can create this file kind. A saved
+  // checkpoint must never show up as a CI check or test report.
+  const saveRehearsal=(name:string,text:string)=>createFile(list(),{kind:'rehearsal',name,text});
   function handle(op:string,a:Data):Data{
     const files=list();
     if(op==='file.list')return {files,manifestDigest:manifest(files)};
     if(op==='file.import'){
-      if(files.length>=128)fail(413,'Snapshot limit reached.','SNAPSHOT_LIMIT');
-      const name=relativeName(a.name),text=content(a.text),fileId=randomUUID();
       if(!kinds.has(a.kind))fail(400,'Unknown source kind.');
-      const k=name.toLowerCase();
-      if(!Object.hasOwn(ctx,'inbound')&&(k==='inbox'||k.startsWith('inbox/')))fail(400,'Choose a name outside the incoming folder.');
-      if(files.some(f=>{const n=f.name.toLowerCase();return n===k||n.startsWith(k+'/')||k.startsWith(n+'/')}))
-        fail(409,'Name already exists. Review the current snapshot.');
-      db.prepare('INSERT INTO source_entries VALUES(?,?,?,?,?,?,1,?,?)').run(p,fileId,ctx.principalId,generation,name,a.kind,text,digest([fileId,1,text]));
-      return {fileId,revision:'1'};
+      return createFile(files,a);
     }
     const fileId=id(a.fileId);
     const row=open(fileId);
@@ -145,5 +151,5 @@ export function sourceWorkspace(db:DatabaseSync,p:string,ctx:Data){
       .run(...scope,fileId,row.baseDigest,row.base,content(a.text),revision);
     return {fileId,revision:String(revision)};
   }
-  return {list,manifest,open,handle};
+  return {list,manifest,open,handle,saveRehearsal};
 }

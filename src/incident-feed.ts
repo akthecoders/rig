@@ -93,8 +93,10 @@ class FeedRateLimit extends Error {
   retryAfterMs:number;
   constructor(retryAfter:string|string[]|undefined){
     super('The local event feed is rate limited.');
-    const seconds=typeof retryAfter==='string'&&/^\d{1,3}$/u.test(retryAfter)?Number(retryAfter):0;
-    this.retryAfterMs=Math.min(300,seconds)*1000;
+    const value=typeof retryAfter==='string'?retryAfter:'';
+    const date=Date.parse(value);
+    this.retryAfterMs=/^\d+$/u.test(value)?Number(value)*1000:
+      Number.isFinite(date)&&new Date(date).toUTCString()===value?Math.max(0,date-Date.now()):0;
   }
 }
 
@@ -225,10 +227,12 @@ export function incidentFeed(
       run.failures++;
       const rateLimit=error instanceof FeedRateLimit?error:undefined;
       const message=rateLimit?rateLimit.message:'The local event feed could not be read.';
-      if(run.failures>=maxFailures)end(run,message);
+      // A long Retry-After must not be shortened to the local backoff cap,
+      // including across a daemon restart. Never renew an expiring grant.
+      if(run.failures>=maxFailures||rateLimit&&rateLimit.retryAfterMs>=remaining(run))end(run,message);
       else {
         lastError=message;
-        const delay=Math.min(300000,Math.max(rateLimit?.retryAfterMs??0,run.interval*1000*2**run.failures));
+        const delay=Math.max(rateLimit?.retryAfterMs??0,Math.min(300000,run.interval*1000*2**run.failures));
         if(run.lease)store!.schedule(run.lease,run.failures,delay);
         schedule(run,delay);
       }

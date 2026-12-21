@@ -380,14 +380,18 @@ function deliveryDetail(s,t){
         <p>Rig compares the contents on this device. Permission expires in one minute.</p>
         <div class="ad-actions">${btn('delivery-compare-confirm','Read and compare')}${btn('delivery-compare-close','Cancel')}</div>`:''}
       ${s.match?.files?`<h4>File contents at ${esc(new Date(s.match.comparedAt).toLocaleTimeString())}</h4>
+        <p>${esc(s.match.message)}</p>
         ${lineList(s.match.files.map(f=>f.name+' · '+f.state))}
+        ${s.match.comparisonId?`<div class="ad-actions">${btn('delivery-finish-partial','Preview remaining changes')}${btn('delivery-reverse-partial','Preview partial reversal')}</div>`:''}
         <p>Different means other edits are present. Git history, file modes and unselected files were outside this check.</p>
         ${btn('delivery-compare-close','Dismiss comparison')}`:''}
       ${s.portable?`<h4>${s.portable.direction==='reverse'?'Reverse change':'Proposed change'} · ${esc(s.portable.repository)}</h4>
         <p>${s.portable.files.length} files · ${s.portable.byteLength} bytes</p>
         <small class="ad-wrap">SHA-256 · ${esc(s.portable.sha256)}</small>
         <pre class="ad-patch" tabindex="0">${esc(s.portable.text)}</pre>
-        <div class="ad-actions">${btn('delivery-patch-download','Download .patch',{primary:true})}${btn('delivery-patch-close','Close preview')}</div>`:''}
+        ${s.portable.recovery?`<p>Before downloading this partial patch, allow Rig to recheck all reviewed files once within a minute. A changed file cancels the export.</p>
+          <p class="ad-wrap">${esc(s.portable.root)}</p>${lineList(s.portable.paths)}`:''}
+        <div class="ad-actions">${btn('delivery-patch-download',s.portable.recovery?'Recheck files and download .patch':'Download .patch',{primary:true})}${btn('delivery-patch-close','Close preview')}</div>`:''}
     </article>`:''}
     ${record.repair?`<p>Repair for ${esc(record.repair.checkId)} at line ${record.repair.line} · Original delivery ${esc(record.repair.previousDeliveryId)}. Review the new bundle and check the retest evidence.</p>`:''}
     ${s.deliveryReview?`<article class="ad-card"><h3>Record this exact review?</h3>
@@ -785,10 +789,10 @@ async function deliveryAction(s,action,id,form,call,t,binding){
     }
     case 'delivery-open':return open(id);
     case 'delivery-refresh':return open(s.delivery.deliveryId);
-    case 'delivery-compare-close':s.match=undefined;return;
+    case 'delivery-compare-close':s.match=s.portable=undefined;return;
     case 'delivery-compare-files':case 'delivery-compare-confirm':{
       const record=s.delivery,consentId=action==='delivery-compare-confirm'?s.match?.consentId:undefined;
-      s.match=undefined;
+      s.match=s.portable=undefined;
       if(!record?.proof?.current||action==='delivery-compare-confirm'&&!consentId||!binding.current()||
           document.hidden||!document.hasFocus())throw Error('Review the current delivery first.');
       const result=await call('delivery.compareFiles',{...target(),proofId:record.proof.proofId,consentId});
@@ -796,13 +800,28 @@ async function deliveryAction(s,action,id,form,call,t,binding){
       return;
     }
     case 'delivery-patch-close':s.portable=undefined;return;
+    case 'delivery-finish-partial':case 'delivery-reverse-partial':{
+      const record=s.delivery;
+      s.portable=undefined;
+      if(!s.match?.comparisonId||!record?.proof?.current)throw Error('Compare the current files first.');
+      const direction=action==='delivery-finish-partial'?'forward':'reverse';
+      s.portable=await call('delivery.recoveryPatch',{...target(),proofId:record.proof.proofId,comparisonId:s.match.comparisonId,direction});
+      return;
+    }
     case 'delivery-patch-forward':case 'delivery-patch-reverse':case 'delivery-patch-download':{
       const saving=action==='delivery-patch-download',preview=s.portable,record=s.delivery;
       s.portable=undefined;
       if(!record?.proof?.current||saving&&!preview)throw Error('Review the current delivery first.');
       const direction=saving?preview.direction:action==='delivery-patch-reverse'?'reverse':'forward';
-      const result=await call('delivery.patch',{...target(),proofId:record.proof.proofId,direction,
-        ...(saving&&{previewDigest:preview.previewDigest})});
+      const fields={...target(),proofId:record.proof.proofId,direction,...(saving&&{previewDigest:preview.previewDigest})};
+      let result;
+      if(saving&&preview.recovery){
+        if(!s.match?.comparisonId||!preview.confirmId||document.hidden||!document.hasFocus()||!binding.current())
+          throw Error('Compare the current files first.');
+        const comparisonId=s.match.comparisonId;
+        s.match=undefined;
+        result=await call('delivery.recoveryPatch',{...fields,comparisonId,confirmId:preview.confirmId});
+      }else result=await call('delivery.patch',fields);
       if(!binding.current()||s.delivery!==record||document.hidden||!document.hasFocus())throw Error('Reopen the delivery and review the patch.');
       if(!saving){s.portable=result;return}
       if(result.previewDigest!==preview.previewDigest||result.text!==preview.text||result.filename!==preview.filename)

@@ -107,17 +107,29 @@ function preparationView(s){
         btn('prep-mode','Correlate evidence',{id:'evidence',selected:s.prepMode==='evidence'})+
         btn('prep-reversal-open','Review private reversal',{selected:s.prepMode==='reversal'}):''}
     </div>
-    ${s.prepMode==='runner'?`<form class="ad-card ad-fields" data-ad-form="prep-runner">
+    ${s.prepMode==='runner'?`<form class="ad-card ad-fields" data-ad-form="prep-runner-resume">
+      ${area('checkpointFileId','Private rehearsal checkpoint ID','','required maxlength="64"')}
+      <div class="ad-actions">${submit('Resume checkpoint')}</div></form>
+      <form class="ad-card ad-fields" data-ad-form="prep-runner">
       <h3>Disabled runner</h3><p>Review exact inputs, resource limits and the recorded isolation gate.</p>
-      ${area('policy','Verification policy JSON',json(s.prepRunnerPolicy??defaultRunnerPolicy),'required maxlength="8000"')}
+      ${area('policy','Verification policy JSON',json(s.prepRunnerPolicy??s.delivery?.repair?.policy??defaultRunnerPolicy),'required maxlength="8000"')}
+      ${area('evidenceFileIds','Saved check report IDs, one per line (optional)',(s.prepPacket?.evidenceFileIds??s.checkIds??[]).join('\n'),'maxlength="2400"')}
       <div class="ad-actions">${submit('Prepare packet')}</div></form>
-      ${packet?`<article class="ad-card"><strong>${esc(packet.admission.reason)}</strong>
+      ${packet?`<article class="ad-card" data-runner-packet><strong>${esc(packet.admission.reason)}</strong>
         <p>${esc(packet.runtime.gate.reason)}</p><small class="ad-wrap">Packet ${esc(packet.packetDigest)}</small>
+        <p>${esc(packet.next?.message??'')}</p>
         <details><summary>Recorded isolation and resource policy</summary><pre tabindex="0">${esc(json({runtime:packet.runtime,recipe:packet.recipe}))}</pre></details>
         <form class="ad-fields" data-ad-form="prep-runner-reconcile">
-          ${area('observations','Rehearsal attempt and observations JSON',s.prepRunnerObservation??'','required maxlength="24000"')}
+          <p>Supply an attempt and its observations, or resume from a private checkpoint ID. New observations can be added to a checkpoint.</p>
+          ${area('observations','Supplied records as JSON',s.prepRunnerObservation??'','required maxlength="24000" placeholder=\'{"checkpointFileId":"…"}\'')}
           <div class="ad-actions">${submit('Reconcile supplied observations')}</div>
-        </form>${reconciled?`<p>Supplied rehearsal · ${esc(phrase(reconciled.reportedStatus))}</p>`:''}</article>`:''}`:
+        </form>${reconciled?`<div data-runner-result><p>Supplied rehearsal · ${esc(phrase(reconciled.reportedStatus))}</p>
+          <p>${esc(reconciled.next.message)}</p>
+          ${reconciled.expectedResultDigest?`<small class="ad-wrap">Expected result digest ${esc(reconciled.expectedResultDigest)}</small>`:''}
+          <details><summary>Records for this checkpoint</summary><pre tabindex="0">${esc(json({attempt:reconciled.attempt,observations:reconciled.observations,evidenceFileIds:reconciled.evidenceFileIds}))}</pre></details>
+          <p>Saving keeps these supplied records in your private project Files, accessible to your other tasks. No tests run.</p>
+          ${reconciled.checkpointUnchanged?'These records are already saved.':btn('prep-runner-save','Save private rehearsal checkpoint')}</div>`:''}
+          ${s.prepSaved?`<p class="ad-wrap" data-runner-saved>Saved checkpoint · ${esc(s.prepSaved)}</p>`:''}</article>`:''}`:
       s.prepMode==='evidence'?evidenceForm(s):
       s.prepMode==='reversal'&&preview?`<article class="ad-card ad-accent">
         <h3>Private draft reversal</h3><p>Discard the exact selected drafts and restore their imported snapshot contents.</p>
@@ -134,7 +146,7 @@ function preparationView(s){
 
 function clearPreparation(s){
   for(const key of ['prepMode','prepFiles','prepEvidenceInput','prepCorrelation','prepPacket','prepRunnerPolicy','prepRunnerObservation',
-    'prepReconciled','prepReversal','prepReview','prepApplying'])delete s[key];
+    'prepReconciled','prepSaved','prepReversal','prepReview','prepApplying'])delete s[key];
 }
 
 async function preparationAction(s,action,id,form,call,binding){
@@ -150,17 +162,42 @@ async function preparationAction(s,action,id,form,call,binding){
     if(id==='evidence')s.prepFiles=(await call('file.list')).files.filter(row=>!row.hasDraft&&!row.conflict);
     s.prepMode=id;return;
   }
+  if(action==='prep-runner-resume'){
+    s.prepPacket=s.prepReconciled=s.prepSaved=undefined;
+    const checkpointFileId=String(form.get('checkpointFileId')).trim();
+    const result=await call('delivery.runnerReconcile',{...base,checkpointFileId});
+    s.prepRunnerObservation=JSON.stringify({checkpointFileId},null,2);
+    s.prepRunnerPolicy=result.policy;
+    s.prepPacket=s.prepReconciled=result;
+    return;
+  }
   if(action==='prep-runner'){
+    s.prepPacket=s.prepReconciled=s.prepSaved=undefined;
     const policy=tool.parse(form.get('policy'),'the verification policy');
-    s.prepPacket=await call('delivery.runnerPacket',{...base,policy});
+    const ids=String(form.get('evidenceFileIds')??'').split(/\s+/).filter(Boolean);
+    s.prepPacket=await call('delivery.runnerPacket',{...base,policy,evidenceFileIds:ids.length?ids:undefined});
     s.prepRunnerPolicy=policy;s.prepReconciled=undefined;return;
   }
   if(action==='prep-runner-reconcile'){
-    const raw=form.get('observations'),input=tool.parse(raw,'the rehearsal');
-    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['attempt','observations'].includes(key)))
-      throw Error('Supply only an attempt and observations.');
-    s.prepReconciled=await call('delivery.runnerReconcile',{...base,policy:s.prepRunnerPolicy,packetDigest:s.prepPacket.packetDigest,...input});
-    s.prepRunnerObservation=raw;return;
+    s.prepReconciled=s.prepSaved=undefined;
+    s.prepRunnerObservation=form.get('observations');
+    const packet=s.prepPacket;
+    s.prepReconciled=await call('delivery.runnerReconcile',{...base,policy:s.prepRunnerPolicy,
+      packetDigest:packet.packetDigest,evidenceFileIds:packet.evidenceFileIds,record:s.prepRunnerObservation});
+    return;
+  }
+  if(action==='prep-runner-save'){
+    const reviewed=s.prepReconciled,packet=s.prepPacket;
+    s.prepReconciled=undefined;
+    if(!reviewed?.checkpointDigest||reviewed.checkpointUnchanged||!packet||reviewed.packetDigest!==packet.packetDigest)
+      throw Error('Review the current supplied records first.');
+    const saved=await call('delivery.runnerSave',{...base,policy:s.prepRunnerPolicy,packetDigest:packet.packetDigest,
+      evidenceFileIds:packet.evidenceFileIds,record:s.prepRunnerObservation,checkpointDigest:reviewed.checkpointDigest});
+    if(saved.status!=='saved'||saved.checkpointDigest!==reviewed.checkpointDigest||!saved.fileId)
+      throw Error('Check project Files before trying another save.');
+    s.prepSaved=saved.fileId;
+    s.prepRunnerObservation=JSON.stringify({checkpointFileId:saved.fileId},null,2);
+    return;
   }
   if(action==='prep-correlate'){
     const options=s.prepEvidenceInput=evidenceInput(form);
@@ -243,6 +280,18 @@ export class AdaptiveWorkspace {
       const form=event.target;
       const operation=form.getAttribute('data-ad-form');
       if(operation)void this.#run(operation,'',new FormData(form),form);
+    });
+    dialog.addEventListener('input',event=>{
+      const form=event.target.closest('[data-ad-form]')?.dataset.adForm;
+      if(!form?.startsWith('prep-runner'))return;
+      const state=this.#state;
+      state.prepReconciled=state.prepSaved=undefined;
+      dialog.querySelector('[data-runner-result]')?.remove();
+      dialog.querySelector('[data-runner-saved]')?.remove();
+      if(form!=='prep-runner-reconcile'){
+        state.prepPacket=undefined;
+        dialog.querySelector('[data-runner-packet]')?.remove();
+      }
     });
     dialog.addEventListener('change',event=>{
       if(event.target.closest('[data-ad-form="delivery-assess-checks"]')){
@@ -427,8 +476,8 @@ export class AdaptiveWorkspace {
       this.#dialog.querySelector('[data-check-report]')?.remove();
     }
     const freeze=pane==='delivery'&&['change-design-list','change-design-read','change-open','change-preview','change-model','tap-preview',
-      'delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model'].includes(action);
-    const fields=freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
+      'delivery-checks-open','delivery-assess-checks','delivery-repair-preview','delivery-repair-model','prep-runner','prep-runner-resume','prep-runner-reconcile'].includes(action);
+    const fields=action.startsWith('prep-runner')?[...this.#dialog.querySelectorAll('[data-ad-form^=prep-runner] textarea')]:freeze&&form?[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled:not([readonly])')]:[];
     for(const field of fields){
       if(field.tagName==='TEXTAREA')field.readOnly=true;
       else field.disabled=true;
@@ -497,7 +546,10 @@ export class AdaptiveWorkspace {
     }catch(error){
       if(sequence!==this.#sequence)return;
       if(error.accessLost){this.close(false);binding.accessLost(error);return}
-      if(pane==='delivery'&&['change-send','change-save','tap-save','delivery-repair-send','delivery-repair-save','delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action))repaint=true;
+      if(pane==='delivery'&&['prep-runner-save','delivery-compare-confirm','delivery-patch-download','delivery-finish-partial','delivery-reverse-partial','change-send','change-save','tap-save','delivery-repair-send','delivery-repair-save','delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action))repaint=true;
+      if(pane==='delivery'&&action.startsWith('prep-runner')){
+        this.#dialog.querySelector(['prep-runner','prep-runner-resume'].includes(action)?'[data-runner-packet]':'[data-runner-result]')?.remove();
+      }
       if(pane==='research'){
         this.#cancelResearchLease();
         for(const name of ['research','question','turns','comparison','comparisonQuestion','shortlist'])delete this.#state[name];

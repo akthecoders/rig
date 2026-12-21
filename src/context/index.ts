@@ -354,6 +354,21 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       if(current.kind!=='service')fail(400,'Attach remote ref and deployment observations to a reviewed service source.');
       if(a.remote!==undefined)source.remote=remoteObservation(a.remote);
       if(a.deployment!==undefined)source.deployment=deploymentObservation(a.deployment);
+      // An old export can be the first observation, but a delayed replay
+      // cannot roll a stream back or silently resolve a same-time conflict.
+      for(const kind of ['remote','deployment'] as const){
+        const next=source[kind],prior=current[kind];
+        if(a[kind]===undefined||!next)continue;
+        if(next.observedAt>now)fail(400,'The supplied observation is ahead of the local clock.');
+        if(!prior)continue;
+        const sameStream='ref' in next?'ref' in prior&&prior.ref===next.ref:
+          'service' in prior&&prior.service===next.service&&prior.environment===next.environment;
+        // Each slot retains one stream's latest observation. Switching it
+        // silently would let a delayed export displace an unrelated stream.
+        if(prior.repositorySourceId!==next.repositorySourceId||!sameStream)
+          fail(409,'Clear the existing '+(kind==='remote'?'remote ref':'deployment')+' observation before changing its scope.','STALE_REVISION');
+        if(next.observedAt<=prior.observedAt&&canonical(next)!==canonical(prior))stale();
+      }
       for(const item of [source.remote,source.deployment]){
         if(item&&bindingOf(sourceRow(item.repositorySourceId)).kind!=='repo')fail(400,'Link the observation to a reviewed repository source.');
       }
@@ -414,7 +429,9 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
         putBlob.run(...scoped,sourceId,blobId,file.text,JSON.stringify(facts));
         parsed++;
       }
-      putFile.run(...scoped,sourceId,file.path,blobId,file.language,file.service,mapId(sourceId,file.path));
+      // An UPDATE preserves the file's existing identity. After withdrawal
+      // even an identical path and blob require a fresh citation.
+      putFile.run(...scoped,sourceId,file.path,blobId,file.language,file.service,mapId(sourceId,file.path,source.version));
     }
     const dropFile=db.prepare('DELETE FROM adaptive_map_files WHERE '+keyWhere+' AND source_id=? AND path=?');
     for(const path of remaining)dropFile.run(...scoped,sourceId,path);

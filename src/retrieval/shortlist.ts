@@ -1,6 +1,6 @@
 import {decode,digest,isRecord,only,textField,type Data} from '../contracts.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
-import {sensitive} from './runtime-rank.ts';
+import {researchAnchors,researchAnchorMatches,sensitive} from './runtime-rank.ts';
 import {selectionPrompt} from './selection.ts';
 import {differentAccounts} from '../research-answer.ts';
 
@@ -50,9 +50,51 @@ const answerInstruction=[
   'Use only evidence matching the subject, environment, revision and time. A plan is not proof of completion.',
   'Return only JSON {"version":1,"text":"one concise answer","citations":[{"id":"p1","quote":"exact supporting text"}]}.',
   'Name one to three distinct supporting passages and copy a continuous quote from each, at least 8 characters or the entire short passage.',
+  'Quote complete words. Include the exact identifiers, times, quantities and units in the quotes. Do not convert or calculate values.',
   'Use no citation markers or markup in the answer. Stay under 700 characters. Keep all JSON under 1600 characters.',
   'If evidence is insufficient, contradictory or ambiguous, return {"version":1,"text":"","citations":[]}.'
 ].join(' ');
+
+// Check explicit technical facts against the *cited spans*, never an
+// uncited passage or the question. Keep unit case (MB versus Mb), signs,
+// identifier boundaries, decimals and version components. This is a
+// conservative copying check, not a unit converter or semantic judge.
+const dateLiteral=String.raw`\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?`;
+const clockLiteral=String.raw`\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:[ \t]*(?:UTC|GMT|Z|[AP]M))?`;
+const numberLiteral=String.raw`[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)*(?:[eE][+-]?\d+)?`;
+const unitLiteral=String.raw`%|ms|µs|μs|ns|s|sec(?:onds?)?|mins?|minutes?|hrs?|hours?|days?|milliseconds?|bytes?|bits?|[kKMGT]i?[Bb]|[Bb]|[kKMGT]?[bB]ps|[rR][pP][sS]|[rR][pP][mM]`;
+const quantityLiteral=String.raw`${numberLiteral}(?:[ \t]*[-–][ \t]*${numberLiteral})*(?:[ \t]*(?:${unitLiteral}))?`;
+const identifierLiteral=String.raw`[\p{L}][\p{L}\p{N}_-]*\d[\p{L}\p{N}_-]*(?:\.\d+)*`;
+const fact=new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_.+-])(?:${dateLiteral}|${clockLiteral}|${quantityLiteral}|${identifierLiteral})(?![\p{L}\p{M}\p{N}_]|\.\d)`,'gu');
+function facts(text:string){
+  return [...text.matchAll(fact)].map(([value])=>value.replace(/[ \t]/g,''));
+}
+
+function supportsLiterals(answer:string,quotes:string[]){
+  // Unknown numeric spellings and concatenated units must not evade
+  // validation just because the recognizer did not match them.
+  if(/\p{N}/u.test(answer.replace(fact,'')))return false;
+  const supported=new Set(quotes.flatMap(facts));
+  return facts(answer).every(value=>supported.has(value))&&
+    researchAnchors(answer).every(anchor=>quotes.some(quote=>researchAnchorMatches(anchor,quote)));
+}
+
+function matchesQuote(source:string,quote:string){
+  const literals=[...source.matchAll(fact)];
+  const word=/[\p{L}\p{M}\p{N}_]/u;
+  for(let offset=source.indexOf(quote);offset!==-1;offset=source.indexOf(quote,offset+1)){
+    const end=offset+quote.length;
+    if(literals.some(({index,[0]:value})=>index<end&&index+value.length>offset&&
+      (index<offset||index+value.length>end)))continue;
+    const left=Array.from(source.slice(Math.max(0,offset-2),offset)).at(-1)??'';
+    const right=Array.from(source.slice(end,end+2)).at(0)??'';
+    if(word.test(left)&&word.test(Array.from(quote)[0])||word.test(right)&&word.test(Array.from(quote).at(-1)!))continue;
+    if(/^\d/u.test(quote)&&(/[+-]/.test(left)||/\d[.,]$/.test(source.slice(0,offset))))continue;
+    if(/\d$/.test(quote)&&/^(?:[.,]\d|[ \t]*%)/.test(source.slice(end)))continue;
+    return true;
+  }
+  return false;
+}
 
 // This verifies attribution. It cannot prove that a model's interpretation
 // follows from the text, so the clients display it apart from saved facts.
@@ -63,17 +105,19 @@ export function parseResearchAnswer(raw:string,visible:{id:string;text:string}[]
   const text=textField(value.text,700,true);
   if(!value.citations.length){
     if(text!=='')throw Error();
-    return {text,ordinals:[] as number[]};
+    return {text,ordinals:[] as number[],quotes:[] as string[]};
   }
   if(!text.trim()||sensitive(text)||sensitiveModelInput(text)||/[<>]|\[\d+\]/u.test(text))throw Error();
-  const ordinals:number[]=[];
+  const ordinals:number[]=[],quotes:string[]=[];
   for(const item of value.citations){
     if(!isRecord(item))throw Error();
     only(item,'id quote');
     const index=visible.findIndex((_,i)=>item.id==='p'+(i+1));
     const quote=textField(item.quote,400).trim(),source=visible[index]?.text;
-    if(!source||quote.length<Math.min(8,source.trim().length)||!source.includes(quote)||ordinals.includes(index+1))throw Error();
+    if(!source||quote.length<Math.min(8,source.trim().length)||!matchesQuote(source,quote)||ordinals.includes(index+1))throw Error();
     ordinals.push(index+1);
+    quotes.push(quote);
   }
-  return {text,ordinals};
+  if(!supportsLiterals(text,quotes))throw Error();
+  return {text,ordinals,quotes};
 }

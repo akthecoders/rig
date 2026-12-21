@@ -8,6 +8,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
     private(set) var web: WKWebView?
     private(set) var ready = false
     private(set) var unavailable = false
+    private(set) var observation: WebGuideImportedObservation?
 
     private static let scheme = "rig-imported-page"
     private static let rules = #"""
@@ -21,22 +22,41 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
     private static let world = WKContentWorld.world(name: "rig.imported-page-focus")
     private static let reveal = """
         if (document.documentElement.getAttribute('data-rig-ticket') !== ticket) return false;
-        const target = document.getElementById('rig-target-' + identifier);
-        if (!target || !target.isConnected || !target.getClientRects().length) return false;
-        for (const former of document.querySelectorAll('[data-rig-highlight]')) {
-            former.removeAttribute('data-rig-highlight');
+        const matches = document.querySelectorAll('#rig-target-' + identifier);
+        if (matches.length !== 1) return false;
+        const target = matches[0];
+        const projectedRole = target.matches('a.rig-control') ? 'button' : target.matches('a') ? 'link' :
+            target.matches('section, article, nav') ? 'section' : target.matches('h1, h2, h3, h4, h5, h6') ? 'heading' : '';
+        if (projectedRole !== role) return false;
+        const link = target.matches('a') ? target : target.firstElementChild;
+        if (!link || !link.matches('a') || link.getAttribute('href') !== pick ||
+            link.textContent !== label || !link.getClientRects().length) return false;
+        for (let node = link; node; node = node.parentElement) {
+            const style = getComputedStyle(node);
+            if (style.visibility !== 'visible' || style.opacity === '0' || node.hidden || node.inert) return false;
         }
-        target.setAttribute('data-rig-highlight', '');
-        target.scrollIntoView({ block: 'center', inline: 'nearest' });
-        const rect = target.getBoundingClientRect();
-        return target.hasAttribute('data-rig-highlight') && rect.width > 0 && rect.height > 0 &&
-            rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
+        if (!verifyOnly) {
+            for (const former of document.querySelectorAll('[data-rig-highlight]')) {
+                former.removeAttribute('data-rig-highlight');
+            }
+            target.setAttribute('data-rig-highlight', observationID);
+            link.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }
+        return target.getAttribute('data-rig-highlight') === observationID &&
+            document.querySelectorAll('[data-rig-highlight]').length === 1 &&
+            Array.from(link.getClientRects()).some(rect => {
+                const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+                const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+                return right > left && bottom > top &&
+                    link.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+            });
         """
 
     @ObservationIgnored private var desired: WebGuideImportedPage?
     @ObservationIgnored private var installID = UUID()
     @ObservationIgnored private var operation: Load?
     @ObservationIgnored private var timeout: Task<Void, Never>?
+    @ObservationIgnored private var highlightID: UUID?
     @ObservationIgnored var onSelection: (@MainActor (UUID, WebGuideImportedPage.Target) -> Void)?
 
     private final class Load {
@@ -83,9 +103,10 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     func show(_ page: WebGuideImportedPage) {
+        if desired?.presentation != page.presentation || desired?.id != page.id { invalidateHighlight() }
         desired = page
         guard let view = web as? FixtureOnlyWebView else { return }
-        if operation?.page.presentation == page.presentation { return }
+        if operation?.page.presentation == page.presentation, operation?.page.id == page.id { return }
         ready = false
         unavailable = false
         timeout?.cancel()
@@ -105,6 +126,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     func detach() {
+        invalidateHighlight()
         installID = UUID()
         desired = nil
         operation = nil
@@ -121,6 +143,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
 
     private func fail(_ view: WKWebView) {
         guard web === view else { return }
+        invalidateHighlight()
         operation = nil
         timeout?.cancel()
         timeout = nil
@@ -135,21 +158,50 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
             !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty
     }
 
+    private func invalidateHighlight() {
+        highlightID = nil
+        observation = nil
+    }
+
     func highlight(_ target: WebGuideImportedPage.Target, on page: WebGuideImportedPage,
                    permitted: @MainActor () -> Bool) async -> Bool {
-        guard permitted(), page.targets.contains(target), !Task.isCancelled else { return false }
+        invalidateHighlight()
+        let candidate = WebGuideImportedObservation(page: page, target: target)
+        guard permitted(), candidate.matches(candidate, on: page), !Task.isCancelled else { return false }
         show(page)
+        highlightID = candidate.id
         let deadline = ContinuousClock.now + .seconds(5)
         while !ready || web.map({ !isPresented($0) }) != false {
-            guard permitted(), !unavailable, desired?.presentation == page.presentation, ContinuousClock.now < deadline else { return false }
+            guard permitted(), !unavailable, highlightID == candidate.id, desired?.presentation == page.presentation,
+                  ContinuousClock.now < deadline else { return false }
             do { try await Task.sleep(for: .milliseconds(25)) } catch { return false }
         }
-        guard permitted(), !Task.isCancelled, let web, let operation, operation.page.presentation == page.presentation,
+        guard await inspect(candidate, on: page, verifyOnly: false, permitted: permitted),
+              highlightID == candidate.id, permitted(), !Task.isCancelled else { return false }
+        observation = candidate
+        return true
+    }
+
+    func verify(_ reviewed: WebGuideImportedObservation, on page: WebGuideImportedPage,
+                permitted: @MainActor () -> Bool) async -> Bool {
+        guard reviewed.matches(observation, on: page) else { return false }
+        let valid = await inspect(reviewed, on: page, verifyOnly: true, permitted: permitted)
+        if !valid, highlightID == reviewed.id { invalidateHighlight() }
+        return valid && reviewed.matches(observation, on: page)
+    }
+
+    private func inspect(_ candidate: WebGuideImportedObservation, on page: WebGuideImportedPage, verifyOnly: Bool,
+                         permitted: @MainActor () -> Bool) async -> Bool {
+        guard permitted(), !Task.isCancelled, highlightID == candidate.id, ready, let web, let operation,
+              operation.page.presentation == page.presentation, operation.page.id == page.id,
               web.url == page.address, isPresented(web) else { return false }
         do {
-            let result = try await web.callAsyncJavaScript(Self.reveal, arguments: ["ticket": page.ticket, "identifier": target.id],
-                                                            in: nil, contentWorld: Self.world)
-            return result as? Bool == true && !Task.isCancelled && permitted() && self.web === web && ready &&
+            let target = candidate.target
+            let arguments: [String: Any] = ["ticket": page.ticket, "identifier": target.id, "verifyOnly": verifyOnly,
+                "observationID": candidate.id.uuidString, "pick": page.pickURL(target).absoluteString, "role": target.role.rawValue,
+                "label": target.role == .section ? "Select \(target.label) section" : target.label]
+            let result = try await web.callAsyncJavaScript(Self.reveal, arguments: arguments, in: nil, contentWorld: Self.world)
+            return result as? Bool == true && !Task.isCancelled && permitted() && highlightID == candidate.id && self.web === web && ready &&
                 self.operation === operation && web.url == page.address && isPresented(web)
         } catch { return false }
     }
@@ -189,6 +241,7 @@ final class WebGuideImportedCanvas: NSObject, WKNavigationDelegate, WKUIDelegate
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)
+            invalidateHighlight()
             if ready, action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
                action.sourceFrame.request.url == operation.page.address, view.url == operation.page.address,
                isPresented(view), let target = operation.page.targets.first(where: { operation.page.pickURL($0) == action.request.url }) {

@@ -87,8 +87,44 @@ const help=[
   'TypeScript · List files, draft code for files one and two saying raise the retry limit, show type errors, fix type errors, show coordinated diff, save coordinated draft. Each Code request and private save needs its own review. Connected Code also needs separate session consent.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
   'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
-  'Review · Read the review, repeat, dismiss review. A fresh confirmation applies only the pending private operation. End conversation stops the microphone.'
+  'Delivery · What are the risks for delivery one? What needs retesting for delivery one? Resume the delivery review. Rig reads supplied observations only.',
+  'Review · Read the review, repeat, dismiss review, cancel that, hold off on saving. Ask where did we leave off, or resume my coordinated draft. Resuming checks the proposal again. Each send and save needs a fresh review. End conversation stops the microphone.'
 ];
+
+// An interruption retires the current challenge, including an issued permit.
+// Keep the intent local even if speech recognition adds a trailing qualifier.
+function cancelsReview(command:string){
+  return /^(?:no|never mind|nevermind|wait|hold on|pause|stop|cancel|hold off)(?: for now)?$/u.test(command)||
+    /^(?:(?:no|wait|stop|actually) )?(?:(?:dismiss|discard|cancel|stop|pause|close) (?:it|that|this|(?:(?:the|my|current|pending|this) )?(?:(?:code|model|save|delivery) )?(?:review|request|approval|send|save))|(?:don't|dont|do not) (?:send|save|confirm|approve|run|apply|submit|proceed)|hold off on (?:sending|saving|applying|confirming|that))\b/u.test(command);
+}
+
+async function resumeReview(w:VoiceWork):Promise<VoiceResult|undefined>{
+  const recap=/^(?:where did (?:we|i) leave off|what (?:was i|were we) reviewing|what (?:is|was) awaiting (?:my )?review)$/u.test(w.command);
+  const resume=/^(?:resume|revisit|return to|continue reviewing) (?:the |my |this )?(coordinated draft|delivery review|file draft|document draft)$/u.exec(w.command);
+  if(!recap&&!resume){
+    if(/^(?:resume|revisit|return to|continue reviewing)\b.*\b(?:coordinated draft|delivery review|file draft|document draft)\b/u.test(w.command))
+      return {summary:'Resume one existing proposal in the current task. Open a different task separately.'};
+    return;
+  }
+  const choices=[
+    ...(w.state.coordinated?['coordinated draft']:[]),
+    ...(w.state.artifacts?.fileDraft?['file draft']:[]),
+    ...(w.state.artifacts?.documentDraft?['document draft']:[]),
+    ...(w.state.analysisDeliveryId?['delivery review']:[])
+  ];
+  if(recap&&!choices.length&&w.command.startsWith('where did'))return;
+  if(!resume&&choices.length>1)return {summary:'Choose which review to resume. Say resume my '+choices.join(', or resume my ')+'.'};
+  const target=resume?.[1]??choices[0];
+  if(!choices.includes(target))return {summary:'There is no matching review in this task session. Ask for a fresh review.'};
+  // Reconstruct a read only. Never replay the old prompt, model call, review
+  // words or save operation. The read checks the current file or delivery pin.
+  const delivery=target==='delivery review';
+  const command=delivery?'show delivery status':target==='coordinated draft'?'show coordinated diff':'show proposed '+target;
+  const read={...w,text:command,command};
+  const result=await (delivery?analysis(read):artifacts(read));
+  if(!result)return {summary:'Ask for a fresh review.'};
+  return {...result,summary:'Review only. Nothing was sent or saved. '+result.summary};
+}
 
 function present(tasks:Data[],state:Data,title='Tasks'):VoiceResult{
   const labels=tasks.slice(0,20).map((t,i)=>(i+1)+'. '+[t.reference,t.title,t.projectName].filter(Boolean).join(' · '));
@@ -345,6 +381,11 @@ export async function drive(env:Environment):Promise<VoiceResult>{
     }else{
       text=textField(input.text,1000).trim();
       const heard=normalize(text).replace(/[., ]+/g,' ');
+      if(cancelsReview(simplify(heard))){
+        delete s.last;
+        return {summary:'Review closed. Nothing was approved.'+(prior?.codeRequest?' This request was not sent.':
+          s.state.coordinated?' The unsaved proposal is still available. Say resume my coordinated draft.':'')};
+      }
       const paging=/^(?:read (?:the )?review|repeat|repeat (?:that|review)|next part|previous part)$/.test(heard);
       if(prior?.repairExpiresAt!==undefined&&(paging||/^confirm\b/.test(heard))&&Date.now()>=prior.repairExpiresAt){
         if(s.state.coordinated)delete s.state.coordinated.repair;
@@ -364,8 +405,6 @@ export async function drive(env:Environment):Promise<VoiceResult>{
           }
         }else return {summary:'No approval recorded. Request a fresh review for the specific action.'};
       }
-      if(/^(?:dismiss review|discard review|cancel review|no|never mind|nevermind)$/.test(heard))
-        return {summary:'Review closed. Nothing was approved.'};
       if(prior&&prior.view===view&&prior.epoch===epoch&&now<prior.expires&&!prior.permit&&paging){
         if(heard==='next part')prior.page=Math.min(prior.page+1,prior.parts.length-1);
         if(heard==='previous part')prior.page=Math.max(0,prior.page-1);
@@ -471,6 +510,11 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       }
     };
     const handle=async(work:VoiceWork)=>{
+      const resumed=await resumeReview(work);
+      if(resumed){
+        repeatable=false;
+        return resumed;
+      }
       if(asksForSuggestion(work.command)){
         // Keep learned actions out of replay and subsequent model context.
         repeatable=false;

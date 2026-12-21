@@ -1,5 +1,5 @@
 import {adaptiveFields} from './adaptive-operations.ts';
-import {decode,digest,isRecord,only,type Data} from './contracts.ts';
+import {decode,decodeIntegerRecord,digest,isRecord,only,type Data} from './contracts.ts';
 
 const capabilities:Record<string,string>={
   goal:'adaptiveGoals.v1',trigger:'adaptiveGoals.v1',context:'projectContext.v1',graph:'projectContext.v1',
@@ -29,7 +29,8 @@ export const adaptiveHelp=[
   'Design       /delivery designs   /delivery design N   /delivery change-open help',
   'Draft set    /delivery change-open help   /delivery change-preview JSON   /delivery change-save confirm',
   'Test receipt  /delivery tap-preview help   /delivery tap-preview JSON   /delivery tap-save confirm   /delivery cancel-preview',
-  'Preparation  /delivery runner POLICY_JSON   /delivery runner-reconcile JSON   /delivery correlate JSON',
+  'Preparation  /delivery runner POLICY_JSON   /delivery runner-reconcile JSON   /delivery runner-save confirm',
+  'Recovery     /delivery runner-resume FILE_ID   /delivery patch remaining   /delivery patch undo-partial   /delivery correlate JSON',
   'Local undo   /delivery preview-reversal   /delivery review-reversal confirm   /delivery apply-reversal confirm   /delivery reversal-status',
   'More         /research widen   /research stop   /research compare relay|work|media QUESTION   /adaptive [OPERATION [JSON]]'
 ];
@@ -40,7 +41,7 @@ type Call=(operation:string,input?:Data,researchProject?:string,signal?:AbortSig
 type Say=(...args:unknown[])=>void;
 type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
 type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[]};
-type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>;
+type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>;passages:string[];
   answering:boolean;model:string;fallbackModel?:string};
 type ConnectorReview={projectId:string;goalId:string;revision:string;reviewToken:string;expiresAt:number;sources:string[];token:string};
 const shortlistOperations=new Set(['research.review','research.cancel','research.select','research.answer']);
@@ -106,14 +107,15 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     modelSend?.abort();
     modelSend=undefined;
   }
-  let portable:Data|undefined,fileConsent:string|undefined,checkReview:Data|undefined;
+  let portable:Data|undefined,fileConsent:string|undefined,comparisonId:string|undefined,checkReview:Data|undefined;
+  let pendingRunner:Data|undefined;
   let runner:Data|undefined,reversal:Data|undefined,reversalReview:Data|undefined,reversalPending=false;
   function clearDeliveryPreparation(){
     cancelModel();
     designHeads=[];
     selectedDesign=undefined;
-    fileConsent=undefined;
-    checkReview=portable=failureBasis=repair=manifest=runner=reversal=reversalReview=undefined;
+    fileConsent=comparisonId=undefined;
+    checkReview=portable=failureBasis=repair=manifest=runner=pendingRunner=reversal=reversalReview=undefined;
     changeSet=changeReview=tapReview=undefined;
     reversalPending=false;
   }
@@ -430,7 +432,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Question',visible(question));
       for(const row of passages)say('Passage',row.ordinal,visible(row.text));
       say('Use /research '+(answering?'answer':'select')+' confirm to send this question and these passages once. Any other command cancels.');
-      researchReview={turn,project:atProject,previewId,previewDigest,ordinals,answering,model,fallbackModel:fallback?.model};
+      researchReview={turn,project:atProject,previewId,previewDigest,ordinals,passages:passages.map(row=>row.text),answering,model,fallbackModel:fallback?.model};
       return;
     }
     if(arg!==(answering?'answer confirm':'select confirm')||!reviewed||reviewed.answering!==answering||
@@ -454,13 +456,17 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(result.version!==1||!Array.isArray(selected)||selected.length>3||selected.some(n=>!ordinals.has(n))||
       new Set(selected).size!==selected.length)throw Error('Chat returned invalid citations.');
     if(answering){
-      const {model,text,usedFallback}=result;
+      const {model,text,usedFallback,quotes}=result;
+      if(!Array.isArray(quotes)||quotes.length!==selected.length||
+        quotes.some((quote,i)=>typeof quote!=='string'||!quote.trim()||!reviewed.passages[selected[i]-1].includes(quote)))
+        throw Error('The cited text differs from the reviewed passages.');
       if((usedFallback!==undefined&&typeof usedFallback!=='boolean')||typeof model!=='string'||
         model!==(usedFallback?reviewed.fallbackModel:reviewed.model)||typeof text!=='string'||
         (selected.length?!text.trim():text!==''))throw Error('Chat returned an invalid answer.');
       say('Chat synthesis ·',usedFallback?'Fallback assignment':'Chat assignment',visible(model),'· No actions were taken.');
       if(!selected.length){say('Chat could not support an answer from these passages.');return}
       say(visible(text));
+      for(const [i,quote] of quotes.entries())say('Evidence',selected[i],visible(quote));
       say('Verify the cited passages and revisions · Evidence',selected.join(', '));
       return;
     }
@@ -908,7 +914,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     const base={deliveryId:delivery.deliveryId,expectedRevision:delivery.revision};
     if(action==='compare'){
       const consentId=body==='confirm'?fileConsent:undefined;
-      fileConsent=undefined;
+      fileConsent=comparisonId=portable=undefined;
       if(!delivery.proof?.current||body&&!consentId)throw Error('Preview the current private review with /delivery compare first.');
       const result=await call('delivery.compareFiles',{...base,proofId:delivery.proof.proofId,consentId});
       if(result.consentId){
@@ -918,6 +924,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         fileConsent=result.consentId;
       }else{
         for(const file of result.files)say(visible(file.name),'·',file.state);
+        say(result.message);
+        if(result.comparisonId){
+          comparisonId=result.comparisonId;
+          say('Use /delivery patch remaining or /delivery patch undo-partial for this comparison.');
+        }
         say('Compared selected file contents only. Git history and modes were outside this check.');
       }
       return;
@@ -925,12 +936,20 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='patch'){
       const previous=portable;
       portable=undefined;
-      if(!delivery.proof?.current||!['','reverse','bytes confirm'].includes(body))
+      if(!delivery.proof?.current||!['','reverse','bytes confirm','remaining','undo-partial'].includes(body))
         throw Error('Choose a current private review. Use /delivery patch or /delivery patch reverse.');
       const bytes=body==='bytes confirm';
       if(bytes&&!previous)throw Error('Preview the patch first.');
-      const result=await call('delivery.patch',{...base,proofId:delivery.proof.proofId,
-        direction:bytes?previous!.direction:body||'forward',...(bytes&&{previewDigest:previous!.previewDigest})});
+      const fields={...base,proofId:delivery.proof.proofId,
+        direction:bytes?previous!.direction:['reverse','undo-partial'].includes(body)?'reverse':'forward',
+        ...(bytes&&{previewDigest:previous!.previewDigest})};
+      let result:Data;
+      if(bytes?previous!.recovery:['remaining','undo-partial'].includes(body)){
+        if(!comparisonId)throw Error('Compare all selected files and inspect the partial result first.');
+        const id=comparisonId;
+        if(bytes)comparisonId=undefined;
+        result=await call('delivery.recoveryPatch',{...fields,comparisonId:id,...(bytes&&{confirmId:previous!.confirmId})});
+      }else result=await call('delivery.patch',fields);
       if(bytes){
         if(result.previewDigest!==previous!.previewDigest||result.text!==previous!.text)throw Error('Review this patch again.');
         say('Base64',Buffer.from(result.text,'utf8').toString('base64'));
@@ -938,26 +957,61 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       }
       say(result.filename,'·',result.byteLength,'bytes · SHA-256',result.sha256);
       for(const line of result.text.split('\n'))say(visible(line));
+      if(result.recovery){
+        say('Confirming within one minute authorizes a fresh read of all these files under',visible(result.root));
+        for(const name of result.paths)say(visible(name));
+      }
       say('Private patch preview. /delivery patch bytes confirm prints the exact patch as base64 in terminal history.');
       portable=result;
       return;
     }
+    if(action==='runner-save'){
+      const reviewed=pendingRunner;
+      pendingRunner=undefined;
+      if(body!=='confirm'||!reviewed||reviewed.deliveryId!==base.deliveryId||reviewed.expectedRevision!==base.expectedRevision)
+        throw Error('Inspect a reconciliation before saving a private checkpoint.');
+      const saved=await call('delivery.runnerSave',reviewed);
+      if(!saved.fileId||saved.status!=='saved'||saved.checkpointDigest!==reviewed.checkpointDigest)
+        throw Error('Check project Files before trying another save.');
+      runner={...runner,checkpointFileId:saved.fileId};
+      say('Saved private rehearsal checkpoint',saved.fileId,'· /delivery runner-resume '+saved.fileId);
+      return;
+    }
     if(action==='runner'&&body){
-      const policy=decode(body);
-      runner={...await call('delivery.runnerPacket',{...base,policy}),policy};
+      runner=pendingRunner=undefined;
+      const {evidenceFileIds,...policy}=decodeIntegerRecord(body);
+      runner={...await call('delivery.runnerPacket',{...base,policy,evidenceFileIds}),policy};
       say('Runner packet',runner.packetDigest,'·',runner.admission.reason);
       say('Recorded gate',runner.runtime.gate.state,'·',runner.runtime.gate.reason);
       say('Toolchain',runner.recipe.toolchain,'·',runner.recipe.runtimeQualification);
       for(const [key,value] of Object.entries(runner.recipe.ceilings))say(key,value);
+      if(runner.next?.message)say(visible(runner.next.message));
+      for(const stage of runner.recipe.stages??[])say('Stage',stage);
       say('Review supplied observations with /delivery runner-reconcile JSON.');
       return;
     }
-    if(action==='runner-reconcile'&&body){
-      if(!runner)throw Error('Prepare the exact packet with /delivery runner POLICY_JSON.');
-      const input=decode(body);
-      if(Object.keys(input).some(key=>!['attempt','observations'].includes(key)))throw Error('Supply only the attempt and observations.');
-      const result=await call('delivery.runnerReconcile',{...base,policy:runner.policy,packetDigest:runner.packetDigest,...input});
+    if((action==='runner-reconcile'||action==='runner-resume')&&body){
+      pendingRunner=undefined;
+      const resume=action==='runner-resume';
+      if(!runner&&!resume)throw Error('Prepare the exact packet with /delivery runner POLICY_JSON.');
+      const input=resume?{checkpointFileId:body}:decodeIntegerRecord(body);
+      if(Object.keys(input).some(key=>!['attempt','observations','evidenceFileIds','checkpointFileId'].includes(key)))
+        throw Error('Supply an attempt and observations or a checkpointFileId, with optional evidenceFileIds.');
+      const fields={...base,...(!resume&&{policy:runner!.policy,packetDigest:runner!.packetDigest,
+        evidenceFileIds:runner!.evidenceFileIds,checkpointFileId:runner!.checkpointFileId}),...input};
+      const result=await call('delivery.runnerReconcile',fields);
+      runner={...result,checkpointFileId:fields.checkpointFileId};
+      say('Attempt',result.attempt.attemptId,'· epoch',result.attempt.epoch,'·',result.observations.length,'observations.');
+      for(const key of ['policy','packetDigest','attempt','evidenceFileIds','observations'])
+        say(key,visible(JSON.stringify(result[key])));
+      if(result.checkpointUnchanged)say('The supplied records are already saved.');
+      if(result.checkpointDigest&&!result.checkpointUnchanged){
+        say('Use /delivery runner-save confirm to keep these supplied records in private project Files. No worker will run.');
+        pendingRunner={...fields,checkpointDigest:result.checkpointDigest};
+      }
       say('Supplied rehearsal',result.reportedStatus.replaceAll('_',' '),'·',result.admission.reason);
+      if(result.next?.message)say('Evidence',result.resultStatus,'·',visible(result.next.message));
+      if(result.expectedResultDigest)say('Expected result digest',result.expectedResultDigest);
       for(const observation of result.observations)say(observation.kind,observation.observerId,observation.receiptId);
       return;
     }
@@ -1111,11 +1165,12 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(shortlistOperations.has(operation))throw Error('Use /research answer followed by /research answer confirm, or /research review followed by /research select confirm.');
     if(operation==='goal.options')throw Error('Use /goal options and review the listed sources before /goal connectors.');
     if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
-    if(operation==='delivery.compareFiles')throw Error('Use /delivery compare after recording a private delivery review.');
+    if(operation==='delivery.compareFiles'||operation==='delivery.recoveryPatch')throw Error('Use /delivery compare after recording a private delivery review.');
     if(operation==='delivery.patch')throw Error('Use /delivery patch after recording a private delivery review.');
     if(operation==='delivery.changeSuggest')throw Error('Use /delivery change-model or /delivery change-repair followed by /delivery change-send confirm.');
     if(operation==='delivery.repairSuggest')throw Error('Use /delivery repair-model RECEIPT_ID followed by /delivery repair-send confirm.');
     if(operation==='delivery.changeSave')throw Error('Use /delivery change-preview followed by /delivery change-save confirm.');
+    if(operation==='delivery.runnerSave')throw Error('Use /delivery runner-reconcile followed by /delivery runner-save confirm.');
     if(operation==='delivery.tapSave')throw Error('Use /delivery tap-preview followed by /delivery tap-save confirm.');
     if(operation==='delivery.repairSave')throw Error('Use /delivery repair followed by /delivery save-repair confirm.');
     if(operation==='delivery.reversalReview'||operation==='delivery.reversalApply')
@@ -1147,10 +1202,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   }
   return {
     // Studio calls this hook for every command outside the adaptive workspace.
-    cancelModel,cancelResearchReview:cancelReviews,
+    cancelModel,cancelResearchReview(){pendingRunner=undefined;cancelReviews()},
     researchAction:()=>researchReview?(researchReview.answering?'answer-confirm':'confirm'):
       researchTurn?.answerBasis?'answer':researchTurn?.reviewBasis?'review':undefined,
     async command(cmd:string,arg:string){
+      if(cmd!=='/delivery'||arg!=='runner-save confirm')pendingRunner=undefined;
       const reviewed=cmd==='/research'&&(arg==='select confirm'||arg==='answer confirm')?researchReview:undefined;
       const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
       cancelReviews(reviewed);

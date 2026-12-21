@@ -5,6 +5,7 @@ const change=edit+'fileIds requirementFileId instruction design';
 const tap=edit+'deliveryId expectedRevision policy evidenceFileIds previousDeliveryId selection raw';
 const repairBasis=edit+'deliveryId expectedRevision policy evidenceFileIds receiptId assessmentDigest';
 const repair=repairBasis+' text';
+const runner=edit+'deliveryId expectedRevision policy packetDigest attempt observations evidenceFileIds checkpointFileId record';
 const goal=scope+'goalId expectedRevision';
 const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
 export const adaptiveFields:Record<string,string>={
@@ -38,6 +39,7 @@ export const adaptiveFields:Record<string,string>={
   'delivery.repairPreview':repair+' routeRevision','delivery.repairSave':repair+' previewDigest',
   'delivery.simulate':edit+'deliveryId expectedRevision policy manifestDigest receipts repairAttempts',
   'delivery.review':edit+'deliveryId expectedRevision reviewDigest checkReview',
+  'delivery.recoveryPatch':edit+'deliveryId expectedRevision proofId comparisonId direction confirmId previewDigest',
   'delivery.compareFiles':edit+'deliveryId expectedRevision proofId consentId',
   'delivery.patch':edit+'deliveryId expectedRevision proofId direction previewDigest',
   'delivery.checkoutPreview':edit+'deliveryId expectedRevision grantId files',
@@ -46,14 +48,14 @@ export const adaptiveFields:Record<string,string>={
   'delivery.reversalReview':edit+'deliveryId expectedRevision previewDigest',
   'delivery.reversalApply':edit+'deliveryId expectedRevision reviewId',
   'delivery.reversalStatus':scope+'deliveryId reviewId',
-  'delivery.runnerPacket':edit+'deliveryId expectedRevision policy',
-  'delivery.runnerReconcile':edit+'deliveryId expectedRevision policy packetDigest attempt observations',
+  'delivery.runnerPacket':edit+'deliveryId expectedRevision policy evidenceFileIds',
+  'delivery.runnerReconcile':runner,'delivery.runnerSave':runner+' checkpointDigest',
   'delivery.correlate':edit+'deliveryId expectedRevision branchPolicyFileId pipelineFileId releaseFileId metricFileIds forgeFileId forgeLedgerFileId'
 };
 export const adaptiveChanges=new Set([
   'goal.open','goal.preview','goal.revise','goal.start','goal.pause','goal.resume','goal.stop','goal.decide',
   'trigger.import','context.apply','context.remove','context.refresh','context.import','context.scanApply','context.trackStop',
   'skill.teach','skill.correct','skill.review','skill.withdraw',
-  'delivery.prepare','delivery.changeSave','delivery.tapSave','delivery.repairSave','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
+  'delivery.prepare','delivery.changeSave','delivery.tapSave','delivery.runnerSave','delivery.repairSave','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
 ]);
 export const adaptiveCapabilities=['adaptiveGoals.v1','goalOptions.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'];

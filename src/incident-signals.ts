@@ -1,4 +1,5 @@
 import {digest,fail,isRecord,only,type Data} from './contracts.ts';
+import {incidentInstant,millisecondsToNs} from './incident-time.ts';
 
 export const signalKinds=['metrics','logs','release'] as const;
 export type SignalKind=typeof signalKinds[number];
@@ -69,28 +70,31 @@ function describe(s:Data){
 }
 export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
   if(!rows.length)return;
-  const key=(r:Data)=>r.at.slice(0,-1);
+  const clock=millisecondsToNs(now);
   const entries=rows.map(row=>{
     const s:Data=JSON.parse(row.body);
     const group=s.kind==='metrics'?[s.kind,s.metric,s.windowSeconds]:s.kind==='logs'?[s.kind,s.pattern,s.windowSeconds]:[s.kind,s.deployment];
-    const time=Date.parse(s.at),future=time>row.receivedAt||time>now;
-    return {s,group:JSON.stringify(group),fileId:row.fileId,time,future,fresh:!future&&now-time<=15*60000};
-  }).sort((a,b)=>key(a.s)<key(b.s)?1:key(a.s)>key(b.s)?-1:0);
+    const time=incidentInstant(s.at).ns,future=time>millisecondsToNs(row.receivedAt)||time>clock;
+    return {s,group:JSON.stringify(group),fileId:row.fileId,time,future,fresh:!future&&clock-time<=millisecondsToNs(15*60000)};
+  }).sort((a,b)=>a.time<b.time?1:a.time>b.time?-1:0);
   const latest=new Map<string,typeof entries>();
   for(const entry of entries){
     if(!entry.fresh)continue;
     const group=latest.get(entry.group);
     if(!group)latest.set(entry.group,[entry]);
-    else if(entry.s.at===group[0].s.at)group.push(entry);
+    else if(entry.time===group[0].time)group.push(entry);
   }
   const conflict=[...latest.values()].filter(group=>new Set(group.map(e=>JSON.stringify(e.s))).size>1);
   const ambiguous=new Set(conflict.map(group=>group[0].group));
   const reliable=[...latest.values()].filter(group=>!ambiguous.has(group[0].group)).map(group=>group[0]);
-  const metric=reliable.find(e=>e.s.kind==='metrics');
-  // The latest unambiguous metric can still describe only the period before
-  // an acknowledgement or resolution, even inside the 15-minute local window.
-  const transition=pageAt?.slice(0,-1);
-  const needsLaterMetric=metric!==undefined&&transition!==undefined&&key(metric.s)<=transition;
+  // A longer, later sample can straddle the transition. Prefer the newest
+  // full window after it, considering only each series' unambiguous head.
+  const transition=pageAt===undefined?undefined:incidentInstant(pageAt).ns;
+  const metrics=reliable.filter(e=>e.s.kind==='metrics');
+  const windowStart=(entry:typeof entries[number])=>entry.time-BigInt(entry.s.windowSeconds)*1_000_000_000n;
+  const metric=metrics.find(entry=>transition===undefined||windowStart(entry)>=transition)??metrics[0];
+  const start=metric&&windowStart(metric);
+  const needsLaterMetric=start!==undefined&&transition!==undefined&&start<transition;
   const logs=reliable.find(e=>e.s.kind==='logs');
   const release=reliable.find(e=>e.s.kind==='release');
   const notes:string[]=[];
@@ -98,11 +102,12 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
   if(logs)notes.push(describe(logs.s));
   if(release)notes.push(describe(release.s));
   if(metric&&transition!==undefined){
-    const relation=key(metric.s)===transition?'at the same time as':key(metric.s)<transition?'before':'after';
-    notes.push('The measured window ended '+relation+' the latest provider transition.');
+    const relation=metric.time===transition?'at the same time as':metric.time<transition?'before':'after';
+    notes.push(needsLaterMetric&&metric.time>transition?
+      'The measured window started before and ended after the latest provider transition.':
+      'The measured window ended '+relation+' the latest provider transition.');
   }
-  if(metric&&release){
-    const start=metric.time-metric.s.windowSeconds*1000;
+  if(metric&&start!==undefined&&release){
     notes.push(release.time<=start?'The reported deployment preceded the measured window.':
       release.time<=metric.time?'The reported deployment fell within the measured window.':'The reported deployment followed the measured window.');
   }
@@ -112,7 +117,9 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
   if(!latest.size)gaps.push('No supplied evidence falls within the last 15 minutes.');
   if(!metric)gaps.push('A current unambiguous metric reading is needed to assess service impact.');
   else{
-    if(needsLaterMetric)gaps.push('No recent unambiguous metric reading covers time after the latest provider transition.');
+    if(needsLaterMetric)gaps.push(metric.time>transition?
+      'The measured window overlaps the latest provider transition. A full window after it is needed to assess recovery.':
+      'No recent unambiguous metric reading covers time after the latest provider transition.');
     if(!metric.s.baseline)gaps.push('A comparable earlier baseline is missing for the current metric.');
   }
   const handoff=conflict.length?'Reconcile the conflicting evidence before interpreting the trend.':

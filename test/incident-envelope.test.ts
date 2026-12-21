@@ -250,14 +250,25 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.equal((await observe(metric('before',3))).enrollment.duplicates,2);
   assert.equal((await observe(metric('equal',2))).processed,1);
   needsMetric((await inspect()).providerHistory.assessment);
+  assert.equal((await observe(metric('overlap',1.5))).processed,1);
+  const overlap=(await inspect()).providerHistory.assessment;
+  assert.match(overlap.gaps.join(' '),/overlaps the latest provider transition/);
+  assert.match(overlap.handoff,/Request a metric window after/);
+  assert.equal((await observe(metric('overlap',1.5))).enrollment.duplicates,2);
   assert.equal((await observe(metric('after',1))).processed,1);
   const latest=await inspect();
   assert.equal(latest.sessionId,first.sessionId);
   assert.equal(latest.providerHistory.total,1);
   const {assessment}=latest.providerHistory;
-  assert.equal(assessment.telemetry.timeline.length,3);
+  assert.equal(assessment.telemetry.timeline.length,4);
   assert.match(assessment.handoff,/before closing the incident\. Check whether the reported increase/);
   assert.doesNotMatch(assessment.gaps.join(' '),/covers time after/);
+  const wide=metric('wide',0.5);
+  wide.windowSeconds=wide.baseline.windowSeconds=180;
+  assert.equal((await observe(wide)).processed,1);
+  const combined=(await inspect()).providerHistory.assessment;
+  assert.doesNotMatch(combined.gaps.join(' '),/overlaps the latest provider transition/);
+  assert.match(combined.handoff,/Check whether the reported increase/);
   assert.equal((await observe(metric('conflict',1,2))).processed,1);
   assert.equal((await inspect()).providerHistory.assessment.telemetry.status,'conflict');
   assert.equal((await tasks()).length,5);
@@ -317,4 +328,55 @@ test('a single bounded lifecycle lease receives all reviewed types and stops aut
   const {workItemId,taskId}=items[0];
   const {incoming}=await send('work.get',{contextId,workItemId,taskId},projectId);
   assert.deepEqual(incoming.providerHistory.observations.map((v:Data)=>v.transition),types.toReversed());
+});
+
+test('resumable monitoring binds the remaining budget, rejects altered schedules and respects long Retry-After',{timeout:9500},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'rig-monitor-'));
+  const store=newRegistry(join(dir,'intake.sqlite'),'fixture');
+  const projectId=store.add(dir,'South').id;
+  let dispatch=newWorkspace(store,dir),requests=0;
+  const server=createServer((_req,res)=>{
+    requests++;
+    if(requests>1){res.writeHead(429,{'Retry-After':'999'}).end();return}
+    const event={id:'example-01',event_type:'incident.triggered',resource_type:'incident',
+      occurred_at:'2026-12-20T09:01:00Z',data:{type:'incident',id:'OCC1',status:'triggered',service:{id:'PSVC001',type:'service_reference'}}};
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({version:1,instance:'internal',webhook:{event}}));
+  });
+  t.after(()=>{dispatch.close();store.close();server.close();rmSync(dir,{recursive:true,force:true})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const send=(operation:string,input:Data,projectId?:string)=>dispatch({version:2,operation,input,projectId,requestId:randomUUID()});
+  let {contextId}=await send('project.list',{});
+  const start=()=>send('feed.start',{contextId,config:{url:'http://127.0.0.1:'+addr.port+'/rig/v1/events',interval:5,
+    format:'pagerduty-v3',resume:true,subscription:{source:'urn:rig:pagerduty:PSVC001',type:'incident.triggered',
+      purpose:'incident',instance:'internal',events:3,seconds:60}}},projectId);
+  const status=()=>send('feed.status',{contextId});
+  const reopen=async()=>{
+    dispatch=newWorkspace(store,dir);
+    ({contextId}=await send('project.list',{}));
+    return status();
+  };
+  await start();
+  for(let i=0;i<100&&!(await status()).processed;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal((await status()).recovery.remainingEvents,2);
+  const items=async()=>(await send('work.list',{contextId},projectId)).items.map((row:Data)=>[row.workItemId,row.taskId,row.reference]);
+  const admitted=await items();
+  assert.equal(admitted.filter((row:Data)=>row[2]?.startsWith('PD-')).length,1);
+  dispatch.close();
+  const recovered=await reopen();
+  assert.equal(recovered.recovery.recovered,true);
+  assert.equal(recovered.recovery.remainingEvents,2);
+  await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal(requests,1);
+  dispatch.close();
+  store.db.prepare('UPDATE private_monitoring_lease SET next_poll=next_poll+1').run();
+  assert.equal((await reopen()).running,false);
+  assert.equal(requests,1);
+  await start();
+  for(let i=0;i<100&&(await status()).running;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal((await status()).running,false);
+  dispatch.close();
+  assert.equal((await reopen()).running,false);
+  assert.equal(requests,2);
+  assert.deepEqual(await items(),admitted);
 });

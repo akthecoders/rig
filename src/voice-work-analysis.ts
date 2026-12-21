@@ -331,7 +331,7 @@ async function investigation(w:VoiceWork,action:'prepare'|'run'|'status',purpose
       '. '+display(step.reason);
   };
   if(action==='prepare'){
-    const candidates=files.filter(file=>!file.conflict&&(!incident||incidentKinds.has(file.kind)));
+    const candidates=files.filter(file=>file.kind!=='rehearsal'&&!file.conflict&&(!incident||incidentKinds.has(file.kind)));
     if(!candidates.length)return {summary:'This task has no available '+(incident?'incident ':'')+'snapshots for a local investigation.'};
     const started=performance.now();
     const plan=await w.call('assistant.prepare',{
@@ -373,21 +373,35 @@ async function deliverySelection(w:VoiceWork,index?:string,list=false):Promise<{
   const items=await availableList(w,'delivery.list','items');
   if(!items)return {summary:'Delivery evidence is unavailable for this task.'};
   if(!items.length)return index||list||w.state.analysisDeliveryId||w.state.analysisOrder?.deliveryId?noDelivery:undefined;
-  const item=list?undefined:choose(w,items,index,'deliveryId',w.state.analysisDeliveryId);
-  if(!item){
-    delete w.state.analysisDeliveryId;
+  const state=w.state;
+  const item=list||!index&&state.analysisDeliveryNeedsChoice?undefined:choose(w,items,index,'deliveryId',state.analysisDeliveryId);
+  // A follow-up like “what needs retesting” stays on the exact revision
+  // chosen in this conversation. An unrelated insert must not renumber it.
+  const changed=!list&&!index&&(state.analysisDeliveryId?item?.revision!==state.analysisDeliveryRevision:
+    item&&state.analysisOrder?.deliveryId&&!state.analysisOrder.deliveryId.includes(digest(item)));
+  if(!item||changed){
+    delete state.analysisDeliveryId;
+    delete state.analysisDeliveryRevision;
+    state.analysisDeliveryNeedsChoice=!!(index||changed||items.length>1);
     const listed=items.slice(0,10);
     remember(w,'deliveryId',listed);
     return {
-      summary:index?'That delivery number is unavailable or changed. Choose again from the refreshed list.':
+      summary:changed?'The selected delivery changed. Choose again from the refreshed list.':
+        index?'That delivery number is unavailable or changed. Choose again from the refreshed list.':
         items.length+' private delivery bundles. Say “review delivery one” to choose by number.',
       detail:lines(listed.map((row,i)=>(i+1)+'. Delivery '+row.deliveryId.slice(0,8)+' · revision '+row.revision+' · '+words(row.lastAction)))
     };
   }
   const draft=await w.call('delivery.get',{deliveryId:item.deliveryId});
-  if(draft.deliveryId!==item.deliveryId||draft.revision!==item.revision)
+  if(draft.deliveryId!==item.deliveryId||draft.revision!==item.revision){
+    delete state.analysisDeliveryId;
+    delete state.analysisDeliveryRevision;
+    state.analysisDeliveryNeedsChoice=true;
     return {summary:'That delivery changed. Say “list deliveries” to refresh the list.'};
+  }
   w.state.analysisDeliveryId=item.deliveryId;
+  state.analysisDeliveryRevision=item.revision;
+  delete state.analysisDeliveryNeedsChoice;
   const blocked=deliveryBlock(draft);
   if(blocked)return blocked;
   if(!w.state.analysisOrder?.deliveryId)remember(w,'deliveryId',items);
@@ -431,6 +445,7 @@ async function deliveryReview(w:VoiceWork,index:string|undefined,record:boolean)
   const basis=digest([bundle.bundleDigest,bundle.requirement,bundle.after,draft.links,draft.ci,draft.release,draft.repair]);
   return w.review('Record private delivery review',details,{op:'delivery.review',summary,files,input,basis},async()=>{
     const changed=await w.call('delivery.review',input);
+    if(changed.deliveryId===draft.deliveryId&&changed.proof?.current)w.state.analysisDeliveryRevision=changed.revision;
     return {summary:changed.proof?.current?'Private review recorded. No code ran or left Rig.':'Check the delivery receipt before proceeding.',refresh:true};
   });
 }

@@ -7,6 +7,7 @@ import {readFileSync,chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {digest} from '../src/contracts.ts';
 import {snapshotEvidenceId} from '../src/snapshot-evidence.ts';
+import {parseResearchAnswer} from '../src/retrieval/shortlist.ts';
 import {deliveryReadiness} from '../src/voice-delivery.ts';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
@@ -46,7 +47,7 @@ async function pilot(t:TestContext,models?:import('../src/voice-work.ts').WorkMo
     const {generation,source}=await call('context.apply',{previewId});
     return {sourceId:source.id,generation,version:source.version};
   }
-  return {call,scope,edit,file,restart,account,p,root,bind,dir,
+  return {call,scope,edit,file,restart,account,p,root,bind,dir,db:()=>store.db,
     facts:()=>store.db.prepare('SELECT f.path,f.language,b.facts FROM adaptive_map_files f JOIN adaptive_map_blobs b ON b.project_id=f.project_id AND b.principal=f.principal AND b.source_id=f.source_id AND b.id=f.blob_id ORDER BY f.path').all(),
     enableHead:()=>store.evidencePolicy(p,store.get(p).revision,'read_git_revision',true)};
 }
@@ -743,13 +744,22 @@ test('an explicit Git source tracks HEAD and reuses unchanged facts across a rev
   assert.equal(changed.stats.parsed,0);
   assert.equal(changed.stats.reused,1);
   const service=await bind('Deployment history','service');
-  const repositorySourceId=source.sourceId,observedAt=Date.now();
+  const repositorySourceId=source.sourceId,observedAt=Date.now()-1000;
   const remote={repositorySourceId,commit:'2'.repeat(40),ref:'main',observedAt};
   const deployment={repositorySourceId,service:'reader',environment:'east',deploymentId:'r13',artifact:'sha256:'+'a'.repeat(64),commit:'1'.repeat(40),observedAt};
-  await call('context.refresh',{...service,revision:'observation-13',remote,deployment});
+  const report=await call('context.refresh',{...service,revision:'observation-13',remote,deployment});
+  const repeat={...service,revision:'observation-13',generation:report.generation,version:report.source.version,remote,deployment};
+  assert.equal((await call('context.refresh',repeat)).generation,report.generation);
+  for(const patch of [{observedAt:observedAt-1},{commit:'3'.repeat(40)},{ref:'other',observedAt:observedAt-1}])
+    await assert.rejects(call('context.refresh',{...repeat,remote:{...remote,...patch}}),{status:409});
+  await assert.rejects(call('context.refresh',{...repeat,deployment:{...deployment,environment:'west'}}),{status:409});
+  await assert.rejects(call('context.refresh',{...repeat,remote:{...remote,observedAt:Date.now()+60000}}),{status:400});
   const {revisionComparisons}=await call('context.list');
   assert.deepEqual(revisionComparisons.map((r:Data)=>r.status),['matches','different']);
   assert.ok(revisionComparisons.every((r:Data)=>r.verification==='supplied_observation'));
+  const rollback=await call('context.refresh',{...repeat,revision:'observation-14',remote:{...remote,
+    commit:'1'.repeat(40),observedAt:Date.now()}});
+  assert.notEqual(rollback.generation,report.generation);
   await assert.rejects(call('context.refresh',{...next,checkout:{commit:'b'.repeat(40)}}));
 });
 
@@ -826,6 +836,34 @@ test('runner denies dispatch, fences mixed reports and reconciles one reviewed p
   assert.equal(duplicate.reportedStatus,'reported_committed');
   assert.equal(duplicate.retryAllowed,false);
   assert.equal(duplicate.realResolution,'none');
+  assert.equal(duplicate.resultStatus,'evidence_required');
+  const record={attempt,observations:[]};
+  const requestBody={...key,policy,packetDigest,record:JSON.stringify(record)};
+  const checkpoint=await call('delivery.runnerReconcile',requestBody);
+  const save={...requestBody,checkpointDigest:checkpoint.checkpointDigest};
+  await assert.rejects(call('delivery.runnerSave',{...save,checkpointDigest:digest('changed')}));
+  await assert.rejects(call('delivery.runnerReconcile',{...requestBody,observations:[report]}));
+  const checkpointRequest=randomUUID();
+  const saved=await call('delivery.runnerSave',save,false,checkpointRequest);
+  await assert.rejects(call('delivery.runnerSave',save));
+  await restart();
+  const {receipt}=await call('request.status',{originalRequestId:checkpointRequest});
+  assert.equal(receipt.checkpointDigest,checkpoint.checkpointDigest);
+  assert.equal(receipt.fileId,saved.fileId);
+  assert.equal(receipt.status,'saved');
+  const resume={...key,checkpointFileId:saved.fileId};
+  const recovered=await call('delivery.runnerReconcile',resume);
+  assert.deepEqual(recovered.attempt,attempt);
+  assert.equal(recovered.checkpointUnchanged,true);
+  assert.equal(recovered.next.action,'reconcile_attempt');
+  assert.equal((await call('delivery.runnerReconcile',{...resume,observations:[report]})).next.action,'collect_reports');
+  await assert.rejects(call('delivery.runnerReconcile',{...resume,attempt:{...attempt,epoch:2}}));
+  const opened=await call('file.open',{...scope,fileId:saved.fileId});
+  assert.equal(opened.kind,'rehearsal');
+  await assert.rejects(file('other-rehearsal.json',opened.text,'rehearsal'));
+  await assert.rejects(call('delivery.runnerPacket',{...key,policy,evidenceFileIds:[saved.fileId]}));
+  await call('file.saveDraft',{...edit,fileId:saved.fileId,expectedRevision:'0',baseDigest:opened.baseDigest,text:'{}'});
+  await assert.rejects(call('delivery.runnerReconcile',resume),{status:409});
   assert.equal((await reconcile([report,{...report,resultDigest:digest('other'),receiptId:'obs2'}])).reportedStatus,'conflict');
   await assert.rejects(reconcile([{...report,epoch:2}]));
   await assert.rejects(call('delivery.runnerPacket',{...key,policy:{...policy,shell:true}}));
@@ -1783,10 +1821,10 @@ test('connected research reviews both destinations, verifies citations and rejec
   await assert.rejects(call('research.select',newer));
   assert.equal(sends,0);
   const approved=await preview();
-  assert.deepEqual(await ask(approved),{version:1,text:valid.text,model:'second',usedFallback:true,ordinals:[1]});
+  assert.deepEqual(await ask(approved),{version:1,text:valid.text,model:'second',usedFallback:true,ordinals:[1],quotes:[text]});
   await assert.rejects(ask(approved));
   assert.equal(sends,1);
-  for(answer of [{...valid,citations:[]},{...valid,citations:[{id:'p2',quote:text}]},
+  for(answer of [{...valid,text:'Azure owns INC-900.'},{...valid,citations:[]},{...valid,citations:[{id:'p2',quote:text}]},
       {...valid,citations:[{id:'p1',quote:'Compass belongs to Garnet.'}]},
       {...valid,citations:[valid.citations[0],valid.citations[0]]},{...valid,action:'write'}])
     await assert.rejects(ask(await preview()),{status:502});
@@ -2345,4 +2383,114 @@ test('one stale design cannot hide loss of access to another linked design',asyn
   const unavailable=await get();
   assert.equal(unavailable.status,'unavailable');
   assert.equal(unavailable.bundle,undefined);
+});
+
+test('partial checkout recovery restricts both directions and rechecks every reviewed path before export',async t=>{
+  const {root,account,call,scope,edit,file}=await pilot(t);
+  if(!account.capabilities.includes('folder.v1'))return t.skip('Needs native descriptor support.');
+  const before='let period=1;\n',after='let period=7;\n';
+  const ids:string[]=[];
+  for(const name of ['a.js','b.js']){
+    const fileId=await file(name,before);
+    ids.push(fileId);
+    const {baseDigest}=await call('file.open',{...scope,fileId});
+    await call('file.saveDraft',{...edit,fileId,expectedRevision:'0',baseDigest,text:after});
+    writeFileSync(join(root,name),before);
+  }
+  writeFileSync(join(root,'other.txt'),'unrelated');
+  const prepared=await call('delivery.prepare',{...designDelivery(edit,ids[0]),fileIds:ids});
+  const {deliveryId,reviewDigest}=prepared;
+  const reviewed=await call('delivery.review',{...edit,deliveryId,expectedRevision:prepared.revision,reviewDigest});
+  const target={...edit,deliveryId,expectedRevision:reviewed.revision,proofId:reviewed.proof.proofId};
+  const compare=async()=>call('delivery.compareFiles',{...target,consentId:(await call('delivery.compareFiles',target)).consentId});
+  const first=join(root,'a.js'),second=join(root,'b.js');
+  assert.equal((await compare()).status,'original');
+  writeFileSync(first,after);
+  const preview=async(direction:string)=>{
+    const {comparisonId,status}=await compare();
+    assert.equal(status,'partial');
+    const args={...target,comparisonId,direction};
+    const patch=await call('delivery.recoveryPatch',args);
+    const {confirmId,previewDigest}=patch;
+    assert.deepEqual(patch.files.map((row:Data)=>row.name),[direction==='forward'?'b.js':'a.js']);
+    assert.doesNotMatch(patch.text,/unrelated/);
+    assert.equal(patch.paths.length,2);
+    return {...args,confirmId,previewDigest};
+  };
+  const confirm=(args:Data)=>call('delivery.recoveryPatch',args);
+  await assert.rejects(confirm({...await preview('forward'),direction:'reverse'}),{status:409});
+  for(const direction of ['forward','reverse']){
+    const args=await preview(direction);
+    const patch=await confirm(args);
+    assert.equal(patch.previewDigest,args.previewDigest);
+    execFileSync('git',['apply','--no-index','--check','-'],{cwd:root,input:patch.text});
+    await assert.rejects(confirm(args),{status:409});
+  }
+  const stale=await preview('forward');
+  writeFileSync(first,'independent local edits');
+  await assert.rejects(confirm(stale),{status:409});
+  const conflict=await compare();
+  assert.equal(conflict.status,'conflict');
+  assert.equal(conflict.comparisonId,undefined);
+  assert.doesNotMatch(JSON.stringify(conflict),/independent local edits/);
+  assert.equal(readFileSync(first,'utf8'),'independent local edits');
+  assert.equal(readFileSync(second,'utf8'),before);
+  assert.equal(readFileSync(join(root,'other.txt'),'utf8'),'unrelated');
+  writeFileSync(first,after);
+  writeFileSync(second,after);
+  assert.equal((await compare()).status,'proposed');
+});
+
+test('quoted research spans constrain identifiers, measures, ranges and timestamps to their own source',()=>{
+  const evidence='OPS-17 took 240 ms at 10:15 UTC on 2026-12-01. Allow 10-15 requests.';
+  const parse=(text:string,quote=evidence)=>parseResearchAnswer(JSON.stringify({version:1,text,citations:[{id:'p1',quote}]}),
+    [{id:'p1',text:evidence},{id:'p2',text:'OPS-71 took 40 ms.'}]);
+  assert.deepEqual(parse('OPS-17 took 240 ms.').quotes,[evidence]);
+  for(const text of ['OPS-71 took 240 ms.','OPS-17 took 240 s.','OPS-17 took 40 ms.','At 10:16 UTC.',
+    'On 2026-03-20.','Allow 10-999 requests.','OPS-17 took 240furlongs.','At 10:15 GMT.'])assert.throws(()=>parse(text),text);
+  assert.throws(()=>parse('40 ms at 10:15 UTC.','40 ms at 10:15 UTC'));
+  assert.throws(()=>parse('OPS-17 took 240.','OPS-17 took 240'));
+});
+
+test('tracked source rechecks the approved selection after restart and retires withdrawn evidence even for identical bytes',{timeout:16000},async t=>{
+  const {root,account,bind,call,restart,db,p}=await pilot(t);
+  if(!account.capabilities.includes('folder.v1'))return t.skip('Native folder reader unavailable.');
+  const source=await bind('Parcel','repo');
+  mkdirSync(join(root,'.git','refs','heads'),{recursive:true});
+  writeFileSync(join(root,'.git','HEAD'),'ref: refs/heads/main\n');
+  writeFileSync(join(root,'.git','refs','heads','main'),'1'.repeat(40)+'\n');
+  const path=join(root,'manifest.ts'),body='export const manifest = 42;';
+  writeFileSync(path,body);
+  const {previewId,files}=await call('context.scanPreview',source);
+  assert.deepEqual(files,['manifest.ts']);
+  await call('context.scanApply',{previewId,files,track:true});
+  const evidence=()=>db().prepare('SELECT evidence_id FROM adaptive_map_files WHERE project_id=? AND source_id=?')
+    .get(p,source.sourceId)?.evidence_id;
+  const orig=evidence();
+  assert.ok(orig);
+  const tracked=async(status:string)=>{
+    for(let i=0;i<38;i++){
+      const current=await call('context.list');
+      if(current.sources[0]?.tracking?.status===status)return current;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.fail('Tracking did not reach '+status);
+  };
+  const watch=(await tracked('watching')).sources[0].tracking;
+  rmSync(path);
+  await restart();
+  await tracked('waiting');
+  assert.equal(evidence(),undefined);
+  writeFileSync(path,body);
+  writeFileSync(join(root,'unselected.ts'),'export const privateField = 1;');
+  db().prepare('UPDATE adaptive_map_tracking SET due_at=? WHERE grant_id=?').run(Date.now()+86400000,watch.id);
+  const resumed=await tracked('watching');
+  assert.ok(evidence());
+  assert.notEqual(evidence(),orig);
+  assert.equal(db().prepare('SELECT count(*) AS n FROM adaptive_map_files').get()?.n,1);
+  const {id:sourceId,version}=resumed.sources[0];
+  const cancel={sourceId,version,generation:resumed.generation,trackingId:watch.id};
+  await assert.rejects(call('context.trackStop',{...cancel,trackingId:randomUUID()}));
+  await call('context.trackStop',cancel);
+  assert.equal((await call('context.list')).sources[0].tracking,undefined);
 });

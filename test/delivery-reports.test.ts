@@ -154,6 +154,26 @@ test('Go receipt revalidates raw bytes and observer before saving and opens one 
   const command=(arg:string)=>studio.command('/delivery',arg);
   await studio.command('/deliveries','');
   await command('1');
+  const attempt={attemptId:randomUUID(),epoch:1,state:'unknown',requestedAt:Date.now()};
+  await command('runner '+JSON.stringify(policy));
+  const reconcile='runner-reconcile '+JSON.stringify({attempt,observations:[]});
+  await assert.rejects(command(reconcile.replace('"epoch":1','"epoch":1.00000000000000001')));
+  await command(reconcile);
+  studio.cancelResearchReview();
+  await assert.rejects(command('runner-save confirm'),/Inspect/);
+  await command(reconcile);
+  await command('runner-save confirm');
+  const checkpoint=(await call('file.list',scope)).files.find((row:Data)=>row.kind==='rehearsal');
+  const first=JSON.parse((await call('file.open',{...scope,fileId:checkpoint.fileId})).text);
+  assert.equal(first.attempt.attemptId,attempt.attemptId);
+  await command('runner-resume '+checkpoint.fileId);
+  assert.match(lines.join(' '),/already saved/);
+  await assert.rejects(command('runner-save confirm'),/Inspect/);
+  await command('runner-reconcile '+JSON.stringify({observations:[{kind:'noEffectFinal',
+    epoch:1,attemptId:attempt.attemptId,packetDigest:first.packetDigest,observerId:'synthetic',receiptId:'denied-1',
+    observedAt:Date.now(),fenceDigest:digest('fixture fence')}]}));
+  await command('runner-save confirm');
+  assert.equal((await call('file.list',scope)).files.filter((row:Data)=>row.kind==='rehearsal').length,2);
   await command('assess '+JSON.stringify({policy,evidenceFileIds:assess.evidenceFileIds}));
   await command('repair-model '+selection.receiptId);
   assert.equal(sends,1);

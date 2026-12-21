@@ -49,15 +49,24 @@ export function incidentLeaseStore(db:DatabaseSync,authority:(p:string)=>string,
       pendingSeal=true;
     seal();
   }
-  function binding(row:Lease){
+  function consent(row:Lease){
     return digest(['private-monitoring-consent.v2',authority(row.projectId),row.projectId,row.config,
       row.started,row.tick,row.expires,row.eventLimit]);
   }
-  function check(row:Lease){
-    if(remainingLease(row)<=0||binding(row)!==row.binding||
-      !db.prepare('SELECT 1 FROM private_monitoring_lease WHERE singleton=1 AND holder=? AND binding=? AND admitted<event_limit')
-        .get(row.holder,row.binding))
-      fail(403,'The saved monitoring lease ended.');
+  function binding(row:Lease,grant=consent(row)){
+    return digest(['private-monitoring-lease.v3',grant,row.holder,row.admitted,row.failures,row.nextPoll]);
+  }
+  // Compare the entire durable state at each boundary, including the budget
+  // and retry reservation. A matching holder alone cannot authorize changes.
+  const current=`singleton=1 AND holder=? AND binding=? AND project_id=? AND config=? AND started=? AND tick=?
+    AND expires=? AND event_limit=? AND admitted=? AND admitted<event_limit AND failures=? AND next_poll=?`;
+  const fields=(row:Lease)=>[row.holder,row.binding,row.projectId,JSON.stringify(row.config),row.started,row.tick,
+    row.expires,row.eventLimit,row.admitted,row.failures,row.nextPoll];
+  function checkedConsent(row:Lease){
+    const grant=consent(row);
+    if(remainingLease(row)<=0||binding(row,grant)!==row.binding||!db.prepare('SELECT 1 FROM private_monitoring_lease WHERE '+current)
+      .get(...fields(row)))fail(403,'The saved monitoring lease ended.');
+    return grant;
   }
   function create(projectId:string,config:Data){
     seal();
@@ -89,11 +98,16 @@ export function incidentLeaseStore(db:DatabaseSync,authority:(p:string)=>string,
         expires:Number(record.expires),nextPoll:Number(record.nextPoll)} as Lease;
       if(![row.started,row.tick,row.expires,row.nextPoll].every(n=>Number.isSafeInteger(n)&&n>=0)||
         row.nextPoll<row.started||row.nextPoll>row.expires+300000)fail(409,'The monitoring schedule changed.');
-      check(row);
+      // Upgrade an existing v2 consent while claiming its exact stored state.
+      const grant=consent(row);
+      if(remainingLease(row)<=0||row.admitted>=row.eventLimit||
+        row.binding!==binding(row,grant)&&row.binding!==grant)fail(403,'The saved monitoring lease ended.');
       if(row.failures>=4)fail(409,'The monitoring retry budget ended.');
-      row.holder=randomUUID();
-      if(db.prepare('UPDATE private_monitoring_lease SET holder=? WHERE singleton=1 AND holder=?').run(row.holder,previous).changes!==1)return;
-      return row;
+      const next={...row,holder:randomUUID()};
+      next.binding=binding(next,grant);
+      if(db.prepare('UPDATE private_monitoring_lease SET holder=?,binding=? WHERE '+current)
+        .run(next.holder,next.binding,...fields(row)).changes!==1)fail(403,'The monitoring lease changed.');
+      return next;
     }catch{
       drop({holder:previous});
     }
@@ -102,17 +116,24 @@ export function incidentLeaseStore(db:DatabaseSync,authority:(p:string)=>string,
   // Every actual admission, cancellation and authority change remains visible.
   let scheduleChanges=0;
   function schedule(row:Lease,failures:number,delay:number){
-    const nextPoll=Date.now()+delay;
-    if(db.prepare('UPDATE private_monitoring_lease SET failures=?,next_poll=? WHERE singleton=1 AND holder=?')
-      .run(failures,nextPoll,row.holder).changes!==1)fail(403,'The monitoring lease changed.');
+    const grant=checkedConsent(row);
+    const next={...row,failures,nextPoll:Date.now()+delay};
+    next.binding=binding(next,grant);
+    if(db.prepare('UPDATE private_monitoring_lease SET failures=?,next_poll=?,binding=? WHERE '+current)
+      .run(next.failures,next.nextPoll,next.binding,...fields(row)).changes!==1)fail(403,'The monitoring lease changed.');
+    Object.assign(row,next);
     scheduleChanges++;
   }
   function admit(row:Lease){
     // Invoked inside the same SQLite transaction as the immutable observation
     // and its receipt. Replays skip this charge.
-    check(row);
-    if(db.prepare('UPDATE private_monitoring_lease SET admitted=admitted+1 WHERE singleton=1 AND holder=? AND admitted<event_limit')
-      .run(row.holder).changes!==1)fail(403,'The monitoring admission limit was reached.');
+    const grant=checkedConsent(row);
+    const next={...row,admitted:row.admitted+1};
+    next.binding=binding(next,grant);
+    if(db.prepare('UPDATE private_monitoring_lease SET admitted=?,binding=? WHERE '+current)
+      .run(next.admitted,next.binding,...fields(row)).changes!==1)fail(403,'The monitoring admission limit was reached.');
+    // Any rollback ends this run. Never retry an ambiguous admission.
+    Object.assign(row,next);
   }
-  return {create,claim,check,schedule,admit,drop,schedulingWrites:()=>scheduleChanges};
+  return {create,claim,check(row:Lease){checkedConsent(row)},schedule,admit,drop,schedulingWrites:()=>scheduleChanges};
 }

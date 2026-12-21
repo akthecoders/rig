@@ -29,6 +29,8 @@ struct WebGuideImportedPage: Identifiable {
 
         let id, label, fingerprint: String
         let role: Role
+        // A hint for comparing two reviewed copies in memory. Never part of a saved anchor.
+        let elementKey: SHA256.Digest?
     }
 
     let id, title: String
@@ -193,7 +195,8 @@ struct WebGuideImportedPage: Identifiable {
                 let material = [role.rawValue, label.precomposedStringWithCanonicalMapping, context].joined(separator: "\0")
                 let fingerprint = SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
                 let id = String(targets.count)
-                targets.append(Target(id: id, label: label, fingerprint: fingerprint, role: role))
+                targets.append(Target(id: id, label: label, fingerprint: fingerprint, role: role,
+                                      elementKey: semanticID.map { SHA256.hash(data: Data($0.utf8)) }))
                 if role == .heading { heading = label }
                 let pick = "rig-imported-page://pick/\(ticket)/\(id)"
                 let text = WebGuideImportedPage.escape(label)
@@ -271,7 +274,59 @@ struct WebGuideImportedAnchor: Codable, Equatable {
     }
 
     func resolve(in pages: [WebGuideImportedPage]) -> WebGuideImportedPage.Target? {
-        let matches = pages.first(where: { $0.id == pageID })?.targets.filter { $0.role == role && $0.fingerprint == fingerprint } ?? []
-        return matches.count == 1 ? matches.first : nil
+        if case let .exact(target) = recovery(in: pages) { return target }
+        return nil
+    }
+
+    enum Recovery: Equatable {
+        case exact(WebGuideImportedPage.Target)
+        case replacement(WebGuideImportedPage.Target)
+        case ambiguous, missing
+    }
+
+    func recovery(in pages: [WebGuideImportedPage], previous: [WebGuideImportedPage.Target] = []) -> Recovery {
+        let copies = pages.filter { $0.id == pageID }
+        guard let page = copies.first else { return .missing }
+        guard copies.count == 1 else { return .ambiguous }
+        let exact = page.targets.filter { $0.role == role && $0.fingerprint == fingerprint }
+        if let target = exact.first {
+            guard exact.count == 1, isDistinct(target, in: page.targets) else { return .ambiguous }
+            return .exact(target)
+        }
+        // No ordinal matching. A previous label or element ID may suggest a new
+        // highlight for review, but neither can resolve the original step.
+        let prior = previous.filter { $0.role == role && $0.fingerprint == fingerprint }
+        guard let original = prior.first else { return .missing }
+        guard prior.count == 1, isDistinct(original, in: previous) else { return .ambiguous }
+        let proposed = page.targets.filter {
+            $0.role == role && ($0.label == original.label ||
+                (original.elementKey != nil && $0.elementKey == original.elementKey))
+        }
+        guard let target = proposed.first else { return .missing }
+        guard proposed.count == 1, isDistinct(target, in: page.targets) else { return .ambiguous }
+        return .replacement(target)
+    }
+
+    private func isDistinct(_ target: WebGuideImportedPage.Target, in targets: [WebGuideImportedPage.Target]) -> Bool {
+        guard let key = target.elementKey else { return true }
+        return targets.filter { $0.elementKey == key }.count == 1
+    }
+}
+
+struct WebGuideImportedObservation: Equatable {
+    let id = UUID()
+    let pageID: String
+    let presentation: UUID
+    let target: WebGuideImportedPage.Target
+
+    init(page: WebGuideImportedPage, target: WebGuideImportedPage.Target) {
+        pageID = page.id
+        presentation = page.presentation
+        self.target = target
+    }
+
+    func matches(_ current: Self?, on page: WebGuideImportedPage) -> Bool {
+        self == current && presentation == page.presentation && pageID == page.id &&
+            WebGuideImportedAnchor(pageID: pageID, target: target).resolve(in: [page]) == target
     }
 }

@@ -11,6 +11,7 @@ import {proposeBrief} from './goals/brief.ts';
 import {Fault} from './registry.ts';
 import {enrolledEventOrigin,matchesEnrollment,validateInbound,type InboundAdmission} from './incident-feed.ts';
 import {assessSignals} from './incident-signals.ts';
+import {incidentInstant,millisecondsToNs} from './incident-time.ts';
 
 const observedSources=`FROM provider_incident_observations o JOIN incoming_receipts r USING(project_id,event_key)
   JOIN incoming_inputs i ON i.project_id=o.project_id AND i.file_id=o.file_id
@@ -32,7 +33,7 @@ function assessReports(receipts:Report[],now:number){
   const reports:Report[]=[];
   let future:Report|undefined;
   for(const row of receipts){
-    if(Date.parse(row.reportedAt)<=Math.min(row.receivedAt,now))reports.push(row);
+    if(incidentInstant(row.reportedAt).ns<=millisecondsToNs(Math.min(row.receivedAt,now)))reports.push(row);
     else future??=row;
   }
   const gaps=['Current service impact, cause and recovery still require telemetry.'];

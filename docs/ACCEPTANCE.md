@@ -4,6 +4,18 @@ This log records results for the stated revisions and environments. [Proposed ch
 
 > **Safety note** — The host control at `76a7fa3` can overwrite writable files. Read the [warning](SECURITY.md#host-probe-warning) before running the full suite or isolation gate. Keep agents disabled. Check subsequent fixes and current evidence independently.
 
+## Private engineering follow-up · 21 December 2026
+
+**Delivery and recovery** · `4b6ba54` · The installed [Daylist exercise](../scripts/verify-todo.mjs) in Chrome held the preview request open, verified both private edits and preserved selected reports through refresh. Three visible checks passed, two independent cases caught the deliberate defect and three visible checks passed on the repair. The browser kept the three original reports pinned and the new report selected. The checked-in Todo fixture supplied the executable code. Rig did not execute a generated draft or change a checkout. Studio completed proposal, critique, correction and private save against a loopback double. An unrelated command cancelled the next pending review.
+
+All six [incident intake checks](../test/incident-envelope.test.ts) and eight [team checks](../test/teams.test.ts) passed. The intake case covered replay, earlier and simultaneous readings, a later metric and a conflict. Restoring an interrupted transfer fenced both devices until the original assignee resumed. The Mac target built. Its interactive behavior still needs observation.
+
+**Private research** · `4a4e9a5` · [Offline results](evidence/workspace-research.json) · [Panel and review](../fixtures/evaluation/workspace/manifest.json) · [Comparison](../scripts/compare-workspace.mjs). The original two revisions each scored 41/105 on fictional questions. After inspection the panel became regression material. The revised search displayed supporting text for 55/65 answerable questions, up from 44/65. It directly answered 7/65, declined 58 supported questions and correctly declined all 40 unsupported questions. The resulting **47/105 fails the 90% target**. No unsupported answer was emitted. All 105 baseline rankings and choices were restored. These timings measure in-process snapshot research with an empty private store. No provider, network read or action channel was used. This does not qualify an inference route.
+
+**Optional Chat review** · The [installed exercise](../scripts/verify-todo.mjs) with `--research` used Studio, Chrome and a disposable loopback Chat double. The receiving endpoint saw only the fixed selection instruction, model request fields, question and numbered excerpts. Preview and cancellation before confirmation sent nothing. Confirmation suggested an unverified passage or explicitly abstained. Closing a pending review cancelled the request at the receiver. [RPC checks](../test/goal-integration.test.ts) rejected replay, substituted digests, a changed route, unknown evidence IDs and a source revision changed during inference. This advisory result cannot replace the answer or authorize work. Model quality, serving deployment and physical Mac interactions remain unverified.
+
+TypeScript checking and the Mac build passed. The [operation inventory](evidence/operation-inventory.json) covers 192 operations and 1,624 handler lines on seven surfaces. The inventory measures routing coverage. Human acceptance, worker authority, operational pilots and release decisions are unchanged.
+
 ## Private engineering workflows
 
 **20 December 2026.** [Recorded development checks](evidence/workspace-reliability.json) · [Input hashes](evidence/completion.sha256). The owner deferred human acceptance and operational pilots. No release decision changed.

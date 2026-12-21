@@ -302,3 +302,23 @@ func learnsNextStepFromPrivateActions() async throws {
         }
     }
 }
+
+@Test func goalOptionReviewIsScopedAndExpires() throws {
+    let now=Date(timeIntervalSince1970:100)
+    var goal:Record=["goalId":"one","revision":"2","reviewToken":"current","status":"blocked",
+                     "criteria":[["query":"Check availability"]]]
+    var result:Record=["version":1,"goalId":"one","revision":"2","reviewToken":"current","expiresAt":105000.0,
+                       "checks":[["number":1,"advice":"Review","skills":[Record](),"connectors":[Record]()] as Record],
+                       "catalog":["sources":["labels"],"status":"available","token":"once"] as Record]
+    let review=try GoalOptionReview(result,goal:goal,compared:false,now:now)
+    #expect(review.token=="once")
+    #expect(!review.current(goal,now:now.addingTimeInterval(5)))
+    let names=[["source":"labels","name":"getAvailability","kind":"tool"]]
+    result["checks"]=[["number":1,"advice":"Review","skills":[Record](),"connectors":names] as Record]
+    #expect(throws:(any Error).self) { try GoalOptionReview(result,goal:goal,compared:false,now:now) }
+    let compared=try GoalOptionReview(result,goal:goal,compared:true,now:now)
+    #expect(compared.token.isEmpty)
+    goal["reviewToken"]="superseded"
+    #expect(!compared.current(goal,now:now))
+    #expect(throws:(any Error).self) { try GoalOptionReview(result,goal:goal,compared:true,now:now) }
+}

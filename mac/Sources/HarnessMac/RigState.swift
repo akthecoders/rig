@@ -21,10 +21,11 @@ extension Dictionary where Key == String, Value == Any {
     func plus(_ extra: Record) -> Record { merging(extra) { _, new in new } }
 }
 
-// Only the private model CLI is interruptible. Register launch and cancellation
+// Model requests and goal option reads can be interrupted. Keep RPC writes
+// on the ordinary receipt path. Register launch and cancellation
 // under one lock so leaving the view cannot race a late launch. Pipe I/O and
 // waiting for exit always happen outside the lock, on the worker.
-private final class ModelCLIInvocation: @unchecked Sendable {
+private final class InterruptibleCLIInvocation: @unchecked Sendable {
     private let lock = NSLock()
     private var child: Process?
     private var cancelled = false
@@ -49,13 +50,13 @@ private final class ModelCLIInvocation: @unchecked Sendable {
 extension Bridge {
     @TaskLocal static var clientEnvironment = ProcessInfo.processInfo.environment
 
-    static func transport(_ input: Data, voice: String? = nil, revision: String? = nil) async throws -> Data {
+    static func transport(_ input: Data, voice: String? = nil, revision: String? = nil, cancellableRead: Bool = false) async throws -> Data {
         guard input.count <= (voice == "transcribe" ? 960044 : 262144),
               revision == nil || voice != nil && UUID(uuidString: revision ?? "")?.uuidString.lowercased() == revision else {
             throw BridgeError.failed
         }
         let env = clientEnvironment
-        let invocation = voice == nil ? nil : ModelCLIInvocation()
+        let invocation = voice != nil || cancellableRead ? InterruptibleCLIInvocation() : nil
         let perform: @Sendable () throws -> Data = {
             guard let source = env["HARNESS_CLI"], source.hasPrefix("/"),
                   let node = env["HARNESS_NODE"], node.hasPrefix("/") else { throw BridgeError.setup }
@@ -67,7 +68,7 @@ extension Bridge {
             process.standardOutput = stdout
             process.standardError = FileHandle.nullDevice
             if let invocation {
-                // A cancelled child can close stdin during a large audio write.
+                // A cancelled child can close stdin during the request write.
                 guard fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw BridgeError.failed }
                 try invocation.launch(process)
             } else {
@@ -237,7 +238,8 @@ final class RigState {
         if let id = scoped ? source : project { wire["projectId"] = id }
         let generation = epoch
         let encoded = try JSONSerialization.data(withJSONObject: wire)
-        let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) : Bridge.transport(encoded))
+        let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) :
+            Bridge.transport(encoded, cancellableRead: operation == "goal.options"))
         guard generation == epoch, operation == "project.list" || fields.str("contextId") == context else { throw CancellationError() }
         guard let data = try JSONSerialization.jsonObject(with: bytes) as? Record else { throw BridgeError.failed }
         if data["ok"] as? Bool == true, let result = data["result"] as? Record {

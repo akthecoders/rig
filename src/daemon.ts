@@ -81,7 +81,7 @@ const server=createServer(async(req,res)=>{
   const view=req.url==='/v2/view',confirm=req.url==='/v2/resolution',v2=view||confirm||req.url==='/v2/rpc';
   let requestId:string|undefined;
   async function workspace(q:Data){
-    if(q.operation!=='assistant.drive'&&q.operation!=='research.select')return dispatch(q);
+    if(q.operation!=='assistant.drive'&&q.operation!=='research.select'&&q.operation!=='goal.options')return dispatch(q);
     const controller=new AbortController();
     const disconnect=()=>{if(!res.writableEnded)controller.abort()};
     res.once('close',disconnect);

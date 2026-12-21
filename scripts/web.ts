@@ -69,7 +69,7 @@ async function rpc(q:Data,central:boolean,signal?:AbortSignal){
   }
   if(op==='suggestion.prepare')textField(input.replacement,1500);
   if(!permitted.has(op)||typeof projectId!=='string')throw Error('Operation unavailable.');
-  return invoke(op,input,projectId);
+  return invoke(op,input,projectId,signal);
 }
 async function read(req:IncomingMessage,max:number){
   let length=0;

@@ -202,6 +202,29 @@ function compare(candidate:Lesson,prior:Lesson|undefined,value:unknown) {
   });
 }
 
+function skillHeads(db:DatabaseSync,p:string,principal:string){
+  return db.prepare(`SELECT e.skill_id,e.action,e.body FROM adaptive_skill_events e
+    WHERE e.project_id=? AND e.principal_id=? AND e.revision=(SELECT max(s.revision) FROM adaptive_skill_events s
+      WHERE s.project_id=e.project_id AND s.principal_id=e.principal_id AND s.skill_id=e.skill_id)
+    ORDER BY e.created_at DESC,e.skill_id`).all(p,principal).map(entry=>({
+      skillId:String(entry.skill_id),action:entry.action,state:JSON.parse(String(entry.body)) as Skill
+    }));
+}
+
+// Discovery is stricter than manual reuse. A pending correction may indicate
+// changed conditions, so never recommend its candidate or its older approval.
+export function reviewedLessons(db:DatabaseSync,p:string,ctx:Data,now:number){
+  return skillHeads(db,p,ctx.principalId).flatMap(({skillId,action,state})=>{
+    const {candidate,activeRevision,review,withdrawn}=state;
+    if(action!=='reviewed'||withdrawn||!activeRevision||activeRevision!==candidate.revision||
+      review?.revision!==activeRevision||review.reviewedAt>now)return [];
+    const {title,intent,applicability,expiresAt}=candidate.lesson;
+    const {taskKinds,requires,excludes}=applicability;
+    if(!taskKinds.includes(ctx.kind)||expiresAt!==undefined&&expiresAt<=now)return [];
+    return [{skillId,revision:activeRevision,title,intent,requires,excludes,...(expiresAt!==undefined&&{expiresAt})}];
+  });
+}
+
 export function skills(db:DatabaseSync,p:string,ctx:Data) {
   const scope=[p,ctx.principalId];
   const where='project_id=? AND principal_id=? AND skill_id=?';
@@ -227,7 +250,8 @@ export function skills(db:DatabaseSync,p:string,ctx:Data) {
       ...(activeRevision!==candidate.revision&&{reviewDigest:reviewDigest(skillId,state)})};
   };
   function save(skillId:string,state:Skill,action:string) {
-    if(Number(state.revision)>32)fail(413,'Skill history limit reached.');
+    // Reserve a final withdrawal event even for skills already at the cap.
+    if(Number(state.revision)>(action==='withdrawn'?33:32))fail(413,'Skill history limit reached.');
     const body=JSON.stringify(state);
     if(Buffer.byteLength(body)>64000)fail(413,'Review a smaller private skill.');
     db.prepare('INSERT INTO adaptive_skill_events VALUES (?,?,?,?,?,?,?)')
@@ -236,14 +260,14 @@ export function skills(db:DatabaseSync,p:string,ctx:Data) {
   }
   function handle(op:string,a:Data):Data {
     if(op==='skill.list'){
-      const items=db.prepare(`SELECT e.skill_id,e.body FROM adaptive_skill_events e
-        WHERE e.project_id=? AND e.principal_id=? AND e.revision=(SELECT max(s.revision) FROM adaptive_skill_events s
-          WHERE s.project_id=e.project_id AND s.principal_id=e.principal_id AND s.skill_id=e.skill_id)
-        ORDER BY e.created_at DESC,e.skill_id`).all(...scope).map(entry=>{
-          const state=JSON.parse(String(entry.body)) as Skill;
-          const {revision,withdrawn,activeRevision,candidate}=state;
-          return {skillId:entry.skill_id,revision,withdrawn,activeRevision,...(!withdrawn&&{title:candidate.lesson.title})};
-        });
+      const items=skillHeads(db,p,ctx.principalId).map(({skillId,state})=>{
+        const {revision,withdrawn,activeRevision,candidate}=state;
+        if(withdrawn)return {skillId,revision,withdrawn,activeRevision:null};
+        const active=activeRevision&&state.review?.revision===activeRevision?
+          (activeRevision===candidate.revision?candidate:row(skillId,activeRevision).candidate):undefined;
+        return {skillId,revision,withdrawn,activeRevision:active?.revision??null,candidateRevision:candidate.revision,
+          title:candidate.lesson.title,...(active&&{activeTitle:active.lesson.title})};
+      });
       // Offer an editable starting point from an intentionally saved, same-
       // session demonstration. No browser handles or authority are transferred.
       const demonstrations=guideTemplate(db,'guide.template.list',ctx,{}).templates.map((template:Data)=>{
@@ -283,7 +307,8 @@ export function skills(db:DatabaseSync,p:string,ctx:Data) {
     expected(a.expectedTaskRevision,ctx.taskRevision);
     if(state.withdrawn)missing();
     if(op==='skill.use'){
-      if(state.activeRevision===null)fail(409,'Review a skill version before using it.','SKILL_REVIEW');
+      if(!state.activeRevision||state.review?.revision!==state.activeRevision)
+        fail(409,'Review a skill version before using it.','SKILL_REVIEW');
       expected(a.revision,state.activeRevision);
       const {lesson}=row(skillId,state.activeRevision).candidate;
       const example=input(a.input);
@@ -297,7 +322,7 @@ export function skills(db:DatabaseSync,p:string,ctx:Data) {
     }
     expected(a.expectedRevision,state.revision);
     const revision=revisionOf(state);
-    if(op==='skill.withdraw')return save(skillId,{...state,revision,activeRevision:null,withdrawn:true},'withdrawn');
+    if(op==='skill.withdraw')return save(skillId,{candidate:state.candidate,revision,activeRevision:null,withdrawn:true},'withdrawn');
     if(op==='skill.correct'){
       const reason=privateText(a.reason,600),correction=lesson(a.lesson);
       if(digest(correction)===digest(state.candidate.lesson))fail(400,'Describe the changed skill expectations.');

@@ -264,6 +264,10 @@ export function voiceService(enabled:boolean,audioOnly=false){
   };
   const workModels={
     research,
+    goalCatalog(){
+      const {revision,config}=routes.settings();
+      return {revision,connectors:config.connectors};
+    },
     settings:routes.workSettings,
     available(revision:string,approval?:string){
       const state=status();

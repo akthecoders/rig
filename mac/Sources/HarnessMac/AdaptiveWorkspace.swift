@@ -196,6 +196,121 @@ struct AdaptiveRows<Content: View>: View {
     }
 }
 
+// This is an ephemeral display for one goal revision, separate from the
+// reviewed read plan, its authorization and its evidence.
+struct GoalOptionReview: Identifiable {
+    let id = UUID()
+    let goalId, revision, reviewToken, status: String
+    let checks: [Record]
+    let sources: [String]
+    let token: String
+    let expiry: Date
+
+    static func available(_ goal:Record) -> Bool {
+        ["open","partial","blocked","preview"].contains(goal.str("status")) &&
+            !goal.str("goalId").isEmpty && !goal.str("revision").isEmpty && !goal.str("reviewToken").isEmpty
+    }
+    func current(_ goal:Record, now:Date = .now) -> Bool {
+        Self.available(goal) && goal.str("goalId") == goalId && goal.str("revision") == revision &&
+            goal.str("reviewToken") == reviewToken && expiry > now
+    }
+    init(_ result:Record, goal:Record, compared:Bool, now:Date = .now) throws {
+        let catalog = result.obj("catalog")
+        guard result.int("version") == 1, let ms = result["expiresAt"] as? Double, ms > 0,
+              ms <= 9_007_199_254_740_991, ms.rounded() == ms,
+              let checks = result["checks"] as? [Record], let sources = catalog["sources"] as? [String],
+              !catalog.str("status").isEmpty, checks.allSatisfy({ row in
+                  let number = row.int("number")
+                  return number > 0 && number <= goal.rows("criteria").count && !row.str("advice").isEmpty &&
+                      row["skills"] is [Record] && row["connectors"] is [Record] && (compared || row.rows("connectors").isEmpty)
+              }) else { throw BridgeError.failed }
+        self.checks = checks
+        self.sources = sources
+        status = catalog.str("status")
+        token = compared ? "" : catalog.str("token")
+        goalId = result.str("goalId")
+        revision = result.str("revision")
+        reviewToken = result.str("reviewToken")
+        expiry = Date(timeIntervalSince1970:ms/1000)
+        guard current(goal,now:now), token.isEmpty || (!sources.isEmpty && sources.allSatisfy({ !$0.isEmpty })) else {
+            throw RequestError(code:"STALE_REVISION",reason:"Refresh this goal before finding options again.")
+        }
+    }
+}
+
+private struct GoalOptionsView: View {
+    let c: AdaptiveClient
+    @Binding var goal: Record
+    @State private var review: GoalOptionReview?
+
+    private func find(comparing previous:GoalOptionReview? = nil) {
+        guard c.current, !c.busy, GoalOptionReview.available(goal) else { return }
+        var fields: Record = ["goalId":goal.str("goalId"),"expectedRevision":goal.str("revision"),"reviewToken":goal.str("reviewToken")]
+        if let previous {
+            guard review?.id == previous.id, previous.current(goal), !previous.token.isEmpty else { review = nil; return }
+            fields["connectorToken"] = previous.token
+        }
+        review = nil
+        c.perform {
+            guard goal.str("goalId") == fields.str("goalId"), goal.str("revision") == fields.str("expectedRevision"),
+                  goal.str("reviewToken") == fields.str("reviewToken"), previous?.current(goal) != false else { return }
+            let response = try await c.call("goal.options",fields,task:true)
+            let result = try GoalOptionReview(response,goal:goal,compared:previous != nil)
+            if let previous {
+                guard previous.current(goal), previous.sources == result.sources else {
+                    throw RequestError(code:"STALE_REVISION",reason:"Refresh this goal before comparing sources again.")
+                }
+            }
+            review = result
+        }
+    }
+    private func check(_ item: Record) -> some View {
+        let checks = goal.rows("criteria"), index = item.int("number") - 1
+        return VStack(alignment:.leading,spacing:6) {
+            if checks.indices.contains(index) {
+                Text(verbatim:"Check "+String(index+1)+" · "+checks[index].str("query")).bold()
+            }
+            Text(verbatim:item.str("advice"))
+            AdaptiveRows(rows:item.rows("skills")) { skill in
+                Text(verbatim:skill.str("title")+" · Approved revision "+skill.str("revision"))
+                if let required = skill["requires"] as? [String], !required.isEmpty { Text(verbatim:"Requires · "+required.joined(separator:", ")) }
+                if let excluded = skill["excludes"] as? [String], !excluded.isEmpty { Text(verbatim:"Excludes · "+excluded.joined(separator:", ")) }
+            }
+            AdaptiveRows(rows:item.rows("connectors")) { option in
+                Text(verbatim:option.str("source")+" · "+option.str("name")+" · "+option.str("kind"))
+            }
+        }
+    }
+    var body: some View {
+        Panel {
+            HStack {
+                Text("Options for open checks").font(.headline)
+                Spacer()
+                Button("Find options") { find() }.accessibilityIdentifier("rig.goal.findOptions")
+            }
+            Text("Suggestions run no tools, grant no access and add no evidence. Recheck conditions and current controls in Private skills before using a procedure.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let review, review.current(goal) {
+                Text(verbatim:"MCP catalog · "+review.status.replacingOccurrences(of:"_",with:" "))
+                if !review.sources.isEmpty { Text(verbatim:"MCP servers · "+review.sources.joined(separator:", ")) }
+                if !review.token.isEmpty {
+                    Text("Request metadata from these servers and compare names locally. Your goal text stays in Rig.")
+                    Button("Compare MCP names") { find(comparing:review) }.accessibilityIdentifier("rig.goal.compareMCPNames")
+                }
+                if review.checks.isEmpty { Text("There are no open checks to compare.") }
+                AdaptiveRows(rows:review.checks) { row in check(row) }
+            }
+        }
+        .task(id:review?.id) {
+            guard let shown = review else { return }
+            do { try await Task.sleep(for:.seconds(max(0,shown.expiry.timeIntervalSinceNow))) } catch { return }
+            if review?.id == shown.id { review = nil }
+        }
+        .onChange(of:c.busy) { _,busy in if busy { review = nil } }
+        .onDisappear { review = nil }
+    }
+}
+
 struct AdaptiveGoalsView: View {
     private struct RequirementReview {
         let name, outcome: String
@@ -404,6 +519,9 @@ struct AdaptiveGoalsView: View {
                         Button("Stop",role:.destructive) { confirmStop = true }
                     }
                 }
+            }
+            if GoalOptionReview.available(goal) {
+                GoalOptionsView(c:c,goal:$goal).id([goal.str("goalId"),goal.str("revision"),goal.str("reviewToken")])
             }
             if !goal.obj("brief").isEmpty, !goal.rows("criteria").isEmpty {
                 Panel {

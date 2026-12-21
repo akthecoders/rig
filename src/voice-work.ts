@@ -20,6 +20,7 @@ export type VoiceWork={
   review:(label:string,details:string,fingerprint:unknown,apply:()=>Promise<VoiceResult>)=>Promise<VoiceResult>;
 };
 export type WorkModels={
+  goalCatalog?:()=>{revision:string;connectors:unknown[]};
   research?:import('./retrieval/shortlist.ts').ResearchAdvisor;
   settings?:{status:()=>Data;preview:(a:Data)=>Data;apply:(a:Data)=>Data};
   deterministic?:boolean;
@@ -63,7 +64,7 @@ const nativePanels=new Set(['overview','checkpoint','documents','sources','files
 const help=[
   'Workspace · Enter focus mode, exit focus mode, list projects, create project named Cedar, open project Cedar, list tasks, resume DEV 284, next tab, what is on screen?',
   'Work · Create a feature called retry policy, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
-  'Analysis · Plan how to verify retries, show my plan, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show test evidence, review delivery, show delivery diff, record private review for delivery one.',
+  'Analysis · Plan how to verify retries, show my plan, show goal options, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show test evidence, review delivery, show delivery diff, record private review for delivery one.',
   'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
   'Settings · Show model routes, disable the image route, or set the chat route to a model on an existing provider. Settings changes require a fresh review.',
@@ -344,7 +345,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       }else if(!readOps.has(op))fail(403,'That read is unavailable in voice mode.');
       // Transient sources and generated answers have no durable revision
       // proof. Their contents must not enter replay or later model prompts.
-      if(write||/^(?:assistant\.|feed\.|investigation\.|research\.|context\.|impact\.|graph\.|goal\.report|knowledge\.)/.test(op))repeatable=false;
+      if(write||/^(?:assistant\.|feed\.|investigation\.|research\.|context\.|impact\.|graph\.|goal\.(?:report|options)|knowledge\.)/.test(op))repeatable=false;
       const out=await env.execute(op,fields,write,live);
       live();
       return out;

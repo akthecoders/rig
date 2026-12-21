@@ -284,20 +284,20 @@ function trialRoute(){
   const url='http://127.0.0.1:'+port+(kind==='compatible'?'/v1':kind==='gateway'?'/':'');
   return {kind,model,url};
 }
+async function settingsApi(name,data={}){
+  const response=await fetch(origin+'/api/'+name,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
+    headers:{origin,'x-rig-session':key,'content-type':'application/json'},body:JSON.stringify(data)});
+  assert.ok(response.ok,name);
+  return response.json();
+}
 async function localCodeRoute({kind,model,url,reviewer}){
-  const api=async(name,data={})=>{
-    const response=await fetch(origin+'/api/'+name,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
-      headers:{origin,'x-rig-session':key,'content-type':'application/json'},body:JSON.stringify(data)});
-    assert.ok(response.ok,name);
-    return response.json();
-  };
-  const {config,revision}=await api('settings');
+  const {config,revision}=await settingsApi('settings');
   const provider={id:'todo',label:'Daylist trial',kind,url};
   config.providers=[provider];
   config.routes.code={provider:provider.id,model};
   if(reviewer)config.routes.chat={provider:provider.id,model:reviewer};
   config.timeout=50;
-  await api('configure',{revision,config,active:[provider.id],tokens:{}});
+  await settingsApi('configure',{revision,config,active:[provider.id],tokens:{}});
 }
 async function todoApp(page){
   await page.goto(new URL('index.html',fixture).href);
@@ -391,6 +391,9 @@ async function learningExercise(){
     return {workItemId,taskId,sessionId};
   }
   const target=await newSession(4);
+  const {config,revision}=await settingsApi('settings');
+  config.connectors=[{id:'workshop',protocol:'current',fixture:'relay'}];
+  await settingsApi('configure',{revision,config,active:[],tokens:{}});
   const {page,errors}=await openBrowser();
   const route=origin+'/#workspace/'+[projectId,target.workItemId,target.taskId,target.sessionId].join('/')+'?tab=checkpoint';
   await page.goto(origin+'/#key='+key);
@@ -423,6 +426,13 @@ async function learningExercise(){
   await form.locator('[name=outcome]').fill('Check venue availability');
   await form.locator('[type=submit]').click();
   await form.waitFor({state:'detached'});
+  await page.locator('[data-ad-action=goal-options]').first().click();
+  const options=page.locator('[data-goal-options]');
+  assert.match(await options.innerText(),/Check 1.*venue availability/i);
+  assert.match(await options.innerText(),/workshop \(fixture\)/);
+  await options.locator('[data-ad-action=goal-connectors]').click();
+  await options.filter({hasText:/MCP · Compared/i}).waitFor();
+  assert.equal(await options.locator('[data-ad-action=goal-connectors]').count(),0);
   await page.keyboard.press('Escape');
   const hint=page.locator('[data-task-next-step]');
   assert.match(await hint.innerText(),/create a document next.*3 of 3/);
@@ -433,10 +443,12 @@ async function learningExercise(){
   let output='';
   client.stdout.on('data',chunk=>output+=chunk);
   client.stderr.resume();
-  client.stdin.end('/work\n/work '+(index+1)+'\n/preferences\nWhat do I usually do next?\n/quit\n');
+  client.stdin.end('/work\n/work '+(index+1)+'\n/goals\n/goal 1\n/goal options\n/goal connectors\n/goal connectors\n/preferences\nWhat do I usually do next?\n/quit\n');
   const [exit]=await once(client,'close');
   assert.equal(exit,0);
   assert.match(output,/create a document next.*3 of 3/);
+  assert.match(output,/Options for open checks.*compared/i);
+  assert.match(output,/Use \/goal options first/);
   assert.match(output,/Next-step suggestions are on/);
   assert.match(output,/Private suggestion\. You could create a document next/);
   await page.reload();
@@ -446,7 +458,7 @@ async function learningExercise(){
   assert.equal((await call('session.resume',target)).checkpoint.nextStepSuggestion,undefined);
   assert.equal((await call('document.list',target)).documents.length,0);
   assert.deepEqual(errors,[]);
-  console.log('Workshop · Opt-in, observed next step across three work items, Studio and Chrome agreement, dismissal and no automatic document verified.');
+  console.log('Workshop · Opt-in, observed next step across three work items, goal options in Studio and Chrome, dismissal and no automatic document verified.');
 }
 
 async function continuityExercise(){

@@ -40,6 +40,7 @@ function group(scope:string, specification:string){
   }
 }
 group('Rig for Mac',String.raw`
+rig.goal.findOptions rig.goal.compareMCPNames = goal.options
 rig.checkpoint.evidenceSuggestion = @view preference.list work.get
 rig.checkpoint.nextStepSuggestion = @view preference.list work.get
 rig.checkpoint.dismissNextStep = preference.dismiss preference.list work.get
@@ -159,6 +160,7 @@ priority-review priority-send = @provider
 priority-preview = goal.preview
 goal-list = goal.list
 goal-open goal-refresh = goal.get
+goal-options goal-connectors = goal.options
 goal-brief-list = file.list
 goal-brief = goal.brief file.list
 goal-new goal-edit goal-edit-cancel goal-add-criterion goal-remove-criterion goal-decision-open goal-decision-close goal-stop-prompt goal-stop-cancel goal-report-close = @form
@@ -337,7 +339,7 @@ group('Studio',`
 /inspect = suggestion.get
 /accept /reject = suggestion.decide
 /adaptive = @view @protocol
-/goal = work.get document.create goal.get goal.brief goal.open goal.preview goal.revise goal.start goal.stop goal.resume goal.pause goal.decide goal.report
+/goal = work.get document.create goal.options goal.get goal.brief goal.open goal.preview goal.revise goal.start goal.stop goal.resume goal.pause goal.decide goal.report
 /goals = goal.list
 /context-map = context.list context.preview context.apply context.scanPreview context.scanApply context.import context.trackStop context.remove
 /graph = graph.detail graph.neighbors

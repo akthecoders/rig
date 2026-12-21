@@ -6,6 +6,9 @@ import {join} from 'node:path';
 import {readFileSync,chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {digest} from '../src/contracts.ts';
+import {once} from 'node:events';
+import {createServer} from 'node:http';
+import {mcpService,readSchema} from '../fixtures/lab/services.ts';
 import {newRegistry} from '../src/registry.ts';
 import {newWorkspace} from '../src/rpc.ts';
 import type {Data} from '../src/contracts.ts';
@@ -511,9 +514,14 @@ test('teaching, transfer, drift, wrong task, correction and withdrawal stay priv
   const drift={...input,controls:{query:'r2'}};
   const cases=[{kind:'fresh',input:transfer,expected:'ready'},{kind:'negative',input:{...input,facts:[]},expected:'inactive'},
     {kind:'drift',input:drift,expected:'paused'}];
+  const goal=await call('goal.open',{...edit,outcome:'Compare two regions'});
+  const hints=async()=>(await call('goal.options',{...scope,goalId:goal.goalId,expectedRevision:goal.revision,reviewToken:goal.reviewToken})).checks[0].skills;
+  assert.deepEqual(await hints(),[]);
   const review={...key,expectedRevision:taught.revision,reviewDigest:taught.reviewDigest,cases};
   await assert.rejects(call('skill.review',{...review,cases:cases.slice(0,2)}));
   const active=await call('skill.review',review);
+  assert.deepEqual(await hints(),[{skillId:taught.skillId,revision:active.activeRevision,title:lesson.title,
+    requires:['selected'],excludes:['restricted']}]);
   const use={...key,revision:active.activeRevision};
   assert.equal((await call('skill.use',{...use,input:transfer})).status,'ready');
   // These parameter values were absent from the demonstration and the review cases.
@@ -527,7 +535,19 @@ test('teaching, transfer, drift, wrong task, correction and withdrawal stay priv
   await assert.rejects(call('skill.use',{...use,input:{...input,taskKind:'incident'}}));
   const corrected=await call('skill.correct',{...key,expectedRevision:active.revision,lesson:{...lesson,title:'Check region'},reason:'Change label'});
   assert.equal(corrected.activeRevision,active.activeRevision);
-  await call('skill.withdraw',{...key,expectedRevision:corrected.revision});
+  assert.deepEqual(await hints(),[]);
+  const pending=(await call('skill.list',scope)).items.find((i:Data)=>i.skillId===key.skillId);
+  assert.equal(pending.activeTitle,lesson.title);
+  assert.equal(pending.title,'Check region');
+  assert.equal(pending.candidateRevision,corrected.revision);
+  assert.equal((await call('skill.use',{...use,input:transfer})).status,'ready');
+  await assert.rejects(call('skill.use',{...use,revision:corrected.revision,input:transfer}));
+  const correct=(revision:string)=>call('skill.correct',{...key,expectedRevision:revision,lesson:{...lesson,title:'Region '+revision},reason:'Clarify scope'});
+  let latest=corrected;
+  while(Number(latest.revision)<32)latest=await correct(latest.revision);
+  await assert.rejects(correct(latest.revision),{status:413});
+  await call('skill.withdraw',{...key,expectedRevision:latest.revision});
+  assert.deepEqual(await hints(),[]);
   await assert.rejects(call('skill.use',{...use,input}));
   assert.equal((await call('skill.list',scope)).items.find((item:Data)=>item.skillId===taught.skillId).withdrawn,true);
 });
@@ -1490,4 +1510,206 @@ test('Go transport references require a recognizable client and unchanged reques
     ['// n.Get("http://packing/manifest")'],['n.Get(dst)'],['_ = `n.Get("http://packing/manifest")`']])
     assert.equal(facts(rows).calls.length,0);
   assert.equal(facts([make,send],'example.invalid/http').calls.length,0);
+});
+
+test('goal options require an explicit fresh review and compare MCP metadata without query disclosure',async t=>{
+  let names=['getKilnGlaze','deleteKilnGlaze','getKilnGlazeAndDelete','getPotteryCosts'];
+  let revision='1',reads=0,changed=false,malformed=false,clear=false;
+  const service={names:()=>names,schema:readSchema,read:()=>{reads++;throw Error('Unexpected tool call')}};
+  const handler=mcpService(service);
+  const methods:string[]=[];
+  const server=createServer(async(req,res)=>{
+    const chunks:Buffer[]=[];
+    for await(const chunk of req)chunks.push(chunk);
+    const body=Buffer.concat(chunks),request=JSON.parse(body.toString());
+    methods.push(request.method);
+    assert.doesNotMatch(body.toString(),/glazes|ceramics|workshop/i);
+    assert.equal(req.headers.cookie,undefined);
+    assert.equal(req.headers.authorization,undefined);
+    if(changed&&request.method==='tools/list')revision='3';
+    if(clear&&request.method==='tools/list')await call('assistant.clear',{},true);
+    if(malformed&&request.method==='tools/list'){res.writeHead(503);res.end();return}
+    const answer=await handler(new Request(url,{method:'POST',headers:req.headers as Record<string,string>,body}));
+    res.writeHead(answer.status,Object.fromEntries(answer.headers));
+    res.end(Buffer.from(await answer.arrayBuffer()));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const address=server.address();
+  assert.ok(address&&typeof address==='object');
+  const url='http://127.0.0.1:'+address.port+'/mcp';
+  const {call,scope,edit,file,restart}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),
+    goalCatalog:()=>({revision,connectors:[{id:'workshop',protocol:'current',url}]})});
+  const query='Compare kiln glazes';
+  const goal=await call('goal.open',{...edit,outcome:'Ceramics',criteria:[
+    {type:'research',query},{type:'human',query},{type:'research',query,after:2},{type:'research',query,sourceKind:'logs'}
+  ]});
+  const ref={...scope,goalId:goal.goalId};
+  const args={...ref,expectedRevision:goal.revision,reviewToken:goal.reviewToken};
+  const local=()=>call('goal.options',args);
+  const compare=(review:Data)=>call('goal.options',{...args,connectorToken:review.catalog.token});
+  const first=await local();
+  assert.equal(first.catalog.status,'available');
+  assert.deepEqual(first.catalog.sources,['workshop']);
+  assert.ok(first.checks.every((row:Data)=>!row.connectors.length));
+  assert.doesNotMatch(JSON.stringify(first),/127\.0\.0\.1|\/mcp/);
+  const restricted=await call('goal.open',{...edit,outcome:'Review ceramics',criteria:[{type:'research',query,maxAgeSeconds:10}]});
+  const limited={...scope,goalId:restricted.goalId,expectedRevision:restricted.revision,reviewToken:restricted.reviewToken};
+  assert.deepEqual((await call('goal.options',limited)).catalog,{sources:[],status:'restricted'});
+  await assert.rejects(call('goal.options',{...limited,connectorToken:(await local()).catalog.token}),{status:409});
+  revision='2';
+  await assert.rejects(compare(first),{status:409});
+  assert.equal(methods.length,0);
+  const approved=await local();
+  const found=await compare(approved);
+  assert.equal(found.catalog.status,'compared');
+  assert.ok(found.expiresAt<=approved.expiresAt);
+  assert.deepEqual(found.checks[0].connectors,[{name:'getKilnGlaze',source:'workshop',kind:'tool'}]);
+  assert.ok(found.checks.slice(1).every((row:Data)=>!row.connectors.length));
+  assert.equal(found.catalog.token,undefined);
+  const count=methods.length;
+  await assert.rejects(compare(approved),{status:409});
+  assert.equal(methods.length,count);
+  assert.ok(methods.includes('tools/list'));
+  names=names.reverse();
+  assert.equal((await compare(await local())).catalog.status,'unchanged');
+  service.schema={...readSchema,description:'Ceramics hidden schema'};
+  const next=await compare(await local());
+  assert.equal(next.catalog.status,'changed');
+  assert.doesNotMatch(JSON.stringify(next),/hidden schema|127\.0\.0\.1/);
+  names=['getPotteryCosts'];
+  const removed=await compare(await local());
+  assert.equal(removed.catalog.status,'changed');
+  assert.deepEqual(removed.checks[0].connectors,[]);
+  malformed=true;
+  await assert.rejects(compare(await local()),{status:503});
+  malformed=false;
+  clear=true;
+  await assert.rejects(compare(await local()),{status:409});
+  clear=false;
+  assert.equal((await compare(await local())).catalog.status,'compared');
+  changed=true;
+  await assert.rejects(compare(await local()),{status:409});
+  assert.equal(reads,0);
+  assert.ok(methods.every(m=>['server/discover','initialize','notifications/initialized','tools/list','prompts/list','resources/list','resources/templates/list','skills/list'].includes(m)));
+  assert.deepEqual(await call('goal.get',ref),goal);
+  const before=await local(),lastCount=methods.length;
+  await file('glazes.txt','Ceramics workshop');
+  await assert.rejects(compare(before),{status:409});
+  await restart();
+  await assert.rejects(compare(before),{status:409});
+  assert.equal(methods.length,lastCount);
+});
+
+test('research refreshes changed and additional evidence after a match without spending reads on deferred files',async t=>{
+  const {call,scope,edit,file,restart}=await pilot(t);
+  const original=await file('orchid.md','Orchid cooling is enabled.');
+  const spare=await file('spare.md','Storage allocation');
+  for(let i=0;i<6;i++)await file('unrelated-'+i+'.md','Storage allocation');
+  const goal=await call('goal.open',{...edit,outcome:'Investigate greenhouse cooling',
+    criteria:[{type:'research',query:'Is Orchid cooling enabled?',sourceKind:'source'},
+      {type:'human',query:'Review the cooling schedule',after:1}]});
+  const key={...scope,goalId:goal.goalId};
+  const get=()=>call('goal.get',key);
+  const preview=(g:Data,sourceId:string)=>call('goal.preview',{...key,expectedRevision:g.revision,proposal:{version:1,sourceIds:[sourceId]}});
+  const run=(g:Data)=>call('goal.start',{...key,expectedRevision:g.revision,previewId:g.previewId});
+  const replace=async(fileId:string,text:string)=>{
+    const {baseDigest}=await call('file.open',{...scope,fileId});
+    await call('file.replace',{...scope,fileId,text,baseDigest,expectedRevision:'1'});
+  };
+  const plan=await preview(goal,original);
+  // Both members of the leading pair are read. The full preview is
+  // reserved at admission, including later nodes skipped after a hit.
+  assert.equal(plan.nodes.length,6);
+  const first=await run(plan);
+  assert.equal(first.budget.spentCalls,6);
+  assert.equal(first.history.at(-1).completed.length,2);
+  assert.equal(first.history.at(-1).skipped.length,4);
+  assert.deepEqual(first.nodes,[]);
+  await replace(original,'Orchid cooling is enabled at noon.');
+  const changed=await get();
+  assert.deepEqual(changed.nodes.map((n:Data)=>n.sourceId),[original]);
+  const second=await run(await preview(changed,original));
+  assert.equal(second.budget.spentCalls,7);
+  assert.deepEqual(second.nodes,[]);
+  const decide=(g:Data)=>call('goal.decide',{...key,expectedRevision:g.revision,criterionId:g.results[0].criterionId,
+    reviewToken:g.reviewToken,verdict:'satisfied',reason:'Read the greenhouse note'});
+  const decided=await decide(second);
+  assert.equal(decided.results[0].status,'satisfied');
+  await restart();
+  await file('excluded.md','Orchid cooling is disabled.','logs');
+  assert.equal((await get()).results[0].status,'satisfied');
+  const arriving=await file('second.md','Orchid cooling is disabled.');
+  const reopened=await get();
+  assert.equal(reopened.results[1].waiting,true);
+  assert.deepEqual(reopened.nodes.map((n:Data)=>n.sourceId),[arriving]);
+  await assert.rejects(decide(decided),{status:409});
+  const before=await preview(reopened,arriving);
+  await replace(spare,'Orchid cooling is disabled.');
+  await assert.rejects(run(before),{status:409});
+  const current=await get();
+  assert.deepEqual(new Set(current.nodes.map((n:Data)=>n.sourceId)),new Set([arriving,spare]));
+  const result=await run(await preview(current,arriving));
+  assert.equal(result.budget.spentCalls,9);
+  assert.deepEqual(result.nodes,[]);
+  assert.deepEqual(new Set(result.results[0].evidence.map((e:Data)=>e.sourceId)),new Set([original,arriving,spare]));
+  assert.equal(result.results[0].status,'unknown');
+});
+
+test('private research cites explicit definitions and refuses competing, ambiguous and reversed claims',async t=>{
+  const {call,bind}=await pilot(t);
+  const meaning='Marker lane means a queue for completed reports.';
+  const expansion='DPC stands for Deferred Parcel Count.';
+  const facts=[meaning,expansion,'Indigo mask is a filter.','A large meter refers to a saffron switch.',
+    'Rim gauge means a new counter.','Rim gauge might mean a different counter.',
+    'River tag means an open issue.','River tag means a rejected offer.',
+    'Ember desk means a staff mailbox.\nEmber desk does not mean a staff mailbox.',
+    'CQP stands for Small Parcel Count.','Mib means a unit of storage.',
+    'Harbor signal means a reserved lane.\nHarbor signal is not a reserved lane.',
+    'Dash symbol means a queue for.'];
+  await call('context.refresh',{...await bind('Glossary'),revision:'one',
+    files:facts.map((text,i)=>({path:'terms/'+i+'.md',text}))});
+  const check=async(question:string,expected?:string)=>{
+    const answer=await call('research.open',{question,mode:'context'});
+    assert.equal(answer.externalReads,0);
+    if(!expected)return assert.deepEqual(answer.answer,{kind:'abstain',citations:[]},question);
+    assert.equal(answer.answer.text,expected,question);
+    assert.deepEqual(answer.answer.citations.map((i:number)=>answer.results[i-1].excerpt),[expected]);
+  };
+  await check('What does marker lane mean?',meaning);
+  await check('What is a marker lane?',meaning);
+  await check('What does DPC stand for?',expansion);
+  for(const q of ['What is an indigo mask?','What does saffron switch mean?','Define rim gauge','Define river tag',
+    'Define ember desk','What does CQP stand for?','What is the latest definition of marker lane?',
+    'What does MiB mean?','Define harbor signal','Define dash symbol'])await check(q);
+  await assert.rejects(call('research.open',{question:'Define dash token',mode:'context'}),{status:400});
+});
+
+test('an expired miss invalidates a reviewed goal while the later matching source stays current',async t=>{
+  const {call,scope,edit,file}=await pilot(t);
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const miss=await file('other.md','A separate task.');
+  const goal=await call('goal.open',{...edit,outcome:'Check shipping',criteria:[
+    {type:'research',query:'Is shipping enabled?',maxAgeSeconds:10}]});
+  const key={...scope,goalId:goal.goalId};
+  const run=async(g:Data)=>{
+    const preview=await call('goal.preview',{...key,expectedRevision:g.revision});
+    return call('goal.start',{...key,expectedRevision:preview.revision,previewId:preview.previewId});
+  };
+  const first=await run(goal);
+  now+=6000;
+  const match=await file('shipping.md','Shipping is enabled.');
+  const second=await run(first);
+  assert.deepEqual(second.results[0].evidence.map((c:Data)=>c.sourceId),[match]);
+  const decision=await call('goal.decide',{...key,expectedRevision:second.revision,reviewToken:second.reviewToken,
+    criterionId:second.results[0].criterionId,verdict:'satisfied',reason:'Read the shipping report'});
+  assert.equal(decision.status,'verified');
+  now+=4100;
+  const refreshed=await call('goal.get',key);
+  assert.notEqual(refreshed.reviewToken,decision.reviewToken);
+  assert.equal(refreshed.status,'partial');
+  assert.deepEqual(refreshed.nodes.map((n:Data)=>n.sourceId),[miss]);
+  assert.deepEqual(refreshed.results[0].evidence.map((c:Data)=>c.sourceId),[match]);
 });

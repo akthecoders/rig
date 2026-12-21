@@ -1,12 +1,20 @@
 import SwiftUI
 
+private func simpleLesson(_ lesson:Record) -> Bool {
+    let applicability = lesson.obj("applicability")
+    return lesson.rows("steps").count == 1 && lesson.rows("parameters").count == 1 &&
+        lesson.rows("parameters")[0].str("type") == "text" &&
+        (applicability["requires"] as? [String])?.isEmpty == true &&
+        (applicability["excludes"] as? [String])?.isEmpty == true
+}
+
 // Semantic controls and observations are entered by the engineer. These private
 // records stay in the daemon. Skill use requests guidance only.
 struct AdaptiveSkillsView: View {
     let c: AdaptiveClient
     @State private var skills = [Record]()
     @State private var selected: Record = [:]
-    @State private var use: Record = [:]
+    @State private var selection = UUID()
     @State private var title = ""
     @State private var intent = ""
     @State private var control = ""
@@ -25,16 +33,27 @@ struct AdaptiveSkillsView: View {
 
     private var lesson: Record { selected.obj("candidate").obj("lesson") }
     private var step: Record { lesson.rows("steps").first ?? [:] }
-    private var simple: Bool {
-        lesson.rows("steps").count == 1 && lesson.rows("parameters").count == 1 &&
-        lesson.rows("parameters")[0].str("type") == "text" &&
-        (lesson.obj("applicability")["requires"] as? [String] ?? []).isEmpty
+    private var approved: Record? {
+        let revision = selected.str("activeRevision")
+        guard !revision.isEmpty, selected.str("reviewDigest").isEmpty || !selected.obj("previous").isEmpty,
+              selected.obj("review").str("revision") == revision, selected["withdrawn"] as? Bool == false else { return nil }
+        let version = selected.obj("candidate").str("revision") == revision ? selected.obj("candidate") : selected.obj("previous")
+        return version.str("revision") == revision && !version.obj("lesson").isEmpty ? version : nil
+    }
+    private func menuLabel(_ row:Record) -> String {
+        let candidate = row.str("candidateRevision"), active = row.str("activeRevision")
+        let title = row.str("title")
+        if active.isEmpty { return "Draft "+candidate+" · "+title }
+        let label = "Approved "+active+" · "+row.str("activeTitle",title)
+        return candidate == active ? label : "Candidate "+candidate+" · "+title+" / "+label
     }
     private func reload() async throws {
         skills = try await c.call("skill.list",task:true).rows("items").filter { $0["withdrawn"] as? Bool != true }
     }
     private func select(_ s:Record) {
-        selected = s; use = [:]; correcting = false; transfer = ""; excluded = ""; changed = ""; raw = ""; reason = ""
+        selected = s["withdrawn"] as? Bool == true ? [:] : s
+        selection = UUID(); correcting = false; transfer = ""; excluded = ""; changed = ""; raw = ""; reason = ""
+        control = ""; version = ""; expected = ""; example = ""
         title = lesson.str("title"); intent = lesson.str("intent"); instruction = step.str("instruction")
     }
     private func save(_ op:String,_ extra:Record) {
@@ -42,7 +61,7 @@ struct AdaptiveSkillsView: View {
         if !selected.isEmpty { fields["expectedRevision"] = selected.str("revision"); fields["skillId"] = selected.str("skillId") }
         c.perform {
             let result = try await c.call("skill."+op,fields,task:true)
-            select(result["withdrawn"] as? Bool == true ? [:] : result)
+            select(result)
             try await reload()
         }
     }
@@ -62,9 +81,9 @@ struct AdaptiveSkillsView: View {
     var body: some View {
         HStack {
             Menu("Saved skills") {
-                AdaptiveRows(rows:skills) { s in Button(s.str("title")) { c.perform { select(try await c.call("skill.get",["skillId":s.str("skillId")],task:true)) } } }
+                AdaptiveRows(rows:skills) { s in Button(menuLabel(s)) { c.perform { select(try await c.call("skill.get",["skillId":s.str("skillId")],task:true)) } } }
             }.disabled(skills.isEmpty)
-            Button("Teach a skill") { select([:]); control = ""; version = ""; expected = ""; example = "" }
+            Button("Teach a skill") { select([:]) }
             Spacer()
             Button("Refresh") { c.perform {
                 try await reload()
@@ -105,22 +124,31 @@ struct AdaptiveSkillsView: View {
             }
         }
     }
+    private func procedure(_ version:Record, approved:Bool) -> some View {
+        let value = version.obj("lesson"), conditions = value.obj("applicability")
+        return VStack(alignment:.leading,spacing:6) {
+            Text((approved ? "Approved revision " : "Candidate awaiting review · Revision ")+version.str("revision")).font(.caption.bold())
+            Text(verbatim:value.str("title")).font(.title3.bold())
+            Text(verbatim:value.str("intent"))
+            Text("Task kinds · "+((conditions["taskKinds"] as? [String]) ?? []).joined(separator:", ")).font(.callout)
+            if let required = conditions["requires"] as? [String], !required.isEmpty { Text("Requires · "+required.joined(separator:", ")) }
+            if let excluded = conditions["excludes"] as? [String], !excluded.isEmpty { Text("Excludes · "+excluded.joined(separator:", ")) }
+            AdaptiveRows(rows:value.rows("steps")) { s in
+                Text(verbatim:s.str("action").capitalized+" · "+s.str("instruction")).bold()
+                Text(verbatim:s.str("control")+" @ "+s.str("controlRevision")+" → "+s.str("expectedOutcome")).font(.callout)
+            }
+        }
+    }
     private var detail:some View {
         VStack(alignment:.leading,spacing:13) {
             Panel {
-                Text(verbatim:lesson.str("title")).font(.title3.bold())
-                Text(verbatim:lesson.str("intent"))
-                Text("Candidate "+selected.obj("candidate").str("revision")+" · Active "+selected.str("activeRevision","none")).font(.caption)
-                AdaptiveRows(rows:lesson.rows("steps")) { s in
-                    Text(verbatim:s.str("action").capitalized+" · "+s.str("instruction")).bold()
-                    Text(verbatim:s.str("control")+" @ "+s.str("controlRevision")+" → "+s.str("expectedOutcome")).font(.callout)
-                }
+                procedure(selected.obj("candidate"),approved:approved?.str("revision") == selected.obj("candidate").str("revision"))
                 HStack { Button("Propose correction") { correcting = true }; Button("Withdraw",role:.destructive) { withdrawing = true } }
             }
             if !selected.str("reviewDigest").isEmpty {
                 Panel {
                     Text("Compare supplied examples").font(.headline)
-                    if simple {
+                    if simpleLesson(lesson) {
                         TextField("Unfamiliar subject for a transfer test",text:$transfer)
                         TextField("Incompatible task kind",text:$excluded)
                         TextField("Changed control revision",text:$changed)
@@ -143,31 +171,86 @@ struct AdaptiveSkillsView: View {
                     }
                 }
             }
-            if !selected.str("activeRevision").isEmpty && selected.str("activeRevision") == selected.obj("candidate").str("revision") {
+            if let approved {
                 Panel {
-                    Text("Request guidance").font(.headline)
-                    if simple {
-                        LabeledContent("Current task kind",value:c.model.kind); TextField("Subject",text:$transfer); TextField("Observed control revision",text:$changed)
-                    } else { TextField("Current typed inputs (JSON object)",text:$raw,axis:.vertical).lineLimit(3...12) }
-                    Button("Check applicability") { c.perform {
-                        var current = sample(transfer)
-                        current.removeValue(forKey:"observedOutcomes")
-                        current["controls"] = [step.str("control"):changed]
-                        if !simple {
-                            guard let typed = try json(raw) as? Record else { throw RequestError(code:"INVALID_REQUEST",reason:"Enter a typed input object.") }
-                            current = typed
-                        }
-                        current["taskKind"] = c.model.kind
-                        let input = current
-                        use = try await c.call("skill.use",["skillId":selected.str("skillId"),"revision":selected.str("activeRevision"),
-                                                          "expectedTaskRevision":c.revision,"input":input],task:true)
-                    } }
+                    if approved.str("revision") != selected.obj("candidate").str("revision") {
+                        procedure(approved,approved:true)
+                        Divider()
+                    }
+                    ApprovedGuidance(c:c,skillId:selected.str("skillId"),revision:approved.str("revision"),lesson:approved.obj("lesson"))
+                        .id(selection)
+                }
+            }
+        }
+    }
+}
+
+// Inputs here belong only to the reviewed version and this task. Never seed
+// current observations from a demonstration or a correction's review form.
+private struct ApprovedGuidance: View {
+    let c: AdaptiveClient
+    let skillId, revision: String
+    let lesson: Record
+    @State private var subject = ""
+    @State private var observed = ""
+    @State private var outcome = ""
+    @State private var raw = ""
+    @State private var use: Record = [:]
+
+    private var expiry: Date? {
+        guard let ms = lesson["expiresAt"] as? Double, ms.isFinite else { return nil }
+        return Date(timeIntervalSince1970:ms/1000)
+    }
+    private func check() {
+        use = [:]
+        var input: Record
+        if simpleLesson(lesson) {
+            let control = lesson.rows("steps")[0].str("control"), key = lesson.rows("parameters")[0].str("name")
+            input = ["facts":[],"values":[key:subject],"controls":[control:observed]]
+            if !outcome.isEmpty { input["observedOutcomes"] = [control:outcome] }
+        } else {
+            guard let typed = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? Record else {
+                c.message = "Enter the current observations as a JSON object."
+                return
+            }
+            input = typed
+        }
+        input["taskKind"] = c.model.kind
+        let fields:Record = ["skillId":skillId,"revision":revision,"expectedTaskRevision":c.revision,"input":input]
+        c.perform {
+            let result = try await c.call("skill.use",fields,task:true)
+            guard result.str("mode") == "guidance_only", result.str("skillId") == skillId,
+                  result.str("revision") == revision, result.str("taskId") == c.model.work.str("taskId"),
+                  result.str("taskRevision") == c.revision else { throw BridgeError.failed }
+            use = result
+        }
+    }
+    var body: some View {
+        let now = Date.now
+        TimelineView(.explicit([now]+[expiry].compactMap { $0 }.filter { $0 > now })) { tick in
+            if let expiry, tick.date >= expiry {
+                Text("This review has expired. Review a current version before requesting guidance.")
+            } else if (lesson.obj("applicability")["taskKinds"] as? [String])?.contains(c.model.kind) != true {
+                Text("The approved procedure does not cover this task kind.")
+            } else {
+                VStack(alignment:.leading,spacing:8) {
+                    Text("Check approved revision "+revision).font(.headline)
+                    LabeledContent("Current task kind",value:c.model.kind)
+                    if simpleLesson(lesson) {
+                        TextField("Subject",text:$subject)
+                        TextField("Observed control revision",text:$observed)
+                        TextField("Observed outcome (optional)",text:$outcome)
+                    } else {
+                        TextField("Current facts, values and controls (JSON object)",text:$raw,axis:.vertical).lineLimit(3...12)
+                    }
+                    Button("Check applicability",action:check)
+                        .disabled(simpleLesson(lesson) ? subject.isEmpty || observed.isEmpty : raw.isEmpty)
                     if !use.isEmpty {
                         Text(verbatim:use.str("status").capitalized).bold()
                         ForEach(use["reasons"] as? [String] ?? [],id:\.self) { Text(verbatim:$0) }
                         AdaptiveRows(rows:use.rows("steps")) { s in Text(verbatim:s.str("instruction")) }
                     }
-                }
+                }.onChange(of:[subject,observed,outcome,raw]) { _,_ in use = [:] }
             }
         }
     }

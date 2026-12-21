@@ -206,6 +206,7 @@ export class AdaptiveWorkspace {
   #selectionController;
   #researchExpiry;
   #researchRenewal;
+  #goalExpiry;
   #providerController;
 
   get active(){return this.#dialog?.open===true}
@@ -263,6 +264,7 @@ export class AdaptiveWorkspace {
   close(restore=true){
     if(!this.#dialog)return;
     this.#cancelResearchLease();
+    clearTimeout(this.#goalExpiry);
     this.#sequence++;
     this.#providerController?.abort();
     this.#selectionController?.abort();
@@ -276,6 +278,7 @@ export class AdaptiveWorkspace {
   #switch(pane){
     if(this.#busy||!this.#binding?.panes.includes(pane))return;
     this.#cancelResearchLease();
+    clearTimeout(this.#goalExpiry);
     this.#pane=pane;
     this.#state={};
     this.#message=undefined;
@@ -298,6 +301,14 @@ export class AdaptiveWorkspace {
     const body=dialog.querySelector('.ad-body');
     body.innerHTML=(pane==='context'||pane==='research'?knowledgeView:workView)(pane,state,tool)+
       (pane==='context'&&state.mode!=='graph'?revisionView(state):pane==='delivery'&&!state.change&&!state.tap?preparationView(state):'');
+    if(pane==='goals'&&state.goalOptions){
+      const options=state.goalOptions;
+      this.#goalExpiry=setTimeout(()=>{
+        if(this.#state!==state||state.goalOptions!==options)return;
+        delete state.goalOptions;
+        this.#removeGoalOptions();
+      },Math.max(0,options.expiresAt-Date.now()));
+    }
     if(active){
       const control=[...body.querySelectorAll('[data-ad-action]')].find(e=>e.dataset.adAction===active.action&&e.dataset.id===active.id);
       const replacement=active.action==='research-review'?body.querySelector('[data-research-preview]'):
@@ -329,6 +340,14 @@ export class AdaptiveWorkspace {
   #clearEvidenceResult(){
     delete this.#state.prepCorrelation;
     this.#dialog.querySelector('[data-evidence-result]')?.remove();
+  }
+
+  #removeGoalOptions(){
+    clearTimeout(this.#goalExpiry);
+    const panel=this.#dialog.querySelector('[data-goal-options]');
+    if(panel?.contains(document.activeElement))
+      this.#dialog.querySelector('[data-ad-action="goal-options"]')?.focus({preventScroll:true});
+    panel?.remove();
   }
 
   #cancelResearchLease(){
@@ -397,6 +416,7 @@ export class AdaptiveWorkspace {
     if(this.#busy||!this.#dialog)return;
     if(!this.#binding.current()){this.close();return}
     const sequence=this.#sequence,binding=this.#binding,pane=this.#pane;
+    if(pane==='goals'&&this.#state.goalOptions)this.#removeGoalOptions();
     if(pane==='delivery'&&(action==='prep-correlate'||action==='prep-mode'&&id==='evidence'))this.#clearEvidenceResult();
     if(pane==='delivery'&&['delivery-retest','delivery-checks-open','delivery-assess-checks'].includes(action)){
       delete this.#state.checkReport;
@@ -432,7 +452,7 @@ export class AdaptiveWorkspace {
     };
     const call=async(op,input={})=>{
       requireCurrent();
-      const controller=op==='research.select'?new AbortController():undefined;
+      const controller=op==='research.select'||op==='goal.options'?new AbortController():undefined;
       if(controller)this.#selectionController=controller;
       try{
         const result=await binding.call(op,input,controller?.signal);

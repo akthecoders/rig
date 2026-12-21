@@ -22,7 +22,7 @@ const historical=process.argv[2]==='--historical';
 assert.ok(process.argv.length===2||historical&&process.argv.length===3,'Use --historical for the original two revisions.');
 const files=['research.ts','research-evidence.ts','research-answer.ts','retrieval/runtime-rank.ts',
   'local-search.ts','contracts.ts','evidence-comparison.ts','registry.ts','checkout.ts'];
-const liveFiles=[...files,'retrieval/quantity.ts','retrieval/responsibility.ts','retrieval/applicability.ts'];
+const liveFiles=[...files,'retrieval/quantity.ts','retrieval/responsibility.ts','retrieval/applicability.ts','retrieval/definition.ts'];
 const policy={minimumSuccess:0.9,minGainPp:5,noMoreFalseAnswers:true,noFamilyRegression:true,rankP95Ms:150};
 const manifest=JSON.parse(readFileSync(join(panel,'manifest.json'),'utf8'));
 const read=name=>{

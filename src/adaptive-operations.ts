@@ -8,7 +8,7 @@ const goal=scope+'goalId expectedRevision';
 const impact='nodeId generation direction depth change baseline candidate environment limit cursor';
 export const adaptiveFields:Record<string,string>={
   'goal.list':scope,'goal.get':scope+'goalId','goal.brief':scope+'fileId','goal.open':edit+'outcome criteria budget brief',
-  'goal.report':goal+' format advice','goal.revise':goal+' outcome criteria brief','goal.preview':goal+' proposal','goal.start':goal+' previewId',
+  'goal.options':goal+' reviewToken connectorToken','goal.report':goal+' format advice','goal.revise':goal+' outcome criteria brief','goal.preview':goal+' proposal','goal.start':goal+' previewId',
   'goal.decide':goal+' criterionId verdict reason reviewToken','goal.pause':goal,'goal.resume':goal,'goal.stop':goal,
   'trigger.import':'event','context.list':'generation','context.preview':'kind name reference scope generation','context.apply':'previewId generation',
   'context.refresh':'sourceId version generation revision files entities relations gaps expiresAt remote deployment',
@@ -49,4 +49,4 @@ export const adaptiveChanges=new Set([
   'skill.teach','skill.correct','skill.review','skill.withdraw',
   'delivery.prepare','delivery.changeSave','delivery.tapSave','delivery.repairSave','delivery.update','delivery.review','delivery.reversalReview','delivery.reversalApply'
 ]);
-export const adaptiveCapabilities=['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'];
+export const adaptiveCapabilities=['adaptiveGoals.v1','goalOptions.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'];

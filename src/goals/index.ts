@@ -4,7 +4,7 @@ import {digest,expected,fail,id,missing,stale,textField,type Data} from '../cont
 import {proposeBrief,verifyBrief,type Brief} from './brief.ts';
 import {evaluateSnapshot} from './analyze.ts';
 import {sourceWorkspace} from '../source-files.ts';
-import {assess,criteria,researchCriteria,criterionId,legacyAutomaticCriteria,maximum,needsRead,newBudget,observe,plan,proposal,selectedSource,
+import {assess,criteria,researchCriteria,criterionId,legacyAutomaticCriteria,maximum,needsRead,enoughPassages,newBudget,observe,plan,proposal,selectedSource,
   type Budget,type Criterion,type Observation,type Source} from './planner.ts';
 
 // The caller wraps mutation, receipt, and invalidation in one writer transaction.
@@ -26,16 +26,31 @@ CREATE TABLE adaptive_goal_events(
 
 type Preview={id:string;basis:string;expires:number;priority:string[];nodes:string[]};
 type Decision={key:string;basis:string;verdict:'satisfied'|'disproved';reason:string;principalId:string};
+// One bit per research check, keyed by the fingerprint of an unread snapshot
+// at the last successful evidence stop. No source names or bodies are saved.
+type Deferred={checks:string[];snapshots:Record<string,number>};
+const maxDeferred=4096; // 128 private snapshots and up to 24 × 150 mapped files.
 type Head={
   goalId:string;revision:number;outcome:string;criteria:Criterion[];budget:Budget;observations:Observation[];
   phase:'open'|'paused'|'cancelled';generation:number;decisions:Decision[];previousNodes:string[];
-  brief?:Brief;preview?:Preview;lastStop?:string;automaticCriteria?:boolean;
+  brief?:Brief;preview?:Preview;lastStop?:string;automaticCriteria?:boolean;deferred?:Deferred;
 };
 const scoped='project_id=? AND work_item_id=? AND task_id=? AND session_id=? AND principal_id=?';
 const boot=randomUUID();
 
 export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
   const scope=[p,ctx.workItemId,ctx.taskId,ctx.sessionId,ctx.principalId];
+  // goal.list evaluates multiple checks and goals against one immutable catalog.
+  const fingerprints=new WeakMap<Source,string>();
+  // A mapped snapshot can gain or lose coverage gaps without changing its bytes.
+  const proofOf=(s:Source)=>s.complete===false?[s.id,s.revision,'partial']:[s.id,s.revision];
+  function fingerprint(source:Source){
+    const cached=fingerprints.get(source);
+    if(cached)return cached;
+    const key=digest(proofOf(source));
+    fingerprints.set(source,key);
+    return key;
+  }
 
   function catalog():Source[]{
     const workspace=sourceWorkspace(db,p,ctx);
@@ -81,11 +96,13 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     const b=h.brief;
     return !!b&&!all.some(source=>source.id===b.fileId&&source.revision===b.revision+'@'+b.draftRevision);
   }
-  function evaluation(h:Head,all:Source[],now:number){
+  function evaluation(h:Head,all:Source[],now:number,remember=false){
     const changed=outdated(h,all);
     const sources=all.filter(s=>!changed&&s.id!==h.brief?.fileId&&h.criteria.some(c=>selectedSource(c,s,h.automaticCriteria)));
     const rows=assess(h.criteria,sources,h.observations,now,h.automaticCriteria);
     const bases=new Map<string,string>();
+    const deferred:Deferred={checks:[],snapshots:{}};
+    let stored=0;
     for(const [index,initial] of rows.entries()){
       let r=initial;
       const after=r.criterion.after,prior=after?rows[after-1]:undefined;
@@ -103,13 +120,40 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
         }
       }
       const eligible=sources.filter(s=>selectedSource(r.criterion,s,h.automaticCriteria));
-      const proof=eligible.map(s=>[s.id,s.revision]).sort((a,b)=>a[0].localeCompare(b[0],'en'));
-      const basis=digest([h.outcome,ctx.taskRevision,r.key,proof,r.evidence,...(h.brief?[h.brief,changed]:[]),...(r.requires?[r.requires]:[])]);
+      const proof=eligible.map(proofOf).sort((a,b)=>a[0].localeCompare(b[0],'en'));
+      const basis=digest([h.outcome,ctx.taskRevision,r.key,proof,r.evidence,...(!r.waiting&&r.misses.length?[r.misses]:[]),
+        ...(h.brief?[h.brief,changed]:[]),...(r.requires?[r.requires]:[])]);
       bases.set(r.key,basis);
-      const decision=h.decisions.find(d=>d.key===r.key&&d.basis===basis);
-      if(!r.waiting&&decision){r.status=decision.verdict;r.reason='Engineer decision: '+decision.reason;}
+      const decision=h.decisions.find(d=>d.key===r.key);
+      if(!r.waiting&&decision?.basis===basis){r.status=decision.verdict;r.reason='Engineer decision: '+decision.reason;}
+      if(r.waiting||r.criterion.type!=='research'||r.criterion.sourceIds)continue;
+      const key=digest([r.key,r.requires??null]);
+      const previous=h.deferred?.checks.indexOf(key)??-1;
+      const enough=enoughPassages(r);
+      // Older goals did not distinguish deferred files from later additions.
+      // Offer a scoped review even if the engineer had not yet decided.
+      const legacy=!h.deferred&&(decision?decision.basis!==basis:enough);
+      const slot=remember&&(enough||previous>=0||legacy)?deferred.checks.push(key)-1:-1;
+      if(previous<0&&!legacy&&slot<0)continue;
+      for(const s of r.pending){
+        const snapshot=fingerprint(s);
+        if(legacy||previous>=0&&!(h.deferred!.snapshots[snapshot]&(1<<previous))){
+          r.refresh.add(s.id);
+        }else if(slot>=0){
+          // Never mark a newly pending source as deferred merely because
+          // the approved batch ended. Overflow remains eligible for review.
+          const mask=deferred.snapshots[snapshot]??0;
+          if(!mask&&stored>=maxDeferred)continue;
+          if(!mask)stored++;
+          deferred.snapshots[snapshot]=mask|(1<<slot);
+        }
+      }
+      // If even the only match expired, reserve the next window for the
+      // changes first. Deferred alternatives can follow if the match is lost.
+      if(r.refresh.size)r.pending=r.pending.filter(s=>r.refresh.has(s.id));
+      if(r.refresh.size&&r.status==='unknown')r.reason+=' New, changed or expired evidence is available for review.';
     }
-    return {rows,bases};
+    return {rows,bases,deferred};
   }
   function basis(h:Head,e:ReturnType<typeof evaluation>,nodeIds:string[]){
     return digest([boot,ctx.contextId,scope,h.goalId,h.generation,h.outcome,h.budget,[...e.bases],nodeIds]);
@@ -120,7 +164,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     const current=plan(e.rows,h.budget,v.priority).map(n=>n.nodeId);
     return digest(current)===digest(v.nodes);
   }
-  function present(h:Head,sources:Source[],now=Date.now(),showExcerpts=false):Data{
+  function present(h:Head,sources:Source[],now=Date.now(),showExcerpts=false,includeHistory=true):Data{
     const e=evaluation(h,sources,now);
     const changed=outdated(h,sources);
     const valid=!changed&&previewValid(h,e,now);
@@ -156,7 +200,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
           results.find(r=>r.status==='unknown')?.reason??'More evidence is required.');
     }
     return {version:1,...(h.brief&&{brief:h.brief}),goalId:h.goalId,outcome:h.outcome,revision:String(h.revision),status,reason,criteria:h.criteria,
-      results,nodes,budget:{...h.budget},history:history(h.goalId),generation:h.generation,reviewToken:digest([boot,scope,h.goalId,h.revision,[...e.bases]]),
+      results,nodes,budget:{...h.budget},...(includeHistory&&{history:history(h.goalId)}),generation:h.generation,reviewToken:digest([boot,scope,h.goalId,h.revision,[...e.bases]]),
       ...(valid?{previewId:h.preview!.id,expiresAt:h.preview!.expires}:{})};
   }
   function handle(op:string,a:Data):Data{
@@ -199,7 +243,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       if(a.brief!==undefined){
         const next=verifyBrief(a.brief,openBrief);
         if(!a.criteria||a.outcome===undefined)fail(400,'Review the new outcome and checks together.');
-        if(!h.brief||digest(h.brief)!==digest(next)){h.observations=[];h.decisions=[];h.previousNodes=[];}
+        if(!h.brief||digest(h.brief)!==digest(next)){h.observations=[];h.decisions=[];h.previousNodes=[];delete h.deferred;}
         h.brief=next;
       }
       if(a.outcome===undefined&&a.criteria===undefined)fail(400,'Provide a corrected outcome or criteria.');
@@ -220,7 +264,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       save(h,op,{criteria:[...keys]});
       return present(h,sources);
     }
-    const now=Date.now(),e=evaluation(h,sources,now);
+    const now=Date.now(),e=evaluation(h,sources,now,op==='goal.preview'&&!h.deferred);
     if(op==='goal.decide'){
       const r=e.rows.find(r=>r.key===a.criterionId);
       if(!r||r.waiting||!['human','research'].includes(r.criterion.type)||!['satisfied','disproved'].includes(a.verdict))fail(400,'Choose a human-reviewed criterion and verdict.');
@@ -233,6 +277,9 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     }
     if(op==='goal.preview'){
       const priority=proposal(a.proposal),nodes=plan(e.rows,h.budget,priority).map(n=>n.nodeId);
+      // Establish the baseline before the first window. A match obtained
+      // during the run must never be mistaken for an older saved match.
+      h.deferred??=e.deferred;
       delete h.preview;delete h.lastStop;
       if(nodes.length)h.preview={id:randomUUID(),basis:basis(h,e,nodes),priority,nodes,expires:now+60000};
       const added=nodes.filter(n=>!h.previousNodes.includes(n)),kept=nodes.filter(n=>h.previousNodes.includes(n));
@@ -265,6 +312,7 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       }
       completed.push(node.nodeId);
     }
+    h.deferred=evaluation(h,sources,Date.now(),true).deferred;
     save(h,op,{runId:randomUUID(),generation:h.generation,completed,skipped,spentCalls:h.budget.spentCalls,spentBytes:h.budget.spentBytes});
     return present(h,sources,Date.now(),true);
   }
@@ -336,11 +384,14 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
       for(const o of observations)state.observations=state.observations
         .filter(p=>p.sourceId!==o.sourceId||p.criterionId!==o.criterionId).concat(o);
       delete state.lastStop;
+      state.deferred=evaluation(state,sources,Date.now(),true).deferred;
       save(state,'goal.start',{runId,generation:state.generation,completed,skipped,
         spentCalls:state.budget.spentCalls,spentBytes:state.budget.spentBytes});
       return present(state,sources,Date.now(),true);
     }
     return {read,finish};
   }
-  return {handle,admit};
+  // Read guards need the current evidence basis, never excerpts or history.
+  const optionsView=(goalId:string)=>present(head(id(goalId)),catalog(),Date.now(),false,false);
+  return {handle,admit,optionsView};
 }

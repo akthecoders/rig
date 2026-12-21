@@ -2,6 +2,7 @@ import type {Data} from './contracts.ts';
 import {prepareQuantity} from './retrieval/quantity.ts';
 import {prepareResponsibility} from './retrieval/responsibility.ts';
 import {prepareApplicability} from './retrieval/applicability.ts';
+import {prepareDefinition} from './retrieval/definition.ts';
 import {normalizeResearch,prepareSubject,researchAnchorMatches,researchAnchors,sensitive,type ResearchAnchor} from './retrieval/runtime-rank.ts';
 import {absenceQuestion,followUpFocus,relatedPassage,researchPassage,researchWords,supportsContext,supportsTopic,topicalTerms} from './research-evidence.ts';
 
@@ -89,7 +90,8 @@ export type Reader={subject:string;read:(text:string)=>'supported'|'ambiguous'|u
 // call. Neither the question nor a new predicate is retained on a shared turn.
 export function privateReader(question:string,policy:Focus):Reader|undefined{
   if(policy.subjects||referent.test(question)||/[\r\n]|\?\s*\S/.test(question))return;
-  return prepareResponsibility(question)??prepareQuantity(question)??prepareApplicability(question);
+  return prepareResponsibility(question)??prepareQuantity(question)??prepareApplicability(question)??
+    (questionFacet(question)?undefined:prepareDefinition(question));
 }
 type EvidenceMatch={line:number;excerpt:string;terms:number;canQuote?:boolean;competingPassages?:boolean};
 export function focusedPassage(name:string,text:string,lookup:Set<string>,anchors:ResearchAnchor[],focus:string[],policy:Focus,reader?:Reader):EvidenceMatch|undefined{

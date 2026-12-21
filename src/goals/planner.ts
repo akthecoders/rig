@@ -157,8 +157,9 @@ export function assess(criteria:Criterion[],sources:Source[],observations:Observ
     const key=criterionId(c);
     const eligible=sources.filter(s=>selectedSource(c,s,automatic));
     const searchable=c.type!=='research'||researchAnchors(c.query).length>0||topicalTerms(criterionWords(c.query),[]).length>0;
-    const current=observations.filter(o=>o.criterionId===key&&(c.type!=='research'||o.qualified===2)&&eligible.some(s=>s.id===o.sourceId&&s.revision===o.revision)
-      &&o.observedAt<=now&&(!c.maxAgeSeconds||now-o.observedAt<c.maxAgeSeconds*1000));
+    const scoped=observations.filter(o=>o.criterionId===key&&(c.type!=='research'||o.qualified===2)&&
+      eligible.some(s=>s.id===o.sourceId&&s.revision===o.revision));
+    const current=scoped.filter(o=>o.observedAt<=now&&(!c.maxAgeSeconds||now-o.observedAt<c.maxAgeSeconds*1000));
     const pending=searchable?eligible.filter(s=>!current.some(o=>o.sourceId===s.id)):[];
     const matched=current.filter(o=>o.line>0);
     const kinds=new Map(eligible.map(s=>[s.id,s.kind]));
@@ -204,7 +205,12 @@ export function assess(criteria:Criterion[],sources:Source[],observations:Observ
       return {sourceId:o.sourceId,name:s.name,revision:o.revision,line:o.line,column:o.column,observedAt:o.observedAt,...(o.spanLength!==undefined&&{spanLength:o.spanLength}),
         classification:'observed',coverage:s.complete===false?'partial private snapshot':'current private snapshot',verifier:'snapshot.text.v1'};
     });
-    return {criterion:c,key,status,reason,evidence,pending,matched:matched.length,distinct,conflicts,kinds:eligible.filter(s=>matched.some(m=>s.id===m.sourceId)).map(s=>s.kind),
+    // A hit hides misses from citations. Bind both sides of expiry, even if
+    // the last hidden miss expired before an older goal was reopened. Stable
+    // untimed misses are already covered by the source revision.
+    const misses=matched.length&&c.type==='research'?scoped.filter(o=>!o.line&&(c.maxAgeSeconds||o.observedAt>now))
+      .map(o=>[o.sourceId,o.revision,o.observedAt,current.includes(o)]):[];
+    return {criterion:c,key,status,reason,evidence,pending,misses,refresh:new Set<string>(),matched:matched.length,distinct,conflicts,kinds:eligible.filter(s=>matched.some(m=>s.id===m.sourceId)).map(s=>s.kind),
       ticketOnly:scopeOpen&&matched.length>0&&matched.every(o=>kinds.get(o.sourceId)==='ticket')&&pending.some(s=>s.kind!=='ticket'),
       requires:undefined as string|undefined,waiting:false};
   });
@@ -212,15 +218,23 @@ export function assess(criteria:Criterion[],sources:Source[],observations:Observ
 
 type Assessment=ReturnType<typeof assess>[number];
 
+// An open-ended research check normally stops at the first useful match
+// (or two distinct passages for a cross-check). Explicit selections still
+// require a read of each named snapshot.
+export function enoughPassages(row:Assessment){
+  return row.criterion.type==='research'&&!row.criterion.sourceIds&&row.matched>0&&!row.ticketOnly&&
+    (!row.criterion.crossCheck||row.distinct>=2);
+}
+
 export function needsRead(row:Assessment){
   return !row.waiting&&row.status==='unknown'&&row.criterion.type!=='human'&&row.pending.length>0&&
-    (row.criterion.type!=='research'||!row.matched||row.ticketOnly||!!row.criterion.sourceIds||!!row.criterion.crossCheck&&row.distinct<2);
+    (!enoughPassages(row)||row.refresh.size>0);
 }
 
 type ReadNode={nodeId:string;sourceId:string;name:string;kind:string;revision:string;criteria:string[];capability:string;
   destination:string;effect:string;prerequisites:string[];bytes:number;reason:string};
 export function plan(rows:Assessment[],budget:Budget,priority:string[]){
-  type Candidate={source:Source;needs:{key:string;ordinal:number;score:number}[];score:number};
+  type Candidate={source:Source;needs:{key:string;ordinal:number;score:number}[];score:number;refresh:boolean};
   const candidates=new Map<string,Candidate>();
   if(!rows.some(r=>r.status==='disproved')){
     rows.forEach((r,index)=>{
@@ -229,7 +243,8 @@ export function plan(rows:Assessment[],budget:Budget,priority:string[]){
       const q=research?new Set(topicalTerms(criterionWords(r.criterion.query),[])):terms(r.criterion.query);
       for(const s of r.pending){
         if(s.bytes>maximum.observation||s.bytes>budget.bytes-budget.spentBytes)continue;
-        const candidate:Candidate=candidates.get(s.id)??{source:s,needs:[],score:0};
+        const candidate:Candidate=candidates.get(s.id)??{source:s,needs:[],score:0,refresh:false};
+        candidate.refresh||=r.refresh.has(s.id);
         const label=s.name+' '+s.kind;
         const overlap=research?[...researchWords(label)].filter(word=>q.has(word)).length:matches(q,label);
         const score=1+overlap+(r.criterion.sourceIds?2:0);
@@ -257,7 +272,7 @@ export function plan(rows:Assessment[],budget:Budget,priority:string[]){
     const ticketCopy=(candidate:Candidate)=>Number(candidate.source.kind==='ticket'&&candidate.needs.every(({ordinal})=>{
       const c=rows[ordinal-1].criterion;return c.type==='research'&&!c.sourceIds&&!c.sourceKind;
     }));
-    const row=eligible.sort((a,b)=>rank(a.source.id)-rank(b.source.id)||gain(b)-gain(a)||variety(b)-variety(a)||b.score-a.score||ticketCopy(a)-ticketCopy(b)||
+    const row=eligible.sort((a,b)=>rank(a.source.id)-rank(b.source.id)||Number(b.refresh)-Number(a.refresh)||gain(b)-gain(a)||variety(b)-variety(a)||b.score-a.score||ticketCopy(a)-ticketCopy(b)||
       a.source.name.localeCompare(b.source.name,'en')||a.source.id.localeCompare(b.source.id,'en'))[0];
     if(!row)break;
     candidates.delete(row.source.id);
@@ -269,7 +284,8 @@ export function plan(rows:Assessment[],budget:Budget,priority:string[]){
       prerequisites:[...new Set(row.needs.flatMap(({ordinal})=>{
         const after=rows[ordinal-1].criterion.after;
         return after?[rows[after-1].key]:[];
-      }))],bytes:row.source.bytes,reason:'Read this '+row.source.kind+' snapshot for '+(keys.length===1?'check ':'checks ')+checks+'.'});
+      }))],bytes:row.source.bytes,reason:(row.refresh?'New, changed or expired evidence. ':'')+
+        'Read this '+row.source.kind+' snapshot for '+(keys.length===1?'check ':'checks ')+checks+'.'});
   }
   return nodes;
 }

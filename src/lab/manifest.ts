@@ -280,6 +280,27 @@ export function createTaskDiscovery({contextId,projectId,workItemId,taskId,sessi
   })
 }
 export function createDiscovery(checkAccess:(signal:AbortSignal)=>Promise<void>=async()=>{}){
+  return discoverySession(checkAccess)
+}
+
+// A goal pins one complete, authorized enumeration. UI versions are random
+// and presentation names can collide after sanitization, so bind the original
+// identity hashes and metadata stamps without exposing either URI or schema.
+export async function discoverGoalNames(sources:unknown[],checkAccess:(signal:AbortSignal)=>Promise<void>,signal?:AbortSignal){
+  const observed:Item[]=[]
+  const reader=discoverySession(checkAccess,observed)
+  try{
+    await reader.configured(sources,signal)
+    signal?.throwIfAborted()
+    observed.sort((a,b)=>a.identity<b.identity?-1:a.identity>b.identity?1:0)
+    return {
+      stamp:digest(observed.map(({identity,stamp})=>[identity,stamp])),
+      entries:observed.map(({source,kind,name,protocol,stamp})=>({source,kind,name,protocol,stamp}))
+    }
+  }finally{reader.clear()}
+}
+
+function discoverySession(checkAccess:(signal:AbortSignal)=>Promise<void>,goalItems?:Item[]){
   let approved:ReturnType<typeof readManifest>|undefined
   let query:ReturnType<typeof prepareQuery>|undefined
   let version='',shown:string[]=[],epoch=0,busy=false,salt=randomUUID()
@@ -365,6 +386,7 @@ export function createDiscovery(checkAccess:(signal:AbortSignal)=>Promise<void>=
       previous=next
       shown=ranked.map(i=>i.stamp)
       if(!version||phrase!==undefined||rating||drift?.added||drift?.removed||drift?.changed)version=randomUUID()
+      goalItems?.push(...items)
       return {version,sources:manifest.sources.length,drift,entries:ranked.map(({source,protocol,kind,name,match,helpful,usefulness,reasons},i)=>({
         index:i+1,source,protocol,kind,name,match,reasons,helpful,usefulness
       }))}

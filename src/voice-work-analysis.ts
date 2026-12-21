@@ -136,6 +136,18 @@ async function goal(w:VoiceWork,action:string,index?:string):Promise<VoiceResult
   w.state.analysisGoalId=goalId;
   if(action==='show'||action==='plan')return goalStatus(w,current);
   const input={goalId,expectedRevision:current.revision};
+  if(action==='options'){
+    if(!['open','partial','preview','blocked'].includes(current.status))
+      return {summary:'Choose an active goal with unresolved checks.'};
+    const options=await w.call('goal.options',{...input,reviewToken:current.reviewToken});
+    const checks=rows(options.checks);
+    const notes=checks.map(check=>{
+      const lessons=rows(check.skills).map(skill=>label(skill,'title','Private skill'));
+      return 'Check '+check.number+'. '+display(check.advice,320)+(lessons.length?' Possible skills include '+lessons.join(', ')+'.':'');
+    });
+    return {summary:notes[0]||'No unresolved checks found.',
+      detail:lines([...notes,...(options.catalog?.token?['Use Compare MCP names in the goal to review connector names. No connector was contacted.']:[])])};
+  }
   if(action==='decide'){
     const choice=/^mark (?:goal )?check (\w+) (?:as )?(satisfied|disproved) because (.+)$/u.exec(w.command);
     if(!choice)return {summary:'Name the check number, verdict and a short reason.'};
@@ -596,6 +608,7 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   const create=/^(?:plan (?:how to|to)|(?:make|draft|prepare|create) (?:a )?plan (?:to|for)|(?:create|set|add) (?:a )?goal to) (.+)$/u.exec(cmd);
   if(create)return createGoal(w,create[1]);
   if(/^(?:show (?:me )?(?:my |the )?plan|what(?:'s| is) (?:my |the )plan)$/u.test(cmd))return goal(w,'plan');
+  if(/^(?:(?:show|find|list) (?:me )?(?:the |my )?(?:goal options|options for (?:this|the) goal|suggested skills)|what (?:tools|skills) can help with (?:this|the) goal)$/u.test(cmd))return goal(w,'options');
   if(/^(?:show|list) (?:my |the )?goals$/u.test(cmd))return goal(w,'list');
   const readGoal=/^(?:show|review) (?:my |the )?goal(?: status| (?:number )?(\w+))?$/u.exec(cmd);
   if(readGoal)return goal(w,'show',readGoal[1]);

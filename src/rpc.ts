@@ -5,7 +5,9 @@ import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
 import {goalReport} from './goals/report.ts';
 import {goals} from './goals/index.ts';
 import {delivery} from './delivery/index.ts';
-import {skills} from './skills/index.ts';
+import {skills,reviewedLessons} from './skills/index.ts';
+import {canDiscover,optionChecks} from './goals/options.ts';
+import {connectorManifest,discoverGoalNames} from './lab/manifest.ts';
 import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
 import {parseSelection} from './retrieval/selection.ts';
@@ -326,6 +328,67 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     catch{fail(502,'Chat did not return a valid evidence selection.')}
   }
 
+  // Only a second, explicit request may read connector metadata. Keep the
+  // grant and the last catalog fingerprint in this daemon session alone.
+  async function goalOptions(p:string,a:Data,rid:string,signal?:AbortSignal){
+    const {contextId,goalId,connectorToken}=a;
+    const context=resolve(contextId,'context','');
+    function inspect(){
+      signal?.throwIfAborted();
+      if(resolve(contextId,'context','')!==context)stale();
+      const info=adaptiveProject(p),ctx=checkSession(p,a,rid);
+      const goal=goals(db,p,ctx,()=>mapped(p,contextId)).optionsView(goalId);
+      expected(a.expectedRevision,goal.revision);
+      if(a.reviewToken!==goal.reviewToken||!['open','partial','preview','blocked'].includes(goal.status))stale();
+      const lessons=reviewedLessons(db,p,ctx,Date.now());
+      const eligible=!team&&canDiscover(goal);
+      const settings=eligible?workModels?.goalCatalog?.():undefined;
+      const connectors=settings?.connectors.length?connectorManifest({version:1,sources:settings.connectors}).sources:[];
+      const basis=digest([p,actor,a.workItemId,a.taskId,a.sessionId,ctx.taskRevision,info.checkoutGeneration,
+        goalId,goal.revision,goal.status,goal.reviewToken,lessons,settings?.revision,connectors]);
+      return {goal,lessons,eligible,connectors,basis};
+    }
+    const {goal,lessons,eligible,connectors,basis}=inspect();
+    const labels=new Map(connectors.map(source=>[source.id,'fixture' in source?source.id+' (fixture)':source.id]));
+    const sources=[...labels.values()];
+    const expiresAt=Math.min(Date.now()+60_000,goal.expiresAt??Infinity,...lessons.map(s=>s.expiresAt??Infinity));
+    const result={version:1,goalId,revision:goal.revision,reviewToken:goal.reviewToken,expiresAt};
+    if(connectorToken===undefined){
+      const catalog:Data={sources,status:!eligible?'restricted':sources.length?'available':'unconfigured'};
+      if(sources.length)catalog.token=issue('goal-options',contextId,{basis,expiresAt},expiresAt-Date.now());
+      return {...result,checks:optionChecks(goal,lessons),catalog};
+    }
+    const permit=resolve(connectorToken,'goal-options',contextId);
+    handles.delete(connectorToken);
+    if(!sources.length||permit.basis!==basis||Date.now()>=permit.expiresAt)stale();
+    const ticket={};
+    context.goalComparison=ticket;
+    result.expiresAt=Math.min(expiresAt,permit.expiresAt);
+    const valid=()=>{
+      if(context.goalComparison!==ticket||Date.now()>=result.expiresAt)stale();
+    };
+    const check=()=>{
+      valid();
+      if(inspect().basis!==basis)stale();
+      valid();
+    };
+    const comparison=await discoverGoalNames(connectors,async request=>{
+      request.throwIfAborted();
+      check();
+    },signal).catch(()=>{
+      check();
+      fail(503,'Connector discovery was incomplete. Review the sources again.');
+    });
+    check();
+    const checks=optionChecks(goal,lessons,comparison.entries);
+    for(const row of checks)for(const entry of row.connectors)entry.source=labels.get(entry.source)!;
+    valid();
+    const previous=context.lastGoalCatalog;
+    const status=previous?.basis!==basis?'compared':previous.stamp===comparison.stamp?'unchanged':'changed';
+    context.lastGoalCatalog={basis,stamp:comparison.stamp};
+    return {...result,checks,catalog:{status,sources,stamp:comparison.stamp}};
+  }
+
   function adaptive(op:string,p:string,a:Data,rid:string):Data{
     const {contextId,...args}=a;
     const map=(projectId:string)=>projectContext(db,projectId,actor,contextId);
@@ -517,7 +580,10 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     }
     if(op==='assistant.clear'){
       for(const [k,v] of handles)if(v.ctx===context)handles.delete(k);
-      clearDrive(resolve(context,'context',''));
+      const current=resolve(context,'context','');
+      delete current.goalComparison;
+      delete current.lastGoalCatalog;
+      clearDrive(current);
       plans.clear(context);return {cleared:true};
     }
     if(op==='assistant.route'){
@@ -823,7 +889,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       const readEpoch=()=>digest([db.prepare('SELECT total_changes()-? AS changes').get(leases?.schedulingWrites()??0),db.prepare('PRAGMA data_version').get(),projects,rows]);
       const answer=await drive({readEpoch,session:current,input:a,projectId:p??'',models:selected,rows,projects,check,taskVersion:baseline,signal,
         async execute(operation,fields,write,live){
-          if(write&&!confirming)stale();
+          if(write&&!confirming||operation==='goal.options'&&fields.connectorToken!==undefined)stale();
           if(write)executed=operation;
           if(operation==='voice.routeChange'){
             if(!models.settings||!confirming||status(rid)||!fields.proof)stale();
@@ -942,6 +1008,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     if(p&&Object.hasOwn(adaptiveFields,op))adaptiveProject(p);
     const prior=existing();
     if(prior)return prior;
+    if(op==='goal.options')return goalOptions(p!,a,rid,requestSignal);
     let finishGoal:(()=>Data)|undefined;
     if(op==='goal.start'){
       const generation=adaptiveProject(p!).checkoutGeneration,ctx=checkSession(p!,a,rid);

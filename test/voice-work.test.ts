@@ -326,3 +326,18 @@ test('voice delivery evidence excludes unrelated green logs and unrelated projec
     assert.match(result.summary+' '+result.detail,/stale|missing|unavailable/i);
   }
 });
+
+test('spoken and typed goal options explain the current checks without generating or applying actions',async t=>{
+  const {rpc,say,create,view,calls}=await fixture(t);
+  await create('Create a task named Pottery');
+  const goal=await rpc('goal.open',{...view.focus,expectedTaskRevision:'1',outcome:'Compare kiln glazes'});
+  const question=await say('What tools can help with this goal?');
+  assert.match(question.summary,/Check 1/);
+  assert.equal(question.review,undefined);
+  assert.doesNotMatch((await say('Repeat that')).summary,/Check 1/);
+  const {revision,...typed}=view;
+  const answer=await rpc('assistant.command',{...typed,text:'Show goal options'});
+  assert.match(answer.summary,/Check 1/);
+  assert.equal((await rpc('goal.get',{...view.focus,goalId:goal.goalId})).revision,goal.revision);
+  assert.deepEqual(calls,[]);
+});

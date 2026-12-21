@@ -13,11 +13,19 @@ const integer=value=>value===''||value===null?undefined:Number(value);
 const list=(value,t)=>t.lines(String(value??'').replaceAll(',','\n'));
 const required='required maxlength="2000"';
 
+function skillSummary(row){
+  if(row.withdrawn)return 'Withdrawn';
+  if(!row.activeRevision)return 'Review pending · Candidate revision '+row.candidateRevision;
+  if(row.activeRevision===row.candidateRevision)return 'Approved · Active revision '+row.activeRevision;
+  return 'Correction pending review · Candidate revision '+row.candidateRevision+
+    ' · Active revision '+row.activeRevision+(row.activeTitle?' · '+row.activeTitle:'');
+}
+
 function sectionList(title,action,rows,key,name,t){
   return `<div class="ad-section"><div class="ad-row"><h3>${title}</h3>${t.btn(action,'New '+name,{primary:true})}</div>
     <div class="ad-cards">${rows?.map(row=>`<article class="ad-card ad-row"><div>
-      <strong>${t.esc(row.title??row.outcome??'Bundle '+String(row[key]).slice(0,8))}</strong>
-      <small>${t.esc(row.withdrawn?'Withdrawn':pretty(row.status??row.lastAction??(row.activeRevision?'Approved':'Draft')))} · Revision ${t.esc(row.revision)}</small></div>
+      <strong>${t.esc(row.title??row.outcome??(key==='skillId'?'Skill ':'Bundle ')+String(row[key]).slice(0,8))}</strong>
+      <small>${t.esc(key==='skillId'?skillSummary(row):pretty(row.status??row.lastAction??'Draft')+' · Revision '+row.revision)}</small></div>
       ${t.btn(key==='goalId'?'goal-open':key==='skillId'?'skill-open':'delivery-open','Open',{id:row[key]})}</article>`).join('')||'<p class="ad-empty">No entries in this workspace yet.</p>'}</div></div>`;
 }
 
@@ -49,6 +57,36 @@ function goalForm(s,t){
   </form>`;
 }
 
+const canFindOptions=goal=>!!goal?.reviewToken&&['open','preview','partial','blocked'].includes(goal.status);
+const currentOptions=(goal,result)=>canFindOptions(goal)&&result?.version===1&&result.goalId===goal.goalId&&
+  result.revision===goal.revision&&result.reviewToken===goal.reviewToken&&
+  Number.isSafeInteger(result.expiresAt)&&result.expiresAt>Date.now();
+const canCompareNames=result=>!result.compared&&typeof result.catalog.token==='string'&&
+  !!result.catalog.token.trim()&&result.catalog.sources.length>0;
+
+function goalOptionsView(s,{esc,btn}){
+  const result=s.goalOptions;
+  if(!currentOptions(s.goal,result))return '';
+  const {catalog,checks}=result;
+  return `<section class="ad-card ad-fields" data-goal-options>
+    <div class="ad-row"><h3>Options for this goal</h3><small>MCP · ${esc(pretty(catalog.status))}</small></div>
+    <p>Suggestions grant no access, run no tools and add no evidence.</p>
+    ${checks.map(check=>`<article class="ad-card">
+      <h4>Check ${esc(check.number)} · ${esc(s.goal.criteria[check.number-1].query)}</h4>
+      <p>${esc(check.advice)}</p>
+      ${check.skills.length?`<p>Recheck these conditions in Private skills before using a skill.</p>
+        <ul>${check.skills.map(skill=>`<li><strong>${esc(skill.title)}</strong> · Revision ${esc(skill.revision)}
+          ${skill.requires.length?'<small>Requires '+esc(skill.requires.join(', '))+'</small>':''}
+          ${skill.excludes.length?'<small>Excludes '+esc(skill.excludes.join(', '))+'</small>':''}</li>`).join('')}</ul>`:''}
+      ${result.compared&&check.connectors.length?`<p>Advertised MCP names</p>
+        <ul>${check.connectors.map(item=>`<li>${esc(item.name)} · ${esc(item.kind)} · ${esc(item.source)}</li>`).join('')}</ul>`:''}
+    </article>`).join('')||'<p>No open checks to compare.</p>'}
+    ${catalog.sources.length?'<small>MCP sources · '+esc(catalog.sources.join(', '))+'</small>':''}
+    ${canCompareNames(result)?`<p>Request metadata from these sources and compare names locally. Your goal text stays in Rig.</p>
+      <div class="ad-actions">${btn('goal-connectors','Compare MCP names')}</div>`:''}
+  </section>`;
+}
+
 function goalDetail(s,t){
   const {esc,btn,area,select,submit}=t;
   const goal=s.goal,budget=goal.budget;
@@ -60,9 +98,10 @@ function goalDetail(s,t){
       <h3>${esc(goal.outcome)}</h3><p>${esc(goal.reason)}</p>
       <small>${budget.spentCalls} of ${budget.calls} reads · ${budget.spentBytes.toLocaleString()} of ${budget.bytes.toLocaleString()} bytes</small>
       <div class="ad-actions">${active?btn('goal-edit','Revise goal')+btn('goal-pause','Pause'):''}
+        ${canFindOptions(goal)&&!decision&&!s.stopGoal?btn('goal-options','Find options'):''}
         ${paused?btn('goal-resume','Resume',{primary:true}):''}${!stopped?btn('goal-stop-prompt','Stop goal'):''}
         ${stale?btn('goal-brief','Review updated requirement',{id:goal.brief.fileId}):stopped?'':btn('goal-report','Prepare report')+btn('goal-design','Draft design')}</div>
-    </div>${priorityView(s,t)}
+    </div>${goalOptionsView(s,t)}${priorityView(s,t)}
     ${s.stopGoal?`<section class="ad-card"><h3>Stop this goal?</h3><p>Keep the recorded observations and close the goal to further reads.</p>
       <div class="ad-actions">${btn('goal-stop','Stop and keep history',{primary:true})}${btn('goal-stop-cancel','Continue goal')}</div></section>`:''}
     ${report?`<section class="ad-card ad-accent"><h3>${esc(report.title)}</h3>
@@ -179,7 +218,8 @@ function skillDetail(s,t){
   if(skill.withdrawn)return `<div class="ad-section"><h3>Skill withdrawn</h3>
     <p>This skill is unavailable for reuse.</p>${btn('skill-list','All skills')}</div>`;
   const candidate=skill.candidate.lesson;
-  const active=skill.activeRevision===skill.candidate.revision?skill.candidate:skill.previous;
+  const approved=skill.activeRevision===skill.candidate.revision;
+  const active=approved?skill.candidate:skill.previous?.revision===skill.activeRevision?skill.previous:undefined;
   const activeLesson=active?.lesson;
   const cases=[
     ['fresh','Fresh task','Change a parameter or apply the same steps in a different eligible context.',
@@ -191,11 +231,12 @@ function skillDetail(s,t){
   return `<section class="ad-section">
     <div class="ad-actions">${btn('skill-list','All skills')}${btn('skill-refresh','Refresh')}</div>
     <article class="ad-card ad-accent"><div class="ad-row"><h3>${esc(candidate.title)}</h3>
-      <span class="ad-status">${skill.reviewDigest?'Review pending':'Approved'}</span></div>
+      <span class="ad-status">${approved?'Approved':active?'Correction pending review':'Review pending'}</span></div>
       <p>${esc(candidate.intent)}</p><small>Candidate revision ${esc(skill.candidate.revision)}${skill.activeRevision?' · Active revision '+esc(skill.activeRevision):''}</small>
+      ${!approved&&active?'<small>Trying this skill uses the active version of '+esc(active.lesson.title)+'.</small>':''}
       ${skill.candidate.reason?`<p>${esc(skill.candidate.reason)}</p>`:''}
       <div class="ad-actions">${skill.reviewDigest?btn('skill-review-open','Review skill',{primary:true}):''}
-        ${active?btn('skill-use-open','Try in this task',{primary:!skill.reviewDigest}):''}
+        ${active?btn('skill-use-open',approved?'Try in this task':'Try active revision '+active.revision,{primary:approved}):''}
         ${btn('skill-correct','Propose correction')}${btn('skill-withdraw-open','Withdraw')}</div>
     </article>
     ${s.skillMode==='withdraw'?`<section class="ad-card"><h3>Withdraw this skill?</h3><p>Remove every version from private reuse.</p>
@@ -217,7 +258,7 @@ function skillDetail(s,t){
       <datalist id="ad-task-kinds">${activeLesson.applicability.taskKinds.map(kind=>`<option value="${esc(kind)}"></option>`).join('')}</datalist>
       ${inputFields(activeLesson,{taskKind:s.taskKind},'use',t,{fixedKind:true})}
       <div class="ad-actions">${submit('Check and show steps')}${btn('skill-edit-cancel','Cancel')}</div></form>`:''}
-    ${s.skillResult?`<section class="ad-card"><h3>${esc(pretty(s.skillResult.status))}</h3>${t.lineList(s.skillResult.reasons)}
+    ${active&&s.skillResult?.skillId===skill.skillId&&s.skillResult.revision===active.revision?`<section class="ad-card"><h3>${esc(pretty(s.skillResult.status))}</h3>${t.lineList(s.skillResult.reasons)}
       ${s.skillResult.steps?`<p>Guidance for the supplied observations.</p><ol class="ad-plan">${s.skillResult.steps.map(step=>
         `<li><strong>${esc(step.instruction)}</strong><small>${esc(step.expectedOutcome)}</small>
           ${Object.keys(step.parameters).length?`<p>${esc(Object.entries(step.parameters).map(([key,val])=>key+' = '+val).join(' · '))}</p>`:''}</li>`).join('')}</ol>`:''}</section>`:''}
@@ -504,18 +545,35 @@ function guideInput(lesson,form,prefix,t){
     controls:observed('control'),observedOutcomes:observed('outcome')};
 }
 
+async function findGoalOptions(s,previous,compare,call){
+  const goal=s.goal;
+  if(!canFindOptions(goal)||s.goalDecision||s.stopGoal||compare&&(!currentOptions(goal,previous)||!canCompareNames(previous)))
+    throw Error('Refresh the goal and find options again.');
+  const {goalId,revision:expectedRevision,reviewToken}=goal;
+  const result=await call('goal.options',{goalId,expectedRevision,reviewToken,
+    ...(compare?{connectorToken:previous.catalog.token}:{})});
+  const sources=catalog=>JSON.stringify([...catalog.sources].sort());
+  if(s.goal!==goal||!currentOptions(goal,result)||!Array.isArray(result.catalog?.sources)||
+    result.catalog.sources.some(source=>typeof source!=='string'||!source.trim())||
+    !Array.isArray(result.checks)||result.checks.some(check=>!Number.isInteger(check.number)||!goal.criteria[check.number-1]||
+      !Array.isArray(check.skills)||!Array.isArray(check.connectors))||
+    compare&&(!currentOptions(goal,previous)||sources(result.catalog)!==sources(previous.catalog)))
+    throw Error('The goal or MCP sources changed. Refresh and find options again.');
+  s.goalOptions={...result,compared:compare};
+}
+
 async function goalAction(s,action,id,form,call,binding){
   const p=()=>({goalId:s.goal.goalId,expectedRevision:s.goal.revision});
   const manage=async(op,data={})=>{
     const goal=await call(op,{...p(),...data});
     s.goal=goal;s.goalDecision=s.stopGoal=s.report=undefined;
   };
-  const open=async goalId=>{s.goal=await call('goal.get',{goalId});s.report=s.document=undefined;};
+  const open=async goalId=>{s.goal=await call('goal.get',{goalId});s.report=s.document=s.goalDecision=s.stopGoal=undefined;};
   switch(action){
     case 'load':
       if(binding.initialGoalId)return open(binding.initialGoalId);
       s.items=(await call('goal.list')).goals;return;
-    case 'goal-list':s.items=(await call('goal.list')).goals;s.goal=s.goalForm=undefined;return;
+    case 'goal-list':s.items=(await call('goal.list')).goals;s.goal=s.goalForm=s.goalDecision=s.stopGoal=undefined;return;
     case 'goal-brief-list':
       s.briefs=(await call('file.list')).files.filter(f=>!f.conflict&&['ticket','decision','contract'].includes(f.kind));return;
     case 'goal-brief':{
@@ -601,8 +659,9 @@ async function goalAction(s,action,id,form,call,binding){
 
 async function skillAction(s,action,id,form,call,t,binding){
   const expectedTaskRevision=binding.taskRevision;
+  delete s.skillResult;
   const target=()=>({skillId:s.skill.skillId,expectedRevision:s.skill.revision,expectedTaskRevision});
-  const open=async skillId=>{s.skill=await call('skill.get',{skillId});s.skillMode=s.skillResult=undefined;};
+  const open=async skillId=>{s.skill=await call('skill.get',{skillId});s.skillMode=undefined;};
   switch(action){
     case 'load':case 'skill-list':{
       const list=await call('skill.list');
@@ -628,7 +687,7 @@ async function skillAction(s,action,id,form,call,t,binding){
       return;
     case 'skill-procedure':s.skillForm=guideDraft(s.skillForm,form,t);s.skillMode='demo';return;
     case 'skill-back-procedure':s.skillDemo=guideInput(s.skillForm,form,'demo',t);s.skillMode='procedure';return;
-    case 'skill-edit-cancel':s.skillMode=s.skillResult=undefined;return;
+    case 'skill-edit-cancel':s.skillMode=undefined;return;
     case 'skill-save':{
       const {reason,...procedure}=s.skillForm;
       const lesson={...procedure,demonstration:guideInput(procedure,form,'demo',t)};
@@ -642,7 +701,7 @@ async function skillAction(s,action,id,form,call,t,binding){
       }));
       s.skill=await call('skill.review',{...target(),reviewDigest:s.skill.reviewDigest,cases});s.skillMode=undefined;return;
     }
-    case 'skill-use-open':s.skillMode='use';s.skillResult=undefined;s.taskKind=binding.taskKind;return;
+    case 'skill-use-open':s.skillMode='use';s.taskKind=binding.taskKind;return;
     case 'skill-use':{
       const {activeRevision,skillId,candidate,previous}=s.skill;
       const lesson=(activeRevision===candidate.revision?candidate:previous).lesson;
@@ -786,6 +845,11 @@ async function deliveryAction(s,action,id,form,call,t,binding){
 }
 
 export function workAction(pane,s,action,id,form,call,t,binding){
+  if(pane==='goals'){
+    const previous=s.goalOptions;
+    delete s.goalOptions;
+    if(action==='goal-options'||action==='goal-connectors')return findGoalOptions(s,previous,action==='goal-connectors',call);
+  }
   if(action.startsWith('priority-'))return priorityAction(s,action,call,binding);
   if(pane==='goals')return goalAction(s,action,id,form,call,binding);
   if(pane==='skills')return skillAction(s,action,id,form,call,t,binding);

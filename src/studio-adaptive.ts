@@ -11,6 +11,8 @@ const commands:Record<string,string>={
 };
 export const adaptiveHelp=[
   'Goals        /goals   /goal N   /goal new OUTCOME   /goal preview   /goal run confirm',
+  'Options      /goal options (local)   /goal connectors (compare MCP names after reviewing sources)',
+  'Skills       /adaptive skill.list   /adaptive skill.get {"skillId":"..."}',
   'Requirement  /goal brief FILE_ID   /goal brief confirm   /proposal-files lists file IDs',
   'Evidence     /goal compare QUESTION   /goal checks {"outcome":"...","criteria":[...]}   /goal decide N satisfied|disproved REASON',
   'Goal edits   /goal revise OUTCOME   /goal pause   /goal resume   /goal stop confirm',
@@ -36,7 +38,9 @@ type Say=(...args:unknown[])=>void;
 type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
 type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[]};
 type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>};
+type ConnectorReview={projectId:string;goalId:string;revision:string;reviewToken:string;expiresAt:number;sources:string[];token:string};
 const shortlistOperations=new Set(['research.review','research.select']);
+const canFindOptions=(goal:Data)=>goal.goalId&&goal.revision&&goal.reviewToken&&['open','partial','preview','blocked'].includes(goal.status);
 // Show control characters, line breaks and directional overrides literally.
 const visible=(text:string)=>JSON.stringify(text).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,c=>
   c.split('').map(unit=>'\\u'+unit.charCodeAt(0).toString(16).padStart(4,'0')).join(''));
@@ -63,8 +67,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let goals:Data[]=[],goal:Data|undefined,report:Data|undefined;
   let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
   let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
-  let researchTurn:ResearchTurn|undefined,researchReview:ResearchReview|undefined,researchEpoch=0;
-  function cancelResearchReview(){researchReview=undefined;researchEpoch++}
+  let researchTurn:ResearchTurn|undefined,researchReview:ResearchReview|undefined;
+  let connectorReview:ConnectorReview|undefined,reviewEpoch=0;
+  function cancelReviews(){researchReview=connectorReview=undefined;reviewEpoch++}
   let deliveries:Data[]=[],delivery:Data|undefined,manifest:Data|undefined;
   let failureBasis:Data|undefined,repair:Data|undefined;
   let changeSet:ChangeSelection|undefined,changeReview:Data|undefined,tapReview:Data|undefined;
@@ -79,6 +84,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   }
 
   function presentGoal(result:Data){
+    connectorReview=undefined;
     report=undefined;
     goal=result;
     say(result.outcome,'·',result.status,'· revision',result.revision,'·',result.goalId);
@@ -92,6 +98,43 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     for(const node of result.nodes??[])say('Read',node.name??node.sourceId,'·',node.bytes,'bytes');
     if(result.previewId)say('Use /goal run confirm to approve the displayed reads.');
     else if(result.nodes?.length)say('Use /goal preview to review proposed reads.');
+    if(canFindOptions(result))say('Use /goal options for local suggestions about open checks.');
+  }
+  async function goalOptions(selected:Data,compare:boolean,review?:ConnectorReview){
+    const {goalId,revision,reviewToken}=selected,projectId=project(),epoch=reviewEpoch;
+    if(!projectId||!canFindOptions(selected))throw Error('Open an active goal with unresolved checks first.');
+    if(compare&&(!review||review.projectId!==projectId||review.goalId!==goalId||review.revision!==revision||
+      review.reviewToken!==reviewToken||review.expiresAt<=Date.now()))
+      throw Error('Use /goal options first and review the MCP sources before comparing names.');
+    const result=await call('goal.options',{goalId,expectedRevision:revision,reviewToken,
+      ...(compare&&review&&{connectorToken:review.token})});
+    const {checks,catalog,expiresAt}=result;
+    if(epoch!==reviewEpoch||projectId!==project()||goal!==selected||result.version!==1||
+      result.goalId!==goalId||result.revision!==revision||result.reviewToken!==reviewToken||
+      !Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()||!Array.isArray(catalog?.sources)||
+      catalog.sources.some((name:unknown)=>typeof name!=='string'||!name)||
+      review&&(review.expiresAt<=Date.now()||JSON.stringify(review.sources)!==JSON.stringify(catalog.sources))||
+      !Array.isArray(checks)||checks.some(row=>!Number.isInteger(row.number)||!selected.criteria[row.number-1]||
+        !Array.isArray(row.skills)||!Array.isArray(row.connectors)||!compare&&row.connectors.length))
+      throw Error('The goal or MCP sources changed. Refresh with /goal and use /goal options again.');
+    const offer=!compare&&catalog.sources.length&&typeof catalog.token==='string'&&catalog.token;
+    say('Options for open checks · MCP catalog',catalog.status);
+    if(catalog.sources.length)say('MCP sources ·',catalog.sources.map(visible).join(', '));
+    if(offer)say('Use /goal connectors next to request metadata from these sources and compare names locally. Goal text stays in Rig.');
+    say('Suggestions run no tools, grant no access and add no evidence.');
+    if(!checks.length)say('No open checks to compare.');
+    for(const check of checks){
+      say('Check',check.number,'·',visible(selected.criteria[check.number-1].query));
+      say(check.advice);
+      for(const skill of check.skills){
+        say('Private skill',visible(skill.title),'· approved revision',skill.revision,'·',skill.skillId);
+        if(skill.requires.length)say('Requires',skill.requires.map(visible).join(', '));
+        if(skill.excludes.length)say('Excludes',skill.excludes.map(visible).join(', '));
+      }
+      for(const item of check.connectors)say('Advertised MCP name',visible(item.name),'·',item.kind,'·',visible(item.source));
+    }
+    if(checks.some(row=>row.skills.length))say('Recheck skill conditions and controls with /adaptive skill.get {"skillId":"..."}.');
+    if(offer)connectorReview={projectId,goalId,revision,reviewToken,expiresAt,sources:[...catalog.sources],token:catalog.token};
   }
   async function goalResult(operation:string,input:Data){
     const result=await call(operation,input);
@@ -100,7 +143,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(!goalId)throw Error('The local change was recovered. Use /goals to reopen the latest result.');
     return presentGoal(await call('goal.get',{goalId}));
   }
-  async function goalCommand(cmd:string,arg:string){
+  async function goalCommand(cmd:string,arg:string,review?:ConnectorReview){
     if(cmd==='/goals'){
       goals=(await call('goal.list')).goals;
       for(const [i,row] of goals.entries())say(i+1,row.outcome,'·',row.status,'·',row.goalId);
@@ -134,6 +177,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(!goal)throw Error('Use /goals and /goal N, or /goal new OUTCOME.');
     const base={goalId:goal.goalId,expectedRevision:goal.revision};
     if(!action)return presentGoal(await call('goal.get',{goalId:goal.goalId}));
+    if((action==='options'||action==='connectors')&&!rest)return goalOptions(goal,action==='connectors',review);
     if((action==='report'||action==='design')&&!rest){
       report=await call('goal.report',{...base,...(action==='design'&&{format:'design'})});
       say(report.title);
@@ -164,7 +208,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     }
     if((['pause','resume'].includes(action)&&!rest)||(action==='stop'&&rest==='confirm'))
       return goalResult('goal.'+action,base);
-    throw Error('Use /goal preview, /goal run confirm, /goal revise OUTCOME, /goal report, /goal pause, /goal resume or /goal stop confirm.');
+    throw Error('Use /goal options, /goal connectors, /goal preview, /goal run confirm, /goal revise OUTCOME, /goal report, /goal pause, /goal resume or /goal stop confirm.');
   }
 
   async function showSources(){
@@ -320,11 +364,11 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(result.truncated)say('Additional results may exist beyond the search limit.');
   }
   async function shortlist(arg:string,reviewed?:ResearchReview){
-    const turn=researchTurn,atProject=project(),epoch=researchEpoch;
+    const turn=researchTurn,atProject=project(),epoch=reviewEpoch;
     if(!turn?.reviewBasis||turn.projectId&&turn.projectId!==atProject)
       throw Error('Start a new eligible search with /research QUESTION and a local Chat model.');
     const current=()=>{
-      if(epoch!==researchEpoch||turn!==researchTurn||atProject!==project())
+      if(epoch!==reviewEpoch||turn!==researchTurn||atProject!==project())
         throw Error('The research context changed. Review the current evidence again.');
     };
     if(arg==='review'){
@@ -390,9 +434,9 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if('question' in input&&!input.question)throw Error('Enter a research question.');
     const operation=continuing?action==='widen'?'research.widen':'research.ask':'research.open';
     researchTurn=undefined;
-    const epoch=researchEpoch;
+    const epoch=reviewEpoch;
     const result=await call(operation,input,scope);
-    if(epoch!==researchEpoch||scope&&project()!==scope)throw Error('The research context changed. Start a new search.');
+    if(epoch!==reviewEpoch||scope&&project()!==scope)throw Error('The research context changed. Start a new search.');
     researchTurn={id:result.turnId,projectId:scope};
     // Verify the question and each numbered excerpt without caching either.
     if(!continuing&&result.canReview===true&&result.results?.length&&'question' in input)
@@ -777,11 +821,12 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   async function advanced(arg:string){
     const [operation,body]=word(arg);
     if(!operation){
-      for(const name of Object.keys(adaptiveFields))if(!shortlistOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
+      for(const name of Object.keys(adaptiveFields))if(name!=='goal.options'&&!shortlistOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
       say('Use /adaptive OPERATION JSON for an available operation.');
       return;
     }
     if(shortlistOperations.has(operation))throw Error('Use /research review followed by /research select confirm.');
+    if(operation==='goal.options')throw Error('Use /goal options and review the listed sources before /goal connectors.');
     if(!Object.hasOwn(adaptiveFields,operation))throw Error('Unknown operation. Use /adaptive for available operations.');
     if(operation==='delivery.changeSave')throw Error('Use /delivery change-preview followed by /delivery change-save confirm.');
     if(operation==='delivery.tapSave')throw Error('Use /delivery tap-preview followed by /delivery tap-save confirm.');
@@ -796,18 +841,35 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     const input=body?decode(body):{};
     if(Object.keys(input).some(key=>!permitted.includes(key)))throw Error('Unexpected field. Use /adaptive '+operation+' help.');
     if(operation.startsWith('delivery.'))changeSet=changeReview=tapReview=undefined;
-    for(const line of JSON.stringify(await call(operation,input),null,2).split('\n'))say(line);
+    const result=await call(operation,input);
+    if(operation==='skill.list'){
+      if(!result.items.length)say('No private skills in this project.');
+      for(const row of result.items){
+        say('Private skill',row.skillId,'· record revision',row.revision);
+        if(row.withdrawn){say('Withdrawn');continue}
+        if(row.activeRevision)say('Approved · Active revision',row.activeRevision,visible(row.activeTitle??'Title unavailable'));
+        if(row.candidateRevision!==row.activeRevision)say(row.activeRevision?'Correction pending review':'Review pending',
+          '· Candidate revision',row.candidateRevision,visible(row.title));
+      }
+      if(!result.demonstrations?.length)return;
+      say('Saved demonstration templates');
+      for(const line of JSON.stringify(result.demonstrations,null,2).split('\n'))say(line);
+      return;
+    }
+    for(const line of JSON.stringify(result,null,2).split('\n'))say(line);
   }
   return {
-    cancelModel,cancelResearchReview,
+    // Studio calls this hook for every command outside the adaptive workspace.
+    cancelModel,cancelResearchReview:cancelReviews,
     researchAction:()=>researchReview?'confirm':researchTurn?.reviewBasis?'review':undefined,
     async command(cmd:string,arg:string){
       const reviewed=cmd==='/research'&&arg==='select confirm'?researchReview:undefined;
-      cancelResearchReview();
+      const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
+      cancelReviews();
       if(cmd!=='/delivery'||arg!=='change-send confirm')cancelModel();
       if(cmd==='/adaptive')return advanced(arg);
       if(!has(capabilities[commands[cmd]]))throw Error('This profile does not provide that operation.');
-      if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg);
+      if(cmd==='/goals'||cmd==='/goal')return goalCommand(cmd,arg,connectors);
       if(cmd==='/context-map')return contextCommand(arg);
       if(cmd==='/graph')return graphCommand(arg);
       if(cmd==='/impact')return impactCommand(arg);
@@ -815,7 +877,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return researchCommand(arg,reviewed);
     },
     reset(full=false){
-      cancelResearchReview();
+      cancelReviews();
       goals=sources=nodes=deliveries=[];
       brief=goal=report=mapPreview=scan=selected=graphCursor=undefined;
       delivery=undefined;
@@ -825,7 +887,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(full||researchTurn?.projectId)researchTurn=undefined;
     },
     async clear(){
-      cancelResearchReview();
+      cancelReviews();
       cancelModel();
       changeSet=changeReview=tapReview=undefined;
       const prior=researchTurn;

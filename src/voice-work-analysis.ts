@@ -1,5 +1,6 @@
 import {digest,type Data} from './contracts.ts';
 import {readMetrics} from './delivery/evidence.ts';
+import {trendRows,trendDetail} from './incident-trends.ts';
 import {researchCriteria} from './goals/planner.ts';
 import {sensitive} from './local-search.ts';
 import {Fault} from './registry.ts';
@@ -677,7 +678,23 @@ export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(/^(?:show|preview|read) (?:my |the )?assignment report$/u.test(cmd))return assignment(w,'report');
   if(/\b(?:my|this|the|incoming) assignments?\b|\bassignment (?:plan|report|investigation|reads)\b/u.test(cmd))
     return {summary:'Use the current intake session. Say list assignments, review my assignment or show assignment plan.'};
-  const inspectTelemetry=/^(?:show|review|check|read) (?:the )?(?:telemetry|incident timeline|monitoring status|monitoring|current metrics|latency)$/u.test(cmd);
+  const trends=/^(?:show|review|check|read|compare|describe) (?:me )?(?:the )?(?:(\d{1,4})[ -]seconds? )?(?:(?:p95 )?(latency|queue(?: depth)?|errors?|error rate|incident|metric|monitoring) )?trends?$/u.exec(cmd);
+  const latency=/^(?:show|review|check|read) (?:the )?(?:p95 )?latency$/u.test(cmd);
+  if(trends||latency){
+    if(!w.focus.taskId)return needsTask;
+    const task=await w.call('work.get'),source=task.incoming;
+    if(!source||source.sessionId!==w.focus.sessionId||source.kind!=='incident')return intakeOnly;
+    const name=trends?.[2];
+    const metric=latency||name==='latency'?'latency':name?.startsWith('queue')?'queue':name?.startsWith('error')?'errors':undefined;
+    const {selected,options,more}=trendRows(source.providerHistory?.assessment?.telemetry,metric,trends?.[1]);
+    if(!selected.length)return {summary:options?'No match among the reported series. Available readings include '+options:
+      'No supplied metric readings in the current incident intake session.'};
+    if(selected.length>1)return {summary:'There are '+selected.length+' matching metric series. Choose the metric and window length. '+options};
+    const series=selected[0];
+    return {summary:series.label+' over '+series.windowSeconds+' seconds. '+series.summary+more,
+      detail:lines([...series.points].reverse().map(p=>'· '+trendDetail(p)))};
+  }
+  const inspectTelemetry=/^(?:show|review|check|read) (?:the )?(?:telemetry|incident timeline|monitoring status|monitoring|current metrics)$/u.test(cmd);
   if(inspectTelemetry||/^(?:read|show|summari[sz]e|give me) (?:the )?(?:latest )?(?:incident handoff|provider assessment|incident updates?)$/u.test(cmd)){
     if(!w.focus.taskId)return needsTask;
     const task=await w.call('work.get');

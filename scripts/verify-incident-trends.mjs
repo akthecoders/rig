@@ -1,0 +1,79 @@
+// A reviewed event bridge bound exclusively to the disposable installer profile.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {spawn} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
+
+export async function verifyIncidentTrends({env,projectId,origin,key,call,settingsApi,openBrowser}){
+  const now=Date.now(),at=n=>new Date(now-n*60_000).toISOString();
+  const source='urn:rig:pagerduty:PSVC001',occurrence='TESTINC';
+  const metric=(id,value,minutes,windowSeconds=60)=>({id,kind:'metrics',metric:'latency_p95_ms',source,occurrence,
+    at:at(minutes),value,samples:450,windowSeconds,baseline:{at:at(30),samples:400,value:240,windowSeconds}});
+  const webhook={event:{id:'practice01',event_type:'incident.triggered',resource_type:'incident',occurred_at:at(7),
+    data:{id:occurrence,type:'incident',status:'triggered',service:{id:'PSVC001',type:'service_reference'}}}};
+  const evidence=[metric('start',340,6),metric('first',830,4),metric('second',910,3),metric('last',780,2),
+    metric('large',850,3,180)];
+  const bridge=createServer((req,res)=>{
+    assert.equal(req.url,'/rig/v1/events');assert.equal(req.headers.cookie,undefined);
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({version:2,instance:'local',webhook,evidence}));
+  });
+  bridge.listen(0,'127.0.0.1');await once(bridge,'listening');
+  const feeds=(action,fields={})=>settingsApi('intake',{action,...fields});
+  try{
+    const config={url:'http://127.0.0.1:'+bridge.address().port+'/rig/v1/events',interval:5,format:'pagerduty-v3',
+      subscription:{source,type:'incident.triggered',instance:'local',purpose:'incident',evidence:['metrics'],events:6,seconds:15}};
+    const review=await feeds('preview',{projectId,config});
+    const {feed}=await feeds('start',{reviewId:review.reviewId});
+    let status=feed;
+    for(let i=0;i<100&&status.running;i++){await delay(30);status=(await feeds('status')).feed}
+    assert.equal(status.processed,6,JSON.stringify(status));
+    const incident=(await call('inbox.list')).items.find(t=>t.kind==='incident');
+    const {workItemId,taskId}=incident;
+    const {incoming}=await call('work.get',{workItemId,taskId});
+    const {sessionId}=incoming;
+    const trends=incoming.providerHistory.assessment.telemetry.trends;
+    assert.deepEqual(trends.map(row=>row.points.length),[4,1]);
+    const {page,errors}=await openBrowser();
+    await page.goto(origin+'/#key='+key);
+    await page.locator('[data-act=workspace]').first().waitFor();
+    await page.goto(origin+'/#workspace/'+[projectId,workItemId,taskId,sessionId].join('/')+'?tab=signals');
+    const plot=page.locator('[data-trend-plot]'),details=page.locator('[data-trend-reading]');
+    const series=page.locator('[data-trend-series]');
+    await plot.waitFor();
+    assert.match(await details.innerText(),/780/);
+    await plot.press('Home');
+    assert.match(await details.innerText(),/340/);
+    await plot.press('ArrowRight');
+    assert.match(await details.innerText(),/830/);
+    assert.match(await details.innerText(),/Gap after/);
+    await series.selectOption('1');
+    assert.match(await details.innerText(),/850/);
+    await series.selectOption('0');
+    await plot.press('End');
+    await plot.press('ArrowLeft');
+    assert.match(await details.innerText(),/910/);
+    await page.locator('#unote').fill('Keep this unsent note.');
+    const load=page.waitForResponse(r=>r.url()===origin+'/api/workspace'&&r.request().postDataJSON().op==='work.get');
+    await page.locator('[data-act=incident-refresh]').click();
+    assert.ok((await load).ok());
+    await page.locator('[data-provider-section]:not([aria-busy])').waitFor();
+    assert.equal(await page.locator('#unote').inputValue(),'Keep this unsent note.');
+    assert.match(await details.innerText(),/910/);
+    if(process.env.RIG_TREND_SCREENSHOT==='1'){
+      await page.locator('[data-incident-trend]').screenshot({path:'build/rig-trends.png'});
+    }
+    assert.deepEqual(errors,[]);
+    const index=(await call('inbox.list')).items.findIndex(t=>t.taskId===taskId);
+    const terminal=spawn('./rig',['studio'],{env,timeout:15000,cwd:new URL('../',import.meta.url)});
+    let output='';
+    terminal.stdout.on('data',chunk=>output+=chunk);terminal.stderr.resume();
+    terminal.stdin.end('/work\n/work '+(index+1)+'\n/signals latency 60\n/do read this chart\n/quit\n');
+    const [code]=await once(terminal,'close');
+    assert.equal(code,0);
+    assert.match(output,/910 from 450 samples/);
+    assert.match(output,/Reported 780 from 450 samples/);
+    assert.match(output,/baseline 240/);
+    console.log('Chrome and Studio · scoped monitoring import, two durations, keyboard selection, preserved note, same newest measurement and supplied baseline.');
+  }finally{await feeds('stop').catch(()=>{});bridge.closeAllConnections();bridge.close()}
+}

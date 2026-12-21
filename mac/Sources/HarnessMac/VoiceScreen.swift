@@ -10,6 +10,27 @@ enum VoiceControl: String, CaseIterable {
 }
 
 struct VoiceScreenObservation: Equatable {
+    struct Trend: Equatable {
+        let scope: IncidentEvidenceScope
+        let readingID: String
+        init?(scope:IncidentEvidenceScope?,readingID:String) {
+            guard let scope, readingID.utf8.count == 64,
+                  readingID.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            self.scope = scope
+            self.readingID = readingID
+        }
+        var fields: Record { ["kind":"reported","readingId":readingID] }
+
+        func snapshot(_ checkpoint:Record) -> IncidentTrendSnapshot? {
+            guard scope.matches(checkpoint), checkpoint.rows("sessions").contains(where:{
+                $0.str("sessionId") == scope.session && $0["incomingAssignment"] as? Bool == true
+            }) else { return nil }
+            let assessment = checkpoint.obj("incoming").obj("providerHistory").obj("assessment")
+            guard let data = IncidentTrendSnapshot(assessment.obj("telemetry")),
+                  data.series.flatMap(\.points).filter({ $0.readingID == readingID }).count == 1 else { return nil }
+            return data
+        }
+    }
     struct Chart: Equatable {
         let latency, baseline:Double
         let time:String
@@ -53,6 +74,7 @@ struct VoiceScreenObservation: Equatable {
     var file: File?
     // Retained only in this window to compare the visible fixture sample with the authorized report.
     var chart: Chart?
+    var trend: Trend?
     // A plain selection read has no display instruction. Its entire result
     // must still be attributable to these exact saved UTF-16 coordinates.
     func matchesSelectionRead(_ result:Record, snapshot:SourceFileSnapshot?) -> Bool {
@@ -101,6 +123,7 @@ struct VoiceScreenObservation: Equatable {
         if let suggestion { value["suggestion"] = suggestion.fields }
         if let file { value["file"] = file.fields }
         if let focused { value["focused"] = focused }
+        if let trend { value["chart"] = trend.fields }
         return value
     }
 }
@@ -108,6 +131,7 @@ struct VoiceScreenObservation: Equatable {
 @MainActor final class VoiceScreenRegistry {
     private let markers = NSHashTable<VoiceScreenMarker.Marker>.weakObjects()
     private weak var owner: NSWindow?
+    fileprivate weak var panel: NSView?
     private weak var previousResponder: NSView?
     private var previousScope = [String]()
     private var lastFocus = "workspace"
@@ -121,6 +145,16 @@ struct VoiceScreenObservation: Equatable {
         owner = window
     }
     fileprivate func register(_ view: VoiceScreenMarker.Marker) { markers.add(view) }
+
+    // visibleRect accounts for scrolling but not a floating command panel.
+    // Require the entire selected timestamp, reading and series label.
+    private func exposed(_ marker:NSView, in window:NSWindow) -> Bool {
+        guard marker.visibleRect.contains(marker.bounds.insetBy(dx:0.5,dy:0.5)) else { return false }
+        guard frozen else { return true }
+        guard let panel, panel.window === window, !panel.isHiddenOrHasHiddenAncestor,
+              !panel.visibleRect.isEmpty else { return false }
+        return !marker.convert(marker.bounds,to:nil).intersects(panel.convert(panel.visibleRect,to:nil))
+    }
     private func scope(_ m: RigState) -> [String] {
         [m.context, m.activeProject, m.source, m.session, m.taskTab, m.body.str("generation"), String(m.textMode),
          m.draftBody.str("draftId"), m.draftBody.str("revision"), m.discussion.str("threadId"),
@@ -204,6 +238,15 @@ struct VoiceScreenObservation: Equatable {
             result.chart = sample
             roles.insert(VoiceControl.incidentChart.rawValue)
         }
+        if surface == "task", ["overview","checkpoint"].contains(m.taskTab),
+           let scope = IncidentEvidenceScope(m) {
+            let candidates = visible.filter { $0.role == .incidentChart && $0.trend != nil }
+            if candidates.count == 1, let marker = candidates.first, exposed(marker,in:owner),
+               let trend = marker.trend, trend.scope == scope, trend.snapshot(m.checkpoint) != nil {
+                result.trend = trend
+                roles.insert(VoiceControl.incidentChart.rawValue)
+            }
+        }
         if document {
             guard m.selected, let doc = VoiceScreenObservation.Revision(m.body.str("documentId"), m.body.str("revision")) else { return nil }
             let docBasis = [doc.id,m.body.str("generation")]
@@ -275,19 +318,46 @@ extension EnvironmentValues {
 private struct VoiceScreenMarker: NSViewRepresentable {
     let role: VoiceControl
     let basis: [String]
+    let trend: VoiceScreenObservation.Trend?
     @Environment(\.voiceScreen) private var registry
     final class Marker: NSView {
         var role: VoiceControl?
         var basis:[String] = []
+        var trend: VoiceScreenObservation.Trend?
     }
-    init(_ role: VoiceControl, basis:[String]) { self.role = role; self.basis = basis }
+    init(_ role: VoiceControl, basis:[String],trend:VoiceScreenObservation.Trend? = nil) {
+        self.role = role
+        self.basis = basis
+        self.trend = trend
+    }
     func makeNSView(context: Context) -> Marker { Marker() }
-    func updateNSView(_ view: Marker, context: Context) { view.role = role; view.basis = basis; registry?.register(view) }
-    static func dismantleNSView(_ view: Marker, coordinator: ()) { view.role = nil }
+    func updateNSView(_ view: Marker, context: Context) {
+        view.role = role
+        view.basis = basis
+        view.trend = trend
+        registry?.register(view)
+    }
+    static func dismantleNSView(_ view: Marker, coordinator: ()) { view.role = nil; view.trend = nil }
+}
+
+private struct VoicePanelCover: NSViewRepresentable {
+    let registry: VoiceScreenRegistry
+    func makeNSView(context:Context) -> NSView { NSView() }
+    func updateNSView(_ view:NSView,context:Context) { registry.panel = view }
 }
 
 extension View {
     func voiceControl(_ role: VoiceControl, basis:[String] = []) -> some View {
         background { VoiceScreenMarker(role,basis:basis).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+    func voiceTrend(scope:IncidentEvidenceScope?,readingID:String) -> some View {
+        background {
+            if let trend = VoiceScreenObservation.Trend(scope:scope,readingID:readingID) {
+                VoiceScreenMarker(.incidentChart,basis:[],trend:trend).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+    func voicePanelCover(_ registry:VoiceScreenRegistry) -> some View {
+        background { VoicePanelCover(registry:registry).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }

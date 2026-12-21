@@ -341,7 +341,7 @@ final class RigState {
                 sourceFiles.presentation.invalidateSuggestions(self,refreshPreferences:refreshPreferences)
             }
         }
-        let cancellable = ["goal.options","goal.resourcePreview","context.revisionPreview","research.select","research.answer",
+        let cancellable = ["goal.options","goal.resourcePreview","context.revisionPreview","research.select","research.answer","research.resources","research.resourceRead",
                            "assistant.drive","assistant.command","delivery.changeSuggest","delivery.repairSuggest"]
         let bytes = try await (operation == "session.resume" ? Bridge.resume(encoded) :
             Bridge.transport(encoded, cancellableRead: cancellable.contains(operation)))

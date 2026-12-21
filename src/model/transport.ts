@@ -24,8 +24,12 @@ const answer=(text:unknown,role:Role|'probe')=>{
   if(/<tool_call|<think|<\||[\u202a-\u202e\u2066-\u2069]/i.test(v))throw Error();
   return {text:v};
 };
+// Local monotonic marks for one attempt only. No provider-reported timing.
+export type TransportTiming={sent?:number;headers?:number;body?:number};
 export type ResponseObserver = {
   requestId?:string;
+  timing?:TransportTiming;
+  checkHeaders?:(headers:Headers,modelMayFollow:boolean)=>void;
   accept:(headers:Headers, bodyModel?:unknown)=>void;
   availability?:(headers:Headers)=>void;
 };
@@ -68,7 +72,7 @@ function availabilityOnly(data:Data,status:number,nested=false):boolean{
   return matched;
 }
 
-async function confirmUnavailable(response:Response,signal:AbortSignal):Promise<never>{
+async function confirmUnavailable(response:Response,signal:AbortSignal,timing?:TransportTiming):Promise<never>{
   try{
     if(response.headers.has('www-authenticate')||response.headers.has('proxy-authenticate')){
       await response.body?.cancel();
@@ -77,6 +81,7 @@ async function confirmUnavailable(response:Response,signal:AbortSignal):Promise<
     // Read through the same abortable fetch, including streamed errors.
     const bytes=!response.body&&Number(response.headers.get('content-length'))===0?
       Buffer.alloc(0):await read(response,16*1024,true);
+    if(timing)timing.body=performance.now();
     signal.throwIfAborted();
     if(bytes.length){
       const text=new TextDecoder('utf8',{fatal:true}).decode(bytes);
@@ -134,7 +139,9 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
   if(typeof body==='string')headers['content-type']='application/json';
   if(role==='speak')headers.accept='audio/wav, application/json';
   let res:Response;
+  const timing=observe?.timing;
   try{
+    if(timing)timing.sent=performance.now();
     res=await fetch(p.url+path,{method:body?'POST':'GET',signal,body,headers,redirect:'error',credentials:'omit',cache:'no-store'});
   }catch(error){
     signal.throwIfAborted();
@@ -143,14 +150,23 @@ export async function contact(p:Provider,role:Role|'probe',input:Data,token:stri
       throw new ProviderUnavailable('The provider could not be reached.');
     throw error;
   }
-  if([429,502,503,504].includes(res.status)){
-    // A strict identity mismatch takes precedence over availability.
-    try{observe?.availability?.(res.headers)}
-    catch(error){await res.body?.cancel();throw error}
-    return confirmUnavailable(res,signal);
+  if(timing)timing.headers=performance.now();
+  const availability=[429,502,503,504].includes(res.status);
+  const binaryAudio=role==='speak'&&!res.headers.get('content-type')?.includes('json');
+  try{
+    // Reject a definitive mismatch before buffering a potentially stalled
+    // response. A JSON reply can still identify its model in the body.
+    if(availability)observe?.availability?.(res.headers);
+    else if(res.ok)observe?.checkHeaders?.(res.headers,!binaryAudio);
+  }catch(error){
+    // A cancellation failure must not change the rejection or trigger a retry.
+    void res.body?.cancel().catch(()=>{});
+    throw error;
   }
+  if(availability)return confirmUnavailable(res,signal,timing);
   const bytes=await read(res,role==='speak'?12*1024*1024:1024*1024);
-  if(role==='speak'&&!res.headers.get('content-type')?.includes('json')){
+  if(timing)timing.body=performance.now();
+  if(binaryAudio){
     const audio=wav(bytes);
     observe?.accept(res.headers);
     return audio;

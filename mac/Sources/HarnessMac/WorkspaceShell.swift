@@ -624,6 +624,7 @@ struct RigWorkspace: View {
                 ZStack(alignment:.topTrailing) {
                     Color.black.opacity(0.16).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
                     PrivateCommands(session:commands, workspace:{ !home }, navigate:applyVoiceView)
+                        .voicePanelCover(voiceWork.screen)
                         .padding(14)
                 }
             } else if voiceWork.presented {
@@ -631,6 +632,7 @@ struct RigWorkspace: View {
                     Color.black.opacity(0.16).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
                     VoiceWorkspace(session: voiceWork, workspace: { !home }, navigate: applyVoiceView,
                                    openEditor: openVoiceProposal)
+                        .voicePanelCover(voiceWork.screen)
                         .padding(14)
                 }
             }

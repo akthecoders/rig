@@ -382,6 +382,9 @@ struct AdaptiveDeliveryView: View {
             }
             if draft.str("status") == "reviewed", draft.obj("proof")["current"] as? Bool == true {
                 ReviewedPatchView(c:c,draft:draft).id(draft.obj("proof").str("proofId"))
+                if let checkout = SelectedCheckoutView(c:c,draft:draft) {
+                    checkout.id(checkout.identity + [refreshID.uuidString])
+                }
             }
             if draft.str("status") != "unavailable" {
                 AdaptiveReversalView(c:c, draft:draft) {
@@ -392,6 +395,7 @@ struct AdaptiveDeliveryView: View {
                 }.id(draft.str("deliveryId") + "/" + draft.str("revision") + "/" + refreshID.uuidString)
             }
             if !["stale","unavailable"].contains(draft.str("status")) {
+                DeliveryCorrelationView(c:c,draft:draft,files:files).id(refreshID)
                 AdaptiveVerificationView(c:c,draft:draft,files:$files,deliveries:list,refreshID:refreshID) { deliveryId in
                     try await load()
                     choose(try await c.call("delivery.get",["deliveryId":deliveryId],task:true))

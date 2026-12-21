@@ -123,8 +123,18 @@ function filterScore(entry:Entry,filter:string|undefined){
 // before the daemon applies its choice limit. This never initiates a read.
 export function rankGoalResources<T extends Entry>(goal:Data,entries:T[],resourceFilter?:string):T[]{
   const queries=unresolved(goal).map(subject).filter(query=>query!==undefined);
+  return rankResources(queries,entries,resourceFilter);
+}
+
+export function rankQuestionResources<T extends Entry>(question:string,entries:T[],resourceFilter?:string):T[]{
+  const query=profile(question,true);
+  return rankResources([query],entries,resourceFilter,query.scope);
+}
+
+function rankResources<T extends Entry>(queries:Profile[],entries:T[],resourceFilter?:string,scope?:Profile['scope']):T[]{
   const filter=resourceFilter&&discoveryLabel(resourceFilter);
   const rows=names(entries.filter(entry=>entry.kind==='resource')).flatMap(row=>{
+    if(scope&&compareDiscoveryScope(scope,row.label.scope).conflict)return [];
     const choice=row.readable&&filterScore(row.entry,filter);
     if(!choice)return [];
     const scores=queries.map(query=>nameScore(query,row,true));

@@ -27,6 +27,7 @@ export const adaptiveHelp=[
   'Task files   /context-map import N ["FILE_ID", ...]   /proposal-files lists file IDs',
   'Map          /graph   /graph N   /graph next   /impact [1–3] [incoming|outgoing|both]',
   'Research     /research QUESTION   /research project QUESTION   /research private QUESTION   /research follow QUESTION',
+  'Connected    /research sources [FILTER]   /research discover confirm   /research resource N confirm   /research dismiss',
   'Chat         /research answer   /research answer confirm   /research review   /research select confirm',
   'Rehearsal    /deliveries   /delivery N   /delivery manifest POLICY_JSON   /delivery reversal   /delivery simulate RECEIPTS_JSON',
   'Checks       /delivery assess {"evidenceFileIds":["ID"],"policy":{...}}   Uses the reviewed manifest policy if omitted',
@@ -38,6 +39,7 @@ export const adaptiveHelp=[
   'Check result /delivery runner-resume FILE_ID   /delivery runner-handoff JSON',
   'Check review /delivery runner-assess   /delivery runner-save conflict confirm',
   'Recovery     /delivery runner-resume FILE_ID   /delivery patch remaining   /delivery patch undo-partial   /delivery correlate JSON',
+  'Git read     /delivery git   /delivery git confirm   /delivery git-recheck confirm   /delivery cancel-preview',
   'Local undo   /delivery preview-reversal   /delivery review-reversal confirm   /delivery apply-reversal confirm   /delivery reversal-status',
   'More         /research widen   /research stop   /research compare relay|work|media QUESTION   /adaptive [OPERATION [JSON]]'
 ];
@@ -47,11 +49,17 @@ export function adaptiveCapability(name:string){return capabilities[name.split('
 type Call=(operation:string,input?:Data,researchProject?:string,signal?:AbortSignal)=>Promise<Data>;
 type Say=(...args:unknown[])=>void;
 type ModelCall=(action:string,body?:Data,revision?:string)=>Promise<Data>;
-type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[]};
+type ResearchTurn={id:string;projectId?:string;reviewBasis?:string[];answerBasis?:string[];canBrowseResources?:boolean};
+type ResearchCatalog={turn:ResearchTurn;project?:string;filter?:string;expiresAt:number;sources:Data[];
+  connectorToken?:string;resources?:Data[]};
 type ResearchReview={turn:ResearchTurn;project?:string;previewId:string;previewDigest:string;ordinals:Set<number>;passages:string[];
   answering:boolean;model:string;fallbackModel?:string};
 type ConnectorReview={projectId:string;goalId:string;revision:string;reviewToken:string;expiresAt:number;sources:string[];token:string;resourceFilter?:string};
+type GitReview={record:Data;projectId:string;root:string;paths:string[];expiresAt:number;
+  consentId?:string;verifyId?:string;previewDigest?:string;observation?:string};
+const gitOperations=new Set(['delivery.checkoutPreview','delivery.checkoutVerify']);
 const shortlistOperations=new Set(['research.review','research.cancel','research.select','research.answer']);
+const resourceOperations=new Set(['research.resources','research.resourceRead']);
 function validChatRoute(route:unknown){
   if(!isRecord(route)||![route.destination,route.model].every(value=>typeof value==='string'&&value.trim()&&
     value.isWellFormed()&&!/[\p{Cc}\p{Cf}]/u.test(value)))return false;
@@ -95,13 +103,17 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
   let sources:Data[]=[],mapGeneration:number|undefined,mapPreview:Data|undefined,scan:Data|undefined;
   let nodes:Data[]=[],selected:Data|undefined,graphRequest:Data={},graphCursor:string|undefined;
   let researchTurn:ResearchTurn|undefined,researchReview:ResearchReview|undefined;
+  let researchCatalog:ResearchCatalog|undefined,resourceRequest:AbortController|undefined;
   let connectorReview:ConnectorReview|undefined,reviewEpoch=0;
   // These invitations last one command only. Do not retain raw resource text.
   let pendingResource:Data|undefined,pendingRevision:Data|undefined,pendingIntake:Data|undefined;
+  let pendingGit:GitReview|undefined;
   function cancelReviews(sending?:ResearchReview){
     const pending=researchReview;
+    resourceRequest?.abort();researchCatalog=undefined;
     researchReview=connectorReview=undefined;
     pendingResource=pendingRevision=pendingIntake=undefined;
+    pendingGit=undefined;
     reviewEpoch++;
     // Revoke only this handle. A later preview may already be open when
     // the daemon sees this notification.
@@ -131,6 +143,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     designHeads=[];
     selectedDesign=undefined;
     fileConsent=comparisonId=undefined;
+    pendingGit=undefined;
     checkReview=portable=failureBasis=repair=manifest=runner=pendingRunner=reversal=reversalReview=undefined;
     changeSet=changeReview=tapReview=undefined;
     reversalPending=false;
@@ -624,13 +637,89 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     say('Experimental shortlist · verify each passage before drawing a conclusion.');
     for(const n of selected)say('+','Suggested passage',n);
   }
-  async function researchCommand(arg:string,reviewed?:ResearchReview){
+  async function browseResearch(action:string,rest:string,prior?:ResearchCatalog){
+    const turn=researchTurn,atProject=project(),epoch=reviewEpoch;
+    if(!turn?.id||!turn.canBrowseResources||turn.projectId&&turn.projectId!==atProject)
+      throw Error('Start with an eligible private question using /research QUESTION.');
+    const discover=action==='discover',read=action==='resource';
+    const current=()=>!prior||prior.turn===turn&&prior.project===atProject&&prior.expiresAt>Date.now();
+    if((discover||read)&&(!prior||!current()))
+      throw Error('Review the endpoints with /research sources first. Any intervening command cancels the review.');
+    if(discover&&(rest!=='confirm'||!prior?.connectorToken))throw Error('Use /research sources and then /research discover confirm.');
+    const selection=read&&/^([1-9]\d*) confirm$/.exec(rest);
+    const item=selection&&prior?.resources?.[Number(selection[1])-1];
+    if(read&&!item)throw Error('Review the catalog and select a listed resource with /research resource N confirm.');
+    const filter=action==='sources'?rest.trim()||undefined:prior?.filter;
+    if(filter&&(filter.length>96||!/^[\p{L}\p{N} ._-]+$/u.test(filter)||!/[\p{L}\p{N}]/u.test(filter)))
+      throw Error('Use up to 96 characters with at least one letter or number. Spaces, dots, hyphens and underscores are allowed.');
+    const controller=resourceRequest=new AbortController();
+    let result:Data;
+    try{
+      result=await call(read?'research.resourceRead':'research.resources',{turnId:turn.id,...(filter&&{resourceFilter:filter}),
+        ...(discover&&{connectorToken:prior!.connectorToken}),...(item&&{resourceToken:item.resourceToken})},turn.projectId,controller.signal);
+    }finally{if(resourceRequest===controller)resourceRequest=undefined}
+    const {expiresAt,sources,resources,omittedResources,connectorToken}=result;
+    if(controller.signal.aborted||epoch!==reviewEpoch||turn!==researchTurn||project()!==atProject||
+      result.version!==1||result.turnId!==turn.id||!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()||
+      expiresAt>8640000000000000||(discover||read)&&!current())
+      throw Error('The research turn or source review changed. Start again with /research sources.');
+    const origin=(entry:Data)=>[entry.source,entry.endpoint,entry.protocol];
+    const token=(value:unknown)=>typeof value==='string'&&!!value.trim();
+    if(item){
+      const {status,observedAt,stamp,passages,limited}=result;
+      if(!['source','endpoint','protocol','name','mimeType'].every(key=>result[key]===item[key])||
+        !Number.isSafeInteger(observedAt)||observedAt<1||observedAt>expiresAt||typeof stamp!=='string'||!/^[0-9a-f]{64}$/.test(stamp)||
+        status==='limited'&&!limited||status==='no_match'&&limited||
+        !['matched','no_match','limited'].includes(status)||typeof limited!=='boolean'||!Array.isArray(passages)||
+        passages.length>5||(status==='matched')!==!!passages.length||passages.some(p=>!Number.isSafeInteger(p?.line)||p.line<1||
+          !Number.isSafeInteger(p.endLine)||p.endLine<p.line||!token(p.text)||p.text.length>320))
+        throw Error('The resource response could not be matched to the selection. Review the sources again.');
+      say('One read consumed · Unverified source text',visible(item.name),item.mimeType);
+      say('Source',...origin(item).map(visible),'· observed',new Date(observedAt).toISOString(),'· stamp',stamp);
+      say('These excerpts stay out of saved work and Chat. Terminal scrollback may retain printed text.');
+      if(status==='no_match')say('No matching passage in this resource.');
+      if(limited)say('Coverage limited. Some text could not be shown.');
+      for(const p of passages)say(p.line===p.endLine?'Line '+p.line:'Lines '+p.line+'–'+p.endLine,visible(p.text));
+      say('Use /research sources to review a new request.');
+      return;
+    }
+    if(!Array.isArray(sources)||!sources.length||sources.length>8||new Set(sources.map(row=>row?.source)).size!==sources.length||
+      sources.some(row=>!token(row?.source)||!['current','legacy'].includes(row.protocol)||
+        !/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}\/mcp$/.test(row.endpoint))||!discover&&(!token(connectorToken)||resources)||
+      discover&&(digest(sources.map(origin))!==digest(prior!.sources.map(origin))||!Array.isArray(resources)||
+        resources.length>32||!Number.isSafeInteger(omittedResources)||omittedResources<0||
+        resources.some(row=>!token(row?.name)||!token(row.resourceToken)||!['text/plain','text/markdown','application/json'].includes(row.mimeType)||
+          !sources.some(entry=>digest(origin(row))===digest(origin(entry))))||
+        new Set(resources.map(row=>row.resourceToken)).size!==resources.length||
+        new Set(resources.map(row=>digest([row.source,row.name]))).size!==resources.length))
+      throw Error('Could not verify the configured catalog. Review the endpoints again with /research sources.');
+    const review={turn,project:atProject,filter,expiresAt,sources};
+    if(!discover){
+      say('Review configured endpoints · Your question and filter stay on this device.');
+      for(const source of sources)say('Source',...origin(source).map(visible));
+      say('Allow listing names and metadata once. No resource content or tool execution.');
+      say('/research discover confirm ·',validUntil(expiresAt),'· Any other command cancels.');
+      researchCatalog={...review,connectorToken};
+      return;
+    }
+    if(!resources.length)say('No matching text resources. Try another filter with /research sources FILTER.');
+    for(const [i,row] of resources.entries())say(i+1,visible(row.name),row.mimeType,'·',...origin(row).map(visible));
+    if(omittedResources)say(omittedResources,'additional resources omitted. Narrow the filter with /research sources FILTER.');
+    if(!resources.length)return;
+    say('Rig rechecks the catalog and reads one selected resource once. Treat the resulting text as untrusted.');
+    say('/research resource N confirm ·',validUntil(expiresAt),'· Any other command cancels.');
+    researchCatalog={...review,resources};
+  }
+  async function researchCommand(arg:string,reviewed?:ResearchReview,catalog?:ResearchCatalog){
     if(!arg)throw Error('Use /research QUESTION, /research follow QUESTION, /research widen or /research stop.');
     const [action,rest]=word(arg);
+    if(action==='dismiss'){say('Source review dismissed.');return}
+    if(['sources','discover','resource'].includes(action))return browseResearch(action,rest,catalog);
     if(arg==='review'||action==='select'||arg==='answer'||arg==='answer confirm')return researchChat(arg,reviewed);
     if(action==='compare'){
       const [dataset,question]=word(rest);
       if(!['relay','work','media'].includes(dataset)||!question)throw Error('Use /research compare relay|work|media QUESTION.');
+      researchTurn=undefined;
       return showResearch(await call('research.compare',{dataset,question}));
     }
     const continuing=['follow','widen','stop'].includes(action);
@@ -654,7 +743,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     const epoch=reviewEpoch;
     const result=await call(operation,input,scope);
     if(epoch!==reviewEpoch||scope&&project()!==scope)throw Error('The research context changed. Start a new search.');
-    researchTurn={id:result.turnId,projectId:scope};
+    researchTurn={id:result.turnId,projectId:scope,canBrowseResources:result.canBrowseResources===true};
     // Verify the question and each numbered excerpt without caching either.
     if(!continuing&&result.canReview===true&&result.results?.length&&'question' in input)
       researchTurn.reviewBasis=result.results.map((hit:Data)=>digest([input.question,hit.excerpt]));
@@ -667,6 +756,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       say('Answer with Chat · /research answer previews the question, passages and destination before sending.');
     }
     showResearch(result);
+    if(researchTurn.canBrowseResources)say('Optional · /research sources [FILTER] reviews configured endpoints before listing names.');
     if(researchTurn.reviewBasis)say('Optional · /research review previews a request for the local Chat model to suggest relevant passages.');
     say(result.canWiden?'Use /research follow QUESTION or /research widen.':'Use /research follow QUESTION or /research stop.');
   }
@@ -1008,7 +1098,84 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     for(const entry of rows)say(entry.fileId,'·',visible(entry.attemptId),'epoch',entry.epoch,'·',entry.state,
       '·',entry.observations,'observations ·',entry.selectedReports,'reports ·',new Date(entry.requestedAt).toLocaleString());
   }
-  async function deliveryCommand(cmd:string,arg:string){
+  async function gitCheckout(record:Data,arg:string,review?:GitReview){
+    const projectId=project(),epoch=reviewEpoch,{bundle,proof,deliveryId,revision}=record;
+    const open=arg==='git',verify=arg==='git-recheck confirm';
+    if(!projectId||record.status!=='reviewed'||!proof?.current||!bundle?.files?.length||proof.bundleDigest!==bundle.bundleDigest)
+      throw Error('Choose a current, privately reviewed delivery first.');
+    if(!open&&(!review||review.projectId!==projectId||review.record!==record||review.expiresAt<=Date.now()||
+      !(verify?review.verifyId&&review.previewDigest:arg==='git confirm'&&review.consentId)))
+      throw Error('Use /delivery git and review the read scope. Each confirmation must be the next command.');
+    const base={deliveryId,expectedRevision:revision,proofId:proof.proofId,selection:'reviewed'};
+    const result=verify?await call('delivery.checkoutVerify',{...base,readGit:true,previewDigest:review!.previewDigest,verifyId:review!.verifyId}):
+      await call('delivery.checkoutPreview',open?base:{...base,readGit:true,consentId:review!.consentId});
+    const {expiresAt,status}=result;
+    if(projectId!==project()||delivery!==record||epoch!==reviewEpoch||!Number.isSafeInteger(expiresAt)||
+      expiresAt<=Date.now()||!new Date(expiresAt).toJSON())
+      throw Error('Git review changed or expired. Use /delivery git again.');
+    function invite(next:GitReview){
+      say('Allow one local read of these files and modes, Git HEAD and refs, index, commit trees and selected blobs?');
+      say('Root',visible(next.root));
+      for(const path of next.paths)say('Path',visible(path));
+      say('Other paths and filters are unchecked. No checkout writes or tests.',validUntil(next.expiresAt));
+      say('Next command only ·',next.consentId?'/delivery git confirm':'/delivery git-recheck confirm','or /delivery cancel-preview');
+      pendingGit=next;
+    }
+    if(open){
+      const {root,paths,consentId}=result;
+      if(result.version!==1||status!=='consent'||typeof root!=='string'||!root||typeof consentId!=='string'||!consentId||
+        JSON.stringify(paths)!==JSON.stringify(bundle.files.map((file:Data)=>file.name)))throw Error('Could not verify the requested paths.');
+      return invite({record,projectId,root,paths,expiresAt,consentId});
+    }
+    const {target,cleanliness,files,paths,previewDigest,verifyId}=result;
+    const invalid=()=>Error('Could not verify the comparison against this delivery. Reopen it with /delivery N.');
+    if(!review||result.schemaVersion!==1||result.deliveryId!==deliveryId||result.revision!==revision||
+      result.bundleDigest!==bundle.bundleDigest||result.provenance!=='authorized_checkout'||result.mode!=='checkout_preview_only'||
+      result.coverage!=='selected_paths'||result.applicationAllowed!==false||!Array.isArray(result.effects)||result.effects.length||
+      !target||!['repository','base','head'].every(k=>target[k]===bundle[k])||!/^(?:[\da-f]{40}|[\da-f]{64})$/.test(target.observedCommit)||
+      target.observedBranch!=null&&typeof target.observedBranch!=='string'||!Array.isArray(cleanliness?.paths)||
+      cleanliness.paths.length!==review.paths.length||!cleanliness.paths.every((row:Data,i:number)=>
+        row?.path===review.paths[i]&&['dirty','verified_clean','unknown'].includes(row.status)))throw invalid();
+    const dirty=cleanliness.paths.some((row:Data)=>row.status==='dirty');
+    if(cleanliness.status!==(dirty?'dirty':cleanliness.paths.some((row:Data)=>row.status==='unknown')?'unknown':'verified_clean'))throw invalid();
+    if(status==='blocked'){
+      if(verify||files!==undefined||!Array.isArray(paths)||!paths.length||paths.some(path=>!review.paths.includes(path))||
+        !['selected_path_differs_from_imported_base','selected_path_differs_from_head_or_index'].includes(result.reason))throw invalid();
+    }else{
+      if(dirty||!/^[\da-f]{64}$/.test(previewDigest)||
+        (verify?status!=='basis_rechecked'||previewDigest!==review.previewDigest||digest([target,cleanliness])!==review.observation:
+          status!=='preview'||typeof verifyId!=='string'||!verifyId)||
+        !Array.isArray(files)||files.length!==bundle.files.length||!files.every((row,i)=>{
+          const file=bundle.files[i];
+          return row?.path===file.name&&row.fileId===file.fileId&&row.beforeDigest===file.beforeDigest&&
+            row.afterDigest===file.afterDigest&&row.diff===file.diff&&typeof row.reversalDiff==='string';
+        }))throw invalid();
+    }
+    say('Observed HEAD',target.observedCommit,'·',target.observedBranch===null?'detached':
+      target.observedBranch===undefined?'branch unknown':visible(target.observedBranch));
+    const state=(row:Data)=>[row.status==='dirty'?'Differs from Git':row.status==='verified_clean'?'Matches Git':'Git status unknown',
+      row.reason?'· '+visible(String(row.reason).replaceAll('_',' ')):''].join(' ');
+    say('Selected paths only',state(cleanliness),'·',visible(review.root));
+    if(cleanliness.status==='verified_clean')say('Selected bytes and executable modes match the Git index and HEAD.');
+    for(const row of cleanliness.paths)say(visible(row.path),'·',state(row));
+    if(status==='blocked'){
+      say('Comparison blocked ·',result.reason.replaceAll('_',' '));
+      for(const path of paths)say('Conflict',visible(path));
+    }else if(verify)say('Same selected basis observed again.');
+    else{
+      say('Selected files match the imported base.');
+      invite({record,projectId,root:review.root,paths:review.paths,expiresAt,verifyId,previewDigest,observation:digest([target,cleanliness])});
+    }
+    if(verify||status==='blocked')say('Other paths and Git filters were unchecked. Rig made no changes and ran no tests.');
+    for(const file of files??[]){
+      say('Proposed patch',visible(file.path));
+      for(const line of file.diff.split('\n'))say('  ',visible(line));
+      say('Reverse diff',visible(file.path));
+      for(const line of file.reversalDiff.split('\n'))say('  ',visible(line));
+    }
+  }
+
+  async function deliveryCommand(cmd:string,arg:string,git?:GitReview){
     if(cmd==='/deliveries'){
       delivery=undefined;
       clearDeliveryPreparation();
@@ -1053,6 +1220,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
         }
       }
       if(delivery.proof?.current)say('Use /delivery patch or /delivery patch reverse to inspect a private Git patch. /delivery compare previews a one-time folder read.');
+      if(delivery.proof?.current)say('Use /delivery git to review a one-time local Git comparison.');
       say('Use /delivery manifest help, /delivery runner help, /delivery correlate help or /delivery preview-reversal.');
       return;
     }
@@ -1062,7 +1230,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     if(action==='tap-preview'||action==='tap-save')return tapCommand(action,body);
     if(action==='cancel-preview'&&!body){
       clearDeliveryPreparation();
-      say('Cleared the draft and test receipt previews.');
+      say('Cleared the delivery previews and pending Git reads.');
       return;
     }
     if(body!=='help')changeSet=changeReview=tapReview=undefined;
@@ -1088,6 +1256,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       return;
     }
     if(!delivery)throw Error('Use /deliveries and /delivery N first.');
+    if(action==='git'||action==='git-recheck')return gitCheckout(delivery,arg,git);
     const base={deliveryId:delivery.deliveryId,expectedRevision:delivery.revision};
     if(action==='compare'){
       const consentId=body==='confirm'?fileConsent:undefined;
@@ -1379,11 +1548,13 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     const [operation,body]=word(arg);
     if(!operation){
       for(const name of Object.keys(adaptiveFields))if(!/^(goal\.resource|context\.revision)/.test(name)&&!['goal.options','delivery.changeSuggest','delivery.repairSuggest'].includes(name)&&
-        !shortlistOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
+        !shortlistOperations.has(name)&&!resourceOperations.has(name)&&!gitOperations.has(name)&&(project()||name.startsWith('research.'))&&has(adaptiveCapability(name)))say(name);
       say('Use /adaptive OPERATION JSON for an available operation.');
       return;
     }
     if(shortlistOperations.has(operation))throw Error('Use /research answer followed by /research answer confirm, or /research review followed by /research select confirm.');
+    if(resourceOperations.has(operation))throw Error('Use /research sources to review configured endpoints before selecting a resource.');
+    if(gitOperations.has(operation))throw Error('Use /delivery git and review the displayed scope before each local read.');
     if(/^(goal\.resource|context\.revision)/.test(operation))throw Error('Use /goal or /context-map to review the selected source and its scope first.');
     if(operation==='goal.open'&&body&&decode(body).intakeBasis!==undefined)throw Error('Use /goals to review later observations before creating a follow-up.');
     if(operation==='goal.options')throw Error('Use /goal options and review the listed sources before /goal connectors.');
@@ -1406,6 +1577,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
     const input=body?decode(body):{};
     if(Object.keys(input).some(key=>!permitted.includes(key)))throw Error('Unexpected field. Use /adaptive '+operation+' help.');
     if(operation.startsWith('delivery.'))changeSet=changeReview=tapReview=undefined;
+    if(['research.open','research.ask','research.widen','research.compare','research.stop'].includes(operation))researchTurn=undefined;
     const result=await call(operation,input);
     if(operation==='skill.list'){
       if(!result.items.length)say('No private skills in this project.');
@@ -1437,7 +1609,7 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(cmd!=='/delivery'||!['runner-save confirm','runner-save conflict confirm'].includes(arg))pendingRunner=undefined;
       const reviewed=cmd==='/research'&&(arg==='select confirm'||arg==='answer confirm')?researchReview:undefined;
       const connectors=cmd==='/goal'&&arg==='connectors'?connectorReview:undefined;
-      const resource=pendingResource,revision=pendingRevision,intake=pendingIntake;
+      const resource=pendingResource,revision=pendingRevision,intake=pendingIntake,catalog=researchCatalog,git=pendingGit;
       cancelReviews(reviewed);
       if(cmd!=='/delivery'||!(arg==='change-send confirm'&&modelReview||arg==='repair-send confirm'&&repairReview))cancelModel();
       if(cmd==='/adaptive')return advanced(arg);
@@ -1446,8 +1618,8 @@ export function studioAdaptive(call:Call,project:()=>string|undefined,has:(capab
       if(cmd==='/context-map')return contextCommand(arg,revision);
       if(cmd==='/graph')return graphCommand(arg);
       if(cmd==='/impact')return impactCommand(arg);
-      if(cmd==='/delivery'||cmd==='/deliveries')return deliveryCommand(cmd,arg);
-      return researchCommand(arg,reviewed);
+      if(cmd==='/delivery'||cmd==='/deliveries')return deliveryCommand(cmd,arg,git);
+      return researchCommand(arg,reviewed,catalog);
     },
     reset(full=false){
       cancelReviews();

@@ -243,6 +243,116 @@ export function bindChart(signal,size){
   el.oninput();
 }
 
+// Linked windows can be irregular, missing or disputed. Only draw reported
+// points. The elapsed-time axis never doubles as a sample identifier.
+export function bindIncidentTrend(root,telemetry,selection){
+  if(!root||!telemetry?.trends?.length)return;
+  const {trends,omittedTrends}=telemetry;
+  const names={recent:'Recent at assessment',historical:'Historical',conflict:'Conflict',future:'Future-dated'};
+  const intervals={gap:'Gap after the preceding window.',overlap:'Overlaps the preceding window.',adjacent:'Adjacent to the preceding window.'};
+  const numeric=p=>['recent','historical'].includes(p.freshness)&&Number.isFinite(p.value);
+  const metric=t=>t.label+' · '+t.windowSeconds+' s';
+  const description=t=>metric(t)+(t.points.every(p=>p.freshness==='historical')?' · Historical only':
+    t.points.every(p=>!numeric(p))?' · Values withheld':'');
+  const count=n=>n.toLocaleString()+(n===1?' sample':' samples');
+  const key=status=>`<i class="trendMark ${esc(status)}" aria-hidden="true"></i>`;
+  root.innerHTML=`<div class="trendTop"><h4>${ic('activity',16)} Reported windows</h4>
+    <select aria-label="Metric and window duration" data-trend-series>
+      ${trends.map((t,i)=>`<option value="${i}">${esc(description(t))}</option>`).join('')}</select></div>
+    <div class="trendNote">Saved reports · No live monitoring${omittedTrends?' · '+esc(omittedTrends)+' more series omitted':''}</div>
+    <div class="trendChart">
+      <div class="trendAxis" aria-hidden="true"></div>
+      <div class="trendPlot" data-trend-plot tabindex="0" role="slider" aria-valuemin="1"
+        aria-describedby="trendHelp" aria-orientation="horizontal"></div>
+      <div class="trendTimes" aria-hidden="true"></div>
+    </div>
+    <div class="trendLegend"></div>
+    <div class="trendControls">
+      <button type="button" class="ui" aria-label="Earlier window" data-trend-earlier>${ic('back')}</button>
+      <span></span>
+      <button type="button" class="ui" aria-label="Later window" data-trend-later>${ic('next')}</button>
+      <small id="trendHelp">Select a point or use the arrow keys</small>
+    </div>
+    <div data-trend-reading aria-live="polite" aria-atomic="true"></div>
+    <details><summary>Newest windows and coverage</summary><p data-trend-summary></p></details>`;
+  const get=s=>root.querySelector(s);
+  const series=get('[data-trend-series]'),plot=get('[data-trend-plot]'),reading=get('[data-trend-reading]');
+  const earlier=get('[data-trend-earlier]'),later=get('[data-trend-later]');
+  let trend,positions;
+
+  function select(index){
+    const {points}=trend,p=points[index];
+    if(!p)return;
+    selection.point=index;
+    const valid=numeric(p),state=names[p.freshness],base=valid&&p.baseline;
+    const value=valid?p.value.toLocaleString():'Value withheld';
+    const detail=valid?count(p.samples):p.freshness==='future'?'Verify the report time.':'Reports disagree for this window.';
+    plot.setAttribute('aria-valuenow',String(index+1));
+    plot.setAttribute('aria-valuetext',[p.at,state,value,detail].join(' · '));
+    plot.style.setProperty('--selected',positions[index]+'%');
+    for(const dot of plot.querySelectorAll('[data-point]'))dot.classList.toggle('picked',Number(dot.dataset.point)===index);
+    earlier.setAttribute('aria-disabled',String(index===0));
+    later.setAttribute('aria-disabled',String(index===points.length-1));
+    get('.trendControls span').textContent=(index+1)+' / '+points.length;
+    reading.innerHTML=`<div class="trendValue"><strong>${esc(value)}</strong>${esc(trend.label)} · ${key(p.freshness)} ${esc(state)}</div>
+      <div>${esc(trend.windowSeconds)} s ending <time>${esc(p.at)}</time> · ${esc(detail)}</div>
+      ${p.interval?`<div>${esc(intervals[p.interval])}</div>`:''}
+      ${base?`<div>Supplied baseline <b>${esc(base.value.toLocaleString())}</b> · ${esc(count(base.samples))}
+        · ${esc(base.windowSeconds)} s ending <time>${esc(base.at)}</time></div>`:valid?'<div>No comparable baseline supplied.</div>':''}
+      <details><summary>Linked snapshots · ${p.fileIds.length}</summary>
+        ${p.fileIds.map(id=>`<code>${esc(id)}</code>`).join('')}</details>`;
+  }
+
+  function show(index,point){
+    trend=trends[index];
+    series.selectedIndex=selection.series=index;
+    const {points}=trend,first=points[0],last=points.at(-1);
+    const elapsed=last.epochMs-first.epochMs;
+    positions=points.map(p=>elapsed?100*(p.epochMs-first.epochMs)/elapsed:50);
+    const values=points.filter(numeric).map(p=>p.value);
+    const peak=Math.max(0,...values),hasWithheld=points.some(p=>!numeric(p));
+    // Reserve a separate strip above the scale for excluded windows.
+    const top=hasWithheld?25:5;
+    const y=value=>95-(95-top)*value/(peak||1);
+    const ticks=values.length?[...new Set([peak,Math.floor(peak/2),0])]:[];
+    get('.trendAxis').innerHTML=(hasWithheld?'<span style="top:6%">Withheld</span>':'')+
+      ticks.map(v=>`<span style="top:${y(v)}%">${esc(v.toLocaleString())}</span>`).join('');
+    plot.setAttribute('aria-label',metric(trend)+' · Reported window end');
+    plot.setAttribute('aria-valuemax',String(points.length));
+    plot.innerHTML=(hasWithheld?'<div class="trendHeld"></div>':'')+
+      ticks.map(v=>`<div class="trendGrid" style="top:${y(v)}%"></div>`).join('')+
+      (!values.length?'<div class="trendEmpty">All values withheld</div>':'')+
+      points.map((p,i)=>`<span data-point="${i}" aria-hidden="true" style="left:${positions[i]}%;top:${numeric(p)?y(p.value):6}%">
+        ${key(p.freshness)}</span>`).join('');
+    const tick=p=>`<span>${esc(first.at.slice(0,10)===last.at.slice(0,10)?p.at.slice(11,19):p.at.slice(0,16).replace('T',' '))} UTC</span>`;
+    get('.trendTimes').innerHTML=elapsed?tick(first)+tick(last):tick(first);
+    get('.trendLegend').innerHTML=Object.keys(names).filter(k=>points.some(p=>p.freshness===k)).map(k=>
+      `<span>${key(k)} ${names[k]} · ${points.filter(p=>p.freshness===k).length}</span>`).join('')+
+      (trend.omitted?`<span>${esc(trend.omitted)} earlier omitted</span>`:'');
+    get('[data-trend-summary]').textContent=trend.summary;
+    select(points[point]?point:points.length-1);
+  }
+
+  series.onchange=()=>show(series.selectedIndex);
+  earlier.onclick=()=>select(selection.point-1);
+  later.onclick=()=>select(selection.point+1);
+  plot.onkeydown=event=>{
+    if(event.metaKey||event.ctrlKey||event.altKey)return;
+    const i=selection.point;
+    const keys={Home:0,End:trend.points.length-1,ArrowLeft:i-1,ArrowDown:i-1,ArrowRight:i+1,ArrowUp:i+1};
+    if(!Object.hasOwn(keys,event.key))return;
+    event.preventDefault();select(keys[event.key]);
+  };
+  plot.onclick=event=>{
+    plot.focus({preventScroll:true});
+    const dot=event.target.closest('[data-point]');
+    if(dot)return select(Number(dot.dataset.point));
+    const bounds=plot.getBoundingClientRect(),x=100*(event.clientX-bounds.left)/bounds.width;
+    select(positions.reduce((best,v,i)=>Math.abs(v-x)<Math.abs(positions[best]-x)?i:best,0));
+  };
+  show(trends[selection.series]?selection.series:0,selection.point);
+}
+
 export function reviewFrame({paper,project,task,night,focus,bodyMode,blocks,threads,comments,filter,controls,documentDraft}){
   const outline=paper.blocks.map((b,i)=>({b,i})).filter(({b})=>b.type==='heading');
   const nav=(outline.length?outline:paper.blocks.map((b,i)=>({b,i}))).map(({b,i},n)=>

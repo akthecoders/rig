@@ -29,7 +29,12 @@ export function observation(input:Data):Data|undefined{
     !Array.isArray(s.controls)||s.controls.length>targets.length||new Set(s.controls).size!==s.controls.length||
     s.controls.some((k:string)=>!targets.includes(k)))bad();
   if(s.client&&s.controls.includes('incidentChart')&&(!s.chart||input.panel!=='signals'))bad();
-  if(s.chart!==undefined){
+  if(s.chart?.kind==='reported'){
+    only(s.chart,'kind readingId');
+    if(!s.controls.includes('incidentChart')||s.surface!=='task'||!input.workspace||!input.focus?.sessionId||
+       !['signals','overview','checkpoint'].includes(input.panel)||typeof s.chart.readingId!=='string'||
+       !/^[a-f0-9]{64}$/.test(s.chart.readingId))bad();
+  }else if(s.chart!==undefined){
     if(!s.client||!s.controls.includes('incidentChart')||s.surface!=='task')bad();
     only(s.chart,'sampleTime p95Ms baselineMs');
     if(![s.chart.p95Ms,s.chart.baselineMs].every(n=>Number.isFinite(n)&&n>=0)||
@@ -84,8 +89,23 @@ export async function resolveSelection(w:VoiceWork,s:Data){
 }
 const label=(s:string)=>s.replace(/[A-Z]/g,c=>' '+c.toLowerCase());
 async function chart(w:VoiceWork){
-  const {p95Ms,baselineMs,sampleTime}=await w.call('assistant.chart');
   const shown=w.screen?.chart;
+  if(shown?.kind==='reported'){
+    const source=(await w.call('work.get')).incoming;
+    if(!source||source.kind!=='incident'||source.sessionId!==w.focus.sessionId)stale();
+    for(const series of source.providerHistory?.assessment?.telemetry?.trends??[]){
+      const point=series.points.find((p:Data)=>p.readingId===shown.readingId);
+      if(!point)continue;
+      const prefix=series.label+', '+series.windowSeconds+' seconds ending '+point.at+'. ';
+      if(point.freshness==='future')return prefix+'Future-dated measurement. Value withheld.';
+      if(point.freshness==='conflict')return prefix+'Reports disagree. Value withheld.';
+      const base=point.baseline;
+      return prefix+'Reported '+point.value+' from '+point.samples+' samples, '+point.freshness+'. '+
+        (base?'Supplied baseline '+base.value+' from '+base.samples+' samples ending '+base.at+'.':'No supplied baseline.');
+    }
+    stale();
+  }
+  const {p95Ms,baselineMs,sampleTime}=await w.call('assistant.chart');
   if(shown&&(shown.p95Ms!==p95Ms||shown.baselineMs!==baselineMs||shown.sampleTime!==sampleTime))stale();
   return 'Fictional p95 latency at '+sampleTime+' UTC was '+p95Ms+' milliseconds, against a baseline of '+baselineMs+' milliseconds. Cause and impact are unconfirmed.';
 }
@@ -102,15 +122,15 @@ export async function inspectScreen(w:VoiceWork,s:Data,location:string[]):Promis
   if(suggestion)facts.push('Pending wording comparison');
   if(s.controls.includes('incidentChart'))facts.push(await chart(w));
   if(s.controls.length)facts.push('Controls include '+s.controls.map(label).join(', '));
-  return {summary:facts.join('. ')+'.',detail:'Rig screen · structure and checked references\n'+facts.join('\n')};
+  return {...(s.chart?.kind==='reported'?{observedTrend:true as const}:{}),summary:facts.join('. ')+'.',detail:'Rig screen · structure and checked references\n'+facts.join('\n')};
 }
 export async function selectionCommand(w:VoiceWork):Promise<VoiceResult|undefined>{
   const s=w.screen;
-  if(!s)return;
   if(/^(?:read|describe|explain|summari[sz]e) (?:the |this |visible )?(?:incident |latency )?(?:chart|graph)$/.test(w.command)){
-    if(!s.controls.includes('incidentChart'))return {summary:'Open a visible incident chart to inspect its readings.'};
-    return {summary:await chart(w)};
+    if(!s?.controls.includes('incidentChart'))return {summary:'Open a visible incident chart to inspect its readings.'};
+    return {summary:await chart(w),...(s.chart?.kind==='reported'?{observedTrend:true as const}:{})};
   }
+  if(!s)return;
   if(/^(?:close (?:the |this )?document|back to (?:the )?workspace)$/.test(w.command)&&s.document){
     await resolveSelection(w,s);
     return {summary:'Returning to the workspace.',display:{kind:'closeDocument'}};

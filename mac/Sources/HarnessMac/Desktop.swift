@@ -145,6 +145,10 @@ private struct IncidentIntake: View {
         }
     }
 
+    private let model: RigState
+    private let scope: IncidentEvidenceScope
+    @State private var refresh: UUID?
+    @State private var status = ""
     private let summary: String
     private let assessment: Record
     private let hasDiagnosis: Bool
@@ -155,14 +159,10 @@ private struct IncidentIntake: View {
     @MainActor init?(_ model: RigState) {
         let checkpoint = model.checkpoint
         let incoming = checkpoint.obj("incoming")
-        guard model.selected, model.isIncident, !model.context.isEmpty,
-              let project = model.projects.first(where: { $0.str("id") == model.source }),
-              project.str("authority") == "local", project["available"] as? Bool == true,
-              project["lab"] as? Bool == false, project["detached"] as? Bool == false,
-              checkpoint.str("workItemId") == model.work.str("workItemId"),
-              checkpoint.str("taskId") == model.work.str("taskId"),
-              incoming.str("kind") == "incident", incoming.str("sessionId") == model.session,
+        guard let scope = IncidentEvidenceScope(model),
               let gaps = incoming["gaps"] as? [String], !incoming.str("summary").isEmpty else { return nil }
+        self.model = model
+        self.scope = scope
         let history = incoming.obj("providerHistory")
         assessment = history.obj("assessment")
         summary = incoming.str("summary")
@@ -172,9 +172,33 @@ private struct IncidentIntake: View {
         total = history.int("total")
     }
 
+    private func refreshEvidence() {
+        guard refresh == nil, !model.busy, model.guide.foreground, scope == IncidentEvidenceScope(model) else { return }
+        let request = UUID()
+        refresh = request
+        status = ""
+        Task { @MainActor in
+            let result = await scope.refresh(model,admit:{ refresh == request })
+            guard refresh == request else { return }
+            refresh = nil
+            if scope == IncidentEvidenceScope(model) { status = result }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(hasDiagnosis ? "Initial diagnosis" : "Incident intake").font(.headline).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(hasDiagnosis ? "Initial diagnosis" : "Incident intake").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if refresh != nil { ProgressView().controlSize(.small) }
+                Button("Refresh evidence",systemImage:"arrow.clockwise",action:refreshEvidence)
+                    .disabled(refresh != nil || model.busy)
+                    .help("Read the provider reports already received in this session.")
+                    .accessibilityIdentifier("rig.incident.refresh")
+            }
+            if !status.isEmpty {
+                Text(verbatim:status).font(.callout).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
+            }
             Text(verbatim: summary).textSelection(.enabled)
             Text("Prepared from incoming records · Review required").font(.caption).foregroundStyle(.secondary)
             if !gaps.isEmpty {
@@ -187,7 +211,13 @@ private struct IncidentIntake: View {
             if !assessment.isEmpty {
                 Text("Latest provider assessment").font(.headline)
                 Text(verbatim: assessment.str("summary")).textSelection(.enabled)
-                let timeline = assessment.obj("telemetry").rows("timeline")
+                let telemetry = assessment.obj("telemetry")
+                if let trends = IncidentTrendSnapshot(telemetry) {
+                    IncidentTrends(data:trends,scope:scope).id(trends).id(scope)
+                } else if !telemetry.rows("trends").isEmpty {
+                    Text("The received measurements could not be charted. Review the telemetry timeline.").font(.callout)
+                }
+                let timeline = telemetry.rows("timeline")
                 if !timeline.isEmpty {
                     DisclosureGroup("Telemetry timeline") {
                         AdaptiveRows(rows:timeline) { row in
@@ -216,6 +246,8 @@ private struct IncidentIntake: View {
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
             .privacySensitive().accessibilityIdentifier("rig.incident.intake")
+            .onChange(of:scope) { _,_ in refresh = nil; status = "" }
+            .onDisappear { refresh = nil }
     }
 }
 

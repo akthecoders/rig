@@ -12,7 +12,7 @@ import {analysis} from './voice-work-analysis.ts';
 import {assignmentLabel,ordinal,projectLabel,taskLabel,taskTitle,workLists} from './voice-work-lists.ts';
 
 export type VoiceResult={
-  summary:string;detail?:string;workChatAnswer?:true;workCodeAnswer?:true;
+  summary:string;detail?:string;observedTrend?:true;workChatAnswer?:true;workCodeAnswer?:true;
   codeProposal?:{version:1;source:'local'|'primary'|'fallback';basis:string;previewDigest:string;
     selection:{fileIds:string[];instruction:string;expectedTaskRevision:string};edits:{fileId:string;text:string}[]};
   focusMode?:boolean;display?:Data;settingsChanged?:boolean;tab?:string;refresh?:boolean;workspace?:boolean;home?:boolean;
@@ -84,7 +84,7 @@ const help=[
   'Workspace · Enter focus mode, exit focus mode, list projects, read more projects, next projects, create project named Cedar, open project Cedar, list tasks, read task five, next tasks, previous tasks, resume DEV 284, next tab, what is on screen?',
   'Assignments · List assignments, next assignments, previous assignments, open assignment one, review my assignment, show assignment plan, preview assignment reads, run assignment investigation or review incident follow-up. This uses the original intake session and separately reviewed local reads.',
   'Work · Create a feature called retry policy, add a related task named update the reader, list related tasks, create incident named slow delivery, set next step to check the logs, what is blocking me? What do I usually do next?',
-  'Analysis · Plan how to verify retries, show my plan, show goal options, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show test evidence, review delivery, show delivery order, show requirement proof, show pending checks, what is next for this delivery, show delivery diff, record private review for delivery one.',
+  'Analysis · Plan how to verify retries, show my plan, show goal options, cross-check the retry budget, mark check one satisfied because the contract agrees, read the incident handoff, revise goal to check the queue, preview goal reads, run goal investigation, preview design document from this goal, save goal report, research retries, who calls GET slash items on orders, what does orders depend on, investigate this incident, show monitoring status, show latency trend, show queue trend, show test evidence, review delivery, show delivery order, show requirement proof, show pending checks, what is next for this delivery, show delivery diff, record private review for delivery one.',
   'Files · List files, read file one, plan from file one, show tracked repositories, critique the proposed code, draft code for file one saying handle empty requests, check the proposed file draft, fix syntax errors, show the diff, save file draft.',
   'Code · List files, next files, list files matching a name, check files one and two. In Work by voice, draft code for files one and two saying raise the retry limit. Review the coordinated diff before a separate private save. TypeScript requires clear types and syntax. Try show type errors or fix type errors. Classic JavaScript gets syntax checks only. Python, Go, Swift, Rust and Java proposals need manual review in Files. Each Code request requires review. Connected Code also needs session consent.',
   'Documents · List documents, read document one, create document titled Recovery, append paragraph saying the worker retried, save document draft, save document as a new private revision, comment on paragraph one saying explain the limit. Inspect suggestion, then review accepting this suggestion.',
@@ -651,7 +651,7 @@ export async function drive(env:Environment):Promise<VoiceResult>{
       return answer;
     }
     const result={...answer,summary:bounded(answer.summary,1450)};
-    if(repeatable&&!result.selectTask&&!result.selectProject&&env.readEpoch()===epoch){
+    if(repeatable&&!result.observedTrend&&!result.selectTask&&!result.selectProject&&env.readEpoch()===epoch){
       s.lastEpoch=epoch;
       s.last={summary:result.summary,detail:result.detail};
       s.lastView=view;

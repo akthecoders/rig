@@ -54,7 +54,7 @@ extension Launcher {
         let endpoint = try require(env["RIG_GUIDE_PROVIDER"])
         let revision = try require(env["RIG_GUIDE_REVISION"])
         let root = home + "/dispatch"
-        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: false)
+        if !bridgeOnly { try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: false) }
         try await model.refresh()
         let project = try await model.rpc("project.add", ["name":"Dispatch","root":root]).str("id")
         try await model.refresh()
@@ -360,6 +360,33 @@ extension Launcher {
         ]), scoped:true)
         let after = try await model.rpc("file.open",["fileId":fileID],scoped:true)
         try require(receipt.str("status") == "saved" && after.str("draftRevision") == "1" && after.str("text") == file.str("text"))
+        let project = try require(privatePresentationProject(model.projects,id:model.source))
+        let prepared = try await model.rpc("delivery.prepare",[
+            "expectedTaskRevision":model.taskRevision,"fileIds":[fileID],"repository":"tools/dispatch",
+            "base":"main","head":"raise-limit",
+            "plan":["summary":"Raise the limit","risks":[],"checks":["types"]] as Record,
+            "critique":["findings":[],"openQuestions":[]] as Record,
+            "pr":["title":"Update dispatch","body":"Increase the loan limit.","rollback":"Restore the prior limit."]
+        ],scoped:true)
+        let reviewed = try await model.rpc("delivery.review",[
+            "deliveryId":prepared.str("deliveryId"),"expectedRevision":prepared.str("revision"),
+            "expectedTaskRevision":model.taskRevision,"reviewDigest":prepared.str("reviewDigest")
+        ],scoped:true)
+        let patch = try require(SelectedCheckoutPatch(reviewed,taskRevision:model.taskRevision,
+                                                       generation:project.str("checkoutGeneration")))
+        try require(patch.fields["readGit"] == nil && patch.paths == ["loan.ts"])
+        let prompt = try await model.rpc("delivery.checkoutPreview",patch.fields,scoped:true)
+        let scope = try SelectedCheckoutConsent(prompt,patch:patch)
+        let detail = try await model.rpc("delivery.checkoutPreview",scope.request(patch),scoped:true)
+        let report = try SelectedCheckoutReport(detail,patch:patch,root:scope.root)
+        try require(report.status == .preview && report.cleanliness.str("status") == "verified_clean")
+        let recheck = try require(report.recheck(patch))
+        let comparison = try await model.rpc("delivery.checkoutVerify",recheck,scoped:true)
+        let verified = try SelectedCheckoutReport(comparison,patch:patch,root:scope.root,rechecking:report)
+        try require(verified.status == .rechecked && verified.recheck(patch) == nil)
+        let text = try String(contentsOfFile:scope.root + "/loan.ts",encoding:.utf8)
+        try require(text == "export const limit: number = 5;")
+        print("Mac reviewed one Git path and rechecked HEAD, index and file without applying the proposed change.")
         print("Native bridge selected one passage and discussion, reviewed a proposal and TS2322 repair, rejected reused keys and saved one private draft separately.")
     }
 }

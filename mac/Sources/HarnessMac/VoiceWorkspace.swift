@@ -411,7 +411,15 @@ final class VoiceWorkspaceSession {
                 } else {
                     let visible = screen.capture(model,workspace:replyWorkspace)
                     if review.isEmpty {
-                        if !connectedAnswer, let verifiedRepeat, visible == verifiedRepeat { replyScreen = verifiedRepeat }
+                        if let trend = result["verifiedTrend"] as? VoiceScreenObservation {
+                            guard !connectedAnswer, trend.trend != nil, trend == visible, voice.audioLocal, voice.speakLocal
+                            else { throw CancellationError() }
+                            replyScreen = trend
+                        } else if let verifiedRepeat, verifiedRepeat.trend != nil {
+                            guard !connectedAnswer, visible == verifiedRepeat, voice.audioLocal, voice.speakLocal
+                            else { throw CancellationError() }
+                            replyScreen = verifiedRepeat
+                        } else if !connectedAnswer, let verifiedRepeat, visible == verifiedRepeat { replyScreen = verifiedRepeat }
                         else if let verifiedList, visible == verifiedList.screen { listRead = verifiedList }
                         else if !connectedAnswer, let visible, Self.isListRead(words),
                                 let value = Self.listSummary(result) {
@@ -434,7 +442,7 @@ final class VoiceWorkspaceSession {
                 processing = false
                 operation = nil
                 let spoken = Self.readback(summary: summary, review: review)
-                voice.reply(spoken, allowInterruption: review.isEmpty && !connectedAnswer)
+                voice.reply(spoken, allowInterruption: review.isEmpty && !connectedAnswer,verifyTrend:trendCheck(replyScreen))
             } catch {
                 guard !Task.isCancelled, current(id), voice.generation == generation else { return }
                 end(message: error.localizedDescription)
@@ -453,6 +461,30 @@ final class VoiceWorkspaceSession {
     private func matchesReply(_ original:VoiceScreenObservation) -> Bool {
         activeWorkspace?() == replyWorkspace && replyLocation == location &&
             screen.capture(model,workspace:replyWorkspace) == original
+    }
+
+    private func trendCheck(_ original:VoiceScreenObservation?) -> NativeVoice.TrendCheck? {
+        guard let original, original.trend != nil else { return nil }
+        let owner = lifetime
+        return { [weak self] in
+            guard let self else { throw CancellationError() }
+            @MainActor func check() throws {
+                guard !Task.isCancelled, self.current(owner), !self.model.busy,
+                      self.voice.audioLocal, self.voice.speakLocal, self.consentedRoute,
+                      self.voice.revision == self.replyRevision, self.replyScreen == original,
+                      self.matchesReply(original) else { throw CancellationError() }
+            }
+            do {
+                try check()
+                try await self.model.verifyVoiceReplay(original)
+                try check()
+            } catch {
+                if !Task.isCancelled, self.current(owner), self.replyScreen == original {
+                    self.end(message:"Could not verify the selected window. Refresh evidence and bring its reading into view.")
+                }
+                throw CancellationError()
+            }
+        }
     }
 
     func conversationChanged() {
@@ -505,7 +537,7 @@ final class VoiceWorkspaceSession {
                 end(message:"The selection changed during verification. Start a new conversation for the current view.")
                 return
             }
-            voice.read(summary)
+            voice.read(summary,verifyTrend:trendCheck(original))
         } catch {
             guard current(id) else { return }
             end(message:"The workspace changed. Start a new conversation to hear its current state.")

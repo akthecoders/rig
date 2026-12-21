@@ -131,6 +131,15 @@ extension RigState {
             response = try await rpc("assistant.drive", fields.plus(["text":text]), project:filter)
         }
         try check()
+        if let flag = response.removeValue(forKey:"observedTrend") {
+            guard let flag = flag as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(), flag.boolValue,
+                  taskVisible, let initialScreen, initialScreen.trend != nil,
+                  initialScreen.chart == nil, initialScreen.controls.contains(VoiceControl.incidentChart.rawValue),
+                  let summary = VoiceWorkspaceSession.listSummary(response) else { throw BridgeError.failed }
+            try await verifyVoiceReplay(initialScreen)
+            try check()
+            return ["summary":summary,"detail":response.str("detail"),"verifiedTrend":initialScreen]
+        }
         // The only action associated with a draft response is displaying
         // Files. Keep the handoff typed and local to this live voice turn.
         if response["codeProposal"] != nil {
@@ -309,6 +318,14 @@ extension RigState {
         if taskVisible {
             let fresh = try await rpc("work.get",scoped:true)
             guard fresh.str("taskRevision") == taskRevision else { throw denied }
+            if let trend = screen.trend {
+                guard trend.scope == IncidentEvidenceScope(self), let shown = trend.snapshot(checkpoint),
+                      trend.snapshot(fresh) == shown else {
+                    throw RequestError(code:"STALE_REVISION",reason:"The reported windows changed. Refresh evidence and select the window again.")
+                }
+            }
+        } else if screen.trend != nil {
+            throw denied
         }
         if let chart = screen.chart { try await verifyDisplayedChart(chart) }
         if let file = screen.file {

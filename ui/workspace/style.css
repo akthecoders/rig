@@ -90,6 +90,52 @@ pre{white-space:pre-wrap;margin:0;background:var(--pale);padding:15px;border-rad
 .uchartkey{flex-wrap:wrap;gap:12px}
 .uchartkey i{margin-right:5px}.uchartkey .base{background:var(--good);margin-left:12px}
 #studio .ugraph input{min-height:0!important;padding:0}
+[data-provider-section]{min-width:0}
+.providerManual{margin-bottom:20px}
+.providerManual summary{cursor:pointer;font-size:15px;font-weight:590;margin-bottom:12px}
+.providerHead,.trendTop,.trendValue,.trendLegend,.trendControls,.trendLegend span,.trendTop h4{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.providerHead,.trendTop{justify-content:space-between}
+.providerHead button[aria-disabled=true]{cursor:progress;opacity:.7}
+[data-provider-readings]>p,[data-provider-readings]>section{margin-top:10px}
+[data-provider-readings] summary{cursor:pointer}
+[data-incident-trend]{color:var(--ink);background:var(--pale);border:1px solid var(--line);border-radius:15px;padding:clamp(12px,2vw,18px);font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.trendTop h4{margin:0;font-size:14px;font-weight:590}
+.trendTop h4 svg{color:var(--ac)}
+.trendTop select{min-height:34px;border-radius:8px;background:var(--button);border:1px solid var(--line);padding:4px 9px;font-weight:540}
+.trendNote,.trendLegend,.trendControls small,[data-incident-trend] summary{color:var(--muted);font-size:12px}
+.trendNote{margin-top:5px}
+.trendChart{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px;row-gap:6px;margin:16px 8px 10px 0;color:var(--muted);font:11px var(--mono)}
+.trendAxis{position:relative;display:grid;justify-items:end}
+.trendAxis span{position:relative;grid-area:1 / 1;height:max-content;transform:translateY(-50%)}
+.trendPlot{position:relative;cursor:crosshair;height:clamp(98px,15dvh,146px);user-select:none;border-radius:3px}
+.trendPlot:before{content:"";position:absolute;inset-block:0;left:var(--selected);width:1px;background:var(--ac);opacity:.65}
+.trendGrid,.trendHeld{position:absolute;inset-inline:0;border-top:1px dashed var(--line)}
+.trendHeld{top:0;height:13%;background:color-mix(in srgb,var(--risk) 7%,transparent);border:0;border-radius:5px}
+.trendEmpty{position:absolute;inset:15% 0 0;display:grid;place-items:center;pointer-events:none;font:13px system-ui}
+.trendTimes{grid-column:2;display:flex;gap:5px;justify-content:space-between}
+.trendTimes span:last-child{text-align:right}
+.trendTimes span:only-child{margin:auto}
+.trendMark{display:inline-grid;place-items:center;flex:none;width:9px;height:9px;border-radius:50%;background:currentColor;color:var(--ac);box-shadow:0 0 0 2px var(--pale)}
+.trendMark.historical{background:var(--pale);color:var(--muted);border:2px solid}
+.trendMark.future{background:var(--pale);color:var(--risk);border:2px solid;transform:rotate(45deg);border-radius:1px}
+.trendMark.conflict{color:var(--risk);border-radius:2px;background:var(--pale)}
+.trendMark.conflict:before{content:"×";font:bold 17px/9px system-ui}
+.trendPlot [data-point]{position:absolute;display:grid;place-items:center;width:18px;height:18px;transform:translate(-50%,-50%)}
+.trendPlot [data-point]:hover,.trendPlot .picked{z-index:1}
+.trendPlot [data-point]:hover i,.trendPlot .picked i{outline:2px solid currentColor;outline-offset:3px}
+.trendLegend{gap:6px 16px}
+.trendControls{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
+.trendControls .ui{background:var(--button);border:1px solid var(--line);color:var(--ink)}
+.trendControls .ui:hover{border-color:var(--ac)}
+.trendControls .ui[aria-disabled=true]{opacity:.45;cursor:default}
+.trendControls span{min-width:7ch;text-align:center}
+[data-trend-reading]{color:var(--muted);font-size:12px;display:grid;gap:4px}
+.trendValue{font-weight:530}
+.trendValue strong{color:var(--ink);font-size:24px;letter-spacing:-.03em;margin-right:6px}
+[data-trend-reading] b{color:var(--ink)}
+[data-trend-reading] code{display:block;margin-top:4px}
+[data-incident-trend] details{margin-top:5px}
+[data-incident-trend] details p{margin:6px 0}
 .heroSide{font-size:13px}.heroSide .ukicker{margin-top:24px}.heroSide .ukicker:first-child{margin-top:0}
 .heroSide .menuItem{padding:12px 6px;background:none}.heroSide .menuItem>span{color:var(--ink)}
 .facts{padding:14px;background:var(--pale);border:1px solid var(--line);border-radius:12px;white-space:pre-wrap}

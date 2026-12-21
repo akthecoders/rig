@@ -1105,6 +1105,18 @@ async function typeExercise(){
 async function linkExercise(){
   ({contextId}=await call('project.list'));
   const root=mkdtempSync(join(home,'review-'));
+  const git=(...args)=>{
+    const isolated={...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',
+      GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'writer@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'writer@example.invalid'};
+    const result=spawnSync('git',['-c','core.hooksPath=/dev/null',...args],{cwd:root,env:isolated,encoding:'utf8',timeout:7000});
+    assert.equal(result.status,0,result.stderr);
+    return result.stdout.trim();
+  };
+  git('init','-q','--initial-branch=main','--object-format=sha1');
+  writeFileSync(join(root,'read.js'),'const labels=false;');
+  writeFileSync(join(root,'style.js'),'const styled=false;');
+  git('add','--','read.js','style.js');git('commit','-qm','Initial Daylist');
+  const head=git('rev-parse','HEAD');
   ({id:projectId}=await call('project.add',{name:'Daylist',root}));
   const {workItemId}=await call('work.create',{kind:'feature',title:'Share list labels'});
   async function changes(name,expectedRevision,selected){
@@ -1143,10 +1155,7 @@ async function linkExercise(){
   const {fileId:second}=await call('file.import',{...scope,name:'style.js',kind:'source',text:'const styled=false;'});
   const {baseDigest}=await call('file.open',{...scope,fileId:second});
   await call('file.saveDraft',{...scope,fileId:second,baseDigest,expectedTaskRevision:'1',expectedRevision:'0',text:'const styled=true;'});
-  // An independent change already matches one whole file. Only the fixture
-  // writes to this disposable folder. Both clients must export the other file.
-  writeFileSync(join(root,'read.js'),'const labels=true;');
-  writeFileSync(join(root,'style.js'),'const styled=false;');
+  writeFileSync(join(root,'unrelated.md'),'Keep this note.');
   const route=link(scope);
   await page.goto(route);
   await page.locator('[data-act=adaptive-delivery]').first().click();
@@ -1187,6 +1196,24 @@ async function linkExercise(){
   await act('delivery-patch-reverse');
   await panel.locator('pre').filter({hasText:'-const labels=true;'}).waitFor();
   await act('delivery-patch-close');
+  const comparison=page.locator('[data-git-checkout]');
+  await act('delivery-git-open');
+  await comparison.getByText('Review a local Git read').waitFor();
+  await act('delivery-git-close');
+  await act('delivery-git-open');
+  await act('delivery-git-confirm');
+  await comparison.getByText(/Selected paths · Matches Git/).waitFor();
+  assert.ok((await comparison.innerText()).includes(head));
+  await act('delivery-git-recheck');
+  await comparison.getByText('Same selected basis observed again').waitFor();
+  await act('delivery-git-close');
+  // Only the fixture changes one file. The other must be recoverable independently.
+  writeFileSync(join(root,'read.js'),'const labels=true;');
+  await act('delivery-git-open');
+  await act('delivery-git-confirm');
+  await comparison.getByText('Comparison blocked').waitFor();
+  assert.equal(await comparison.locator('[data-ad-action=delivery-git-recheck]').count(),0);
+  await act('delivery-git-close');
   await act('delivery-compare-files');
   await panel.getByText(/Read these files once/).waitFor();
   await act('delivery-compare-close');
@@ -1209,12 +1236,16 @@ async function linkExercise(){
   let output='';
   terminal.stdout.on('data',chunk=>output+=chunk);
   terminal.stderr.resume();
-  terminal.stdin.end('/work\n/work '+(index+1)+'\n/deliveries\n/delivery 1\n/delivery patch\n/delivery patch bytes confirm\n/delivery compare\n/delivery compare confirm\n/delivery patch remaining\n/delivery patch bytes confirm\n/related Verify the reader\n/work\n/quit\n');
+  terminal.stdin.end('/work\n/work '+(index+1)+'\n/deliveries\n/delivery 1\n/delivery git\n/delivery git confirm\n/delivery patch\n/delivery patch bytes confirm\n/delivery compare\n/delivery compare confirm\n/delivery patch remaining\n/delivery patch bytes confirm\n/related Verify the reader\n/work\n/quit\n');
   const [exit]=await once(terminal,'close');
   assert.equal(exit,0);
   const third=(await call('work.list')).items.find(row=>row.workItemId===workItemId&&row.taskNumber===3);
   assert.ok(third?.taskId,'Studio should create a third task under the same work item.');
   assert.equal((await call('work.get',{workItemId,taskId:third.taskId})).checkpoint.objective,'Verify the reader');
+  assert.match(output,/Comparison blocked/);
+  assert.ok(output.includes(head));
+  assert.equal(readFileSync(join(root,'unrelated.md'),'utf8'),'Keep this note.');
+  console.log('Git · Chrome confirmed and rechecked selected HEAD and index. Both clients blocked a changed path without touching another file.');
   assert.ok(output.includes(patch.toString('base64')),'Studio patch bytes differ from the Chrome download.');
   assert.ok(output.includes(partial.toString('base64')),'Studio partial patch differs from Chrome.');
   assert.equal(readFileSync(join(root,'read.js'),'utf8'),'const labels=true;');
@@ -1472,10 +1503,10 @@ async function browserExercise(route){
 }
 try{
   const args=process.argv.slice(2);
-  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--learning','--sources','--routing','--review','--audio-review'].includes(a));
+  const modes=args.filter(a=>['--proposal','--browser','--model','--studio','--research','--continuity','--links','--types','--handoff','--guidance','--signals','--learning','--sources','--routing','--review','--audio-review'].includes(a));
   assert.ok(!args.length||modes.length===1&&
     (args.length===1||args.length===2&&modes[0]==='--model'&&args.includes('--feedback')),
-    'Choose one mode: --proposal, --browser, --studio, --research, --sources, --routing, --review, --audio-review, --learning, --links, --types, --handoff, --guidance, --continuity or --model [--feedback].');
+    'Choose one mode: --proposal, --browser, --studio, --research, --sources, --routing, --review, --audio-review, --learning, --links, --types, --handoff, --guidance, --signals, --continuity or --model [--feedback].');
   const route=modes[0]==='--model'?trialRoute():undefined;
   const proposal=modes[0]==='--proposal'?await readProposal():undefined;
   await launch();
@@ -1498,6 +1529,12 @@ try{
   else if(modes[0]==='--types')await typeExercise();
   else if(modes[0]==='--links')await linkExercise();
   else if(modes[0]==='--handoff')await handoffExercise();
+  else if(modes[0]==='--signals'){
+    const {verifyIncidentTrends}=await import('./verify-incident-trends.mjs');
+    ({contextId}=await call('project.list'));
+    ({id:projectId}=await call('project.add',{name:'Daylist',root:mkdtempSync(join(home,'incident-'))}));
+    await verifyIncidentTrends({env,projectId,origin,key,call,settingsApi,openBrowser});
+  }
   else if(modes[0]==='--guidance'){
     const {verifyPrivateGuidance}=await import('./verify-private-guidance.mjs');
     await verifyPrivateGuidance({assignment,call,project:()=>projectId,origin,key,openBrowser,env});

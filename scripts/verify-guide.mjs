@@ -168,6 +168,19 @@ try{
     mkdirSync(join(profile,folder),{recursive:true,mode:0o700});
     copyFileSync(join(process.env.HOME,weights),join(profile,weights),constants.COPYFILE_FICLONE);
   }
+  if(bridge){
+    const checkout=join(profile,'dispatch');
+    mkdirSync(checkout,{mode:0o700});
+    writeFileSync(join(checkout,'loan.ts'),'export const limit: number = 5;');
+    const git=(...args)=>{
+      const result=spawnSync('git',['-c','core.hooksPath=/dev/null',...args],{
+        cwd:checkout,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',
+          GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'writer@example.invalid',
+          GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'writer@example.invalid'},timeout:8000});
+      assert.equal(result.status,0,'Cannot prepare disposable checkout.');
+    };
+    git('init','-b','main');git('add','loan.ts');git('commit','-m','Set the initial limit');
+  }
   const server=spawn(process.execPath,[join(root,'src/daemon.ts'),...(mixed?['--audio-only']:spoken?['--voice']:[])],
     {env:spoken&&!mixed?{...env,HOME:process.env.HOME}:env,cwd:root,stdio:'ignore'});
   const done=once(server,'exit');

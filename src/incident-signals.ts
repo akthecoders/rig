@@ -1,5 +1,6 @@
 import {digest,fail,isRecord,only,type Data} from './contracts.ts';
 import {incidentInstant,millisecondsToNs} from './incident-time.ts';
+import {incidentTrends} from './incident-trends.ts';
 
 export const signalKinds=['metrics','logs','release'] as const;
 export type SignalKind=typeof signalKinds[number];
@@ -137,5 +138,6 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
   const ids=new Set([metric?.fileId,logs?.fileId,release?.fileId,...conflictFiles,entries[0].fileId]
     .filter((id):id is string=>!!id));
   return {version:1,status:conflict.length?'conflict':!latest.size?'historical':'reported',summary:notes.join(' ')||
-    'Review the supplied evidence timestamps and cited snapshots.',gaps,handoff,timeline,evidenceFileIds:[...ids].slice(0,16)};
+    'Review the supplied evidence timestamps and cited snapshots.',gaps,handoff,timeline,evidenceFileIds:[...ids].slice(0,16),
+    ...incidentTrends(entries,measures,metric?.group)};
 }

@@ -330,6 +330,26 @@ function renderHistory(){
       ' failed ('+o.timedOut+' timed out)'+median+' · '+o.validated+' validated · '+o.rejected+' rejected · '+
       o.fallbackAttempts+' fallback attempts'+checked+identity+' · Last · '+outcomes[o.lastOutcome]+' in '+o.lastElapsedMs+' ms at '+
       new Date(o.lastAt).toLocaleString();
+    const timings=[
+      ['Response headers',o.lastHeaderWaitMs,o.p95HeaderWaitMs],
+      ['Response body',o.lastBodyMs,o.p95BodyMs],
+      ['Validation',o.lastValidationMs,o.p95ValidationMs]
+    ];
+    if(timings.some(([,latest,p95])=>Number.isFinite(latest)||Number.isFinite(p95))){
+      const detail=document.createElement('details'),summary=document.createElement('summary');
+      summary.textContent='Where time was spent';
+      const format=ms=>Number.isFinite(ms)?ms+' ms':'unavailable';
+      detail.append(summary);
+      for(const [phase,last,p95] of timings){
+        const line=document.createElement('div');
+        line.textContent=phase+' · Last '+format(last)+' · Validated p95 '+format(p95);
+        detail.append(line);
+      }
+      const note=document.createElement('small');
+      note.textContent='Per attempt. The overall time can include an earlier route. Phase percentiles are independent.';
+      detail.append(note);
+      item.append(detail);
+    }
     list.append(item);
   }
   observations.append(list);

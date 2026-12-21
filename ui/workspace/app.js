@@ -1,5 +1,5 @@
 import {ic,rmark,mountOrb} from './art.js';
-import {esc,home,workFrame,reportFrame,taskLabel,taskTitle,icon,button,item,chart,bindChart,retryPlot,reviewFrame,workItem,assistantInput,assistantLayouts,assistantPanels,canReadReply} from './views.js';
+import {esc,home,workFrame,reportFrame,taskLabel,taskTitle,icon,button,item,chart,bindChart,bindIncidentTrend,retryPlot,reviewFrame,workItem,assistantInput,assistantLayouts,assistantPanels,canReadReply} from './views.js';
 import {renderReport} from './reports.js';
 import {createSpeech,isEndRequest} from './speech.js';
 import {FileWorkspace} from './files.js';
@@ -154,8 +154,8 @@ async function pages(op,field,args={},scope=false,projectId=project?.id){
 const btn=(id,text,cls='',i='')=>`<button type="button" class="${cls}" data-act="${id}" data-i="${i}">${esc(text)}</button>`;
 // Never let an old editor send its contents to a newly selected target.
 function rememberView(){
-  const bound={personal,screen,account,project,rows,task,sessionId,checkpoint,checkpointDraft,documents,paper,documentDraft,threads,tab,scope,inbox,lab,flow,check,bodyMode,filter,policy,series,focus,askPanel,filesAvailable,fileId,fileLine,fileBasis};
-  return ()=>{({personal,screen,account,project,rows,task,sessionId,checkpoint,checkpointDraft,documents,paper,documentDraft,threads,tab,scope,inbox,lab,flow,check,bodyMode,filter,policy,series,focus,askPanel,filesAvailable,fileId,fileLine,fileBasis}=bound)};
+  const bound={personal,screen,account,project,rows,task,sessionId,checkpoint,checkpointDraft,documents,paper,documentDraft,threads,tab,scope,inbox,lab,flow,check,bodyMode,filter,policy,series,incidentSelection,focus,askPanel,filesAvailable,fileId,fileLine,fileBasis};
+  return ()=>{({personal,screen,account,project,rows,task,sessionId,checkpoint,checkpointDraft,documents,paper,documentDraft,threads,tab,scope,inbox,lab,flow,check,bodyMode,filter,policy,series,incidentSelection,focus,askPanel,filesAvailable,fileId,fileLine,fileBasis}=bound)};
 }
 sheet.addEventListener('cancel',e=>{
   if(working){e.preventDefault();return}
@@ -185,6 +185,7 @@ function modal(title,fields,submit,save){
 
 const visual={paused:matchMedia('(prefers-reduced-motion: reduce)').matches,voice:false};
 let scope,inbox=[],result,requests=[],night=true,focus=false,screen='assistant',flow,lab,policy,check,series,windowSize=30;
+let incidentSelection={};
 let bodyMode='edit',filter='open',searchItems=[],recent=[],blockKind='paragraph';
 let investigation,hits=[];
 let layout='adaptive',pins=[],editorTarget,sessionChoice,previewTask,previewSession,askPanel=false;
@@ -278,6 +279,7 @@ function lockWorkspace(reason){
 }
 function clearTask(){
   leaveJourney();cancelStepRead();
+  incidentSelection={};
   adaptive.close(false);
   resetChat();hits=[];investigation=undefined;task=sessionId=paper=checkpoint=checkpointDraft=documentDraft=flow=policy=check=lab=series=undefined;
   askPanel=false;editorTarget=undefined;filesAvailable=false;fileId=fileLine=fileBasis=undefined;files.hide();
@@ -331,6 +333,7 @@ async function refresh(resumed){
   if(paper)await readPaper(paper.documentId);
   setCheckpointDraft(next);
   if(stepRead!==stepEpoch)next.nextStepSuggestion=checkpoint?.nextStepSuggestion;
+  retainIncidentSelection(next.incoming?.providerHistory);
   checkpoint=next;task={...task,taskRevision:snapshot.taskRevision,checkpointRevision:snapshot.checkpointRevision};
   const latest=flows.drafts.find(f=>f.sessionId===sessionId&&!f.stale);
   if(flow?.draftId!==latest?.draftId||flow?.revision!==latest?.revision){
@@ -867,6 +870,7 @@ function workspace(){
     view.innerHTML=workFrame({project,task,tab,tabs,night,focus,caption,notice,main:content(),side:sidebar()});
     displayTaskEvidence();
     bindChart(series,windowSize);
+    bindIncidentTrend(view.querySelector('[data-incident-trend]'),checkpoint?.incoming?.providerHistory?.assessment?.telemetry,incidentSelection);
   }
   for(const field of view.querySelectorAll('textarea[name],textarea[data-block],#unote')){
     const saved=field.id==='unote'?checkpointBody().nextStep:field.name?checkpointBody()[field.name]:editorBlocks()[field.dataset.block].text;
@@ -932,6 +936,79 @@ function sidebar(section){
     ${chips.map(t=>item('select',t.kind==='incident'?'page':t.kind==='feature'?'build':'doc',taskTitle(t),t.reference||t.kind,rows.indexOf(t))).join('')}
     ${item('all','stack','All work')}${item('assistant','wave','Assistant')}${mode.central?item('directory','web','Shared projects'):''}`;
 }
+function retainIncidentSelection(history){
+  if(history&&checkpoint?.incoming?.sessionId===sessionId&&
+     JSON.stringify(history)===JSON.stringify(checkpoint.incoming.providerHistory))return true;
+  incidentSelection={};
+  return false;
+}
+
+function providerReadings(history){
+  const update=history?.assessment;
+  if(!update)return '<p class="hint">No current provider assessment. Refresh or reopen the intake session.</p>';
+  return `<p>${esc(update.summary)}</p>
+    ${update.telemetry?.trends?.length?'<section data-incident-trend aria-label="Linked metric windows"></section>':''}
+    <p><strong>Handoff</strong> · ${esc(update.handoff)}</p>
+    <ul>${update.gaps.map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>
+    ${update.telemetry?.timeline?.length?`<details><summary>Telemetry timeline · ${esc(update.telemetry.status)}</summary>
+      <ol>${update.telemetry.timeline.map(item=>`<li>${esc(item.at)} · ${esc(item.kind)} · ${esc(item.freshness)}<br>${esc(item.summary)}</li>`).join('')}</ol>
+    </details>`:''}
+    ${history.observations?.length?`<section aria-label="Provider observations">
+      <h3>Provider reports · ${esc(history.total)}</h3>
+      <p class="hint">Latest ${history.observations.length} received, newest receipt first. Times are from the provider. A late report may describe an earlier state.</p>
+      <ol>${history.observations.map(row=>`<li>${esc(row.transition)} · ${esc(row.reportedAt)}</li>`).join('')}</ol></section>`:''}`;
+}
+
+async function refreshIncident(button){
+  const section=button.closest('[data-provider-section]'),inbound=checkpoint?.incoming;
+  if(!section||section.hasAttribute('aria-busy')||!inbound||inbound.sessionId!==sessionId||inbound.kind!=='incident'||!canPlan())return;
+  const panel=section.querySelector('[data-provider-readings]'),status=section.querySelector('[data-provider-status]');
+  const target=task,context=account.contextId,source=project;
+  const current=()=>section.isConnected&&screen==='workspace'&&context===account.contextId&&source===project&&
+    target===task&&inbound===checkpoint?.incoming&&inbound.sessionId===sessionId;
+  // The user can tab away while the read is pending. Keep focus on the
+  // corresponding control only when it is inside the replaced section.
+  const replace=history=>{
+    const inside=panel.contains(document.activeElement);
+    const control=inside&&['series','earlier','later','plot'].find(key=>document.activeElement.matches('[data-trend-'+key+']'));
+    panel.innerHTML=providerReadings(history);
+    bindIncidentTrend(panel.querySelector('[data-incident-trend]'),history?.assessment?.telemetry,incidentSelection);
+    if(inside){
+      const next=control&&panel.querySelector('[data-trend-'+control+']');
+      (next||button).focus({preventScroll:true});
+    }
+  };
+  section.setAttribute('aria-busy','true');button.setAttribute('aria-disabled','true');status.textContent='Reading saved reports…';
+  try{
+    const result=await scoped('work.get');
+    if(!current())return;
+    const history=result.incoming?.providerHistory;
+    if(result.taskId!==task.taskId||result.workItemId!==task.workItemId||result.taskRevision!==task.taskRevision||
+       result.checkpointRevision!==checkpoint.checkpointRevision||result.incoming?.sessionId!==sessionId||
+       result.incoming.kind!=='incident'||!canPlan()||!history?.assessment)throw Error();
+    // This read cannot update a checkpoint, draft or acknowledgement token.
+    if(!retainIncidentSelection(history)){
+      inbound.providerHistory=history;
+      replace(history);
+    }
+    status.textContent='Saved reports refreshed.';
+  }catch(e){
+    if(!current())return;
+    if(e.accessLost){lockWorkspace(e);return}
+    delete inbound.providerHistory;
+    incidentSelection={unavailable:true};
+    replace();
+    status.textContent='Could not verify the saved reports.';
+  }finally{
+    section.removeAttribute('aria-busy');button.removeAttribute('aria-disabled');
+  }
+}
+
+function measuredSeries(){
+  return `${chart(series,windowSize)}<p class="uinfo">${lab?'Fictional measurements. Cause and customer impact are unconfirmed.':'Entered locally. These readings do not indicate cause.'}</p>
+    <div class="ufoot uf ubetween">${!lab?btn('metrics','Replace series'):esc(series.sampleTime)+' UTC · Relay lab'}${tabButton('investigate','Investigate →','ub mainact')}</div>`;
+}
+
 function content(){
   if(!task){
     const knowledge=canMap(project)?`<div class="actions">${btn('adaptive-context','Project knowledge','primary')}</div>`:'';
@@ -943,28 +1020,23 @@ function content(){
       ${!mode.central?btn('relay','Explore fictional Relay'):btn('directory','Shared projects')}</div>${knowledge}</div>`;
   }
   const inbound=checkpoint?.incoming;
-  if(inbound&&canPlan()&&['signals','checkpoint','investigate'].includes(tab)&&!series){
+  const linked=inbound?.kind==='incident'&&inbound.sessionId===sessionId&&(inbound.providerHistory||incidentSelection.unavailable);
+  if(inbound&&canPlan()&&['signals','checkpoint','investigate'].includes(tab)&&(!series||linked&&!lab)){
     const received=inbound.sessionId===sessionId;
     const researched=checkpoint.sessions?.find(s=>s.sessionId===inbound.sessionId)?.hasResearch;
     const intakeHeading=researched?(inbound.kind==='incident'?'Initial diagnosis':'Initial research'):'Assignment intake';
-    const history=inbound.providerHistory;
-    const update=received?history?.assessment:undefined;
-    const currentAssessment=update?`<section aria-label="Latest provider assessment"><h3>Latest provider assessment</h3>
-      <p>${esc(update.summary)}</p><p><strong>Handoff</strong> · ${esc(update.handoff)}</p>
-      <ul>${update.gaps.map(gap=>`<li>${esc(gap)}</li>`).join('')}</ul>
-      ${update.telemetry?.timeline?.length?`<details><summary>Telemetry timeline · ${esc(update.telemetry.status)}</summary>
-        <ol>${update.telemetry.timeline.map(item=>`<li>${esc(item.at)} · ${esc(item.kind)} · ${esc(item.freshness)}<br>${esc(item.summary)}</li>`).join('')}</ol>
-      </details>`:''}</section>`:'';
-    const observations=history?.observations?.length?`<section aria-label="Provider observations">
-      <h3>Provider reports · ${esc(history.total)}</h3>
-      <p class="hint">Latest ${history.observations.length} received, newest receipt first. Times are from the provider. A late report may describe an earlier state.</p>
-      <ol>${history.observations.map(row=>`<li>${esc(row.transition)} · ${esc(row.reportedAt)}</li>`).join('')}</ol></section>`:'';
-    const summary='<div class="stack"><h2>'+intakeHeading+'</h2><p>'+esc(inbound.summary)+'</p>'+currentAssessment+observations+
+    const currentAssessment=linked?
+      `<section aria-label="Latest provider assessment" data-provider-section>
+        <div class="providerHead"><h3>Latest provider assessment</h3>
+          ${button('incident-refresh',ic('sync',14)+' Refresh reports','ub')}</div>
+        <div class="hint" role="status" data-provider-status></div>
+        <div data-provider-readings>${providerReadings(inbound.providerHistory)}</div></section>`:'';
+    const summary='<div class="stack"><h2>'+intakeHeading+'</h2><p>'+esc(inbound.summary)+'</p>'+currentAssessment+
       '<p class="hint">Prepared from incoming records · Review required · '+inbound.gaps.length+' evidence gaps</p><div class="actions">'+
       (received?btn('inbound-review','Review evidence','primary'):btn('inbound-open','Resume intake session'))+
       (received&&inbound.requirementGoalId?btn('inbound-plan','Review requirement checks'):'')+
-      (tab==='signals'?btn('metrics','Chart additional measurements'):'')+'</div></div>';
-    if(tab==='signals')return summary;
+      (tab==='signals'&&!series?btn('metrics','Chart additional measurements'):'')+'</div></div>';
+    if(tab==='signals')return series?`<details class="providerManual" open><summary>Entered measurements</summary>${measuredSeries()}</details>`+summary:summary;
     if(tab==='checkpoint')return summary+checkpointView();
     return summary+'<div class="actions">'+tabButton('checkpoint','Record findings')+tabButton('update','Draft update')+'</div>';
   }
@@ -986,8 +1058,7 @@ function content(){
   if(tab==='docs'||tab==='review')return `<div class="stack"><div class="row"><h2>${tab==='review'?'Review documents':'Documents'}</h2>${btn('create-doc','New document','primary')}</div>
     ${documents.map((d,i)=>item('doc','doc',d.title,'Revision '+d.revision,i)).join('')||'<p>Create a private document to begin a review.</p>'}
     ${lab?.feature?btn('rfc','Prepare Relay design'):''}</div>`;
-  if(tab==='signals')return series?`${chart(series,windowSize)}<p class="uinfo">${lab?'Fictional measurements. Cause and customer impact are unconfirmed.':'Entered locally. These readings do not indicate cause.'}</p>
-    <div class="ufoot uf ubetween">${!lab?btn('metrics','Replace series'):esc(series.sampleTime)+' UTC · Relay lab'}${tabButton('investigate','Investigate →','ub mainact')}</div>`:
+  if(tab==='signals')return series?measuredSeries():
     `<div class="empty"><span class="placeholderMark">${ic('activity',24)}</span><h2>No measurements attached</h2>
       <p>Paste minute-by-minute p95 data to inspect the change. Readings stay in this tab until you switch tasks.</p>
       <div class="actions">${btn('metrics','Add measurements','primary')}${tabButton('investigate','Investigate')}</div></div>`;
@@ -1308,6 +1379,14 @@ function commandScreen(panel,comparison){
     const {sampleTime,p95Ms,baselineMs}=series;
     detail.chart={sampleTime,p95Ms,baselineMs};
     controls.push('incidentChart');
+  }else if(panel==='signals'&&checkpoint?.incoming?.sessionId===sessionId){
+    const {series:index,point}=incidentSelection;
+    const reading=checkpoint.incoming.providerHistory?.assessment?.telemetry?.trends?.[index]?.points?.[point];
+    const pane=view.querySelector('[data-trend-reading]');
+    if(reading?.readingId&&pane?.checkVisibility()&&pane.getBoundingClientRect().top<innerHeight&&pane.getBoundingClientRect().bottom>0){
+      detail.chart={kind:'reported',readingId:reading.readingId};
+      controls.push('incidentChart');
+    }
   }
   if(paper&&['documents','review'].includes(panel)){
     const node=commandDiscussion?.deref();
@@ -2113,6 +2192,7 @@ async function handle(b){
   if(conversation)return;
   if(thinking&&!['silence','clear','ask-side'].includes(b.dataset.act)){note('Wait for the answer or clear the chat.');return}
   const id=b.dataset.act;
+  if(id==='incident-refresh')return refreshIncident(b);
   const replacesQuestion=['private-command','private-run','open-hit','workspace','project','task','related-task','incident','design','feature','relay','scope-set',
     'open','jump-task','choose','recall','clear','project-open','preview-open','session-select','session-new'];
   if(assistantActive()&&query.trim()&&replacesQuestion.includes(id)&&

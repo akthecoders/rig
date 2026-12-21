@@ -3,6 +3,7 @@ import {providerBasis} from './provider-review.ts';
 import {capabilities,classify} from './action-registry.ts';
 import {compareFiles,recoveryPatch} from './delivery/compare-files.ts';
 import {checkoutBasis} from './delivery/basis.ts';
+import {reviewCheckout} from './delivery/checkout-review.ts';
 import {drive,type WorkModels} from './voice-work.ts';
 import {adaptiveFields,adaptiveCapabilities} from './adaptive-operations.ts';
 import {goalReport} from './goals/report.ts';
@@ -15,6 +16,7 @@ import {canDiscover,goalResourceFilter,optionChecks,rankGoalResources} from './g
 import {connectorManifest,discoverGoalNames,readGoalResource} from './lab/manifest.ts';
 import {mapAuthority,projectContext} from './context/index.ts';
 import {compareServices} from './controlled-research.ts';
+import {privateConnectors} from './research-connectors.ts';
 import {parseSelection} from './retrieval/selection.ts';
 import {shortlist,parseResearchAnswer} from './retrieval/shortlist.ts';
 import {research,verifyResearchBasis,type ResearchTurn} from './research.ts';
@@ -307,6 +309,18 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       return !r.lab&&!r.detached&&r.available&&r.authority==='local'?[{id,name:r.name,generation:r.checkoutGeneration}]:[];
     });
   }
+  const researchSources=privateConnectors({
+    settings:()=>!team?workModels?.goalCatalog?.():undefined,issue,resolve,drop:key=>{handles.delete(key)},
+    verify:(turn,contextId,p)=>verifyResearchBasis(db,actor,turn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId))
+  });
+  const activeResearch=new Map<string,{previewId:string;abort:AbortController;turn:ResearchTurn}>();
+  function stopResearch(turnId:string){
+    const old=activeResearch.get(turnId);
+    if(old){
+      activeResearch.delete(turnId);
+      old.abort.abort();
+    }
+  }
   // Reconstruct from the same authorized search before and after inference.
   // The preview handle contains only a digest, never the excerpts or provider reply.
   async function reviewEvidence(op:string,p:string|undefined,a:Data,signal?:AbortSignal){
@@ -316,7 +330,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const turn=resolve(turnId,'research',contextId) as ResearchTurn&{reviewBasis?:string;answerBasis?:string;pendingReview?:string;reviewGeneration?:string};
     if(op==='research.cancel'){
       const previewId=id(a.previewId);
-      if(turn.filter!==p||turn.pendingReview!==previewId)stale();
+      if(turn.filter!==p||turn.reviewGeneration!==previewId||
+         turn.pendingReview!==previewId&&activeResearch.get(turnId)?.previewId!==previewId)stale();
+      stopResearch(turnId);
       handles.delete(previewId);
       delete turn.pendingReview;
       delete turn.reviewGeneration;
@@ -341,6 +357,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     };
     if(op==='research.review'){
       const {preview,basis}=current();
+      stopResearch(turnId);
       if(turn.pendingReview)handles.delete(turn.pendingReview);
       const previewDigest=digest([contextId,turnId,basis,randomUUID()]);
       const previewId=issue('research-review',contextId,{turnId,previewDigest,answering},60_000);
@@ -353,41 +370,59 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     delete turn.pendingReview;
     if(ticket.previewDigest!==a.previewDigest||ticket.answering!==answering)stale();
     const review=current();
+    const flight={previewId:a.previewId,abort:new AbortController(),turn};
+    activeResearch.set(turnId,flight);
+    const outbound=signal?AbortSignal.any([signal,flight.abort.signal]):flight.abort.signal;
     const recheck=()=>{
-      if(turn.reviewGeneration!==a.previewId)stale();
+      if(activeResearch.get(turnId)!==flight||turn.reviewGeneration!==a.previewId)stale();
       current();
     };
-    let rejected=false;
-    if(answering){
-      const reply=await advisor.answer!(review.route,review.input,signal,recheck,raw=>{
-        try{parseResearchAnswer(raw,review.visible,review.preview.question)}
-        catch(e){rejected=true;throw e}
-      }).catch(()=>{
+    try{
+      let rejected=false;
+      if(answering){
+        let parsed:{raw:string;result:ReturnType<typeof parseResearchAnswer>}|undefined;
+        const validate=(raw:string)=>{
+          if(parsed?.raw===raw)return parsed.result;
+          try{
+            const result=parseResearchAnswer(raw,review.visible,review.preview.question);
+            parsed={raw,result};
+            return result;
+          }catch(e){rejected=true;throw e}
+        };
+        const reply=await advisor.answer!(review.route,review.input,outbound,recheck,validate).catch(()=>{
+          recheck();
+          if(rejected)fail(502,'The Chat reply did not cite the reviewed evidence correctly.');
+          fail(503,'Chat could not answer over the reviewed routes. No further request will be made.');
+        });
         recheck();
-        if(rejected)fail(502,'The Chat reply did not cite the reviewed evidence correctly.');
-        fail(503,'Chat could not answer over the reviewed routes. No further request will be made.');
-      });
-      current();
-      if(turn.reviewGeneration!==a.previewId)stale();
-      const target=reply.usedFallback?review.route.fallback:review.route;
-      if(!target||target.model!==reply.model)stale();
-      try{
-        return {version:1,model:reply.model,usedFallback:reply.usedFallback,...parseResearchAnswer(reply.raw,review.visible,review.preview.question)};
-      }catch{fail(502,'The Chat reply did not cite the reviewed evidence correctly.')}
-    }
-    let raw:string;
-    try{raw=await advisor.select(review.route,review.input,signal,recheck,value=>{
-      try{parseSelection(value,review.visible)}
-      catch(e){rejected=true;throw e}
-    })}catch{
+        const target=reply.usedFallback?review.route.fallback:review.route;
+        if(!target||target.model!==reply.model)stale();
+        try{
+          return {version:1,model:reply.model,usedFallback:reply.usedFallback,...validate(reply.raw)};
+        }catch{fail(502,'The Chat reply did not cite the reviewed evidence correctly.')}
+      }
+      let parsed:{raw:string;ordinals:number[]}|undefined;
+      const validate=(raw:string)=>{
+        if(parsed?.raw===raw)return parsed.ordinals;
+        try{
+          const ordinals=parseSelection(raw,review.visible).map(Number);
+          parsed={raw,ordinals};
+          return ordinals;
+        }catch(e){rejected=true;throw e}
+      };
+      let raw:string;
+      try{raw=await advisor.select(review.route,review.input,outbound,recheck,validate)}catch{
+        recheck();
+        if(rejected)fail(502,'Chat did not return a valid evidence selection.');
+        fail(503,'The reviewed Chat route is unavailable. Review the evidence again.');
+      }
       recheck();
-      if(rejected)fail(502,'Chat did not return a valid evidence selection.');
-      fail(503,'The reviewed Chat route is unavailable. Review the evidence again.');
+      try{return {version:1,ordinals:validate(raw)}}
+      catch{fail(502,'Chat did not return a valid evidence selection.')}
+    }finally{
+      // A cancelled send may settle after a replacement review has started.
+      if(activeResearch.get(turnId)===flight)activeResearch.delete(turnId);
     }
-    current();
-    if(turn.reviewGeneration!==a.previewId)stale();
-    try{return {version:1,ordinals:parseSelection(raw,review.visible).map(Number)}}
-    catch{fail(502,'Chat did not return a valid evidence selection.')}
   }
 
   function inspectGoalOptions(p:string,a:Data,rid:string,context:Data,signal?:AbortSignal){
@@ -537,13 +572,19 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(isStagedResearch(previous)||previous?.fictional&&op!=='research.stop')fail(409,'Begin a separate private search.');
       if(op==='research.check'){
         if(!previous||previous.filter!==p)missing();
+        researchSources.current(previous as ResearchTurn);
         verifyResearchBasis(db,actor,previous as ResearchTurn,()=>eligibleResearchProjects(p),key=>mapped(key,contextId));
         return {current:true};
       }
       if(op==='research.review'||op==='research.select'||op==='research.answer'||op==='research.cancel')missing();
       const result:Data=research(db,actor,op,a,p,()=>eligibleResearchProjects(p),
         key=>mapped(key,contextId),previous as Parameters<typeof research>[7],t=>issue('research',contextId,t,15*60_000));
-      if(previous)handles.delete(a.turnId);
+      if(previous){
+        stopResearch(a.turnId);
+        handles.delete(a.turnId);
+      }
+      if(result.turnId&&!team&&workModels?.goalCatalog&&researchSources.available(resolve(result.turnId,'research',contextId) as ResearchTurn))
+        result.canBrowseResources=true;
       if(result.turnId&&!team&&workModels?.research){
         const turn=resolve(result.turnId,'research',contextId);
         const route=workModels.research.route();
@@ -651,6 +692,29 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       if(!canUseFiles(p)||ctx.target!=='checkout')missing();
       const root=db.prepare('SELECT identity,generation FROM root_identity WHERE project_id=?').get(p);
       const git=db.prepare('SELECT identity FROM git_identity WHERE project_id=?').get(p);
+      if(a.selection!==undefined){
+        const local=registry.get(p);
+        if(!root||!git||!local.available||local.root.startsWith('detached:'))missing();
+        const scope={projectId:p,contextId,workItemId:a.workItemId,taskId:a.taskId,sessionId:ctx.sessionId,
+          principalId:actor,root:local.root,rootIdentity:String(root.identity),checkoutGeneration:String(root.generation)};
+        // Supersede the preceding checkout prompt in this client, including
+        // an unused verification after a change of project, task or proof.
+        const owner=resolve(contextId,'context','');
+        return reviewCheckout(op,a,ctx,scope,local.revision,String(git.identity),delivery(db,p,ctx),{
+          issue(type,context,fields,ttl){
+            handles.delete(owner.checkoutReview);
+            return owner.checkoutReview=issue(type,context,fields,ttl);
+          },
+          consume(key,type,context){
+            const permit=resolve(key,type,context);
+            if(key!==owner.checkoutReview)stale();
+            handles.delete(key);
+            delete owner.checkoutReview;
+            return permit;
+          }
+        });
+      }
+      if(a.proofId!==undefined||a.consentId!==undefined||a.verifyId!==undefined||a.readGit!==undefined)stale();
       const {gitHandle,p:local}=registry.evidenceTarget(p,'read_git_revision');
       if(!root||!git||gitHandle===undefined||local.root.startsWith('detached:'))missing();
       ctx.checkoutBasis=checkoutBasis({projectId:p,contextId,workItemId:a.workItemId,taskId:a.taskId,sessionId:ctx.sessionId,
@@ -1186,6 +1250,12 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         ...(answer.selectTask||answer.selectProject||answer.tab||answer.display||answer.focusMode!==undefined?{verifyInClient:true}:{})}};
     }
     if(op==='research.stage')missing();
+    if(op==='research.resources'||op==='research.resourceRead'){
+      if(voiceReceipt||team||!workModels?.goalCatalog)missing();
+      const turn=resolve(a.turnId,'research',a.contextId);
+      if(isStagedResearch(turn)||turn.fictional)missing();
+      return researchSources.request(op,p,a,requestSignal);
+    }
     if(op==='research.review'||op==='research.select'||op==='research.answer'||op==='research.cancel'){
       if(voiceReceipt)missing();
       return reviewEvidence(op,p,a,requestSignal);
@@ -1226,6 +1296,7 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
       }
     }
     if(p&&['project.archive','project.relink','project.delete','sync.link','sync.share'].includes(op)){
+      for(const [key,{turn}] of activeResearch)if(turn.basis.some(project=>project.id===p))stopResearch(key);
       folders.revokeProject(p);reader.clear(p);
       if(watch?.p===p){feed.stop();watch=undefined}
     }
@@ -1656,5 +1727,5 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
     const context=read();
     return {context,recheck(){if(read()!==context)stale()}};
   }
-  return Object.assign(dispatch,{bound,transient,confirmResolution,bindCheckpoint,bindProviderSource,close(){feed.suspend();tracking.close();revisions.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
+  return Object.assign(dispatch,{bound,transient,confirmResolution,bindCheckpoint,bindProviderSource,close(){for(const key of activeResearch.keys())stopResearch(key);feed.suspend();tracking.close();revisions.close();decisions.clear();folders.close();reader.close();plans.close();device?.close()}});
 }

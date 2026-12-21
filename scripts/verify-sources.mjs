@@ -23,14 +23,15 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
     assert.doesNotMatch(body,/Daylist|TODO-17|confidential|history|projectId|workItemId|no-matches|catalog retention/i);
     methods.push(method);
     if(method==='notifications/initialized')return res.writeHead(202).end();
-    const uri='catalog://local/retention',mimeType='text/plain';
+    const uri='catalog://local/retention',roster='catalog://local/roster',mimeType='text/plain';
+    assert.doesNotMatch(body,/Redwood|Sable|Who owns/i);
     const replies={
       initialize:{protocolVersion:'2025-11-25',serverInfo:{name:'lab',version:'1'},capabilities:{resources:{}}},
-      'resources/list':{resources:[{name:'Retention terms',uri,mimeType}]},
+      'resources/list':{resources:[{name:'Retention terms',uri,mimeType},{name:'Redwood ownership',uri:roster,mimeType}]},
       'resources/templates/list':{resourceTemplates:[]},
-      'resources/read':{contents:[{uri,mimeType,text:'Retention terms: 35 days for pick lists.\n<span>untrusted</span>'}]}
+      'resources/read':{contents:[params?.uri===roster?{uri:roster,mimeType,text:'No match here.\n\nRedwood is owned by Sable.'}:{uri,mimeType,text:'Retention terms: 35 days for pick lists.\n<span>untrusted</span>'}]}
     };
-    if(method==='resources/read')assert.equal(params.uri,uri);
+    if(method==='resources/read')assert.ok([uri,roster].includes(params.uri));
     assert.ok(Object.hasOwn(replies,method));
     res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({id,jsonrpc:'2.0',result:replies[method]}));
   });
@@ -148,12 +149,28 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
     const askForm=page.locator('[data-ad-form=research-ask]');
     const chooseScope=askForm.locator('[name=projectScope]');
     const question=async expected=>{
-      await askForm.locator('[name=question]').fill('retention');
+      await askForm.locator('[name=question]').fill(expected?'retention':'Who owns Redwood?');
       const opened=page.waitForResponse(row=>row.url()===origin+'/api/workspace'&&row.request().postDataJSON().op==='research.open');
       await askForm.locator('[type=submit]').click();
       const query=await opened;
       assert.equal(query.request().postDataJSON().projectId,expected);
       assert.ok(query.ok());
+      if(!expected){
+        const sourcesForm=page.locator('[data-ad-form=research-sources]');
+        await sourcesForm.locator('[name=resourceFilter]').fill('Redwood');
+        const before=methods.length;
+        await sourcesForm.locator('[type=submit]').click();
+        await ad('research-discover').waitFor();
+        assert.equal(methods.length,before);
+        await act('research-discover');
+        await act('research-resource-read');
+        const text=page.locator('[data-research-resources] pre');
+        await text.filter({hasText:'Redwood is owned by Sable.'}).waitFor();
+        assert.equal((await text.innerText()).includes('No match here'),false);
+        await act('research-resource-dismiss');
+        assert.equal(await text.count(),0);
+        console.log('Research · Chrome listed only after consent and read one source without sending the question.');
+      }
       await act('research-stop');
     };
     assert.equal(await chooseScope.inputValue(),'project');
@@ -196,6 +213,7 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
       '/goal forget-resource 1','/goal forget-resource confirm','/context-map',
       '/context-map revisions '+order('service')+' '+order('repo')+' '+port+' main watch 20 45',
       '/context-map revisions-apply confirm','/context-map revisions-status','/context-map revisions-stop confirm',
+      '/research Who owns Redwood?','/research sources Redwood','/research discover confirm','/research resource 1 confirm',
       '/delivery change-open '+JSON.stringify({fileIds:[fileId],focus,instruction:'Review limits.'}),'/quit'];
     const client=spawn('./rig',['studio'],{env,cwd:new URL('../',import.meta.url),timeout:20000});
     let output='';
@@ -213,7 +231,8 @@ export async function verifySources({env,origin,key,call,assignment,project,sett
     assert.equal((await call('goal.get',ref)).resources,undefined);
     assert.equal((await call('work.get',{workItemId,taskId})).sessions.length,2);
     assert.equal(revisions,2);
-    assert.equal(methods.filter(m=>m==='resources/read').length,2);
+    assert.match(output,/Redwood is owned by Sable/);
+    assert.equal(methods.filter(m=>m==='resources/read').length,4);
     console.log('Studio · Same original intake, one explicit resource read, local removal, and one watched revision preview.');
   }catch(error){
     if(page&&!page.isClosed())console.error('Workspace responses',notices,'·',await page.locator('.ad-banner').first().textContent({timeout:300}).catch(()=>''));

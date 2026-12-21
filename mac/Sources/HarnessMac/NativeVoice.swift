@@ -998,11 +998,15 @@ final class NativeVoice {
         return true
     }
 
-    func reply(_ answer:String, allowInterruption:Bool = true) {
+    typealias TrendCheck = @MainActor () async throws -> Void
+
+    func reply(_ answer:String, allowInterruption:Bool = true, verifyTrend:TrendCheck? = nil) {
         guard conversing else { return }
-        play(answer,continueConversation:true, allowInterruption:allowInterruption)
+        play(answer,continueConversation:true, allowInterruption:allowInterruption,verifyTrend:verifyTrend)
     }
-    func read(_ answer:String) { play(answer,continueConversation:false) }
+    func read(_ answer:String, verifyTrend:TrendCheck? = nil) {
+        play(answer,continueConversation:false,verifyTrend:verifyTrend)
+    }
     private func closeReplyInput() {
         guard let replyPlayer else { return }
         replyPlayer.stop()
@@ -1217,7 +1221,7 @@ final class NativeVoice {
         return parts.isEmpty ? nil : parts
     }
 
-    private func play(_ answer:String,continueConversation:Bool, allowInterruption:Bool = true) {
+    private func play(_ answer:String,continueConversation:Bool, allowInterruption:Bool = true, verifyTrend:TrendCheck? = nil) {
         guard canSpeak, !answer.isEmpty, NSApp.isActive else {return}
         if continueConversation { stopAudio() } else { cancel() }
         let token = generation
@@ -1229,6 +1233,7 @@ final class NativeVoice {
                 guard let parts = Self.speechParts(answer,local:self.speakLocal) else { throw VoiceIssue.output }
                 @MainActor func checkOwner() throws {
                     guard !Task.isCancelled, self.generation == token, self.revision == modelRevision,
+                          verifyTrend == nil || (self.audioLocal && self.speakLocal),
                           self.canSpeak, NSApp.isActive, !continueConversation || self.conversing
                     else { throw CancellationError() }
                 }
@@ -1239,6 +1244,12 @@ final class NativeVoice {
                     let request = try JSONEncoder().encode(["text":part])
                     let data = try await Bridge.transport(request,voice:"speak",revision:modelRevision)
                     try checkOwner()
+                    // A refresh, a moved panel or a changed source during
+                    // local synthesis must stop playback before it starts.
+                    if let verifyTrend {
+                        try await verifyTrend()
+                        try checkOwner()
+                    }
                     if continueConversation,allowInterruption,try await self.playWithInterruptions(data,token:token,revision:modelRevision,final:final) {
                         if final || self.recording { return }
                         continue

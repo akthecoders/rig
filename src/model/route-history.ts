@@ -1,13 +1,25 @@
 import type {Assignment,ProviderIdentity} from './routes.ts';
 import type {Role} from './route-policy.ts';
+import type {TransportTiming} from './transport.ts';
 
 type Outcome='succeeded'|'failed'|'timed_out';
-type Details={identity:ProviderIdentity;usedFallback:boolean;validated:boolean;rejected:boolean;pinFailure:boolean;requestStarted:number};
-type Sample=Omit<Details,'requestStarted'>&{outcome:Outcome;elapsedMs:number;requestMs:number;at:number;monotonic:number};
+type Details={identity:ProviderIdentity;usedFallback:boolean;validated:boolean;rejected:boolean;pinFailure:boolean;
+  requestStarted:number;timing?:TransportTiming};
+type Sample=Omit<Details,'requestStarted'|'timing'>&ReturnType<typeof phases>&{
+  outcome:Outcome;elapsedMs:number;requestMs:number;at:number;monotonic:number};
 type Series={role:Role;via:Role;assignment:Assignment;samples:Sample[]};
 const age=24*60*60*1000;
 const identity=(role:Role,via:Role,a:Assignment)=>JSON.stringify([role,via,a.provider,a.model,a.voice??null,
   a.pin?.reportedModel??null,a.pin?.deploymentRevision??null]);
+
+// Round boundaries on the attempt clock so summed phases cannot exceed the
+// measured attempt. A missing boundary (including on-device) is unknown.
+function phases(started:number,finished:number,marks?:TransportTiming){
+  const delta=(from?:number,to?:number)=>from!==undefined&&to!==undefined&&
+    started<=from&&from<=to&&to<=finished?Math.ceil(to-started)-Math.ceil(from-started):null;
+  return {headerWaitMs:delta(marks?.sent,marks?.headers),bodyMs:delta(marks?.headers,marks?.body),
+    validationMs:delta(marks?.body,finished)};
+}
 
 function identityChanges(recent:Sample[]){
   let changes=0,model:string|null=null,revision:string|null=null;
@@ -32,6 +44,7 @@ export function routeHistory(){
     const monotonic=performance.now();
     if(row.samples.length>=32)row.samples.shift();
     row.samples.push({outcome,elapsedMs:Math.max(0,Math.ceil(monotonic-started)),at:Date.now(),monotonic,
+      ...phases(started,monotonic,details?.timing),
       identity:details?{...details.identity}:{reportedModel:null,deploymentRevision:null},
       requestMs:Math.max(0,Math.ceil(monotonic-(details?.requestStarted??started))),
       usedFallback:!!details?.usedFallback,validated:!!details?.validated&&outcome==='succeeded',
@@ -49,14 +62,23 @@ export function routeHistory(){
       const medianSuccessMs=!n?null:n%2?elapsed[middle]:Math.round((elapsed[middle-1]+elapsed[middle])/2);
       // Only a caller that validated the final output can contribute this
       // timing. Include time spent on the primary before a successful backup.
-      const validated=recent.filter(s=>s.validated).map(s=>s.requestMs).sort((a,b)=>a-b);
+      const accepted=recent.filter(s=>s.validated);
+      const validated=accepted.map(s=>s.requestMs).sort((a,b)=>a-b);
       const percentile=(fraction:number)=>validated[Math.ceil(validated.length*fraction)-1]??null;
+      // Each phase describes this assignment's attempt only. Never fold a
+      // previous route's wait into a successful backup's header timing.
+      const p95=(field:keyof ReturnType<typeof phases>)=>{
+        const values=accepted.map(s=>s[field]).filter(ms=>ms!==null).sort((a,b)=>a-b);
+        return values[Math.ceil(values.length*.95)-1]??null;
+      };
       return [{role,via,assignment:structuredClone(assignment),count:recent.length,succeeded:n,failed:recent.length-n,
         timedOut:recent.filter(s=>s.outcome==='timed_out').length,medianSuccessMs,lastAt:last.at,
         identity:{...last.identity},identityChanges:identityChanges(recent),pinFailures:recent.filter(s=>s.pinFailure).length,
         validated:validated.length,rejected:recent.filter(s=>s.rejected).length,lastValidated:last.validated,
         fallbackAttempts:recent.filter(s=>s.usedFallback).length,lastUsedFallback:last.usedFallback,
         p50ValidatedMs:percentile(.5),p95ValidatedMs:percentile(.95),
+        lastHeaderWaitMs:last.headerWaitMs,lastBodyMs:last.bodyMs,lastValidationMs:last.validationMs,
+        p95HeaderWaitMs:p95('headerWaitMs'),p95BodyMs:p95('bodyMs'),p95ValidationMs:p95('validationMs'),
         lastOutcome:last.outcome,lastElapsedMs:last.elapsedMs}];
     });
   }

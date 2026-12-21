@@ -57,6 +57,9 @@ rig.checkpoint.evidenceSuggestion = @view preference.list work.get
 rig.checkpoint.nextStepSuggestion = @view preference.list work.get
 rig.checkpoint.dismissNextStep = preference.dismiss preference.list work.get
 rig.preferences.nextStepLearning = @form preference.configure
+rig.research.reviewResources rig.research.listResources = research.resources research.check
+rig.research.readResource = research.resourceRead research.check
+rig.research.clearResources = @view
 rig.research.answer rig.research.shortlist = research.review research.check
 rig.research.sendAnswer = @provider research.answer research.check
 rig.research.sendSelection = @provider research.select research.check
@@ -88,6 +91,11 @@ rig.delivery.reversalStatus = delivery.reversalStatus delivery.get delivery.list
 rig.delivery.patchForward rig.delivery.patchReverse = delivery.patch
 rig.delivery.patchSave = @patchCopy delivery.patch delivery.recoveryPatch
 rig.delivery.finishPartial rig.delivery.reversePartial = delivery.recoveryPatch
+rig.delivery.checkoutConsent rig.delivery.checkoutRead = delivery.checkoutPreview
+rig.delivery.checkoutVerify = delivery.checkoutVerify
+rig.delivery.checkoutDismiss = @view
+rig.delivery.correlation = @view
+rig.delivery.correlate = delivery.correlate
 rig.delivery.compareFiles rig.delivery.compareConfirm = delivery.compareFiles
 rig.delivery.designList = delivery.designList
 rig.delivery.designRead = delivery.designRead
@@ -103,7 +111,8 @@ rig.voiceWork.end = @playback assistant.endDrive
 rig.voiceWork.openProposal = @playback assistant.endDrive project.get delivery.changeOpen delivery.changePreview
 rig.workspace.actOnce rig.workspace.guideOnce rig.fixture.replay.confirm = guide.authorize
 rig.fixture.replay.service.\(replacement.rawValue) = @form
-rig.incident.intake rig.incident.providerHistory rig.imported.page = @view
+rig.incident.intake rig.incident.providerHistory rig.incident.trends rig.imported.page = @view
+rig.incident.refresh = work.get project.get
 rig.imported.recheck = guide.template.list
 rig.imported.voice = @view
 rig.imported.voice.record rig.imported.voice.finish = @playback guide.template.list
@@ -131,6 +140,7 @@ private-run = assistant.command assistant.commandConfirm @provider
 settings providers = @view @provider
 project = project.add
 feature task incident design = project.add work.create task.create
+incident-refresh = work.get
 related-task = task.create project.list work.list session.open session.resume work.get
 directory = @managed
 launch-project project-open scope-set = project.list inbox.list home.save
@@ -189,6 +199,9 @@ evidence-keep preference-apply = assistant.keep
 preference-configure = preference.configure
 preference-dismiss = preference.dismiss
 preference-dismiss-next-step = preference.list preference.dismiss work.get
+research-sources research-discover = research.resources research.check
+research-resource-read = research.resourceRead research.check
+research-resource-dismiss research-resource-cancel = @view
 research-answer = research.review research.check
 research-answer-confirm = @provider research.answer research.check
 research-review = research.review research.check
@@ -281,6 +294,9 @@ delivery-patch-forward delivery-patch-reverse = delivery.patch
 delivery-patch-download = @patchCopy delivery.patch delivery.recoveryPatch
 delivery-finish-partial delivery-reverse-partial = delivery.recoveryPatch
 delivery-patch-close delivery-compare-close = @view
+delivery-git-open delivery-git-confirm = delivery.checkoutPreview
+delivery-git-recheck = delivery.checkoutVerify
+delivery-git-close = @view
 delivery-compare-files delivery-compare-confirm = delivery.compareFiles
 delivery-save = delivery.prepare delivery.update
 delivery-manifest = delivery.manifest
@@ -378,7 +394,7 @@ group('Studio',`
 /projects /project = project.list
 /new = work.create task.create
 /related = project.get task.create work.list session.open work.get flow.list
-/task = work.get
+/task /signals = work.get
 /open /resume = session.open session.resume
 /brief = assistant.brief
 /ask = assistant.route
@@ -438,8 +454,8 @@ group('Studio',`
 /graph = graph.detail graph.neighbors
 /impact = impact.preview impact.start impact.get impact.cancel
 /deliveries = delivery.list
-/delivery = @provider @patchCopy work.get delivery.review delivery.patch delivery.compareFiles delivery.recoveryPatch delivery.runnerPacket delivery.runnerReconcile delivery.runnerSave delivery.correlate delivery.reversalPreview delivery.reversalReview delivery.reversalApply delivery.reversalStatus delivery.designList delivery.designRead delivery.changeOpen delivery.changeSuggest delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSuggest delivery.repairSave
-/research = @provider research.open research.ask research.widen research.stop research.compare research.review research.cancel research.select research.answer
+/delivery = @provider @patchCopy work.get delivery.checkoutPreview delivery.checkoutVerify delivery.review delivery.patch delivery.compareFiles delivery.recoveryPatch delivery.runnerPacket delivery.runnerReconcile delivery.runnerSave delivery.correlate delivery.reversalPreview delivery.reversalReview delivery.reversalApply delivery.reversalStatus delivery.designList delivery.designRead delivery.changeOpen delivery.changeSuggest delivery.changePreview delivery.changeSave delivery.tapPreview delivery.tapSave delivery.get delivery.manifest delivery.simulate delivery.assessChecks delivery.repairPreview delivery.repairSuggest delivery.repairSave
+/research = @provider research.resources research.resourceRead research.open research.ask research.widen research.stop research.compare research.review research.cancel research.select research.answer
 /proposal-files /files = file.list
 /file /file-text = file.open
 /file-compare = work.get file.open file.diff
@@ -500,7 +516,10 @@ export function clientBinding(client:string,path:string,name:string){
 // share the enclosing component's scope. Each reviewed source file must be
 // explicitly assigned a purpose. Runtime permissions still belong to the RPC.
 const componentPolicies=[
-  ['AdaptiveDelivery.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
+  ['IncidentTrends.swift','Inspect or refresh reported metric windows','current local intake and project revision','refresh the existing intake or reopen the selected item'],
+  ['ResearchResources.swift','Review configured connectors or read one selected resource','current private search and explicit one-use catalog and read permissions','discard the excerpt and review the current endpoints again'],
+  ['SelectedCheckout.swift','Read the reviewed paths and required Git data once','private reviewed patch with current checkout and fresh consent','review paths and Git metadata again for each new comparison'],
+  ['AdaptiveDelivery.swift AdaptiveReversal.swift AdaptiveCoordinatedChange.swift ChangeLineRanges.swift DeliveryCorrelation.swift','Review a private patch and reconcile supplied delivery observations','private task, selected snapshots and explicitly reviewed Code route','check the delivery revision or reconciliation status'],
   ['AdaptiveMap.swift','Explore project sources and review bounded revision observations','authorized snapshots, local source grants, selected loopback bridge and reviewed Chat evidence','recheck source revisions and review excerpts before a new selection'],
   ['AdaptiveSkills.swift adaptive-knowledge.js','Inspect private evidence and reviewed procedures','current actor, authorized source revisions and explicitly reviewed loopback Chat','repeat the scoped search or refresh the skill'],
   ['AdaptiveWorkspace.swift GoalCriteriaEditor.swift adaptive-change.js adaptive-work.js adaptive.js studio-adaptive.ts','Review goals, selected MCP text, context sources, skills and deliveries','selected project, work session, reviewed local resource or provider input','reopen the selected item and reconcile its revision'],

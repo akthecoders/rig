@@ -387,3 +387,50 @@ test('model pins fail closed and only validated replies influence alternatives a
   await started.promise;stop.abort();await assert.rejects(pending);later.resolve(true);
   assert.deepEqual(history().observations.filter(o=>!o.assignment.pin).map(o=>o.count),[2]);
 });
+
+test('a contradictory header stops a stalled body without fallback, and valid body identity measures all three phases',async t=>{
+  const dir=mkdtempSync('/tmp/rig-transport-'),router=modelRoutes(false,dir);
+  const calls:string[]=[];
+  const server=createServer(async(req,res)=>{
+    for await(const _ of req){}
+    calls.push(req.url!);
+    res.setHeader('Content-Type','application/json');
+    res.setHeader('Rig-Deployment-Revision','blue-1');
+    if(calls.length===1){
+      res.setHeader('Rig-Model','wrong');
+      res.flushHeaders();
+      return;
+    }
+    if(calls.length===3)res.setHeader('Rig-Model','correct');
+    res.end(JSON.stringify({text:'fixture',model:calls.length===3?'wrong':'correct'}));
+  });
+  t.after(()=>{router.close();server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const providers=['writer','spare'].map(id=>({id,kind:'gateway',label:id,url:'http://127.0.0.1:'+addr.port+'/'+id}));
+  const {config,revision}=router.settings();
+  const pin={reportedModel:'correct',deploymentRevision:'blue-1'};
+  router.configure({revision,config:{...config,providers,routes:{...config.routes,chat:{provider:'writer',model:'alias',pin}},
+    fallbacks:{chat:{provider:'spare',model:'second'}}},active:['writer','spare'],tokens:{}});
+  const run=()=>router.runTracked('chat',{text:'fixture'},async()=>assert.fail(),AbortSignal.timeout(3000),undefined,
+    async()=>{await new Promise(r=>setTimeout(r,8));return true});
+  const observation=()=>router.settings().routeHistory.observations.find(row=>row.assignment.provider==='writer')!;
+  await assert.rejects(run());
+  const failed=observation();
+  assert.equal(failed.pinFailures,1);
+  assert.equal(typeof failed.lastHeaderWaitMs,'number');
+  assert.equal(failed.lastBodyMs,null);
+  assert.equal(failed.lastValidationMs,null);
+  assert.equal(failed.p95HeaderWaitMs,null);
+  assert.deepEqual((await run()).identity,pin);
+  const passed=observation();
+  const {p95HeaderWaitMs:headers,p95BodyMs:body,p95ValidationMs:validation}=passed;
+  assert.ok(headers!==null&&headers>=0&&body!==null&&body>=0&&validation!==null&&validation>0);
+  assert.ok(headers+body+validation<=passed.lastElapsedMs);
+  await assert.rejects(run());
+  assert.equal(observation().pinFailures,2);
+  assert.equal(observation().validated,1);
+  assert.equal(observation().p95ValidationMs,validation);
+  assert.equal(calls.length,3);
+  assert.ok(calls.every(call=>call.startsWith('/writer')));
+});

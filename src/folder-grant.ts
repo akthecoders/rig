@@ -23,6 +23,7 @@ export type FolderScope = {
 type Native = {
   ready(fd: number): boolean;
   openEntry(root: number, path: string, directory: boolean, readContents: boolean): number;
+  exactPath?(root: number, child: number, path: string): boolean;
   names(fd: number): {names: Buffer[]; truncated: boolean};
 };
 type Entry = {entryId: string; parentId: string | null; path: string; directory: boolean; stamp: string};
@@ -35,6 +36,7 @@ type Grant = {
   entries: Map<string, Entry>;
   paths: Map<string, string>;
   previews: Map<string, {entryId: string; version: string}>;
+  exact?: boolean;
 };
 
 const LIVE_MS = 5 * 60 * 1000;
@@ -101,6 +103,10 @@ function entryWithFd<T>(native: Native, grant: Grant, path: string, directory: b
     return folderMissing();
   }
   try {
+    if (grant.exact && path) {
+      if (!native.exactPath) return folderUnsupported();
+      if (!native.exactPath(grant.root, fd, path)) stale();
+    }
     return action(fd, fstatSync(fd, {bigint: true}));
   } finally {
     closeSync(fd);
@@ -206,6 +212,7 @@ export function createFolderGrants() {
 
   function list(scope: FolderScope, a: {grantId?: unknown; directoryId?: unknown}) {
     const {grantId, grant} = authorized(scope, a.grantId), helper = native!;
+    if (grant.exact) return folderMissing();
     const parent = choose(grant, a.directoryId ?? grant.rootDirectoryId, true);
     checkAncestors(grant, parent);
     const snapshot = entryWithFd(helper, grant, parent.path, true, false, (fd, stat) => {
@@ -301,6 +308,7 @@ export function createFolderGrants() {
 
   function preview(scope: FolderScope, a: {grantId?: unknown; entryId?: unknown}) {
     const {grantId, grant} = authorized(scope, a.grantId);
+    if (grant.exact) return folderMissing();
     const entry = choose(grant, a.entryId, false);
     const result = read(grantId, grant, entry);
     for (const [previewId, prior] of grant.previews) {
@@ -339,6 +347,46 @@ export function createFolderGrants() {
     for (const grantId of grants.keys()) remove(grantId);
   }
 
+  // Internal, one selection on an unused private grant. Open only prefixes
+  // of the reviewed paths. The normal selected() read below then checks
+  // every recorded ancestor, file stamp and exact spelling again.
+  function exactPaths(scope: FolderScope, grantId: string, paths: readonly string[]) {
+    const {grant} = authorized(scope, grantId);
+    if (!native?.exactPath) return folderUnsupported();
+    if (grant.exact || grant.entries.size !== 1 || !paths.length || paths.length > 10) stale();
+    const helper = native;
+    grant.exact = true;
+    const deadline = performance.now() + 4000;
+    const names = new Map<string, string>();
+    const selected = new Set<string>();
+    return paths.map(name => {
+      if (!eligibleName(name) || selected.has(name)) stale();
+      selected.add(name);
+      const parts = name.split('/');
+      let parentId = grant.rootDirectoryId, path = '';
+      const ancestors: string[] = [];
+      for (const [index, part] of parts.entries()) {
+        if (performance.now() >= deadline) stale();
+        path = path ? path + '/' + part : part;
+        const key = path.normalize('NFKC').toLowerCase();
+        if (!eligibleName(path) || names.has(key) && names.get(key) !== path) stale();
+        names.set(key, path);
+        if (names.size > 128) fail(413, 'Choose fewer or shallower checkout paths.');
+        const directory = index < parts.length - 1;
+        const stamp = entryWithFd(helper, grant, path, directory, false, (_fd, stat) => {
+          if (!directory && stat.size > MAX_BYTES) return fileUnsupported();
+          return directory ? nodeIdentity(stat) : fileStamp(stat);
+        });
+        const prior = grant.paths.get(path);
+        const entryId = alias(grant, parentId, path, directory, stamp);
+        if (!entryId || prior && prior !== entryId) stale();
+        if (directory) ancestors.push(stamp);
+        parentId = entryId;
+      }
+      return {entryId: parentId, ancestry: digest(ancestors)};
+    });
+  }
+
   // For an already confirmed batch selection. Do not issue unused individual
   // import tokens. The same entry stamps and content filters apply.
   function selected(scope:FolderScope,a:{grantId:string;entryId:string}){
@@ -349,5 +397,5 @@ export function createFolderGrants() {
     // when the underlying file is identical. Never export the file stamp.
     return {...result,observation:digest([entry.path,entry.stamp,result.text])};
   }
-  return {grant, list, preview, selected, prepareImport, revoke, revokeProject, close};
+  return {grant, list, preview, selected, exactPaths, prepareImport, revoke, revokeProject, close};
 }

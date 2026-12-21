@@ -339,6 +339,88 @@ async function shortlistAction(s,action,call){
   throw Error('Review the current request before sending.');
 }
 
+function researchSources(s,{btn,field,submit,esc}){
+  if(s.research.canBrowseResources!==true||s.shortlist?.preview)return '';
+  const review=s.researchResource;
+  const endpoint=item=>`<bdi>${esc(item.source)}</bdi> · ${esc(item.protocol)} · <code>${esc(item.endpoint)}</code>`;
+  const entry=item=>`<strong><bdi>${esc(item.name)}</bdi></strong> · ${esc(item.mimeType)}<br>${endpoint(item)}`;
+  const quote=review?.passages;
+  const panel=!review?'':quote?`
+    <h4>Unverified source text</h4>
+    <p class="ad-wrap">${entry(review)}</p>
+    <small>Read once · ${esc(new Date(review.observedAt).toISOString())}</small>
+    <p class="ad-wrap">Stamp · <code>${esc(review.stamp)}</code></p>
+    <p>${review.status==='matched'?'Matching excerpts for inspection.':review.status==='limited'?
+      'No excerpts could be shown within the reading limits.':'No matching passage in this resource.'}
+      ${review.limited?'Coverage is limited. Some text may be missing.':''}</p>
+    ${quote.map(row=>`<article><small>${row.endLine===row.line?'Line '+row.line:'Lines '+row.line+'–'+row.endLine}</small>
+      <pre class="ad-wrap" dir="auto">${esc(row.text)}</pre></article>`).join('')}
+    <p>Permission consumed. These excerpts stay out of saved work, Chat and follow-up questions.</p>`:
+    review.resources?`<h4>Choose one text resource</h4>
+      <p>Rig rechecks the catalog and requests the selected resource once. Its contents are untrusted.</p>
+      ${review.resources.map((row,i)=>`<article class="ad-card ad-fields">
+        <p class="ad-wrap">${entry(row)}</p>
+        <div class="ad-actions">${btn('research-resource-read','Read '+row.name+' once',{id:String(i)})}</div>
+      </article>`).join('')||'<p>No matching text resources. Change or clear the filter to try again.</p>'}
+      ${review.omittedResources?`<p>${review.omittedResources} additional resources omitted. Narrow the filter and review again.</p>`:''}`:
+    `<h4>Review configured sources</h4>
+      <ul>${review.sources.map(row=>`<li class="ad-wrap">${endpoint(row)}</li>`).join('')}</ul>
+      <p>Allow these endpoints to list names and metadata once. No resource contents or tools are requested.</p>
+      ${btn('research-discover','List names once')}`;
+  return `<form class="ad-card ad-fields" data-ad-form="research-sources">
+    <h4>Check a connected source</h4>
+    <p>Rig matches this question and any filter on this device. Connectors receive neither. Excerpts are for private inspection only.</p>
+    ${field('resourceFilter','Filter by title or source (optional)',s.researchFilter??'','maxlength="96" autocomplete="off" spellcheck="false"')}
+    <div class="ad-actions">${submit('Review sources')}
+      <span hidden data-resource-stop>${btn('research-resource-cancel','Cancel request')}</span></div>
+    ${review?`<section data-research-resources class="ad-fields" tabindex="-1">
+      ${panel}<small>Expires ${esc(new Date(review.expiresAt).toISOString())}</small>
+      <div class="ad-actions">${btn('research-resource-dismiss','Dismiss')}</div></section>`:''}
+  </form>`;
+}
+
+const resourceFields=['source','endpoint','protocol'];
+const sameResource=(a,b,fields)=>fields.every(key=>a?.[key]===b?.[key]);
+const token=value=>typeof value==='string'&&!!value.trim();
+async function resourceAction(s,action,id,form,call){
+  const turn=s.research,review=s.researchResource,filter=form.get('resourceFilter').trim();
+  delete s.researchResource;
+  const stale=()=>{throw Error('The source review changed or expired. Review the sources again.')};
+  if(!turn?.canBrowseResources||!turn.turnId)stale();
+  if(filter&&(filter.length>96||!/^[\p{L}\p{N} ._-]+$/u.test(filter)||!/[\p{L}\p{N}]/u.test(filter)))
+    throw Error('Use up to 96 characters with at least one letter or number. Spaces, dots, hyphens and underscores are allowed.');
+  const discover=action==='research-discover',read=action==='research-resource-read';
+  const {turnId}=turn;
+  const fresh=record=>record?.version===1&&record.turnId===turnId&&Number.isSafeInteger(record.expiresAt)&&
+    record.expiresAt>Date.now()&&record.expiresAt<=8640000000000000;
+  if((discover||read)&&(!fresh(review)||review.filter!==filter))stale();
+  const selected=read?review.resources?.[Number(id)]:undefined;
+  if(discover&&!token(review.connectorToken)||read&&(!selected||String(Number(id))!==id||!token(selected.resourceToken)))stale();
+  const result=await call(read?'research.resourceRead':'research.resources',{turnId,...(filter&&{resourceFilter:filter}),
+    ...(discover&&{connectorToken:review.connectorToken}),...(read&&{resourceToken:selected.resourceToken})});
+  if(s.research!==turn||!fresh(result)||(discover||read)&&!fresh(review))stale();
+  if(read){
+    const {status,passages,limited,observedAt,stamp}=result;
+    if(!sameResource(selected,result,[...resourceFields,'name','mimeType'])||!Number.isSafeInteger(observedAt)||
+      observedAt<1||observedAt>result.expiresAt||typeof stamp!=='string'||!/^[0-9a-f]{64}$/.test(stamp)||typeof limited!=='boolean'||
+      status==='limited'&&!limited||status==='no_match'&&limited||
+      !['matched','no_match','limited'].includes(status)||!Array.isArray(passages)||passages.length>5||
+      (status==='matched')!==!!passages.length||passages.some(p=>!Number.isSafeInteger(p?.line)||p.line<1||
+        !Number.isSafeInteger(p.endLine)||p.endLine<p.line||!token(p.text)||p.text.length>320))stale();
+  }else{
+    const {sources,resources,connectorToken,omittedResources}=result;
+    if(result.passages!==undefined||!Array.isArray(sources)||!sources.length||sources.length>8||sources.some(item=>!token(item?.source)||
+      !['current','legacy'].includes(item.protocol)||!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}\/mcp$/.test(item.endpoint))||
+      new Set(sources.map(item=>item.source)).size!==sources.length||!discover&&(!token(connectorToken)||resources))stale();
+    if(discover&&(sources.length!==review.sources.length||sources.some((row,i)=>!sameResource(row,review.sources[i],resourceFields))||
+      !Array.isArray(resources)||resources.length>32||!Number.isSafeInteger(omittedResources)||omittedResources<0||
+      resources.some(item=>!token(item?.name)||!token(item.resourceToken)||!['text/plain','text/markdown','application/json'].includes(item.mimeType)||
+        !sources.some(row=>sameResource(row,item,resourceFields)))||new Set(resources.map(item=>item.resourceToken)).size!==resources.length||
+      new Set(resources.map(item=>JSON.stringify([item.source,item.name]))).size!==resources.length))stale();
+  }
+  s.researchResource={...result,filter};
+}
+
 function researchView(s,t){
   const {esc,btn,area,select,submit}=t;
   const result=s.research,comparison=s.comparison;
@@ -352,6 +434,7 @@ function researchView(s,t){
       ${result.answer?.kind==='passage'&&result.results.length?`<blockquote>${esc(result.answer.text)}</blockquote><small>From evidence ${esc(result.answer.citations.join(', '))}</small>`:
         result.answer?.kind==='abstain'&&!s.shortlist?.answer?'<strong>No supported answer yet</strong>':''}
       <small>${esc(result.checked.join(' · '))}${result.truncated?' · Bounded results':''}</small></div>
+      ${researchSources(s,t)}
       <div class="ad-cards">${result.results.map((hit,index)=>{
         const suggested=s.shortlist?.ordinals?.includes(index+1);
         return `<article class="ad-card${suggested?' ad-accent':''}">
@@ -402,6 +485,7 @@ export async function knowledgeAction(pane,s,action,id,form,call,t,binding){
       s.researchScope=s.researchLabel?'project':'all';
       return;
     }
+    if(['research-sources','research-discover','research-resource-read'].includes(action))return resourceAction(s,action,id,form,call);
     if(['research-review','research-select','research-answer','research-answer-confirm','research-cancel'].includes(action))return shortlistAction(s,action,call);
     if(action==='research-ask'){
       const question=form.get('question'),mode=form.get('mode');

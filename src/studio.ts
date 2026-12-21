@@ -6,6 +6,7 @@ import {describe,type Block} from './documents/model.ts';
 import {adaptiveFields} from './adaptive-operations.ts';
 import {adaptiveCapability,adaptiveHelp,isAdaptiveCommand,studioAdaptive} from './studio-adaptive.ts';
 import {studioJourney} from './studio-journey.ts';
+import {trendRows,trendDetail,trendShape} from './incident-trends.ts';
 import {localVoice} from './voice-client.ts';
 import {fileHelp,isFileCommand,studioFiles} from './studio-files.ts';
 import {interactive,plain,terminal,type Line,type Action,type View} from './studio-terminal.ts';
@@ -27,6 +28,7 @@ const help=[
   'Switch       /work   /work N to resume   /open N for a new session   /build (features)   /page (incidents)   /doc (designs)',
   'Recovery     /pending   /fence REQUEST_ID    (cancel a local edit with unknown outcome)',
   'Work         /projects   /new PROJECT_NUMBER local|feature|design|incident TITLE   /resume N',
+  'Monitoring   /signals [latency|errors|queue] [seconds]   Review reported metric windows in this intake session',
   'Related      /related OBJECTIVE   Create and open a private task under the current work item',
   'Checkpoint   /note TEXT   /blocker TEXT   /save   /refresh   /drafts',
   'Drafts       /checkpoint-drafts [N]   /document-drafts [N]',
@@ -103,7 +105,7 @@ export async function studio(){
   const adaptive=studioAdaptive(async(operation,input={},researchProject,signal)=>{
     if(operation==='document.create'&&adaptiveEnabled('adaptiveGoals.v1'))return scoped(operation,input);
     if(!adaptiveEnabled(adaptiveCapability(operation)))throw Error('This profile does not provide that operation.');
-    if(operation.startsWith('research.'))return ask(operation,input,researchProject);
+    if(operation.startsWith('research.'))return ask(operation,input,researchProject,signal);
     const fields=adaptiveFields[operation].split(' ');
     if(fields.includes('taskId')){
       if(fields.includes('expectedTaskRevision')&&input.expectedTaskRevision===undefined)
@@ -344,6 +346,7 @@ export async function studio(){
       const history=checkpoint.incoming.providerHistory;
       if(match&&history?.assessment){
         say('Latest provider assessment',history.assessment.summary);
+        if(history.assessment.telemetry?.trends?.length)say('Reported trends · /signals   /signals latency 60');
         for(const item of history.assessment.telemetry?.timeline??[])say(item.at,'·',item.kind,'·',item.freshness,'·',item.summary);
         say('Handoff',history.assessment.handoff);
         for(const gap of history.assessment.gaps)say('Still unknown',gap);
@@ -475,7 +478,7 @@ export async function studio(){
   const commandStream=randomUUID();
   let commandPanel='checkpoint',lastChart:Data|undefined;
   function terminalPanels(){
-    return ['checkpoint',...(relay()&&task?.kind==='incident'?['signals']:[]),'documents',...(fileCapability()?['files']:[]),
+    return ['checkpoint',...(task?.kind==='incident'&&(relay()||privateProjectFor()&&checkpoint.incoming?.sessionId===sessionId)?['signals']:[]),'documents',...(fileCapability()?['files']:[]),
       'activity',...(fileCapability()?['sources']:[]),...(proposalCapability()?['plan']:[])];
   }
   function leaveDocument(){
@@ -593,7 +596,7 @@ export async function studio(){
     if(cmd==='/help'||cmd==='?'){
       if(adaptiveProject()&&['adaptiveGoals.v1','projectContext.v1','research.v1','skills.v1','delivery.v1'].some(adaptiveEnabled))
         adaptiveHelp.forEach(s=>say(s));
-      else if(adaptiveEnabled('research.v1'))say('Research     /research QUESTION   /research follow QUESTION   /adaptive');
+      else if(adaptiveEnabled('research.v1'))say('Research     /research QUESTION   /research follow QUESTION   /research sources [FILTER]   /adaptive');
       help.forEach(s=>say(s));
       if(task?.kind==='incident')say('Incident     /message TEXT   (private, unsent)');
       if(relay()){
@@ -668,7 +671,7 @@ export async function studio(){
         if(!items.length)say('No saved source snapshots.');
         return;
       }
-      const destination=new Map([['documents','/docs'],['files','/files'],['checkpoint','/task'],['signals','/read'],['plan','/journey']]).get(panel);
+      const destination=new Map([['documents','/docs'],['files','/files'],['checkpoint','/task'],['signals',relay()?'/read':'/signals'],['plan','/journey']]).get(panel);
       if(!destination)throw Error('Choose a Studio destination.');
       await command(destination);
       if(panel!=='files')leaveDocument();
@@ -1043,6 +1046,26 @@ export async function studio(){
       if(!draft)throw Error('No checkpoint draft in this session.');
       await scoped('work.save',{draftId:draft.draftId,draftRevision:draft.revision,expectedRevision:checkpoint.checkpointRevision});return refresh();
     }
+    if(cmd==='/signals'){
+      const choice=/^(?:(latency|errors|queue)(?: ([1-9]\d{0,3}))?)?$/.exec(arg);
+      if(!choice)throw Error('Use /signals [latency|errors|queue] [seconds].');
+      if(task?.kind!=='incident'||!privateProjectFor())throw Error('Open a private incident intake session first.');
+      const incoming=(await scoped('work.get')).incoming;
+      if(!incoming||incoming.sessionId!==sessionId)throw Error('Open the original incident intake session to review readings.');
+      const {selected,options,more}=trendRows(incoming.providerHistory?.assessment?.telemetry,choice[1],choice[2]);
+      leaveDocument();commandPanel='signals';lastChart=undefined;
+      if(!selected.length){say(options?'No matching trend in the displayed series. Available · '+options:'No supplied metrics in this incident.');return}
+      if(selected.length===1)lastChart={kind:'reported',readingId:selected[0].points.at(-1).readingId};
+      heading('Reported windows · oldest to newest');
+      say('Bars show individual readings, equally spaced by order. ! conflict · ? future. Freshness at read time.'+more);
+      for(const series of selected){
+        say(series.label,series.windowSeconds+' s',trendShape(series.points));
+        say(series.summary);
+        if(choice[1])for(const point of series.points)say('·',trendDetail(point),'·',point.fileIds.join(', '));
+      }
+      if(!choice[1])say('Use /signals latency, /signals errors or /signals queue to inspect individual windows.');
+      return;
+    }
     if(cmd==='/read'){
       const report=await scoped('lab.read',{dataset:'relay',case:task.kind==='incident'?'incident':'feature'});
       const r=report.incident;
@@ -1310,6 +1333,7 @@ export async function studio(){
         add('/goal new','Create a goal with an outcome','');
       }
       if(adaptiveProject()&&adaptiveEnabled('delivery.v1'))add('/deliveries','Review delivery bundles and rehearsal policies');
+      if(task.kind==='incident'&&privateProjectFor()&&checkpoint.incoming?.sessionId===sessionId)add('/signals','Review incident metric trends');
       if(privateProjectFor())add('/related','Add a related task under this work item','');
       if(fileCapability()){
         if(files)actions.push(...files.actions());

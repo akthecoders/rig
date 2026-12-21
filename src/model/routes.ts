@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {stateDir} from '../config.ts';
 import {decode,digest,fail,isRecord,only,stale,textField,type Data} from '../contracts.ts';
 import {connectorManifest,createDiscovery} from '../lab/manifest.ts';
-import {contact,ProviderIdentityError,ProviderUnavailable,type ResponseObserver} from './transport.ts';
+import {contact,ProviderIdentityError,ProviderUnavailable,type ResponseObserver,type TransportTiming} from './transport.ts';
 import {alternateRoutes,effectiveRole,localRoleAvailable,readRouteChange,roleNames,routeSummary,summarizeRoutes,type Role} from './route-policy.ts';
 import {pinLabel} from './identity.ts';
 import {routeHistory} from './route-history.ts';
@@ -305,7 +305,8 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       checkRequest();
       const started=performance.now();
       const identity:ProviderIdentity={reportedModel:null,deploymentRevision:null};
-      const details={identity,usedFallback,requestStarted,validated:false,rejected:false,pinFailure:false};
+      const timing:TransportTiming={};
+      const details={identity,usedFallback,requestStarted,validated:false,rejected:false,pinFailure:false,timing};
       const observe=(headers:Headers,bodyModel?:unknown)=>{
         identity.reportedModel=reportedModel.safeParse(headers.get('Rig-Model')??bodyModel).data??null;
         identity.deploymentRevision=deploymentRevision.safeParse(headers.get('Rig-Deployment-Revision')).data??null;
@@ -314,9 +315,18 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
           pin?.deploymentRevision&&pin.deploymentRevision!==identity.deploymentRevision)
           throw new ProviderIdentityError('Missing or mismatched provider identity.');
       };
+      const checkHeaders=(headers:Headers,modelMayFollow:boolean)=>{
+        const pin=assignment.pin;
+        if(!pin)return;
+        const model=headers.get('Rig-Model');
+        // Only deployment revision is header-only. Do not record a partially
+        // identified success or mistake a model alias for a required pin.
+        if(pin.deploymentRevision&&headers.get('Rig-Deployment-Revision')!==pin.deploymentRevision||
+          pin.reportedModel&&(model!==null||!modelMayFollow)&&model!==pin.reportedModel)observe(headers);
+      };
       try{
         const output=assignment.provider==='builtin'?await local():
-          await send(assignment.provider,via,input,assignment,signal,{accept:observe,availability:observe},deadline);
+          await send(assignment.provider,via,input,assignment,signal,{timing,checkHeaders,accept:observe,availability:observe},deadline);
         checkRequest();
         if(validateOutput){
           try{
@@ -376,7 +386,7 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     const requestId=randomUUID();
     const started=performance.now();
     const observation:{revision?:string;model?:string|null;costMicroUsd?:number}={};
-    const observe:ResponseObserver={requestId,accept(headers,bodyModel){
+    const observe:ResponseObserver={requestId,checkHeaders(headers,modelMayFollow){
       if(headers.get('Rig-Request-Id')!==requestId)throw Error('Provider request ID did not match.');
       const cost=headers.get('Rig-Cost-Micro-USD');
       if(cost!==null){
@@ -386,17 +396,20 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       }
       const deployment=headers.get('Rig-Deployment-Revision');
       if(deployment!==pin.deploymentRevision)throw Error('Provider deployment revision did not match.');
+      const model=headers.get('Rig-Model');
+      if((model!==null||!modelMayFollow)&&model!==expectedModel)throw Error('Provider model did not match.');
+      observation.revision=deployment;
+    },accept(headers,bodyModel){
       const headerModel=headers.get('Rig-Model');
       if(headerModel!==null&&headerModel!==expectedModel || bodyModel!==undefined&&bodyModel!==expectedModel ||
           headerModel===null&&bodyModel===undefined)
         throw Error('Provider model did not match.');
       observation.model=headerModel??(typeof bodyModel==='string'?bodyModel:null);
-      observation.revision=deployment;
     }};
     const output=await send(provider.id,role,input,assignment,signal,observe);
     check({revision:pin.routeRevision});
     signal?.throwIfAborted();
-    if(observation.revision===undefined)throw Error('Missing provider observation.');
+    if(observation.revision===undefined||observation.model!==expectedModel)throw Error('Missing provider observation.');
     const receipt={schemaVersion:2,source:'provider_reported' as const,requestId,provider:provider.id,role,
       elapsedMs:Math.ceil(performance.now()-started),costMicroUsd:observation.costMicroUsd??null,
       endpointDigest:digest(provider.url),model:assignment.model,reportedModel:observation.model??null,

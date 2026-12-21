@@ -24,7 +24,7 @@ function nativeHelper(): SafeReader {
   }
 }
 
-function checkPin(scope: FolderScope, git: GitGrant) {
+export function checkCheckoutPin(scope: FolderScope, git: GitGrant) {
   try {
     const stat = fstatSync(git.fd, {bigint: true});
     if (stat.isDirectory() && statIdentity(stat) === git.identity &&
@@ -74,7 +74,7 @@ export function readPinnedHead(git: GitGrant) {
 /** Both grants are issued and checked in the authenticated daemon before this observer is used. */
 export function checkoutBasis(scope: FolderScope, git: GitGrant, folders: Folders): CheckoutObserver {
   return ({grantId, files}, required) => {
-    checkPin(scope, git);
+    checkCheckoutPin(scope, git);
     const native = nativeHelper();
     if (!native.ready(git.fd)) fail(503, 'Safe checkout metadata access is unavailable.', 'CHECKOUT_UNAVAILABLE');
     const initial = observeHead(native,git);
@@ -97,7 +97,7 @@ export function checkoutBasis(scope: FolderScope, git: GitGrant, folders: Folder
       const final = observeHead(native,git);
       if (initial.headVersion !== final.headVersion) stale();
       observation.recheck();
-      checkPin(scope, git);
+      checkCheckoutPin(scope, git);
       const instance = digest(['delivery.checkout-instance.v1', scope.projectId, scope.principalId,
         scope.checkoutGeneration, scope.rootIdentity, git.identity]);
       return {...final, instance, generation: scope.checkoutGeneration, provenance: 'authorized_checkout',

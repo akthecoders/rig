@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -191,6 +192,50 @@ static napi_value entry(napi_env env, napi_callback_info info) {
     return result;
 }
 
+/* Check spelling on the already confined descriptors. A successful open
+ * alone cannot distinguish case or normalization aliases on every volume.
+ * No sibling enumeration or absolute pathname crosses the JS boundary. */
+static bool exact_relative_path(int root, int child, const char *relative) {
+#if (defined(__APPLE__) && defined(F_GETPATH)) || defined(__linux__)
+    char parent[PATH_MAX] = {0}, opened[PATH_MAX] = {0};
+#if defined(__APPLE__)
+    if (fcntl(root, F_GETPATH, parent) < 0 || fcntl(child, F_GETPATH, opened) < 0) return false;
+#else
+    int descriptors[] = {root, child};
+    char *paths[] = {parent, opened};
+    for (int i = 0; i < 2; ++i) {
+        char link[64];
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", descriptors[i]);
+        ssize_t count = readlink(link, paths[i], PATH_MAX);
+        if (count <= 0 || count >= PATH_MAX) return false;
+        paths[i][count] = '\0';
+    }
+#endif
+    if (!memchr(parent, '\0', sizeof(parent)) || !memchr(opened, '\0', sizeof(opened))) return false;
+    size_t prefix = strlen(parent);
+    return parent[0] == '/' && !strncmp(parent, opened, prefix) && opened[prefix] == '/' &&
+        !strcmp(opened + prefix + 1, relative);
+#else
+    return false;
+#endif
+}
+
+static napi_value exact_path(napi_env env, napi_callback_info info) {
+    napi_value args[3], result;
+    size_t count = 3, length;
+    int32_t root, child;
+    char path[768];
+    if (napi_get_cb_info(env, info, &count, args, NULL, NULL) != napi_ok || count != 3 ||
+        napi_get_value_int32(env, args[0], &root) != napi_ok || root < 0 ||
+        napi_get_value_int32(env, args[1], &child) != napi_ok || child < 0 ||
+        napi_get_value_string_utf8(env, args[2], NULL, 0, &length) != napi_ok || length >= sizeof(path) ||
+        napi_get_value_string_utf8(env, args[2], path, sizeof(path), &length) != napi_ok ||
+        strlen(path) != length || !safe_relative_path(path)) return unavailable(env);
+    bool exact = exact_relative_path(root, child, path);
+    if (napi_get_boolean(env, exact, &result) != napi_ok) return unavailable(env);
+    return result;
+}
+
 static napi_value names(napi_env env, napi_callback_info info) {
     enum { SCAN_LIMIT = 512 };
     napi_value arg, result, values, value;
@@ -242,6 +287,7 @@ NAPI_MODULE_INIT() {
     napi_property_descriptor methods[] = {
         { .utf8name = "ready", .method = ready },
         { .utf8name = "openEntry", .method = entry },
+        { .utf8name = "exactPath", .method = exact_path },
         { .utf8name = "names", .method = names },
     };
     if (napi_define_properties(env, exports, sizeof(methods) / sizeof(*methods), methods) != napi_ok) {

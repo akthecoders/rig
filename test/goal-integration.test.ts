@@ -3439,3 +3439,181 @@ test('three linked repositories retain the last valid predecessor and require in
   await assert.rejects(call('delivery.reversalPreview',a.key),{code:'REVERSAL_ORDER'});
   assert.equal((await call('file.open',{...scope,fileId:a.draft.fileId})).text,'const depth=2;');
 });
+
+test('a one-use checkout review reads the approved names only and never creates a standing Git grant',async t=>{
+  const {root,dir,enableHead,name,before,call,key,account,d,restart,db}=await candidate(t);
+  if(!account.capabilities.includes('folder.v1'))return t.skip('Needs native descriptor support.');
+  const env={PATH:process.env.PATH,HOME:dir,LANG:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',
+    GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'writer@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'writer@example.invalid'};
+  const git=(...args:string[])=>execFileSync('git',['-c','core.hooksPath=/dev/null',...args],{env,cwd:root,timeout:8000,stdio:'pipe'});
+  git('init','-q','--initial-branch=main','--object-format=sha1');
+  const path=join(root,name),unrelated=join(root,'local.txt');
+  writeFileSync(path,before);writeFileSync(unrelated,'preserve local edits');
+  git('add','--',name);git('commit','-qm','Initial fixture');
+  enableHead();
+  await restart();
+  assert.equal(db().prepare('SELECT count(*) AS n FROM evidence_policy').get()?.n,0);
+  const reviewed=await call('delivery.review',{...key,reviewDigest:d.reviewDigest});
+  const basis={...key,expectedRevision:reviewed.revision,proofId:reviewed.proof.proofId,selection:'reviewed'};
+  const ask=()=>call('delivery.checkoutPreview',basis);
+  const observe=(consentId:string)=>call('delivery.checkoutPreview',{...basis,consentId,readGit:true});
+  const verify=({verifyId,previewDigest}:Data)=>call('delivery.checkoutVerify',{...basis,verifyId,previewDigest,readGit:true});
+  const first=await ask();
+  assert.equal(first.status,'consent');
+  assert.equal(first.root,root);
+  assert.deepEqual(first.paths,[name]);
+  assert.ok(!JSON.stringify(first).includes('local.txt'));
+  await assert.rejects(call('delivery.checkoutPreview',{...basis,consentId:first.consentId}),{status:400});
+  await assert.rejects(call('delivery.checkoutPreview',{...basis,grantId:randomUUID()}));
+  const second=await ask();
+  await assert.rejects(observe(first.consentId));
+  for(let i=0;i<520;i++)writeFileSync(join(root,'unrelated-'+i),'irrelevant');
+  const confirmed=await observe(second.consentId);
+  await assert.rejects(observe(second.consentId));
+  assert.equal(confirmed.status,'preview');
+  assert.equal(confirmed.cleanliness.status,'verified_clean');
+  assert.equal(confirmed.target.observedCommit,git('rev-parse','HEAD').toString().trim());
+  assert.equal(confirmed.applicationAllowed,false);
+  assert.equal((await verify(confirmed)).status,'basis_rechecked');
+  await assert.rejects(verify(confirmed));
+  const stale=await observe((await ask()).consentId);
+  const {renameSync,linkSync}=await import('node:fs');
+  renameSync(path,path+'.old');writeFileSync(path,before);
+  await assert.rejects(verify(stale));
+  writeFileSync(path,'let replicas=2;');
+  const changed=await observe((await ask()).consentId);
+  assert.equal(changed.status,'blocked');
+  assert.equal(changed.verifyId,undefined);
+  assert.equal(readFileSync(path,'utf8'),'let replicas=2;');
+  writeFileSync(path,before);
+  const tampered=await ask();
+  rmSync(path);symlinkSync(path+'.old',path);
+  await assert.rejects(observe(tampered.consentId));
+  rmSync(path);linkSync(path+'.old',path);
+  await assert.rejects(observe((await ask()).consentId));
+  assert.equal(db().prepare('SELECT count(*) AS n FROM evidence_policy').get()?.n,0);
+  assert.equal(readFileSync(unrelated,'utf8'),'preserve local edits');
+});
+
+test('ordinary research discovers configured text resources locally and reads one quoted source without a goal',async t=>{
+  const methods:string[]=[],wire:string[]=[];
+  const uri='catalog://private/ownership',mimeType='text/plain',name='Redwood ownership';
+  let provider='one',policy='one',content='Different team.\r\n## Redwood\r\n\r\nOwner: Sable';
+  const server=createServer(async(req,res)=>{
+    const chunks:Buffer[]=[];
+    for await(const chunk of req)chunks.push(chunk);
+    const raw=Buffer.concat(chunks).toString();
+    const {method,params,id}=JSON.parse(raw);
+    methods.push(method);wire.push(raw);
+    assert.equal(req.headers.cookie,undefined);assert.equal(req.headers.authorization,undefined);
+    if(method==='notifications/initialized')return res.writeHead(202).end();
+    const results:Data={
+      initialize:{protocolVersion:'2025-11-25',serverInfo:{name:'workshop',version:provider},capabilities:{resources:{}}},
+      'resources/list':{resources:[{name,uri,mimeType},{name:'Web link',uri:'https://example.invalid/',mimeType}]},
+      'resources/templates/list':{resourceTemplates:[]},
+      'resources/read':{contents:[{uri,mimeType,text:content}]}
+    };
+    if(method==='resources/read')assert.equal(params.uri,uri);
+    assert.ok(Object.hasOwn(results,method));
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({jsonrpc:'2.0',id,result:results[method]}));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const address=server.address();assert.ok(address&&typeof address==='object');
+  const url='http://127.0.0.1:'+address.port+'/mcp';
+  const {call,scope}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),
+    goalCatalog:()=>({revision:policy,connectors:[{id:'plant',protocol:'legacy',url}]})});
+  const question='Who owns Redwood?';
+  const open=await call('research.open',{question},true);
+  assert.equal(open.results.length,0);
+  assert.equal(open.canBrowseResources,true);
+  assert.equal((await call('research.check',{turnId:open.turnId},true)).current,true);
+  const context={turnId:open.turnId,resourceFilter:'Redwood'};
+  const destinations=()=>call('research.resources',context,true);
+  const choices=(connectorToken:string)=>call('research.resources',{...context,connectorToken},true);
+  const read=(resourceToken:string)=>call('research.resourceRead',{...context,resourceToken},true);
+  const offer=await destinations();
+  assert.equal(offer.sources[0].endpoint,url);
+  await assert.rejects(call('research.resources',{...context,connectorToken:offer.connectorToken}));
+  await assert.rejects(call('research.resources',{...context,resourceFilter:'plant',connectorToken:offer.connectorToken},true));
+  assert.equal(methods.length,0);
+  const catalog=await choices(offer.connectorToken);
+  assert.equal(catalog.resources.length,1);
+  assert.equal(catalog.resources[0].name,name);
+  assert.equal(catalog.omittedResources,0);
+  assert.ok(!methods.includes('resources/read'));
+  await assert.rejects(choices(offer.connectorToken));
+  const resourceToken=catalog.resources[0].resourceToken;
+  await assert.rejects(call('research.resourceRead',{...context,resourceToken,uri},true));
+  const observation=await read(resourceToken);
+  assert.equal(observation.status,'matched');
+  assert.deepEqual(observation.passages,[{line:2,endLine:4,text:'## Redwood\r\n\r\nOwner: Sable'}]);
+  assert.doesNotMatch(JSON.stringify(observation),/catalog:|Different team/);
+  await assert.rejects(read(resourceToken));
+  assert.equal(methods.filter(m=>m==='resources/read').length,1);
+  assert.equal((await call('file.list',scope)).files.length,0);
+  assert.equal((await call('goal.list',scope)).goals.length,0);
+  const choose=async()=>(await choices((await destinations()).connectorToken)).resources[0].resourceToken;
+  const changed=await choose();
+  provider='two';
+  await assert.rejects(read(changed));
+  await assert.rejects(read(changed));
+  assert.equal(methods.filter(m=>m==='resources/read').length,1);
+  content='## Redwood\nOwner: Sable\n<script>irrelevant()</script>';
+  const protectedResult=await read(await choose());
+  assert.equal(protectedResult.status,'limited');
+  assert.deepEqual(protectedResult.passages,[]);
+  content='Unrelated inventory.';
+  assert.equal((await read(await choose())).status,'no_match');
+  const stale=await choose();
+  policy='two';
+  await assert.rejects(read(stale));
+  await assert.rejects(call('research.check',{turnId:open.turnId},true));
+  const late=await choose();
+  await call('research.stop',{turnId:open.turnId},true);
+  await assert.rejects(read(late));
+  assert.equal(methods.filter(m=>m==='resources/read').length,3);
+  assert.doesNotMatch(wire.join('\n'),/Redwood|Sable|turnId|Cloud reader|resourceFilter/);
+});
+
+test('a cancelled or superseded research answer releases its route and cannot cancel a replacement',async t=>{
+  const route={revision:'1',destination:'https://primary.invalid/api',model:'one'};
+  let stopped=0;
+  const waits=new Map<number,()=>void>();
+  let sends=0;
+  const {call,bind}=await pilot(t,{available:()=>false,generate:async()=>assert.fail(),research:{
+    route:()=>route,select:async()=>assert.fail(),
+    async answer(_dest,_input,signal){
+      assert.ok(signal);
+      const seq=++sends;
+      waits.get(seq)?.();
+      await new Promise<void>((_,reject)=>{
+        const fail=()=>{stopped++;reject(Error('interrupted'))};
+        if(signal.aborted)fail();else signal.addEventListener('abort',fail,{once:true});
+      });
+      throw Error();
+    }
+  }});
+  const source=await bind('Ownership');
+  await call('context.refresh',{...source,revision:'one',files:[{path:'owner.md',text:'Compass is owned by Azure.'}]});
+  const {turnId}=await call('research.open',{question:'Who owns Compass?'});
+  const preview=()=>call('research.review',{turnId,purpose:'answer'});
+  const start=async(p:Data)=>{
+    const started=new Promise<void>(resolve=>waits.set(sends+1,resolve));
+    const result=assert.rejects(call('research.answer',{turnId,previewId:p.previewId,previewDigest:p.previewDigest}),{status:409});
+    await started;
+    return {result};
+  };
+  const first=await preview(),a=await start(first);
+  const next=await preview();
+  await a.result;
+  const b=await start(next);
+  await assert.rejects(call('research.cancel',{turnId,previewId:first.previewId}));
+  assert.equal(stopped,1);
+  await call('research.cancel',{turnId,previewId:next.previewId});
+  await b.result;
+  const c=await start(await preview());
+  await call('research.stop',{turnId});
+  await c.result;
+  assert.equal(stopped,3);assert.equal(sends,3);
+});

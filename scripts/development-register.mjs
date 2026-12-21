@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='f0cbd9083e123d3e990e87eb6ab6bf3737128fea';
+export const revision='26218515a80bc78ea9a62c9f82841f4fec8399a6';
 export const reviewedOn='2026-12-21';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -72,10 +72,10 @@ export const register=[
     'Review private passages with Chat and learn local patterns. Carry a question through explicitly chosen team, organization and fictional service scopes on Web and Mac. Recheck earlier coverage and withdraw stale results.',
     'Questions stay local. Earlier scopes contribute counts and warnings only. The final comparison uses fictional services. Live source coverage belongs to F28.',
     'src/research.ts src/context/research-stages.ts ui/workspace/board.js mac/Sources/HarnessMac/ManagedResearch.swift src/research-connectors.ts src/research-resources.ts src/research-answer.ts src/research-evidence.ts src/skills/ src/preferences.ts server/team-patterns.ts src/controlled-research.ts'),
-  row('F17',ops,'Proactive investigation','partial',
-    'Diagnose a private event at intake and reconstruct late, superseded and conflicting evidence from enrolled reports. Inspect changes and suggested checks across clients.',
-    'Extend continuing investigations beyond the initial diagnosis and on-demand reassessment of incoming reports.',
-    'src/incident-feed.ts src/incident-signals.ts src/incident-trends.ts src/incoming.ts src/investigation-intake.ts src/investigation-timeline.ts src/investigations.ts server/team-investigation.ts mac/Sources/HarnessMac/IncidentReview.swift'),
+  row('F17',ops,'Proactive investigation','built',
+    'Investigate enrolled events on a controlled service even with clients closed. Track unread changes, disagreements and suggested checks on private projects. Mac and Web refresh in place. Studio can request a summary.',
+    'Updates are based on enrolled evidence. Private monitoring requires an active feed. Provider coverage and real service recovery are tracked under F28 and F30.',
+    'src/incident-feed.ts src/incident-signals.ts src/incident-trends.ts src/incoming.ts src/investigation-intake.ts src/investigation-timeline.ts src/investigation-updates.ts src/task-context.ts ui/workspace/incident-updates.js mac/Sources/HarnessMac/IncidentNotifications.swift src/investigations.ts server/team-investigation.ts mac/Sources/HarnessMac/IncidentReview.swift'),
   row('F18',reason,'Answer quality and latency','partial',
     'Cancel superseded questions, reject mismatched model headers early and measure time to headers, response transfer and validation separately.',
     'Interactive latency missed its target. Improve the path, then independently verify model identity, cost and fresh outcomes.',

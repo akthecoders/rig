@@ -151,6 +151,14 @@ import Testing
 
     @Test func noAuthenticationOrActiveContent() throws {
         let local = try #require(GuidePageAddress(origin))
+        let index = "<h1>Shipment overview</h1><a href=\"/details\">View entries</a>"
+        #expect(GuideJourneyPage.parse(html(index+"<p>Session metrics updated</p>"),at:local) != nil)
+        for notice in ["Your session has expired","You’ve been signed out","Access <em>denied</em>",
+                       "Permission has been revoked","Please log back in","Not authorised","Ｓｅｓｓｉｏｎ ended",
+                       "You don’t have access","Your session timed-out","Your session is no longer active",
+                       "You are no longer logged in","You are no longer signed in"] {
+            #expect(GuideJourneyPage.parse(html(index+"<p>"+notice+"</p>"),at:local) == nil)
+        }
         for element in ["<p>Use your passkey</p>","<p>One-time code</p>","<p>Session expired</p>","<p>Enter your PIN</p>",
             "<script>run()</script>","<input/>","<form></form>","<img src=\"/image\"/>",
             "<a href=\"https://docs.example.com/page\">Leave</a>","<a href=\"//example.com\">Leave</a>",
@@ -158,10 +166,18 @@ import Testing
             "<a href=\"/login\">Welcome</a>","<a href=\"/good\" onclick=\"run()\">Click</a>"] {
             #expect(GuideJourneyPage.parse(html("<h1>Index</h1>"+element),at:local) == nil)
         }
-        for header in ["Set-Cookie","WWW-Authenticate","Location","Content-Disposition","Refresh"] {
+        func headers(_ fields:[String:String]) throws -> GuidePageReadBuffer? {
             let response = try #require(HTTPURLResponse(url:local.url,statusCode:200,httpVersion:"HTTP/1.1",
-                headerFields:["Content-Type":"text/html",header:"test"]))
-            #expect(GuidePageReadBuffer(response,for:local,journey:true) == nil)
+                headerFields:fields.merging(["Content-Type":"text/html"]) { _,v in v }))
+            return GuidePageReadBuffer(response,for:local,journey:true)
+        }
+        let clean = ["Content-Length":"90","X-Document-Revision":"5"]
+        #expect(try headers(clean) != nil)
+        #expect(try headers([:]) == nil)
+        #expect(try headers(["Content-Length":"090"]) == nil)
+        for header in ["Set-Cookie","WWW-Authenticate","Location","Content-Disposition","Refresh","Alt-Svc",
+                       "Link","Trailer","X-Session-Expired","X-aUTH-Required","X-Token","X-Access-Denied","X-SSO-Required"] {
+            #expect(try headers(clean.merging([header:"test"]) { _,v in v }) == nil)
         }
     }
 

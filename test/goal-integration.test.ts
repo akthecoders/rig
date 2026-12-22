@@ -1168,10 +1168,11 @@ test('controlled review ledger explains a missing response and a conflicting rep
   assert.equal(match.ci.branchTips.status,'reported_match');
   assert.equal(match.forge.submissionAllowed,false);
   const artifact='sha256:'+digest('package-22');
-  const releaseFileId=await write('package-release',{schemaVersion:1,repository,head,headDigest:d.bundle.headDigest,
+  const packageRelease={schemaVersion:1,repository,head,headDigest:d.bundle.headDigest,
     service:'queue',environment:'preview',start:observedAt-60000,end:observedAt,artifact,deployment:'d2',
     control:{artifact:'v1',deployment:'d1'},baseline:{artifact:'v1',deployment:'d0',start:observedAt-120000,end:observedAt-60000},
-    commit:target.headCommit,build:'pkg2',objectives:[{name:'duration',direction:'atMost',limit:90,maxRegression:10}]},'release');
+    commit:target.headCommit,build:'pkg2',objectives:[{name:'duration',direction:'atMost',limit:90,maxRegression:10}]};
+  const releaseFileId=await write('package-release',packageRelease,'release');
   const buildAttempt=(attempt:number,result='passed')=>({name:'package',jobId:'producer',attempt,runId:'pkg'+attempt,result,
     receipt:'receipt-'+attempt,headCommit:target.headCommit,observedAt});
   const lineage=async(name:string,extra:ReturnType<typeof buildAttempt>[])=>{
@@ -1184,6 +1185,37 @@ test('controlled review ledger explains a missing response and a conflicting rep
   };
   const pair=[buildAttempt(1,'failed'),buildAttempt(2)];
   assert.equal((await lineage('successful-package',pair)).lineage.artifact,artifact);
+  const {readMetrics,readRelease}=await import('../src/delivery/evidence.ts');
+  const {readBranchPolicy,readPipeline}=await import('../src/delivery/correlation.ts');
+  const {service,environment,start,end,control,baseline,deployment}=packageRelease;
+  const metricFileIds:string[]=[];
+  for(const [cohort,reading] of Object.entries({candidate:{artifact,deployment},control,baseline})){
+    const measurement={schemaVersion:1,service,environment,start,end,...reading,cohort,
+      measurements:[{name:'duration',value:72,samples:10}]};
+    const raw=JSON.stringify(measurement);
+    assert.throws(()=>readMetrics(raw.replace('"samples":10','"samples":2.99999999999999999999')),{status:400});
+    assert.equal(readMetrics(raw.replace('"samples":10','"samples":3.0')).measurements[0].samples,3);
+    metricFileIds.push(await file(cohort+'.json',raw,'metrics'));
+  }
+  assert.throws(()=>readRelease(JSON.stringify(packageRelease).replace('"limit":90','"limit":90.000000000000001')),{status:400});
+  const policy=JSON.stringify({schemaVersion:3,target,observedAt,requiredChecks:['quorum'],branchTips});
+  const fraction=String(observedAt)+'.00001';
+  const headTime=policy.lastIndexOf(String(observedAt));
+  assert.throws(()=>readBranchPolicy(policy.slice(0,headTime)+fraction+policy.slice(headTime+String(observedAt).length)),{status:400});
+  const report=JSON.stringify({schemaVersion:2,...pipeline});
+  assert.throws(()=>readPipeline(report.replace('"attempt":1','"attempt":0.99999999999999999999')),{status:400});
+  const jobTime=report.lastIndexOf(String(observedAt));
+  assert.throws(()=>readPipeline(report.slice(0,jobTime)+fraction+report.slice(jobTime+String(observedAt).length)),{status:400});
+  for(const [result,expected] of [['failed','reported_fail'],['passed','reported_pass']]){
+    const pipelineFileId=await write('package-quorum-'+result,{...pipeline,
+      inventory:[job,...pair.map(({jobId,name,attempt})=>({jobId,name,attempt}))],
+      attempts:[{...pipeline.attempts[0],result},...pair],build:{id:'pkg2',artifact,receipt:'receipt-2'}},'ci');
+    const trace=await check({pipelineFileId,releaseFileId,metricFileIds});
+    assert.equal(trace.ci.status,expected);
+    assert.equal(trace.release.status,result==='failed'?'needs_review':'reported_healthy');
+    if(result==='failed')assert.equal(trace.release.signalStatus,'reported_healthy');
+    assert.equal(trace.forge.submissionAllowed,false);
+  }
   for(const [name,extra] of [['gap',[pair[1]]],['superseded',[...pair,buildAttempt(3,'failed')]],
     ['different-identity',[{...pair[0],jobId:'other'},pair[1]]]] as const){
     const release=await lineage('package-'+name,[...extra]);
@@ -1515,6 +1547,62 @@ test('central investigation takes over an expired claim, ignores a late result a
   try{assert.equal(await gated.investigate!(orgId),'stale')}finally{await gated.closeInvestigations()}
   assert.equal(Object.hasOwn(await list(),'intakeBriefs'),false);
   assert.ok(state.boards![projectId].intake!.events.every(e=>!e.reading&&!e.investigation?.citations));
+});
+
+test('a renewed map admission cannot revive a goal checked against an expired snapshot',async t=>{
+  const {call,scope,edit,bind,db,p,restart}=await pilot(t);
+  const files=[{path:'limit.ts',text:'export const retryLimit = 7;'}];
+  const expiresAt=Date.now()+20_000;
+  let current=await call('context.refresh',{...await bind('Library'),revision:'main',files,expiresAt});
+  async function refresh(extra:Data){
+    current=await call('context.refresh',{sourceId:current.source.id,version:current.source.version,
+      generation:current.generation,revision:'main',...extra});
+    return current;
+  }
+  const sourceId=current.source.id;
+  const actor=String(db().prepare('SELECT principal_id FROM store_identity').get()?.principal_id);
+  const fileId=String(db().prepare('SELECT evidence_id FROM adaptive_map_files WHERE source_id=?').get(sourceId)?.evidence_id);
+  const read=()=>projectContext(db(),p,actor).read(fileId);
+  const revision=read()!.revision;
+  const goal=await call('goal.open',{...edit,outcome:'Check the retry budget',
+    criteria:[{type:'contains',query:'retryLimit = 7',sourceIds:[fileId]}]});
+  const key={...scope,goalId:goal.goalId};
+  const plan=await call('goal.preview',{...key,expectedRevision:goal.revision});
+  const done=await call('goal.start',{...key,expectedRevision:plan.revision,previewId:plan.previewId});
+  assert.equal(done.status,'verified');
+  const {previewId,previewDigest}=await call('goal.report',{...key,expectedRevision:done.revision});
+  const doc=await call('document.create',{...scope,previewId,previewDigest,expectedRevision:'0'});
+  const design=()=>call('delivery.designRead',{...scope,documentId:doc.documentId,documentRevision:doc.revision});
+  assert.ok((await design()).sections.length);
+  const before=current;
+  await refresh({files});
+  assert.equal(current.stats.parsed,0);
+  assert.equal(current.generation,before.generation);
+  assert.equal(read()!.revision,revision);
+  const clock=t.mock.method(Date,'now',()=>expiresAt+1);
+  try{
+    assert.equal(read(),null);
+    assert.notEqual((await call('goal.get',key)).status,'verified');
+    await refresh({expiresAt:expiresAt+60_000,files});
+  }finally{clock.mock.restore()}
+  assert.equal(current.stats.parsed,0);
+  assert.equal(read()!.text,files[0].text);
+  assert.notEqual(read()!.revision,revision);
+  await restart();
+  assert.notEqual((await call('goal.get',key)).status,'verified');
+  await assert.rejects(design(),{status:409});
+  await refresh({gaps:['Missing shipping service']});
+  const firstGap=read()!.revision;
+  const gaps=['Missing billing service'];
+  await refresh({gaps});
+  const lastGap=read()!.revision;
+  assert.notEqual(firstGap,lastGap);
+  const changed=current;
+  await refresh({files,gaps});
+  assert.equal(current.generation,changed.generation);
+  assert.equal(current.source.version,changed.source.version);
+  assert.equal(current.stats.parsed,0);
+  assert.equal(read()!.revision,lastGap);
 });
 
 test('incremental map matches cold parse after deletion, rename and parser-role change. Expiry hides citations and cancels cursors',async t=>{
@@ -2717,6 +2805,31 @@ test('saved design feedback stays selective from proposal to review, export, sta
   assert.equal((await prepare()).bundle.designs,undefined);
 });
 
+test('a coordinated change to its own originating contract invalidates the design at handoff',async t=>{
+  const {call,scope,edit,file,restart}=await pilot(t);
+  const fileId=await file('contract.md','# Loan policy\n- Loans must last seven days.','contract');
+  const proof=await file('proof.js','export const days = 5;');
+  const {brief}=await call('goal.brief',{...scope,fileId});
+  const outcome='Align the loan period with the new contract.';
+  const goal=await call('goal.open',{...edit,brief,outcome,criteria:[{type:'contains',query:'days = 5',sourceIds:[proof]}]});
+  const run={...scope,goalId:goal.goalId};
+  const plan=await call('goal.preview',{...run,expectedRevision:goal.revision});
+  const done=await call('goal.start',{...run,previewId:plan.previewId,expectedRevision:plan.revision});
+  const {previewId,previewDigest}=await call('goal.report',{...run,expectedRevision:done.revision});
+  const {documentId,revision}=await call('document.create',{...scope,previewId,previewDigest,expectedRevision:'0'});
+  const doc={...scope,documentId,documentRevision:revision};
+  const section=(await call('delivery.designRead',doc)).sections.find((row:Data)=>row.text===outcome);
+  const input={...edit,fileIds:[fileId],design:{version:1,documentId,revision,blockIds:[section.id],threads:[]}};
+  const {basis}=await call('delivery.changeOpen',input);
+  const change={...input,basis,edits:[{fileId,text:'# Loan policy\n- Loans must last thirty days.'}]};
+  const result=await call('delivery.changePreview',change);
+  await call('delivery.changeSave',{...change,previewDigest:result.previewDigest});
+  await restart();
+  assert.equal((await call('goal.get',run)).status,'stale');
+  await assert.rejects(call('delivery.designRead',doc),{status:409});
+  await assert.rejects(call('delivery.prepare',designDelivery(edit,fileId)),{status:409});
+});
+
 test('a saved design can cite a coordinated target as historical input only for that delivery',async t=>{
   const {call,scope,edit,file,restart}=await pilot(t);
   const fileId=await file('loans.js','export const days = 5;');
@@ -3296,6 +3409,24 @@ test('an infeasible absence check warns before spending, but can still disprove 
 });
 
 
+test('Mac journey policy retires only the affected selection after a lost context without a site request',
+  {skip:process.platform!=='darwin'},async t=>{
+  const {pairJourney}=await import('../src/journey-grant.ts');
+  const {p,scope,call,anotherContext,account}=await pilot(t);
+  const current=await anotherContext();
+  const stop=pairJourney({...scope,projectId:p,origin:'https://docs.example.com',address:'93.184.216.34',
+    certificateSha256:'a'.repeat(64),expiresAt:Date.now()+90000,routes:['/']},()=>true);
+  t.after(stop);
+  const policy=await current('guide.journeyPolicy',scope);
+  assert.equal(policy.enabled,true);
+  assert.equal(policy.remainingReads,10);
+  account.contextId=randomUUID();
+  await assert.rejects(call('guide.journeyPolicy',{...scope,sessionId:randomUUID()}));
+  assert.deepEqual(await current('guide.journeyPolicy',scope),policy);
+  await assert.rejects(call('guide.journeyPolicy',scope));
+  assert.deepEqual(await current('guide.journeyPolicy',scope),{version:1,enabled:false});
+});
+
 async function junitExample(t:TestContext){
   const {call,key,scope,restart}=await candidate(t);
   const policy={toolchain:'jvm',checks:['unit'],withheld:['negative-case'],maxSteps:3,maxSeconds:60,maxOutputBytes:16384};
@@ -3360,6 +3491,21 @@ test('CI comparisons bind complete JUnit coverage, independent case sets and att
   assert.equal(partial.expectedResultDigest,undefined);
   assert.match((await reconcile([baseline,visible,duplicated])).gaps.join(' '),/duplicate a visible suite/);
   assert.ok((await reconcile([baseline,changed,hidden])).gaps.length);
+  for(const part of ['fingerprint','report']){
+    const saved=JSON.parse((await call('file.open',{...scope,fileId:visible})).text);
+    const check=saved.checks[0];
+    assert.match(check.testReport.caseSetDigest,/^[a-f0-9]{64}$/);
+    if(part==='fingerprint')delete check.testReport.caseSetDigest;
+    else delete check.testReport;
+    const {fileId}=await call('file.import',{...scope,name:part+'.json',kind:'ci',text:JSON.stringify(saved)});
+    const ids=[baseline,fileId,hidden];
+    const compared=await reconcile(ids);
+    assert.match(compared.gaps.join(' '),/coverage/i);
+    const matched=await reconcile(ids,compared.expectedResultDigest);
+    assert.equal(matched.next.action,'inspect_evidence');
+    assert.equal(matched.next.review,undefined);
+    assert.equal((await call('delivery.assessChecks',{...key,policy,evidenceFileIds:ids})).checkReview,undefined);
+  }
   const files=[baseline,visible,hidden];
   const row=await reconcile(files);
   assert.deepEqual(row.gaps,[]);
@@ -3588,6 +3734,49 @@ test('cited durations allow exact paraphrases while preserving subject, field, t
   assert.throws(()=>answer(prompt,'Six nights.',table));
   const contradicted={version:1,text:'6 nights.',citations:[{id:'p1',quote:line},{id:'p2',quote:line.replace('six','seven')}]};
   assert.throws(()=>parseResearchAnswer(JSON.stringify(contradicted),contradicted.citations.map(r=>({id:r.id,text:r.quote})),q));
+});
+
+test('topic definitions survive many producer references and expire across saved impact paths',async t=>{
+  const {call,bind}=await pilot(t);
+  const expiresAt=Date.now()+20_000;
+  const dictionary=await call('context.refresh',{...await bind('Events'),revision:'one',expiresAt,
+    files:[{path:'events.md',text:'Animal movement record'}],
+    entities:[{key:'moved',name:'moved',kind:'topic',path:'events.md',line:1}]});
+  const entities=['producer','consumer'].map(key=>({key,name:key,kind:'service'}));
+  const references=Array.from({length:21},(_,i)=>({from:'producer',to:'moved',kind:'publishes',note:'Independent step '+i}));
+  await call('context.refresh',{...await bind('Inventory'),revision:'one',entities,files:[{path:'queue.md',text:'Queue routing'}],
+    relations:[...references,{from:'moved',to:'consumer',kind:'subscribes',path:'queue.md',line:1}]});
+  const topic=(await call('graph.neighbors',{kind:'topic'})).nodes[0];
+  const detail=()=>call('graph.detail',{nodeId:topic.id});
+  assert.match(JSON.stringify((await detail()).evidence),/Animal movement record/);
+  const nodeId=(await call('graph.neighbors',{kind:'service'})).nodes.find((n:Data)=>n.name==='producer').id;
+  const impact=await call('impact.start',{nodeId,direction:'outgoing'});
+  const event=(result:Data)=>result.paths.find((path:Data)=>path.service.name==='consumer'&&path.transitions[0].edge.kind==='event');
+  const active=event(impact);
+  assert.ok(active);
+  assert.equal(active.transitions[0].freshness,'current');
+  assert.ok(active.transitions[0].evidence.some((e:Data)=>e.sourceId===dictionary.source.id));
+  const clock=t.mock.method(Date,'now',()=>expiresAt+1);
+  try{
+    const after=event(await call('impact.get',{runId:impact.runId}));
+    assert.equal(after.classification,'unknown');
+    assert.equal(after.transitions[0].freshness,'stale');
+    assert.equal(after.transitions[0].evidence[0].sourceId,dictionary.source.id);
+    assert.equal(after.transitions[0].evidence[0].freshness,'stale');
+    assert.doesNotMatch(JSON.stringify(await detail()),/Animal movement record/);
+  }finally{clock.mock.restore()}
+});
+
+test('the impact preview reports truncated coverage when equal length alternatives exceed its bound',async t=>{
+  const {call,bind}=await pilot(t);
+  const channels=['north','south','east'];
+  const entities=['depot',...channels,'arrivals'].map(key=>({key,name:key,kind:'service'}));
+  const relations=channels.flatMap(node=>[{from:'depot',to:node,kind:'calls'},{from:node,to:'arrivals',kind:'calls'}]);
+  await call('context.refresh',{...await bind('Transit'),revision:'one',files:[{path:'routes.md',text:'Map'}],entities,relations});
+  const nodeId=(await call('graph.neighbors',{kind:'service'})).nodes.find((n:Data)=>n.name==='depot').id;
+  const view=await call('impact.preview',{nodeId,direction:'outgoing',depth:2});
+  assert.equal(view.paths.filter((path:Data)=>path.service.name==='arrivals').length,2);
+  assert.equal(view.coverage.truncated,true);
 });
 
 test('impact preserves separate environments through a neutral hub and cites the changed source line',async t=>{
@@ -4602,6 +4791,7 @@ test('Actions history preserves earlier failures and binds deployment lineage to
     return call('delivery.correlate',{...key,branchPolicyFileId,pipelineFileId,releaseFileId,metricFileIds});
   }
   const result=await compare();
+  await assert.rejects(compare({currentRun:{...second.run,html_url:'https://github.com/'+repository+'/actions/runs/99'}}),{status:400});
   assert.equal(result.ci.status,'needs_review');
   assert.deepEqual(result.ci.githubActions.history.map((r:Data)=>r.conclusion),['failure','success']);
   assert.equal(result.ci.checks[0].attempts.length,2);
@@ -5056,6 +5246,16 @@ test('review blocks reversed stages and contradictory repair evidence without im
   };
   assert.ok((await repair(failed)).previewDigest);
   assert.ok((await repair(baseline,failed,withheld)).previewDigest);
+  const target=reportTargets.find((r:Data)=>r.stage==='candidate');
+  const identified=await file('candidate-suite.json',JSON.stringify({...target,observer:'author',checks:[{
+    checkId:'unit',checkDigest:digest('unit'),outcome:'failed',observedAt:at+1,receiptId:'identified-candidate',
+    diagnostic:{fileId,line:1,message:'Check the count.'},
+    testReport:{format:'go-json',total:1,passed:0,failed:1,skipped:0,caseSetDigest:digest('one-test')}
+  }]}),'ci');
+  const inconsistent=await assess(baseline,identified,withheld);
+  assert.match(inconsistent.gaps.join(' '),/coverage/i);
+  assert.equal(inconsistent.checkReview,undefined);
+  await assert.rejects(repair(baseline,identified,withheld),{code:'REPAIR_BASIS'});
   await assert.rejects(repair(failed,await report('withheld',at+2,'passed','AUTHOR')),{code:'REPAIR_BASIS'});
   await assert.rejects(repair(failed,late),{code:'REPAIR_BASIS'});
   await assert.rejects(repair(failed,await report('baseline',at,'passed')),{code:'REPAIR_BASIS'});

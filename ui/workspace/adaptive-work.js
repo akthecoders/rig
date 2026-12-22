@@ -554,6 +554,37 @@ export function gitView(s,{esc,btn}){
   </section>`;
 }
 
+function diffLines(text,esc){
+  return text.split('\n').map(line=>{
+    const type=line.startsWith('+')?'added':line.startsWith('-')?'removed':line.startsWith('@@')?'hunk':'plain';
+    return type==='plain'?esc(line):`<span class="${type}">${esc(line)}</span>`;
+  }).join('\n');
+}
+
+// The daemon supplies the stage order and the disposition. Keep earlier
+// failures visible beside the repair, including when a check ID recurs.
+function checkHistory(rows,{esc},action=()=>''){
+  const groups=new Map();
+  for(const row of rows){
+    if(!groups.has(row.trial))groups.set(row.trial,[]);
+    groups.get(row.trial).push(row);
+  }
+  return `<div class="ad-trials">${[...groups].map(([trial,items])=>{
+    const name=trial==='original'?'Original change':trial==='current'?
+      (groups.has('original')?'Revised change':'Current change'):pretty(trial);
+    return `<section class="ad-trial" data-reported-trial="${esc(trial)}"><h4>${esc(name)}</h4>
+      <ul role="list">${items.map(row=>{
+        const counts=row.testReport;
+        return `<li><div class="ad-row"><strong>${esc(pretty(row.stage))} · ${esc(row.checkId)}</strong>
+          <span class="ad-status" data-outcome="${esc(row.outcome)}">${esc(pretty(row.outcome))}</span></div>
+          ${counts?`<p>${esc(counts.total)} total · ${esc(counts.passed)} passed · ${esc(counts.failed)} failed · ${esc(counts.skipped)} skipped</p>`:''}
+          ${row.receiptId?`<small>${[counts?.format,row.observer,row.receiptId].filter(Boolean).map(value=>esc(value)).join(' · ')}</small>`:''}
+          ${row.diagnostic?`<p>${esc(row.diagnostic.name)} · Line ${esc(row.diagnostic.line)} · ${esc(row.diagnostic.message)}</p>`:''}
+          ${action(row)}</li>`;
+      }).join('')}</ul></section>`;
+  }).join('')}</div>`;
+}
+
 function deliveryDetail(s,t){
   if(s.repair)return repairView(s,t);
   const {esc,btn,lineList}=t,record=s.delivery;
@@ -603,7 +634,7 @@ function deliveryDetail(s,t){
         <p>${s.portable.files.length} ${s.portable.files.length===1?'file':'files'} · ${s.portable.byteLength} bytes</p>
         <small class="ad-wrap">SHA-256 · ${esc(s.portable.sha256)}</small>
         ${rehearsal?`<p data-patch-rehearsal>${esc(rehearsal)}</p>`:''}
-        <pre class="ad-patch" tabindex="0">${esc(s.portable.text)}</pre>
+        <pre class="ad-patch" tabindex="0" aria-label="Git patch">${diffLines(s.portable.text,esc)}</pre>
         ${s.portable.recovery?`<p>Before downloading this partial patch, allow Rig to recheck all reviewed files once within a minute. A changed file cancels the export.</p>
           <p class="ad-wrap">${esc(s.portable.root)}</p>${lineList(s.portable.paths)}`:''}
         <div class="ad-actions">${btn('delivery-patch-download',s.portable.recovery?'Recheck files and download .patch':'Download .patch',{primary:true})}${btn('delivery-patch-close','Close preview')}</div>`:''}
@@ -623,8 +654,7 @@ function deliveryDetail(s,t){
     ${record.reviewedChecks?`<article class="ad-card" data-reviewed-checks>
       <h3>Supplied checks in this review</h3>
       <p>${esc(record.reviewedChecks.toolchain)} · Valid until ${esc(new Date(record.reviewedChecks.expiresAt).toLocaleString())} unless a source changes. Rig ran no tests.</p>
-      ${lineList(record.reviewedChecks.observations.map(row=>[row.trial,row.stage,row.checkId,row.outcome,row.observer,row.receiptId,
-        ...(row.testReport?[row.testReport.format,row.testReport.total+' total',row.testReport.passed+' passed',row.testReport.failed+' failed',row.testReport.skipped+' skipped']:[])].join(' · ')))}
+      ${checkHistory(record.reviewedChecks.observations,t)}
       </article>`:''}
     ${s.deliveryRehearsal?deliveryRehearsal(s,t):''}
     <div class="ad-cards">
@@ -654,10 +684,7 @@ function deliveryDetail(s,t){
         <dt>Bundle</dt><dd>${esc(bundle.bundleDigest)}</dd><dt>Base</dt><dd>${esc(bundle.baseDigest)}</dd>
         <dt>Head</dt><dd>${esc(bundle.headDigest)}</dd></dl></details>
       ${bundle.files.map(file=>`<details class="ad-card"><summary>${esc(bundle.snapshotRoot?bundle.snapshotRoot+'/'+file.name+' → '+file.name:file.name)}</summary>
-        <pre class="ad-patch" tabindex="0" aria-label="Unified diff">${file.diff.split('\n').map(line=>{
-          const type=line.startsWith('+')?'added':line.startsWith('-')?'removed':line.startsWith('@@')?'hunk':'plain';
-          return `<span class="${type}">${esc(line)}</span>`;
-        }).join('\n')}</pre></details>`).join('')}</div>
+        <pre class="ad-patch" tabindex="0" aria-label="Unified diff">${diffLines(file.diff,esc)}</pre></details>`).join('')}</div>
   </section>`;
 }
 
@@ -691,7 +718,7 @@ function deliveryChecks(s,t){
           ${pin?.evidenceFileIds.includes(f.fileId)?'checked disabled':s.checkIds?.includes(f.fileId)?'checked':''}><span>${esc(f.name)}</span></label>`).join(''):
           '<p>Import a CI snapshot in Files to add supplied evidence.</p>'}</fieldset>
       <div class="ad-actions">${submit('Assess selected reports')}${btn('delivery-checks-open','Refresh reports')}</div></form>`}
-    ${report?`<div data-check-report tabindex="-1"><h4>${esc(pretty(report.status))}</h4><p>Saved reports supply the results and observer identities. AGENT-1 execution remains disabled.</p>
+    ${report?`<div data-check-report tabindex="-1"><h4>${esc(pretty(report.status))}</h4><p>Results and observer names come from saved reports. Test execution is disabled in Rig.</p>
       ${!report.runner&&!report.evidenceBlock&&testReportFormats[s.manifest.policy.toolchain]?btn('tap-start','Import '+testReportFormats[s.manifest.policy.toolchain]+(['swift','jvm'].includes(s.manifest.policy.toolchain)?'':' or JUnit XML')):''}
       ${t.lineList(report.gaps)}
       ${overBudget?`<p>With these failures, a repair needs at least ${esc(report.repairSteps)} steps.
@@ -703,12 +730,10 @@ function deliveryChecks(s,t){
         btn('delivery-checked-open','Review with supplied checks')):''}
       ${report.repair.changedFiles.length?`<h4>Changes since the failed candidate</h4>${t.lineList(report.repair.changedFiles.map(f=>
         f.name+' · Draft revision '+f.fromRevision+' → '+f.toRevision))}`:''}
-      <ol class="ad-plan">${report.observations.map(row=>`<li><strong>${esc(pretty(row.trial)+' '+row.stage+' · '+row.checkId)}</strong>
-        <small>${esc(pretty(row.outcome))}${row.receiptId?' · '+esc(row.observer)+' · '+esc(row.receiptId):''}</small>
-        ${row.diagnostic?`<p>${esc(row.diagnostic.name)} · Line ${esc(row.diagnostic.line)} · ${esc(row.diagnostic.message)}</p>`:''}
-        ${!overBudget&&!report.evidenceBlock&&(!report.runner||report.runner.next.repairs?.some(r=>r.receiptId===row.receiptId))&&
-          row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage)&&!s.previousCheckDelivery&&!s.delivery.repair?
-          btn('delivery-repair-open','Prepare repair',{id:row.receiptId}):''}</li>`).join('')}</ol>
+      ${checkHistory(report.observations,t,row=>
+        !overBudget&&!report.evidenceBlock&&(!report.runner||report.runner.next.repairs?.some(r=>r.receiptId===row.receiptId))&&
+        row.diagnostic&&row.outcome==='failed'&&['candidate','withheld'].includes(row.stage)&&!s.previousCheckDelivery&&!s.delivery.repair?
+        btn('delivery-repair-open','Prepare repair',{id:row.receiptId}):'')}
       <details><summary>Report format and exact patch digests</summary>
         <p>Save one JSON report per stage and observer as a CI snapshot in Files. Copy the matching header below. Set observer to a short identifier.
         Each checks entry needs checkId, checkDigest (the 64-character lowercase digest of the check definition and fixtures),

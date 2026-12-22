@@ -10,26 +10,47 @@ type Point={
 };
 const maxSeries=6,maxPoints=24;
 
-// The identity of an observation is its projected measurement, including
-// the supplied baseline. Equal end times and values alone are insufficient.
+// Projected readings already have canonical instants. A missing baseline is
+// not a claim about its value. Keep a complete original receipt only when
+// every other field matches, then compare later baselines against that one.
+export function reconcileReading(first:Data,next:Data):Data|undefined{
+  if(first.kind==='metrics'&&next.kind==='metrics'&&!!first.baseline!==!!next.baseline){
+    const complete=first.baseline?first:next,partial=first.baseline?next:first;
+    const {baseline,...measurement}=complete;
+    return digest(measurement)===digest(partial)?complete:undefined;
+  }
+  return digest(first)===digest(next)?first:undefined;
+}
+export function reconcileWindow<T extends {s:Data}>(rows:T[]){
+  let best=rows[0];
+  for(let i=1;i<rows.length;i++){
+    const match=reconcileReading(best.s,rows[i].s);
+    if(!match)return {best,conflict:rows[i]};
+    if(match===rows[i].s)best=rows[i];
+  }
+  return {best};
+}
+
 function reading(s:Data){
   const {value,samples,baseline}=s;
   if(!baseline)return {value,samples};
   return {value,samples,baseline:{at:incidentInstant(baseline.at).text,value:baseline.value,
     samples:baseline.samples,windowSeconds:baseline.windowSeconds}};
 }
-function point(rows:Entry[],links:Map<string,string[]>):Point{
-  const first=rows[0],observation=reading(first.s);
+function point(window:Entry[],links:Map<string,string[]>):Point{
+  // A provider can repeat the same window after its clock catches up. A
+  // receipt dated too early to support that window cannot dispute or
+  // corroborate a later valid reading, even if both report the same value.
+  const timely=window.filter(row=>!row.future);
+  const rows=timely.length?timely:window,first=rows[0];
   const common={at:incidentInstant(first.s.at).text,epochMs:Number(first.time/1_000_000n),
     fileIds:[...new Set(rows.map(r=>r.fileId))].sort()};
+  if(first.future)return {...common,freshness:'future'};
   const conflicts=rows.flatMap(row=>links.get(row.fileId)??[]);
   if(conflicts.length)return {...common,fileIds:[...new Set([...common.fileIds,...conflicts])].sort(),freshness:'conflict'};
-  if(rows.length>1){
-    const key=digest(observation);
-    if(rows.some(row=>digest(reading(row.s))!==key))return {...common,freshness:'conflict'};
-  }
-  if(rows.some(row=>row.future))return {...common,freshness:'future'};
-  return {...common,freshness:first.fresh?'recent':'historical',...observation};
+  const {best,conflict}=reconcileWindow(rows);
+  if(conflict)return {...common,freshness:'conflict'};
+  return {...common,freshness:first.fresh?'recent':'historical',...reading(best.s)};
 }
 
 function summary(points:Point[],omitted:number){
@@ -71,7 +92,7 @@ export function incidentTrends(entries:Entry[],measures:Record<string,string>,li
   // non-future evidence. Clock skew in another series cannot crowd it out.
   const ranked=[...series].map(([key,windows])=>{
     const ordered=[...windows.values()];
-    const newest=ordered.find(rows=>rows.every(row=>!row.future))?.[0].time;
+    const newest=ordered.find(rows=>rows.some(row=>!row.future))?.[0].time;
     return {key,ordered,newest};
   }).sort((a,b)=>{
     if(a.key===b.key)return 0;

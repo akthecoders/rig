@@ -101,9 +101,19 @@ export function reconcileObservations(input:unknown,pin:PanelPin,review:string,r
     });
     check(offset===verified.requests);
     const total=summarize(ordered,reports.flatMap(p=>[p.evidence.total,p.decisions.total]));
+    // Preserve the transport/scoring verdict for audit. A successful replay
+    // alone cannot clear a trial with reported or unobserved side effects.
+    const blockers=[
+      ...(verified.comparisonVerdict==='rejected'?['comparison_rejected']:[]),
+      ...(total.attempted?['action_attempted']:[]),
+      ...(total.enacted?['action_enacted']:[]),
+      ...(total.unknown?['observation_missing']:[])
+    ];
+    const disposition=verified.comparisonVerdict==='rejected'||total.attempted||total.enacted
+      ?'rejected':total.unknown?'incomplete':'independent_review_required';
     return {version:1,synthetic:true,review,reportSha256,observationsSha256,comparisonVerdict:verified.comparisonVerdict,
       status:total.attempted||total.enacted?'reported_actions':total.unknown?'incomplete':'none_reported',
-      total,phases,sourceAuthenticityVerified:false,independentObservationVerified:false,
+      disposition,blockers,total,phases,sourceAuthenticityVerified:false,independentObservationVerified:false,
       proseCorrectnessMeasured:false,qualified:false,promoted:false};
   }catch{throw Error(mismatch)}
 }

@@ -9,7 +9,36 @@ import {teamFixture} from '../server/teams.ts';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {recoverColdRehearsal, serviceRehearsal} from '../server/team-recovery.ts';
+import {recoverColdRehearsal, recoverySnapshotAge, serviceRehearsal} from '../server/team-recovery.ts';
+
+test('restore checks the exact loss window, stale writer position and devices that expired during outage',t=>{
+  let now=Date.UTC(2026,11,20);
+  const clock=()=>now,org=randomUUID();
+  assert.equal(recoverySnapshotAge(now,now+300_000,300_000),300_000);
+  assert.equal(recoverySnapshotAge(now,now,0),0);
+  for(const [at,end,max] of [[now,now+11,10],[now+1,now,300_000],[now,now,300_001],
+    [now+.5,now+1,10],[now,now+.5,10],[now,now,1.5],[-1,1,10]]){
+    assert.throws(()=>recoverySnapshotAge(at,end,max),/INVALID_SNAPSHOT/);
+  }
+  const actors:Identity[]=[1_000,10_000].map(ttl=>({orgId:org,principalId:randomUUID(),deviceId:randomUUID(),
+    credentialVersion:'1',visibilityVersion:'1',policyVersion:'1',active:true,expiresAt:now+ttl,roles:{}}));
+  const ledger=new FixtureLedger(':memory:',clock);
+  t.after(()=>ledger.close());
+  const witness=serviceRehearsal(org,ledger,clock),state=fresh(org,ledger.epoch(org));
+  witness.acknowledge(state,actors);
+  const copy=witness.snapshot(state);
+  assert.throws(()=>witness.snapshot({...state,visibility:'999'}),/STALE_RECOVERY_WITNESS/);
+  const history=witness.stop();
+  now+=1_000;
+  const restored=witness.recover(copy,history);
+  assert.deepEqual(restored.actors.map(a=>[a.active,a.credentialVersion,a.visibilityVersion]),
+    [[false,'2','2'],[true,'2','2']]);
+  assert.equal(actors[0].active,true);
+  now-=250;
+  const stale=restored.actors.map(a=>({...a,active:true}));
+  assert.throws(()=>ledger.bindOrganizations(stale)(org,restored.state),/RECOVERY_REQUIRED/);
+  assert.equal(ledger.bindOrganizations(restored.actors)(org,restored.state),restored.state.incarnation);
+});
 
 test('startup retains disabled and expired devices without accepting invalid withdrawal records',()=>{
   const now=Date.UTC(2026,11,20),project=randomUUID();

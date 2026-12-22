@@ -15,7 +15,7 @@ import {assessCI, assessRelease, readCI, readMetrics, readPolicy, readRelease, t
 import {forgeIntent, readForgeSnapshot, reconcileForge} from './forge.ts';
 import type {PullBasis} from './pull-observation.ts';
 import {deliveryManifest} from './manifest.ts';
-import {assessCheckEvidence,repairEvidenceConflict,readCheckReport,repairSteps,retainedCheckReport} from './check-evidence.ts';
+import {assessCheckEvidence,changedCoverage,repairEvidenceConflict,readCheckReport,repairSteps,retainedCheckReport} from './check-evidence.ts';
 import {designList,designRead,designSelection} from './design.ts';
 import {draftDesigns,type DesignLink} from './design-links.ts';
 import {draftRequirements} from './requirement-links.ts';
@@ -248,7 +248,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     })??[];
     const blocked=checked&&evidenceBlock(log,deliveryId,revision,checked.citations.map(c=>c.fileId),()=>retained,earlier,checked.runnerKey);
     const staleChecks=checked&&(!!blocked||now<checked.latestObservation||now>checked.expiresAt||
-      checked.citations.length!==retained.length||
+      checked.citations.length!==retained.length||!!changedCoverage(retained.flatMap(report=>report.checks))||
       earlier&&String(db.prepare('SELECT max(revision) AS revision FROM adaptive_delivery_events WHERE '+where+' AND delivery_id=?')
         .get(...keys,earlier.deliveryId)?.revision)!==earlier.revision);
     const hasStale=!!staleChecks||[policy,ci,release,...metrics].some(entry=>entry&&!authorized(entry.citation));
@@ -622,13 +622,13 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
         });
         // Recreate the exact earlier assessment, in its original order,
         // before considering any new observations about either candidate.
-        const original=assessCheckEvidence(previous,undefined,selected,now);
-        if(digest(['delivery.failure.v1',scope,previous.manifest.manifestDigest,original])!==origin.assessmentDigest||
+        const original=assessCheckEvidence(previous,undefined,selected,now,scope);
+        if(original.assessmentDigest!==origin.assessmentDigest||
           !original.observations.some(row=>row.receiptId===origin.receiptId&&row.checkId===origin.checkId&&
             row.stage===origin.stage&&row.outcome==='failed'&&row.diagnostic?.fileId===origin.fileId&&row.diagnostic.line===origin.line))stale();
       }
-      const report=assessCheckEvidence(current,previous,reports,now);
-      const assessmentDigest=digest(['delivery.failure.v1',scope,current.manifest.manifestDigest,report]);
+      const report=assessCheckEvidence(current,previous,reports,now,scope);
+      const {assessmentDigest}=report;
       const blocked=evidenceBlock(history,deliveryId,prior.revision,evidenceFileIds,()=>reports.map(r=>r.record),
         previous&&{deliveryId:previous.manifest.deliveryId,revision:previous.manifest.revision,runnerKey:origin?.runnerKey});
       const failures=report.observations.filter(row=>row.trial==='current'&&row.outcome==='failed'&&
@@ -655,7 +655,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
             assessmentDigest:digest(['delivery.runner-repair.v1',item.assessmentDigest,basis])}));
           return compared;
         }
-        return {...report,assessmentDigest,...(checkReview&&{checkReview}),
+        return {...report,...(checkReview&&{checkReview}),
           ...(!blocked&&!previous&&!prior.repair&&failures.length>0&&{repairSteps:repairSteps(current.manifest.policy,failures.length)}),
           ...(blocked&&{evidenceBlock:blocked,status:'blocked',gaps:[...report.gaps,historyMessage(blocked)]})};
       }
@@ -670,7 +670,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
         // Check the prospective result against all selected receipts before
         // giving it a durable identity. Persist only the normalized summary.
         const record=readCheckReport(JSON.stringify(imported.report));
-        const next=assessCheckEvidence(current,previous,[...reports,{citation:{fileId:'pending'},record}],now);
+        const next=assessCheckEvidence(current,previous,[...reports,{citation:{fileId:'pending'},record}],now,scope);
         const observation=next.observations.find(row=>row.fileId==='pending');
         if(!observation||observation.outcome==='stale')fail(409,'Supply a current observation from the last seven days.');
         const previewDigest=digest(['delivery.tap.v1',scope,assessmentDigest,digest(raw),imported]);
@@ -768,7 +768,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       const now=Date.now(),intended=forgeIntent(scope,deliveryId,prior.revision,exact.bundleDigest,policy.record.target,prior.pr);
       const correlated=correlateRollout(exact,policy.record,pipeline.record,release?.record,metrics,now);
       const forge=correlated.ci.status==='mismatch'?
-        {status:'mismatch',reason:'A review request requires an exact matching branch and patch.',submissionAllowed:false}:
+        {status:'mismatch',reason:'A review request requires an exact matching branch and patch.',submissionAllowed:false,retryAllowed:false}:
         reconcileForge(intended,policy.record.target.pullRequestId,now,provider?.record,ledger?.record);
       return {...correlated,deliveryId,revision:prior.revision,forge,citations:{policy:policy.citation,pipeline:pipeline.citation,
         release:release?.citation,metrics:metrics.map(entry=>entry.citation),provider:provider?.citation,ledger:ledger?.citation}};
@@ -841,7 +841,7 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     if(current.status!=='reviewed'||proof.bundleDigest!==exact.bundleDigest)stale();
 
     const policy=attachment(a.branchPolicyFileId,'decision',readBranchPolicy);
-    let recordId:string|undefined,pipelineText='';
+    let recordId:string|undefined,workflowCreatedAt:number|undefined,pipelineText='';
     const pipeline=attachment(a.pipelineFileId,'ci',text=>{
       pipelineText=text;
       const parsed=readPipeline(text);
@@ -850,6 +850,9 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
       if('githubActions' in parsed){
         const raw=decodeIntegerRecord(text);
         const runs:Data[]=raw.schemaVersion===1?[raw.run]:[raw.currentRun,...raw.attempts.map((item:Data)=>item.run)];
+        // The Actions parser verified the same creation time across the
+        // workflow history. A later successful rerun cannot reset its origin.
+        workflowCreatedAt=Date.parse(runs[0].created_at);
         for(const run of runs){
           const key=run.pull_requests[0].id;
           if(key===undefined)continue;
@@ -871,9 +874,9 @@ export function delivery(db:DatabaseSync,p:string,ctx:Data) {
     const evidenceAt=Math.max(branchTips.base.observedAt,branchTips.head.observedAt);
     const ciStatus=ci.status==='reported_pass'&&current.ci.status==='reported_fail'?'needs_review':ci.status;
     const pin=digest(['delivery.pull-read.v1',scope,deliveryId,draft.revision,exact.taskRevision,
-      exact.bundleDigest,proof,draft.pr,policy,pipeline,recordId??null,ciStatus]);
+      exact.bundleDigest,proof,draft.pr,policy,pipeline,recordId??null,ciStatus,...(workflowCreatedAt?[workflowCreatedAt]:[])]);
     const pull:PullBasis={pin,target,ciStatus,requiredChecks,evidenceAt,citations:{policy:policy.citation,pipeline:pipeline.citation},titleDigest:digest(draft.pr.title),
-      bodyDigest:digest(draft.pr.body),...(recordId&&{recordId})};
+      bodyDigest:digest(draft.pr.body),...(recordId&&{recordId}),...(workflowCreatedAt&&{workflowCreatedAt})};
     return {pull,pipelineText};
   }
   // Only verified checkpoint replay selects the legacy reconciliation path.

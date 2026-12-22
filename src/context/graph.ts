@@ -21,7 +21,14 @@ function registerUnique<T>(map:Map<string,T|null>,key:string,value:T){
   map.set(key,map.has(key)?null:value);
 }
 function mergeCitations(a:Citation[],b:Citation[]){
-  return [...new Map([...a,...b].map(c=>[c.id,c])).values()].slice(0,20);
+  // Repeated references in one file must not crowd out an independent
+  // source. Keep one citation per binding (at most 24), then extra detail.
+  const sources=new Set<string>(),basis:Citation[]=[],detail:Citation[]=[];
+  for(const cite of new Map([...a,...b].map(c=>[c.id,c])).values()){
+    (sources.has(cite.sourceId)?detail:basis).push(cite);
+    sources.add(cite.sourceId);
+  }
+  return [...basis,...detail.slice(0,Math.max(0,20-basis.length))];
 }
 
 export function buildGraph(project:string,principal:string,snapshots:Snapshot[]):MapGraph{
@@ -71,7 +78,7 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     return named.length===1?named[0]:null;
   }
 
-  function addEdge(from:Node,to:Node,relation:Link,citations:Citation[],transition=false,viaEndpoint?:string){
+  function addEdge(from:Node,to:Node,relation:Link,citations:Citation[],transition=false,viaEndpoint?:string,via:Node[]=[]){
     if(from.id===to.id)return;
     const environment=relation.environment??from.environment??to.environment;
     if(from.environment&&from.environment!==environment||to.environment&&to.environment!==environment){
@@ -80,6 +87,14 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     }
     const propagation=relation.certainty==='observed'&&relation.change&&citations.some(cite=>cite.artifact&&cite.line)
       ?relation.propagation:'unknown';
+    // Service ownership collapses intermediate entities out of the path,
+    // not out of its evidence. Their definitions affect freshness, but
+    // cannot establish an observation of the claimed change by themselves.
+    if(via.length){
+      const definitions=via.flatMap(node=>node.kind==='service'?[]:node.citations.filter(cite=>
+        node.kind!=='file'||!citations.some(c=>c.sourceId===cite.sourceId&&c.path===cite.path)));
+      if(definitions.length)citations=mergeCitations(citations,definitions);
+    }
     const change=propagation==='unknown'?null:relation.change??null;
     const id=mapId(project,principal,from.id,to.id,relation.kind,environment,transition,change,...(viaEndpoint?[viaEndpoint]:[]),
       ...(relation.httpMatch==='host_only'?['host_only']:[]));
@@ -293,7 +308,7 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     }
     addEdge(from,to,relation,citations,direct);
     if(!isService||direct||from.kind==='topic'||to.kind==='topic')return;
-    if(origin&&target)addEdge(origin,target,relation,citations,true,to.kind==='endpoint'?to.id:undefined);
+    if(origin&&target)addEdge(origin,target,relation,citations,true,to.kind==='endpoint'?to.id:undefined,[from,to]);
   }
   function resolveStatic(scope:Scoped,from:string,ref:StaticReference):Node|null{
     const {target,ecosystem}=ref;
@@ -434,7 +449,7 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
     }
   }
 
-  // Collapse producer → topic → consumer into one service transition while retaining both bases.
+  // Collapse producer → topic → consumer into one service transition.
   const publishers=new Map<string,Set<Edge>>(),subscribers=new Map<string,Set<Edge>>();
   for(const edge of edges.values()){
     if(edge.kind==='publishes'&&nodes.get(edge.to)?.kind==='topic')index(publishers,edge.to,edge);
@@ -453,7 +468,8 @@ export function buildGraph(project:string,principal:string,snapshots:Snapshot[])
           publish.certainty==='inferred'||subscribe.certainty==='inferred'?'inferred':
           publish.certainty==='observed'&&subscribe.certainty==='observed'?'observed':'declared';
         addEdge(from,to,{kind:'event',certainty,environment:publish.environment??subscribe.environment,
-          propagation:subscribe.propagation,change:subscribe.change},mergeCitations(publish.citations,subscribe.citations),true);
+          propagation:subscribe.propagation,change:subscribe.change},mergeCitations(publish.citations,subscribe.citations),
+          true,undefined,[producer,nodes.get(topic)!,consumer]);
       }
     }
   }

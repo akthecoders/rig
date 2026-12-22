@@ -113,6 +113,11 @@ test('one paired delivery compares GitHub PR, branch and workflow evidence with 
   assert.throws(()=>comparePullObservation(basis,{...safe,pull:{...safe.pull,bodyDigest:'not-a-pin'}}));
   assert.throws(()=>comparePullObservation(basis,{...safe,version:1}));
   assert.equal(comparePullObservation({...basis,titleDigest:digest('other')},safe).status,'edited');
+  const impossible=comparePullObservation({...basis,workflowCreatedAt:now-31000},safe);
+  assert.equal(impossible.status,'unknown');
+  assert.equal(impossible.submissionAllowed,false);
+  assert.equal(impossible.retryAllowed,false);
+  assert.equal(comparePullObservation({...basis,workflowCreatedAt:now-9000},safe).status,'reported_match');
   assert.equal(comparePullObservation({...basis,target:{...target,protectionRevision:'policy-3'}},safe).status,'protection_changed');
   visits.length=0;
   const branch=await readBranchPolicyObservation(branchPolicyTarget(basis,port),basis,signal,

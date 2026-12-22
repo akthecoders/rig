@@ -10,7 +10,7 @@ type Target = ReturnType<typeof readBranchPolicy>['target'];
 export type PullBasis = {
   citations:Record<'policy'|'pipeline',{fileId:string;source:Source}>;
   pin:string; target:Target; ciStatus:'reported_pass'|'reported_fail'|'needs_review';
-  requiredChecks:string[]; evidenceAt:number; titleDigest:string; bodyDigest:string; recordId?:string;
+  requiredChecks:string[]; evidenceAt:number; titleDigest:string; bodyDigest:string; recordId?:string; workflowCreatedAt?:number;
 };
 
 function invalid(): never {
@@ -133,6 +133,8 @@ export function comparePullObservation(basis: PullBasis, input: unknown, now = D
   if (!Number.isSafeInteger(now) || now < 1 || observedAt > now ||
       [baseTip.observedAt, headTip.observedAt, rule.observedAt].some(at => at < earliest || at > observedAt))
     return {...common, status:'unknown', reason:'Refresh the pull request, both branch refs and protection together after collecting CI evidence.'};
+  if (basis.workflowCreatedAt !== undefined && createdAt > basis.workflowCreatedAt)
+    return {...common, status:'unknown', reason:'The reviewed pull request workflow predates this pull request. Verify the request and CI history together.'};
   const refsMatch = base.ref === target.base && head.ref === target.head;
   const baseMoved = base.sha !== target.baseCommit || baseTip.commit !== target.baseCommit;
   const headMoved = head.sha !== target.headCommit || headTip.commit !== target.headCommit;

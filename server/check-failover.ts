@@ -98,6 +98,15 @@ async function exercise(mode:'service'|'standby',run:string,interrupt?:'absent'|
     const version=async()=>(await (input.standby??primary).query('SELECT xmin::text FROM team_lab WHERE org_id=$1',[orgId])).rows[0]?.xmin;
     const before=await version();
     assert.equal(before===undefined,outcome==='absent');
+    if(outcome==='absent'){
+      // Advance only this disposable checker past the allowed loss window.
+      // The original approval must not make an old backup installable.
+      try{
+        Date.now=()=>clock()+input.profile.maxLossMs+1;
+        await assert.rejects(failoverFixtureApproval(input,pending,permit,keys),/INVALID_SNAPSHOT/);
+      }finally{Date.now=clock}
+      assert.equal(await version(),before);
+    }
     const receipt=await failoverFixtureApproval(input,pending,permit,keys);
     assert.equal(receipt.stateDigest,pending.stateDigest);
     if(outcome==='installed')assert.equal(await version(),before);
@@ -107,6 +116,11 @@ async function exercise(mode:'service'|'standby',run:string,interrupt?:'absent'|
   const result=interrupt&&installationId?await reconcile(installationId,interrupt):await failoverFixture(input);
   assert.ok(result.priorEpochFenced&&result.withinRecoveryWindow&&!result.replayAllowed);
   assert.equal(result.lostLabels,1);
+  const measurement=result.lossMeasurement;
+  assert.equal(measurement.version,1);
+  assert.equal(measurement.basis,interrupt==='installed'?'staged_image':'before_commit');
+  assert.ok(measurement.snapshotAt<=measurement.measuredAt&&measurement.measuredAt<=clock());
+  assert.equal(measurement.measuredAt-measurement.snapshotAt,result.snapshotAgeMs);
   assert.equal((await inspectFailover(input,installationId)).stateDigest,result.stateDigest);
   await assert.rejects(failoverFixture(input));
   assert.equal(result.incarnation,ledger.epoch(orgId));
@@ -123,7 +137,8 @@ async function exercise(mode:'service'|'standby',run:string,interrupt?:'absent'|
   assert.notEqual(page.cursor,old.cursor);
   const measured=clock()-profile.startedAt;
   assert.ok(measured<=profile.maxRecoveryMs&&result.oldestLostMs<=profile.maxLossMs);
-  console.log(JSON.stringify({target:mode,interruption:interrupt,elapsedMs:measured,oldestLostMs:result.oldestLostMs,lostLabels:result.lostLabels,
+  console.log(JSON.stringify({target:mode,interruption:interrupt,elapsedMs:measured,lossBasis:measurement.basis,
+    oldestLostMs:result.oldestLostMs,lostLabels:result.lostLabels,
     preservedOffboarding:true,fenced:true,replay:false,verifiedReadback:true}));
 }
 async function interruptWrite(run:string,changed:boolean){

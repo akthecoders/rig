@@ -2,6 +2,15 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {runtimeCandidates,runtimeRank,snapshotByteLimit} from '../src/retrieval/runtime-rank.ts';
 import {selectionPrompt,parseSelection} from '../src/retrieval/selection.ts';
+import {differences,statement} from '../src/evidence-comparison.ts';
+
+test('every citation of disputed evidence remains visible for review after the results reorder',()=>{
+  const a='Queue latency is 10 ms',b='Queue latency is 20 ms',equivalent='Queue latency is 0.01 s';
+  for(const rows of [[a,a,b],[a,b,a],[b,a,a],[a,b,equivalent]]){
+    assert.deepEqual(differences([...rows,'Handler latency is 99 ms'].map(statement)),[0,1,2]);
+  }
+  assert.deepEqual(differences([a,equivalent].map(statement)),[]);
+});
 
 const row=(id:string,text:string)=>({id,text,tool:'internal-queue'});
 const shown=[row('private-90','Retry budget was two.'),row('private-91','Retry budget is three.')];

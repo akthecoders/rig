@@ -156,10 +156,12 @@ struct GuideJourneyPage {
     }
 
     static func safe(_ text:String) -> Bool {
-        let blocked = #"(?i)password|passphrase|credentials?|secret|token|bearer|authorization|cookies?|api[ _-]?key|private[ _-]?key|[a-z0-9]{32,}|[0-9]{12,}|(?:^|[^a-z0-9])(?:log[ _-]?(?:in|out)|sign[ _-]?(?:in|out|up)|auth(?:enticate|entication)?|oauth2?|sso|mfa|otp|2fa|totp|webauthn|saml2?|pass[ _-]?key|one[ _-]?time[ _-]?(?:code|pin)|verification[ _-]?code|enter[ _-]?(?:your[ _-]?)?pin|session[ _-]?expired|verify[ _-]?identity|delete|revoke|submit|purchase|pay|approve|execute|deploy)(?:$|[^a-z0-9])"#
+        let blocked = GuideJourneyText.blocked
         let normalized = text.precomposedStringWithCompatibilityMapping
+        let words = normalized.lowercased().replacingOccurrences(of:#"[^\p{L}\p{N}]+"#,with:" ",options:.regularExpression)
         return text.range(of:blocked,options:.regularExpression) == nil &&
             (normalized == text || normalized.range(of:blocked,options:.regularExpression) == nil) &&
+            words.range(of:GuideJourneyText.notices,options:.regularExpression) == nil &&
             !text.unicodeScalars.contains {
                 $0.properties.generalCategory == .format ||
                     (CharacterSet.controlCharacters.contains($0) && !CharacterSet.whitespacesAndNewlines.contains($0))

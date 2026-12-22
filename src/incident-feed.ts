@@ -350,7 +350,9 @@ export function incidentFeed(
     }
     if(!permitted(run)){end(run,'Event feed access ended.');return}
     const firstTriggers=new Set<string>();
-    const orderedPages=run.maxIncidents!==undefined||!!(run.pairId&&providerRelayHeaders(run.port,run.projectId)?.issuer);
+    // Exact pairings also deliver the latest status before older triggers,
+    // even when the operator did not enroll a cross-session issuer stamp.
+    const orderedPages=!!run.pairId&&run.format==='pagerduty-v3';
     const pair=orderedPages?relays.get(run.port):undefined;
     if(orderedPages){
       // Count distinct occurrences for the whole pairing, even when the
@@ -393,8 +395,15 @@ export function incidentFeed(
       run.seen.set(eventId,mark);
       try {
         const subscription=run.subscription;
+        // A manually subscribed native feed may start mid-incident. Retain
+        // that first observation without granting research on a resolution,
+        // acknowledgment or attachment. Generic CloudEvents keep their
+        // explicitly enrolled purpose and type.
+        const trigger=orderedPages?firstTriggers.has(event.id):
+          event.type==='incident.triggered'||event.type==='alert.firing';
+        const historyOnly=!!provider&&(!!provider.signal||!trigger);
         const admission=subscription?{...subscription.scope,provider,...(assignment&&{assignment}),
-          ...(orderedPages&&(provider?.signal||!firstTriggers.has(event.id))?{historyOnly:true as const}:{}),
+          ...(historyOnly?{historyOnly:true as const}:{}),
           ...(run.lease?{charge:()=>store!.admit(run.lease!)}:{}),check(){
           if(!permitted(run))fail(403,'The event subscription has ended.');
         }}:undefined;

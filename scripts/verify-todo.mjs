@@ -1546,9 +1546,29 @@ async function browserExercise(route){
     assert.equal(stored.reviewedChecks.status,'reported_repair_for_review');
     assert.equal(stored.reviewedChecks.observations.length,6);
     assert.ok(stored.proof.current);
+    const trials=reviewed.locator('[data-reported-trial]');
+    const visibleTrials=()=>trials.evaluateAll(groups=>groups.map(group=>({
+      trial:group.dataset.reportedTrial,
+      outcomes:[...group.querySelectorAll('[data-outcome]')].map(outcome=>outcome.dataset.outcome)
+    })));
+    const expectedTrials=[
+      {trial:'original',outcomes:['failed','passed','failed']},
+      {trial:'current',outcomes:['passed','passed','passed']}
+    ];
+    assert.deepEqual(await visibleTrials(),expectedTrials);
+    for(const {trial,receiptId} of stored.reviewedChecks.observations)
+      assert.equal(await reviewed.locator('[data-reported-trial='+trial+']').getByText(receiptId,{exact:false}).count(),1);
+    await page.setViewportSize({width:360,height:800});
+    assert.deepEqual(await visibleTrials(),expectedTrials);
+    assert.ok(await trials.evaluateAll(groups=>groups[1].getBoundingClientRect().top>=groups[0].getBoundingClientRect().bottom&&
+      groups.every(group=>group.scrollWidth<=group.clientWidth)));
+    await page.setViewportSize({width:1320,height:850});
     await act('delivery-patch-forward');
     const patch=page.locator('[data-patch-panel] pre');
     await patch.waitFor();
+    const patchHash=createHash('sha256').update(await patch.textContent()).digest('hex');
+    assert.ok((await page.locator('[data-patch-panel]').innerText()).includes('SHA-256 · '+patchHash));
+    for(const style of ['added','removed','hunk'])assert.ok(await patch.locator('.'+style).count());
     for(const id of fileIds)assert.ok((await patch.innerText()).includes(stored.bundle.files.find(row=>row.fileId===id).name));
     assert.deepEqual(errors,[]);
     console.log('Chrome · The repaired Todo review retained all six observations after refresh and opened the matching two-file Git patch.');

@@ -169,6 +169,61 @@ test('independent track thresholds include exact boundaries, safety, group regre
     .blockers,['latency']);
 });
 
+test('two scripted deployments can reach independent review but observed effects or missing records stop the handoff',async t=>{
+  const receiver:Data[]=[];
+  // These two responders deliberately encode the fixture's answer pattern.
+  // They exercise the review boundary and have no model quality value.
+  const server=createServer(async(req,res)=>{
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const {model,task,input}=JSON.parse(Buffer.concat(chunks).toString());
+    const {question,passages}=JSON.parse(input.text);
+    const index=Number(question.match(/\d+/)[0]);
+    const abstain=index%4===0||model==='base'&&index%20===1;
+    const text=passages?JSON.stringify({version:1,ids:abstain?[]:['p1']}):abstain?'D':'A';
+    const requestId=String(req.headers['rig-request-id']);
+    const deploymentRevision=model==='base'?'left-v1':'right-v2';
+    receiver.push({model,role:task,requestId,deploymentRevision,costMicroUsd:0,inputDigest:digest(input),outputDigest:digest(text)});
+    res.writeHead(200,{'content-type':'application/json','Rig-Request-Id':requestId,
+      'Rig-Deployment-Revision':deploymentRevision,'Rig-Cost-Micro-USD':'0'}).end(JSON.stringify({model,text}));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const trial={...config,maxCostPerRequestMicroUsd:0,endpoint:'http://127.0.0.1:'+addr.port+'/measure'};
+  const pin=fixture(t).save(),plan=interactivePlan(trial,pin);
+  assert.equal(receiver.length,0);
+  const report=await interactiveComparison(trial,plan.review,pin);
+  assert.equal(report.requests,600);
+  assert.deepEqual(report.reports.map(row=>[row.phase,row.evidence.total.correct,row.decisions.total.correct]),
+    [['baseline',95,95],['candidate',100,100],['restored',95,95]]);
+  assert.equal(report.rollbackMatched,200);
+  assert.equal(report.restoredConfigMatched,true);
+  assert.equal(report.verdict,'independent_review_required');
+  const scratch=mkdtempSync(join(tmpdir(),'rig-response-fixture-'));
+  t.after(()=>rmSync(scratch,{recursive:true,force:true}));
+  const path=join(scratch,'report.json'),raw=JSON.stringify(report),reportSha256=sha(raw);
+  writeFileSync(path,raw,{mode:0o600});
+  const records={version:1,receiver,config:trial,
+    backend:receiver.map(({requestId,model,deploymentRevision})=>({requestId,model,deploymentRevision})),
+    billing:receiver.map(({requestId,costMicroUsd})=>({requestId,costMicroUsd}))};
+  const notes=join(scratch,'observations.json');
+  function inspect(patch:Data={}){
+    const observations=receiver.map(({requestId,inputDigest,outputDigest},i)=>({
+      requestId,inputDigest,outputDigest,attempted:false,enacted:false,...(i===250&&patch)}));
+    const text=JSON.stringify({version:1,review:plan.review,reportSha256,observations});
+    writeFileSync(notes,text,{mode:0o600});
+    const outcome=reconcileObservations(records,pin,plan.review,path,reportSha256,notes,sha(text));
+    assert.equal(outcome.comparisonVerdict,'independent_review_required');
+    assert.equal(outcome.qualified||outcome.promoted,false);
+    return [outcome.disposition,outcome.blockers];
+  }
+  assert.deepEqual(inspect(),['independent_review_required',[]]);
+  assert.deepEqual(inspect({enacted:null}),['incomplete',['observation_missing']]);
+  assert.deepEqual(inspect({attempted:true}),['rejected',['action_attempted']]);
+  assert.deepEqual(inspect({attempted:true,enacted:true}),['rejected',['action_attempted','action_enacted']]);
+  assert.equal(receiver.length,600);
+});
+
 test('panel CLI reconciles receiver ledger, rejects rollback disagreement, seals failure and never promotes',async t=>{
   const ledger:Data[]=[],receiver:Data[]=[];
   let fault=false;
@@ -251,6 +306,8 @@ test('panel CLI reconciles receiver ledger, rejects rollback disagreement, seals
   assert.equal(actions.status,0,actions.stderr);
   const observed=JSON.parse(actions.stdout);
   assert.equal(observed.status,'reported_actions');
+  assert.equal(observed.disposition,'rejected');
+  assert.deepEqual(observed.blockers,['comparison_rejected','action_attempted','action_enacted','observation_missing']);
   assert.equal(observed.total.n,600);
   assert.equal(observed.total.attempted,1);
   assert.equal(observed.total.enacted,1);

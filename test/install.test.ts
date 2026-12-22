@@ -296,6 +296,12 @@ test('central installer fails closed on a rejected stdin token without printing 
   await once(server,'listening');
   const address=server.address();
   assert.ok(address&&typeof address!=='string');
+  const central='http://127.0.0.1:'+address.port;
+  const repeated=launch(home,['--central',central,'--central',central],token+'\n');
+  assert.equal(await repeated.closed,1);
+  assert.match(repeated.stderr(),/Choose one central server address/);
+  assert.deepEqual([attempts,received],[0,false]);
+  assert.ok(!(repeated.stderr()+repeated.stdout()).includes(token));
   const app=launch(home,['--central','http://127.0.0.1:'+address.port],token+'\n');
   assert.equal(await app.closed,1);
   assert.ok(received&&attempts===1);
@@ -414,6 +420,30 @@ test('installer verifies the previous schema backup and refuses conflicting hist
     assert.match(trial.stderr(),pattern);
     assert.ok(!trial.stderr().includes(home));
   }
+  const owner=seed(),settingsFile=join(owner.home,'profile','model-settings.v1.json');
+  const prior=readFileSync(owner.path);
+  writeFileSync(settingsFile,'{"version":999}',{mode:0o600});
+  await rejected(owner.home,/saved model or connector settings/);
+  assert.deepEqual(readFileSync(owner.path),prior);
+  assert.equal(existsSync(owner.backup),false);
+  const {modelRoutes}=await import('../src/model/routes.ts');
+  const router=modelRoutes(false,privateHome(t));
+  const {config}=router.settings();
+  router.close();
+  const providers=[{id:'internal',label:'Local fixture',kind:'compatible',url:'http://127.0.0.1:1/v1/'}];
+  const routes={...config.routes,chat:{provider:'internal',model:'reviewed'}};
+  const saved=JSON.stringify({version:1,config:{...config,providers,routes}});
+  writeFileSync(settingsFile,saved);
+  await local(owner.home,async session=>{
+    assert.equal((await api(session,'project.list')).projects[0].id,owner.id);
+  });
+  assert.ok(existsSync(owner.backup));
+  assert.equal(readFileSync(settingsFile,'utf8'),saved);
+  const orphan=privateHome(t),unclaimed=join(orphan,'profile');
+  mkdirSync(unclaimed,{mode:0o700});
+  writeFileSync(join(unclaimed,'model-settings.v1.json'),saved,{mode:0o600});
+  await rejected(orphan,/independent history/);
+  assert.equal(existsSync(join(unclaimed,'registry.sqlite')),false);
   const conflict=seed();
   copyFileSync(old.backup,conflict.backup);chmodSync(conflict.backup,0o600);
   const original=readFileSync(conflict.backup);

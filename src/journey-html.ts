@@ -3,8 +3,27 @@
 // document callbacks, recovery parser, external entities or URL rewriting.
 export const journeyLimit=256*1024;
 const blocked=/password|passphrase|credentials?|secret|token|bearer|authorization|cookies?|api[ _-]?key|private[ _-]?key|[a-z0-9]{32,}|[0-9]{12,}|(?:^|[^a-z0-9])(?:log[ _-]?(?:in|out)|sign[ _-]?(?:in|out|up)|auth(?:enticate|entication)?|oauth2?|sso|mfa|otp|2fa|totp|webauthn|saml2?|pass[ _-]?key|one[ _-]?time[ _-]?(?:code|pin)|verification[ _-]?code|enter[ _-]?(?:your[ _-]?)?pin|session[ _-]?expired|verify[ _-]?identity|delete|revoke|submit|purchase|pay|approve|execute|deploy)(?:$|[^a-z0-9])/i;
-const safe=(s:string)=>!blocked.test(s)&&!blocked.test(s.normalize('NFKC'))&&
-  !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cf}\ufffe\uffff]/u.test(s);
+// An expired session can return HTTP 200 and leave the taught headings
+// and links intact. Check the whole projection, including notices outside
+// those targets, before an automatic repeat can follow another step.
+const accessNotices=[
+  /\b(?:access|permission) (?:(?:is|was|has|has been) )?(?:denied|revoked|expired)\b/,
+  /\b(?:unauthori[sz]ed|forbidden|not authori[sz]ed|request access|re ?authenticate)\b/,
+  /\b(?:no longer|do not|don t) have (?:access|permission)\b/,
+  /\bsession (?:(?:has|is|was|has been) )?(?:expired|ended|timed out|invalid|revoked|no longer (?:valid|active))\b/,
+  /\b(?:sign|log) (?:back )?(?:in|out)\b/,
+  /\b(?:(?:signed|logged) out|(?:not|must be|no longer) (?:signed|logged) in)\b/
+];
+// The Mac projection also handles anonymous loopback lessons without an
+// HTTPS transport. Use the same reviewed expressions for both readers.
+export const journeyTextRules=Object.freeze({blocked:blocked.source,notices:accessNotices.map(r=>r.source).join('|')});
+function safe(s:string){
+  if(blocked.test(s)||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cf}\ufffe\uffff]/u.test(s))return false;
+  const normalized=s.normalize('NFKC');
+  if(normalized!==s&&blocked.test(normalized))return false;
+  const words=normalized.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ');
+  return !accessNotices.some(pattern=>pattern.test(words));
+}
 export function journeyOrigin(origin:unknown):origin is string{
   if(typeof origin!=='string'||!origin.startsWith('https://'))return false;
   const host=origin.slice(8),labels=host.split('.');

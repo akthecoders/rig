@@ -34,14 +34,20 @@ export function statement(text:string):Statement|undefined {
   return {passage:digest(line),fields};
 }
 export function differences(rows:(Statement|undefined)[]){
-  const seen=new Map<string,{index:number;value:string}>();
-  const conflicts=new Set<number>();
+  const seen=new Map<string,{indices:Set<number>;values:Set<string>}>();
   for(const [i,row] of rows.entries()){
     for(const [key,value] of row?.fields??[]){
-      const prior=seen.get(key);
-      if(!prior)seen.set(key,{index:i,value});
-      else if(prior.index!==i&&prior.value!==value){conflicts.add(prior.index);conflicts.add(i)}
+      const group=seen.get(key)??{indices:new Set<number>(),values:new Set<string>()};
+      group.indices.add(i);
+      group.values.add(value);
+      seen.set(key,group);
     }
+  }
+  // Every citation making a disputed claim needs review, including later
+  // copies of the first value. Reordering search hits cannot change this.
+  const conflicts=new Set<number>();
+  for(const {indices,values} of seen.values()){
+    if(indices.size>1&&values.size>1)for(const index of indices)conflicts.add(index);
   }
   return [...conflicts].sort((a,b)=>a-b);
 }

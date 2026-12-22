@@ -144,10 +144,12 @@
           <header class="panel-head"><div><h2 id="diagnostics-title">Diagnostics</h2><p>Try a saved route with the sample input you enter here.</p></div></header>
           <form id="diagnostic-form" class="panel-body">
             <div class="field"><label for="diagnostic-role">Capability</label><select id="diagnostic-role">
-              <option value="chat">Chat</option><option value="code">Code</option><option value="speak">Speech output</option>
+              <option value="chat">Chat</option><option value="code">Code</option><option value="control">Assistant control</option>
+              <option value="embed">Embeddings</option><option value="speak">Speech output</option>
               <option value="transcribe">Transcription</option><option value="image">Image understanding</option><option value="video">Video understanding</option>
             </select></div>
             <p id="diagnostic-target" class="notice"></p>
+            <p id="diagnostic-hint" class="subtle" hidden></p>
             <div class="field" id="diagnostic-prompt"><label for="diagnostic-text">Sample input</label><textarea rows="3" id="diagnostic-text" maxlength="4000"></textarea></div>
             <div class="field" id="diagnostic-context-field" hidden><label for="diagnostic-context">Sample code or context <small>Optional</small></label><textarea rows="3" id="diagnostic-context" maxlength="4000"></textarea></div>
             <div class="field" id="diagnostic-file-field" hidden><label for="diagnostic-file" id="diagnostic-file-label">Sample file</label><input type="file" id="diagnostic-file"><small id="diagnostic-file-help"></small></div>
@@ -162,7 +164,10 @@
           <form id="assist-form" class="panel-body">
             <p id="assist-target" class="notice"></p>
             <div class="field"><label for="assist-text">Request</label><textarea rows="3" id="assist-text" maxlength="550" placeholder="Choose a model for code"></textarea></div>
-            <div class="actions"><button class="button secondary" type="submit" id="ask-assistant">Ask assistant</button></div>
+            <div class="actions">
+              <button class="button secondary" type="submit" id="ask-assistant">Ask assistant</button>
+              <small id="assist-status" role="status"></small>
+            </div>
             <a href="#route-history" id="assist-alternate" hidden>Review an alternate assistant control route</a>
           </form>
           <div id="suggestion" class="suggestion" hidden>

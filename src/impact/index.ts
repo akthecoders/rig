@@ -65,7 +65,8 @@ export function inspectImpact(input:ImpactInput){
         const hop=path.steps.length+1;
         const key=visit(to.id,environment);
         const prior=visits.get(key);
-        if(prior&&(prior.depth<hop||prior.count>=maxAlternates))continue;
+        if(prior&&prior.depth<hop)continue;
+        if(prior&&prior.count>=maxAlternates){truncated=true;continue}
         if(!services.has(to.id)&&services.size>=maxServices){truncated=true;continue}
         services.add(to.id);
         visits.set(key,{depth:hop,count:(prior?.count??0)+1});
@@ -76,7 +77,12 @@ export function inspectImpact(input:ImpactInput){
         if(!evidence.length)evidence.push('unknown');
         if(input.nodeState)evidence.push(input.nodeState(path.service),input.nodeState(to));
         const state:EvidenceState=evidence.includes('stale')?'stale':evidence.every(s=>s==='current')?'current':'unknown';
-        const steps=[...path.steps,{edge,from:path.service,to,state}];
+        // Show the evidence that made this transition uncertain even when
+        // a long list of current references would fill the compact preview.
+        const shown=edge.citations.length>8&&state!=='current'?{...edge,citations:edge.citations
+          .map((cite,i)=>({cite,priority:evidence[i]==='stale'?0:evidence[i]==='unknown'?1:2}))
+          .sort((a,b)=>a.priority-b.priority).map(item=>item.cite)}:edge;
+        const steps=[...path.steps,{edge:shown,from:path.service,to,state}];
         const next={service:to,direction,steps,seen:new Set([...path.seen,to.id]),environment};
         const classification=classify(steps,input.change);
         paths.push({path:next,classification});

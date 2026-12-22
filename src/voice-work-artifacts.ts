@@ -1,5 +1,5 @@
 import {digest, fail, stale, textField, type Data} from './contracts.ts';
-import {sourceName, sourceText, unified} from './source-files.ts';
+import {sourceName, sourceText} from './source-files.ts';
 import {resolveSelection} from './observed-screen.ts';
 import {coordinatedDraft,sourceLanguage,sourceSelection} from './voice-work-change.ts';
 import type {VoiceResult, VoiceWork} from './voice-work.ts';
@@ -7,14 +7,14 @@ import type {VoiceResult, VoiceWork} from './voice-work.ts';
 type Mark = {id:string; proof:string};
 type ListPage = {start:number; filter:string; basis:string};
 type FileDraft = {file:Data; text:string; diff:string; taskRevision:string};
-type DocumentDraft = {document:Data; draft?:Data; title:string; blocks:Data[]; change:string};
+type DocumentDraft = {document:Data; draft?:Data; title:string; blocks:Data[]; selection?:Data; change:string};
 type State = {
   scope:string;
   fileId?:string; documentId?:string; threadId?:string;
   files?:Mark[]; documents?:Mark[]; filePage?:ListPage; documentPage?:ListPage; threads?:{documentId:string; list:Mark[]};
   fileDraft?:FileDraft; documentDraft?:DocumentDraft;
   undo?:{fileId:string; revision:string; before:string};
-  documentUndo?:{documentId:string; draftId:string; revision:string; title:string; blocks:Data[]};
+  documentUndo?:{documentId:string; draftId:string; revision:string; title:string; blocks:Data[]; selection?:Data};
 };
 
 const ordinals=['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth'];
@@ -148,24 +148,30 @@ function listPage(w:VoiceWork,s:State,rows:Data[],files:boolean,move?:string,mat
     tab,...(!files&&w.screen?.document?{display:{kind:'closeDocument'}}:{})};
 }
 
-async function file(w:VoiceWork,s:State,requested?:string){
+async function file(w:VoiceWork,s:State,requested?:string,select=true){
   const list=await files(w);
   const chosen=requested?artifactTarget(s,list,requested,'files'):list.find(row=>row.fileId===s.fileId);
   if(!chosen)fail(404,'Choose an available private snapshot by name or list number.');
   const current=await w.call('file.open',{fileId:chosen.fileId});
   if(['fileId','name','revision','draftRevision','baseDigest'].some(k=>current[k]!==chosen[k]))stale();
-  s.fileId=chosen.fileId;
+  if(select)s.fileId=chosen.fileId;
   return current;
 }
 
-async function document(w:VoiceWork,s:State,requested?:string){
+function selectDocument(s:State,documentId:string){
+  if(s.documentId!==documentId)s.threadId=s.threads=undefined;
+  s.documentId=documentId;
+}
+
+async function document(w:VoiceWork,s:State,requested?:string,select=true){
   const list=await docs(w);
   const chosen=requested?artifactTarget(s,list,requested,'documents'):list.find(row=>row.documentId===s.documentId);
   if(!chosen)fail(404,'Choose an available private document by title or list number.');
   const current=await w.call('document.get',{documentId:chosen.documentId});
   if(['documentId','title','revision'].some(k=>current[k]!==chosen[k]))stale();
-  if(s.documentId!==chosen.documentId)s.threadId=s.threads=undefined;
-  s.documentId=chosen.documentId;
+  const visible=w.screen?.document;
+  if(visible&&visible.id===current.documentId&&visible.revision!==current.revision)stale();
+  if(select)selectDocument(s,chosen.documentId);
   return current;
 }
 
@@ -225,6 +231,7 @@ async function stageFile(w:VoiceWork,s:State,current:Data,text:string,revision:s
     return {summary:'That would leave the snapshot unchanged.',tab:'files'};
   }
   if(preview.diff.length>cap)fail(413,'Use Files to review this larger change.');
+  s.fileId=current.fileId;
   s.fileDraft={file:current,text:replacement,diff:preview.diff,taskRevision:revision};
   return {summary:'Draft for '+current.name+'. '+fileSummary(preview.diff)+spokenChanges(preview.diff)+
     (preview.checks?.issues?.length?' Static checks found '+preview.checks.issues.length+' concerns. '+preview.checks.issues[0]:'')+
@@ -262,7 +269,7 @@ function documentBasis(row:Data){
   return digest([row.documentId,row.title,row.revision,row.headRevision,row.digest,row.drafts,row.sourcesCurrent]);
 }
 function draftBasis(row:Data|undefined){
-  return row?digest([row.documentId,row.draftId,row.revision,row.baseRevision,row.title,row.blocks,row.sourcesCurrent]):null;
+  return row?digest([row.documentId,row.draftId,row.revision,row.baseRevision,row.title,row.blocks,row.selection,row.sourcesCurrent]):null;
 }
 
 async function editableDocument(w:VoiceWork,d:Data){
@@ -271,26 +278,40 @@ async function editableDocument(w:VoiceWork,d:Data){
   if(own.length>1)fail(409,'Choose the intended document draft in the editor first.');
   const draft=own.length?await w.call('document.getDraft',{documentId:d.documentId,draftId:own[0].draftId}):undefined;
   if(draft&&(draft.baseRevision!==d.revision||draft.revision!==own[0].revision||draft.sourcesCurrent===false))stale();
+  const visible=w.screen?.document;
+  if(visible?.draftId&&visible.id===d.documentId&&
+     (draft?.draftId!==visible.draftId||draft?.revision!==visible.draftRevision))stale();
   return draft;
 }
 
 async function saveDocument(w:VoiceWork,s:State){
   const staged=s.documentDraft;
   if(!staged)return {summary:'There is no proposed document draft to save.'};
-  const {document:prior,draft,title,blocks,change}=staged;
+  const {document:prior,draft,title,blocks,change,selection}=staged;
   const read=async()=>{
     const latest=await w.call('document.get',{documentId:prior.documentId});
     if(documentBasis(latest)!==documentBasis(prior)||draftBasis(await editableDocument(w,latest))!==draftBasis(draft))stale();
   };
   await read();
+  // Undoing a removal restores the text, but the store must issue fresh
+  // IDs for blocks that are no longer part of the current draft.
+  const known=new Set((draft?.blocks??prior.blocks).map((block:Data)=>block.id));
+  let cursor=selection;
+  const submitted=blocks.map((block,blockIndex)=>{
+    if(block.id===undefined||known.has(block.id))return block;
+    if(!['heading','paragraph'].includes(block.type))stale();
+    if(selection&&selection.blockId===block.id)cursor={blockIndex,from:selection.from,to:selection.to};
+    const {id,...rest}=block;
+    return rest;
+  });
   const input={documentId:prior.documentId,baseRevision:prior.revision,expectedRevision:draft?.revision??'0',
-    ...(draft&&{draftId:draft.draftId}),title,blocks};
-  return w.review('Save private document draft for '+prior.title+'.',change,
+    ...(draft&&{draftId:draft.draftId}),title,blocks:submitted,...(cursor&&{selection:cursor})};
+  return w.review('Save private document draft for '+title+'.',change,
     {op:'document.saveDraft',document:documentBasis(prior),draft:draftBasis(draft),input},async()=>{
       await read();
       const saved=await w.call('document.saveDraft',input);
       s.documentUndo={documentId:prior.documentId,draftId:saved.draftId,revision:saved.revision,
-        title:draft?.title??prior.title,blocks:draft?.blocks??prior.blocks};
+        title:draft?.title??prior.title,blocks:draft?.blocks??prior.blocks,selection:draft?.selection};
       s.documentDraft=undefined;
       return {summary:'Saved the private document draft. The published revision is unchanged.',tab:'documents',refresh:true,
         display:{kind:'document',documentId:prior.documentId,revision:prior.revision,draftId:saved.draftId,draftRevision:saved.revision}};
@@ -301,11 +322,45 @@ function editableText(blocks:Data[]){
   return blocks.filter(block=>['paragraph','heading','list','code'].includes(block.type)&&typeof block.text==='string');
 }
 
-function existingParagraph(blocks:Data[],requested:string){
+function paragraphAt(blocks:Data[],requested:string){
   const index=chooseIndex(requested);
-  const block=index===undefined?undefined:blocks.filter(block=>block.type==='paragraph')[index];
-  if(!block)fail(400,'Choose an available paragraph by number.');
-  return block;
+  return index===undefined?undefined:blocks.filter(block=>block.type==='paragraph')[index];
+}
+function sameParagraph(a:Data|undefined,b:Data|undefined){
+  return a?.id===b?.id&&a?.text===b?.text;
+}
+
+// Voice edits append text blocks or replace a paragraph. Undo may remove
+// an appended block. Review the net effect, never superseded dictation.
+function documentChanges(base:Data[],next:Data[]){
+  const changes:string[]=[];
+  let paragraph=0;
+  for(let i=0;i<Math.max(base.length,next.length);i++){
+    const before=base[i],after=next[i];
+    if(after?.type==='paragraph')paragraph++;
+    if(before===after)continue;
+    if(before&&after&&before.id===after.id){
+      if(before.type==='paragraph'&&before.text!==after.text)
+        changes.push('Paragraph '+paragraph+'\nBefore\n'+before.text+'\n\nAfter\n'+after.text);
+      else if(digest(before)!==digest(after))stale();
+    }else{
+      if(before)changes.push('Remove '+before.type+'\n'+before.text);
+      if(after)changes.push('Append '+after.type+'\n'+after.text);
+    }
+  }
+  return changes.join('\n\n');
+}
+
+// The document store uses Unicode scalar offsets. Preserve a selection in
+// unchanged text. After a whole-paragraph replacement, collapse to its end.
+function documentCursor(previous:Data[],next:Data[],selection?:Data){
+  if(!selection)return;
+  const before=previous.find(b=>b.id===selection.blockId);
+  const after=next.find(b=>b.id===selection.blockId);
+  if(!before||!after||typeof after.text!=='string')return;
+  if(before.text===after.text)return selection;
+  const end=Array.from(after.text).length;
+  return {blockId:after.id,from:end,to:end};
 }
 
 function artifactCommand(text:string){
@@ -488,7 +543,11 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
     const selected=pending?await w.call('file.open',{fileId:pending.file.fileId}):await file(w,s,checkFile?.[1]);
     if(pending){
       compareFile(selected,pending.file);
-      if(s.fileId!==selected.fileId||await taskRevision(w)!==pending.taskRevision)stale();
+      if(await taskRevision(w)!==pending.taskRevision)stale();
+      // A numbered edit can be staged directly from the Files list. With
+      // no editor visible, the one checked proposal is still unambiguous.
+      if(s.fileId&&s.fileId!==selected.fileId)
+        return {summary:'The proposed draft is for '+selected.name+'. Open that file before continuing.'};
     }
     const result=pending?await w.call('file.previewEdit',{fileId:selected.fileId,baseDigest:selected.baseDigest,
       expectedRevision:selected.draftRevision,text:pending.text}):await w.call('file.diff',{fileId:selected.fileId});
@@ -528,10 +587,12 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(reviewFile||diff){
     if(reviewFile&&!s.fileDraft)return {summary:'There is no proposed file draft to review.',tab:'files'};
     const requested=diff?.[1];
-    const current=reviewFile&&s.fileDraft?await w.call('file.open',{fileId:s.fileDraft.file.fileId}):
+    const proposal=reviewFile||(!requested&&!s.fileId&&!w.state.coordinated)?s.fileDraft:undefined;
+    const current=proposal?await w.call('file.open',{fileId:proposal.file.fileId}):
       await file(w,s,requested);
     if(s.fileDraft&&s.fileDraft.file.fileId===current.fileId){
       compareFile(current,s.fileDraft.file);
+      if(await taskRevision(w)!==s.fileDraft.taskRevision)stale();
       return {summary:'Proposed diff for '+current.name+'. '+fileSummary(s.fileDraft.diff)+spokenChanges(s.fileDraft.diff),
         detail:s.fileDraft.diff,tab:'files'};
     }
@@ -565,7 +626,8 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
     const supplied=split(editFile[2],writing?/\s*:\s+|\s+(?:saying|with text|with the text|with)\s+/i:
       /\s*:\s+|\s+(?:saying|with the instruction|to|so that)\s+/i);
     if(!supplied)return {summary:'Name the file and say “saying” before the text or instruction.'};
-    const current=await file(w,s,supplied.target),revision=await taskRevision(w);
+    // A refused edit must not silently select a different snapshot.
+    const current=await file(w,s,supplied.target,false),revision=await taskRevision(w);
     if(current.conflict)stale();
     if(!writing&&!['source','test','contract','ci'].includes(current.kind))fail(400,'Choose a source, test, contract or CI snapshot.');
     const before=s.fileDraft?.file.fileId===current.fileId?s.fileDraft:undefined;
@@ -592,6 +654,7 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(undoFile){
     const undo=s.undo;
     if(!undo)return {summary:'There is no recent voice draft change to undo.'};
+    if(s.fileDraft)return {summary:'Save or discard the proposed file draft before undoing the last saved change.'};
     const conflict=fileProposalConflict(w,s,undo.fileId);
     if(conflict)return conflict;
     const current=await w.call('file.open',{fileId:undo.fileId});
@@ -616,15 +679,13 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   if(undoDoc){
     const undo=s.documentUndo;
     if(!undo)return {summary:'There is no recent voice document draft change to undo.'};
-    const conflict=documentProposalConflict(s,undo.documentId);
-    if(conflict)return conflict;
+    if(s.documentDraft)return {summary:'Save or discard the proposed document draft before undoing the last saved change.'};
     const current=await w.call('document.get',{documentId:undo.documentId}),draft=await editableDocument(w,current);
     if(!draft||draft.draftId!==undo.draftId||draft.revision!==undo.revision)stale();
-    const content=(blocks:Data[])=>editableText(blocks).map(block=>block.text).join('\n\n');
-    const change=unified(current.title,content(draft.blocks),content(undo.blocks));
+    const change=documentChanges(draft.blocks,undo.blocks);
     if(change.length>cap)fail(413,'Use Documents to review the larger reversal.');
     if(!change)return {summary:'There is no text change to undo in this draft.',tab:'documents'};
-    s.documentDraft={document:current,draft,title:undo.title,blocks:undo.blocks,change};
+    s.documentDraft={document:current,draft,title:undo.title,blocks:undo.blocks,selection:undo.selection,change};
     return {summary:'Proposed the private document draft reversal. Say save document draft to review it.',detail:change,tab:'documents'};
   }
   if(reviewDoc){
@@ -632,14 +693,14 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
     if(!proposal)return {summary:'There is no proposed document draft to review.'};
     const latest=await w.call('document.get',{documentId:proposal.document.documentId});
     if(documentBasis(latest)!==documentBasis(proposal.document)||draftBasis(await editableDocument(w,latest))!==draftBasis(proposal.draft))stale();
-    return {summary:'Proposed document draft for '+latest.title+'.',detail:proposal.change,tab:'documents'};
+    return {summary:'Proposed document draft for '+proposal.title+'.',detail:proposal.change,tab:'documents'};
   }
 
   const namedAppend=appendNamedDoc?split(appendNamedDoc[1],nameAndText):undefined;
   if(appendNamedDoc&&!namedAppend)return {summary:'Name the document and say “saying” before the paragraph.'};
   if(readDraft&&!s.documentId)return {summary:'Open the intended document first, then say read document draft.'};
   const requested=openDoc?openDoc[1]:namedAppend?.target;
-  const d=await document(w,s,requested);
+  const d=await document(w,s,requested,!namedAppend);
   if(openDoc||readDraft){
     const draft=readDraft?await editableDocument(w,d):undefined;
     if(readDraft&&!draft)return {summary:'There is no saved draft for this document in this session.',tab:'documents'};
@@ -653,21 +714,30 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
     const draft=await editableDocument(w,d);
     const prior=s.documentDraft;
     if(prior&&(documentBasis(d)!==documentBasis(prior.document)||draftBasis(draft)!==draftBasis(prior.draft)))stale();
-    const blocks:Data[]=prior?.blocks??draft?.blocks??d.blocks;
-    let next:Data[],change:string;
+    const base:Data[]=draft?.blocks??d.blocks,blocks=prior?.blocks??base;
+    let next:Data[];
     if(appendDoc||namedAppend){
       const type=appendDoc?appendDoc[1].toLowerCase():'paragraph',text=content(appendDoc?.[2]??namedAppend?.text??'',8192);
       next=[...blocks,type==='heading'?{type,level:2,text}:{type,text}];
-      change='Append '+type+'\n'+text;
     }else{
-      const block=existingParagraph(blocks,replaceParagraph![1]),text=content(replaceParagraph![2],8192);
+      const [,number,replacement]=replaceParagraph!;
+      if(draft&&w.screen?.document&&!w.screen.document.draftId&&
+         !sameParagraph(paragraphAt(d.blocks,number),paragraphAt(draft.blocks,number)))
+        return {summary:'The private draft and saved revision differ at that paragraph. Say read document draft before replacing it.'};
+      const block=paragraphAt(blocks,number),text=content(replacement,8192);
+      if(!block)fail(400,'Choose an available paragraph by number.');
       next=blocks.map(row=>row===block?{...row,text}:row);
-      change='Before\n'+block.text+'\n\nAfter\n'+text;
     }
-    change=prior?prior.change+'\n\n'+change:change;
+    const change=documentChanges(base,next);
+    if(!change){
+      delete s.documentDraft;
+      return {summary:'The text matches the saved version. No document change remains to save.',tab:'documents'};
+    }
     if(change.length>cap)fail(413,'Use Documents to review this larger change.');
-    s.documentDraft={document:d,draft,title:draft?.title??d.title,blocks:next,change};
-    return {summary:'Proposed text for '+d.title+'. Say save document draft to review saving it.',detail:change,tab:'documents'};
+    const title=draft?.title??d.title,selection=documentCursor(blocks,next,prior?prior.selection:draft?.selection);
+    selectDocument(s,d.documentId);
+    s.documentDraft={document:d,draft,title,blocks:next,selection,change};
+    return {summary:'Proposed text for '+title+'. Say save document draft to review saving it.',detail:change,tab:'documents'};
   }
   if(listThreads){
     const list=await threads(w,d.documentId);
@@ -691,14 +761,28 @@ export async function artifacts(w:VoiceWork):Promise<VoiceResult|undefined>{
   }
   if(comment||commentParagraph){
     if(d.sourcesCurrent===false)stale();
-    const paragraph=commentParagraph?existingParagraph(d.blocks,commentParagraph[1]):undefined;
+    // A discussion is anchored to the current saved revision. Never let
+    // a number from a different draft silently select another passage.
+    let paragraph:Data|undefined;
+    if(commentParagraph){
+      const number=commentParagraph[1];
+      paragraph=paragraphAt(d.blocks,number);
+      const draft=w.screen?.document?.draftId?await editableDocument(w,d):undefined;
+      const proposal=s.documentDraft?.document.documentId===d.documentId?s.documentDraft:undefined;
+      if(proposal&&!sameParagraph(paragraph,paragraphAt(proposal.blocks,number)))
+        return {summary:'The proposed paragraph differs from the saved revision. Save or discard the proposal before commenting on saved text.'};
+      if(draft&&!sameParagraph(paragraph,paragraphAt(draft.blocks,number)))
+        return {summary:'That paragraph differs from the saved revision. Comments attach to saved text. Review the draft or reopen the saved revision before commenting.'};
+      if(!paragraph)fail(400,'Choose an available paragraph by number.');
+    }
     const anchor=!paragraph?{}:paragraph.text?
       {blockId:paragraph.id,from:0,to:Array.from(paragraph.text).length,quote:paragraph.text}:
       {blockId:paragraph.id};
     const message=content(commentParagraph?.[2]??comment?.[1]??'',2000);
     const input={documentId:d.documentId,expectedRevision:d.revision,expectedThreadRevision:'0',anchor,message};
     const location=commentParagraph?'Paragraph '+commentParagraph[1]+'.':'Whole document.';
-    return w.review('Add a private comment to '+d.title+'. '+location,message,
+    const detail=paragraph?'Saved revision '+d.revision+'\n'+(paragraph.text||'(empty paragraph)')+'\n\nComment\n'+message:message;
+    return w.review('Add a private comment to '+d.title+'. '+location,detail,
       {op:'thread.create',input,document:documentBasis(d)},async()=>{
         const current=await w.call('document.get',{documentId:d.documentId});
         if(documentBasis(current)!==documentBasis(d))stale();

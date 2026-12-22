@@ -83,6 +83,7 @@ function prepare(input:unknown,pin?:PanelPin,completedReview?:string){
   const items=prompts(panel);
   const guards:(()=>void)[]=[];
   const sources=Object.fromEntries(['scripts/compare-interactive.ts','src/model/routes.ts','src/model/transport.ts',
+    'src/model/identity.ts','src/model/embedding.ts','src/source-checks.ts','src/direct/catalog.ts',
     'scripts/interactive-panel.ts','scripts/reconcile-interactive.ts','src/model/route-policy.ts','src/model/route-history.ts','src/retrieval/selection.ts',
     'src/retrieval/runtime-rank.ts','src/contracts.ts','src/config.ts','src/research.ts',
     'src/lab/manifest.ts','src/registry.ts','src/checkout.ts','package-lock.json']

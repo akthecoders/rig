@@ -177,9 +177,12 @@ test('private operator pipe reopens a real reviewed checkout, retains attempts a
   const [,stopped]=await run(open,[{action:'cancel'}]);
   assert.equal(stopped.status,'cancelled');
   await run(open,[{action:'prepare'}],true);
-  const [,past]=await run(noProof,[{action:'status'}]);
-  assert.equal(past.status,'cancelled');
-  assert.equal(past.gateAllowed,false);
+  const [,resumed,past,again]=await run(noProof,[{action:'reconcile'},{action:'status'},{action:'reconcile'}]);
+  for(const record of [resumed,past,again]){
+    assert.equal(record.status,'cancelled');
+    assert.equal(record.gateAllowed,false);
+    assert.equal(record.reconciliationPending,false);
+  }
   const data=new DatabaseSync(path,{readOnly:true});
   try{assert.equal(data.prepare('SELECT count(*) AS n FROM evidence_policy').get()?.n,0)}finally{data.close()}
   assert.equal(readFileSync(join(root,name),'utf8'),before);

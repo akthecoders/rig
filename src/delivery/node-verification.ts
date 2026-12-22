@@ -131,6 +131,22 @@ type Observation={stage:Job['stage'];checkId:Job['checkId'];result:Receipt;packe
 type Verdict='blocked'|'cancelled'|'needs_reconciliation'|'expired'|'budget'|'baseline_passed'|'repair_required'|
   'rejected'|'review_required'|'verified'|'simulated';
 const successful=(r:Receipt)=>r.status==='completed'&&r.diagnostic?.class==='passed'&&r.exitCode===0;
+
+// Each check starts with its first observed inventory. Compare the same
+// inventory across both epochs, including the extra retest of the failed
+// check. A legacy count alone cannot establish a current verification.
+export function trackTestCases(){
+  const first=new Map<NodeJob['checkId'],{tests:number;cases:string}>();
+  return (checkId:NodeJob['checkId'],detail:Receipt['diagnostic'])=>{
+    const cases=detail?.caseSetDigest;
+    if(!detail||!cases||!hash.safeParse(cases).success||!Number.isSafeInteger(detail.tests)||detail.tests<=0)return false;
+    const prior=first.get(checkId);
+    if(prior)return prior.tests===detail.tests&&prior.cases===cases;
+    first.set(checkId,{tests:detail.tests,cases});
+    return true;
+  };
+}
+
 function workspace(options:Options,runner:Runner,synthetic:boolean){
   const {db}=options;
   const table=synthetic?'verification_fixture_v1':'verification_journal_v1';
@@ -161,9 +177,9 @@ function workspace(options:Options,runner:Runner,synthetic:boolean){
     const stop=new AbortController(),end=begun+maxSeconds*1000;
     const deadline=AbortSignal.timeout(Math.max(0,Math.min(maxSeconds*1000,end-Date.now())));
     const cancelSignal=AbortSignal.any([stop.signal,deadline,...(signal?[signal]:[])]);
-    const reports:Observation[]=[],ids=new Set<string>();
+    const reports:Observation[]=[],ids=new Set<string>(),sameCases=trackTestCases();
     let current=origin,output=0,repaired=false;
-    function finish(status:Verdict){
+    function finish(status:Verdict,coverageMismatch=false){
       const {review,patch}=current;
       const testsDigest=digest(['delivery.node-results.v1',review.packetDigest,status,reports]);
       if(status==='verified'&&!synthetic){
@@ -172,6 +188,7 @@ function workspace(options:Options,runner:Runner,synthetic:boolean){
         if(sealed.changes!==1)stale();
       }
       return {version:1 as const,status,review,testsDigest,reports:structuredClone(reports),
+        ...(coverageMismatch&&{coverageMismatch:true as const}),
         ...(status==='verified'&&{patch}),retryAllowed:false,applicationAllowed:false};
     }
     function active():Verdict|undefined{
@@ -215,6 +232,7 @@ function workspace(options:Options,runner:Runner,synthetic:boolean){
           if(result.status==='timed_out')return finish('expired');
           if(result.status!=='completed')return finish('blocked');
           receipt(job,result);
+          if(!sameCases(job.checkId,result.diagnostic))return finish('blocked',true);
           if(output>maxOutputBytes)return finish('budget');
           if(successful(result))continue;
           if(result.diagnostic?.class!=='failed'||result.exitCode!==1)return finish('blocked');
@@ -300,7 +318,7 @@ function workspace(options:Options,runner:Runner,synthetic:boolean){
         let prior=start;
         const reports:Observation[]=[];
         let expiresAt=original.preparedAt+300_000,runtime:string|undefined,baseline=false,output=0;
-        const ids=new Set<string>();
+        const ids=new Set<string>(),sameCases=trackTestCases();
         for(const stage of (next?[origin,next]:[origin])){
           let failure=false;
           for(const [index,job] of stage.jobs.entries()){
@@ -310,7 +328,7 @@ function workspace(options:Options,runner:Runner,synthetic:boolean){
             expiresAt=Math.min(expiresAt,observed.expiresAt);
             const result=observed.receipt;
             const detail=result.diagnostic;
-            if(!detail||![detail.tests,detail.passed,detail.failed,result.requestedAt,result.launchRequestedAt,
+            if(!detail||!sameCases(job.checkId,detail)||![detail.tests,detail.passed,detail.failed,result.requestedAt,result.launchRequestedAt,
               result.startedAt,result.stoppedAt,result.cleanedAt,result.outputBytes].every(Number.isSafeInteger)||
               detail.tests<=0||detail.passed<0||detail.failed<0||detail.tests!==detail.passed+detail.failed||
               (detail.failed===0)!==successful(result)||!result.cleanedAt||!result.startedAt||!result.stoppedAt||!result.launchRequestedAt||

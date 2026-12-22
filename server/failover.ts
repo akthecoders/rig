@@ -11,7 +11,7 @@ import {privatePaths,publishArtifact,readArtifact,type RecoveryPaths} from './re
 import {request,requireDisposableBuild,signingBytes,verifyFailover,type Action,type FailoverAuthorization,type FailoverRoot,
   type PendingFailover,type Role} from './failover-authority.ts';
 export type {FailoverAuthorization,FailoverRoot,PendingFailover} from './failover-authority.ts';
-import {inspectInterruptedWrite,recoverPinnedOrganization,reviewReplacement,serviceRehearsal,witnessedStore,type RecoveryPosition} from './team-recovery.ts';
+import {inspectInterruptedWrite,recoverPinnedOrganization,recoverySnapshotAge,reviewReplacement,serviceRehearsal,witnessedStore,type RecoveryPosition} from './team-recovery.ts';
 import {fresh,postgresStore,type State,type Store} from './team-state.ts';
 
 export type FailoverProfile={
@@ -186,12 +186,23 @@ function stage(h:Handoff,prior:State,permit?:Permit){
 function image(h:Handoff,pin:InstallPin){
   const files=privatePaths(h.paths);
   const bytes=readArtifact(imagePath(h,pin.epoch));
-  requireThat(bytesDigest(bytes)===pin.fileDigest&&bytesDigest(readArtifact(files.backupPath))===h.position.backupDigest&&
+  const backup=readArtifact(files.backupPath);
+  requireThat(bytesDigest(bytes)===pin.fileDigest&&bytesDigest(backup)===h.position.backupDigest&&
     bytesDigest(readArtifact(files.witnessPath))===h.position.witnessDigest,'STALE_RECOVERY_WITNESS',409);
   const data=JSON.parse(bytes.toString('utf8')) as Image;
   requireThat(data.version===1&&data.approval===h.approval&&data.state.incarnation===pin.epoch&&
     data.state.orgId===h.orgId&&digest(data.state)===pin.stateDigest,'RECOVERY_REQUIRED',409);
-  return data;
+  // A separately authorized absent installation can occur long after
+  // staging. Recheck the original backup time on each side of the write.
+  // Inspection of an installed image does not authorize another write.
+  const at=JSON.parse(backup.toString('utf8'))?.copy?.at;
+  function measureLoss(){
+    const age=recoverySnapshotAge(at,h.live(),h.p.maxLossMs);
+    requireThat(age>=data.snapshotAgeMs,'INVALID_SNAPSHOT',409);
+    return {snapshotAgeMs:age,lostLabels:data.lostLabels,
+      oldestLostMs:data.lostLabels?data.oldestLostMs+age-data.snapshotAgeMs:0};
+  }
+  return {...data,measureLoss,snapshotAt:at as number};
 }
 
 function checkRetainedTarget(h:Handoff){
@@ -255,12 +266,16 @@ async function install(h:Handoff,action:Action,permit?:Permit){
   live();
   checkRetainedTarget(h);
   let pin:InstallPin|undefined;
+  let atWrite:Pick<Image,'snapshotAgeMs'|'lostLabels'|'oldestLostMs'>|undefined;
   if(action==='install'){
     requireThat(ledger.checkAuthority(orgId)===position.incarnation,'WRITER_FENCED',409);
   }else{
     pin=ledger.pendingInstall(orgId,approval);
-    requireThat((action.status==='absent'||action.status==='installed')&&digest(projected(pin,action.status))===digest(action)&&
-      image(h,pin).issuer===(permit?.issuer??null),'RECOVERY_REQUIRED',409);
+    requireThat((action.status==='absent'||action.status==='installed')&&digest(projected(pin,action.status))===digest(action),
+      'RECOVERY_REQUIRED',409);
+    const staged=image(h,pin);
+    requireThat(staged.issuer===(permit?.issuer??null),'RECOVERY_REQUIRED',409);
+    if(action.status==='absent')staged.measureLoss();
   }
   try{
     if(action==='install'||action.status==='absent'){
@@ -277,12 +292,14 @@ async function install(h:Handoff,action:Action,permit?:Permit){
           live();
           if(!pin)pin=stage(h,prior,permit);
           requireThat(digest(ledger.pendingInstall(orgId,approval))===digest(pin),'RECOVERY_REQUIRED',409);
-          const {state}=image(h,pin);
+          const {state,measureLoss}=image(h,pin);
           live();
+          measureLoss();
           const installed=await db.query(`UPDATE public.team_lab SET state=$2 WHERE org_id=$1 AND state=$3::jsonb
             RETURNING state`,[orgId,state,standby?{orgId}:prior]);
           requireThat(installed.rowCount===1&&digest(installed.rows[0].state)===pin.stateDigest,'RECOVERY_REQUIRED',409);
           live();
+          atWrite=measureLoss();
         }
         return standby?scoped(standby,standbyName,orgId,true,assign):assign(source);
       });
@@ -290,12 +307,18 @@ async function install(h:Handoff,action:Action,permit?:Permit){
     // Both normal and interrupted installations require fresh readback
     // before the replacement service can bind to the new authority.
     requireThat(pin&&(await pendingState(h,pin,true)).status==='installed','RECOVERY_REQUIRED',409);
-    const {state,snapshotAgeMs,lostLabels,oldestLostMs}=image(h,pin);
+    const {state,snapshotAt,snapshotAgeMs,lostLabels,oldestLostMs}=image(h,pin);
     live();
     ledger.finishInstall(orgId,pin,h.actors,state,h.destination);
     const receipt=await inspect(h,pin.stateDigest);
     live();
-    return {...receipt,snapshotAgeMs,lostLabels,oldestLostMs};
+    // An already installed image proves its identity, not when the
+    // interrupted writer committed. Distinguish the two readings even
+    // if both happen to fall on the same millisecond.
+    const loss=atWrite??{snapshotAgeMs,lostLabels,oldestLostMs};
+    const lossMeasurement={version:1 as const,basis:atWrite?'before_commit' as const:'staged_image' as const,
+      snapshotAt,measuredAt:snapshotAt+loss.snapshotAgeMs};
+    return {...receipt,...loss,lossMeasurement};
   }catch(error){
     if(pin)throw new Denied('RECOVERY_OUTCOME_UNKNOWN');
     if(error instanceof Denied)throw error;
@@ -326,7 +349,8 @@ export function reviewFailover(input:FailoverInputs,action:Action,installationId
   }else{
     const pin=h.ledger.pendingInstall(h.orgId,h.approval);
     requireThat(digest(projected(pin,action.status))===digest(action),'RECOVERY_REQUIRED',409);
-    image(h,pin);
+    const staged=image(h,pin);
+    if(action.status==='absent')staged.measureLoss();
   }
   const operator=signingBytes(h.approval,action,'operator',installationId);
   const reviewer=signingBytes(h.approval,action,'reviewer',installationId);

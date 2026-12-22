@@ -1,4 +1,4 @@
-import {decode, decodeIntegerRecord, digest, fail, isRecord, only, textField, type Data} from '../contracts.ts';
+import {decodeObservation, decodeIntegerRecord, digest, fail, isRecord, only, textField, type Data, type ObservationPrecision} from '../contracts.ts';
 import {assessRelease, readMetrics, readRelease} from './evidence.ts';
 import {readGitHubActions} from './github-actions.ts';
 import {githubBuildLink, readGitHubHistory} from './github-history.ts';
@@ -50,16 +50,18 @@ function target(row: unknown) {
     baseDigest, headDigest, baseCommit, headCommit, protectionRevision: opaque(row.protectionRevision)};
 }
 
-function branchTip(row: unknown) {
+function branchTip(row: unknown, exact: ObservationPrecision) {
   if (!isRecord(row)) fail(400, 'Provide each independent branch ref observation.');
   only(row, 'source provider accountId repoId repository ref commit observedAt');
+  exact(row, ['observedAt']);
   if (row.source !== 'branch_ref') fail(400, 'Choose observations collected by reading the branch refs directly.');
   return {provider: opaque(row.provider), accountId: opaque(row.accountId), repoId: opaque(row.repoId),
     repository: opaque(row.repository), ref: opaque(row.ref), commit: commit(row.commit), observedAt: date(row.observedAt)};
 }
 
 export function readBranchPolicy(text: string) {
-  const row = decode(text);
+  const {input:row, exact} = decodeObservation(text);
+  exact(row, ['schemaVersion', 'observedAt']);
   const tipsRequired = row.schemaVersion === 3;
   if (!tipsRequired && row.schemaVersion !== 2) fail(400, 'Choose a version 2 or 3 branch policy snapshot.');
   only(row, 'schemaVersion target requiredChecks observedAt' + (tipsRequired ? ' branchTips' : ''));
@@ -72,7 +74,7 @@ export function readBranchPolicy(text: string) {
   if (!isRecord(row.branchTips)) fail(400, 'Provide independent base and head branch ref observations.');
   only(row.branchTips, 'base head');
   return {target: current, requiredChecks, observedAt: date(row.observedAt),
-    branchTips: {base: branchTip(row.branchTips.base), head: branchTip(row.branchTips.head)}};
+    branchTips: {base: branchTip(row.branchTips.base, exact), head: branchTip(row.branchTips.head, exact)}};
 }
 
 function attempt(value: unknown) {
@@ -86,7 +88,7 @@ function entry(row: Data) {
 }
 
 export function readPipeline(text: string) {
-  const row = decode(text);
+  const {input:row, exact} = decodeObservation(text);
   if (row.source === 'github_actions') {
     // Require literal integer IDs without changing accepted legacy snapshots.
     if (Buffer.byteLength(text) > 96_000) fail(413, 'Choose a smaller GitHub Actions export.');
@@ -94,14 +96,17 @@ export function readPipeline(text: string) {
     return parsed.schemaVersion === 2 ? readGitHubHistory(parsed, current) : readGitHubActions(parsed, current);
   }
   only(row, 'schemaVersion target complete observedAt inventory attempts build');
+  exact(row, ['schemaVersion', 'observedAt']);
   if (row.schemaVersion !== 2) fail(400, 'Choose a version 2 correlation snapshot.');
   if (typeof row.complete !== 'boolean') fail(400, 'Report whether the provider inventory is complete.');
   const inventory = rows(row.inventory, 96).map(item => {
     only(item, 'jobId name attempt');
+    exact(item, ['attempt']);
     return entry(item);
   });
   const attempts = rows(row.attempts, 96).map(item => {
     only(item, 'jobId name attempt runId baseCommit headCommit result receipt observedAt');
+    exact(item, ['attempt', 'observedAt']);
     if (!states.includes(item.result)) fail(400, 'Provide a supported observed check state.');
     return {...entry(item), runId: opaque(item.runId), headCommit: commit(item.headCommit),
       ...(item.baseCommit === undefined ? {} : {baseCommit: commit(item.baseCommit)}),
@@ -267,14 +272,17 @@ export function correlateDelivery(exact: PatchTarget, policy: BranchPolicy, pipe
         lineage: {commit: target.headCommit, build: build.id, artifact: build.artifact, deployment: release.candidate.deployment,
           ...(history && link && {workflowId:history.githubActions.workflowId, runId:history.githubActions.runId,
             attempt:link.attempt, jobId:link.jobId})}};
-      if (history) {
+      // A passing producer can identify the deployed artifact while
+      // required checks still fail or need review. Keep that distinction
+      // for ordinary pipeline exports as well as Actions histories.
+      if (history || ci.status !== 'reported_pass') {
         result.ciStatus = ci.status;
         result.signalStatus = assessment.status;
         if (assessment.status === 'unknown' && !result.reason)
           result.reason = 'Independent release measurements are missing or have too few samples.';
-        if (ci.status === 'needs_review') {
+        if (ci.status !== 'reported_pass') {
           if (assessment.status === 'reported_healthy') result.status = 'needs_review';
-          result.reason = [result.reason, ci.reason].filter(Boolean).join(' ');
+          result.reason = [result.reason, ci.reason ?? 'Required CI checks still need review.'].filter(Boolean).join(' ');
         }
       }
     }

@@ -27,6 +27,8 @@ export function journeyTarget(input:unknown):input is JourneyTarget{
 const forbidden=new Set(['location','refresh','content-range','content-disposition','content-location','set-cookie',
   'set-cookie2','cookie','www-authenticate','proxy-authenticate','authentication-info','proxy-authentication-info',
   'authorization','proxy-authorization','upgrade','trailer','link','alt-svc']);
+const sessionHeader=/(?:^|-)(?:auth(?:entication|orization)?|credentials?|session|login|token|cookies?|sso|signed-out|logged-out|(?:access|permission)-(?:denied|revoked|expired)|unauthori[sz]ed|forbidden)(?:-|$)/;
+export const journeyHeaderRules=Object.freeze({forbidden:Object.freeze([...forbidden]),session:sessionHeader.source});
 // Require explicit framing. An unframed, apparently complete HTML prefix
 // could also be a lost connection with the remainder still outstanding.
 export function journeyHeaders(raw:readonly string[]){
@@ -35,7 +37,7 @@ export function journeyHeaders(raw:readonly string[]){
   for(let i=0;i<raw.length;i+=2){
     const key=raw[i].toLowerCase(),value=raw[i+1];
     if(headers.has(key)||forbidden.has(key)||!/^[a-z0-9-]+$/.test(key)||/[\r\n\0]/.test(value)||
-      /(?:^|-)(?:auth(?:entication|orization)?|credentials?|session|login|token|cookies?)(?:-|$)/.test(key))return false;
+      sessionHeader.test(key))return false;
     headers.set(key,value);
   }
   if(!/^text\/html(?:[ \t]*;[ \t]*charset[ \t]*=[ \t]*(?:utf-8|"utf-8"))?[ \t]*$/i.test(headers.get('content-type')??'')||

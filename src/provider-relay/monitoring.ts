@@ -44,9 +44,16 @@ export function monitoring(policy:Policy){
     ensure(at.ns<=millisecondsToNs(Date.now()));
     if(row.kind==='logs')claim([[['lines',labels,row.pattern,row.windowSeconds,at.text],row.count]]);
     else if(row.kind==='release')claim([[['deployment',row.deploymentId,at.text],row.phase]]);
-    else claim([row,...(row.baseline?[row.baseline]:[])].map(s=>[
-      ['aggregate',labels,row.metric,s.windowSeconds,incidentInstant(s.at).text],[s.value,s.samples]
-    ]));
+    else{
+      const readings:[unknown,unknown][]=[row,...(row.baseline?[row.baseline]:[])].map(s=>[
+        ['aggregate',labels,row.metric,s.windowSeconds,incidentInstant(s.at).text],[s.value,s.samples]
+      ]);
+      // A later receipt may supply the missing comparison. Once supplied,
+      // its interval is pinned to this incident's exact measurement.
+      if(row.baseline)readings.push([['comparison',row.occurrence,labels,row.metric,row.windowSeconds,at.text],
+        incidentInstant(row.baseline.at).text]);
+      claim(readings);
+    }
     // Coverage follows each requested selector and exact duration. One
     // current measurement cannot cover a different missing baseline.
     const key=row.kind==='release'?'release':digest([row.kind,row.metric??row.pattern,row.windowSeconds]);

@@ -10,6 +10,7 @@ import {contact,ProviderIdentityError,ProviderUnavailable,type ResponseObserver,
 import {alternateRoutes,effectiveRole,localRoleAvailable,readRouteChange,roleNames,routeSummary,summarizeRoutes,type Role} from './route-policy.ts';
 import {pinLabel} from './identity.ts';
 import {routeHistory} from './route-history.ts';
+import {sensitiveModelInput} from '../source-checks.ts';
 
 const identifier=z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).refine(v=>!['builtin','constructor','prototype'].includes(v));
 const name=z.string().trim().min(1).max(160).regex(/^[^\p{Cc}\p{Cf}]+$/u);
@@ -120,6 +121,10 @@ export function proposedAction(raw:string,config:Config){
     if(parsed.action==='route')validate({...config,routes:{...config.routes,[parsed.role]:{provider:parsed.provider,model:parsed.model}}});
     return parsed;
   }catch{return {action:'answer' as const,text:raw.slice(0,1600)}}
+}
+
+export class PrivateModelInput extends Error {
+  constructor(){super('Remove credentials from the model input and try again.')}
 }
 
 export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly=false){
@@ -288,14 +293,49 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
       return {...routeState(),summary:preview.summary,changed:true};
     }
   };
+  // This check belongs at the last shared boundary. It covers the actual
+  // history suffix, assembled context, prompts and embedding batches, even
+  // when the selected provider is an explicit fallback. Binary media is
+  // separately reviewed and bounded. These checks cannot inspect its content.
+  function holdsToken(value:string){
+    for(const secret of connections.values())
+      if(secret&&(value===secret||secret.length>=8&&value.includes(secret)))return true;
+    return false;
+  }
+  function checkText(value:unknown){
+    if(typeof value==='string'){
+      if(sensitiveModelInput(value)||holdsToken(value))throw new PrivateModelInput();
+    }else if(value&&typeof value==='object'){
+      for(const field of Object.values(value))checkText(field);
+    }
+  }
   async function send(id:string,role:Role|'probe',input:Data,r?:Assignment,request?:AbortSignal,observe?:ResponseObserver,deadline?:AbortSignal){
     const p=config.providers.find(p=>p.id===id),token=connections.get(id);
     if(!p||token===undefined)throw Error();
     const current=revision;
     const signal=AbortSignal.any([lifetime.signal,deadline??AbortSignal.timeout(config.timeout*1000),...(request?[request]:[])]);
     signal.throwIfAborted();
-    const output=await contact(p,role,input,token,signal,r,observe);
+    for(const [field,value] of Object.entries(input)){
+      if(field==='data'&&(role==='transcribe'||role==='image'||role==='video'))continue;
+      checkText(value);
+    }
+    checkText(r?.model);
+    checkText(r?.voice);
+    function checkEcho(...values:unknown[]){
+      if(values.some(v=>typeof v==='string'&&holdsToken(v)))throw new ProviderIdentityError('Invalid provider response.');
+    }
+    const metadata=(headers:Headers,bodyModel?:unknown)=>
+      checkEcho(headers.get('Rig-Model'),headers.get('Rig-Deployment-Revision'),bodyModel);
+    const output=await contact(p,role,input,token,signal,r,observe&&{...observe,
+      checkHeaders(headers,mayFollow){metadata(headers);observe.checkHeaders?.(headers,mayFollow)},
+      accept(headers,model){metadata(headers,model);observe.accept(headers,model)},
+      availability(headers){metadata(headers);observe.availability?.(headers)}
+    });
     if(current!==revision||signal.aborted)throw Error();
+    if(!Buffer.isBuffer(output)){
+      checkEcho(output.text);
+      if(Array.isArray(output.models))checkEcho(...output.models);
+    }
     return output;
   }
   async function runTracked(role:Role,input:Data,local:()=>Promise<Data|Buffer>,signal?:AbortSignal,recheckFallback?:()=>void,
@@ -380,6 +420,39 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     const {output,usedFallback,model}=await runTracked(role,input,local,signal,recheckFallback,validateOutput);
     return usedFallback&&!Buffer.isBuffer(output)?{...output,usedFallback,model}:output;
   }
+  // Exercise one reviewed settings role without access to project context,
+  // provider configuration or any control handler. Keep the vectors private.
+  async function sample(q:Data,localControl:(prompt:string)=>Promise<string>,signal?:AbortSignal){
+    only(q,'version revision role text');
+    check(q);
+    const {role}=q;
+    if(q.version!==1||role!=='embed'&&role!=='control')throw Error('Unknown sample role.');
+    const text=textField(q.text,role==='embed'?800:550).trim();
+    checkText(text);
+    const prompt='Suggest one navigation target for this sample. Do not take any action. '+
+      'Return only a JSON object {"action":"navigate","target":"..."} using one of '+
+      targets.join(', ')+'. Sample: '+text;
+    const payload=role==='control'?{text:prompt}:{texts:[text]};
+    let sample:{target:string}|{dimensions:number}|undefined;
+    const {usedFallback,model,identity}=await runTracked(role,payload,async()=>{
+      if(role!=='control')throw Error();
+      return {text:await localControl(prompt)};
+    },signal,undefined,output=>{
+      if(Buffer.isBuffer(output))throw Error();
+      if(role==='control'){
+        const value=proposedAction(textField(output.text,1600),config);
+        if(value.action!=='navigate')throw Error('No navigation target.');
+        sample={target:value.target};
+      }else{
+        // The embedding adapter has already checked count, dimensions and values.
+        sample={dimensions:output.vectors[0].length};
+      }
+    });
+    check(q);
+    signal?.throwIfAborted();
+    if(!sample)throw Error();
+    return {version:1,role,usedFallback,model,identity,...sample};
+  }
   // Controlled evidence callers must select an active, explicit loopback
   // assignment. The revision is checked on the same response as the output.
   async function runVerified(role:Role,input:Data,expected:DeploymentPin,signal?:AbortSignal){
@@ -440,6 +513,8 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     }
   }
   function control(text:string){
+    text=textField(text,550);
+    checkText(text);
     const catalog=config.providers.map(({id})=>id);
     const options=localRoles.map(role=>role+'='+(
       role==='transcribe'?'Whisper':role==='speak'?(natural?'macOS or Kokoro':'macOS'):'Qwen'));
@@ -447,7 +522,7 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
     if(options.length)catalog.push('builtin');
     return 'Suggest exactly one JSON object for the request.'+local+' Allowed forms: {"action":"navigate","target":"files"} (target one of '+
       targets.join(', ')+'), {"action":"route","role":"chat","provider":"id","model":"name"} (role one of '+roleNames.join(', ')+
-      ', provider one of '+catalog.join(', ')+'), {"action":"disable","role":"code"}, {"action":"connect","id":"demo","fixture":"work","protocol":"current"} (fixture work/media/relay), {"action":"disconnect","id":"demo"}. Never execute commands. If ambiguous ask for clarification. Request: '+textField(text,550);
+      ', provider one of '+catalog.join(', ')+'), {"action":"disable","role":"code"}, {"action":"connect","id":"demo","fixture":"work","protocol":"current"} (fixture work/media/relay), {"action":"disconnect","id":"demo"}. Never execute commands. If ambiguous ask for clarification. Request: '+text;
   }
   return {settings,configure,enabled,status,providerPlan,run,runTracked,runVerified,check,discover,control,workSettings,
     result(raw:string){
@@ -457,6 +532,7 @@ export function modelRoutes(builtin:boolean,dir=stateDir,natural=false,audioOnly
         return {action:'answer' as const,text:'This on-device model is unavailable for that role.'};
       return action;
     },
+    sample,
     probe(q:Data,signal?:AbortSignal){only(q,'revision provider');check(q);return send(identifier.parse(q.provider),'probe',{},undefined,signal)},
     close(){lifetime.abort();connections.clear();history.clear()}};
 }

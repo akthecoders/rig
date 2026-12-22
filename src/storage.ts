@@ -10,12 +10,12 @@ import {checkWorkspaceObjects,storeIdentity} from './store-schema.ts';
 import {withdrawTrackedProject} from './context/index.ts';
 import {hasRegistrationWitness,verifyTeamRegistrations} from './teams/registration-witness.ts';
 
-type StartupCode='SCHEMA'|'BACKUP_EXISTS'|'BACKUP_FAILED'|'PROFILE_MODE'|'CONTINUITY'|'STORE_INVALID'|'STORE_BUSY';
+type StartupCode='SCHEMA'|'BACKUP_EXISTS'|'BACKUP_FAILED'|'PROFILE_MODE'|'PROFILE_SETTINGS'|'CONTINUITY'|'STORE_INVALID'|'STORE_BUSY';
 const recovery=(code:StartupCode,message:string)=>Object.assign(Error(message),{code});
 export function storeStartupCode(error:unknown):string|undefined{
   if(!error||typeof error!=='object'||!('code' in error))return;
   const code=error.code;
-  if(typeof code==='string'&&['SCHEMA','BACKUP_EXISTS','BACKUP_FAILED','PROFILE_MODE','CONTINUITY','STORE_INVALID','STORE_BUSY'].includes(code))return code;
+  if(typeof code==='string'&&['SCHEMA','BACKUP_EXISTS','BACKUP_FAILED','PROFILE_MODE','PROFILE_SETTINGS','CONTINUITY','STORE_INVALID','STORE_BUSY'].includes(code))return code;
 }
 
 function checkFile(path:string){
@@ -24,13 +24,24 @@ function checkFile(path:string){
   if(s.uid!==process.getuid?.()||!s.isFile()||s.nlink!==1||(s.mode&0o077))throw recovery('STORE_INVALID','Private regular store file required.');
   return true;
 }
-export function exclusive(){
-  // The OS releases this separate database lock even on SIGKILL.
-  const lockPath=join(stateDir,'writer.sqlite');
-  checkFile(lockPath);
+// The daemon and an offline restore must compete for the same lock even
+// on the first opening of a copied profile. Keep the new lock private
+// even when the caller's umask would ordinarily allow group access.
+function acquireWriter(dir:string){
+  const lockPath=join(dir,'writer.sqlite');
+  if(!checkFile(lockPath)){
+    try{closeSync(openSync(lockPath,'wx',0o600))}
+    catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+    if(!checkFile(lockPath))throw recovery('STORE_INVALID','Private writer lock required.');
+  }
   const lock=new DatabaseSync(lockPath);
   try{lock.exec('BEGIN EXCLUSIVE')}
   catch{lock.close();throw recovery('STORE_BUSY','A daemon already owns this store.')}
+  return lock;
+}
+export function exclusive(){
+  // The OS releases this separate database lock even on SIGKILL.
+  const lock=acquireWriter(stateDir);
   process.once('exit',()=>lock.close());
   if(existsSync(socketPath)){
     const socket=lstatSync(socketPath);
@@ -45,9 +56,20 @@ function syncPath(path:string){
   const fd=openSync(path,'r');
   try{fsyncSync(fd)}finally{closeSync(fd)}
 }
+const settingsName='model-settings.v1.json';
 async function saveUpgradeCopy(db:DatabaseSync,snapshot:string,tables:string[]){
   if([snapshot,...sidecars.map(s=>snapshot+s)].some(checkFile))
     throw recovery('BACKUP_EXISTS','An earlier migration backup needs offline reconciliation. Retain the profile and backup.');
+  // Validate the saved assignments before publishing a one-use backup.
+  // A failed settings read must allow a retry after offline repair. Use the
+  // same reader as startup, with all providers and local inference inactive.
+  const dir=dirname(snapshot);
+  try{
+    if(checkFile(join(dir,settingsName))){
+      const {modelRoutes}=await import('./model/routes.ts');
+      modelRoutes(false,dir).close();
+    }
+  }catch{throw recovery('PROFILE_SETTINGS','Cannot validate the saved settings. Keep the profile offline.')}
   const tmp=snapshot+'.partial-'+randomUUID();
   try{
     closeSync(openSync(tmp,'wx',0o600));
@@ -79,7 +101,7 @@ async function saveUpgradeCopy(db:DatabaseSync,snapshot:string,tables:string[]){
 }
 
 function hasRecoveryFiles(dir:string){
-  return readdirSync(dir).some(name=>/^(?:(?:continuity|team)\.sqlite(?:-wal|-shm|-journal)?|before-(?:v2|schema-\d+-to-\d+)\.sqlite(?:[.-].*)?|pending-[\da-f-]+\.json)$/.test(name));
+  return readdirSync(dir).some(name=>name===settingsName||/^(?:(?:continuity|team)\.sqlite(?:-wal|-shm|-journal)?|before-(?:v2|schema-\d+-to-\d+)\.sqlite(?:[.-].*)?|pending-[\da-f-]+\.json)$/.test(name));
 }
 function checkTeamJournal(db:DatabaseSync,dir:string,teamMode?:boolean){
   const pin=db.prepare("SELECT value FROM sync_meta WHERE key='team.journal.v1'").get();
@@ -318,11 +340,9 @@ export function rotateRestoredStore(db:DatabaseSync,dir:string){
     typeof location!=='string'||!location||realpathSync(location)!==realpathSync(registry))throw incomplete();
   const candidate=lstatSync(registry);
   if(!candidate.isFile()||candidate.nlink!==1||candidate.uid!==home.uid)throw incomplete();
-  const writer=join(dir,'writer.sqlite');
-  const lock=checkFile(writer)?new DatabaseSync(writer):undefined;
+  const lock=acquireWriter(dir);
   let journal:DatabaseSync|undefined;
   try{
-    if(lock)try{lock.exec('BEGIN EXCLUSIVE')}catch{throw recovery('STORE_BUSY','A daemon already owns this store.')}
     db.exec('PRAGMA foreign_keys=ON; BEGIN EXCLUSIVE');
     if(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys!==1)throw incomplete();
     const version=validateSchema(db).length;
@@ -362,6 +382,6 @@ export function rotateRestoredStore(db:DatabaseSync,dir:string){
     return next;
   }finally{
     try{if(db.isTransaction)db.exec('ROLLBACK')}
-    finally{try{journal?.close()}finally{lock?.close()}}
+    finally{try{journal?.close()}finally{lock.close()}}
   }
 }

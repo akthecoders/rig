@@ -12,6 +12,7 @@ const els={
   diagnosticTarget:$('#diagnostic-target'), diagnosticContext:$('#diagnostic-context'), diagnosticFile:$('#diagnostic-file'),
   diagnosticResult:$('#diagnostic-result'), audio:$('#diagnostic-audio'), runDiagnostic:$('#run-diagnostic'),
   assistant:$('#assist-form'), assistText:$('#assist-text'), assistTarget:$('#assist-target'), ask:$('#ask-assistant'),
+  assistStatus:$('#assist-status'),
   suggestion:$('#suggestion'), suggestionText:$('#suggestion-text'), apply:$('#apply-suggestion')
 };
 const roles={
@@ -21,7 +22,7 @@ const roles={
   speak:['Speech output','Text selected for playback'],
   image:['Image understanding','Selected image and prompt'],
   video:['Video understanding','Selected video and prompt'],
-  embed:['Embedding comparison','One question and reviewed sections from a single source. Only used for explicit comparisons in Knowledge.'],
+  embed:['Embedding comparison','One question and reviewed sections from a single source in Knowledge, or a single sample in Diagnostics.'],
   control:['Assistant control','Typed settings requests and available settings choices']
 };
 const providerTypes={ollama:'Ollama',compatible:'OpenAI-compatible',gateway:'Rig gateway'};
@@ -66,7 +67,7 @@ let draftGeneration=0;
 // Keep row identity out of the wire format, including during a rename.
 const routeOwners=new WeakMap(),modelChoices=new WeakMap(),probes=new WeakMap();
 const sourceOrigins=new WeakMap();
-let diagnosticRequest;
+let diagnosticRequest,assistRequest;
 const cancelDiagnostic=document.createElement('button');
 cancelDiagnostic.type='button';
 cancelDiagnostic.className='button secondary';
@@ -178,6 +179,9 @@ function sourceChanges(config){
 
 function setSaveState(){
   draftGeneration++;
+  // Suggestions belong to the settings draft that was visible at request
+  // time. A newer manual edit must never inherit an older Apply button.
+  clearSuggestion();
   const dirty=isDirty();
   els.saveState.dataset.closeState=pending?'pending':saveUnknown?'unknown':dirty?'dirty':'clean';
   const message=saveUnknown?'Refresh to inspect the save outcome':pending?'Saving…':refreshing?'Refreshing…':dirty?'Unsaved changes':'Saved';
@@ -212,8 +216,7 @@ function accept(settings){
   els.content.hidden=false;
   els.savebar.hidden=false;
   els.discovered.hidden=true;
-  clearAudio();
-  els.diagnosticResult.hidden=true;
+  resetSample();
   clearSuggestion();
   renderHistory();
   render();
@@ -587,7 +590,11 @@ function renderDiagnostics(){
     transcribe:['audio/wav,.wav','Choose a standard PCM WAV under 960,044 bytes.']};
   els.diagnosticTarget.textContent=describeTarget(role)+(sampleUnavailable?' Open Settings in the browser to choose a local sample file.':'');
   els.diagnosticText.required=role!=='transcribe';
-  els.diagnosticText.maxLength=role==='speak'?1600:1000;
+  els.diagnosticText.maxLength=role==='speak'?1600:role==='control'?550:role==='embed'?800:1000;
+  const hint=$('#diagnostic-hint');
+  hint.textContent=role==='control'?'Try a navigation request such as “Open files”. Rig displays the suggested target and stays on this page.':
+    role==='embed'?'Send one text sample to check vector dimensions. Rig discards the vector and leaves your knowledge library unchanged.':'';
+  hint.hidden=!hint.textContent;
   $('#diagnostic-prompt').hidden=role==='transcribe';
   $('#diagnostic-context-field').hidden=role!=='code';
   els.diagnosticFile.required=usesFile&&!sampleUnavailable;
@@ -597,7 +604,7 @@ function renderDiagnostics(){
     $('#diagnostic-file-help').textContent=supported[role][1];
   }
   els.runDiagnostic.disabled=!!diagnosticRequest||!routeActive(role)||sampleUnavailable;
-  els.ask.disabled=!routeActive('control');
+  updateAssistantButton();
   els.assistTarget.textContent=describeTarget('control');
 }
 
@@ -1088,10 +1095,25 @@ function clearAudio(){
   audioURL=undefined;
 }
 
-els.diagnosticRole.onchange=()=>{
+function clearSampleResult(){
+  diagnosticRequest?.abort();
   clearAudio();
-  els.diagnosticFile.value='';
+  els.diagnosticResult.textContent='';
   els.diagnosticResult.hidden=true;
+}
+
+for(const field of [els.diagnosticText,els.diagnosticContext,els.diagnosticFile])
+  field.addEventListener('input',clearSampleResult);
+
+function resetSample(){
+  clearSampleResult();
+  els.diagnosticText.value='';
+  els.diagnosticContext.value='';
+  els.diagnosticFile.value='';
+}
+
+els.diagnosticRole.onchange=()=>{
+  resetSample();
   renderDiagnostics();
 };
 
@@ -1109,6 +1131,18 @@ async function diagnostic(role,revision,signal){
   if(role!=='transcribe'&&(!text||text.length>els.diagnosticText.maxLength))throw Error('Enter a sample within the input length limit.');
   if(role==='chat')return api('ask',{text,history:[],context:''},'json',revision,signal);
   if(role==='code')return api('code',{revision,text,context:els.diagnosticContext.value},'json',revision,signal);
+  if(role==='control'||role==='embed'){
+    const result=await api('probe',{version:1,revision,role,text},'json',revision,signal);
+    if(result.version!==1||result.role!==role)throw Error('Unexpected sample response.');
+    const output=role==='control'&&Object.hasOwn(navigationLabels,result.target)?
+      'Suggested destination · '+navigationLabels[result.target]+'\nNo navigation performed.':
+      role==='embed'&&Number.isSafeInteger(result.dimensions)&&result.dimensions>=2&&result.dimensions<=3072?
+      'Embedding received · '+result.dimensions+' dimensions':null;
+    if(!output)throw Error('Unexpected sample response.');
+    const id=result.identity,reported=[id?.reportedModel,id?.deploymentRevision].filter(Boolean);
+    return {text:output+(reported.length?'\nProvider report · '+reported.join(' · '):''),
+      usedFallback:result.usedFallback,model:result.model};
+  }
   if(role==='speak')return api('speak',{text},'json',revision,signal);
   const file=els.diagnosticFile.files[0];
   if(!file||file.size===0)throw Error('Choose a nonempty sample file.');
@@ -1143,7 +1177,7 @@ els.diagnostics.onsubmit=async event=>{
   cancelDiagnostic.hidden=false;
   try{
     const data=await diagnostic(role,revision,controller.signal);
-    if(revision!==saved.revision)return;
+    if(controller.signal.aborted||revision!==saved.revision)return;
     if(data instanceof Blob){
       audioURL=URL.createObjectURL(data);
       els.audio.src=audioURL;
@@ -1151,7 +1185,8 @@ els.diagnostics.onsubmit=async event=>{
       els.diagnosticResult.textContent='Speech sample ready to play.';
     }else els.diagnosticResult.textContent=(data.usedFallback?'Fallback · '+data.model+'\n':'')+(data.text||'The provider returned no text.');
   }catch(reason){
-    if(revision===saved.revision)els.diagnosticResult.textContent=controller.signal.aborted?'Sample cancelled.':reason.message;
+    if(!els.diagnosticResult.hidden&&revision===saved.revision)
+      els.diagnosticResult.textContent=controller.signal.aborted?'Sample cancelled.':reason.message;
     if(!controller.signal.aborted)error(reason);
   }finally{
     diagnosticRequest=undefined;
@@ -1167,11 +1202,21 @@ const navigationLabels={
   investigate:'Investigation',sources:'Sources',activity:'Activity','attached.overview':'Attached tab overview','attached.history':'Attached tab history','attached.logs':'Attached fixture logs'
 };
 
+function updateAssistantButton(){
+  els.ask.disabled=pending||refreshing||saveUnknown||!saved||!routeActive('control');
+  els.ask.textContent=assistRequest?'Cancel request':'Ask assistant';
+}
 function clearSuggestion(){
+  assistRequest?.abort();
+  assistRequest=undefined;
+  els.assistStatus.textContent='';
+  updateAssistantButton();
   suggestion=undefined;
   els.suggestion.hidden=true;
   els.suggestionText.textContent='';
 }
+
+els.assistText.addEventListener('input',clearSuggestion);
 
 function showSuggestion(action){
   let summary,label='Apply to draft';
@@ -1193,21 +1238,35 @@ function showSuggestion(action){
   els.apply.hidden=!suggestion;
   els.apply.textContent=label;
   els.suggestion.hidden=false;
+  if(els.assistant.contains(document.activeElement))
+    els.suggestion.scrollIntoView({block:'nearest',behavior:'instant'});
 }
 
 els.assistant.onsubmit=async event=>{
   event.preventDefault();
+  if(assistRequest){
+    clearSuggestion();
+    els.assistStatus.textContent='Request cancelled.';
+    return;
+  }
   const text=els.assistText.value.trim(),revision=saved.revision;
-  if(!text||!routeActive('control'))return;
+  if(!text||pending||refreshing||saveUnknown||!routeActive('control'))return;
   clearSuggestion();
-  els.ask.disabled=true;
+  const request=new AbortController();
+  assistRequest=request;
+  els.assistStatus.textContent='Waiting for a suggestion…';
+  updateAssistantButton();
   try{
-    const action=await api('assist',{revision,text});
-    if(revision===saved.revision)showSuggestion(action);
-  }catch(reason){error(reason);}
+    const action=await api('assist',{revision,text},'json',revision,request.signal);
+    if(request===assistRequest&&revision===saved.revision&&els.assistText.value.trim()===text)showSuggestion(action);
+  }catch(reason){if(!request.signal.aborted)error(reason);}
   finally{
-    els.ask.disabled=!routeActive('control');
-    if(revision===saved.revision)void refreshHistory().catch(error);
+    if(request===assistRequest){
+      assistRequest=undefined;
+      els.assistStatus.textContent='';
+      updateAssistantButton();
+      if(revision===saved.revision)void refreshHistory().catch(error);
+    }
   }
 };
 
@@ -1259,7 +1318,7 @@ window.addEventListener('beforeunload',event=>{
   event.preventDefault();
   event.returnValue='';
 });
-window.addEventListener('pagehide',clearAudio);
+window.addEventListener('pagehide',()=>{clearSuggestion();resetSample()});
 document.addEventListener('keydown',event=>{
   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'&&draft&&!pending&&!els.consent.open){
     event.preventDefault();

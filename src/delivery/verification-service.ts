@@ -12,7 +12,7 @@ import {checkSource,sensitiveModelInput} from '../source-checks.ts';
 import {sourceText} from '../source-files.ts';
 import {admittedCheckout,appliedPredecessors,checkoutVerification,type AppliedOrder,type CheckoutTarget,
   type OperatorOptions,type VerificationControls} from './checkout-operator.ts';
-import {nodeVerification,verificationReview,type RepairRequest,type VerificationInput,
+import {nodeVerification,trackTestCases,verificationReview,type RepairRequest,type VerificationInput,
   type VerificationReview} from './node-verification.ts';
 
 type Edit={path:string;text:string};
@@ -206,10 +206,11 @@ export function verificationService(options:VerificationServiceOptions){
   function failure(s:Snapshot,inProposal=false){
     const base=runner.status(s.input);
     requireCurrent(base.started&&!base.cancelled&&s.state.origin.dispatchedAt&&base.repairReserved===inProposal);
+    const sameCases=trackTestCases();
     let baseline=false;
     let prior=s.state.origin.dispatchedAt;
     for(const [i,{receipt,stage,checkId}] of base.jobs.entries()){
-      requireCurrent(receipt&&attested(s.originPlans[i],receipt)&&receipt.requestedAt>=prior&&
+      requireCurrent(receipt&&attested(s.originPlans[i],receipt)&&sameCases(checkId,receipt.diagnostic)&&receipt.requestedAt>=prior&&
         receipt.startedAt&&receipt.startedAt>=receipt.requestedAt&&receipt.stoppedAt&&receipt.stoppedAt>=receipt.startedAt&&
         receipt.cleanedAt&&receipt.cleanedAt>=receipt.stoppedAt&&receipt.outputBytes!==undefined&&
         receipt.outputBytes>=0&&receipt.outputBytes<=s.originPlans[i].job.maxOutputBytes);
@@ -372,6 +373,9 @@ export function verificationService(options:VerificationServiceOptions){
     }
     const details=inspect(s),verified=admission(s);
     const jobs=details.jobs.map(job=>jobSummary(s.input,job));
+    const sameCases=trackTestCases();
+    const coverageMismatch=details.jobs.some(({checkId,receipt})=>
+      receipt?.status==='completed'&&!sameCases(checkId,receipt.diagnostic));
     const grants=grantStates(s);
     const proposalUncertain=!running&&details.repairReserved;
     const unsettled=proposalUncertain||jobs.some(j=>j.status==='needs_reconciliation');
@@ -386,6 +390,7 @@ export function verificationService(options:VerificationServiceOptions){
       !s.stage.dispatchedAt?'prepared':!s.successor&&s.state.failure?'review_required':
       running?'running':'blocked';
     return {...unavailable,status:outcome,gateAllowed:allowed(),review:s.review,jobs,grants,
+      ...(coverageMismatch&&{coverageMismatch:true as const}),
       ...(pending&&{reconciliationPending:true as const}),
       ...(proposalUncertain&&{proposalUncertain:true as const}),
       ...(passAvailable&&{passAvailable:true as const}),
@@ -432,7 +437,7 @@ export function verificationService(options:VerificationServiceOptions){
       }
       if(result.status==='needs_reconciliation'&&runner.status(s.input).repairReserved)
         return {...unavailable,status:result.status,proposalUncertain:true as const,reconciliationPending:true as const};
-      return {...unavailable,status:result.status};
+      return {...unavailable,status:result.status,...(result.coverageMismatch&&{coverageMismatch:true as const})};
     }catch{return {...unavailable,status:'needs_reconciliation' as const}}
     finally{busy=false;running=false;suggestion=undefined}
   }
@@ -477,9 +482,17 @@ export function verificationService(options:VerificationServiceOptions){
     requireCurrent(!busy);
     const state=load();
     requireCurrent(state);
-    const s=history(state,true);
     busy=true;
     try{
+      // The cancellation marker and each grant revocation have separate
+      // durable commits. Resume only outstanding revocations before looking
+      // up a potentially unavailable delivery or inspecting spent jobs.
+      if(state.cancelled){
+        const stopped=cancellation(state,true);
+        if(!state.origin.dispatchedAt||!stopped.reconciliationPending)
+          return {...stopped,gateAllowed:allowed()};
+      }
+      const s=history(state,true);
       const report=()=>{
         try{return status()}catch{return unavailable}
       };
@@ -517,6 +530,11 @@ export function verificationService(options:VerificationServiceOptions){
         return {...result,reconciliationPending:pending||'reconciliationPending' in result&&result.reconciliationPending};
       }
       return state.cancelled?{...cancellation(state),gateAllowed:allowed()}:{...report(),reconciliationPending:false};
+    }catch(error){
+      if(!state.cancelled)throw error;
+      // A missing historical review or interrupted cleanup cannot clear
+      // the stop decision or establish that all resources are gone.
+      return {...cancellation(state),gateAllowed:false,reconciliationPending:true};
     }finally{busy=false}
   }
   function orderedView(s:Snapshot){

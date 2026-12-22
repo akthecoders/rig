@@ -747,10 +747,12 @@ async function impact(w:VoiceWork,part:string,direction:ImpactDirection='both'):
   };
 }
 
+export const intakeFollowupRequest=(command:string)=>
+  /^(?:plan|review|prepare|create|open) (?:a |the |my )?(?:latest |new )?(?:incident|assignment) follow[ -]?up$/u.test(command);
+
 export async function analysis(w:VoiceWork):Promise<VoiceResult|undefined>{
   const cmd=w.command;
-  if(/^(?:plan|review|prepare|create|open) (?:a |the |my )?(?:latest |new )?(?:incident|assignment) follow[ -]?up$/u.test(cmd))
-    return intakeFollowup(w);
+  if(intakeFollowupRequest(cmd))return intakeFollowup(w);
   if(/^(?:(?:show|read|review|summari[sz]e)(?: me)? (?:my |this |the )?(?:incoming )?assignment(?: brief| status)?|what (?:is my assignment|does (?:this|my) assignment require))$/u.test(cmd))
     return assignment(w,'show');
   if(/^(?:show|read|review) (?:the |my |this )?(?:assignment plan|plan for (?:my|this) assignment)$/u.test(cmd))return assignment(w,'plan');

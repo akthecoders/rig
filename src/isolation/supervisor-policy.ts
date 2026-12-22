@@ -114,30 +114,97 @@ export function validateLease(lease:Admission,r:Review){
     integer(lease.expiresAt,r.requestedAt+1,r.requestedAt+300000));
 }
 
-export type Diagnostic={class:'passed'|'failed'|'incomplete';tests:number;passed:number;failed:number;
+export type Diagnostic={class:'passed'|'failed'|'incomplete';tests:number;passed:number;failed:number;caseSetDigest?:string;
   location?:{path:string;line:number;column:number}};
 
-// Only the fixed Node TAP reporter's final counters are retained. This
-// describes output, not independent proof of test quality or coverage.
+// Pin the cases reported by the fixed Node runner. A source change can
+// change dynamic test registration even when every test file is identical.
+// Keep repeated names and parent groups, but ignore durations, order and
+// outcomes. Never retain the names or output of independent checks.
+function tapCases(job:NodeJob,body:string){
+  const lines=body.split('\n');
+  let cursor=0,passed=0,failed=0,suites=0;
+  type Group={key:string;failed:boolean};
+  function group(indent:string):Group|undefined{
+    const cases:string[]=[];
+    let heading:string|undefined,children:Group|undefined,hasFailure=false;
+    while(cursor<lines.length){
+      const raw=lines[cursor++];
+      if(!raw)continue;
+      if(!raw.startsWith(indent))return;
+      const line=raw.slice(indent.length);
+      if(line.startsWith('    ')){
+        if(!heading||children||indent.length>=128)return;
+        cursor--;
+        children=group(indent+'    ');
+        if(!children)return;
+        continue;
+      }
+      if(line.startsWith('# Subtest: ')){
+        if(heading!==undefined)return;
+        heading=line.slice('# Subtest: '.length);
+        continue;
+      }
+      if(line.startsWith('# ')){
+        if(/^# (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms|Bail out!|Interrupted while running:)(?:\s|$)/i.test(line)||
+          /^# (?:timeout\b|timed out\b|\[?(?:output )?truncated\b)/i.test(line))return;
+        continue;
+      }
+      if(line==='1..'+cases.length){
+        if(heading!==undefined||children)return;
+        return {key:digest(cases.sort()),failed:hasFailure};
+      }
+      const point=/^(not )?ok ([1-9]\d*) - (.+)$/.exec(line);
+      if(!point||point[2]!==String(cases.length+1)||heading!==undefined&&heading!==point[3]||
+        / #(?:skip|todo)\b/i.test(point[3])||children?.failed&&!point[1])return;
+      // Node's implicit file-only success does not prove a test ran.
+      if(!indent&&[job.testPath,'./'+job.testPath,'/workspace/'+job.testPath].includes(point[3]))return;
+      let kind:string|undefined;
+      const yaml=indent+'  ';
+      if(lines[cursor]===yaml+'---'){
+        cursor++;
+        while(cursor<lines.length&&lines[cursor]!==yaml+'...'){
+          const row=lines[cursor++];
+          if(!row)continue;
+          if(!row.startsWith(yaml))return;
+          const field=row.slice(yaml.length);
+          if(/^(?:failureType: ['"]?(?:testTimeoutFailure|cancelledByParent|testAborted)\b|code: ['"]?ERR_TEST_TIMEOUT\b)/.test(field))return;
+          if(field.startsWith('type: ')){
+            if(kind)return;
+            kind=/^type: (['"]?)(test|suite)\1$/.exec(field)?.[2];
+            if(!kind)return;
+          }
+        }
+        if(lines[cursor++]!==yaml+'...')return;
+      }
+      const suite=kind==='suite';
+      if(suite)suites++;
+      else if(point[1])failed++;
+      else passed++;
+      hasFailure||=!!point[1];
+      cases.push(digest([point[3],suite,children?.key??null]));
+      heading=undefined;children=undefined;
+    }
+  }
+  const root=group('');
+  if(!root||cursor!==lines.length||root.failed!==(failed>0))return;
+  return {passed,failed,suites,caseSetDigest:digest(['rig.node.test-cases.v1',job.projectId,job.attemptId,job.checkId,root.key])};
+}
+
+// These counters and case identities describe observed output. They do
+// not independently establish the quality or origin of a test.
 export function diagnostic(job:NodeJob,output:Uint8Array,exitCode:number):Diagnostic{
   const text=new TextDecoder('utf-8',{fatal:true}).decode(output);
   const incomplete:Diagnostic={class:'incomplete',tests:0,passed:0,failed:0};
-  const report=/^1\.\.([1-9][0-9]{0,5})\n# tests \d+\n# suites \d+\n# pass \d+\n# fail \d+\n# cancelled \d+\n# skipped \d+\n# todo \d+\n# duration_ms \d+(?:\.\d+)?\n?$/m.exec(text);
-  if(!report||report.index+report[0].length!==text.length||!text.startsWith('TAP version 13\n')||
-    (text.match(/^1\.\./gm)??[]).length!==1)return incomplete;
-  const results=[...text.matchAll(/^(not )?ok ([1-9][0-9]*) - (.+)$/gm)];
-  if(results.length!==Number(report[1])||results.some((row,i)=>Number(row[2])!==i+1)||
-    results.some(row=>row[1])!==(exitCode===1))return incomplete;
-  // Node can report a file with no explicit test as a single success.
-  if(results.length===1&&[job.testPath,'/workspace/'+job.testPath].includes(results[0][3]))return incomplete;
-  const counts=['tests','pass','fail','cancelled','skipped','todo'].map(key=>{
-    const rows=[...text.matchAll(new RegExp('^# '+key+' (0|[1-9][0-9]{0,5})$','gm'))];
-    return rows.length===1?Number(rows[0][1]):-1;
-  });
-  const [tests,passed,failed,cancelled,skipped,todo]=counts;
-  if(!tests||counts.some(n=>n<0)||cancelled||skipped||todo||
-    tests!==passed+failed||exitCode!==Number(failed>0))return incomplete;
-  const result:Diagnostic={class:failed?'failed':'passed',tests,passed,failed};
+  const header='TAP version 13\n';
+  const report=/^# tests ([1-9]\d{0,5})\n# suites (0|[1-9]\d{0,5})\n# pass (0|[1-9]\d{0,5})\n# fail (0|[1-9]\d{0,5})\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms \d+(?:\.\d+)?\n?$/m.exec(text);
+  if(!report||report.index+report[0].length!==text.length||text[report.index-1]!=='\n'||!text.startsWith(header))return incomplete;
+  const inventory=tapCases(job,text.slice(header.length,report.index-1));
+  if(!inventory)return incomplete;
+  const {passed,failed,suites,caseSetDigest}=inventory,tests=passed+failed;
+  if(tests!==Number(report[1])||suites!==Number(report[2])||passed!==Number(report[3])||
+    failed!==Number(report[4])||exitCode!==Number(failed>0))return incomplete;
+  const result:Diagnostic={class:failed?'failed':'passed',tests,passed,failed,caseSetDigest};
   if(failed&&visible.includes(job.checkId as typeof visible[number])){
     for(const match of text.matchAll(/(?:file:\/\/)?\/workspace\/([a-zA-Z0-9_@. /-]{1,96}):(\d{1,6}):(\d{1,6})/g)){
       const file=job.files.find(f=>f.path===match[1]);

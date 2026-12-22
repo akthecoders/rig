@@ -111,7 +111,10 @@ export function readGitHubRunFields(run: unknown, target: RunTarget, observedAt:
   checkPullRequest(run, target, api);
   const runId = String(positive(run.id)), workflowId = String(positive(run.workflow_id));
   const attempt = positive(run.run_attempt, 32), url = api+'/actions/runs/'+runId;
-  if (run.url !== url || (run.workflow_url !== undefined && run.workflow_url !== api+'/actions/workflows/'+workflowId) ||
+  const web = 'https://github.com/'+target.repository+'/actions/runs/'+runId;
+  if (run.url !== url ||
+      (run.html_url !== undefined && run.html_url !== web && run.html_url !== web+'/attempts/'+attempt) ||
+      (run.workflow_url !== undefined && run.workflow_url !== api+'/actions/workflows/'+workflowId) ||
       (run.jobs_url !== undefined && run.jobs_url !== url+'/jobs' &&
       run.jobs_url !== url+'/attempts/'+attempt+'/jobs'))
     fail(400, 'The GitHub Actions run URL must identify this repository and run.');

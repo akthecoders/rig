@@ -17,7 +17,7 @@ const home=mkdtempSync(join(realpathSync('/tmp'),'rig-engineering-'));
 const env={HOME:home,HARNESS_HOME:join(home,'profile'),TMPDIR:home,LANG:'C',npm_config_offline:'true',
   PATH:dirname(process.execPath)+':'+process.env.PATH};
 const token='fictional-only-76';
-const roles=['chat','code','transcribe','speak','image','video','control'];
+const roles=['chat','code','transcribe','speak','image','video','embed','control'];
 const wav=Buffer.alloc(3244);
 wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
 wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);
@@ -32,6 +32,7 @@ const pageEvent={event:{id:'PV983',event_type:'incident.triggered',resource_type
     service:{id:'PSVC001',type:'service_reference'}}}};
 let stallChat=false, pendingClosed=false;
 const pendingStart=Promise.withResolvers();
+let delayedControl;
 let phase='setup',browser,child,closed,errors=0;
 const doubles=createServer(async(req,res)=>{
   const json=body=>{res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(body))};
@@ -41,6 +42,13 @@ const doubles=createServer(async(req,res)=>{
   const {task,version,model,input}=JSON.parse(Buffer.concat(buffer).toString());
   if(version!==1||!input||task!=='probe'&&model!=='fixture')return res.writeHead(400).end();
   calls.push(task);
+  if(task==='control'&&delayedControl){
+    const trial=delayedControl;
+    delayedControl=undefined;
+    res.on('close',()=>trial.cancelled.resolve(!res.writableEnded));
+    trial.started.resolve();
+    return;
+  }
   if(['code','chat'].includes(task)&&JSON.stringify(input).includes('Check failed review')){
     if(task==='code')res.once('close',()=>{siblingClosed=!res.writableEnded});
     failedPair.push({task,res});
@@ -61,6 +69,15 @@ const doubles=createServer(async(req,res)=>{
     return;
   }
   if(task==='probe')return json({models:['fixture']});
+  if(task==='embed'){
+    assert.deepEqual(input,{texts:['Sample embed']});
+    return json({version:1,embeddings:[[0.125,-0.75,0.5]]});
+  }
+  if(task==='control'&&input.text.endsWith('Sample control')){
+    assert.deepEqual(Object.keys(input),['text']);
+    assert.doesNotMatch(input.text,/Receipt practice|Fictional gateway|provider one of/);
+    return json({text:JSON.stringify({action:'navigate',target:'files'})});
+  }
   if(task==='control')return json({text:JSON.stringify({action:'disable',role:'code'})});
   if(task==='speak')return json({data:wav.toString('base64')});
   json({text:'Processed '+task,duration:0.125});
@@ -200,9 +217,10 @@ try{
   phase='discover fixture MCP';
   await page.click('#discover');
   await page.waitForFunction(()=>document.querySelector('#discovered li'));
-  for(const role of roles.slice(0,-1)){
+  for(const role of roles){
     phase='diagnostic '+role;
     await page.selectOption('#diagnostic-role',role);
+    assert.equal(await page.inputValue('#diagnostic-text'),'');
     if(role!=='transcribe')await page.fill('#diagnostic-text','Sample '+role);
     if(['transcribe','image','video'].includes(role)){
       const [ext,mimeType,buffer]=role==='transcribe'?['wav','audio/wav',wav]:role==='image'?
@@ -210,14 +228,83 @@ try{
       await page.setInputFiles('#diagnostic-file',{name:'synthetic.'+ext,mimeType,buffer});
     }
     await page.click('#run-diagnostic');
-    await page.waitForFunction(role=>document.querySelector('#diagnostic-result').textContent.includes(role==='speak'?'Speech sample ready':'Processed '+role),role);
+    const expected=role==='speak'?'Speech sample ready':role==='control'?'Suggested destination · Files':
+      role==='embed'?'Embedding received · 3 dimensions':'Processed '+role;
+    await page.locator('#diagnostic-result').filter({hasText:expected}).waitFor();
+    if(role==='control'||role==='embed'){
+      assert.equal(await page.isVisible('#suggestion'),false);
+      assert.ok(new URL(page.url()).pathname==='/settings.html');
+      assert.doesNotMatch(await page.innerText('#diagnostic-result'),/0\.125|0\.75|action|Bearer/);
+    }
+  }
+  assert.deepEqual(calls,['probe',...roles]);
+  assert.equal((await api('settings')).revision,revision);
+  if(process.argv[2]==='--settings-only'){
+    phase='refuse credentials in settings and chat before transport';
+    for(const [action,body] of [
+      ['assist',{revision,text:'Change the default to '+token}],
+      ['probe',{revision,version:1,role:'embed',text:'Sample '+token}],
+      ['ask',{text:'Review the last exchange',context:'',history:[{role:'user',content:token},{role:'assistant',content:'Okay'}]}],
+      ['speak',{text:'Read '+token}]
+    ]){
+      const res=await fetch(origin+'/api/'+action,{method:'POST',redirect:'error',headers:{
+        origin,'x-rig-session':key,'content-type':'application/json','x-rig-revision':revision},body:JSON.stringify(body)});
+      assert.equal(res.status,400);
+      const reply=await res.json();
+      assert.match(reply.error,/Remove credentials/);
+      assert.ok(!JSON.stringify(reply).includes(token));
+    }
+    assert.deepEqual(calls,['probe',...roles]);
+    phase='review, invalidate and cancel a settings answer';
+    const ask=async()=>{
+      await page.fill('#assist-text','Disable the code route.');
+      await page.click('#ask-assistant');
+    };
+    await ask();
+    const apply=page.locator('#apply-suggestion');
+    await apply.waitFor();
+    const visible=()=>page.evaluate(()=>{
+      const b=document.querySelector('#apply-suggestion').getBoundingClientRect();
+      return b.top>=0&&b.bottom<=document.querySelector('#savebar').getBoundingClientRect().top;
+    });
+    assert.ok(await visible(),'Desktop review control must clear the save bar');
+    await page.fill('#assist-text','Keep my code route.');
+    assert.equal(await apply.isVisible(),false);
+    await page.fill('#diagnostic-text','A different sample');
+    assert.equal(await page.isVisible('#diagnostic-result'),false);
+    for(const method of ['edit','cancel']){
+      const trial={started:Promise.withResolvers(),cancelled:Promise.withResolvers()};
+      const bounded=p=>Promise.race([p,new Promise((_,reject)=>setTimeout(()=>reject(Error('Missing control '+method)),4000).unref())]);
+      delayedControl=trial;
+      await ask();
+      await bounded(trial.started.promise);
+      if(method==='edit')await page.fill('#assist-text','Keep my current settings.');
+      else await page.getByRole('button',{name:'Cancel request',exact:true}).click();
+      assert.ok(await bounded(trial.cancelled.promise));
+      assert.equal(await apply.isVisible(),false);
+      assert.equal(await page.textContent('#assist-status'),method==='cancel'?'Request cancelled.':'');
+    }
+    await page.setViewportSize({width:390,height:720});
+    await ask();
+    await apply.waitFor();
+    assert.ok(await visible(),'Narrow review control must clear the save bar');
+    assert.equal(await page.textContent('#assist-status'),'');
+    assert.equal(await page.isVisible('#notice'),false);
+    await page.click('#dismiss-suggestion');
+    assert.equal(await page.inputValue('select[data-role="code"]'),id);
+    assert.equal((await api('settings')).revision,revision);
+    assert.equal(calls.length,1+roles.length+4);
+    assert.equal(errors,0);
+    console.log('Eight loopback roles, four credential refusals before transport, desktop and narrow review, edited requests, cancellation and dismissal. No local model, navigation or saved changes during sampling.');
+    return;
   }
   phase='assistant requests a draft only';
   await page.fill('#assist-text','Disable the code route.');await page.click('#ask-assistant');
   await page.click('#apply-suggestion');
   assert.equal((await api('settings')).revision,revision);
   assert.equal(await page.inputValue('select[data-role="code"]'),'');
-  assert.deepEqual(calls,['probe',...roles]);
+  assert.deepEqual(calls,['probe',...roles,'control']);
+  const settingsCalls=calls.length;
   phase='start isolated event feed';
   page.on('dialog',d=>d.type()==='beforeunload'||d.message().startsWith('Poll '+mock+'/rig/v1/events ')?d.accept():d.dismiss());
   await page.fill('#intake-form [name=url]',mock+'/rig/v1/events');
@@ -417,7 +504,7 @@ try{
   await page.locator('#studio:not(.ufocus)').waitFor();
   await shortcut('previous tab');
   await page.locator('#update').waitFor({state:'detached'});
-  assert.equal(calls.length,10);
+  assert.equal(calls.length,settingsCalls+2);
   phase='opt into two model roles and review an unsaved file proposal';
   await doCommand('open file limits.ts');
   await editor.waitFor();
@@ -444,7 +531,7 @@ try{
     assert.equal((await (await applied).json()).code,!!provider);
     await act('model-start').waitFor({state:provider?'visible':'detached'});
     assert.deepEqual(await sameEditor.evaluate(el=>[el.isConnected,el.value,el.selectionStart,el.selectionEnd]),[true,'new limit',4,9]);
-    assert.equal(calls.length,10);
+    assert.equal(calls.length,settingsCalls+2);
   }
   await popup.close();
   await page.bringToFront();
@@ -463,7 +550,7 @@ try{
   const resumed=page.waitForResponse(origin+'/api/provider-status');
   release.resolve();await resumed;
   await page.waitForFunction(()=>!document.querySelector('[data-file-editor]')?.readOnly);
-  assert.equal(calls.length,10);
+  assert.equal(calls.length,settingsCalls+2);
   phase='cancel sibling on failed paired review';
   const route=(await api('provider-status')).revision;
   const failure={revision:route,text:'Check failed review',context:'let x=1;'};
@@ -500,7 +587,7 @@ try{
   await page.waitForFunction(()=>document.querySelector('[data-file-editor]')?.value==='export const limit = 7;');
   assert.equal(await editor.inputValue(),'export const limit = 7;');
   assert.equal((await rpc('file.open',{...bound,fileId},projectId)).text,'new limit');
-  assert.equal(calls.length,14);
+  assert.equal(calls.length,settingsCalls+6);
   phase='combine independent changes on a moved base';
   await editor.fill('local\nsecond\nthird\n');
   await act('save').click();
@@ -523,9 +610,9 @@ try{
   const merged=await rpc('file.open',mergeKey,projectId);
   assert.equal(merged.text,'local\nsecond\nupstream\n');
   assert.ok(!merged.conflict);
-  assert.equal(calls.length,14);
+  assert.equal(calls.length,settingsCalls+6);
   assert.equal(errors,0);
-  console.log('Verified no-local-model Settings, fixture MCP, seven gateway routes, paired coding and independent verification advice, consent and sibling cancellation, reviewed three-way merge, raw scoped pager diagnosis, stalled chat cancellation and recovery, draft-only Assistant controls and two automatic reviews, scoped enrollment, cancellation, replay denial and filtering, plus typed navigation, cancelled project creation and a reviewed private draft, exact selection and unified diff without model egress.');
+  console.log('Verified no-local-model Settings, fixture MCP, eight gateway routes, paired coding and independent verification advice, consent and sibling cancellation, reviewed three-way merge, raw scoped pager diagnosis, stalled chat cancellation and recovery, draft-only Assistant controls and two automatic reviews, scoped enrollment, cancellation, replay denial and filtering, plus typed navigation, cancelled project creation and a reviewed private draft, exact selection and unified diff without model egress.');
 }catch(error){
   const line=error?.stack?.match(/verify-engineering\.mjs:(\d+):/)?.[1]??'unknown';
   console.error('Engineering UI check failed during '+phase+'.',error?.name,'at line',line);process.exitCode=1;

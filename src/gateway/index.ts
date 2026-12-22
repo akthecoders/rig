@@ -92,8 +92,12 @@ export async function startGateway(options:Options){
     const now=performance.now();
     while(visits.length&&visits[0]<=now-60000)visits.shift();
     if(visits.length>=requestsPerMinute)pausedUntil=Math.max(pausedUntil,visits[0]+60000);
-    if(pausedUntil>now)throw new GatewayRateLimit(Math.ceil((pausedUntil-now)/1000));
+    // Only a new upstream limit can extend a pause. Reapplying the rounded
+    // Retry-After of an early local attempt would move the deadline forward
+    // each time another client checked the same catalog.
+    if(pausedUntil>now)return Math.ceil((pausedUntil-now)/1000);
     visits.push(now);
+    return 0;
   }
   const server=createServer({maxHeaderSize:8192,requestTimeout:4000,headersTimeout:4000},async(req,res)=>{
     function refuse(code=403,seconds?:number){
@@ -144,7 +148,9 @@ export async function startGateway(options:Options){
          !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type']??''))deny();
       const bearer=req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
       if(!bearer||!timingSafeEqual(current.key,secret(bearer)))return refuse(401);
-      check();rate();
+      check();
+      const retryAfter=rate();
+      if(retryAfter)return refuse(429,retryAfter);
       const {bytes,method,cursor:requested}=await message(req);
       // Never walk the complete upstream catalog for each page of an
       // already pinned traversal. The opaque cursor below is bound to
@@ -238,8 +244,9 @@ export async function startGateway(options:Options){
       res.end(data);
     }catch(error){
       if(error instanceof GatewayRateLimit&&active(current)){
-        pausedUntil=Math.max(pausedUntil,performance.now()+error.seconds*1000);
-        return refuse(429,error.seconds);
+        const now=performance.now();
+        pausedUntil=Math.max(pausedUntil,now+error.seconds*1000);
+        return refuse(429,Math.ceil((pausedUntil-now)/1000));
       }
       refuse(active(current)?409:403);
     }

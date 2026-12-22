@@ -49,7 +49,6 @@ export async function startProviderRelay(options:Options){
   const sources=records(scope,digest([subject.organization,subject.subject]),assignment),signals=monitoring(scope);
   const pages=feed?.kind==='pagerduty'?pager(feed,scope,signals,start):undefined;
   const servicePages=feed?.kind==='pagerduty'&&feed.maxIncidents!==undefined;
-  const orderedPages=servicePages||!!identity;
   const subscription=pages?.subscription??(feed?.kind==='assignment'?
     {source:'urn:rig:assignment:'+feed.instance,type:'task.assigned',purpose:'feature'}:undefined);
   const until=performance.now()+remaining,stopped=new AbortController();
@@ -190,8 +189,12 @@ export async function startProviderRelay(options:Options){
       charge(calls);
       if(path===feedPath){
         ensure(feed);
-        const index=cursor===undefined||orderedPages?-1:queue.findIndex(row=>row.cursor===cursor);
-        ensure(orderedPages||!cursor||index>=0);
+        // The optional issuer stamp controls identity across pairings. It
+        // must never decide whether an already resolved page is actionable.
+        // Every PagerDuty queue uses the latest transition first and tracks
+        // which immutable history entries the client has already observed.
+        const index=cursor===undefined||pages?-1:queue.findIndex(row=>row.cursor===cursor);
+        ensure(pages||!cursor||index>=0);
         if(feed.kind==='assignment'){
           const next=await sources.assignment(feed,read);
           check();
@@ -199,7 +202,7 @@ export async function startProviderRelay(options:Options){
         }
         // Keep immutable entries for the lifetime of this session. A lost
         // response before durable admission can request the same cursor.
-        const row=orderedPages&&pages?await pages.next(queue,cursor,read):queue[index+1];
+        const row=pages?await pages.next(queue,cursor,read):queue[index+1];
         check();
         return row?respond(200,row.entry,{'rig-feed-cursor':row.cursor}):respond(204);
       }

@@ -88,11 +88,19 @@ struct GuidePageReadBuffer {
               ["Location","Refresh","Content-Range","Content-Disposition"].allSatisfy({
                   http.value(forHTTPHeaderField:$0) == nil
               }) else { return nil }
-        if journey && ["Set-Cookie","Set-Cookie2","WWW-Authenticate","Proxy-Authenticate",
-                       "Authentication-Info","Proxy-Authentication-Info","Content-Location","Upgrade"]
-            .contains(where:{ http.value(forHTTPHeaderField:$0) != nil }) { return nil }
+        if journey {
+            guard http.allHeaderFields.count <= 128 else { return nil }
+            var names = Set<String>()
+            for field in http.allHeaderFields.keys {
+                guard let name = (field as? String)?.lowercased(),
+                      name.range(of:#"^[a-z0-9-]+\z"#,options:.regularExpression) != nil,
+                      names.insert(name).inserted, !GuideJourneyText.blockedHeaders.contains(name),
+                      name.range(of:GuideJourneyText.sessionHeader,options:.regularExpression) == nil else { return nil }
+            }
+        }
         if let length = http.value(forHTTPHeaderField:"Content-Length") {
             guard http.value(forHTTPHeaderField:"Transfer-Encoding") == nil, let count = Int(length),
+                  !journey || length == String(count),
                   length.utf8.allSatisfy({ (48...57).contains($0) }), (1...WebGuideImportedPage.byteLimit).contains(count)
             else { return nil }
             limit = count
@@ -101,8 +109,9 @@ struct GuidePageReadBuffer {
             // URLSession on Darwin rewrites a decoded chunked stream to
             // Transfer-Encoding: Identity. The connection still has to
             // finish without an error and every delivered byte is bounded.
-            if let transfer = http.value(forHTTPHeaderField:"Transfer-Encoding"),
-               !["identity","chunked"].contains(transfer.lowercased()) { return nil }
+            if let transfer = http.value(forHTTPHeaderField:"Transfer-Encoding") {
+                guard ["identity","chunked"].contains(transfer.lowercased()) else { return nil }
+            } else if journey { return nil }
             limit = WebGuideImportedPage.byteLimit
             exact = false
         }

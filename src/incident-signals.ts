@@ -1,6 +1,6 @@
 import {digest,fail,isRecord,only,type Data} from './contracts.ts';
 import {incidentInstant,millisecondsToNs} from './incident-time.ts';
-import {incidentTrends} from './incident-trends.ts';
+import {incidentTrends,reconcileWindow} from './incident-trends.ts';
 
 export const signalKinds=['metrics','logs','release'] as const;
 export type SignalKind=typeof signalKinds[number];
@@ -125,17 +125,24 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
   const ordered=received.sort((a,b)=>a.time<b.time?1:a.time>b.time?-1:0);
   const entries=ordered.filter(e=>selected(e.s));
   const links=baselineDisputes(entries.filter(e=>!e.future).map(e=>({fileId:e.fileId,reading:e.s})));
-  const latest=new Map<string,typeof entries>();
+  // Preserve disagreement at older instants in the timeline, even after
+  // a newer clean reading takes over the current assessment.
+  const windows=new Map<string,typeof entries>(),latest=new Map<string,typeof entries>();
   for(const entry of entries){
-    if(!entry.fresh)continue;
-    const group=latest.get(entry.group);
-    if(!group)latest.set(entry.group,[entry]);
-    else if(entry.time===group[0].time)group.push(entry);
+    if(entry.future)continue;
+    const key=entry.group+'/'+entry.time.toString();
+    const group=windows.get(key)??[];
+    group.push(entry);
+    windows.set(key,group);
+    if(entry.fresh&&!latest.has(entry.group))latest.set(entry.group,group);
   }
-  const conflict=[...latest.values()].filter(group=>new Set(group.map(e=>JSON.stringify(e.s))).size>1);
+  const resolved=[...windows.values()].map(group=>({group,...reconcileWindow(group)}));
+  const contested=new Set(resolved.filter(row=>row.conflict).flatMap(row=>row.group));
+  const current=resolved.filter(row=>latest.get(row.best.group)===row.group);
+  const conflict=current.filter(row=>row.conflict);
   const disputed=[...latest.values()].flat().filter(e=>links.has(e.fileId));
-  const ambiguous=new Set([...conflict.map(group=>group[0].group),...disputed.map(e=>e.group)]);
-  const reliable=[...latest.values()].filter(group=>!ambiguous.has(group[0].group)).map(group=>group[0]);
+  const ambiguous=new Set([...conflict.map(row=>row.best.group),...disputed.map(e=>e.group)]);
+  const reliable=current.map(row=>row.best).filter(e=>!ambiguous.has(e.group));
   // A longer, later sample can straddle the transition. Prefer the newest
   // full window after it, considering only each series' unambiguous head.
   const transition=pageAt===undefined?undefined:incidentInstant(pageAt).ns;
@@ -182,12 +189,10 @@ export function assessSignals(rows:SignalReceipt[],now:number,pageAt?:string){
   const timeline=ordered.slice(0,12).map(e=>({fileId:e.fileId,kind:e.s.kind,at:e.s.at,
     freshness:e.future?'future':e.fresh?'recent':'historical',
     summary:!selected(e.s)?'Outside the most recently received monitoring selection. Comparison withheld.':
+      e.future?'Future-dated report. Comparison withheld.':
       links.has(e.fileId)?'The supplied baseline is disputed. Comparison withheld.':
-      ambiguous.has(e.group)&&latest.get(e.group)?.[0].time===e.time?'Same-time reports disagree. Values withheld.':describe(e.s)}));
-  const conflictFiles=conflict.flatMap(group=>{
-    const first=group[0],different=group.find(e=>JSON.stringify(e.s)!==JSON.stringify(first.s));
-    return [first.fileId,different?.fileId];
-  });
+      contested.has(e)?'Same-time reports disagree. Values withheld.':describe(e.s)}));
+  const conflictFiles=conflict.flatMap(row=>[row.best.fileId,row.conflict?.fileId]);
   const pairs=disputed.flatMap(e=>[e.fileId,links.get(e.fileId)![0]]);
   const ids=new Set([...pairs,...conflictFiles,metric?.fileId,logs?.fileId,release?.fileId,entries[0].fileId]
     .filter((id):id is string=>!!id));

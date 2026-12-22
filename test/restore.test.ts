@@ -1,7 +1,7 @@
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {backup,DatabaseSync} from 'node:sqlite';
@@ -145,7 +145,25 @@ test('V11 · restore private work while fencing archived reviews, deletions, wit
   copyFileSync(seal(witness), seal(good));
   await inspectStore(store(good));
   const restored = newRegistry(store(good));
+  const lock=join(good,'writer.sqlite');
+  assert.equal(existsSync(lock),false);
+  const exec=restored.db.exec.bind(restored.db);
+  let observedLock=false;
+  restored.db.exec=sql=>{
+    if(sql.includes('BEGIN EXCLUSIVE')){
+      assert.equal(statSync(lock).mode&0o777,0o600);
+      const rival=new DatabaseSync(lock);
+      try{assert.throws(()=>rival.exec('BEGIN EXCLUSIVE'),/locked|busy/i)}
+      finally{rival.close()}
+      observedLock=true;
+    }
+    exec(sql);
+  };
   const generation = rotateRestoredStore(restored.db, good);
+  restored.db.exec=exec;
+  assert.ok(observedLock);
+  const released=new DatabaseSync(lock);
+  try{released.exec('BEGIN EXCLUSIVE; ROLLBACK')}finally{released.close()}
   assert.notEqual(generation, owner.generation);
   const recovered = await session(restored, good, good);
   t.after(() => recovered.close());

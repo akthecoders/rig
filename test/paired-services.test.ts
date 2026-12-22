@@ -1,4 +1,4 @@
-import {test} from 'node:test';
+import {test,type TestContext} from 'node:test';
 import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -206,7 +206,10 @@ test('approved site grant rechecks identity before GET, validates result and ref
   assert.ok(journeyHTML(Buffer.from('<html><head><meta charset="utf-8"/></head><body><h1>Batch 1<br/>2</h1></body></html>'),'/'));
   const headers=['Content-Type','text/html; charset=utf-8','Content-Length','92'];
   assert.ok(journeyHeaders(headers));
-  for(const name of ['Location','Content-Length','Set-Cookie','Link','WWW-Authenticate'])assert.equal(journeyHeaders([...headers,name,'x']),false);
+  assert.ok(journeyHeaders([...headers,'X-Document-Revision','5']));
+  for(const name of ['Location','Content-Length','Set-Cookie','Link','WWW-Authenticate','Trailer','Alt-Svc',
+    'X-Session-Expired','X-aUTH-Required','X-Token','X-Access-Denied','X-SSO-Required'])
+    assert.equal(journeyHeaders([...headers,name,'x']),false);
   const site={origin:target.origin,routes:['/','/guide/']};
   const linked=(href:string)=>Buffer.from('<html><body><h1>Help</h1><a href="'+href+'">Guide</a></body></html>');
   assert.ok(journeyHTML(linked(target.origin+'/guide/'),'/',site));
@@ -254,6 +257,45 @@ test('approved site grant rechecks identity before GET, validates result and ref
     assert.equal(shared.view(scope).enabled,true);
     assert.equal(reads,10);
   }finally{shared.stop()}
+  const options={...target,...base,routes:site.routes,expiresAt:Date.now()+120000};
+  // The target and heading can survive sign-out. The former successful
+  // projection must never keep a subsequent denied page eligible.
+  for(const warning of ['Your session <strong>has</strong> expired.','Access&#160;denied',
+    'You are no longer logged in','You are no longer signed in','Your session is no longer active',
+    'You’re signed out','Please sign back in','You don’t have permission']){
+    const page=(note:string)=>Buffer.from(markup.toString().replace('</body>','<p>'+note+'</p></body>'));
+    let n=0;
+    const grant=siteGrant(options,()=>true,async()=>page(++n===1?'Session metrics updated':warning));
+    const policy=grant.inspect(()=>scope,base);
+    assert.ok('grantId' in policy);
+    const input={...request,grantId:policy.grantId};
+    await grant.page(input,()=>scope);
+    await assert.rejects(grant.page(input,()=>scope));
+    assert.equal(grant.view(scope).enabled,false);
+    await assert.rejects(grant.page(input,()=>scope));
+    assert.equal(n,2);
+  }
+  const unavailable=():never=>{throw Error('unavailable')};
+  const denied=siteGrant(options,()=>true,async()=>assert.fail('read after scope loss'));
+  const initial=denied.inspect(()=>scope,base);
+  assert.ok('grantId' in initial);
+  await assert.rejects(denied.page({...request,grantId:initial.grantId},unavailable));
+  assert.equal(denied.view(scope).enabled,false);
+  let pending:AbortSignal|undefined;
+  const inflight=siteGrant(options,()=>true,async(_target,_path,signal)=>{
+    pending=signal;
+    return new Promise<Buffer>((_,reject)=>signal.addEventListener('abort',()=>reject(Error()),{once:true}));
+  });
+  const policy=inflight.inspect(()=>scope,base);
+  assert.ok('grantId' in policy);
+  const read=inflight.page({...request,grantId:policy.grantId},()=>scope);
+  assert.throws(()=>inflight.inspect(unavailable,{...base,sessionId:randomUUID()}));
+  assert.equal(pending?.aborted,false);
+  assert.equal(inflight.view(scope).enabled,true);
+  assert.throws(()=>inflight.inspect(unavailable,base));
+  assert.equal(pending?.aborted,true);
+  assert.equal(inflight.view(scope).enabled,false);
+  await assert.rejects(read);
 });
 
 test('the reviewed service is checked on socket connect and again before releasing a response',async t=>{
@@ -277,7 +319,7 @@ test('the reviewed service is checked on socket connect and again before releasi
   assert.equal(sent,1);
 });
 
-test('monitoring requires every approved series and baseline, and a transferred incident loses its old service',async t=>{
+async function pairedMonitoring(t:TestContext){
   const {ingress,user,bearer}=credentials(),scope={...labels,region:'eu',instance:'app:7001'};
   const relay=await startProviderRelay({context:()=>user,bearer,ingress,
     policy:{version:1,feed:{kind:'pagerduty',instance:'ops',serviceId:'P1',incidentId:'I1',assignee:'U1',
@@ -305,6 +347,20 @@ test('monitoring requires every approved series and baseline, and a transferred 
   assert.equal(relay.status().coverage,'incomplete');
   assert.equal(await post('evidence',signal(900,'complete')),202);
   assert.equal(relay.status().coverage,'reported');
+  return {relay,post,page,signal,now};
+}
+
+test('a supplied baseline can complete a paired metric but cannot change its comparison window',async t=>{
+  const {signal,now,post,relay}=await pairedMonitoring(t);
+  const changed=signal(900,'changed');
+  changed.signal.baseline!.at=new Date(now-1800000).toISOString();
+  assert.equal(await post('evidence',changed),409);
+  assert.equal(relay.status().state,'conflict');
+  assert.equal(relay.status().coverage,'unavailable');
+});
+
+test('monitoring requires every approved series and baseline, and a transferred incident loses its old service',async t=>{
+  const {relay,page,post}=await pairedMonitoring(t);
   assert.ok((await post('pagerduty',page('another','I2','P2')))>=400);
   assert.equal(relay.status().state,'paired');
   assert.equal(await post('pagerduty',page('transfer','I1','P2')),410);
@@ -545,9 +601,11 @@ test('opt-in paired pager identity survives port and session rotation without jo
   assert.equal((await call('work.list')).items.length,1);
 });
 
-for(const workspace of [false,true])test('an exact paired incident already resolved before first poll cannot start a new trigger investigation '+(workspace?'in a workspace':'on the feed'),async t=>{
+for(const issuer of [false,true])for(const workspace of [false,true])
+test('an exact paired incident already resolved before first poll cannot start a new trigger investigation '+
+  (workspace?'in a workspace':'on the feed')+(issuer?' with an issuer stamp':' with default pairing'),async t=>{
   const access=credentials(),{user,projectId,contextId,bearer,ingress}=access;
-  const relay=await startProviderRelay({context:()=>user,bearer,ingress,issuerScope:true,
+  const relay=await startProviderRelay({context:()=>user,bearer,ingress,...(issuer&&{issuerScope:true as const}),
     policy:{version:1,feed:{kind:'pagerduty',instance:'ops',serviceId:'P1',incidentId:'I1',assignee:'U1'}},
     service:async()=>assert.fail('No additional provider read was authorized')});
   t.after(()=>relay.close());

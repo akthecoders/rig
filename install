@@ -45,5 +45,6 @@ if ! runtime_dependencies_ready </dev/null; then
     exit 1
   fi
 fi
-node scripts/build-folder.mjs
+# Only setup may read the device token or paired session from the input pipe.
+node scripts/build-folder.mjs </dev/null
 exec node scripts/setup.ts "$@"

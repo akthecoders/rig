@@ -130,7 +130,10 @@ if(privateSession){
       pairGateway(gateway,current);
       ports.add(Number(new URL(gateway.source.url).port));
     }
-    if(journey!==undefined)pairJourney(journey,current);
+    if(journey!==undefined){
+      if(!isRecord(journey))throw Error();
+      pairJourney(journey,projectAccess(id(journey.projectId)));
+    }
     if(forge!==undefined){
       if(ports.has(forge?.origin?.port))throw Error();
       pairForgeMap(forge,current);

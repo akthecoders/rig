@@ -5,7 +5,7 @@ import {impactPath,inspectImpact} from '../impact/index.ts';
 import {sensitive} from '../retrieval/runtime-rank.ts';
 import {sensitiveModelInput} from '../source-checks.ts';
 import {
-  choice,directions,edgeSummary,hash,mapId,nodeSummary,numberField,opaqueId,optText,pathField,recipe,sourceRecipe,relationKinds,snapshotInput,
+  choice,directions,edgeSummary,fileRecipe,hash,mapId,nodeSummary,numberField,opaqueId,optText,pathField,recipe,sourceRecipe,relationKinds,snapshotInput,
   sourceKinds,type Binding,type Citation,type Edge,type Entity,type Facts,type LocalCheckout,type MappedFile,type Node,type NodeSummary,type Relation,type Snapshot
 } from './model.ts';
 import {buildGraph} from './graph.ts';
@@ -22,6 +22,14 @@ const keyWhere='project_id=? AND principal=?';
 type SourceRow={binding:string;fingerprint:string|null;entities:string;relations:string};
 type NodeRow=NodeSummary&{body?:string};
 type EdgeRow={id:string;from:string;to:string;kind:Edge['kind'];certainty:Edge['certainty']};
+
+function evidenceRevision(source:Binding,path:string,evidenceId:string,blobId:string){
+  // The file ID already pins its first admission, including after withdrawal.
+  // Retain those existing citations. When the same ID spans later admissions,
+  // bind the current version too, even if the reported ref and bytes match.
+  return evidenceId===mapId(source.id,path,source.version)?hash(source.revision,blobId):
+    hash('map.file.v2',source.version,source.revision,blobId);
+}
 
 // A local display handle for the binding, independent of its changing
 // contents. Never expose its root, reference, checkout or tracking grant.
@@ -299,10 +307,12 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     const isRoute=!!selected.httpRoute||selected.kind==='endpoint'&&selected.key.startsWith('grpc-route:/');
     const origins=(selected.kind==='service'?[selected.id]:selected.serviceIds).map(node).filter((n):n is Node=>n!==null);
     const adjacency=new Map<string,Edge[]>();
+    const compiled=db.prepare('SELECT recipe FROM adaptive_map_generations WHERE '+keyWhere+' AND generation=?').get(...scoped,generation);
+    const oldRecipe=compiled?.recipe!==recipe;
     function sourceState(id:string):'current'|'stale'|'unknown'{
       const source=sources.get(id);
       if(expired.has(id))return 'stale';
-      return source?.revision&&source.mode==='snapshot'?'current':'unknown';
+      return !oldRecipe&&source?.revision&&source.mode==='snapshot'?'current':'unknown';
     }
     let remainingRows=800, adjacencyLimited=false;
     const impactResult=inspectImpact({origins:origins.slice(0,20),direction,depth,change,node,environment:effectiveEnvironment,
@@ -334,8 +344,6 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       }
     });
     const head=db.prepare('SELECT unresolved,truncated FROM adaptive_map_heads WHERE '+keyWhere).get(...scoped);
-    const compiled=db.prepare('SELECT recipe FROM adaptive_map_generations WHERE '+keyWhere+' AND generation=?').get(...scoped,generation);
-    const oldRecipe=compiled?.recipe!==recipe;
     const sourceGaps=[...sources.values()].flatMap(source=>source.gaps.slice(0,3).map(gap=>({sourceId:source.id,gap}))).slice(0,20);
     const referenceSources=[...sources.values()].filter(b=>b.mode==='reference').map(b=>b.id);
     const paths=impactResult.paths.slice(offset,offset+limit).map(({path,classification})=>{
@@ -438,16 +446,16 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     const revisionMetadata=({checkout,remote,deployment}:Binding)=>({checkout,remote,deployment});
     const metadataChanged=expiresAt!==current.expiresAt||canonical(revisionMetadata(source))!==canonical(revisionMetadata(current));
     let parsed=0,reused=0,invalidated=0;
-    const saveMetadata=(reused:number, clearFingerprint=false)=>{
+    const saveMetadata=(reused:number,fingerprint=row.fingerprint)=>{
       const gapsChanged=canonical(source.gaps)!==canonical(current.gaps);
       if(metadataChanged||gapsChanged){
         source.version++;
         source.changedAt=now;
       }
-      const fingerprint=clearFingerprint&&gapsChanged?',fingerprint=NULL':'';
-      if(recordCheck||source.version!==current.version)
-        db.prepare('UPDATE adaptive_map_sources SET binding=?'+fingerprint+' WHERE '+keyWhere+' AND id=?')
-          .run(JSON.stringify(source),...scoped,sourceId);
+      if(gapsChanged)fingerprint=null;
+      if(recordCheck||source.version!==current.version||fingerprint!==row.fingerprint)
+        db.prepare('UPDATE adaptive_map_sources SET binding=?,fingerprint=? WHERE '+keyWhere+' AND id=?')
+          .run(JSON.stringify(source),fingerprint,...scoped,sourceId);
       const compiled=db.prepare('SELECT recipe FROM adaptive_map_generations WHERE '+keyWhere+' AND generation=?').get(...scoped,generation);
       if(source.version!==current.version||compiled?.recipe!==recipe)({generation,invalidated}=publish(generation));
       return {generation,source,stats:{parsed,reused,invalidated}};
@@ -459,7 +467,7 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       fail(400,'A new revision requires a complete authorized snapshot.');
     if(!supplied&&current.mode==='snapshot'){
       source.gaps=snapshotInput({gaps:a.gaps}).gaps;
-      return saveMetadata(fileRows(sourceId).length,true);
+      return saveMetadata(fileRows(sourceId).length);
     }
     const input=snapshotInput(a);
     if(current.scope&&input.files.some(file=>!file.path.startsWith(current.scope+'/')))
@@ -467,27 +475,36 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     // A user can report an observation. Only an independently checked
     // adapter may promote it to an observed incompatibility or a safe stop.
     for(const relation of input.relations)if(relation.certainty==='observed')relation.certainty='declared';
-    const parser=input.files.some(f=>staticFactRole(f.path,f.language)==='unsupported')?recipe:sourceRecipe(input.files.map(f=>f.path));
+    const parser=input.files.some(f=>staticFactRole(f.path,f.language)==='unsupported')?fileRecipe:sourceRecipe(input.files.map(f=>f.path));
     const fingerprint=hash(parser,revision,supplied,input);
     if(fingerprint===row.fingerprint){
       return saveMetadata(input.files.length);
     }
+    const previous=new Map(db.prepare('SELECT path,blob_id,language,service FROM adaptive_map_files WHERE '+keyWhere+' AND source_id=?')
+      .all(...scoped,sourceId).map(row=>[String(row.path),row]));
+    const files=input.files.map(file=>{
+      const role=staticFactRole(file.path,file.language);
+      const blobId=hash(role==='unsupported'?fileRecipe:sourceRecipe([file.path]),file.language,role,file.text);
+      const prior=previous.get(file.path);
+      return {file,blobId,same:prior&&prior.blob_id===blobId&&prior.language===file.language&&prior.service===file.service};
+    });
+    // A gaps-only update clears the aggregate fingerprint. An equivalent
+    // full scan can restore it without advancing the admission a second time.
+    if(row.fingerprint===null&&current.mode==='snapshot'&&supplied&&revision===current.revision&&
+       files.length===previous.size&&files.every(f=>f.same)&&canonical(input.gaps)===canonical(current.gaps)&&
+       JSON.stringify(input.entities)===row.entities&&JSON.stringify(input.relations)===row.relations)
+      return saveMetadata(files.length,fingerprint);
     Object.assign(source,{revision,mode:supplied?'snapshot':'reference',version:current.version+1,changedAt:now,gaps:input.gaps});
     db.prepare('UPDATE adaptive_map_sources SET binding=?,fingerprint=?,entities=?,relations=? WHERE '+keyWhere+' AND id=?')
       .run(JSON.stringify(source),fingerprint,JSON.stringify(input.entities),JSON.stringify(input.relations),...scoped,sourceId);
-    const previous=new Map(db.prepare('SELECT path,blob_id,language,service FROM adaptive_map_files WHERE '+keyWhere+' AND source_id=?')
-      .all(...scoped,sourceId).map(row=>[String(row.path),row]));
     const remaining=new Set(previous.keys());
     const blob=db.prepare('SELECT 1 FROM adaptive_map_blobs WHERE '+keyWhere+' AND source_id=? AND id=?');
     const putBlob=db.prepare('INSERT INTO adaptive_map_blobs VALUES(?,?,?,?,?,?)');
     const putFile=db.prepare(`INSERT INTO adaptive_map_files VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(project_id,principal,source_id,path)
       DO UPDATE SET blob_id=excluded.blob_id,language=excluded.language,service=excluded.service`);
-    for(const file of input.files){
-      const role=staticFactRole(file.path,file.language);
-      const blobId=hash(role==='unsupported'?recipe:sourceRecipe([file.path]),file.language,role,file.text);
-      const prior=previous.get(file.path);
+    for(const {file,blobId,same} of files){
       remaining.delete(file.path);
-      if(prior&&prior.blob_id===blobId&&prior.language===file.language&&prior.service===file.service){reused++;continue}
+      if(same){reused++;continue}
       if(blob.get(...scoped,sourceId,blobId))reused++;
       else{
         const facts:Facts=extractFacts(file.text,file.path,file.language);
@@ -589,7 +606,7 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
       if(!source||source.mode!=='snapshot')return [];
       return [{id:String(file.evidence_id),name:String(file.path),sourceId:source.id,kind:'file',text:String(file.snippet),
         ...(refs&&{sourceVersion:source.version,expiresAt:source.expiresAt,sourceRef:refs[source.id],sourceLabel:labels?.get(source.id)}),
-        revision:hash(source.revision,file.id),bytes:Number(file.bytes),partial:source.gaps.length!==0}];
+        revision:evidenceRevision(source,String(file.path),String(file.evidence_id),String(file.id)),bytes:Number(file.bytes),partial:source.gaps.length!==0}];
     });
     // A snapshot with gaps can have zero readable files. Research needs
     // that coverage signal even though there is no passage to retrieve.
@@ -617,7 +634,7 @@ function mapForAuthority(db:DatabaseSync,p:string,principal:string,contextId:str
     if(source.mode!=='snapshot'||(source.expiresAt!==null&&source.expiresAt<=Date.now()))return null;
     const text=String(file.content);
     return {id:evidenceId,name:String(file.path),sourceId:source.id,kind:'file',text,
-      revision:hash(source.revision,file.id),bytes:Buffer.byteLength(text),partial:source.gaps.length!==0};
+      revision:evidenceRevision(source,String(file.path),evidenceId,String(file.id)),bytes:Buffer.byteLength(text),partial:source.gaps.length!==0};
   }
   function invalidateTracked(ids:string[]){
     let changed=false;

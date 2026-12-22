@@ -265,11 +265,63 @@ test('saved text assignments stay dormant across unrelated audio-only settings e
   assert.equal(restored.enabled('code'),true);restored.close();
 });
 
+test('settings samples verify control and embedding replies without applying suggestions or exposing vectors',{timeout:10000},async t=>{
+  const dir=mkdtempSync('/tmp/rig-sample-'),router=modelRoutes(false,dir);
+  const requests:string[]=[];
+  let mode='ready';
+  const wait=Promise.withResolvers<void>();
+  const server=createServer(async(req,res)=>{
+    const chunks=[];for await(const c of req)chunks.push(c);
+    const {task,model,input}=JSON.parse(Buffer.concat(chunks).toString());
+    requests.push(model);
+    assert.doesNotMatch(JSON.stringify(input),/test-operator|alias-name/);
+    if(mode==='hold'){wait.resolve();return}
+    if(mode==='unknown'&&model==='primary'){res.writeHead(503).end();return}
+    if(mode==='down'&&model==='primary'){
+      res.writeHead(503,{'Rig-Model':'alias-name','Rig-Deployment-Revision':'v1'}).end();return;
+    }
+    res.writeHead(200,{'content-type':'application/json','Rig-Model':'alias-name','Rig-Deployment-Revision':mode==='drift'?'v2':'v1'});
+    const message=mode==='change'?{action:'disable',role:'chat'}:{action:'navigate',target:'files'};
+    res.end(JSON.stringify(task==='embed'?{version:1,embeddings:mode==='empty'?[[0,0]]:[[.25,1]]}:{text:JSON.stringify(message)}));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{router.close();server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true})});
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const {config,revision}=router.settings();
+  const provider='test-operator',pin={reportedModel:'alias-name',deploymentRevision:'v1'};
+  config.providers.push({id:provider,label:'Gateway',kind:'gateway',url:'http://127.0.0.1:'+addr.port});
+  config.routes.control={provider,model:'primary',pin};
+  config.routes.embed={provider,model:'embed',pin};
+  config.fallbacks={control:{provider,model:'secondary',pin}};
+  const saved=router.configure({revision,config,active:[provider]});
+  const local=async():Promise<string>=>assert.fail('unexpected local inference');
+  const input={version:1,revision:saved.revision,role:'control',text:'Show files'};
+  for(const change of [{revision},{version:2},{role:'code'},{provider},{text:' '},{text:'x'.repeat(551)}])
+    await assert.rejects(router.sample({...input,...change},local));
+  assert.deepEqual(requests,[]);
+  const vector=await router.sample({...input,role:'embed'},local);
+  assert.deepEqual(vector,{version:1,role:'embed',model:'embed',usedFallback:false,identity:pin,dimensions:2});
+  mode='empty';await assert.rejects(router.sample({...input,role:'embed'},local));
+  mode='change';await assert.rejects(router.sample(input,local));
+  mode='drift';await assert.rejects(router.sample(input,local));
+  mode='unknown';await assert.rejects(router.sample(input,local));
+  assert.deepEqual(requests,['embed','embed','primary','primary','primary']);
+  mode='down';
+  assert.deepEqual(await router.sample(input,local),{version:1,role:'control',model:'secondary',identity:pin,usedFallback:true,target:'files'});
+  mode='hold';
+  const controller=new AbortController();
+  const pending=router.sample(input,local,controller.signal);
+  await wait.promise;controller.abort();await assert.rejects(pending);
+  assert.deepEqual(requests.slice(5),['primary','secondary','primary']);
+  assert.equal(router.settings().revision,saved.revision);
+  assert.deepEqual(router.settings().config,saved.config);
+});
+
 test('only explicit fallbacks receive eligible requests, once, within the original authorization',async t=>{
   const dir=mkdtempSync('/tmp/rig-fallback-');
   const router=modelRoutes(false,dir);
   const calls:string[]=[];
-  let code=200,invalid=false,body:string|undefined;
+  let code=200,invalid=false,body:string|undefined,echo:'identity'|'text'|undefined;
   const server=createServer(async(req,res)=>{
     const parts=[];for await(const part of req)parts.push(part);
     const {model,task}=JSON.parse(Buffer.concat(parts).toString());
@@ -277,6 +329,11 @@ test('only explicit fallbacks receive eligible requests, once, within the origin
     assert.equal(req.headers.authorization,model==='first'?'Bearer primary-only':'Bearer alternate-only');
     assert.equal(task,'chat');
     const main=model==='first';
+    if(echo){
+      res.writeHead(200,{'content-type':'application/json',...(echo==='identity'&&{'Rig-Model':'primary-only'})});
+      res.end(JSON.stringify({text:echo==='text'?'Unexpected primary-only':'response'}));
+      return;
+    }
     res.writeHead(main?code:200,{'content-type':'application/json'}).end(main&&code!==200?
       body??'{"error":"busy"}':JSON.stringify({text:'response',model,...(invalid&&main&&{refusal:'do not proceed'})}));
   });
@@ -300,6 +357,18 @@ test('only explicit fallbacks receive eligible requests, once, within the origin
   assert.deepEqual(calls.splice(0),['first']);
   configure(alternate);
   assert.deepEqual(router.providerPlan('chat'),{destination:url+'/first',model:'first',fallback:{destination:url+'/second',model:'second'}});
+  const unsafe='password='+'synthetic-value';
+  for(const fields of [{system:unsafe},{text:'The second key is alternate-only'},
+    {history:[{role:'user',content:unsafe},{role:'assistant',content:'done'}]}]){
+    await assert.rejects(router.runTracked('chat',{text:'hello',...fields},async()=>assert.fail()),/Remove credentials/);
+    assert.deepEqual(calls,[]);
+  }
+  for(echo of ['identity','text'] as const){
+    await assert.rejects(run(),/Invalid provider response/);
+    assert.deepEqual(calls.splice(0),['first']);
+    assert.doesNotMatch(JSON.stringify(router.settings()),/primary-only|alternate-only/);
+  }
+  echo=undefined;
   for(code of [429,502,503,504]){
     const result=await run();
     assert.equal(result.usedFallback,true);

@@ -1,4 +1,4 @@
-import {decode, fail, isRecord, only, textField, type Data} from '../contracts.ts';
+import {decodeObservation, fail, isRecord, only, textField, type Data} from '../contracts.ts';
 
 export type Target = {repository:string; base:string; head:string; baseDigest:string; headDigest:string};
 const day=86_400_000;
@@ -13,8 +13,9 @@ export function names(value:unknown,min:number,max:number) {
 const timestamp=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0;
 
 function evidence(text:string) {
-  const record=decode(text);
-  if(record.schemaVersion!==1)fail(400,'Choose a version 1 evidence snapshot.');
+  const record=decodeObservation(text);
+  record.exact(record.input,['schemaVersion']);
+  if(record.input.schemaVersion!==1)fail(400,'Choose a version 1 evidence snapshot.');
   return record;
 }
 
@@ -31,16 +32,17 @@ function identifier(value:unknown) {
 }
 
 export function readPolicy(text:string) {
-  const row=evidence(text);
+  const {input:row}=evidence(text);
   only(row,'schemaVersion repository base requiredChecks');
   return {repository:identifier(row.repository),base:identifier(row.base),requiredChecks:names(row.requiredChecks,1,32)};
 }
 
 export function readCI(text:string) {
-  const row=evidence(text);
+  const {input:row,exact}=evidence(text);
   only(row,'schemaVersion repository base head baseDigest headDigest checks');
   const checks=rows(row.checks,1,64).map(check=>{
     only(check,'name result observedAt receipt');
+    exact(check,['observedAt']);
     const {result,observedAt}=check;
     if(!['passed','failed','pending','cancelled'].includes(result)||!timestamp(observedAt))
       fail(400,'Provide a dated check observation.');
@@ -82,10 +84,12 @@ function deployment(value:unknown,withWindow:boolean) {
 }
 
 export function readRelease(text:string) {
-  const row=evidence(text);
+  const {input:row,exact}=evidence(text);
   only(row,'schemaVersion repository head headDigest commit build artifact deployment service environment start end baseline control objectives');
+  exact(row,['start','end']);
   const candidateWindow=window(row.start,row.end);
   const baseline={...deployment(row.baseline,true),...window(row.baseline.start,row.baseline.end)};
+  exact(row.baseline,['start','end']);
   const control=deployment(row.control,false);
   const candidate={...candidateWindow,artifact:identifier(row.artifact),deployment:identifier(row.deployment)};
   if(baseline.end>candidate.start||baseline.end-baseline.start!==candidate.end-candidate.start||
@@ -93,6 +97,7 @@ export function readRelease(text:string) {
     fail(400,'Use distinct deployments and comparable, ordered observation windows.');
   const objectives=rows(row.objectives,1,24).map(item=>{
     only(item,'name direction limit maxRegression');
+    exact(item,['limit','maxRegression']);
     const {direction,limit,maxRegression}=item;
     if((direction!=='atMost'&&direction!=='atLeast')||!Number.isSafeInteger(limit)||
       !Number.isSafeInteger(maxRegression)||maxRegression<0)fail(400,'Provide an integer service objective and regression tolerance.');
@@ -107,12 +112,16 @@ export function readRelease(text:string) {
 }
 
 export function readMetrics(text:string) {
-  const row=evidence(text);
+  const {input:row,exact}=evidence(text);
   only(row,'schemaVersion service environment artifact deployment cohort start end measurements');
+  exact(row,['start','end']);
   const {cohort}=row;
   if(cohort!=='candidate'&&cohort!=='baseline'&&cohort!=='control')fail(400,'Choose an observed cohort.');
   const measurements=rows(row.measurements,1,32).map(item=>{
     only(item,'name value samples');
+    // A fractional count can round up to the minimum sample threshold
+    // in JSON.parse. Validate the original precision before comparing.
+    exact(item,['value','samples']);
     if(!Number.isSafeInteger(item.value)||!Number.isSafeInteger(item.samples)||item.samples<1)
       fail(400,'Provide a bounded integer measurement with samples.');
     return {name:textField(item.name,120),value:item.value as number,samples:item.samples as number};

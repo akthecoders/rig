@@ -7,12 +7,14 @@ import {capabilities,inventory} from '../src/action-registry.ts';
 import {changes} from '../src/operations.ts';
 import {clientBinding,componentBinding} from '../src/client-bindings.ts';
 import {reviewedClientSources} from '../src/client-site-review.ts';
+import {swiftJourneyPath,swiftJourneyRules} from './journey-rules.mjs';
 
 process.chdir(fileURLToPath(new URL('../',import.meta.url)));
 const check=process.argv[2]==='--check';
 assert(process.argv.length===(check?3:2),'Use --check or no arguments.');
 const file='docs/evidence/operation-inventory.json';
 const read=path=>readFileSync(path,'utf8');
+assert.equal(read(swiftJourneyPath),swiftJourneyRules(),'Rebuild the native journey rules with npm run bundle.');
 const unique=items=>[...new Set(items)].sort();
 function sources(dir,extension){
   return readdirSync(dir,{withFileTypes:true}).flatMap(entry=>{

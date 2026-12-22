@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict'
 import {randomBytes,randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
-import {existsSync,writeFileSync} from 'node:fs'
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {dirname,join} from 'node:path'
 import {serviceLoad} from './service-load.ts'
 import {fileURLToPath} from 'node:url'
 import {teamClient} from '../src/teams/client.ts'
@@ -14,6 +16,9 @@ const investigation=process.argv[2]==='--investigation'
 const readiness=process.argv[2]==='--readiness'
 const failover=process.argv[2]==='--failover'
 const isolated=investigation||readiness||failover
+// Local-only rehearsals can use cached images and npm packages. A
+// cold cache must stop the run rather than trigger an online installation.
+const offlineBuild=process.env.RIG_FIXTURE_OFFLINE==='1'
 assert.equal(process.argv.length,load||isolated?3:2,'Usage: node scripts/verify-service.ts [--load|--investigation|--readiness|--failover]')
 const secret=()=>randomBytes(32).toString('hex')
 const namespace='rig-verify-'+randomBytes(10).toString('hex')
@@ -40,6 +45,33 @@ assert.match(endpoint,/^unix:\/\/\//)
 // Reuse a previously built local rehearsal image with the same server source.
 // No build, image pull, migrations rehearsal or restore drill during a load run.
 let override:string|undefined
+let buildDirectory:string|undefined
+function offlineContext(){
+  const dir=mkdtempSync(join(tmpdir(),'rig-service-build-'))
+  try{
+    const server=readdirSync(join(root,'server'),{withFileTypes:true})
+      .filter(f=>f.isFile()&&/\.(?:ts|sql|json)$/.test(f.name)).map(f=>'server/'+f.name)
+    for(const file of [...server,'src/onboarding/core.ts','src/source-checks.ts','src/retrieval/runtime-rank.ts']){
+      const target=join(dir,file)
+      mkdirSync(dirname(target),{recursive:true})
+      copyFileSync(join(root,file),target)
+    }
+    // Install only the locked JS dependencies in a new private directory.
+    // Never copy the user's npm config, cache, or existing node_modules
+    // into a container, even if those directories contain extra packages.
+    const recipe=readFileSync(join(root,'Dockerfile'),'utf8')
+    const command='RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund'
+    assert.ok(recipe.split('\n').includes(command),'Review the changed server dependency step')
+    for(const name of ['package.json','package-lock.json'])copyFileSync(join(dir,'server',name),join(dir,name))
+    execFileSync('npm',['ci','--offline','--omit=dev','--ignore-scripts','--no-audit','--no-fund'],{
+      env:{PATH:env.PATH,HOME:env.HOME,LANG:'C',npm_config_userconfig:'/dev/null'},cwd:dir,timeout:30_000,stdio:'pipe'})
+    writeFileSync(join(dir,'Dockerfile'),recipe.replace(command,'COPY --chown=node:node node_modules ./node_modules'))
+    return dir
+  }catch(error){
+    rmSync(dir,{recursive:true,force:true})
+    throw error
+  }
+}
 if(failover)override=JSON.stringify({services:{control:{environment:{
   RIG_SERVICE_REHEARSAL:namespace,RIG_WITNESSED_SERVICE:namespace
 }}}})
@@ -49,6 +81,19 @@ if(load){
   assert.ok(image,'Build a local control image with npm run verify:service first.')
   override=JSON.stringify({services:{control:{image,cpus:1,mem_limit:'512m'},db:{cpus:1.5,mem_limit:'512m'}}})
 }
+if(offlineBuild){
+  for(const image of ['postgres:17-alpine',...load?[]:['node:24-bookworm-slim']]){
+    docker(['image','inspect','--format','{{.Id}}',image])
+  }
+  const previous=JSON.parse(override??'{}')
+  const services=previous.services??={}
+  if(!load){
+    buildDirectory=offlineContext()
+    services.control={...services.control,build:{context:buildDirectory,network:'none',pull:false}}
+  }
+  if(failover||investigation)previous.networks={default:{internal:true}}
+  override=JSON.stringify(previous)
+}
 const compose=(...args:string[])=>docker(['compose','--env-file','/dev/null','-f','compose.yaml',
   ...override?['-f','-']:[],'--project-name',namespace,...args],override)
 const projects=groups.map(g=>g.project)
@@ -56,7 +101,7 @@ function checkOperatorRestart(){
   const orgId=organizations[0],position={version:1,action:'position',orgId}
   const offline=(request:unknown)=>{
     const args=['compose','--env-file','/dev/null','-f','compose.yaml','--project-name',namespace,
-      'run','--rm','-T','--no-deps','-e','RIG_SERVICE_REHEARSAL='+namespace,'-e','RIG_WITNESSED_SERVICE='+namespace,
+      'run','--rm','-T','--no-deps',...offlineBuild?['--pull','never']:[],'-e','RIG_SERVICE_REHEARSAL='+namespace,'-e','RIG_WITNESSED_SERVICE='+namespace,
       'control','node','server/failover-operator.ts']
     const output=docker(args,JSON.stringify(request))
     assert.ok(!actors.some(({token})=>output.includes(token))&&!output.includes(env.HARNESS_DB_PASSWORD))
@@ -100,10 +145,11 @@ function stats(times:number[]){
 
 try{
   const startup=performance.now()
-  compose('up',...load?['--no-build','--pull','never']:['--build'],'--wait','--wait-timeout','100')
+  compose('up',load?'--no-build':'--build',...(load||offlineBuild)?['--pull','never']:[],'--wait','--wait-timeout','100')
   const startupMs=Math.ceil(performance.now()-startup)
-  const host=compose('port','control','8080')
-  assert.match(host,/^127\.0\.0\.1:\d+$/)
+  const internal=offlineBuild&&(failover||investigation)
+  const host=internal?'':compose('port','control','8080')
+  if(!internal)assert.match(host,/^127\.0\.0\.1:\d+$/)
   const origin='http://'+host
   if(load||isolated){
     // Enumerate independently so stale extra files fail too. Include paths
@@ -132,6 +178,7 @@ try{
     console.log(compose('exec','-T','-e','RIG_SERVICE_REHEARSAL='+namespace,'control','node','server/check-investigation.ts'))
   }else await checkClients(origin,startupMs)
 }finally{
+  if(buildDirectory)rmSync(buildDirectory,{recursive:true,force:true})
   compose('down','--volumes',...isolated?['--rmi','local']:[])
   if(isolated)for(const resource of ['container','network','volume']){
     assert.equal(docker([resource,'ls',resource==='container'?'-aq':'-q','--filter','label=com.docker.compose.project='+namespace]),'')

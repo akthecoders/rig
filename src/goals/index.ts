@@ -252,7 +252,10 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
     const rows=db.prepare('SELECT body FROM adaptive_goal_heads WHERE '+scoped+' ORDER BY rowid DESC').all(...scope);
     const all=rows.length?catalog():[];
     const heads:Head[]=rows.map(row=>JSON.parse(String(row.body)));
-    const now=Date.now(),review=rows.length?intakePlan(db,p,ctx,now):undefined;
+    // A first observation can already be resolved. It has no automatic
+    // goal, but a second receipt can still support an engineer's review.
+    // Proposing the comparison never opens a goal or starts any reads.
+    const now=Date.now(),review=intakePlan(db,p,ctx,now);
     const offer=review&&rows.length<64&&!heads.some(h=>h.intake?.basis===review.basis);
     return {...(offer&&{intakePlan:review}),goals:heads.map(h=>{
       const {goalId,outcome,revision,status,reportBasis}=present(h,[...all,...copies.sources(h.goalId)],now,false,false,review??null);
@@ -487,11 +490,14 @@ export function goals(db:DatabaseSync,p:string,ctx:Data,extras:()=>Data[]){
   // own pre-edit snapshot, never an argument supplied by a client.
   function reportBasis(goalId:string,prior?:Map<string,string>){
     const h=head(goalId),sources=catalog(h.goalId);
+    // A contract can be both the originating brief and an implementation
+    // target. Always check the live requirement before restoring historical
+    // implementation citations for a coordinated change.
+    if(h.phase==='cancelled'||outdated(h,sources))stale();
     if(prior)for(const source of sources){
       const earlier=prior.get(source.id);
       if(earlier&&source.kind!=='mcp'&&!source.id.startsWith('map_'))source.revision=earlier;
     }
-    if(h.phase==='cancelled'||outdated(h,sources))stale();
     return stableBasis(h,evaluation(h,sources,Date.now()));
   }
   return {handle,admit,optionsView,changeResource,reportBasis,playbookGoals};

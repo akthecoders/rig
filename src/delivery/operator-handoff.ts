@@ -31,6 +31,7 @@ function summary(data:ReturnType<Service['status']>|Awaited<ReturnType<Service['
     ...('gateAllowed' in data&&{gateAllowed:data.gateAllowed}),
     ...('reconciliationPending' in data&&{reconciliationPending:data.reconciliationPending}),
     ...('proposalUncertain' in data&&data.proposalUncertain&&{proposalUncertain:true}),
+    ...('coverageMismatch' in data&&data.coverageMismatch&&{coverageMismatch:true}),
     ...('failureAvailable' in data&&data.failureAvailable&&{failureAvailable:true}),
     ...('failureRecovered' in data&&data.failureRecovered&&{failureRecovered:true}),
     ...('passAvailable' in data&&data.passAvailable&&{passAvailable:true}),

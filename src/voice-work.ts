@@ -11,7 +11,7 @@ import {observation,inspectScreen,selectionCommand,panelNames} from './observed-
 import {artifacts} from './voice-work-artifacts.ts';
 import {pinLabel,type ReviewedEndpoint} from './model/identity.ts';
 import {expiredCorrection} from './voice-work-change.ts';
-import {analysis,voiceResearch} from './voice-work-analysis.ts';
+import {analysis,intakeFollowupRequest,voiceResearch} from './voice-work-analysis.ts';
 import {assignmentLabel,ordinal,projectLabel,taskLabel,taskTitle,workLists} from './voice-work-lists.ts';
 import {requestedPanel,panelLabel,settingsSection} from '../ui/workspace/private-panels.js';
 
@@ -184,6 +184,19 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
     return c.endsWith('workspace')?{summary:'Workspace.',workspace:true}:{summary:'Assistant home.',home:true};
   const read=lists.read(c);
   if(read)return read;
+  // Exact panel and saved-catalog commands have their own handlers. An
+  // unfamiliar invocation must not select a similarly named project or
+  // let a model substitute an unrelated read from the command list.
+  if(/^(?:use|try|call|run|execute|open|enable|connect to|discover|scan for|list) (?:the |my |our |an? )?(?:new |saved |configured |local )?(?:m ?c ?p|tools?|connectors?|operation (?:named|called))\b/u.test(c)||
+     /^invoke\b|^(?:use|try|call|execute|run|connect to) .*\b(?:tool|connector|operation)\b/u.test(c)){
+    const discovery=env.toolCatalog===true&&!current?.lab&&!w.screen?.document;
+    return {summary:'No tool was called. '+(discovery?
+      'Say open tool discovery panel to review available tools, or rank my saved tools for a topic.':
+      'Use a private device profile for tool discovery. Connector reads require separate review in Research.')};
+  }
+  // A follow-up is a scoped review of the current intake, not a request
+  // to open a task named “follow-up” or consume an assignment number.
+  if(intakeFollowupRequest(c))return;
   const assignment=/^(?:open|resume|select|go to|switch to) (?:the |my )?(?:incoming )?assignment(?: (.+))?$/u.exec(c);
   if(assignment||/^(?:(?:list|show|read|find)(?: me)? (?:my |all |the )?(?:incoming )?assignments|what (?:are my assignments|has been assigned to me|was assigned to me))$/u.test(c)){
     // Only private task rows with an authorized intake receipt qualify.
@@ -213,9 +226,13 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
   // project or task has that full label, or the name ends in “project”.
   if(/^open(?: me)? (?:the )?(?:file|document|doc)(?: |$)/.test(c))
     return active?undefined:{summary:'Open a task session before working with its private files and documents.'};
-  const named=c.match(/^(?:open|resume|switch to|go to|take me to|select|load|move to) (?:the )?project (.+)$/)?.[1]??
-    c.match(/^(?:open|resume|switch to|go to|take me to|select|load) (?:the )?(.+) project$/)?.[1];
   const select=c.match(/^(?:open|resume|switch to|go to|take me to|select|load|move to) (.+)$/)?.[1];
+  // Explicit work kinds own their complete target, even if a project is
+  // named "incident Queue" or the work title itself ends in "project".
+  const workTarget=/^(?:the )?(task|work item|incident|feature|design) (?:(named|called|titled) )?(.+)$/u.exec(select??'');
+  const newTask=/^(?:create|start|make|add|open (?:a |an )?new) (?:a |an )?(?:new )?(task|feature|incident|design|work item|review)(?: (?:named|called|titled|for|to))?(?: (.+))?$/.exec(c);
+  const named=workTarget||newTask?undefined:
+    select?.match(/^(?:the )?project (.+)$/)?.[1]??select?.match(/^(?:the )?(.+) project$/)?.[1];
   if(named){
     const literal=/^(?:named|called|titled) (.+)$/.exec(named)?.[1];
     const index=literal===undefined?ordinal(named):-1;
@@ -255,7 +272,6 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
         selectTask:{projectId:p,workItemId:active.workItemId,taskId:id(created.taskId)},workspace:true};
     });
   }
-  const newTask=/^(?:create|start|make|add|open (?:a |an )?new) (?:a |an )?(?:new )?(task|feature|incident|design|work item|review)(?: (?:named|called|titled|for|to))?(?: (.+))?$/.exec(c);
   if(newTask){
     if(!current)return {summary:'Select a private project before creating work.'};
     const category=newTask[1]==='work item'?'task':newTask[1];
@@ -286,18 +302,24 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
   }
   // An explicit project command always wins. Bare navigation belongs
   // to the displayed workspace even if another project has the tab name.
-  const literalTask=/^(?:the )?(?:task|work item) (?:named|called|titled) (.+)$/.exec(select??'')?.[1];
-  const subject=spokenName(literalTask??(select??'').replace(/^(?:the )?(?:task|work item|incident|feature) /,''));
-  const index=literalTask?-1:ordinal(subject);
-  if(select&&!literalTask&&index<0){
-    const matches=projects.filter(t=>spokenName(t.name)===spokenName(select));
+  const subject=spokenName(workTarget?.[3]??select??'');
+  const index=workTarget?.[2]?-1:ordinal(subject);
+  const matchesWork=(t:Data)=>[t.reference,t.title].some(v=>v&&spokenName(v)===subject);
+  if(select&&!workTarget&&index<0){
+    const matches=projects.filter(t=>spokenName(t.name)===subject);
+    if(matches.length&&rows.some(matchesWork)){
+      delete state.projectOrder;
+      delete state.taskOrder;
+      return {summary:'That name matches both a task and a project. Say open task named or open project named, followed by its name.'};
+    }
     if(matches.length===1)return {summary:'Selected '+projectLabel(matches[0])+'.',selectProject:matches[0].id,workspace:true};
+    if(matches.length>1)return lists.begin('project',matches);
   }
   if(select&&(!/^(file|document|thread|comment|goal|delivery|investigation|report|diff|research|monitoring|test|plan)\b/.test(select))){
-    const requestedKind=/^(?:the )?(incident|feature) /u.exec(select)?.[1];
+    const requestedKind=workTarget&&['incident','feature','design'].includes(workTarget[1])?workTarget[1]:undefined;
     const selected=index>=0?lists.item('task',index):undefined;
     const matches=rows.filter(t=>(!requestedKind||t.kind===requestedKind)&&
-      (index>=0?t===selected:[t.reference,t.title].some(v=>v&&spokenName(v)===subject)));
+      (index>=0?t===selected:matchesWork(t)));
     const local=matches.filter(t=>t.projectId===p);
     const list=local.length?local:matches;
     if(list.length===1){
@@ -306,6 +328,11 @@ async function navigate(w:VoiceWork,env:Environment,active?:Data):Promise<VoiceR
     }
     if(list.length>1)return lists.begin('task',list,requestedKind);
     if(index>=0)return lists.unavailable('task');
+    if(workTarget){
+      delete state.taskOrder;
+      const kind=requestedKind??'task';
+      return {summary:'No '+kind+' matches that exact name or reference. Say list '+kind+'s to choose an entry.'};
+    }
   }
 }
 

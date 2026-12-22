@@ -10,6 +10,8 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {incidentEnvelope,incidentEnvelopeLimit} from '../src/incident-envelope.ts';
 import {assessSignals} from '../src/incident-signals.ts';
+import {investigateReports} from '../src/investigation-timeline.ts';
+import {incidentInstant} from '../src/incident-time.ts';
 import {newRegistry} from '../src/registry.ts';
 import {newWorkspace} from '../src/rpc.ts';
 import type {Data} from '../src/contracts.ts';
@@ -31,6 +33,31 @@ test('a supplied incident baseline cannot override a retained window or another 
   const sample={kind:'metrics',metric:'queue_depth',at:end,windowSeconds:60,value:80,samples:30,baseline:claim};
   const report=(fileId:string,data:Data,receivedAt=now)=>({fileId,transition:'evidence.metrics',reportedAt:data.at,receivedAt,body:JSON.stringify(data)});
   const primary=report('new',sample);
+  const partial=report('partial',{...sample,baseline:undefined});
+  const competing=report('alternate',{...sample,baseline:{...claim,at:'2026-12-21T00:07:00Z'}});
+  const history=(rows:ReturnType<typeof report>[])=>investigateReports(rows.map(r=>({
+    fileId:r.fileId,kind:'metrics',receivedAt:r.receivedAt,reportedAt:r.reportedAt,
+    time:incidentInstant(r.reportedAt).ns,reading:JSON.parse(r.body)
+  })),now);
+  for(const evidence of [[partial,primary],[primary,partial]]){
+    const joined=assessSignals(evidence,now)!;
+    assert.equal(joined.status,'reported');
+    assert.match(joined.summary,/difference was \+60/);
+    const [point]=joined.trends[0].points;
+    assert.deepEqual([point.freshness,point.value,point.fileIds],['recent',80,['new','partial']]);
+    assert.equal(point.baseline?.value,20);
+    const retained=history(evidence);
+    assert.equal(retained.timeline.length,1);
+    assert.equal(retained.timeline[0].conflict,false);
+    assert.deepEqual(retained.timeline[0].fileIds.slice().sort(),['new','partial']);
+    assert.ok(retained.changes.some(c=>/Supplied baseline 20/.test(c.summary)));
+    const disputed=[...evidence,competing];
+    const compared=assessSignals(disputed,now)!;
+    assert.equal(compared.status,'conflict');
+    assert.ok(['new','alternate'].every(id=>compared.evidenceFileIds.includes(id)));
+    assert.equal(compared.trends[0].points[0].value,undefined);
+    assert.equal(history(disputed).status,'conflict');
+  }
   const assess=(other:Data,receivedAt=now)=>assessSignals([primary,report('old',other,receivedAt)],now)!;
   const retained={...claim,metric:sample.metric,kind:'metrics'};
   const a='a'.repeat(64),b='b'.repeat(64);
@@ -66,6 +93,22 @@ test('a supplied incident baseline cannot override a retained window or another 
   assert.equal(assess({...retained,value:100,metric:'latency_p95_ms'}).status,'reported');
   assert.equal(assess({...retained,value:100,at:'2026-12-21T00:08:00.000000002Z'}).status,'reported');
   assert.equal(assess({...retained,value:100},now-180_000).status,'reported');
+  for(const value of [999,sample.value]){
+    const result=assess({...sample,value},now-180_000);
+    assert.equal(result.status,'reported');
+    const [point]=result.trends[0].points;
+    assert.deepEqual([point.freshness,point.value,point.fileIds],['recent',80,['new']]);
+    const early=result.timeline.find(row=>row.fileId==='old')!;
+    assert.equal(early.freshness,'future');
+    assert.match(early.summary,/Comparison withheld/);
+  }
+  const old={...retained,at:'2026-12-21T00:05:00.000000001Z'};
+  const head=assessSignals([report('first',old),report('second',{...old,value:55}),primary],now)!;
+  assert.equal(head.status,'reported');
+  assert.deepEqual(head.trends[0].points.map(point=>[point.freshness,point.value]),
+    [['conflict',undefined],['recent',80]]);
+  assert.equal(head.timeline.length,3);
+  for(const row of head.timeline.slice(1))assert.match(row.summary,/Values withheld/);
 });
 
 test('monitoring import selects one observation, strips private fields and fails closed on bad metadata',()=>{
@@ -248,6 +291,52 @@ test('native provider selection filters unrelated traffic before examining priva
   assert.throws(alerts);
 });
 
+test('first native resolutions and acknowledgments retain history without starting investigations',async t=>{
+  const {providerEvents}=await import('../src/provider-intake.ts');
+  const at='2026-12-20T11:00:00Z',alert=JSON.parse(raw).alertmanager.webhook;
+  const cases=[
+    ...['resolved','acknowledged','triggered'].map(status=>({
+      format:'pagerduty-v3' as const,body:{event:{id:'EV1',event_type:'incident.'+status,resource_type:'incident',occurred_at:at,
+        data:{id:'INC1',type:'incident',status,service:{id:'PS1',type:'service_reference'}}}},investigate:status==='triggered'})),
+    ...['resolved','firing'].map(status=>({
+      format:'alertmanager-v4' as const,body:{...alert,status,alerts:[{...alert.alerts[0],status,endsAt:at}]},investigate:status==='firing'}))
+  ];
+  let payload:unknown;
+  const server=createServer((_req,res)=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(payload)));
+  t.after(()=>{server.closeAllConnections();server.close()});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  for(const {format,body,investigate} of cases){
+    const home=mkdtempSync(join(tmpdir(),'rig-history-only-'));
+    const store=newRegistry(join(home,'private.sqlite'),'fixture'),dispatch=newWorkspace(store,home);
+    try{
+      const projectId=store.add(home,'Initial reading').id;
+      const send=(operation:string,input:Data={},id?:string)=>dispatch({version:2,operation,input,projectId:id,requestId:randomUUID()});
+      const {contextId}=await send('project.list');
+      const call=(op:string,input:Data={})=>send(op,{contextId,...input},projectId);
+      const [event]=providerEvents(format,body);
+      payload=body;
+      await call('feed.start',{config:{url:'http://127.0.0.1:'+addr.port+'/rig/v1/events',format,interval:5,
+        subscription:{source:event.source,type:event.type,purpose:'incident',events:1,seconds:8}}});
+      let status:Data={};
+      for(let i=0;i<200;i++){
+        status=await send('feed.status',{contextId});
+        if(!status.running||status.processed||status.lastError)break;
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      await send('feed.stop',{contextId});
+      assert.equal(status.lastError,'The event subscription reached its admission limit.',event.type);
+      assert.equal(status.processed,1,event.type);
+      const {items}=await call('work.list');
+      assert.equal(items.length,1);
+      const {workItemId,taskId}=items[0];
+      const {incoming}=await call('work.get',{workItemId,taskId});
+      const {goals}=await call('goal.list',{workItemId,taskId,sessionId:incoming.sessionId});
+      assert.equal(goals.length,Number(investigate),event.type);
+    }finally{dispatch.close();store.close();rmSync(home,{recursive:true,force:true})}
+  }
+});
+
 test('provider receipts survive restart, isolate generic copies and preserve the engineer’s annotations on late reports',async t=>{
   const {providerEvents}=await import('../src/provider-intake.ts');
   const dir=mkdtempSync(join(tmpdir(),'rig-incident-history-')),db=join(dir,'private.sqlite');
@@ -426,7 +515,9 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const openIntake=(plan:Data,extra:Data={})=>call('goal.open',{...intake,expectedTaskRevision:'1',intakeBasis:plan.basis,...extra});
   const initialGoals=await call('goal.list',intake);
   assert.deepEqual(initialGoals.intakePlan.inputs.map((i:Data)=>i.kind),['pager','metrics']);
-  assert.equal(initialGoals.goals.length,1);
+  // A resolution arriving first is history. Comparing it with the
+  // metric is still available, without automatic investigation.
+  assert.deepEqual(initialGoals.goals,[]);
   const needsMetric=(assessment:Data)=>{
     assert.match(assessment.handoff,/before closing the incident\. Request a metric window after/);
     assert.match(assessment.gaps.join(' '),/covers time after the latest provider transition/);
@@ -452,6 +543,7 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   const next=(await call('goal.list',intake)).intakePlan;
   assert.notEqual(next.basis,initialGoals.intakePlan.basis);
   await assert.rejects(openIntake(next,{outcome:'custom'}),{status:400});
+  assert.deepEqual((await call('goal.list',intake)).goals,[]);
   const follow=await openIntake(next);
   assert.equal(follow.budget.spentCalls,0);
   assert.equal((await call('goal.list',intake)).intakePlan,undefined);
@@ -467,7 +559,7 @@ test('provider receipts survive restart, isolate generic copies and preserve the
   assert.equal((await call('goal.get',ref)).status,'stale');
   const afterChange=await call('goal.list',intake);
   assert.ok(afterChange.intakePlan);
-  assert.deepEqual(afterChange.goals[1],initialGoals.goals[0]);
+  assert.deepEqual(afterChange.goals.map((goal:Data)=>[goal.goalId,goal.status]),[[follow.goalId,'stale']]);
   const combined=(await inspect()).providerHistory.assessment;
   assert.doesNotMatch(combined.gaps.join(' '),/overlaps the latest provider transition/);
   assert.match(combined.handoff,/Check whether the reported increase/);

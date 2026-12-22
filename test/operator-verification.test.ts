@@ -109,6 +109,52 @@ test('a withheld failure requests one fresh review, then retests independent cas
   assert.throws(()=>verificationReview({...input,maxOutputBytes:1024}));
   assert.throws(()=>verificationReview({...input,independent:{...input.independent,reviewerId:input.scope[4]}}));
 });
+test('candidate, repair and retest cannot drop or replace the failing cases',async t=>{
+  for(const [at,change] of [[2,'rename'],[2,'counter'],[2,'truncated'],[4,'rename'],[5,'rename'],[6,'rename']] as const){
+    const {input,replacement}=fixture();
+    const driver=exercise(job=>job.stage!=='baseline'&&(job.stage!=='withheld'||job.epoch===2));
+    t.after(()=>driver.db.close());
+    const original=driver.runtime.execute;
+    driver.runtime.execute=async context=>{
+      const result=await original(context);
+      if(driver.dispatches.length!==at)return result;
+      const text=Buffer.from(result.output).toString();
+      result.output=Buffer.from(change==='rename'?text.replaceAll('sum','another private test'):
+        change==='counter'?text.replace('# tests 1','# tests 2').replace('# pass 1','# pass 2'):
+        text.replace('1..1','# Interrupted while running: sum\n1..1'));
+      return result;
+    };
+    let repairs=0;
+    const result=await simulateVerification({...driver,repair:async()=>{repairs++;return replacement}}).run(input);
+    assert.equal(result.status,'blocked',change+' at step '+at);
+    if(change==='rename')assert.equal(result.coverageMismatch,true);
+    assert.equal(result.applicationAllowed,false);
+    assert.equal(result.patch,undefined);
+    assert.equal(driver.dispatches.length,at);
+    assert.equal(driver.cleaned.length,at);
+    assert.equal(repairs,Number(at>2));
+    assert.doesNotMatch(JSON.stringify(result),/another private test/);
+  }
+});
+
+test('equivalent nested TAP suites retain identity across order, duration and outcome changes',async t=>{
+  const {input}=fixture(),driver=exercise(job=>job.stage!=='baseline');
+  t.after(()=>driver.db.close());
+  const original=driver.runtime.execute;
+  driver.runtime.execute=async context=>{
+    const run=await original(context),fail=run.exitCode!==0;
+    const cases=(fail?['first','second']:['second','first']).map((name,i)=>
+      '    # Subtest: '+name+'\n    '+(fail&&i===0?'not ':'')+'ok '+(i+1)+' - '+name+'\n').join('');
+    run.output=Buffer.from("TAP version 13\n# Subtest: suite\n"+cases+"    1..2\n"+(fail?'not ':'')+
+      "ok 1 - suite\n  ---\n  type: 'suite'\n  ...\n1..1\n# tests 2\n# suites 1\n# pass "+(fail?1:2)+
+      '\n# fail '+Number(fail)+'\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms '+(fail?12:2)+'\n');
+    return run;
+  };
+  const result=await simulateVerification(driver).run(input);
+  assert.equal(result.status,'simulated');
+  assert.equal(result.applicationAllowed,false);
+});
+
 test('a repair retains the reviewed dependency chain and the exact original non-code basis',()=>{
   const {input,replacement}=fixture();
   const after={deliveryId:randomUUID(),proofId:randomUUID(),reviewDigest:digest('reviewed parent')};
@@ -159,6 +205,68 @@ test('a lost repair reply, stale review, exhausted budget and cancellation do no
     assert.ok(calls<=1);
   }
 });
+test('simulated verification keeps two overlapping projects separate during cancellation and interrupted cleanup',
+  {timeout:6000},async t=>{
+  // This driver emits fixed receipts. It never executes job text or contacts an engine.
+  const first=fixture().input,second=fixture().input,driver=exercise(job=>job.stage!=='baseline');
+  const both=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+  t.after(()=>{release.resolve();driver.db.close()});
+  const execute=driver.runtime.execute,cleanup=driver.runtime.cleanup;
+  const active=new Map<string,{runId:string;signal:AbortSignal;resources:string[]}>();
+  const owner=new Map<string,string>();
+  driver.runtime.execute=async ctx=>{
+    const result=await execute(ctx);
+    if(ctx.job.stage==='baseline'){
+      const {projectId}=ctx.job,resources=Object.values(ctx.resources);
+      assert.equal(active.has(projectId),false);
+      for(const key of resources){
+        assert.equal(owner.has(key),false);
+        owner.set(key,ctx.review.runId);
+      }
+      active.set(projectId,{runId:ctx.review.runId,signal:ctx.signal,resources});
+      if(active.size===2)both.resolve();
+      await release.promise;
+    }
+    return result;
+  };
+  let interrupted=true;
+  driver.runtime.cleanup=async ctx=>{
+    if(ctx.review.runId===active.get(first.scope[0])?.runId&&interrupted){
+      interrupted=false;
+      return false;
+    }
+    for(const key of Object.values(ctx.resources)){
+      if(!owner.has(key))continue;
+      assert.equal(owner.get(key),ctx.review.runId);
+      owner.delete(key);
+    }
+    return cleanup(ctx);
+  };
+  const engine=simulateVerification(driver);
+  const a=engine.run(first),b=engine.run(second);
+  await both.promise;
+  assert.equal(owner.size,6);
+  assert.equal((await simulateVerification(driver).run(first)).status,'needs_reconciliation');
+  assert.equal(driver.dispatches.length,2);
+  engine.cancel(first);
+  assert.equal((await a).status,'needs_reconciliation');
+  assert.ok(active.get(first.scope[0])?.signal.aborted);
+  assert.equal(active.get(second.scope[0])?.signal.aborted,false);
+  const resumed=simulateVerification(driver);
+  await resumed.reconcile(first);
+  assert.equal((await resumed.run(first)).status,'cancelled');
+  assert.equal(owner.size,3);
+  assert.ok(active.get(second.scope[0])!.resources.every(key=>owner.has(key)));
+  release.resolve();
+  const result=await b;
+  assert.equal(result.status,'simulated');
+  assert.equal(result.applicationAllowed,false);
+  assert.equal(owner.size,0);
+  assert.equal(driver.dispatches.length,4);
+  assert.equal(new Set(driver.cleaned).size,4);
+  assert.equal(driver.cleaned.length,4);
+});
+
 test('the installed operator cannot start a worker or mint admission with a private delivery preview',async t=>{
   const root=mkdtempSync(join(tmpdir(),'rig-operator-check-')),path=join(root,'journal.sqlite'),db=new DatabaseSync(path);
   t.after(()=>{db.close();rmSync(root,{recursive:true,force:true})});

@@ -272,6 +272,33 @@ test('opt-in voice mode switches private work and binds each decision to one cur
   assert.deepEqual(calls,[]);
 });
 
+test('explicit work targets cannot be shadowed by project names or unknown connector requests',async t=>{
+  const {rpc,create,say,view,confirm,calls}=await fixture(t);
+  await create('Create feature named Migration project.');
+  const createTask=async(title:string,kind:string)=>{
+    const {workItemId}=await rpc('work.create',{kind,title});
+    return (await rpc('task.create',{workItemId,objective:title,target:'checkout',expectedRevision:'1'})).taskId;
+  };
+  const incident=await createTask('Queue','incident'),design=await createTask('Review criteria','design');
+  for(const name of ['task named Migration','incident Queue','Queue','tool named Papertrail'])
+    await confirm(await say('Create project named '+name));
+  assert.equal((await say('Resume task named Migration project')).selectTask.taskId,view.focus.taskId);
+  assert.equal((await say('Open incident Queue')).selectTask.taskId,incident);
+  for(const [text,reason] of [['Open Queue',/both a task and a project/],['Open feature named Queue',/No feature matches/],
+    ['Use the MCP tool named Papertrail',/No tool was called/],['Open tool named Papertrail',/No tool was called/],
+    ['Open assignment follow-up',/original intake session/]] as const){
+    const answer=await say(text);
+    assert.match(answer.summary,reason,text);
+    for(const key of ['selectProject','selectTask','permit','review'])assert.equal(answer[key],undefined,text);
+  }
+  await say('List designs');
+  assert.equal((await say('Open design one')).selectTask.taskId,design);
+  await say('List designs');
+  await createTask('Alternative design','design');
+  assert.equal((await say('Open design one')).selectTask,undefined);
+  assert.deepEqual(calls,[]);
+});
+
 test('voice draft choices stay with their target until explicit save or discard and survive a denied switch',async t=>{
   const {calls,rpc,say,view,confirm,create,challenge}=await fixture(t);
   await create('Create feature named Retry policy.');
@@ -357,6 +384,104 @@ test('private voice drafts produce inspected diffs, editable documents and scope
   assert.match((await say('Read thread one')).detail,/retry delay/);
   await confirm(await say('Reply to thread one saying Yes please'));
   assert.match((await say('Read thread')).detail,/Yes please/);
+});
+
+test('voice comments quote the exact saved paragraph and refuse mismatched editor text',async t=>{
+  const {rpc,say,view,confirm,create,calls}=await fixture(t);
+  await create('Create feature named Retry policy.');
+  const title='Review policy';
+  const {documentId}=await rpc('document.create',{...view.focus,title,expectedRevision:'0'});
+  const doc={...view.focus,documentId};
+  const draft=await rpc('document.saveDraft',{...doc,title,baseRevision:'1',expectedRevision:'0',
+    blocks:[{type:'paragraph',text:'Original policy'}]});
+  await rpc('document.save',{...doc,expectedRevision:'1',draftId:draft.draftId,draftRevision:draft.revision});
+  const saved=await rpc('document.get',doc);
+  const revision=await rpc('document.saveDraft',{...doc,title,baseRevision:'2',expectedRevision:'0',
+    blocks:[{...saved.blocks[0],text:'Revised policy'}]});
+  view.panel='documents';
+  const original={id:documentId,revision:'2'};
+  view.screen={version:1,surface:'document',focus:'editor',controls:['documentEditor','threads'],
+    document:{...original,draftId:revision.draftId,draftRevision:revision.revision}};
+  const comment=()=>say('Comment on paragraph one saying Confirm the policy');
+  const mismatch=await comment();
+  assert.equal(mismatch.review,undefined);
+  assert.match(mismatch.summary,/differs from the saved revision/i);
+  view.screen.document=original;
+  const hidden=await say('Replace paragraph one with New policy');
+  assert.match(hidden.summary,/read document draft/i);
+  assert.equal(hidden.review,undefined);
+  assert.equal((await rpc('thread.list',doc)).threads.length,0);
+  const review=await comment();
+  assert.match(review.detail,/Saved revision 2\nOriginal policy/);
+  assert.doesNotMatch(review.detail,/Revised policy/);
+  await confirm(review);
+  assert.equal((await rpc('thread.list',doc)).threads[0].anchor.quote,'Original policy');
+  assert.deepEqual(calls,[]);
+});
+
+test('voice document corrections preserve the cursor, review only net edits and safely restore removed paragraphs',async t=>{
+  const {rpc,say,view,confirm,create}=await fixture(t);
+  await create('Create feature named Retry policy.');
+  const title='Private policy';
+  const {documentId}=await rpc('document.create',{...view.focus,title,expectedRevision:'0'});
+  const doc={...view.focus,documentId};
+  const draft=await rpc('document.saveDraft',{...doc,title,baseRevision:'1',expectedRevision:'0',
+    blocks:[{type:'paragraph',text:'A 🚀 policy'}],selection:{blockIndex:0,from:2,to:3}});
+  view.panel='documents';
+  view.screen={version:1,surface:'document',focus:'editor',controls:['documentEditor','threads'],
+    document:{id:documentId,revision:'1',draftId:draft.draftId,draftRevision:draft.revision}};
+  async function save(){
+    const review=await say('Save document draft');
+    const result=await confirm(review);
+    view.screen.document.draftRevision=result.display.draftRevision;
+    return rpc('document.getDraft',{...doc,draftId:draft.draftId});
+  }
+  await say('Append paragraph saying First suggestion');
+  await say('Replace paragraph two with Second suggestion');
+  await say('Replace paragraph two with Final wording');
+  const review=await say('Save document draft');
+  assert.match(review.detail,/Final wording/);
+  assert.doesNotMatch(review.detail,/First suggestion|Second suggestion/);
+  const first=await save();
+  assert.deepEqual(first.selection,{blockId:draft.blocks[0].id,from:2,to:3});
+  assert.equal(first.blocks[1].text,'Final wording');
+  await say('Replace paragraph two with Alternative');
+  assert.match((await say('Undo last voice document change')).summary,/save or discard/i);
+  assert.match((await say('Replace paragraph two with Final wording')).summary,/No document change remains/);
+  assert.equal((await say('Save document draft')).review,undefined);
+  await say('Undo last voice document change');
+  assert.equal((await save()).blocks.length,1);
+  await say('Undo last voice document change');
+  const restored=await save();
+  assert.equal(restored.blocks[1].text,'Final wording');
+  assert.notEqual(restored.blocks[1].id,first.blocks[1].id);
+  await say('Replace paragraph one with 📄🚀');
+  assert.deepEqual((await save()).selection,{blockId:draft.blocks[0].id,from:2,to:2});
+});
+
+test('a numbered voice edit can be checked and repaired from Files while another editor blocks inference',async t=>{
+  const {rpc,say,view,create,calls}=await fixture(t);
+  await create('Create feature named Retry policy.');
+  for(const name of ['a.ts','b.ts'])await rpc('file.import',{...view.focus,name,kind:'source',text:'const latency = 100;'});
+  const viewList={version:1,surface:'task',focus:'workspace',controls:['files']};
+  view.panel='files';
+  view.screen=viewList;
+  const list=await say('List files');
+  const {files}=await rpc('file.list',view.focus);
+  const other=files.find((item:Data)=>list.detail.includes('2. '+item.name));
+  assert.ok(other);
+  await say('Replace file one saying const latency = ;');
+  assert.match((await say('Show the diff')).detail,/\+const latency = ;/);
+  assert.match((await say('Check the proposed file draft')).summary,/rejected/);
+  view.screen={version:1,surface:'task',focus:'sourceEditor',controls:['files','sourceEditor'],
+    file:{id:other.fileId,revision:other.revision,draftRevision:other.draftRevision,start:0,length:1,view:'editor'}};
+  assert.match((await say('Fix syntax errors')).summary,/Open that file/i);
+  assert.deepEqual(calls,[]);
+  view.screen=viewList;
+  assert.match((await say('Fix syntax errors')).detail,/\+const latency = 320/);
+  assert.deepEqual(calls,['code']);
+  assert.match((await say('Check the proposed file draft')).summary,/Checked TypeScript/);
+  assert.equal((await rpc('file.open',{...view.focus,fileId:other.fileId})).text,'const latency = 100;');
 });
 
 test('incident, monitoring, planning and testing use attached evidence and report their limits',async t=>{

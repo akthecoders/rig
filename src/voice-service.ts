@@ -47,7 +47,7 @@ export function reviewRewrite(original:string,review:string,raw:string,paragraph
   return {text:unchanged?original:text,unchanged};
 }
 
-import {modelRoutes} from './model/routes.ts';
+import {modelRoutes,PrivateModelInput} from './model/routes.ts';
 import type {ResearchAdvisor} from './retrieval/shortlist.ts';
 import {checkWav} from '../scripts/voice.ts';
 import {isRecord,type Data} from './contracts.ts';
@@ -134,7 +134,10 @@ export function voiceService(enabled:boolean,audioOnly=false){
     return value;
   };
   async function processRequest(route:string,q:Data,signal:AbortSignal,bindCheckpoint?:BindCheckpoint,verify?:()=>boolean){
-    if(route==='probe')return routes.probe(q,signal);
+    if(route==='probe'){
+      if(q.version===undefined)return routes.probe(q,signal);
+      return routes.sample(q,text=>engine!.ask(text,[],'',false,'',undefined,signal),signal);
+    }
     if(route==='discover')return routes.discover(q,signal);
     if(route==='speak'){
       only(q,'text');
@@ -317,6 +320,8 @@ export function voiceService(enabled:boolean,audioOnly=false){
       const verify=sourceReview===undefined?undefined:bindSource!(sourceReview,route,String(version),payload);
       send(200,await processRequest(route,payload,abort.signal,bindCheckpoint,verify));
     }catch(error){
+      if(error instanceof PrivateModelInput)
+        return send(422,{code:'MODEL_INPUT_BLOCKED',error:error.message});
       if(route==='discover'&&error instanceof ConnectorRateLimit)
         return send(429,{error:error.message});
       if(route==='rewrite'&&error instanceof RewriteShapeError)

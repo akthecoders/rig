@@ -93,7 +93,8 @@ export function repairSteps(policy:Data,failures:number):number{
 export function lateOriginalReport(rows:Cell[],preparedAt:number){
   return rows.some(row=>row.trial==='original'&&row.observedAt!==undefined&&row.observedAt>preparedAt);
 }
-export function changedCoverage(rows:Cell[]){
+type CoverageRow=Pick<Cell,'checkId'|'outcome'|'testReport'>;
+function changedSuite(rows:CoverageRow[]){
   const suites=new Map<string,TestReport>();
   for(const {checkId,testReport:report} of rows){
     if(!report)continue; // Older receipts carry only the reported check definition.
@@ -104,6 +105,23 @@ export function changedCoverage(rows:Cell[]){
     // A count-only receipt must not erase an earlier fingerprint.
     if(!prior||!prior.caseSetDigest)suites.set(checkId,report);
   }
+}
+// A definition, a count and an identified suite support different claims.
+// Compare only completed stages, by check, across both sides of a repair.
+// Entirely historical sets keep their supplied-only interpretation.
+function incompleteCoverage(rows:CoverageRow[]){
+  const levels=new Map<string,'definition'|'counts'|'cases'>();
+  for(const {checkId,outcome,testReport} of rows){
+    if(outcome!=='passed'&&outcome!=='failed')continue;
+    const level=!testReport?'definition':testReport.caseSetDigest?'cases':'counts';
+    const prior=levels.get(checkId);
+    if(prior&&prior!==level)
+      return 'Reported test coverage is incomplete for '+checkId+'. Supply matching test reports and case identities for every completed stage.';
+    levels.set(checkId,level);
+  }
+}
+export function changedCoverage(rows:CoverageRow[]){
+  return changedSuite(rows)??incompleteCoverage(rows);
 }
 // Compare the supplied times within each trial. Checks in a stage can run
 // concurrently and different stages can share a clock tick. Even with a
@@ -150,15 +168,13 @@ function comparisonConflicts(rows:Cell[]){
     if(row.checkDigest&&visibleDefinitions.has(row.checkDigest))
       gaps.push('Supply an independent case for '+independent+'.');
   }
-  const coverage=changedCoverage(rows);
-  if(coverage)gaps.push(coverage);
   return gaps;
 }
 
 // A linked repair retains every selected original report. An empty slot
 // can still be filled later, but a pinned receipt cannot be replaced.
 export function repairEvidenceConflict(rows:Cell[]):string|undefined{
-  const [conflict]=comparisonConflicts(rows);
+  const conflict=comparisonConflicts(rows)[0]??changedCoverage(rows);
   if(conflict)return conflict;
   const invalid=rows.find(row=>row.outcome==='stale'||row.outcome==='unavailable');
   if(invalid)return 'Replace the '+invalid.outcome+' '+invalid.stage+' receipt for '+invalid.checkId+' before linking a repair.';
@@ -167,7 +183,7 @@ export function repairEvidenceConflict(rows:Cell[]):string|undefined{
     return 'The complete baseline passed. Supply a baseline check that reproduces the defect.';
 }
 
-export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undefined,inputs:Input[],now:number){
+export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undefined,inputs:Input[],now:number,scope:string[]){
   const {policy}=current.manifest;
   const trials=previous?[previous,current]:[current];
   if(previous&&(previous.sequence>=current.sequence||previous.exact.repository!==current.exact.repository||
@@ -254,11 +270,19 @@ export function assessCheckEvidence(current:CheckTrial,previous:CheckTrial|undef
     }
   }
   gaps.push(...comparisonConflicts(rows));
-  return {version:1,mode:'supplied_check_evidence',executionAllowed:false,applicationAllowed:false,effects:[],
+  const changed=changedSuite(rows);
+  if(changed)gaps.push(changed);
+  const report={version:1,mode:'supplied_check_evidence',executionAllowed:false,applicationAllowed:false,effects:[],
     admission:{decision:'denied',reason:'AGENT-1 execution is disabled.'},
     status:gaps.length?'blocked':previous?'reported_repair_for_review':'reported_comparison_for_review',
     observations:rows,gaps,citations:inputs.map(input=>input.citation),
     repair:{attempts:previous?1:0,limit:1,budgetScope:'this_comparison',changedFiles:changes},
     reportTargets:trials.flatMap(trial=>roles(trial).map(stage=>({...target(trial,stage),checks:stage==='retest'?
       priorFailures.map(r=>r.checkId):stage==='withheld'?policy.withheld:policy.checks})))};
+  // Existing checkpoints and pinned repairs bind the v1 assessment, including
+  // all report bytes in the observations. Keep that identity readable while
+  // requiring consistent coverage for any current review or recommendation.
+  const assessmentDigest=digest(['delivery.failure.v1',scope,current.manifest.manifestDigest,report]);
+  const incomplete=!changed&&incompleteCoverage(rows);
+  return {...report,assessmentDigest,...(incomplete&&{status:'blocked',gaps:[...gaps,incomplete]})};
 }

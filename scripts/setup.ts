@@ -42,6 +42,7 @@ async function main(){
       gateway=flag;
     }
     else if(flag==='--central'){
+      if(remote)throw Error('Choose one central server address.');
       remote=true;
       if(flags[0]&&!flags[0].startsWith('-'))server=flags.shift()!;
     }else if(flag==='--voice'||flag==='--no-voice'||flag==='--audio-only'){
@@ -104,7 +105,7 @@ async function main(){
       if(!check&&runtimeReady()){
         console.log(audioOnly?'Verifying the Whisper model. Missing speech weights download from Hugging Face.':
           'Verifying local AI models. Missing weights download from Hugging Face.');
-        spawnSync('sh',['scripts/voice-models.sh',...(audioOnly?['--audio-only']:[])],{stdio:'inherit'});
+        spawnSync('sh',['scripts/voice-models.sh',...(audioOnly?['--audio-only']:[])],{stdio:['ignore','inherit','inherit']});
       }
       if(!ready()){
         const reason=audioOnly?'Audio-only mode needs the verified Apple Silicon Whisper runtime, Whisper weights and macOS speech. See README.md.':
@@ -214,6 +215,7 @@ const startupHelp:Record<string,string>={
   BACKUP_EXISTS:'A pre-upgrade backup already exists for this migration. Keep the profile and existing backup. Compare them offline on separate copies before retrying the upgrade.',
   BACKUP_FAILED:'Rig could not verify or publish the pre-upgrade backup. Keep the profile and any partial backup. Check available storage and permissions before retrying.',
   PROFILE_MODE:'The saved profile belongs to another connection mode or sync configuration. Start it with its original settings, or choose another private profile.',
+  PROFILE_SETTINGS:'Rig could not read the saved model or connector settings. The upgrade has not started. Keep an offline copy of the profile and check the settings version and file permissions before retrying.',
   CONTINUITY:'The registry and its independent history could not be reconciled. Keep the profile, receipt journal, pending requests and backups offline. Verify a separate recovery copy against the latest surviving journal.',
   STORE_INVALID:'Rig could not validate the private store. Check its integrity, owner and permissions on a separate recovery copy.',
   STORE_BUSY:'Another process owns this profile. Stop its daemon before starting the installer again.'

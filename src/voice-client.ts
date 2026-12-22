@@ -31,8 +31,12 @@ export function localVoice(action:string,body:Buffer,revision?:string,cancel?:Ab
           try{reason=JSON.parse(Buffer.concat(chunks).toString()).error}catch{}
           return reject(new Fault(429,connectorPauseText(reason),'CONNECTOR_RATE_LIMIT'));
         }
-        if(action==='rewrite'&&res.statusCode===422&&res.headers['content-type']==='application/json')
-          return reject(new RewriteFormatError());
+        if(res.statusCode===422&&res.headers['content-type']==='application/json'){
+          let code:unknown;
+          try{code=JSON.parse(Buffer.concat(chunks).toString()).code}catch{}
+          if(code==='MODEL_INPUT_BLOCKED')return reject(Error('Remove credentials from the model input and try again.'));
+          if(action==='rewrite')return reject(new RewriteFormatError());
+        }
         if(res.statusCode!==200||res.headers['content-type']!==(audio?'audio/wav':'application/json'))
           return reject(Error(res.statusCode===409?'Local voice is busy.':res.statusCode===403?'Local voice is off.':
             action==='transcribe'?'No usable audio. Check the microphone and retry.':action==='configure'?'Review the connection details or refresh stale settings.':'Request failed. Check the active model, connection and input.'));

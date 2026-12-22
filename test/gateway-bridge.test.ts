@@ -7,11 +7,31 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {createMcpHandler,Server} from '@modelcontextprotocol/server';
 import {type Data} from '../src/contracts.ts';
-import {bridgePins,bridgeService,GatewayRateLimit} from '../src/gateway/index.ts';
+import {bridgePins,bridgeService,demoService,GatewayRateLimit,startGateway} from '../src/gateway/index.ts';
 import {readTool,toolResult} from '../src/gateway/wire.ts';
 import {discoverGoalNames,readGoalResource,pairGateway} from '../src/lab/manifest.ts';
 
 const token=()=>randomBytes(32).toString('hex');
+test('MCP callers cannot extend a provider pause by polling the gateway early',async t=>{
+  const bearer=token(),actor={organization:'sample',subject:'engineer',session:'fixture',revision:'1',expiresAt:Date.now()+60000};
+  const sample=demoService({version:1,revision:'1',records:[{id:'manual',revision:'1',kind:'resource',name:'Notes',text:'Guide'}]});
+  let now=performance.now(),calls=0;
+  t.mock.method(performance,'now',()=>now);
+  const gateway=await startGateway({bearer,context:()=>actor,service:{...sample,
+    async list(){calls++;throw new GatewayRateLimit(calls===1?5:12)}}});
+  t.after(()=>gateway.close());
+  const ask=async(seconds:number)=>{
+    const response=await fetch(gateway.url,{method:'POST',headers:{authorization:'Bearer '+bearer,'content-type':'application/json'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'resources/list',params:{}})});
+    await response.text();
+    assert.equal(response.status,429);
+    assert.equal(response.headers.get('retry-after'),String(seconds));
+  };
+  await ask(5);
+  now+=4550;await ask(1);assert.equal(calls,1);
+  now+=451;await ask(12);assert.equal(calls,2);
+});
+
 async function upstream(t:TestContext,protocol:'current'|'legacy',full=false){
   const actor={organization:'sample',subject:'operator',session:'private',revision:'1',expiresAt:Date.now()+180000};
   const body='The Returns team owns Catalog.',handle=token(),catalog=token(),bearer=token();

@@ -1359,7 +1359,9 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         home:layout(db,actor),capabilities:['onboarding.v1',...(!team?['toolCatalog.v1','connectionReference.v1']:[]),'assistant.v1','assistantCommands.v1',...(workModels?['voiceWork.v1',...(!team?['panelVoice.v1','panelInteraction.v1','panelEvidence.v1','panelSelection.v1','panelDisclosure.v1']:[])]:[]),'flow.v1','assistantPlans.v1','documents.v1','home.v1','resume.v1','fileDraft.v1','adaptiveAssistant.v1','preference.v1','findingReuse.v1',...adaptiveCapabilities,...(!team?['incidentMetrics.v1','incidentLogs.v1','incidentPager.v1','incidentUpdates.v1','deliveryReadback.v1','deliveryBranchReadback.v1','deliveryActionsReadback.v1']:[]),
           ...(existsSync(new URL('../build/folder-helper.node',import.meta.url))?['folder.v1']:[]),'services.v1',...(device?['teamBoard.v1','serviceRecovery.v1']:[]),...(team?.central?['macTeamBoard.v1','centralBoard.v1']:[]),...(process.platform==='darwin'?['macGuide.v1','macWebGuide.v1']:[])]};
     }
-    resolve(a.contextId,'context','');
+    // A journey checks the context inside its grant so a failed refresh can
+    // retire that selection and cancel a read already in progress.
+    if(op!=='guide.journeyPolicy'&&op!=='guide.journeyRead')resolve(a.contextId,'context','');
     if(op==='context.pairing'){
       if(!p||team||voiceReceipt)missing();
       const {checkoutGeneration}=ownedProject(p);
@@ -1379,7 +1381,8 @@ export function newWorkspace(registry:ReturnType<typeof newRegistry>,stateDir:st
         return {projectId:p,workItemId:ctx.workItemId,taskId:ctx.taskId,sessionId:ctx.sessionId,
           authority:digest([owner,info.checkoutGeneration,info.localRevision,ctx.taskRevision,ctx.checkpointRevision])};
       };
-      return op==='guide.journeyPolicy'?journeyPolicy(scope()):journeyRead(a,scope,requestSignal);
+      return op==='guide.journeyPolicy'?journeyPolicy(scope,{projectId:p,workItemId:a.workItemId,
+        taskId:a.taskId,sessionId:a.sessionId}):journeyRead(a,scope,requestSignal);
     }
     if(op==='discovery.task'){
       if(!p||team||voiceReceipt)missing();

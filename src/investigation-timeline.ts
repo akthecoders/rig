@@ -1,6 +1,7 @@
-import {digest,type Data} from './contracts.ts';
+import type {Data} from './contracts.ts';
 import {millisecondsToNs} from './incident-time.ts';
 import {signalSelectionNotice,type SignalKind} from './incident-signals.ts';
+import {reconcileReading} from './incident-trends.ts';
 
 export type Observation={
   fileId:string;receivedAt:number;reportedAt:string;time:bigint;kind:'pager'|SignalKind;reading:Data;disputes?:string[];
@@ -16,7 +17,7 @@ export type Projection={
   changes:Note[];nextChecks:Note[];timeline:Row[];
 };
 type Point=Observation&{
-  row:Row;label:string;series:string;fingerprint:string;
+  row:Row;label:string;series:string;
 };
 const labels:Record<string,string>={error_rate_bps:'Error rate (basis points)',latency_p95_ms:'p95 latency (ms)',queue_depth:'Queue depth'};
 const start=(p:Point)=>p.time-BigInt(p.reading.windowSeconds)*1_000_000_000n;
@@ -62,18 +63,20 @@ function timelineOf(reports:Observation[],now:number){
       const next=future?Number((time+999999n)/1_000_000n):expiry;
       validUntil=Math.min(validUntil??next,next);
     }
-    const fingerprint=digest(r),prior=byInstant.get(key);
+    const prior=byInstant.get(key);
     if(prior){
       prior.row.fileIds.push(fileId);
       if(report.disputes)prior.disputes=[...new Set([...(prior.disputes??[]),...report.disputes])];
-      prior.row.conflict||=prior.fingerprint!==fingerprint||!!prior.disputes;
+      const match=reconcileReading(prior.reading,r);
+      if(match)prior.reading=match;
+      prior.row.conflict||=!match||!!prior.disputes;
       prior.row.late||=late;
       prior.row.receivedAt=receivedAt;
       continue;
     }
     const row:Row={kind,reportedAt,receivedAt,late,conflict:!!report.disputes,freshness,
       state:excluded?'excluded':'latest',fileIds:[fileId],summary:''};
-    byInstant.set(key,{...report,series,label:seriesLabel(report),fingerprint,row});
+    byInstant.set(key,{...report,series,label:seriesLabel(report),row});
   }
   const points=[...byInstant.values()].sort(newer);
   const histories=new Map<string,Point[]>();

@@ -44,7 +44,8 @@ for(const line of records){
     for(const field of ['Candidate','Verifier','Observation','Negative cases','Limits',...(['Authority','Pilot'].includes(scope)?['Authority']:[])]){
       assert(evidence.split('\n').some(line=>line.startsWith('**'+field+'** ')&&line.slice(field.length+5).trim().length>0),id+' is missing '+field);
     }
-    assert(evidence.includes('**Verdict** '+state+'\n'),id+' verdict mismatch.');
+    assert.deepEqual(evidence.split('\n').filter(line=>line.startsWith('**Verdict**')),
+      ['**Verdict** '+state],id+' needs one matching verdict.');
   }
   board.set(id,{id,name,owner,scope,state,waiting,criteria});
 }
@@ -64,4 +65,16 @@ for(const scope of scopes){
     console.log('  '+row.id+'  '+row.owner.padEnd(4)+'  '+row.name+'  ['+row.state+' · '+condition+']');
   }
 }
-if(args.length&&open.length){console.error('\nIncomplete. All required outcomes need current evidence.');process.exitCode=1;}
+if(args[0]==='--require-complete'){
+  const {read:parseLedger,releaseReview}=await import('./task-ledger.mjs');
+  const {releaseSource}=await import('./progress.mjs');
+  const data=parseLedger(read('Rig-tasks.html'));
+  const result=releaseReview(data,rows,releaseSource(data));
+  console.log('\nCurrent task ledger · '+data.ref+' · '+result.remaining+' open in scope');
+  for(const line of result.details)console.log('  '+line);
+  console.log('This check reads local records only. It cannot authenticate a reviewer or authorize publication.');
+  if(result.blocked){
+    console.error('\nIncomplete. All required outcomes need current evidence.');
+    process.exitCode=1;
+  }else console.log('Records complete. Verify the exact artifacts and distribution scope before publication.');
+}

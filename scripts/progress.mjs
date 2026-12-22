@@ -12,8 +12,8 @@ const product=['src','server','native','.dockerignore','ui','mac/Sources','mac/P
   'package.json','package-lock.json','Dockerfile','compose.yaml','Makefile','tsconfig.json','test/install.test.ts'];
 const reporting=new Set(['scripts/progress.mjs','scripts/development-register.mjs','scripts/progress-view.mjs','scripts/tasks.mjs','scripts/task-ledger.mjs']);
 function git(...args){
-  return execFileSync('git',['--no-optional-locks','--no-pager','-c','core.fsmonitor=false',...args],
-    {cwd:root,encoding:'utf8',maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe']}).trimEnd();
+  return execFileSync('git',['--no-optional-locks','--no-replace-objects','--no-pager','-c','core.fsmonitor=false',...args],
+    {cwd:root,env:{...process.env,GIT_NO_LAZY_FETCH:'1'},encoding:'utf8',maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe']}).trimEnd();
 }
 export function changes(base,scope){
   const current=git('rev-parse','--verify','HEAD');
@@ -24,6 +24,55 @@ export function changes(base,scope){
   const other=scope==='commit'?'':git('ls-files','--others','--exclude-standard','-z','--',...product);
   const pending=[...new Set([...diff.split('\0'),...staged.split('\0'),...other.split('\0')])].filter(f=>f&&!reporting.has(f));
   return {current,files,pending};
+}
+
+// The final check needs committed, local evidence. Keep Git diagnostics and
+// the names of any private or untracked files out of the report.
+export function releaseSource(data,run=git,source=snapshot('worktree')){
+  const issues=[];
+  if(!source.head)return ['Cannot verify the reviewed source locally'];
+  if(!source.revision.startsWith(data.ref))issues.push('Ledger and source map reference different reviews');
+  if(source.needsReview.length||source.outside!==0)issues.push('Changed product inputs need review');
+  try{
+    // Check the reviewed scope as data. Dropping a row or a prerequisite
+    // after review cannot turn an outstanding requirement into a pass.
+    const reviewed=read(run('cat-file','blob',source.revision+':Rig-tasks.html'));
+    for(const task of reviewed.tasks.values()){
+      if(task.kind==='idea')continue;
+      const current=data.tasks.get(task.id);
+      if(current?.kind!==task.kind||task.needs.some(id=>!current.needs.includes(id))){
+        issues.push('The reviewed scope or prerequisites were reduced at '+task.id);
+        break;
+      }
+    }
+    const refs=new Set([data.ref]);
+    for(const task of data.tasks.values())if(task.ref)refs.add(task.ref);
+    const commits=new Map();
+    for(const ref of refs){
+      const commit=run('rev-parse','--verify',ref+'^{commit}');
+      if(!commit.startsWith(ref))throw Error();
+      run('merge-base','--is-ancestor',commit,source.head);
+      commits.set(ref,commit);
+    }
+    const freeze=data.tasks.get('F33.1');
+    if(freeze?.stage==='passed'){
+      // Later evidence may live in separate commits. Check the inputs of
+      // the frozen build itself, including the assets staged by verify-package.
+      const candidate=commits.get(freeze.ref);
+      const diff=run('diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',
+        candidate,source.head,'--',...product,'mac','fixtures','test','dependency-inventory.json',
+        'THIRD_PARTY_NOTICES.txt',':(exclude)scripts/development-register.mjs');
+      if(diff)issues.push('Build or test inputs changed after the F33.1 freeze');
+      for(const task of data.tasks.values()){
+        if(task.stage==='passed'&&task!==freeze&&(task.kind==='release'||task.id==='F34.2'))
+          run('merge-base','--is-ancestor',candidate,commits.get(task.ref));
+      }
+    }
+    if(run('status','--porcelain=v1','--untracked-files=normal','--ignore-submodules=none'))
+      issues.push('The working tree contains uncommitted changes');
+    if(run('rev-parse','--verify','HEAD')!==source.head)issues.push('HEAD moved during the review');
+  }catch{issues.push('Cannot verify the local review history or working tree')}
+  return issues;
 }
 // Compare register declarations as data. Never run a historical script or
 // expose repository messages, authors, private paths or an old description.

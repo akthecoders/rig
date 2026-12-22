@@ -67,3 +67,80 @@ F01.3|src/isolation.ts|Implemented for the controlled guest.|Observe on an appro
   assert.throws(()=>read(html.replace('limits.|abcd123','limits.|abcde12')),/Missing matching source review/);
   assert.throws(()=>read(html.replace('F01.1|Review','F01.4|Review')),/Circular dependency/);
 });
+
+// A small in-memory ledger lets the two records disagree without touching
+// the real release decisions or manufacturing evidence in a checkout.
+const releaseFixture=`<script type="text/plain" id="families">
+F01|Example|Review|src/isolation.ts
+F33|Build|Review|src/isolation.ts
+F34|Final|Review|src/isolation.ts
+</script>
+<script type="text/plain" id="ledger">
+F01.1|dev|built||Inspect|Inspect limits.|abcd123
+F01.2|approval|passed|F01.1|Decide|Record choice.|abcd123
+F33.1|release|passed|F01.1|Freeze|Identify build.|abcd123
+F33.2|release|passed|F33.1|Regression|Check results.|abcd123
+F33.3|release|passed|F33.1|Restore|Check upgrade.|abcd123
+F33.4|release|passed|F33.1|Change|Check reversal.|abcd123
+F33.5|release|passed|F33.1|Terms|Review terms.|abcd123
+F34.1|release|passed|F33.2 F33.3 F33.4 F33.5|Match|Match evidence.|abcd123
+F34.2|approval|passed|F34.1|Decision|Review version.|abcd123
+</script>
+<script type="text/plain" id="boundaries">
+F01.1|src/isolation.ts|Inspect limits.|Observe limits.
+</script>
+<script type="text/plain" id="changes">
+2026-12-22|abcd123|F01.1 F01.2 F33.1 F33.2 F33.3 F33.4 F33.5 F34.1 F34.2|Example|Test only.
+</script>`;
+
+test('release requires both records, standalone decisions and current source',async()=>{
+  const {read,releaseReview}=await import(new URL('../scripts/task-ledger.mjs',import.meta.url).href);
+  const packages=['F01','F33','F34'].map(id=>({id,state:'Verified'}));
+  const good=read(releaseFixture);
+  assert.equal(releaseReview(good,packages,[]).blocked,false);
+  assert.equal(releaseReview(good,packages,['changed']).blocked,true);
+  assert.equal(releaseReview(good,[{id:'F33',state:'Blocked'}],[]).blocked,true);
+  const waiting=read(releaseFixture.replace('approval|passed','approval|hold'));
+  const result=releaseReview(waiting,packages,[]);
+  assert.equal(result.remaining,1);
+  assert.equal(result.blocked,true);
+  assert.match(result.details.join('\n'),/Also open.*F01\.2/);
+  const pending=read(releaseFixture.replaceAll('|passed|','|hold|').replace('|built|','|ready|'));
+  assert.match(releaseReview(pending,packages,[]).details.join('\n'),/F34\.2.*first unmet requirements F01\.1/);
+  const reduced=read(releaseFixture.replace('F33.4 F33.5|Match','F33.4|Match'));
+  assert.throws(()=>releaseReview(reduced,packages,[]),/Missing release requirement/);
+});
+
+test('release checks the reviewed task scope, history and working tree without exposing filenames',async()=>{
+  const {read}=await import(new URL('../scripts/task-ledger.mjs',import.meta.url).href);
+  const {releaseSource}=await import(new URL('../scripts/progress.mjs',import.meta.url).href);
+  const pin='abcd123'+'a'.repeat(33);
+  const source={revision:pin,head:pin,needsReview:[],outside:0};
+  const run=(cmd:string)=>cmd==='cat-file'?releaseFixture:cmd==='rev-parse'?pin:'';
+  const good=read(releaseFixture);
+  assert.deepEqual(releaseSource(good,run,source),[]);
+  for(const edited of [
+    releaseFixture.replace('approval|passed|F01.1|','approval|passed||'),
+    releaseFixture.replace(/F01\.2\|approval.*\n/,'').replace(' F01.2 ',' '),
+    releaseFixture.replace('approval|passed','check|passed')
+  ])assert.match(releaseSource(read(edited),run,source).join(' '),/reduced at F01\.2/);
+  for(const change of [{head:null},{head:'c'.repeat(40)},{revision:'f'.repeat(40)},{needsReview:['F01']},{outside:1}])
+    assert.ok(releaseSource(good,run,{...source,...change}).length);
+  let compared:string[]=[];
+  const changed=(cmd:string,...args:string[])=>{
+    if(cmd!=='diff')return run(cmd);
+    compared=args;
+    return 'mac/VoiceUsage.plist\0';
+  };
+  assert.match(releaseSource(good,changed,source).join(' '),/changed after the F33\.1 freeze/);
+  for(const path of ['src','mac','test','fixtures','package-lock.json','dependency-inventory.json','THIRD_PARTY_NOTICES.txt'])
+    assert.ok(compared.includes(path),path);
+  for(const query of [
+    (cmd:string)=>cmd==='status'?'?? private-filename':run(cmd),
+    (cmd:string)=>{if(cmd==='merge-base')throw Error('missing private-filename');return run(cmd)}
+  ]){
+    const errors=releaseSource(good,query,source);
+    assert.ok(errors.length);
+    assert.doesNotMatch(errors.join(' '),/private-filename/);
+  }
+});

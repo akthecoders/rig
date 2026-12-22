@@ -94,3 +94,35 @@ export function summary(data=read(readFileSync(root+'Rig-tasks.html','utf8'))){
 export function heading({ref,total,built,guarded,coding}){
   return `${ref} · Development ${built}/${total} built · ${guarded} implemented with gates open · ${coding} awaiting implementation`;
 }
+
+// Review the whole approved scope, including outstanding decisions that are
+// not ancestors of the last release row. Neither ledger can override the other.
+export function releaseReview(data,packages,sourceIssues){
+  const scoped=[...data.tasks.values()].filter(t=>t.kind!=='idea');
+  const open=scoped.filter(t=>!done(t));
+  const families=new Set(scoped.map(t=>t.id.split('.')[0]));
+  for(const row of packages)assert(families.has(row.id),'Missing tasks for '+row.id);
+  const requireGate=(id,kind,needs=[])=>{
+    const t=data.tasks.get(id);
+    assert(t?.kind===kind&&needs.every(key=>t.needs.includes(key)),'Missing release requirement for '+id);
+    return t;
+  };
+  const freeze=requireGate('F33.1','release');
+  const checks=['F33.2','F33.3','F33.4','F33.5'];
+  for(const id of checks)requireGate(id,'release',[freeze.id]);
+  requireGate('F34.1','release',checks);
+  const decision=requireGate('F34.2','approval',['F34.1']);
+  const details=[];
+  for(const task of [freeze,decision]){
+    const first=scoped.filter(t=>task.first.has(t.id)).map(t=>t.id);
+    details.push(task.id+' · '+task.title+' · '+(done(task)?'recorded':
+      first.length?'first unmet requirements '+first.join(' '):'awaiting evidence'));
+  }
+  const other=open.filter(t=>!t.pending.length&&!decision.first.has(t.id)&&t!==decision);
+  if(other.length)details.push('Also open with no prerequisites remaining · '+other.map(t=>t.id).join(' '));
+  const gates=open.filter(t=>t.kind==='release');
+  if(gates.length)details.push('Release checks still open · '+gates.map(t=>t.id).join(' '));
+  for(const issue of sourceIssues)details.push('Source review · '+issue);
+  const blocked=packages.some(row=>row.state!=='Verified')||open.length!==0||sourceIssues.length!==0;
+  return {remaining:open.length,blocked,details};
+}

@@ -8,6 +8,8 @@
 
 ## Remaining engineering work
 
+[Local qualification at `5737156`](ACCEPTANCE.md#isolated-local-qualification) maps 47 technical rows to their exercised paths and remaining proof. Of those, 22 are restricted implementations, 12 are verifications, seven are operating trials and six concern release. [Decisions and observations](../Rig-tasks.html#tasks?lane=decisions) stay separate. Run `node scripts/tasks.mjs --scope` for the current split.
+
 **How far can Rig take a change?** Give it a requirement and selected files, inspect the affected services, compare a coordinated draft and check for errors across TypeScript callers. In the [installed Inventory case](ACCEPTANCE.md#compiler-checks-and-service-impact--21-december-2026), both Chrome and Studio caught a type error in the unchanged reader and rechecked a correction supplied by a test provider. Chrome saved the reviewed draft. In the [Todo repair exercise](ACCEPTANCE.md#reviewed-patches-and-check-reports--21-december-2026), Rig retained the failed candidate and successful retest evidence with the corrected two-file review. The fixture runner ran those tests. Running an arbitrary project's own tests inside a qualified worker remains open.
 
 **New paths in the installed build**

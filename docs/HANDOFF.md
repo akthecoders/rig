@@ -2,13 +2,13 @@
 
 ## Start here
 
-**22 December 2026 · Local engineering handoff, product revision `d5ce47d` on `main`.** The task ledger and documentation can be committed after this product revision. The owner approved onboarding, private tool discovery, the earlier fictional demo and controlled development. They want to use the integrated product before giving further feedback. Keep human acceptance, independent qualification, company pilots, release and any new push separate. The previous source push ended at `725e398`.
+**22 December 2026 · Local engineering handoff, product revision `5737156` on `main`.** The task ledger and documentation can be committed after this product revision. The owner approved onboarding, private tool discovery, the earlier fictional demo and controlled development. They want to use the integrated product before giving further feedback. Keep human acceptance, independent qualification, company pilots, release and any new push separate. The previous source push ended at `725e398`.
 
-[Task plan](../Rig-tasks.html#plan) · [Using the build](CONTROLLED_OPERATION.md) · [Current capabilities](FEATURE_STATUS.md) · [Evidence](ACCEPTANCE.md#handoff-verification) · [Design](DESIGN.md)
+[Task plan](../Rig-tasks.html#plan) · [Using the build](CONTROLLED_OPERATION.md) · [Current capabilities](FEATURE_STATUS.md) · [Evidence](ACCEPTANCE.md#isolated-local-qualification) · [Design](DESIGN.md)
 
 ### First five minutes
 
-Read [AGENTS.md](../AGENTS.md), [README](../README.md), [the design record](DESIGN.md) and [the latest verification](ACCEPTANCE.md#handoff-verification). Preserve concurrent work and inspect relevant changes before editing.
+Read [AGENTS.md](../AGENTS.md), [README](../README.md), [the design record](DESIGN.md) and [the latest verification](ACCEPTANCE.md#isolated-local-qualification). Preserve concurrent work and inspect relevant changes before editing.
 
 ```sh
 git status --short --branch
@@ -16,6 +16,7 @@ git log -5 --oneline
 git diff --stat
 git diff --cached --stat
 git ls-files --others --exclude-standard
+node scripts/tasks.mjs --scope
 node scripts/tasks.mjs --coding
 node scripts/tasks.mjs --needs
 node scripts/tasks.mjs --guarded
@@ -26,6 +27,8 @@ node scripts/progress.mjs --check --pending
 
 At the reviewed source, **95 of 117 development tasks are built, 22 have guarded implementations and zero lack an implementation**. The 22 remain open. Another 46 checks or decisions are open across the 177-row ledger. Run the commands again on a changed tree. The old [19 of 34](COMPLETION.md#current-result) counts verified packages in an earlier controlled cycle. It cannot measure implementation progress. See the per-task scope, source, revision and next evidence before describing an operation as usable.
 
+**Owner direction on 22 December.** Keep the existing two-model quality requirement. Use isolated local fixtures and leave live proof to the owner. No real model or routing setting was changed. The [47 technical rows](../Rig-tasks.html#tasks?lane=technical) consist of 22 restricted implementations, 12 verifications, seven operating trials and six release checks. The remaining [21 decisions and observations](../Rig-tasks.html#tasks?lane=decisions) are separate. Use [the local evidence map](ACCEPTANCE.md#isolated-local-qualification) for what ran and what still needs an independent environment. A guarded row can have extensive fixture coverage and remain open.
+
 ### What changed
 
 - `866e647` added private onboarding and discovery, the optional embedding comparison, scoped service enrollment, read-only site journeys, operator-controlled delivery, recovery and additional installed-client paths. K01 and K02 have controlled exercises.
@@ -33,6 +36,8 @@ At the reviewed source, **95 of 117 development tasks are built, 22 have guarded
 - `9194036` put relevant evidence before optional connection forms. A dependency listed under the same heading no longer masks the cited owner. Conflicting owners still require clarification.
 - `0a63b7d` distinguishes historical measurements, verified signatures, compiled trust and checkout package availability in the offline worker review. This distribution has no compiled trust roots. The normal daemon cannot run project commands or apply changes.
 - `d5ce47d` added manual, scoped pairing references in all three clients and corrected a Mac Guide handoff that could silently ignore opening Knowledge or Tool Discovery. Use [the pairing steps](CONTROLLED_OPERATION.md#pair-scoped-services) before stopping a local launcher.
+
+- `5737156` added diagnostics for every configured role, tightened text and token handling, preserved named targets and visible drafts, invalidated stale design and source evidence, and stopped affected site sessions at drift or access loss. Repair review now compares the same test cases and shows the original failures. Initial resolutions preserve history and allow manual follow-up. Recovery receipts distinguish staged measurements from pre-commit observations. Offline service and reinstall exercises use disposable data.
 
 ### How to resume
 
@@ -45,7 +50,7 @@ Start from a concrete defect or an available qualification input. A guarded task
 | F27.2 · a specific approved site | 3 | Review allowed paths and evidence for retrieval, drift and teardown. The supported journey uses inert reads. |
 | F30.3 · recovery objectives and staging service | 1 | Measure restoration, authorization and interruption behavior under the agreed limits. |
 
-**One more dependency affects integration.** F25.1 has 12 of 13 prerequisites recorded. F18.6 needs two new independently prepared and reviewed panels, selected deployment revisions, an approved destination, limits and a reviewer commitment. Follow [the comparison protocol](ENGINEERING_LOOP.md#independent-model-comparison-inputs). The earlier comparison missed latency targets. Keep the current route. Do not reuse known exercises, count sample calls as observations or route work to an unconfigured fallback.
+**F18.6 remains with the owner for live proof.** F25.1 has 12 of 13 prerequisites recorded. F18.6 needs two new independently prepared and reviewed panels, selected deployment revisions, an approved destination, limits and a reviewer commitment. Follow [the comparison protocol](ENGINEERING_LOOP.md#independent-model-comparison-inputs). The earlier comparison missed latency targets. Keep the current route. Do not reuse known exercises, count sample calls as observations or route work to an unconfigured fallback.
 
 The [operating guide](CONTROLLED_OPERATION.md#delivery-and-recovery-protocol) describes enrollment and read-back after interruption. Never retry an ambiguous write or weaken access to obtain a green result. Keep all private operator files and visual recordings outside the repository. No practice recording or owner approval changes a human observation.
 

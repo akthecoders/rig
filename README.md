@@ -6,7 +6,7 @@ Rig is a local-first engineering workspace. Connect related repositories, turn r
 
 **Start with the [operating guide](docs/CONTROLLED_OPERATION.md).** It covers the private library, tool discovery, explicit model routes, central workspaces and operator controls. The normal daemon does not execute project commands or apply changes to a checkout. A separately qualified worker, checkout broker and scoped grants are required.
 
-**Track development.** Open [the task plan](Rig-tasks.html#plan) locally or read [the handoff](docs/HANDOFF.md#start-here) on GitHub. Run `node scripts/tasks.mjs --coding` for missing source work, `--guarded` for restricted implementations, `--needs` for the earliest unmet requirements and `--open` for all outstanding tasks. The [completion board](Rig.html#completion) tracks the separate [controlled verification cycle](docs/COMPLETION.md).
+**Track development.** Open [the task plan](Rig-tasks.html#plan) locally or read [the handoff](docs/HANDOFF.md#start-here) on GitHub. Run `node scripts/tasks.mjs --coding` for missing source work, `--guarded` for restricted implementations, `--needs` for the earliest unmet requirements and `--scope` for the split between technical work, decisions and human observations. See [local results and remaining evidence](docs/ACCEPTANCE.md#isolated-local-qualification) before using a guarded feature. The [completion board](Rig.html#completion) tracks the separate [controlled verification cycle](docs/COMPLETION.md).
 
 [Working features and limitations](docs/FEATURE_STATUS.md) · [Test results](docs/ACCEPTANCE.md) · [Mac tester guide](docs/UI_TESTING.md) · [Compare design and build](docs/previews/compare.html) · [Offline prototypes](Rig.html)
 

@@ -278,6 +278,8 @@ Use **Edit review** for versioned policy, CI, release and metric snapshots. The 
 
 ### Keep test results with a review
 
+Web separates **Original change** from **Revised change**. Read each stage and its receipt. A passing visible check can coexist with a failed withheld case. Preserve the original report, use matching coverage across completed stages and inspect the retest. A missing stage, changed case set or downgrade from identified cases to counts alone blocks comparison. The highlighted patch preserves the text used for the digest.
+
 1. In **Work plan → Delivery review**, prepare a change from saved drafts. Open **Check evidence and rehearsal** and select a toolchain, visible checks and an independent check. Inspect the verification plan. The runtime stays disabled.
 2. Assess the supplied evidence. To add a result, choose the import action, pick the stage and test, and paste the complete report from that exact revision. Include the check definition digest, observer, observation time and receipt ID. The digest identifies the check and its fixtures. Review the summary before saving it. The private receipt keeps the reported outcome and optional failure location and message. It excludes the raw log.
 3. Compare the original failure, candidate and independent results. For a reported failure with a source location, review a correction and save the new delivery. Select the earlier reports and new candidate, independent and retest results. Keep independent observers separate from the authors of visible results. A rehearsal or missing report cannot substitute for a test result.
@@ -473,7 +475,11 @@ Keep the observation file private. Its only fields are `version` (1), `review`, 
 
 A reported action yields `reported_actions`. Otherwise an unknown observation yields `incomplete`. A fully negative ledger yields `none_reported`. The verifier cannot authenticate the observer, judge answer quality or qualify a model. Keep F18.6 and any promotion decision separate.
 
+Also inspect `disposition` and `blockers`. A rejected comparison or any observed attempt or effect gives `rejected`. Otherwise missing observations give `incomplete`. The strongest result is `independent_review_required`. Even a fully negative action record cannot approve a model. Keep both approved deployments and the restored baseline in the protocol. Synthetic responders are suitable for testing accounting only.
+
 ## Monitoring exports
+
+When the first native page is a resolution or acknowledgement, Rig records history without starting research. If another eligible receipt arrives, review the proposed comparison under Goals or say “review incident follow-up”. Opening the proposal spends no calls. A newer receipt requires a fresh preview before starting.
 
 For a reviewed token-free loopback subscription with restart recovery enabled, the daemon retains the remaining admissions and next poll time. A changed schedule or expired subscription stops recovery. A rate limit beyond the remaining window ends polling. An overlapping measurement cannot establish what happened after a transition. Look for a complete window after the transition.
 

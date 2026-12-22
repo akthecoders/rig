@@ -47,6 +47,10 @@ A focused task can stay open while you move between its plan, documents, comment
 
 Settings assigns **Chat, Code, Control, transcription, speech, image, video and embeddings** independently. Multiple roles can use one compatible deployment. Confirm that each route supports its assigned inputs. Only an explicitly configured, eligible fallback may handle failure. Without an eligible route, a connected action is unavailable. Saved work and local citations can still be inspected.
 
+In **Settings → Diagnostics**, choose a saved route and enter a fictional sample. **Assistant control** returns a proposed navigation target without opening it. **Embeddings** shows the number of dimensions and keeps vector contents private. Inspect the selected route and any fallback. Cancel or edit an in-flight request to discard its answer. Cancellation cannot recall input already delivered. In **Settings assistant**, review suggestions before applying them.
+
+Rig screens outgoing text, including prior exchanges, prompts and embedding batches, for credential patterns and active provider tokens. A refusal prevents dispatch to the fallback as well. This is a partial filter. It cannot determine what an image, video or recording contains. Keep credentials out of all samples.
+
 For an optional retrieval comparison, choose an embedding route, inspect `/library show N` and identify a known relevant line. Use `/library compare N LINE \| QUESTION`, inspect the exact destination, question and 2–12 reviewed passages from the same source, then use `/library measure CODE` within 60 seconds. The comparison checks where the known section ranks. A pinned deployment can reuse the in-memory comparison for up to 90 seconds while access remains current. This does not start a background index, train a model, qualify an answer model or change the default search order.
 
 ### Discover tools privately
@@ -128,6 +132,20 @@ For actions that support `describe`, first request `describe=true`. A `requires_
 
 The [failover operator](../server/failover-operator.ts) is separate from the client and ordinary service startup. It uses a stopped service volume, trusted target identities and a separate witness. Check the current position and any interruption before continuing. Fence the old writer and check the restored authorization state before admitting a replacement. A disposable database exercise cannot determine a company's downtime or data loss limits. Record those and the approved staging destination separately before any real exercise.
 
+Check `lossMeasurement.version`, `basis`, `snapshotAt` and `measuredAt` in the recovery receipt. Version 1 labels a transaction measurement `before_commit`. If recovery discovers the image was installed after a lost reply, `staged_image` refers to the staged snapshot only. Obtain independent records for the actual interruption and loss. Never infer either from a staged measurement.
+
+For a local disposable rehearsal, the following commands require a local Docker engine with Compose, cached `node:24-bookworm-slim` and `postgres:17-alpine` images and npm cache entries matching the server lock. Choose only the affected mode. A cache miss stops the offline build. Investigation and failover use an internal network. Readiness also probes the loopback client.
+
+```sh
+RIG_FIXTURE_OFFLINE=1 node scripts/verify-service.ts --readiness
+RIG_FIXTURE_OFFLINE=1 node scripts/verify-service.ts --investigation
+RIG_FIXTURE_OFFLINE=1 node scripts/verify-service.ts --failover
+```
+
+Each invocation uses a separate project and removes its own fixture resources. Do not clean unrelated Docker projects. For a Linux reinstall, keep the private profile outside the install directory. Stop the daemon, retain the profile and its independent recovery data, then reopen with the original connection mode. Use the new session link.
+
 ## Decide what remains
+
+Run `node scripts/tasks.mjs --scope` to split open technical work from decisions and required human observations. See [isolated results](ACCEPTANCE.md#isolated-local-qualification) for the evidence still needed from the owner.
 
 Use `node scripts/tasks.mjs --coding` for source work, `--guarded` for what each restricted path implements and still requires, and `--needs` for the first unmet dependencies. Check `F18.6` and `F25.1` separately for the held-out model comparison and integrated build. The [acceptance record](ACCEPTANCE.md#handoff-verification) distinguishes fixture results, independent evidence and attended observations.

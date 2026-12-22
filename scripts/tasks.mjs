@@ -11,6 +11,7 @@ const page=root+'Rig-tasks.html';
 const git=(...args)=>execFileSync('git',['--no-optional-locks',...args],{cwd:root,encoding:'utf8'}).trim();
 const help=`node scripts/tasks.mjs                         Summary and next engineering tasks
 node scripts/tasks.mjs --dev | --open | --all   Development remaining, open work or all tasks
+node scripts/tasks.mjs --scope                   Open technical work, decisions and human observations
 node scripts/tasks.mjs --needs                   First unmet requirements for open development
 node scripts/tasks.mjs --guarded                 Implementations awaiting scoped qualification
 node scripts/tasks.mjs --coding                  Open source work outside the guarded group
@@ -77,6 +78,31 @@ function main([command,...args]){
     const {pending}=productChanges(data.ref,'worktree');
     if(pending.length)console.log(`Source review needed · ${pending.length} ${pending.length===1?'product file differs':'product files differ'} from ${data.ref}. Counts reflect the recorded review.`);
   }catch{console.log('Source freshness unknown. Counts reflect the recorded review.')}
+  if(command==='--scope'){
+    const open=list.filter(t=>!done(t)&&t.kind!=='idea');
+    const groups=[
+      ['Technical work',['dev','check','pilot','release']],
+      ['Decisions and observations',['approval','human']]
+    ];
+    const labels={dev:'Development',check:'Verification',pilot:'Operating trials',release:'Release checks',
+      approval:'Decisions',human:'Human observations'};
+    const partition=groups.map(([,kinds])=>open.filter(t=>kinds.includes(t.kind)));
+    assert.equal(partition.flat().length,open.length);
+    assert.equal(new Set(partition.flat()).size,open.length);
+    console.log(open.length+' open in scope · Local exercises do not close independent checks.');
+    for(const [i,[name,kinds]] of groups.entries()){
+      const set=partition[i];
+      console.log(name+' · '+set.length);
+      for(const kind of kinds){
+        const rows=set.filter(t=>t.kind===kind);
+        console.log(' ',labels[kind],rows.length,'·',rows.map(t=>t.id).join(' ')||'none');
+      }
+      const first=set.filter(t=>!t.pending.length);
+      console.log('  No open ledger prerequisites ·',first.map(t=>t.id).join(' ')||'none');
+    }
+    console.log('Check the named task for required evidence, access and independent review.');
+    return;
+  }
   if(command==='--needs'){
     const entries=list.map(t=>[t,remaining.filter(d=>d.first.has(t.id))])
       .filter(([,items])=>items.length).sort((a,b)=>b[1].length-a[1].length);

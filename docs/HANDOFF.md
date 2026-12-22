@@ -2,7 +2,7 @@
 
 ## Start here
 
-**22 December 2026 · Local engineering handoff, product revision `5737156` on `main`.** The task ledger and documentation can be committed after this product revision. The owner approved onboarding, private tool discovery, the earlier fictional demo and controlled development. They want to use the integrated product before giving further feedback. Keep human acceptance, independent qualification, company pilots, release and any new push separate. The previous source push ended at `725e398`.
+**22 December 2026 · Local main through `edf7f44`.** The owner accepted the local work through `42a4ad1` and requested production release when all work is complete. The [release decision](ACCEPTANCE.md#production-release-decision) is on hold. Application behavior was reviewed at `5737156`. The latest change strengthens the read-only release check. The last recorded upstream snapshot is `6327f0e`.
 
 [Task plan](../Rig-tasks.html#plan) · [Using the build](CONTROLLED_OPERATION.md) · [Current capabilities](FEATURE_STATUS.md) · [Evidence](ACCEPTANCE.md#isolated-local-qualification) · [Design](DESIGN.md)
 
@@ -23,7 +23,10 @@ node scripts/tasks.mjs --guarded
 node scripts/tasks.mjs F18.6
 node scripts/tasks.mjs F25.1
 node scripts/progress.mjs --check --pending
+node scripts/completion.mjs --require-complete
 ```
+
+The final command returns status 1 while evidence is incomplete. It checks both records, the reviewed scope and source, local history, working tree and any frozen inputs. Read the F33.1 and F34.2 lines for the first requirements. Do not freeze a candidate, run consolidated regression or publish while the corresponding prerequisites remain open.
 
 At the reviewed source, **95 of 117 development tasks are built, 22 have guarded implementations and zero lack an implementation**. The 22 remain open. Another 46 checks or decisions are open across the 177-row ledger. Run the commands again on a changed tree. The old [19 of 34](COMPLETION.md#current-result) counts verified packages in an earlier controlled cycle. It cannot measure implementation progress. See the per-task scope, source, revision and next evidence before describing an operation as usable.
 
@@ -38,6 +41,7 @@ At the reviewed source, **95 of 117 development tasks are built, 22 have guarded
 - `d5ce47d` added manual, scoped pairing references in all three clients and corrected a Mac Guide handoff that could silently ignore opening Knowledge or Tool Discovery. Use [the pairing steps](CONTROLLED_OPERATION.md#pair-scoped-services) before stopping a local launcher.
 
 - `5737156` added diagnostics for every configured role, tightened text and token handling, preserved named targets and visible drafts, invalidated stale design and source evidence, and stopped affected site sessions at drift or access loss. Repair review now compares the same test cases and shows the original failures. Initial resolutions preserve history and allow manual follow-up. Recovery receipts distinguish staged measurements from pre-commit observations. Offline service and reinstall exercises use disposable data.
+- `42a4ad1` exercised paired direct and MCP records across revision drift and independent revocation. `edf7f44` added the task ledger, review ancestry and frozen input checks to the release verdict. Neither change supplied live proof.
 
 ### How to resume
 

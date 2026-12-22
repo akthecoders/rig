@@ -1,7 +1,7 @@
 // Product scope and source review. These decisions are deliberately separate
 // from acceptance. A new commit can invalidate a decision, never grant one.
 // Keep the existing F identifiers. Scope the claim to the actual entry point.
-export const revision='57371567d40652c257c691e8c4c60e08a25a5a10';
+export const revision='edf7f4457b27c331f230c589de859c7eda2833ac';
 export const reviewedOn='2026-12-22';
 const row=(id,area,name,state,available,remaining,files)=>({
   id,area,name,state,available,remaining,paths:files.split(' '),revision,reviewedOn
@@ -141,7 +141,7 @@ export const register=[
     'Freeze the candidate and check installation, rollback, signing, licensing and the real worker journey.',
     'scripts/verify-package.mjs scripts/check-publication.mjs scripts/inventory.mjs install'),
   row('F34',qual,'Release decision','observation',
-    'The qualification report records explicit evidence decisions.',
+    'The release check reconciles the package and task records, reviewed commits, open prerequisites and frozen inputs.',
     'Review all remaining pilots and release evidence and obtain an owner decision.',
     'scripts/completion.mjs')
 ];

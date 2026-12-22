@@ -4,6 +4,21 @@ This log records results for the stated revisions and environments. [Proposed ch
 
 > **Safety note** — The host control at `76a7fa3` can overwrite writable files. Read the [warning](SECURITY.md#host-probe-warning) before running the full suite or isolation gate. Keep agents disabled. Check subsequent fixes and current evidence independently.
 
+## Production release decision
+
+**22 December 2026 · The owner accepted all local results and requested production release once all work is complete.** The results cover work through `42a4ad1`. Live proof stays with the owner. Keep both distinct models in the quality check and retain the current route. The [release panel](../Rig-tasks.html#release) shows the remaining requirements.
+
+**Release on hold.** At this review, the ledger has 68 open items, including 22 implemented paths awaiting qualification. All six release checks remain open. The owner’s acceptance covers the recorded work. It supplies no new participant observations, independent reviews, target identities or trial results.
+
+| Step | Evidence still needed |
+| --- | --- |
+| Before freezing a candidate | F18.6 requires [independent panels and two approved model deployments](ENGINEERING_LOOP.md#independent-model-comparison-inputs). F08.1 needs real Mac sleep and restoration. F32.1–4 need an unexposed participant, VoiceOver, reduced motion and composition. These six starting points unblock further reviews, integrated trials, real worker and checkout qualification and physical audio checks. |
+| Live trials | F26.1, F27.2, F28.5 and F30.3 require a defined model endpoint, site, connector scopes and recovery targets in an approved environment. Reconcile the actual results, including submission and CI history, under F26–30. Keep credentials and private evidence outside the checkout. |
+| F33.1–5 | Freeze an exact build after its prerequisites pass. Run the consolidated suite, installation and rollback checks and a real reviewed change on that build. The [Mac launcher](../run-mac) signs for local use. [Distribution terms](../COMMERCIAL.md), release signing and artifact privacy review remain open. |
+| F34.1–2 | Reconcile the evidence and record the decision for the exact version and distribution scope. There is no frozen version yet. F18.7 separately records any routing decision after the comparison. |
+
+**Verification** at `edf7f44`. The read-only `node scripts/completion.mjs --require-complete` checks the current task ledger alongside recorded package decisions. It returned status 1 for incomplete work. [Five targeted checks](../test/development.test.ts) and the focused TypeScript check passed. Coverage includes omitted requirements, a decision outside the release chain, changed package inputs and missing review history. The offline release panel opened at widths from 320 to 1,366 pixels. Closing the comparison task restored keyboard focus. No candidate, tag, public push, deployment or full regression run occurred.
+
 ## Isolated local qualification
 
 **22 December 2026 · Local product revision `5737156`.** The owner retained the two-deployment quality requirement and reserved live proof. The team used disposable profiles, scripted responders, loopback adapters and private containers. No employer service, real deployment, microphone, paid request, user checkout or public destination was used. No independent, human or release decision changed.

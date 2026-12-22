@@ -28,7 +28,7 @@ dialog{width:min(510px,100%);max-width:100%;height:100%;max-height:100%;padding:
 .forecast>div,.forecast>label{display:flex;flex-direction:column;justify-content:space-between;gap:7px;padding:clamp(16px,2vw,32px);min-width:0}
 .forecast>div{border-left:1px solid var(--rule)}.forecast input{color:var(--ink);background:var(--page);border:1px solid #414451;padding:6px 10px;border-radius:7px;width:156px;max-width:100%}
 .forecast strong{color:var(--ink);font-size:clamp(18px,1.7vw,26px);line-height:1.25;letter-spacing:-.035em;font-weight:580}.forecast .eyebrow{color:var(--purple)}
-#plan h2{font-size:19px;letter-spacing:-.02em}#plan p{line-height:1.6}.estimate-help{font-size:12px;margin:12px 0 28px;max-width:110ch}
+#plan h2{font-size:19px;letter-spacing:-.02em}#plan p{line-height:1.6}
 .plan-layout{display:grid;grid-template-columns:minmax(0,1.78fr) minmax(310px,1fr);align-items:start;gap:clamp(20px,3vw,54px)}
 .workstream{padding:20px 0;border-bottom:1px solid var(--rule)}
 .workstream summary{gap:15px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;cursor:pointer;list-style:none}
@@ -36,7 +36,7 @@ dialog{width:min(510px,100%);max-width:100%;height:100%;max-height:100%;padding:
 .workstream summary:hover strong,.workstream[open] summary strong{color:var(--purple)}
 .workstream summary strong{display:block;font-size:16px;font-weight:550;line-height:1.35}.workstream summary small{display:block;margin-top:4px;font-size:13px;line-height:1.5}
 .workstream summary .mono{color:var(--quiet);align-self:start;line-height:1.8}.workstream summary .inline{color:var(--sub);font-size:12px;white-space:nowrap}
-.workstream[open] summary svg{transform:rotate(180deg)}.workstream .eyebrow{margin:20px 0 8px}.workstream .rel{padding-inline:5px}.workstream .rel:hover{background:var(--base)}
+.workstream[open] summary .inline svg{transform:rotate(180deg)}.workstream .eyebrow{margin:20px 0 8px}.workstream .rel{padding-inline:5px}.workstream .rel:hover{background:var(--base)}
 .plan-layout .path-card{margin:0 0 16px}.plan-layout .path-card p{margin-bottom:13px;font-size:13px}.plan-layout .path-card .eyebrow{margin-bottom:10px}
 .plan-layout .latest+.eyebrow{margin-top:16px}.plan-layout .latest{display:inline-flex;align-items:center;gap:7px;color:var(--purple);font-size:13px}.plan-layout .latest:hover{text-decoration:underline}
 .plan-layout .counts{display:grid;grid-template-columns:1fr 1fr;margin:0 0 6px;gap:8px}.counts a{color:var(--sub);font-size:12px;padding-block:3px}.counts a:hover,.counts b{color:var(--ink)}.counts b{margin-right:5px}
@@ -44,6 +44,10 @@ dialog{width:min(510px,100%);max-width:100%;height:100%;max-height:100%;padding:
 @media(max-width:790px){nav svg{display:none}.forecast{grid-template-columns:1fr 1fr}.forecast>label{grid-column:1/-1;display:grid;grid-template-columns:auto auto;align-items:center;justify-content:start}.forecast>label small{grid-column:1/-1}.forecast>div{border-top:1px solid var(--rule)}.forecast>div:first-of-type{border-left:none}}
 @media(max-width:635px){header .container{gap:0}.workstream summary{gap:9px;grid-template-columns:auto minmax(0,1fr)}.workstream summary .inline{grid-column:2}.forecast>label{display:flex;align-items:start}.plan-layout .path-card{padding:16px}}
 @media(max-width:420px){.forecast{grid-template-columns:1fr}.forecast>div{border-left:none}.forecast strong{font-size:20px}nav{gap:7px}}
+.release-review{scroll-margin-top:16px;margin:16px 0 26px;padding:16px 20px;background:var(--base);border:1px solid var(--rule);border-radius:12px}
+.release-review summary .mono{color:var(--gold)}.release-review .rel:hover{background:var(--lift)}
+.release-review .columns-review{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,375px),1fr));gap:0 36px}
+.release-review .latest{display:inline-flex;align-items:center;gap:6px;margin-top:16px;color:var(--purple)}.release-review .latest:hover{text-decoration:underline}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media print{header,.sidebar,.toolbar,.command,.foot,dialog,.filter-bar{display:none!important}body,.record,.heading,.results,.stat{color:#141821!important;background:#fff!important}.record .name,.record .mono,.state,.stat .label,small,.note{color:#162030!important}.layout{display:block}.record,.heading,.stat{break-inside:avoid}.record{min-height:55px}.overview{display:flex;justify-content:space-between}}
 </style>
@@ -188,7 +192,7 @@ F18.2|dev|built||Avoid ranking the same sources repeatedly|Recheck grants, saved
 F18.3|dev|built||Keep focused chat bound to one session|Check the current question against saved heads and clear private context after detachment.|6ee7d50
 F18.4|dev|built|F18.2|Reduce repeated work when answering a question|Review repeated source loading and model requests. Preserve evidence, authority and cancellation checks when reducing work.|d3163ce
 F18.5|dev|built|F18.2|Improve answers on competing evidence|Check directed relationships and table cells against the correct subject. Preserve competing evidence and abstain when it cannot settle the answer.|9194036
-F18.6|check|hold|F18.4 F18.5 F18.8|Compare a fresh held-out question panel|Use at least 100 independent requests. Capture per-family accuracy, abstention, false actions, latency, model identity and cost.
+F18.6|check|hold|F18.4 F18.5 F18.8|Compare a fresh held-out question panel|Use two distinct approved model deployments with 100–300 independent evidence questions and 100–300 engineering decisions. Compare baseline, candidate and restored baseline. Reconcile quality, abstentions, actions, latency, identity and cost with independent records.
 F18.7|approval|hold|F18.6|Decide whether to change the default route|Retain the current default unless the new route passes the agreed thresholds with a demonstrated rollback path.
 F18.8|dev|built|F18.5|Reduce repeated evidence in model output|Let the model cite an exact reviewed passage without regenerating its text. Revalidate attribution, competing claims and scope before display.|bc4d9f5
 F19.1|dev|built||Prepare an inert test packet|Review the exact patch, checks, input bindings and resource budget without starting a worker.|0a63b7d
@@ -323,6 +327,7 @@ F29.6|src/delivery/forge.ts|Provider history and the local receipt identify a lo
 F30.4|server/failover-operator.ts|The operator fences the prior service and checks identity, witness and authorization state before admitting a restored service.|Set recovery objectives and exercise the approved staging service under interruption.
 </script>
 <script type="text/plain" id="changes">
+2026-12-22|edf7f44|F33.1 F33.5 F34.1 F34.2|Check both records before release|The owner accepted the local results and requested release once all work is complete. The read-only check now looks for open tasks, missing reviews and changes to the frozen inputs alongside the package decisions. Live, attended and release checks remain open.
 2026-12-22|5737156|F19.3 F20.1 F21.3 F21.4 F22.2 F22.3 F22.4 F22.5 F22.6 F24.1 F24.2 F24.3 F29.1 F29.5 F29.6|Retain failed checks through repair and delivery review|The supervisor compares case identities through a retest. Web shows the original and revised results together. A credible first fix missed both withheld checks. The reviewed replacement passed them. Rig rejected stale export and preserved the reversal receipt. Pipeline failures remain visible beside healthy rollout readings. No worker, real checkout or provider authority was enabled.
 2026-12-22|5737156|F06.1 F30.1 F30.2 F30.4|Preserve work across installation and recovery|Reject conflicting setup destinations and unreadable settings before migration. Preserve a retained Linux profile across reinstall. A recovery receipt distinguishes an age checked before commit from a staged image when a reply is lost. Four disposable PostgreSQL recovery cases preserved revocation and deduplication. Independent interruption and loss measurements stay open.
 2026-12-22|5737156|F12.3 F17.1 F17.2 F28.2 F28.3 F28.8 F28.9 F28.10 F28.11 F28.13|Respect provider history and measurement windows|A first resolution or acknowledgement records history without opening a goal. The engineer can compare later telemetry by explicit review. Conflicting or premature measurements remain distinguishable. Early gateway retries cannot extend a pause. Paired and private service trials used fictional inputs. No provider pilot was scored.
@@ -517,6 +522,25 @@ function unlockedPaths(){
  <div class="roots">${entries.map(({t,count})=>`<div class="root-link"><button class="inline" data-task="${t.id}"><span class="mono">${t.id}</span><span>${esc(t.title)}<small>${types[t.kind]} · ${states[t.state][0]}</small></span></button>
  <button class="inline matches" data-needs="${t.id}" aria-label="Show ${count} development tasks waiting on ${t.id}">${plural(count)} ${icon('arrow')}</button></div>`).join('')}</div></section>`;
 }
+function releaseReview(){
+ const gates=approved.filter(t=>t.kind==='release'),pending=approved.filter(passes.pending);
+ const freeze=index.get('F33.1'),decision=index.get('F34.2');
+ const before=firstNeeds.get(freeze.id),later=firstNeeds.get(decision.id).filter(t=>!before.includes(t)&&!gates.includes(t));
+ const required=new Set([decision]);
+ for(const t of required)for(const dep of depends(t))required.add(dep);
+ const other=pending.filter(t=>!required.has(t)&&!gates.includes(t));
+ const stage=pending.length?'Production release on hold':'Review the signed artifacts and distribution scope';
+ return `<details id="release" class="workstream release-review">
+  <summary><span class="mono">${icon('release')}</span><span><strong>${stage}</strong>
+   <small>The owner accepted the local results. ${pending.length?plural(pending.length)+' still open across the plan.':'Check the evidence for this version.'}</small></span>
+   <span class="inline">${gates.filter(finished).length} of ${gates.length} release checks ${icon('down')}</span></summary>
+  <div class="columns-review">
+   <div>${links('First requirements for a candidate',before)}${links('Additional requirements for release',later)}</div>
+   <div>${links('Release checks',gates)}${links('Version and distribution',[decision])}${links('Also open in scope',other)}</div>
+  </div>
+  <a class="latest" href="Rig.html#docs/docs/ACCEPTANCE.md!production-release-decision">Read the production release decision ${icon('arrow')}</a>
+ </details>`;
+}
 function executionPlan(){
  const work=dev.filter(passes.open),waiting=approved.filter(t=>!finished(t)&&t.kind!=='dev');
  const sections=[
@@ -550,7 +574,7 @@ function executionPlan(){
    <div><span class="eyebrow">Gates open</span><strong><a href="#tasks?lane=guarded">${plural(work.filter(passes.guarded).length)}</a></strong><small>Controlled implementation awaiting qualification</small></div>
    <div><span class="eyebrow">Needs code</span><strong><a href="#tasks?lane=coding">${plural(work.filter(passes.coding).length)}</a></strong><small>Ready, in progress or blocked before implementation</small></div>
   </section>
-  <p class="estimate-help muted">Each task shows its reviewed scope and outstanding evidence. A delivery date depends on independent review, approved environments and observed results.</p>
+  ${releaseReview()}
   <div class="plan-layout"><section aria-label="Implementation order">
    <h2>${work.length} open development tasks</h2>
    <p class="muted">Open a workstream to see its requirements. Review the individual task before using an external service, running code or authorizing a change.</p>
@@ -575,7 +599,7 @@ function executionPlan(){
    </section>
    <section class="path-card"><h2>${waiting.length} checks and decisions open</h2>
     <div class="counts">${other}<a href="#tasks?lane=idea"><b>${tasks.length-approved.length}</b> Proposals</a></div>
-    <p class="muted">The owner accepted the earlier demo. New features, independent checks, operational trials and the release decision are tracked separately.</p>
+    <p class="muted">The owner accepted the local work. Each live trial, human observation and independent review still needs its own evidence.</p>
     <button class="latest" data-page="dependencies">Trace dependencies ${icon('arrow')}</button>
    </section>
   </aside></div>`;
@@ -686,6 +710,11 @@ function route(){
  if(hash==='about')return about();
  if(hash.startsWith('task/')&&index.has(hash.slice(5)))return show(index.get(hash.slice(5)));
  if(drawer.open)dismiss();
+ if(hash==='release'){
+  if(active.page!=='plan')openPage('plan');
+  const panel=$('release');panel.open=true;panel.scrollIntoView({block:'start'});
+  return;
+ }
  if(Object.hasOwn(actions,hash)&&hash!==active.page)openPage(hash);
  if(!hash&&active.page!=='tasks')openPage('tasks');
  if(hash==='tasks')rememberFilters();

@@ -26,6 +26,7 @@ Rig is owner-directed. The owner chooses product scope, confirms architecture, r
 | 2026-12-20 | Owner approved the seven-phase direction and requested a complete finish plan. | Follow the [completion plan](docs/COMPLETION.md) and its evidence requirements. The decision preserves independent worker review, per-target authority, attended observations and live pilots as separate requirements. |
 | 2026-12-20 | Owner authorized the initial public source snapshot on the designated upstream and testing with a separate owner-controlled Git project. | Publish only the reviewed tree with a public identity and independent history. Keep the fictional trial private and unmerged. Record [limited Git evidence](docs/ACCEPTANCE.md#f29). No release or licensing decision. |
 | 2026-12-22 | Complete controlled engineering on local main with one lead and three contributors. Include private onboarding, selected tool discovery and the approved operator designs. The owner accepted the earlier fictional demo for personal evaluation. | Keep qualification, product feedback, real use, release and further publication separate. Preserve the [operating boundaries](docs/CONTROLLED_OPERATION.md). |
+| 2026-12-22 | The owner accepted all recorded local results through `42a4ad1` and requested production release once all work is complete. | The [release decision](docs/ACCEPTANCE.md#production-release-decision) remains conditional. Keep the two-model comparison, retain the configured route and leave live proof to the owner. No release candidate has been frozen. |
 
 ## Current review
 

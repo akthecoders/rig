@@ -2,7 +2,7 @@
 
 Rig is a local-first engineering workspace. Connect related repositories, turn requirements into a plan, investigate a page, review proposed changes and pick up interrupted work with its evidence intact. The Assistant, project workspace and Focus view share the same task context.
 
-**Public source preview.** This snapshot supports local development and controlled trials. Production readiness and [licensing terms](COMMERCIAL.md) remain open. Use fictional data and keep credentials, personal profiles and private evidence outside the checkout.
+**Public source preview.** This snapshot supports local development and controlled trials. The [production release](docs/ACCEPTANCE.md#production-release-decision) is on hold pending independent evidence and [distribution terms](COMMERCIAL.md). Use fictional data and keep credentials, personal profiles and private evidence outside the checkout.
 
 **Start with the [operating guide](docs/CONTROLLED_OPERATION.md).** It covers the private library, tool discovery, explicit model routes, central workspaces and operator controls. The normal daemon does not execute project commands or apply changes to a checkout. A separately qualified worker, checkout broker and scoped grants are required.
 

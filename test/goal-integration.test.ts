@@ -573,6 +573,124 @@ test('relinking a private checkout does not let retired or malformed receipts hi
   await assert.rejects(deliver(),{status:409});
 });
 
+test('paired MCP and direct research keep distinct permissions, record identity, divergent revisions and revocation',async t=>{
+  // The fixture operator knows the binding. A client cannot infer it from
+  // the wording of a passage or treat the two copies as independent support.
+  const {startGateway,demoService}=await import('../src/gateway/index.ts');
+  const {startProviderRelay}=await import('../src/provider-relay/index.ts');
+  const {pairGateway}=await import('../src/lab/manifest.ts');
+  const {pairProviderRelay}=await import('../src/direct/relay.ts');
+  const binding={provider:'github_issue',project:'orbit/queue',number:7,recordId:123,mcpId:'ticket-7'} as const;
+  const repo='https://api.github.com/repos/'+binding.project;
+  const actor={organization:'northwind',subject:'engineer',session:'paired',revision:'1',expiresAt:Date.now()+90000};
+  const directKey=randomBytes(32).toString('hex'),mcpKey=randomBytes(32).toString('hex');
+  const visits:string[]=[],reads:{id:string;revision:string}[]=[];
+  const v1='Redwood is owned by Sable.',v2='Redwood is owned by Quartz.';
+  let issue={id:binding.recordId,number:binding.number,url:repo+'/issues/7',repository_url:repo,
+    created_at:'2026-01-01T12:00:00Z',updated_at:'2026-01-02T12:00:00Z',state:'open',title:'Routing ownership',body:v1};
+  const relay=await startProviderRelay({context:()=>actor,bearer:directKey,policy:{version:1,records:[
+    {key:'ticket',provider:binding.provider,project:binding.project,number:binding.number}]},
+    service:async({context,path,provider})=>{
+      assert.deepEqual(context,actor);assert.equal(provider,binding.provider);
+      visits.push(path);return Buffer.from(JSON.stringify(issue));
+    }});
+  t.after(()=>relay.close());
+  function snapshot(revision:string,text:string){
+    return demoService({version:1,revision,records:[
+      {id:binding.mcpId,revision,kind:'resource',name:'Redwood ticket',text},
+      {id:'manual',revision:'1',kind:'resource',name:'Redwood handbook',text:v1}
+    ]});
+  }
+  let source=snapshot('1',v1);
+  const gateway=await startGateway({context:()=>actor,bearer:mcpKey,service:{
+    list:(ctx,signal)=>source.list(ctx,signal),
+    readResource:async(ctx,input,signal)=>{
+      assert.deepEqual(ctx,actor);reads.push({id:input.id,revision:input.revision});
+      return source.readResource!(ctx,input,signal);
+    }
+  }});
+  t.after(()=>gateway.close());
+  const connector={id:'records',protocol:'current' as const,url:gateway.url};
+  const route={provider:binding.provider,project:binding.project,port:relay.port};
+  const {call,p,scope}=await pilot(t,{available:()=>false,generate:async()=>assert.fail('No model access'),
+    goalCatalog:()=>({revision:'paired-1',connectors:[connector],directSources:[{id:'queue',...route}]})});
+  let directActive=true,mcpActive=true;
+  t.after(pairProviderRelay({port:relay.port,projectId:p,bearer:directKey,expiresAt:actor.expiresAt},()=>directActive));
+  t.after(pairGateway({version:1,source:connector,bearer:mcpKey,expiresAt:actor.expiresAt},()=>mcpActive));
+  const question='Who owns Redwood?',target={...route,number:binding.number};
+  const open=()=>call('research.open',{question});
+  const {turnId}=await open();
+  const grant=async()=>(await call('research.directReview',{turnId,target})).directToken;
+  const inspect=(directToken:string)=>call('research.directRead',{turnId,directToken});
+  async function list(){
+    const query={turnId,resourceFilter:'Redwood'};
+    const {connectorToken}=await call('research.resources',query);
+    const {resources}=await call('research.resources',{...query,connectorToken});
+    assert.equal(resources.length,2);
+    return (name='Redwood ticket')=>resources.find((r:Data)=>r.name===name).resourceToken;
+  }
+  const read=(resourceToken:string)=>call('research.resourceRead',{turnId,resourceFilter:'Redwood',resourceToken});
+  const first=await grant(),catalog=await list();
+  await assert.rejects(inspect(catalog()));
+  await assert.rejects(read(first));
+  await assert.rejects(call('research.directRead',{turnId,directToken:first},true));
+  assert.equal(visits.length+reads.length,0);
+  const direct=await inspect(first),paired=await read(catalog());
+  await assert.rejects(inspect(first));
+  await assert.rejects(read(catalog('Redwood handbook')));
+  assert.equal(direct.recordId,String(binding.recordId));
+  assert.equal(direct.updatedAt,issue.updated_at);
+  assert.deepEqual(reads,[{id:binding.mcpId,revision:'1'}]);
+  assert.deepEqual(visits,['/repos/orbit/queue/issues/7']);
+  const excerpt=(result:Data)=>result.passages.map((row:Data)=>row.text).join('\n');
+  for(const result of [direct,paired]){
+    assert.ok(excerpt(result).includes(v1));
+    assert.ok(!JSON.stringify(result).includes(mcpKey)&&!JSON.stringify(result).includes(directKey));
+  }
+  const twin=await read((await list())('Redwood handbook'));
+  assert.equal(excerpt(twin),excerpt(paired));
+  assert.notEqual(twin.stamp,paired.stamp);
+  assert.equal(reads.at(-1)?.id,'manual');
+  issue={...issue,updated_at:'2026-01-03T12:00:00Z',body:v2};
+  const newer=await inspect(await grant());
+  assert.equal(newer.drift,'updated');
+  assert.ok(excerpt(newer).includes(v2));
+  const lagging=await read((await list())());
+  assert.equal(lagging.stamp,paired.stamp);
+  assert.ok(excerpt(lagging).includes(v1)&&!excerpt(lagging).includes(v2));
+  const oldSelection=(await list())(),before=reads.length;
+  source=snapshot('2',v2);
+  await assert.rejects(read(oldSelection));
+  assert.equal(reads.length,before);
+  const revised=await read((await list())());
+  assert.notEqual(revised.stamp,paired.stamp);
+  assert.ok(excerpt(revised).includes(v2));
+  assert.deepEqual(reads.at(-1),{id:binding.mcpId,revision:'2'});
+  const lastGrant=await grant(),lastSelection=(await list())(),counts=[visits.length,reads.length];
+  mcpActive=false;
+  await assert.rejects(read(lastSelection));
+  await assert.rejects(call('research.check',{turnId}));
+  assert.deepEqual([visits.length,reads.length],counts);
+  // A separate search still needs its own approval and may use the
+  // remaining direct pairing. Losing MCP must not make it anonymous.
+  const next=await open(),fresh={turnId:next.turnId};
+  assert.equal(next.canBrowseResources,undefined);
+  assert.equal(next.canReadDirect,true);
+  await assert.rejects(call('research.directRead',{...fresh,directToken:lastGrant}));
+  const {directToken}=await call('research.directReview',{...fresh,target});
+  const separate=await call('research.directRead',{...fresh,directToken});
+  assert.equal(separate.drift,'first');
+  assert.equal(separate.stamp,newer.stamp);
+  assert.deepEqual([visits.length,reads.length],[counts[0]+1,counts[1]]);
+  directActive=false;
+  await assert.rejects(inspect(lastGrant));
+  await assert.rejects(grant());
+  await assert.rejects(call('research.check',fresh));
+  assert.deepEqual([visits.length,reads.length],[counts[0]+1,counts[1]]);
+  assert.equal((await call('file.list',scope)).files.length,0);
+  assert.equal((await call('goal.list',scope)).goals.length,0);
+});
+
 test('fixture MCP and direct readings agree without mixing a personal query into provider traffic',async t=>{
   const {call}=await pilot(t);
   const result=await call('research.compare',{question:'INC-42 p95 latency',dataset:'relay'},true);
